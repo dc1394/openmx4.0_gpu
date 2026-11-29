@@ -187,8 +187,8 @@ GEMMUL8_REPO_URL ?= https://github.com/RIKEN-RCCS/GEMMul8.git
 GEMMUL8_REPO_DIR ?= third_party/GEMMul8
 # gemmul8_openmx.cu instantiates GEMMul8 internals directly, so the
 # checkout must stay pinned to a commit whose internal layout it matches.
-# f8fdf0b is the v3.5.4 release.
-GEMMUL8_COMMIT   ?= f8fdf0b2a5eafd4dbbfab6be8489d3356e0da06a
+# d8d3901 is the v3.5.7 release.
+GEMMUL8_COMMIT   ?= d8d390125964c7f1c60d5f1e0e5d9656e5614852
 GEMMUL8_DIR      ?= $(GEMMUL8_REPO_DIR)
 GEMMUL8_LIB      ?= $(GEMMUL8_DIR)/lib/libgemmul8.a
 GEMMUL8_OPENMX_OBJ ?= $(GEMMUL8_DIR)/src/gemmul8_openmx.o

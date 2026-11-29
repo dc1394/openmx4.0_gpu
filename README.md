@@ -1005,7 +1005,7 @@ Built during configuration or the first build:
 | Kokkos / bundled mdspan | 5.2.2 | C++ core execution and multidimensional views | Serial, OpenMP, CUDA, HIP; SYCL in the standalone core | CMake FetchContent; pinned release and SHA-256 in `core/CMakeLists.txt` |
 | ELPA | 2026.02.002 | CPU eigensolvers ("elpa1", "elpa2") and "gpusolver2" | both | `source/third_party/dist/` |
 | COSMA, COSTA, Tiled-MM | 2.8.4 and the commits it pins | distributed matrix products of "gpusolver2" | both | `source/third_party/dist/` |
-| GEMMul8 | v3.5.4 | FP64 matrix products emulated on integer tensor cores | both | Git submodule `source/third_party/GEMMul8` |
+| GEMMul8 | v3.5.7 | FP64 matrix products emulated on integer tensor cores | both | Git submodule `source/third_party/GEMMul8` |
 | FFTW3 | 3.3.11 | FFTs | NVIDIA (AMD uses an external FFTW3, including AOCL's) | Git submodule `source/third_party/fftw3` and release tarball `source/third_party/fftw-3.3.11.tar.gz` |
 | MAGMA | 2.10.0 | multi-GPU Cluster and Band eigensolver | NVIDIA when selected (below); AMD always | `source/third_party/hip/magma/` |
 | CMake | 3.31.12 | building COSMA when the system CMake is older than 3.24 | both | `source/third_party/dist/` |
@@ -1113,21 +1113,23 @@ make -j18 NVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.5 \
   GEMMUL8_GPU_ARCH=120
 ```
 
-GEMMul8 is pinned to upstream **v3.5.4**
-(`f8fdf0b2a5eafd4dbbfab6be8489d3356e0da06a`). Initialize/update submodules
+GEMMul8 is pinned to upstream **v3.5.7**
+(`d8d390125964c7f1c60d5f1e0e5d9656e5614852`). Initialize or update submodules
 with `git submodule update --init --recursive` after updating the repository.
-The update includes upstream's large-column kernel-launch fixes and FP8
-workspace/reduction improvements; OpenMX continues to instantiate the INT8
-backend for double and complex-double products. The adapter divides the
-available-memory budget between ranks sharing each GPU. The blocked workspace
-defaults to 256 MiB. On CUDA sm_120 devices with weak native FP64, a single MPI
-rank per node can use up to 1 GiB for real square products of order 3072 or larger
-with the default Ozaki-II arithmetic. The bridge retries with 256 MiB under
-memory pressure. `OPENMX_GEMMUL8_MAX_WORKSPACE_MB` sets an explicit cap, with
-`0` selecting the full workspace.
-The ordinary CUDA, Pegasus and HIP Makefiles pin the same release; Kugui
-inherits the ordinary CUDA pin. See the [update validation](docs/GEMMUL8_3.5.4_VALIDATION.md)
-for numerical and compiler checks.
+This release corrects the scaling shift when accurate mode reuses a scaled
+operand. OpenMX instantiates the INT8 backend for real and complex double
+precision products. See the
+[GEMMul8 v3.5.7 release notes](https://github.com/RIKEN-RCCS/GEMMul8/releases/tag/v3.5.7).
+
+The adapter divides the available-memory budget between ranks sharing each GPU.
+The blocked workspace defaults to 256 MiB. On CUDA sm_120 devices with weak
+native FP64, a single MPI rank per node can use up to 1 GiB for real square
+products of order 3072 or larger with the default Ozaki-II arithmetic. The
+bridge retries with 256 MiB under memory pressure.
+`OPENMX_GEMMUL8_MAX_WORKSPACE_MB` sets an explicit cap, with `0` selecting the full
+workspace.
+CUDA and HIP use the same pin. Pegasus and Kugui inherit it from the shared
+CUDA Makefile.
 
 `GEMMUL8_TEST_LARGE_N=1 tests/run_gemmul8_smoke.sh` additionally checks the
 262,141-column launch boundary against a CPU `long double` reference. This
@@ -3614,7 +3616,7 @@ external FFTW3 selected from the build environment.
 #### GEMMul8
 
 - **Source**: <https://github.com/RIKEN-RCCS/GEMMul8>
-- **Version**: **v3.5.4**, Git submodule `source/third_party/GEMMul8`
+- **Version**: **v3.5.7**, Git submodule `source/third_party/GEMMul8`
 - **Copyright**: Copyright (c) 2025- RIKEN R-CCS
 - **Responsible developer**: Yuki Uchino (RIKEN Center for Computational Science)
 - **License**: MIT (`MIT`)
@@ -3677,7 +3679,7 @@ have their own license and redistribution terms.
 | mdspan bundled with Kokkos 5.2.2 | `Apache-2.0 WITH LLVM-exception` | Multidimensional views |
 | desul atomics bundled with Kokkos 5.2.2 | `BSD-3-Clause` | Atomic operations |
 | FFTW3 3.3.11 | `GPL-2.0-or-later` | Bundled NVIDIA FFT implementation |
-| GEMMul8 v3.5.4 | `MIT` | Selected GPU matrix products |
+| GEMMul8 v3.5.7 | `MIT` | Selected GPU matrix products |
 | ELPA 2026.02.002 | `LGPL-3.0-only` | CPU and distributed GPU eigensolvers |
 | COSMA / COSTA / Tiled-MM | `BSD-3-Clause` | Distributed matrix products |
 | MAGMA 2.10.0 | `BSD-3-Clause` | Multi-GPU dense eigensolver |

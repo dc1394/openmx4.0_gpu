@@ -33,7 +33,7 @@ inline constexpr auto CUBLASLT_MATMUL_DESC_B_SCALE_MODE = static_cast<cublasLtMa
 #endif
 
 /*
- * GEMMul8 3.5.4's shared scaling headers use __maxnreg__ on FP8 kernels
+ * GEMMul8's shared scaling headers use __maxnreg__ on FP8 kernels
  * without checking whether the toolkit defines that attribute.  Older
  * nvcc versions reject those declarations even though this TU instantiates
  * only INT8.  Omit the unused FP8 hint only when it is unavailable; keep
@@ -43,6 +43,14 @@ inline constexpr auto CUBLASLT_MATMUL_DESC_B_SCALE_MODE = static_cast<cublasLtMa
 #define OPENMX_GEMMUL8_LEGACY_MAXNREG
 #define __maxnreg__(...)
 #endif
+
+/*
+ * Include these launchers before their declarations with default template
+ * arguments. nvcc can repeat those defaults when lowering the generic
+ * launch lambdas in the 3.5.7 definitions.
+ */
+#include "oz2/scaling/general/scaling_rowwise.hpp"
+#include "oz2/scaling/accu/extract.hpp"
 
 #include "gemm/gemm_impl.hpp"
 #include "worksize/worksize_impl.hpp"
@@ -58,9 +66,7 @@ inline constexpr auto CUBLASLT_MATMUL_DESC_B_SCALE_MODE = static_cast<cublasLtMa
 #include "oz2/mod/mod_hi2mid.hpp"
 #include "oz2/mod/mod_reduce_matprod.hpp"
 #include "oz2/scaling/fast/scaling.hpp"
-#include "oz2/scaling/accu/extract.hpp"
 #include "oz2/scaling/accu/scaling.hpp"
-#include "oz2/scaling/general/scaling_rowwise.hpp"
 #include "oz2/scaling/general/scaling_colwise.hpp"
 #include "oz2/undo_scaling/undo_scaling.hpp"
 
