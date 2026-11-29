@@ -10,7 +10,8 @@ The requested deliverable is **not complete** until all rows below pass.
 | Area | Current state | Required evidence |
 |---|---|---|
 | Independent input/geometry/result code | 35 native C++ cases pass; native DOS analytic regression passes | Upstream examples and analytic geometry/normalization checks |
-| Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass | Windows CI run 46248869122 |
+| Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass, including functional-family changes | Windows CI run 46253672748 |
+| Native CPU numerical core | Actual scalar core and host DLL build; C ABI, context lifetime and analytic Bessel checks pass | Windows UCRT64 CI run 46253672620; not the full application |
 | CPU SCF and forces | Not ported | Native executable, matching upstream energy and every force component |
 | CUDA SCF and forces | Not ported | Same comparisons on RTX 4070 Ti; actual CUDA execution verified |
 | MPI and multiple GPUs | Launcher implemented; engines absent | Two-rank CPU/CUDA checks and real two-GPU checks; no inference from one GPU |
@@ -21,6 +22,10 @@ The requested deliverable is **not complete** until all rows below pass.
 | Portable complete ZIP | Blocked by missing native engines | Clean Windows machine, no WSL or preinstalled OpenMX, all bundled dependencies and license notices |
 
 ## Native engine work
+
+The C++ numerical core now builds as native Windows DLLs using UCRT64/GCC.
+The C ABI numerical probe passes. This does not yet provide the full legacy
+CPU application, MPI, FFTW/ELPA integration or a validated calculation runtime.
 
 The repository's current CUDA application is compiled with NVHPC/OpenACC.
 NVIDIA HPC SDK supports Linux platforms; its CUDA kernels cannot be made
@@ -66,6 +71,14 @@ works. Multi-GPU support needs a machine with at least two GPUs.
 - 2026-11-29: Seven more native C++ cases pass for functional conversion,
   Standard initialization, valence populations, hard/soft/open-core variants,
   explicit-basis retention and custom species labels (35 cases in total).
+- 2026-11-29: Windows GUI run 46253672748 passes all 12 CTest entries,
+  including Standard defaults, CA/PBE changes from the selector and raw editor,
+  and the deployed viewer and DOS checks. Artifact: 15307740009.
+- 2026-11-29: Windows numerical-core run 46253672620 builds the real shared
+  core and isolated scalar host library. The C ABI/analytic probe passes and
+  objdump identifies its executable as pei-x86-64. Small-argument derivative
+  roundoff is evaluated as documented in windows/core_probe/README.md; the
+  production Bessel kernel and its arithmetic order are unchanged.
 - 2026-11-29: GitHub Windows 2022 / Qt 6.8.3 builds the GUI. All 12 CTest
   entries pass, including the offscreen Methane window/screenshot test, the
   eight direct IO tests and the relocated package-consumer test.

@@ -109,4 +109,10 @@ The GUI offers no external executable picker or WSL execution mode.
 See [STATUS.md](STATUS.md) for completed checks and remaining work. A ZIP named
 `viewer-preview` is a development GUI artifact, not the requested finished ZIP.
 
+The actual scalar C++ numerical core now also builds as Windows DLLs with
+UCRT64/GCC, with a passing C ABI/analytic test. Build instructions and the
+numerical error bounds are in [windows/core_probe/README.md](windows/core_probe/README.md).
+This is a step toward the native CPU application; it does not enable SCF in
+the viewer ZIP.
+
 License: GPL-3.0-or-later. Bundled Qt libraries retain their own license notices.
