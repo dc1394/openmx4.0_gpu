@@ -1,5 +1,6 @@
 #include <openmx/core/core_hole.hpp>
 #include <climits>
+#include <cstdint>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
