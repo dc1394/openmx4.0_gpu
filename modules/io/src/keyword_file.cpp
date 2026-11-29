@@ -5,6 +5,14 @@
 #include <stdexcept>
 #include <utility>
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <filesystem>
+#include <io.h>
+#include <random>
+#include <sys/stat.h>
+#endif
+
 // Port of OpenMX's Inputtools.c (Hiori Kino, GPL).  The scan of a keyword
 // (rewind, line by line, first token compared case-insensitively with equal
 // length), the value tokenization, the sscanf-based conversions, the vector
@@ -13,6 +21,31 @@
 
 namespace openmx::io {
 namespace {
+
+std::FILE* temporary_keyword_stream()
+{
+#ifdef _WIN32
+  // MSVC tmpfile() uses the drive root. Create an exclusive, automatically
+  // deleted file in the user's Unicode temporary directory instead.
+  std::error_code error;
+  const auto directory = std::filesystem::temp_directory_path(error);
+  if (error) return nullptr;
+  std::random_device random;
+  for (int attempt = 0; attempt < 16; ++attempt) {
+    const auto path = directory / ("openmx-io-" + std::to_string(random()) +
+                                   "-" + std::to_string(random()) + ".tmp");
+    const int fd = _wopen(path.c_str(), _O_CREAT | _O_EXCL | _O_RDWR |
+                         _O_BINARY | _O_TEMPORARY, _S_IREAD | _S_IWRITE);
+    if (fd < 0) continue;
+    std::FILE* stream = _fdopen(fd, "w+b");
+    if (!stream) _close(fd);
+    return stream;
+  }
+  return nullptr;
+#else
+  return std::tmpfile();
+#endif
+}
 
 bool is_space(char c) noexcept { return std::isspace(static_cast<unsigned char>(c)) != 0; }
 
@@ -90,7 +123,7 @@ KeywordFile::KeywordFile(std::FILE* stream, std::FILE* diagnostics)
 
 KeywordFile KeywordFile::from_text(std::string_view text, std::FILE* diagnostics)
 {
-  std::FILE* stream = std::tmpfile();
+  std::FILE* stream = temporary_keyword_stream();
   if (!stream) throw std::runtime_error("cannot create keyword buffer");
   if (std::fwrite(text.data(), 1, text.size(), stream) != text.size() || std::fflush(stream) != 0) {
     std::fclose(stream);

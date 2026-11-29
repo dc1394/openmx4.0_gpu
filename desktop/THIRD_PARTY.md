@@ -6,7 +6,7 @@ https://github.com/dc1394/openmx4.0_gpu. `desktop/windows/prepare_dos.py` record
 the portability transformations applied to the original DOS source at build
 time. The artifact's `SOURCE.txt` identifies its exact commit.
 
-The shared Qt 6.8.3 Core, Gui, Widgets and Concurrent libraries are from the
+The shared Qt 6.8.3 Core, Gui, Widgets, Network and Concurrent components are from the
 official open-source MSVC 2022 x64 kit. Their license texts and third-party
 attributions are included in `sources/qtbase-v6.8.3.zip` (the `LICENSES`,
 `REUSE.toml` and `src/3rdparty` entries). Qt is dynamically linked; the DLLs are

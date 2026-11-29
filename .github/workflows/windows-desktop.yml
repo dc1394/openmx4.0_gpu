@@ -74,6 +74,12 @@ jobs:
           $python=(Get-Command python).Source
           $env:PATH="$env:SystemRoot/System32;$env:SystemRoot"
           $env:QT_QPA_PLATFORM="offscreen"
+          $originalTmp=$env:TMP
+          $originalTemp=$env:TEMP
+          $unicodeTemp=Join-Path "${{ runner.temp }}" 'OpenMX 一時フォルダー'
+          New-Item -ItemType Directory -Path $unicodeTemp -Force | Out-Null
+          $env:TMP=$unicodeTemp
+          $env:TEMP=$unicodeTemp
           $viewer=(Resolve-Path build/viewer-preview/OpenMXDesktop.exe).Path
           $test=Start-Process -FilePath $viewer -ArgumentList '--smoke-test' -WindowStyle Hidden -PassThru
           if (-not $test.WaitForExit(30000)) {
@@ -83,6 +89,9 @@ jobs:
           $test.Refresh()
           if ($test.ExitCode -ne 0) { throw "Deployed viewer failed: $($test.ExitCode)" }
           if (-not (Test-Path build/viewer-preview/desktop-smoke.png)) { throw 'Missing deployed screenshot' }
+          if (Get-ChildItem -LiteralPath $unicodeTemp -Filter 'openmx-io-*.tmp') { throw 'Keyword temporary files were not removed' }
+          $env:TMP=$originalTmp
+          $env:TEMP=$originalTemp
           & $python desktop/tests/test_native_dos.py (Resolve-Path build/viewer-preview/runtime/tools/OpenMXDos.exe).Path
           if ($LASTEXITCODE) { throw 'Deployed DOS regression failed' }
       - uses: actions/upload-artifact@v4

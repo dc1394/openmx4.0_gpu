@@ -10,7 +10,7 @@ The requested deliverable is **not complete** until all rows below pass.
 | Area | Current state | Required evidence |
 |---|---|---|
 | Independent input/geometry/result code | 28 native C++ cases pass; native DOS analytic regression passes | Upstream examples and analytic geometry/normalization checks |
-| Qt desktop executable | Windows build and all 12 CTest entries pass; deployed ZIP check in progress | Final all-green Windows CI and deployed ZIP check |
+| Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass | Windows CI run 46248869122 |
 | CPU SCF and forces | Not ported | Native executable, matching upstream energy and every force component |
 | CUDA SCF and forces | Not ported | Same comparisons on RTX 4070 Ti; actual CUDA execution verified |
 | MPI and multiple GPUs | Launcher implemented; engines absent | Two-rank CPU/CUDA checks and real two-GPU checks; no inference from one GPU |
@@ -53,5 +53,10 @@ works. Multi-GPU support needs a machine with at least two GPUs.
   bytes inside a float projection, checking Windows binary-mode handling.
 - 2026-11-29: GitHub Windows 2022 / Qt 6.8.3 builds the GUI. All 12 CTest
   entries pass, including the offscreen Methane window/screenshot test, the
-  eight direct IO tests and the relocated package-consumer test. The portable
-  package deployment check is still in progress.
+  eight direct IO tests and the relocated package-consumer test.
+- 2026-11-29: Windows CI run 46248869122 deploys the viewer, Qt platform
+  plugins and app-local MSVC DLLs. With PATH restricted to Windows system
+  directories, the deployed viewer opens Methane and saves its screenshot;
+  the deployed DOS helper passes the same analytic TDOS/PDOS regression.
+  This is an offscreen startup check, not a manual visual inspection or a
+  native SCF test. The artifact is a viewer preview without calculation engines.
