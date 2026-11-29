@@ -257,6 +257,10 @@ Cube read_cube(std::istream &in, std::size_t dataset) {
   }
   if (dataset >= nv || nv > 64000000 / total)
     throw std::runtime_error("Invalid Cube dataset selection or size.");
+  if (ids.empty())
+    for (std::size_t i = 0; i < nv; ++i)
+      ids.push_back(static_cast<int>(i));
+  c.dataset_ids = ids;
   c.dataset_id = ids.empty() ? int(dataset) : ids[dataset];
   c.grid.values.reserve(total);
   for (std::size_t i = 0; i < total; ++i)

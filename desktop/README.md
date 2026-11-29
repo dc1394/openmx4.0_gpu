@@ -69,7 +69,7 @@ it does not validate a calculation engine.
   in a separate results directory, and starts this stage after a successful
   engine process if DOS data exist. The full SCF-to-DOS workflow remains
   unverified until native engines are available.
-- Cube scalar fields, multiple dataset selection in the core, positive/negative
+- Cube scalar fields, multiple dataset selection by orbital ID, positive/negative
   wavefunction surfaces; FermiSurfer grid input and periodic isosurfaces, with
   atomic projection weights and first-Brillouin-zone clipping.
 - A bundled-runtime-only launcher, isolated per-run input/data snapshots,

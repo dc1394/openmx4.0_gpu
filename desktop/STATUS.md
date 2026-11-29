@@ -17,7 +17,7 @@ The requested deliverable is **not complete** until all rows below pass.
 | Optimization and NVE/NVT/NPT | Forms and trajectory viewer implemented; native calculations unavailable | Final structures, per-step cells, energies, temperatures, stress and constraints checked |
 | Noncollinear/SOC/+U/hybrids | Dedicated input fields; current incompatible combinations rejected | Native numerical regressions for each supported physical mode |
 | Bands/DOS/PDOS/Fermi surfaces | Readers and views implemented; native DOS utility and GUI pipeline implemented | Native SCF-to-output workflow, spin and projection checks |
-| MO output | Output settings and Cube viewer implemented | Native export at requested k points; arbitrary band selection, complex/spinor components and dataset GUI selection |
+| MO output | Output settings and Cube viewer with dataset selection implemented | Native export at requested k points; arbitrary output band selection and complex/spinor components |
 | Portable complete ZIP | Blocked by missing native engines | Clean Windows machine, no WSL or preinstalled OpenMX, all bundled dependencies and license notices |
 
 ## Native engine work

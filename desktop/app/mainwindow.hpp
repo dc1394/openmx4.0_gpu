@@ -105,5 +105,5 @@ private:
   std::shared_ptr<openmx::desktop::FermiData> fermi_;
   std::shared_ptr<std::atomic_bool> cancellation_;
   bool updating_ = false, modified_ = false, geometryValid_ = false,
-       surfaceBusy_ = false;
+       surfaceBusy_ = false, surfacePending_ = false;
 };

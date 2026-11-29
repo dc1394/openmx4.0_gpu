@@ -12,6 +12,7 @@ struct Cube {
   Structure structure;
   ScalarGrid grid;
   int dataset_id = 0;
+  std::vector<int> dataset_ids;
 };
 Cube read_cube(std::istream &input, std::size_t dataset = 0);
 void write_cube(std::ostream &output, const Cube &cube);

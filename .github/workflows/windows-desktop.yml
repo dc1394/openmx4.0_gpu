@@ -53,6 +53,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           windeployqt --release --compiler-runtime --no-translations build/viewer-preview/OpenMXDesktop.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item "${{ runner.temp }}/Qt/6.8.3/msvc2022_64/plugins/platforms/qoffscreen.dll" build/viewer-preview/platforms/
+          $vs=& "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath
+          $crt=Get-ChildItem "$vs/VC/Redist/MSVC" -Filter Microsoft.VC143.CRT -Directory -Recurse | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $crt) { throw 'MSVC app-local runtime was not found' }
+          Copy-Item "$($crt.FullName)/*.dll" build/viewer-preview/
           Copy-Item LICENSE,desktop/STATUS.md build/viewer-preview/
           "Source: https://github.com/${{ github.repository }}/tree/${{ github.sha }}`nCommit: ${{ github.sha }}" | Set-Content build/viewer-preview/SOURCE.txt
       - name: Include Qt source and notices
@@ -68,7 +73,12 @@ jobs:
           $env:PATH="$env:SystemRoot/System32;$env:SystemRoot"
           $env:QT_QPA_PLATFORM="offscreen"
           $viewer=(Resolve-Path build/viewer-preview/OpenMXDesktop.exe).Path
-          $test=Start-Process -FilePath $viewer -ArgumentList '--smoke-test' -WindowStyle Hidden -Wait -PassThru
+          $test=Start-Process -FilePath $viewer -ArgumentList '--smoke-test' -WindowStyle Hidden -PassThru
+          if (-not $test.WaitForExit(30000)) {
+            $test.Kill()
+            throw 'Deployed viewer did not exit within 30 seconds'
+          }
+          $test.Refresh()
           if ($test.ExitCode -ne 0) { throw "Deployed viewer failed: $($test.ExitCode)" }
           if (-not (Test-Path build/viewer-preview/desktop-smoke.png)) { throw 'Missing deployed screenshot' }
       - uses: actions/upload-artifact@v4

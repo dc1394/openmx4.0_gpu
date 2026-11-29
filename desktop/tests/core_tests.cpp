@@ -194,6 +194,8 @@ int main() {
              "0\n2 7 9\n0 10 1 11 2 12 3 13 4 14 5 15 6 16 7 17\n");
          auto c = read_cube(in, 1);
          require(c.dataset_id == 9, "Wrong MO dataset ID.");
+         require(c.dataset_ids == std::vector<int>({7, 9}),
+                 "Cube dataset choices lost their orbital IDs.");
          near(c.grid.steps.a[0].x, 1);
          near(c.grid.values[7], 17);
        }});

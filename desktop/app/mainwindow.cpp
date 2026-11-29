@@ -660,6 +660,7 @@ void MainWindow::buildUi() {
   auto *cancel = new QPushButton(QString::fromUtf8("中断"));
   surf->addWidget(cancel);
   connect(cancel, &QPushButton::clicked, this, [this] {
+    surfacePending_ = false;
     if (cancellation_)
       cancellation_->store(true);
   });
@@ -1105,7 +1106,26 @@ void MainWindow::openResult(const QString &path) {
     if (path.endsWith(".cube", Qt::CaseInsensitive) ||
         path.endsWith(".cub", Qt::CaseInsensitive)) {
       std::ifstream in(std::filesystem::path(path.toStdWString()));
-      cube_ = std::make_shared<Cube>(read_cube(in));
+      auto selected = std::make_shared<Cube>(read_cube(in));
+      if (selected->dataset_ids.size() > 1) {
+        QStringList choices;
+        for (int id : selected->dataset_ids)
+          choices << QString::number(id);
+        bool ok = false;
+        const auto choice = QInputDialog::getItem(
+            this, QString::fromUtf8("Cubeデータの選択"),
+            QString::fromUtf8("表示する軌道・データセットID"), choices, 0,
+            false, &ok);
+        if (!ok)
+          return;
+        const auto index = choices.indexOf(choice);
+        if (index > 0) {
+          in.clear();
+          in.seekg(0);
+          selected = std::make_shared<Cube>(read_cube(in, std::size_t(index)));
+        }
+      }
+      cube_ = std::move(selected);
       fermi_.reset();
       trajectory_.reset();
       structureView_->setStructure(cube_->structure, false);
@@ -1139,10 +1159,14 @@ void MainWindow::openResult(const QString &path) {
   }
 }
 void MainWindow::generateSurface() {
-  if (surfaceBusy_)
-    return;
   if (!cube_ && !fermi_)
     return;
+  if (surfaceBusy_) {
+    surfacePending_ = true;
+    if (cancellation_)
+      cancellation_->store(true);
+    return;
+  }
   surfaceBusy_ = true;
   cancellation_ = std::make_shared<std::atomic_bool>(false);
   const auto cancelled = cancellation_;
@@ -1157,18 +1181,28 @@ void MainWindow::generateSurface() {
     QString error;
   };
   auto *watcher = new QFutureWatcher<Result>(this);
-  connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher] {
-    const auto r = watcher->result();
-    surfaceBusy_ = false;
-    if (r.error.isEmpty()) {
-      structureView_->setSurface(r.mesh);
-      surfaceInfo_->setText(
-          QString::fromUtf8("等値面: ") + QString::number(r.mesh.size()) +
-          QString::fromUtf8(" 三角形。MOは赤/青が正/負、FSは射影重みで着色。"));
-    } else
-      surfaceInfo_->setText(r.error);
-    watcher->deleteLater();
-  });
+  connect(watcher, &QFutureWatcher<Result>::finished, this,
+          [this, watcher, cube, fermi] {
+            const auto r = watcher->result();
+            surfaceBusy_ = false;
+            watcher->deleteLater();
+            if (surfacePending_) {
+              surfacePending_ = false;
+              generateSurface();
+              return;
+            }
+            if (cube_ != cube || fermi_ != fermi)
+              return;
+            if (r.error.isEmpty()) {
+              structureView_->setSurface(r.mesh);
+              surfaceInfo_->setText(
+                  QString::fromUtf8("等値面: ") +
+                  QString::number(r.mesh.size()) +
+                  QString::fromUtf8(
+                      " 三角形。MOは赤/青が正/負、FSは射影重みで着色。"));
+            } else
+              surfaceInfo_->setText(r.error);
+          });
   watcher->setFuture(
       QtConcurrent::run([cube, fermi, band, level, shift, bz, cancelled] {
         Result r;
@@ -1249,7 +1283,8 @@ void MainWindow::updateRuntimeStatus() {
       problem.isEmpty()
           ? QString::fromUtf8("同梱のWindows計算本体を検査しました。")
           : problem);
-  run_->setEnabled(problem.isEmpty() && geometryValid_ && !runner_.running() && !postProcess_);
+  run_->setEnabled(problem.isEmpty() && geometryValid_ && !runner_.running() &&
+                   !postProcess_);
   devices_->setEnabled(backend_->currentIndex() == 1);
 }
 void MainWindow::run() {
