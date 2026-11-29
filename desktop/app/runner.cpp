@@ -115,7 +115,7 @@ Runner::Runner(QObject *parent)
             const int exitCode = status == QProcess::NormalExit ? code : -1;
             const bool complete = assess(exitCode, stopped_);
             if (finished)
-              finished(complete || exitCode != 0 ? exitCode : -1, stopped_);
+              finished(exitCode, stopped_, complete);
           });
   connect(&process_, &QProcess::errorOccurred, this,
           [this](QProcess::ProcessError error) {
@@ -125,7 +125,7 @@ Runner::Runner(QObject *parent)
               log_.close();
               assess(-1, false);
               if (finished)
-                finished(-1, false);
+                finished(-1, false, false);
             }
           });
 }

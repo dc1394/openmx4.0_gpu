@@ -98,7 +98,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
   setWindowTitle(QString::fromUtf8("OpenMX Desktop — Windows 開発版"));
   buildUi();
   runner_.output = [this](const QString &text) { appendLog(text); };
-  runner_.finished = [this](int code, bool stopped) {
+  runner_.finished = [this](int code, bool stopped, bool complete) {
     poll_.stop();
     stop_->setEnabled(false);
     updateRuntimeStatus();
@@ -112,7 +112,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
       frames_->setValue(frames_->maximum());
       views_->setCurrentIndex(0);
     }
-    if (code == 0 && !stopped) {
+    if (complete && !stopped) {
       const auto metadata =
           runner_.directory() + "/" + runner_.systemName() + ".Dos.val";
       if (QFileInfo::exists(metadata))
@@ -1385,9 +1385,9 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   timeout.setSingleShot(true);
   bool success = false;
   auto previous = runner_.finished;
-  runner_.finished = [&](int code, bool stopped) {
-    previous(code, stopped);
-    if (code == 0 && !stopped && trajectory_ && trajectory_->size() > 0 &&
+  runner_.finished = [&](int code, bool stopped, bool complete) {
+    previous(code, stopped, complete);
+    if (complete && !stopped && trajectory_ && trajectory_->size() > 0 &&
         frames_->value() == int(trajectory_->size()) - 1) {
       const auto last = trajectory_->frame(trajectory_->size() - 1);
       const auto &shown = structureView_->structure();

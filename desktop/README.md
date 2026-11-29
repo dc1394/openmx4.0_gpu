@@ -3,10 +3,11 @@
 This directory contains a C++20 / Qt 6 desktop application and independent
 scientific-file/geometry tests. It builds independently of the Linux application.
 
-**This is not a complete Windows OpenMX distribution. Native CPU/CUDA/MPI
-calculation engines have not been ported or bundled. The Run control stays
-disabled until a verified native runtime is present. No calculations or results
-are simulated.**
+The Qt viewer and the complete native CPU application now build on Windows.
+The calculation workflow tests the engine against OpenMX example results before
+creating a CPU ZIP. The standalone viewer archive deliberately omits the engine.
+Check [STATUS.md](STATUS.md) for the numerical validation state. A Windows
+CUDA backend has not yet been validated or packaged.
 
 The requested target is Windows 11 x64, CPU and NVIDIA CUDA, MPI and multiple
 GPUs, with a self-contained ZIP. The development machine specified by the user
@@ -80,14 +81,14 @@ it does not validate a calculation engine.
   `OpenMXDos.exe`. The GUI generates total and atomic/orbital-resolved tables
   in a separate results directory, and starts this stage after a successful
   engine process if DOS data exist. The full SCF-to-DOS workflow remains
-  unverified until native engines are available.
+  outside the scope of the current native SCF/optimization/dynamics gate.
 - Cube scalar fields, multiple dataset selection by orbital ID, positive/negative
   wavefunction surfaces; FermiSurfer grid input and periodic isosurfaces, with
   atomic projection weights and first-Brillouin-zone clipping.
 - A bundled-runtime-only launcher, isolated per-run input/data snapshots,
   checksums, logs, MPI/OpenMP/CUDA resource settings, and Windows Job Object
-  cancellation of the owned MPI process tree. This launcher has not yet been
-  validated against native OpenMX engines.
+  cancellation of the owned MPI process tree. The launcher reads SCF flags, maximum
+  force, time steps and physical outputs independently of the process exit code.
 
 FermiSurfer format references: upstream `mitsuaki1987/fermisurfer`,
 `docs/en/input.rst` and `src/read_file.cpp`. The surface code here is an original
@@ -97,22 +98,22 @@ interpreted in OpenMX atomic units; arbitrary third-party units must be
 converted before use. Upstream mesh flag 2 and OpenMX's documented flag 3 both
 denote a half-grid shift.
 
-## Required native runtime
+## Run a native calculation
 
-`runtime/manifest.json` is deliberately absent from viewer builds. A completed
-runtime has `format: 1`, `validation: "passed"`, `cpu`, `cuda`, and `mpi` objects
-containing package-relative `path` and `sha256` fields. Each engine's `features`
-must list the independently validated features required by the application.
-Selected PAO/VPS files are staged from `runtime/DFT_DATA19` for each job.
-The GUI offers no external executable picker or WSL execution mode.
+The CPU runtime is built in [windows/engine](windows/engine). It uses the full
+OpenMX application, MS-MPI, OpenMP, OpenBLAS, ScaLAPACK and FFTW. The GUI
+creates one job directory and stages the input and the PAO/VPS tables referenced
+by that input. It runs `openmx_cpu.exe input.dat -nt T` directly or through the
+included `mpiexec -n P`. Each run preserves its original input and exact run
+parameters. The optimization viewer selects the last geometry; MD playback
+uses the structures and cells recorded by OpenMX.
 
-See [STATUS.md](STATUS.md) for completed checks and remaining work. A ZIP named
-`viewer-preview` is a development GUI artifact, not the requested finished ZIP.
-
-The actual scalar C++ numerical core now also builds as Windows DLLs with
-UCRT64/GCC, with a passing C ABI/analytic test. Build instructions and the
-numerical error bounds are in [windows/core_probe/README.md](windows/core_probe/README.md).
-This is a step toward the native CPU application; it does not enable SCF in
-the viewer ZIP.
+The [Windows calculation workflow](../.github/workflows/windows-calculations.yml)
+builds Qt and the CPU runtime, compares energies, forces and trajectories, then
+tests the combined package using a system-only PATH. A passing run publishes
+`OpenMX-Desktop-Windows-x64-CPU`; see [the Japanese quick start](QUICKSTART-ja.md).
+The runtime's version-2 manifest contains per-backend capabilities, executable
+paths and SHA-256 digests; CPU-only packages do not advertise CUDA.
+Each job checks only the capabilities it requests. No external engine is needed.
 
 License: GPL-3.0-or-later. Bundled Qt libraries retain their own license notices.

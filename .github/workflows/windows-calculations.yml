@@ -37,6 +37,8 @@ jobs:
         run: |
           cmake -S desktop/windows/engine -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENMX_ENGINE_POSIX_REFERENCE=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build/native --parallel 4 > build/native/build.log 2>&1 || { tail -100 build/native/build.log; exit 1; }
+          build/native/windows_dense_eigen_test
+          mpiexec -n 2 build/native/windows_dense_eigen_test
           python3 desktop/windows/engine/validate.py build/native/openmx_cpu "$(command -v mpiexec)" build/calculations
   viewer:
     uses: ./.github/workflows/windows-desktop.yml
@@ -98,6 +100,8 @@ jobs:
           export PATH="$PWD/build/mpi:$PATH" MSMPI_BIN="$(cygpath -w "$PWD/build/mpi")"
           export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
           ./build/mpi/mpiexec -n 2 "$(cygpath -w "$PWD/build/native/windows_mpi_numerics.exe")"
+          ./build/native/windows_dense_eigen_test
+          ./build/mpi/mpiexec -n 2 "$(cygpath -w "$PWD/build/native/windows_dense_eigen_test.exe")"
       - name: Run SCF, geometry optimization and dynamics
         shell: msys2 {0}
         run: |

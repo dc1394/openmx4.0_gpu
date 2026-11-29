@@ -22,6 +22,17 @@ extern void pdsyevd_(const char *, const char *, int *, void *, int *, int *, in
 extern void pzheevd_(const char *, const char *, int *, void *, int *, int *, int *,
                     double *, void *, int *, int *, int *, void *, int *, double *, int *, int *, int *, int *, size_t, size_t);
 
+/* The top-level divide-and-conquer drivers call the Householder reduction
+   and backtransform internally, but do not propagate their IINFO. Query
+   those phases too: the driver's advertised workspace can be too small
+   on a grid with few large blocks. */
+#define TRD_ARGS const char *,int *,void *,int *,int *,int *,double *,double *,void *,void *,int *,int *,size_t
+extern void pdsytrd_(TRD_ARGS);
+extern void pzhetrd_(TRD_ARGS);
+#define MTR_ARGS const char *,const char *,const char *,int *,int *,void *,int *,int *,int *,void *,void *,int *,int *,int *,void *,int *,int *,size_t,size_t,size_t
+extern void pdormtr_(MTR_ARGS);
+extern void pzunmtr_(MTR_ARGS);
+
 static void die(const char *where, int info) {
     int rank = -1;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -49,6 +60,20 @@ static int diagonalize(int complex_data, int n, void *a, int *da, double *w, voi
     else
         pdsyevd_("V","U",&n,a,&one,&one,da,w,q,&one,&one,dq,wq,&lw,&iq,&li,&info,1,1);
     if (info) die("workspace query", info);
+    double tri[2]={0,0}, back[2]={0,0}, tau[2]={0,0}, td=0, te=0;
+    if (complex_data) {
+        pzhetrd_("U",&n,a,&one,&one,da,&td,&te,tau,tri,&lw,&info,1);
+        if (info) die("PZHETRD workspace query",info);
+        pzunmtr_("L","U","N",&n,&n,a,&one,&one,da,tau,q,&one,&one,dq,back,&lw,&info,1,1,1);
+        if (info) die("PZUNMTR workspace query",info);
+        wq[0]=fmax(wq[0],n+fmax(tri[0],back[0]));
+    } else {
+        pdsytrd_("U",&n,a,&one,&one,da,&td,&te,tau,tri,&lw,&info,1);
+        if (info) die("PDSYTRD workspace query",info);
+        pdormtr_("L","U","N",&n,&n,a,&one,&one,da,tau,q,&one,&one,dq,back,&lw,&info,1,1,1);
+        if (info) die("PDORMTR workspace query",info);
+        wq[0]=fmax(wq[0],fmax(4.0*n+tri[0],2.0*n+back[0]));
+    }
     void *work = work_array(wq[0], complex_data ? 2*sizeof(double) : sizeof(double), &lw);
     int *iwork = work_array(iq, sizeof(int), &li);
     if (complex_data) {
@@ -140,6 +165,8 @@ static void solve(int z, int n, int nev, void *a, int lda, double *w,
             printf("MATRIX sample=%d n=%d a00=%.12g a11=%.12g a01=%.12g a04=%.12g lambda_min=%.12g lambda_max=%.12g asym=%.3g residual=%.3g orth=%.3g\n",
                    ++samples,n,initial[0],n>1?initial[n+1]:0,n>1?initial[n]:0,n>4?initial[4*n]:0,w[0],w[n-1],asym,resid,orth);
             fflush(stdout);
+            if (!isfinite(resid) || resid>1e-7*(1+fmax(fabs(w[0]),fabs(w[n-1]))) || orth>1e-10)
+                die("application eigenpair residual",-1);
         }
         if (info) die(z ? "PZHEEVD" : "PDSYEVD", info);
         Cblacs_gridexit(ctxt);

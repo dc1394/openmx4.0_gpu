@@ -27,7 +27,8 @@ public:
   QString directory() const { return directory_; }
   QString systemName() const { return systemName_; }
   std::function<void(const QString &)> output;
-  std::function<void(int, bool)> finished;
+  // Process exit, user cancellation, and scientific completion are independent.
+  std::function<void(int, bool, bool)> finished;
 
 private:
   QString verifiedFile(const QJsonObject &item) const;

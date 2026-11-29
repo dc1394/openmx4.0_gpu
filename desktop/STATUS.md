@@ -12,37 +12,33 @@ The requested deliverable is **not complete** until all rows below pass.
 | Independent input/geometry/result code | 35 native C++ cases pass; native DOS analytic regression passes | Upstream examples and analytic geometry/normalization checks |
 | Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass, including functional-family changes | Windows CI run 46253672748 |
 | Native CPU numerical core | Actual scalar core and host DLL build; C ABI, context lifetime and analytic Bessel checks pass | Windows UCRT64 CI run 46253672620; not the full application |
-| CPU SCF and forces | Not ported | Native executable, matching upstream energy and every force component |
+| CPU SCF and forces | Native full application runs; methane energy currently fails the reference check | Match upstream energy and every force component |
 | CUDA SCF and forces | Not ported | Same comparisons on RTX 4070 Ti; actual CUDA execution verified |
-| MPI and multiple GPUs | Launcher implemented; engines absent | Two-rank CPU/CUDA checks and real two-GPU checks; no inference from one GPU |
-| Optimization and NVE/NVT/NPT | Forms and trajectory viewer implemented; native calculations unavailable | Final structures, per-step cells, energies, temperatures, stress and constraints checked |
+| MPI and multiple GPUs | Native MS-MPI launcher and distributed CPU eigenpairs verified; CUDA missing | Two-rank CPU/CUDA checks and real two-GPU checks; no inference from one GPU |
+| Optimization and NVE/NVT/NPT | Native test cases implemented; packaging waits for energy/force and trajectory validation | Final structures, per-step cells, energies, temperatures, stress and constraints checked |
 | Noncollinear/SOC/+U/hybrids | Dedicated input fields; current incompatible combinations rejected | Native numerical regressions for each supported physical mode |
 | Bands/DOS/PDOS/Fermi surfaces | Readers and views implemented; native DOS utility and GUI pipeline implemented | Native SCF-to-output workflow, spin and projection checks |
 | MO output | Output settings and Cube viewer with dataset selection implemented | Native export at requested k points; arbitrary output band selection and complex/spinor components |
-| Portable complete ZIP | Blocked by missing native engines | Clean Windows machine, no WSL or preinstalled OpenMX, all bundled dependencies and license notices |
+| Portable complete ZIP | CPU ZIP gated on numerical and deployed-GUI checks; CUDA bundle unavailable | Clean Windows machine, no WSL or preinstalled OpenMX, all bundled dependencies and license notices |
 
 ## Native engine work
 
-The C++ numerical core now builds as native Windows DLLs using UCRT64/GCC.
-The C ABI numerical probe passes. This does not yet provide the full legacy
-CPU application, MPI, FFTW/ELPA integration or a validated calculation runtime.
+The complete CPU executable compiles and links under UCRT64, including the
+legacy C/Fortran application, the C++ core, FFTW and native block-cyclic
+ScaLAPACK eigensolvers. The private Microsoft MPI runtime can run two
+processes without a system OpenMX installation. The distributed real and
+complex eigenpair test passes. These checks alone do not validate SCF.
 
-The repository's current CUDA application is compiled with NVHPC/OpenACC.
-NVIDIA HPC SDK supports Linux platforms; its CUDA kernels cannot be made
-Windows-native by packaging the Linux executable or ignoring OpenACC pragmas.
-The Windows port needs a CUDA/Windows compiler path with equivalent device
-kernels, host/device lifetime and MPI behavior, plus native C++ core, FFTW,
-BLAS/LAPACK/ScaLAPACK and eigensolver dependencies. The current CPU build also
-uses Unix dependency build tooling, MPI and Fortran libraries.
+[Windows run 46259818375](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46259818375)
+finished a methane SCF but did not reproduce the reference energy. The CPU
+distribution is withheld while the discrepancy is investigated. The same
+run passed the Qt viewer and deployed viewer checks. The validation explicitly
+checks methane energy/forces on one and two ranks, water relaxation, NVE
+energy drift, the NVT thermostat and an evolving NPT cell. After these pass,
+the assembled ZIP must also run SCF, relaxation and MD through Qt.
 
-The development host has MSVC and CMake. Qt 6 development libraries, a Windows
-CUDA toolkit, and a verified native MPI/numerical-library toolchain were not
-found during this task. Direct Git and package downloads are unavailable in
-the execution environment; repository text was retrieved through the connected
-GitHub API. A GitHub Actions Windows build is provided for independent checks.
-
-No fake solver, unverified runtime manifest, WSL fallback, or pre-existing engine
-picker is used to satisfy the missing native runtime.
+The Windows GPU engine and real hardware tests for NVIDIA CUDA and multiple
+GPUs remain outstanding. No release manifest advertises an untested backend.
 
 ## Species defaults
 
