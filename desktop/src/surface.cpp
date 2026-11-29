@@ -27,7 +27,7 @@ std::vector<Triangle> isosurface(const ScalarGrid &g, double level, int channel,
                                  const std::function<bool()> &cancelled) {
   std::size_t size = 1;
   for (auto n : g.n) {
-    if (n < 2 || size > 64000000 / n)
+    if (n < (g.periodic ? 1u : 2u) || size > 64000000 / n)
       throw std::runtime_error("Invalid isosurface grid.");
     size *= n;
   }

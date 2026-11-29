@@ -25,11 +25,11 @@ atomnum 1
 WhatSpecies>
 SpeciesNum 1
 <Spe_Total_CNO
-2
+4
 Spe_Total_CNO>
-MaxL 0
+MaxL 1
 <Spe_Num_CBasis
-2
+1 1
 Spe_Num_CBasis>
 ChemP 0
 <Eigenvalues
@@ -39,10 +39,10 @@ Eigenvalues>
         base.with_suffix(".Dos.val").write_text(metadata, encoding="ascii")
         # Deliberately include CR/LF bytes in an otherwise valid IEEE float.
         # Its complementary second orbital makes the total population one.
-        weight = struct.unpack("<f", bytes.fromhex("000a0d3f"))[0]
+        weight = struct.unpack("<f", bytes.fromhex("000d0a3f"))[0]
         other = struct.unpack("<f", struct.pack("<f", 1 - weight))[0]
-        payload = struct.pack("<iii", 0, 0, 0) + struct.pack("<ff", weight, other)
-        assert b"\n\r" in payload
+        payload = struct.pack("<iii", 0, 0, 0) + struct.pack("<ffff", weight, other, 0, 0)
+        assert b"\r\n" in payload
         base.with_suffix(".Dos.vec").write_bytes(payload)
         for todo in (1, 2):
             result = subprocess.run(

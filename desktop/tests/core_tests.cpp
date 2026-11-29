@@ -339,6 +339,49 @@ int main() {
          }
          near(area, .02);
        }});
+  tests.push_back({"FermiSurfer shifts, ordering and projections", [] {
+                     for (int flag : {0, 1, 2, 3}) {
+                       std::ostringstream text;
+                       text << "2 2 2\n"
+                            << flag << "\n1\n1 0 0\n0 1 0\n0 0 1\n";
+                       for (int i = 0; i < 8; ++i)
+                         text << i << '\n';
+                       for (int i = 0; i < 8; ++i)
+                         text << 100 + i << '\n';
+                       std::istringstream in(text.str());
+                       const auto f = read_frmsf(in);
+                       near(f.bands[0].values[f.bands[0].index(1, 0, 1)], 5);
+                       near(f.bands[0].weights[5], 105);
+                       near(f.bands[0].origin.x, (flag == 0   ? -.25
+                                                  : flag == 1 ? 0
+                                                              : .25) /
+                                                     bohr_angstrom);
+                     }
+                   }});
+  tests.push_back(
+      {"single-point periodic axis extrudes a two-dimensional mesh", [] {
+         ScalarGrid g;
+         g.n = {2, 2, 1};
+         g.periodic = true;
+         g.steps.a = {Vec3{.5, 0, 0}, Vec3{0, .5, 0}, Vec3{0, 0, 1}};
+         g.values = {0, 0, 1, 1};
+         const auto mesh = isosurface(g, .5);
+         require(!mesh.empty(), "Periodic single-point axis was rejected.");
+         double maximum_z = 0;
+         for (const auto &t : mesh)
+           for (const auto &p : t.p)
+             maximum_z = std::max(maximum_z, p.z);
+         near(maximum_z, 1);
+       }});
+  tests.push_back(
+      {"DOS auto-detects spins independently of the current input", [] {
+         std::istringstream in("0 1 -2 3 4\n1 2 -3 4 5\n");
+         const auto p = read_dos_table(in);
+         require(p.curves[1].spin == 1 && p.curves[1].name == "DOS down",
+                 "Spin channels inferred incorrectly.");
+         require(p.curves[2].name.starts_with("integrated"),
+                 "Integrated column mislabeled as DOS.");
+       }});
   int failed = 0;
   for (const auto &[name, run] : tests) {
     try {

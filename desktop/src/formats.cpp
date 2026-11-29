@@ -143,8 +143,9 @@ PlotData read_band(std::istream &in) {
   return result;
 }
 PlotData read_dos_table(std::istream &in, int channels) {
-  if (channels < 1 || channels > 2)
-    throw std::runtime_error("DOS spin channels must be one or two.");
+  if (channels < 0 || channels > 2)
+    throw std::runtime_error(
+        "DOS spin channels must be zero (auto), one or two.");
   PlotData p;
   p.x_label = "E - E_F (eV)";
   p.y_label = "DOS (states/eV)";
@@ -157,6 +158,14 @@ PlotData read_dos_table(std::istream &in, int channels) {
     std::vector<double> v;
     for (const auto &s : t)
       v.push_back(number(s));
+    if (!channels) {
+      if (v.size() == 2 || v.size() == 3)
+        channels = 1;
+      else if (v.size() == 5)
+        channels = 2;
+      else
+        throw std::runtime_error("Cannot infer OpenMX DOS spin columns.");
+    }
     if (v.size() < static_cast<std::size_t>(channels + 1))
       throw std::runtime_error("DOS table has too few columns.");
     if (!columns) {
@@ -165,7 +174,12 @@ PlotData read_dos_table(std::istream &in, int channels) {
         p.curves.push_back(
             {c <= static_cast<std::size_t>(channels)
                  ? (channels == 1 ? "DOS" : (c == 1 ? "DOS up" : "DOS down"))
-                 : "column " + std::to_string(c),
+                 : ((columns == static_cast<std::size_t>(2 * channels + 1))
+                        ? (channels == 1
+                               ? "integrated (states)"
+                               : (c == 3 ? "integrated up (states)"
+                                         : "integrated down (states)"))
+                        : "column " + std::to_string(c)),
              {},
              {},
              channels == 2 ? int((c - 1) % 2) : 0});

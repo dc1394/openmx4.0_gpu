@@ -37,6 +37,7 @@
 #include <QToolBar>
 #include <QToolBox>
 #include <QUrl>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 #include <fstream>
@@ -81,7 +82,7 @@ QString scalarText(QWidget *w) {
   return qobject_cast<QLineEdit *>(w)->text();
 }
 bool on(const std::string &s) {
-  auto t = lower(s);
+  auto t = openmx::desktop::lower(s);
   return t == "on" || t == "yes" || t == "true" || t == "1";
 }
 QTableWidgetItem *item(const QString &s) { return new QTableWidgetItem(s); }
@@ -112,6 +113,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
                   "計算がエラーで終了しました。ログを確認してください。"));
     scanResults(runner_.directory());
     refreshTrajectory();
+    if (code == 0 && !stopped) {
+      const auto metadata =
+          runner_.directory() + "/" + runner_.systemName() + ".Dos.val";
+      if (QFileInfo::exists(metadata))
+        generateDos(metadata);
+    }
   };
   connect(&animation_, &QTimer::timeout, this, [this] {
     if (frames_->maximum() > 0) {
@@ -248,6 +255,8 @@ void MainWindow::buildUi() {
   connect(file->addAction(QString::fromUtf8("表示中の構造をCIFで保存…")),
           &QAction::triggered, this, [this] { exportStructure(true); });
   auto *result = menuBar()->addMenu(QString::fromUtf8("結果"));
+  connect(result->addAction(QString::fromUtf8("DOS・PDOSを生成…")),
+          &QAction::triggered, this, [this] { generateDos(); });
   connect(result->addAction(QString::fromUtf8("結果ファイルを開く…")),
           &QAction::triggered, this, [this] {
             auto p = QFileDialog::getOpenFileName(
@@ -311,7 +320,11 @@ void MainWindow::buildUi() {
   toolbar->addWidget(run_);
   toolbar->addWidget(stop_);
   connect(run_, &QPushButton::clicked, this, [this] { run(); });
-  connect(stop_, &QPushButton::clicked, this, [this] { runner_.stop(); });
+  connect(stop_, &QPushButton::clicked, this, [this] {
+    runner_.stop();
+    if (postProcess_)
+      postProcess_->kill();
+  });
   connect(backend_, qOverload<int>(&QComboBox::currentIndexChanged), this,
           [this] { updateRuntimeStatus(); });
   connect(ranks_, qOverload<int>(&QSpinBox::valueChanged), this,
@@ -424,6 +437,15 @@ void MainWindow::buildUi() {
   auto *ol = new QVBoxLayout(outputs);
   auto *of = new QFormLayout;
   ol->addLayout(of);
+  dosWidth_ = new QDoubleSpinBox;
+  dosWidth_->setRange(.001, 10);
+  dosWidth_->setDecimals(4);
+  dosWidth_->setValue(.1);
+  dosWidth_->setSuffix(" eV");
+  of->addRow(QString::fromUtf8("DOS後処理のGaussian幅"), dosWidth_);
+  pdosAtoms_ = new QLineEdit;
+  pdosAtoms_->setPlaceholderText(QString::fromUtf8("空欄: 全原子、例: 1 2 5"));
+  of->addRow(QString::fromUtf8("PDOSの原子番号"), pdosAtoms_);
   addCheck(of, "Band.dispersion", QString::fromUtf8("バンド分散を出力"));
   addCheck(of, "Dos.fileout", QString::fromUtf8("DOS用データを出力"));
   addCheck(of, "DosGauss.fileout",
@@ -883,7 +905,8 @@ void MainWindow::applyStructure() {
         s.cell.a[std::size_t(r)][std::size_t(j)] =
             number(tableText(cell_, r, j).toStdString());
     s.periodic = s.cell.valid();
-    const bool nc = lower(d.value("scf.SpinPolarization", "off")) == "nc";
+    const bool nc =
+        openmx::desktop::lower(d.value("scf.SpinPolarization", "off")) == "nc";
     s.atoms.clear();
     for (int r = 0; r < atoms_->rowCount(); ++r) {
       Atom at;
@@ -1044,15 +1067,13 @@ void MainWindow::setPlot(PlotView *view, QListWidget *legend, PlotData data,
   QSignalBlocker blocked(legend);
   legend->clear();
   view->setData(std::move(data));
-  const int channels = lower(Document(raw_->toPlainText().toStdString())
-                                 .value("scf.SpinPolarization", "off")) == "on"
-                           ? 2
-                           : 1;
   for (std::size_t i = 0; i < view->data().curves.size(); ++i) {
     auto *entry = new QListWidgetItem(
         QString::fromStdString(view->data().curves[i].name), legend);
     entry->setFlags(entry->flags() | Qt::ItemIsUserCheckable);
-    const bool visible = !dos || i < std::size_t(channels);
+    const auto &name = view->data().curves[i].name;
+    const bool visible = !dos || (!name.starts_with("integrated") &&
+                                  !name.starts_with("column"));
     entry->setCheckState(visible ? Qt::Checked : Qt::Unchecked);
     view->setCurveVisible(int(i), visible);
   }
@@ -1111,12 +1132,7 @@ void MainWindow::openResult(const QString &path) {
       return;
     }
     std::ifstream in(std::filesystem::path(path.toStdWString()));
-    const int channels =
-        lower(Document(raw_->toPlainText().toStdString())
-                  .value("scf.SpinPolarization", "off")) == "on"
-            ? 2
-            : 1;
-    setPlot(dosView_, dosLegend_, read_dos_table(in, channels), true);
+    setPlot(dosView_, dosLegend_, read_dos_table(in), true);
     views_->setCurrentIndex(2);
   } catch (const std::exception &e) {
     showError(QString::fromUtf8(e.what()));
@@ -1273,8 +1289,158 @@ void MainWindow::run() {
     showError(QString::fromUtf8(e.what()));
   }
 }
+void MainWindow::generateDos(const QString &supplied) {
+  if (runner_.running() || postProcess_) {
+    showError(QString::fromUtf8("計算またはDOS後処理が実行中です。"));
+    return;
+  }
+  QString metadata = supplied;
+  if (metadata.isEmpty())
+    metadata = QFileDialog::getOpenFileName(
+        this, QString::fromUtf8("OpenMXのDOSデータ"), resultsDir_,
+        "OpenMX DOS (*.Dos.val)");
+  if (metadata.isEmpty())
+    return;
+  try {
+    const QString vector =
+        metadata.left(metadata.size() - QString(".val").size()) + ".vec";
+    if (!QFileInfo::exists(vector))
+      throw std::runtime_error("The matching .Dos.vec file is missing.");
+    QFile header(metadata);
+    if (!header.open(QIODevice::ReadOnly))
+      throw std::runtime_error("Cannot open DOS metadata.");
+    const Document data(QString::fromUtf8(header.read(262144)).toStdString());
+    const auto mode = number(data.value("mode", "1"));
+    const auto atom_count = number(data.value("atomnum", "0"));
+    if (atom_count < 1 || atom_count > 1000000 ||
+        atom_count != std::floor(atom_count))
+      throw std::runtime_error("Invalid atom count in DOS metadata.");
+    const int atoms = int(atom_count);
+    const auto mesh = tokens(data.value("Kgrid", "1 1 1"));
+    if (mesh.size() != 3)
+      throw std::runtime_error("Invalid DOS k mesh.");
+    bool gamma = true;
+    for (const auto &n : mesh)
+      gamma = gamma && number(n) == 1;
+    QString prefix;
+    if (mode != 5 && mode != 6 && mode != 7 && !gamma)
+      prefix = "2\n";
+    if (mode != 6 && mode != 7)
+      prefix += QString::number(dosWidth_->value(), 'g', 12) + "\n";
+    auto scripts = std::make_shared<QStringList>();
+    scripts->append(prefix + "1\n");
+    std::set<int> selected;
+    const auto chosen = tokens(pdosAtoms_->text().toStdString());
+    if (chosen.empty())
+      for (int i = 1; i <= atoms; ++i)
+        selected.insert(i);
+    else
+      for (const auto &text : chosen) {
+        double n = number(text);
+        if (n < 1 || n > atoms || n != std::floor(n))
+          throw std::runtime_error(
+              "PDOS atom number is outside the structure.");
+        selected.insert(int(n));
+      }
+    if (atoms == 1)
+      scripts->append(prefix + "2\n");
+    else {
+      QString batch;
+      for (int atom : selected) {
+        const auto word = QString::number(atom) + " ";
+        if (batch.size() + word.size() > 900) {
+          scripts->append(prefix + "2\n" + batch + "\n");
+          batch.clear();
+        }
+        batch += word;
+      }
+      if (!batch.isEmpty())
+        scripts->append(prefix + "2\n" + batch + "\n");
+    }
+    const auto directory =
+        QFileInfo(metadata).absolutePath() + "/dos-" +
+        QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + "-" +
+        QUuid::createUuid().toString(QUuid::Id128).left(8);
+    if (!QDir().mkpath(directory) ||
+        !QFile::copy(metadata, directory + "/results.Dos.val") ||
+        !QFile::copy(vector, directory + "/results.Dos.vec"))
+      throw std::runtime_error("Cannot stage DOS data; check free disk space.");
+    const auto executable =
+        QCoreApplication::applicationDirPath() + "/runtime/tools/OpenMXDos.exe";
+    if (!QFileInfo::exists(executable))
+      throw std::runtime_error("The bundled OpenMXDos.exe is missing.");
+    writeFile(directory + "/postprocess.txt",
+              ("source=" + metadata + "\nGaussian_width_eV=" +
+               QString::number(dosWidth_->value(), 'g', 12) +
+               "\nPDOS_atoms=" + pdosAtoms_->text() + "\n")
+                  .toUtf8());
+    auto *process = new QProcess(this);
+    postProcess_ = process;
+    process->setProgram(executable);
+    process->setArguments({"results.Dos.val", "results.Dos.vec"});
+    process->setWorkingDirectory(directory);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    auto index = std::make_shared<int>(0);
+    connect(process, &QProcess::started, this, [process, scripts, index] {
+      process->write(scripts->at(*index).toUtf8());
+      process->closeWriteChannel();
+    });
+    connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {
+      appendLog(QString::fromUtf8(process->readAllStandardOutput()));
+    });
+    connect(process, &QProcess::errorOccurred, this,
+            [this, process](QProcess::ProcessError error) {
+              if (error == QProcess::FailedToStart) {
+                showError(process->errorString());
+                postProcess_.clear();
+                stop_->setEnabled(false);
+                process->deleteLater();
+                updateRuntimeStatus();
+              }
+            });
+    connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+            this,
+            [this, process, scripts, index,
+             directory](int code, QProcess::ExitStatus status) {
+              if (code == 0 && status == QProcess::NormalExit &&
+                  ++*index < scripts->size()) {
+                process->start();
+                return;
+              }
+              postProcess_.clear();
+              stop_->setEnabled(false);
+              updateRuntimeStatus();
+              scanResults(directory);
+              process->deleteLater();
+              if (code != 0 || status != QProcess::NormalExit) {
+                status_->setText(QString::fromUtf8(
+                    "DOS後処理を終了しました。ログと出力を確認してください。"));
+                return;
+              }
+              const auto files =
+                  QDir(directory).entryList({"*.DOS.*"}, QDir::Files);
+              if (files.isEmpty()) {
+                showError(QString::fromUtf8(
+                    "DOS出力が生成されませんでした。ログを確認してください。"));
+                return;
+              }
+              openResult(QDir(directory).filePath(files.first()));
+              status_->setText(
+                  QString::fromUtf8("DOS・原子/軌道別PDOSを生成しました: ") +
+                  directory);
+            });
+    stop_->setEnabled(true);
+    run_->setEnabled(false);
+    views_->setCurrentIndex(3);
+    process->start();
+  } catch (const std::exception &error) {
+    showError(QString::fromUtf8(error.what()));
+  }
+}
+
 void MainWindow::closeEvent(QCloseEvent *e) {
-  if (runner_.running()) {
+  if (runner_.running() ||
+      (postProcess_ && postProcess_->state() != QProcess::NotRunning)) {
     const auto answer = QMessageBox::question(
         this, QString::fromUtf8("計算を停止"),
         QString::fromUtf8("計算を停止して終了しますか？"));
@@ -1283,6 +1449,8 @@ void MainWindow::closeEvent(QCloseEvent *e) {
       return;
     }
     runner_.stop();
+    if (postProcess_)
+      postProcess_->kill();
   }
   if (modified_) {
     const auto answer = QMessageBox::question(

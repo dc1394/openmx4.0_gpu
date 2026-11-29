@@ -7,7 +7,7 @@
 
 namespace openmx::desktop {
 PlotData read_band(std::istream &input);
-PlotData read_dos_table(std::istream &input, int spin_channels = 1);
+PlotData read_dos_table(std::istream &input, int spin_channels = 0);
 struct Cube {
   Structure structure;
   ScalarGrid grid;

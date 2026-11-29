@@ -389,7 +389,8 @@ std::vector<std::string> Document::problems() const {
   try {
     const auto parsed = structure();
     for (const auto &species : parsed.species) {
-      if (!io::parse_basis_spec(species.basis, true))
+      if (!io::parse_basis_spec(species.basis,
+                                species.basis.find('>') != std::string::npos))
         errors.push_back("Select a valid PAO basis for species " +
                          species.name + ".");
       if (species.potential.empty() || species.potential == "UNASSIGNED")

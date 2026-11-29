@@ -9,6 +9,11 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
   /* DosMain opens its binary .Dos.vec with "r". Prevent CR/LF translation. */
   _set_fmode(_O_BINARY);
+  /* Its basename parser recognizes forward slashes on every platform. */
+  for (int i = 1; i < argc; ++i)
+    for (char *p = argv[i]; *p; ++p)
+      if (*p == '\\')
+        *p = '/';
 #endif
   if (argc != 3) {
     fprintf(stderr, "Usage: OpenMXDos file.Dos.val file.Dos.vec\n");

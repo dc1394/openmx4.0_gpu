@@ -4,6 +4,7 @@
 #include "view.hpp"
 #include <QMainWindow>
 #include <QMap>
+#include <QPointer>
 #include <QTimer>
 #include <atomic>
 #include <memory>
@@ -51,6 +52,7 @@ private:
   void showFrame(int frame);
   void scanResults(const QString &directory);
   void run();
+  void generateDos(const QString &metadata = {});
   void updateRuntimeStatus();
   void applyBlock(const QString &key, QPlainTextEdit *editor);
   QLineEdit *addText(QFormLayout *, const QString &key, const QString &label,
@@ -90,6 +92,9 @@ private:
   QTimer animation_, poll_, parseDelay_;
   QCheckBox *follow_ = nullptr;
   QDoubleSpinBox *iso_ = nullptr;
+  QDoubleSpinBox *dosWidth_ = nullptr;
+  QLineEdit *pdosAtoms_ = nullptr;
+  QPointer<QProcess> postProcess_;
   QDoubleSpinBox *fermiShift_ = nullptr;
   QSpinBox *surfaceBand_ = nullptr;
   QCheckBox *firstBz_ = nullptr;

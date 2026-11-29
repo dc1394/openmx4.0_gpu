@@ -51,7 +51,11 @@ if(OPENMX_DESKTOP_BUILD_GUI)
   target_include_directories(OpenMXDesktop PRIVATE app)
   target_link_libraries(OpenMXDesktop PRIVATE openmx_desktop_core Qt6::Widgets Qt6::Concurrent)
   add_custom_command(TARGET OpenMXDesktop POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_CURRENT_SOURCE_DIR}/examples $<TARGET_FILE_DIR:OpenMXDesktop>/examples)
+    ${CMAKE_CURRENT_SOURCE_DIR}/examples $<TARGET_FILE_DIR:OpenMXDesktop>/examples
+    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:OpenMXDesktop>/runtime/tools
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:OpenMXDos>
+      $<TARGET_FILE_DIR:OpenMXDesktop>/runtime/tools/$<TARGET_FILE_NAME:OpenMXDos>)
+  add_dependencies(OpenMXDesktop OpenMXDos)
   if(MSVC)
     target_compile_options(OpenMXDesktop PRIVATE /W4 /utf-8 /permissive-)
   endif()
