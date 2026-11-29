@@ -5,6 +5,32 @@ pseudopotentials and PAO basis sets](#extended-lanthanide-pseudopotentials-and-p
 in `DFT_DATA19`: additional datasets absent from upstream OpenMX 4.0, plus
 updated datasets for elements already supported upstream.
 
+## New in v4.1
+
+OpenMX 4.0 GPU v4.1 adds self-consistent hybrid DFT for CPU, CUDA, and
+HIP/ROCm builds. Set `scf.XcType HSE06` or `scf.XcType PBE0` for collinear
+calculations with the Cluster, Band, DC, DC-LNO, or Krylov solver.
+
+- **Hybrid workflows.** Analytic forces and stress support fixed- and
+  variable-cell relaxation and NVE, NVT, and NPT molecular dynamics. SCF
+  output tracks the number of exact-exchange builds and their convergence.
+- **Parallel calculations and output.** CUDA and HIP batch exact-exchange
+  products and band eigensolves. Band dispersion, molecular orbital grids,
+  DOS, and Fermi surfaces run on parallel CPU and GPU paths. The CPU paths
+  combine MPI, OpenMP, and AVX2 or AVX-512 on supported hosts.
+- **CPU execution and precision.** Selecting `elpa2`, `elpa1`, or `lapack`
+  with `scf.eigen.lib` keeps the full calculation on the CPU, including
+  exact exchange and post-SCF output. Mixed-precision SCF checks convergence
+  in FP64.
+- **Reliability fixes.** VPS projector storage is sized independently of
+  species order. The release improves SCF input validation and output, and
+  preserves the Docker work-directory link across non-root restarts.
+
+[Release notes](https://github.com/dc1394/openmx4.0_gpu/releases/tag/v4.1) ·
+[Changes since v4.0](https://github.com/dc1394/openmx4.0_gpu/compare/v4.0...v4.1)
+
+## Getting started
+
 This repository includes NVIDIA CUDA, AMD HIP and CPU-only builds. Select one
 per build with CMake; the existing NVIDIA `make -C source` workflow also works.
 Single-configuration CMake builds default to `Release`, including the C++ core.
