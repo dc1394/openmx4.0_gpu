@@ -33,7 +33,8 @@ inline int largest_memory_device=-1;
 inline int cudaMemGetInfo(size_t *f,size_t *t) {*f=memory_free;*t=size_t(1)<<40;if(largest_memory_device<device)largest_memory_device=device;return 0;}
 
 inline int copy2d_h2d=0,copy_h2d=0,fail_h2d=0,sync_error=0;
-inline int cudaGetDevice(int *p) {*p=device;return 0;}
+inline thread_local unsigned device_queries=0;
+inline int cudaGetDevice(int *p) {++device_queries;*p=device;return 0;}
 inline int cudaSetDevice(int d) {device=d;return 0;}
 inline int cudaGetDeviceCount(int *p) {++queries;*p=visible;return 0;}
 inline int cudaDeviceGetAttribute(int *p,int,int) {*p=ratio;return 0;}
@@ -279,6 +280,13 @@ int main() {
  aux_dense_scope=openmx_mgpu_scope_enter(1);
  CHECK(!openmx_mgpu_scope_active());
  openmx_mgpu_scope_leave(aux_dense_scope);
+ // The Band diagnostic must not ask the runtime for a device on a CPU run.
+ level_stdout=2;
+ const unsigned queries_before=device_queries;
+ const auto cpu_band_scope=openmx_mgpu_band_scope_enter(1,4,0);
+ CHECK(!openmx_mgpu_scope_active() && device_queries==queries_before);
+ openmx_mgpu_band_scope_leave(cpu_band_scope);
+ level_stdout=0;
  scf_eigen_lib_flag_input=GPUSOLVER;
  openmx_mgpu_configure_auxiliary(0);CHECK(openmx_mgpu_pool_devices(auxiliary,64)==0);
  // Capacity planning never visits a GPU beyond either configured limit.

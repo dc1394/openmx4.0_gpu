@@ -450,7 +450,7 @@
          hipblasZtrmm(
 --- a/interface_hip/ozaki2.cpp	1970-01-01 09:00:00.000000000 +0900
 +++ b/interface_hip/ozaki2.cpp	2026-09-22 14:14:53.379462776 +0900
-@@ -0,0 +1,1003 @@
+@@ -0,0 +1,1005 @@
 +/*
 +    -- MAGMA (version 2.10.0) --
 +       Univ. of Tennessee, Knoxville
@@ -1038,6 +1038,8 @@
 +magma_ozaki2_release_workspaces( void )
 +{
 +    std::lock_guard<std::mutex> lock( g_mutex );
++    if (g_entries.empty())
++        return;
 +    int  cur      = 0;
 +    bool have_cur = (hipGetDevice( &cur ) == hipSuccess);
 +    for (auto& kv : g_entries) {

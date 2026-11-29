@@ -86,7 +86,8 @@ int positive_env(int id, int fallback)
 
 bool verbose()
 {
-    return positive_env(OPENMX_ENV_MGPU_VERBOSE, 0) != 0 || OPENMX_STDOUT_LEVEL(2);
+    return openmx_gpu_run_enabled() &&
+           (positive_env(OPENMX_ENV_MGPU_VERBOSE, 0) != 0 || OPENMX_STDOUT_LEVEL(2));
 }
 
 const char *backend_name(Backend backend)

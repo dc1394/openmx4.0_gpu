@@ -858,6 +858,13 @@ void Input_std(char *file, OpenMXCoreContext *core)
     scf_eigen_lib_flag = GPUSOLVER;
   }
 
+  /* The main dense solvers diagonalize block-cyclic matrices with ELPA. */
+  if (scf_eigen_lib_flag == 0 && (Solver == 2 || Solver == 3 || Solver == 12)) {
+    scf_eigen_lib_flag = ELPA2;
+    if (myid == Host_ID && 0 < level_stdout)
+      printf("<Input_std> The distributed eigensolver uses ELPA2 for scf.eigen.lib=lapack.\n");
+  }
+
   /* gpusolver2 = gpusolver + distributed multi-GPU cluster diagonalization
      (ELPA GPU kernels + COSMA).  Outside the mainline cluster solvers
      everything must behave exactly like gpusolver, so the flag is folded to

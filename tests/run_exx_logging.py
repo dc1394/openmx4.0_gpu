@@ -76,6 +76,7 @@ def main():
     cases = [('summary', 1, 0, False), ('file-detail', 0, 2, False), ('stdout-detail', 2, 1, False)]
     if gpu:
         cases.extend([('cpu-exchange', 1, 1, True), ('forced-cpu', 2, 2, False)])
+    cases.append(('distributed-lapack', 2, 2, False))
 
     reference = None
     for name, stdout_level, file_level, fallback in cases:
@@ -86,12 +87,13 @@ def main():
         if fallback:
             case_settings['scf.exx.gpu.min.work'] = '1e30'
             case_env['OPENMX_BAND_GPU_DIAG'] = '0'
-        if name == 'forced-cpu':
-            case_settings.update({'scf.eigen.lib': 'elpa2', 'scf.mgpu.enable': 'on'})
+        cpu_solver = {'forced-cpu': 'elpa2', 'distributed-lapack': 'lapack'}.get(name)
+        if cpu_solver:
+            case_settings.update({'scf.eigen.lib': cpu_solver, 'scf.mgpu.enable': 'on'})
             case_env['OPENMX_GPU_WORKERS'] = '1'
             if args.backend == 'hip':
                 case_env['OPENMX_ZHEEVD_SELFTEST'] = '1'
-        case_gpu = gpu and name != 'forced-cpu'
+        case_gpu = gpu and cpu_solver is None
         (folder / 'input.dat').write_text(input_text(template, case_settings))
         run_log = folder / 'run.log'
         with run_log.open('w') as log:
@@ -106,8 +108,11 @@ def main():
         report = folder / 'result.out'
         check_output(run_log, stdout_level, case_gpu, fallback)
         check_output(report, max(file_level, 1), case_gpu, fallback)
-        if name == 'forced-cpu':
-            assert '[ZHEEVD_SELFTEST]' not in run_log.read_text(), run_log
+        if cpu_solver:
+            log_text = run_log.read_text()
+            assert '[ZHEEVD_SELFTEST]' not in log_text and '(GPU-accelerated)' not in log_text, run_log
+            if cpu_solver == 'lapack':
+                assert 'The distributed eigensolver uses ELPA2 for scf.eigen.lib=lapack.' in log_text, run_log
         report_text = report.read_text()
         energies = [number(rf'^\s+{key}\.\s+(-?\d+\.\d+)', report_text) for key in ('Utot', 'Uexx')]
         forces = forces_of(folder, 'result')

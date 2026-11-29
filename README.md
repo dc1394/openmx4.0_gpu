@@ -485,7 +485,9 @@ scf.eigen.lib             gpusolver     # default=gpusolver
 
 Select `elpa2`, `elpa1`, or `lapack` to run the entire calculation on the CPU,
 including exact exchange, force and stress calculations, and post-SCF
-output. These selections also apply when `OPENMX_GPU=1`.
+output. These selections also apply when `OPENMX_GPU=1`. The `Cluster`,
+`Band`, and `Cluster-LNO` solvers use ELPA2 for a `lapack` request to
+diagonalize their block-cyclic matrices.
 
 ```ini
 scf.eigen.lib             elpa2         # CPU (ELPA2) paths

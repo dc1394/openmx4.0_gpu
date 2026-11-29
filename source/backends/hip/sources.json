@@ -298,9 +298,7 @@
     "openmx_gpu_arch_policy.h": "include/openmx_gpu_arch_policy.h",
     "openmx_magma_lock.h": "include/openmx_magma_lock.h",
     "openmx_target.h": "include/openmx_target.h",
-    "set_hip_default_device_from_local_rank.c": "src/set_hip_default_device_from_local_rank.c",
     "set_hip_default_device_from_local_rank.h": "include/set_hip_default_device_from_local_rank.h",
-    "set_openmp_device_from_local_rank.c": "src/set_openmp_device_from_local_rank.c",
     "set_openmp_device_from_local_rank.h": "include/set_openmp_device_from_local_rank.h"
   },
   "makefile": "Makefile",
@@ -709,9 +707,7 @@
     "run.dat": "6cd6f32d91a5fb368fb9c5a73deabac4d82a474335e847ada437981cc5ebc68d",
     "sep_mpi": "568236f703e5a4a032395520b027e719fc4bcd5043cf5cfb759f866061f8a8b3",
     "sep_mpi.prl": "83a81304bbcde9cd7e462976ed29b326d35346f70b9605ffce9624a8c0b80550",
-    "set_hip_default_device_from_local_rank.c": "bd06a5e9a661c9bdb15bf45e98534518a7ceafaf723c97fa9e4154767597b4e7",
     "set_hip_default_device_from_local_rank.h": "39bd9dbe15d2e4cade99b646d816aeda3dc02175384f6f0587fc874b0947836d",
-    "set_openmp_device_from_local_rank.c": "3dba462ed814fcff223bba98227b660a6550061b2b95e15aafc080dd027e7f6d",
     "set_openmp_device_from_local_rank.h": "31d490d7bf23a6a2587f9eac3ad7c9d67f688fa1bfdebefeb90c46d61002a836",
     "spectra.c": "25d18ab5e80be7e1dca067ef3780451b9b8c58f010c1e45e88c648258df3bbfc",
     "test_cp.c": "40b0ed9fb0103186ceeb3ca9fa14cf12aedbe93465f68134f2da45bd653031f0",
@@ -1167,6 +1163,8 @@
     "openmx_exact_exchange_hip.h": "src/openmx_exact_exchange_hip.h",
     "exact_exchange_device_hip.cu": "src/exact_exchange_device_hip.cu",
     "Set_XC_Grid.c": "src/Set_XC_Grid.c",
-    "set_xc_grid_hip.cu": "src/set_xc_grid_hip.cu"
+    "set_xc_grid_hip.cu": "src/set_xc_grid_hip.cu",
+    "set_hip_default_device_from_local_rank.c": "src/set_hip_default_device_from_local_rank.c",
+    "set_openmp_device_from_local_rank.c": "src/set_openmp_device_from_local_rank.c"
   }
 }
