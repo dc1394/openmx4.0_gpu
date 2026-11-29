@@ -20,3 +20,11 @@ Studio development tools, which are required only to rebuild the application.
 
 FermiSurfer input documentation was consulted for format compatibility. No
 FermiSurfer code is redistributed in this application.
+
+The separate native CPU distribution contains the repository's OpenMX engine,
+Kokkos 5.2.2, the unmodified DFT_DATA19 PAO and VPS files, and the UCRT64
+OpenBLAS, ScaLAPACK, FFTW and compiler runtime DLLs. Their versions and
+notices are in `runtime/build-packages.txt` and `runtime/licenses`. The
+matching FFTW source, MSYS2 recipe and patches are under `sources`.
+Microsoft MPI comes from the MIT-licensed conda-forge build of Microsoft's
+source; `runtime/mpi/SOURCE.txt` records its exact package and SHA-256.

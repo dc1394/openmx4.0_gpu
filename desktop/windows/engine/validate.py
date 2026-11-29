@@ -88,7 +88,11 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
     out=(directory/"result.out").read_text(encoding="utf-8",errors="replace")
     require(re.search(r"using\s+"+str(ranks)+r"\s+MPI processes",out), "Wrong MPI world size")
     require("Windows CPU distributed eigensolver: ScaLAPACK" in log, "Expected native CPU backend")
-    es=energies(out); frames=trajectory(directory/"result.md")
+    es=energies(out)
+    print(case, "energy components / last SCF history:", flush=True)
+    for line in out.splitlines():
+        if re.match(r"^\s*(?:U[a-zA-Z0-9]+\.|SCF=|Total Spin Moment|Sum of MulP)",line): print(line)
+    frames=trajectory(directory/"result.md")
     require(es and len(es)==len(frames) and all(map(math.isfinite,es)), "Missing energies/frames")
     # MD writes per-step coordinates/forces to .md; optimization/SCF
     # additionally writes the final coordinates.forces block to .out.

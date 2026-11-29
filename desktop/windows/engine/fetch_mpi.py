@@ -3,8 +3,6 @@ The end user needs neither a Conda environment nor an installed MPI service.
 Run at build time under MSYS2 with bsdtar; no installer or registry changes.
 """
 import hashlib
-import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -13,15 +11,10 @@ from urllib.request import urlopen
 from zipfile import ZipFile
 
 def main(dest):
-    meta = json.load(urlopen("https://api.anaconda.org/package/conda-forge/msmpi", timeout=45))
-    packages = [p for p in meta["files"] if p["version"] == "10.1.1"
-                and p["basename"].startswith("win-64/") and p["basename"].endswith(".conda")
-                and p["attrs"]["build_number"] in (8, 9)]
-    item = max(packages, key=lambda p: p["attrs"]["build_number"])
-    name = item["basename"]
+    name = "win-64/msmpi-10.1.1-h10f94be_9.conda"
     payload = urlopen("https://conda.anaconda.org/conda-forge/" + name, timeout=90).read()
     sha = hashlib.sha256(payload).hexdigest()
-    if not item.get("sha256") or sha != item["sha256"]:
+    if sha != "8beb4a5e31b4f235d5792d72c3a5329915886b9c84cef4df5e2b9ed1ee3701f1":
         raise ValueError("MS-MPI archive checksum mismatch")
     dest.mkdir(parents=True, exist_ok=True)
     print(name, sha, flush=True)

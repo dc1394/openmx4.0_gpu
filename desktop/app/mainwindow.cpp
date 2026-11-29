@@ -9,6 +9,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -104,16 +105,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
     appendLog(QString::fromUtf8("\n計算プロセス終了: ") +
               QString::number(code) +
               (stopped ? QString::fromUtf8("（停止しました）") : QString()));
-    status_->setText(
-        stopped ? QString::fromUtf8(
-                      "計算を停止しました。保存済みの出力を確認できます。")
-        : code == 0
-            ? QString::fromUtf8("計算プロセスが終了しました。収束の判定は軌跡と"
-                                "ログを確認してください。")
-            : QString::fromUtf8(
-                  "計算がエラーで終了しました。ログを確認してください。"));
+    status_->setText(runner_.resultMessage());
     scanResults(runner_.directory());
     refreshTrajectory();
+    if (!stopped && trajectory_ && trajectory_->size() > 0) {
+      frames_->setValue(frames_->maximum());
+      views_->setCurrentIndex(0);
+    }
     if (code == 0 && !stopped) {
       const auto metadata =
           runner_.directory() + "/" + runner_.systemName() + ".Dos.val";
@@ -255,6 +253,15 @@ void MainWindow::buildUi() {
           &QAction::triggered, this, [this] { exportStructure(false); });
   connect(file->addAction(QString::fromUtf8("表示中の構造をCIFで保存…")),
           &QAction::triggered, this, [this] { exportStructure(true); });
+  auto *examples = file->addMenu(QString::fromUtf8("計算例"));
+  const std::pair<const char *, const char *> samples[] = {
+    {"メタン：SCF", "Methane.dat"}, {"水：構造最適化", "H2O.dat"},
+    {"水：NVE分子動力学", "H2O_NVE.dat"}, {"水：NVT分子動力学", "H2O_NVT.dat"},
+    {"シリコン：NPT分子動力学", "Si_NPT.dat"}};
+  for (auto [label, name] : samples)
+    connect(examples->addAction(QString::fromUtf8(label)), &QAction::triggered, this, [this, name] {
+      openInput(QCoreApplication::applicationDirPath() + "/examples/" + name);
+    });
   auto *result = menuBar()->addMenu(QString::fromUtf8("結果"));
   connect(result->addAction(QString::fromUtf8("DOS・PDOSを生成…")),
           &QAction::triggered, this, [this] { generateDos(); });
@@ -330,6 +337,7 @@ void MainWindow::buildUi() {
           [this] { updateRuntimeStatus(); });
   connect(ranks_, qOverload<int>(&QSpinBox::valueChanged), this,
           [this] { updateRuntimeStatus(); });
+  connect(devices_, &QLineEdit::textChanged, this, [this] { updateRuntimeStatus(); });
   auto *central = new QWidget;
   auto *layout = new QVBoxLayout(central);
   layout->setContentsMargins(10, 8, 10, 8);
@@ -374,8 +382,8 @@ void MainWindow::buildUi() {
             {"Cluster", "Band", "DC", "DC-LNO", "Krylov"}, "Cluster");
   addChoice(
       scfForm, "scf.eigen.lib", QString::fromUtf8("対角化"),
-      {"elpa2", "elpa1", "lapack", "gpusolver", "gpusolver2", "gpusolver3"},
-      "elpa2");
+      {"scalapack", "elpa2", "elpa1", "lapack", "gpusolver", "gpusolver2", "gpusolver3"},
+      "scalapack");
   addText(scfForm, "scf.maxIter", QString::fromUtf8("最大SCF回数"), "100");
   addText(scfForm, "scf.criterion", QString::fromUtf8("SCF収束値 (Ha)"),
           "1e-6");
@@ -1273,7 +1281,7 @@ void MainWindow::showFrame(int frame) {
         QString::number(trajectory_->size()) +
         "   t=" + QString::number(f.time_fs, 'g', 8) +
         " fs   E=" + QString::number(f.energy_ha, 'g', 12) +
-        " Ha   T=" + QString::number(f.temperature_k, 'g', 7) + " K   " +
+        " Ha" + (std::isfinite(f.temperature_k) ? "   T=" + QString::number(f.temperature_k, 'g', 7) + " K" : QString()) + "   " +
         (f.scf_converged ? QString::fromUtf8("SCF収束")
                          : QString::fromUtf8("SCF収束未確認")));
     if (frame == 0)
@@ -1312,11 +1320,13 @@ void MainWindow::scanResults(const QString &dir) {
 void MainWindow::updateRuntimeStatus() {
   if (!runtime_)
     return;
-  const auto problem =
-      runner_.runtimeProblem(backend_->currentIndex() == 1, ranks_->value());
+  const Document doc(raw_ ? raw_->toPlainText().toStdString() : std::string{});
+  const auto problem = runner_.runtimeProblem(backend_->currentIndex() == 1, ranks_->value(), &doc,
+                                              devices_->text().count(',') + 1);
   runtime_->setText(
       problem.isEmpty()
-          ? QString::fromUtf8("同梱のWindows計算本体を検査しました。")
+          ? (backend_->currentIndex() ? QString::fromUtf8("同梱CUDAエンジンで計算できます。")
+                                      : QString::fromUtf8("同梱CPUエンジンで計算できます（MS-MPI・ScaLAPACK）。"))
           : problem);
   run_->setEnabled(problem.isEmpty() && geometryValid_ && !runner_.running() &&
                    !postProcess_);
@@ -1344,20 +1354,67 @@ void MainWindow::run() {
     options.threads = threads_->value();
     options.devices = devices_->text();
     options.outputRoot = root;
-    runStructure_ = d.structure();
-    trajectory_.reset();
-    cube_.reset();
-    fermi_.reset();
-    structureView_->clearSurface();
-    structureView_->setStructure(runStructure_, false);
-    runner_.start(d, options);
-    stop_->setEnabled(true);
-    updateRuntimeStatus();
-    poll_.start();
-    views_->setCurrentIndex(3);
+    startCalculation(d, options);
   } catch (const std::exception &e) {
     showError(QString::fromUtf8(e.what()));
   }
+}
+void MainWindow::startCalculation(const Document &d, const RunOptions &options) {
+  runStructure_ = d.structure();
+  trajectory_.reset();
+  cube_.reset();
+  fermi_.reset();
+  structureView_->clearSurface();
+  structureView_->setStructure(runStructure_, false);
+  runner_.start(d, options);
+  stop_->setEnabled(true);
+  updateRuntimeStatus();
+  poll_.start();
+  views_->setCurrentIndex(3);
+}
+bool MainWindow::verifyCalculation(const QString &input, const QString &outputRoot, int ranks) {
+  openInput(input);
+  if (!geometryValid_ || runner_.running() || ranks < 1) return false;
+  ranks_->setValue(ranks);
+  threads_->setValue(2);
+  updateRuntimeStatus();
+  if (!run_->isEnabled()) return false;
+  Document d(raw_->toPlainText().toStdString());
+  QEventLoop wait;
+  QTimer timeout;
+  timeout.setSingleShot(true);
+  bool success = false;
+  auto previous = runner_.finished;
+  runner_.finished = [&](int code, bool stopped) {
+    previous(code, stopped);
+    if (code == 0 && !stopped && trajectory_ && trajectory_->size() > 0 &&
+        frames_->value() == int(trajectory_->size()) - 1) {
+      const auto last = trajectory_->frame(trajectory_->size() - 1);
+      const auto &shown = structureView_->structure();
+      success = last.scf_converged && std::isfinite(last.energy_ha) &&
+                shown.atoms.size() == last.structure.atoms.size() && !shown.atoms.empty();
+      for (std::size_t i = 0; success && i < shown.atoms.size(); ++i)
+        success = norm(shown.atoms[i].position - last.structure.atoms[i].position) < 1e-9;
+      if (success && trajectory_->size() > 1) {
+        frames_->setValue(0);
+        success = frames_->value() == 0 && frameInfo_->text().contains("1 / ");
+        frames_->setValue(frames_->maximum());
+      }
+    }
+    wait.quit();
+  };
+  connect(&timeout, &QTimer::timeout, &wait, [&] { runner_.stop(); wait.quit(); });
+  try {
+    RunOptions options;
+    options.ranks = ranks; options.threads = 2; options.outputRoot = outputRoot;
+    startCalculation(d, options);
+    timeout.start(480000);
+    wait.exec();
+  } catch (const std::exception &e) {
+    appendLog(QString::fromUtf8(e.what()));
+  }
+  runner_.finished = previous;
+  return success;
 }
 void MainWindow::generateDos(const QString &supplied) {
   if (runner_.running() || postProcess_) {

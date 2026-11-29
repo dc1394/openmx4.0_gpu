@@ -10,6 +10,9 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QUuid>
+#include <QJsonObject>
+#include <cmath>
+#include <limits>
 #ifdef Q_OS_WIN
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -109,8 +112,10 @@ Runner::Runner(QObject *parent)
               windowsJob_ = nullptr;
             }
 #endif
+            const int exitCode = status == QProcess::NormalExit ? code : -1;
+            const bool complete = assess(exitCode, stopped_);
             if (finished)
-              finished(status == QProcess::NormalExit ? code : -1, stopped_);
+              finished(complete || exitCode != 0 ? exitCode : -1, stopped_);
           });
   connect(&process_, &QProcess::errorOccurred, this,
           [this](QProcess::ProcessError error) {
@@ -118,6 +123,7 @@ Runner::Runner(QObject *parent)
               output(process_.errorString() + "\n");
             if (error == QProcess::FailedToStart) {
               log_.close();
+              assess(-1, false);
               if (finished)
                 finished(-1, false);
             }
@@ -157,34 +163,47 @@ QString Runner::verifiedFile(const QJsonObject &item) const {
     fail(QString::fromUtf8("同梱ファイルの検査に失敗しました: ") + relative);
   return path;
 }
-QString Runner::runtimeProblem(bool cuda, int ranks) const {
-  try {
-    if (manifest_.value("format").toInt() != 1 ||
-        manifest_.value("validation").toString() != "passed")
-      return QString::fromUtf8("検証済みのWindows計算本体が同梱されていません。"
-                               "このビルドでは計算を開始できません。");
-    const auto engine = manifest_.value(cuda ? "cuda" : "cpu").toObject();
-    (void)verifiedFile(engine);
-    const auto features = engine.value("features").toArray();
-    for (const QString &feature :
-         {"scf", "relaxation", "variable-cell", "nve", "nvt", "npt",
-          "noncollinear", "soc", "dft-u", "hybrid-collinear", "bands", "dos",
-          "pdos", "mo"})
-      if (!features.contains(feature))
-        return QString::fromUtf8("同梱計算本体で未検証の機能: ") + feature;
-    if (ranks > 1)
-      (void)verifiedFile(manifest_.value("mpi").toObject());
-    if (cuda && !features.contains("multi-gpu"))
-      return QString::fromUtf8("同梱CUDA計算本体は複数GPUで未検証です。");
-    return {};
-  } catch (const std::exception &e) {
-    return QString::fromUtf8(e.what());
+QString Runner::runtimeProblem(bool cuda, int ranks, const Document *doc, int gpuCount) const {
+  if (manifest_.value("format").toInt() != 2 || manifest_.value("validation").toString() != "passed")
+    return QString::fromUtf8("この配布物には検証済みのWindows計算本体がありません。");
+  const auto engine = manifest_.value(cuda ? "cuda" : "cpu").toObject();
+  if (engine.isEmpty())
+    return cuda ? QString::fromUtf8("この版にはCUDAエンジンが同梱されていません。")
+                : QString::fromUtf8("CPUエンジンが同梱されていません。");
+  QStringList required;
+  if (ranks > 1) required << "mpi";
+  if (cuda && gpuCount > 1) required << "multi-gpu";
+  if (doc) {
+    const auto val = [doc](const char *key, const char *fallback) {
+      return QString::fromStdString(lower(doc->value(key, fallback)));
+    };
+    const auto enabled = [&](const char *key) {
+      const auto v = val(key, "off");
+      return v == "on" || v == "yes" || v == "true" || v == "1";
+    };
+    required << "md:" + val("MD.Type","nomd")
+             << "solver:" + val("scf.EigenvalueSolver","cluster")
+             << "spin:" + val("scf.SpinPolarization","off")
+             << "xc:" + val("scf.XcType","gga-pbe");
+    if (enabled("scf.SpinOrbit.Coupling")) required << "soc";
+    if (enabled("scf.Hubbard.U")) required << "dft-u";
+    if (enabled("Band.dispersion")) required << "bands";
+    if (enabled("Dos.fileout") || enabled("DosGauss.fileout")) required << "dos";
+    if (enabled("MO.fileout")) required << "mo";
+    if (enabled("scf.restart"))
+      return QString::fromUtf8("新しい計算フォルダーには再開データがありません。scf.restart を off にしてください。");
   }
+  const auto features = engine.value("features").toArray();
+  for (const auto &feature : required)
+    if (!features.contains(feature))
+      return QString::fromUtf8("この計算本体で未検証の設定: ") + feature;
+  // SHA-256 is checked at launch, not on every keystroke in the GUI.
+  return {};
 }
 void Runner::start(const Document &original, const RunOptions &options) {
   if (running())
     fail(QString::fromUtf8("計算は実行中です。"));
-  const auto error = runtimeProblem(options.cuda, options.ranks);
+  const auto error = runtimeProblem(options.cuda, options.ranks, &original, options.devices.count(',') + 1);
   if (!error.isEmpty())
     fail(error);
   const auto problems = original.problems();
@@ -192,7 +211,25 @@ void Runner::start(const Document &original, const RunOptions &options) {
     throw std::runtime_error(problems.front());
   if (options.ranks < 1 || options.threads < 1)
     fail(QString::fromUtf8("MPIとOpenMPの並列数は1以上にしてください。"));
+  if (options.outputRoot.trimmed().isEmpty())
+    fail(QString::fromUtf8("計算結果の保存先がありません。"));
+  const auto engineInfo = manifest_.value(options.cuda ? "cuda" : "cpu").toObject();
+  const auto engine = verifiedFile(engineInfo);
+  const auto launcher = options.ranks > 1 ? verifiedFile(manifest_.value("mpi").toObject()) : QString();
+  if (options.cuda && !QRegularExpression("^[0-9]+(,[0-9]+)*$").match(options.devices).hasMatch())
+    fail(QString::fromUtf8("GPU番号は 0 または 0,1 の形式で指定してください。"));
   Document run = original;
+  // Match the visible editor defaults when an imported file omits these
+  // keys. The legacy parser's first solver is the obsolete Recursion.
+  if (run.value("scf.EigenvalueSolver").empty()) run.set("scf.EigenvalueSolver", "Cluster");
+  if (run.value("scf.XcType").empty()) run.set_functional("GGA-PBE");
+  mode_ = QString::fromStdString(lower(run.value("MD.Type", "nomd")));
+  forceCriterion_ = number(run.value("MD.Opt.criterion", "0.0003"));
+  plannedSteps_ = mode_ == "nomd" ? 1 : QString::fromStdString(run.value("MD.maxIter", "1")).toInt();
+  if (plannedSteps_ < 1) fail(QString::fromUtf8("最大ステップ数には正の整数を指定してください。"));
+  normalBanner_ = false;
+  bannerTail_.clear();
+  resultMessage_.clear();
   const auto structure = run.structure();
   systemName_ = QString::fromStdString(run.value("System.Name", "openmx"));
   systemName_.replace(QRegularExpression("[^A-Za-z0-9_-]"), "_");
@@ -227,7 +264,7 @@ void Runner::start(const Document &original, const RunOptions &options) {
   run.set("DATA.PATH", "data");
   run.set("level.of.stdout", "2");
   if (!options.cuda)
-    run.set("scf.eigen.lib", "elpa2");
+    run.set("scf.eigen.lib", engineInfo.value("eigensolver").toString().toStdString());
   else if (!QString::fromStdString(run.value("scf.eigen.lib", "gpusolver"))
                 .startsWith("gpusolver"))
     run.set("scf.eigen.lib", "gpusolver");
@@ -256,29 +293,24 @@ void Runner::start(const Document &original, const RunOptions &options) {
   auto env = QProcessEnvironment::systemEnvironment();
   env.insert("OMP_NUM_THREADS", QString::number(options.threads));
   env.insert("OMP_DYNAMIC", "FALSE");
+  env.insert("OPENBLAS_NUM_THREADS", "1");
+  env.insert("MSMPI_BIN", QDir::toNativeSeparators(root_ + "/runtime/mpi"));
   env.insert("PATH", root_ + "/runtime/mpi;" + root_ + "/runtime/" +
                          (options.cuda ? "cuda" : "cpu") + ";" +
                          env.value("PATH"));
   if (options.cuda) {
-    if (!QRegularExpression("^[0-9]+(,[0-9]+)*$")
-             .match(options.devices)
-             .hasMatch())
-      fail(QString::fromUtf8(
-          "GPU番号は 0 または 0,1 の形式で指定してください。"));
     env.insert("CUDA_VISIBLE_DEVICES", options.devices);
   } else
     env.insert("OPENMX_GPU", "0");
   process_.setProcessEnvironment(env);
   process_.setWorkingDirectory(directory_);
-  const auto engine =
-      verifiedFile(manifest_.value(options.cuda ? "cuda" : "cpu").toObject());
   QStringList args;
   if (options.ranks > 1) {
-    process_.setProgram(verifiedFile(manifest_.value("mpi").toObject()));
+    process_.setProgram(launcher);
     args << "-n" << QString::number(options.ranks) << engine;
   } else
     process_.setProgram(engine);
-  args << "input.dat";
+  args << "input.dat" << "-nt" << QString::number(options.threads);
   process_.setArguments(args);
   if (output)
     output(QString::fromUtf8("計算フォルダー: ") + directory_ + "\n");
@@ -288,12 +320,89 @@ void Runner::consume() {
   const auto bytes = process_.readAllStandardOutput();
   if (bytes.isEmpty())
     return;
+  const auto tail = bannerTail_ + bytes;
+  normalBanner_ = normalBanner_ || tail.contains("The calculation was normally finished.");
+  bannerTail_ = tail.right(64);
   if (log_.isOpen()) {
     log_.write(bytes);
     log_.flush();
   }
   if (output)
     output(decoder_(bytes));
+}
+// The legacy executable also returns 0 for some input errors and when a
+// maximum iteration count is reached. Read scientific outcomes independently.
+bool Runner::assess(int code, bool stopped) {
+  const QString stem = directory_ + "/" + systemName_;
+  int records = 0, frames = 0, unconverged = 0;
+  bool intact = true;
+  double energy = 0, force = 0;
+  QFile ene(stem + ".ene"), md(stem + ".md");
+  if (ene.open(QIODevice::ReadOnly)) {
+    while (!ene.atEnd()) {
+      const auto line = ene.readLine().simplified();
+      if (line.isEmpty()) continue;
+      const auto v = line.split(' ');
+      bool goodE = false, goodF = false, goodStep = false;
+      if (v.size() < 30) { intact = false; break; }
+      const int step = v[0].toInt(&goodStep);
+      energy = v[14].toDouble(&goodE); // OpenMX iterout_md.c, column 15
+      force = v[29].toDouble(&goodF);  // maximum free-atom force, column 30
+      if (!goodStep || step != records + 1 || !goodE || !goodF ||
+          !std::isfinite(energy) || !std::isfinite(force)) { intact = false; break; }
+      ++records;
+    }
+  }
+  if (md.open(QIODevice::ReadOnly)) {
+    while (!md.atEnd()) {
+      const auto count = md.readLine().trimmed();
+      if (count.isEmpty()) continue;
+      bool ok = false;
+      const int atoms = count.toInt(&ok);
+      if (!ok || atoms < 1 || atoms > 1000000 || md.atEnd()) { intact = false; break; }
+      const auto title = md.readLine().simplified().split(' ');
+      if (!title.contains("scf_conv=1")) ++unconverged;
+      for (int i = 0; i < atoms; ++i) {
+        if (md.atEnd() || md.readLine().trimmed().isEmpty()) { intact = false; break; }
+      }
+      if (!intact) break;
+      ++frames;
+    }
+  }
+  QString state;
+  if (stopped) {
+    state = "stopped"; resultMessage_ = QString::fromUtf8("計算を停止しました。");
+  } else if (code != 0 || !normalBanner_ || !intact || frames == 0 ||
+             records != frames || !QFileInfo::exists(stem + ".out")) {
+    state = "failed"; resultMessage_ = QString::fromUtf8("計算を完了できませんでした。console.log を確認してください。");
+  } else if (unconverged) {
+    state = "scf-not-converged";
+    resultMessage_ = QString::fromUtf8("%1 ステップでSCFが未収束です。").arg(unconverged);
+  } else if (mode_ == "nomd") {
+    state = "complete"; resultMessage_ = QString::fromUtf8("SCFが収束しました。");
+  } else if (mode_ == "opt") {
+    const bool converged = force < forceCriterion_;
+    state = converged ? "complete" : "force-not-converged";
+    resultMessage_ = (converged ? QString::fromUtf8("構造最適化が収束しました。")
+                                : QString::fromUtf8("力が収束する前に最適化が終了しました。"))
+                   + QString::fromUtf8(" 最大力 %1 Ha/bohr（基準 %2）。")
+                     .arg(force, 0, 'g', 7).arg(forceCriterion_, 0, 'g', 7);
+  } else if (mode_.startsWith("nv") || mode_.startsWith("npt")) {
+    state = frames == plannedSteps_ ? "complete" : "incomplete";
+    resultMessage_ = QString::fromUtf8("MD: %1 / %2 ステップを保存しました。").arg(frames).arg(plannedSteps_);
+  } else {
+    // Cell and quasi-Newton optimizers have their own stopping criteria.
+    state = "finished"; resultMessage_ = QString::fromUtf8("最適化が終了しました。収束条件は .out で確認できます。");
+  }
+  if (records > 0 && intact)
+    resultMessage_ += QString::fromUtf8(" 最終全エネルギー %1 Ha。").arg(energy,0,'g',12);
+  QJsonObject result{{"status",state},{"processExitCode",code},{"frames",frames},
+                     {"unconvergedScfFrames",unconverged},{"normalEnd",normalBanner_}};
+  if (records > 0 && intact) result.insert("lastEnergyHa",energy);
+  if (mode_ == "opt" && records > 0 && intact) result.insert("maxForceHaBohr",force);
+  try { save(directory_ + "/result.json", QJsonDocument(result).toJson()); }
+  catch (const std::exception &e) { if (output) output(QString::fromUtf8(e.what()) + "\n"); }
+  return state == "complete" || state == "finished";
 }
 void Runner::stop() {
   if (!running())

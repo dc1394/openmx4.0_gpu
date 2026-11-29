@@ -1,8 +1,6 @@
 name: Windows Qt desktop
 on:
-  push:
-    branches: [feature/windows-qt-desktop]
-    paths: ['desktop/**', 'modules/io/**', '.github/workflows/windows-desktop.yml']
+  workflow_call:
   pull_request:
     paths: ['desktop/**', 'modules/io/**', '.github/workflows/windows-desktop.yml']
   workflow_dispatch:
@@ -55,7 +53,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item "${{ runner.temp }}/Qt/6.8.3/msvc2022_64/plugins/platforms/qoffscreen.dll" build/viewer-preview/platforms/
           $vs=& "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath
-          $crt=Get-ChildItem "$vs/VC/Redist/MSVC" -Filter Microsoft.VC143.CRT -Directory -Recurse | Sort-Object FullName -Descending | Select-Object -First 1
+          $crt=Get-ChildItem "$vs/VC/Redist/MSVC" -Filter Microsoft.VC143.CRT -Directory -Recurse | Where-Object { $_.Parent.Name -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $crt) { throw 'MSVC app-local runtime was not found' }
           Copy-Item "$($crt.FullName)/*.dll" build/viewer-preview/
           Copy-Item "$($crt.FullName)/*.dll" build/viewer-preview/runtime/tools/

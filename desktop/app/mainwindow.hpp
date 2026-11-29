@@ -29,6 +29,7 @@ public:
   ~MainWindow() override;
   void openInput(const QString &path);
   bool smokeTest();
+  bool verifyCalculation(const QString &input, const QString &outputRoot, int ranks);
 
 protected:
   void closeEvent(QCloseEvent *) override;
@@ -52,6 +53,7 @@ private:
   void showFrame(int frame);
   void scanResults(const QString &directory);
   void run();
+  void startCalculation(const openmx::desktop::Document &doc, const RunOptions &options);
   void generateDos(const QString &metadata = {});
   void updateRuntimeStatus();
   void applyBlock(const QString &key, QPlainTextEdit *editor);

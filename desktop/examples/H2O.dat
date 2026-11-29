@@ -59,7 +59,7 @@ scf.Max.Mixing.Weight      0.400       # default=0.40
 scf.Mixing.History          7          # default=5
 scf.Mixing.StartPulay       5          # default=6
 scf.criterion             1.0e-10      # default=1.0e-6 (Hartree) 
-scf.eigen.lib             gpusolver
+scf.eigen.lib             scalapack
 
 #
 # MD or Geometry Optimization
@@ -67,8 +67,8 @@ scf.eigen.lib             gpusolver
 
 MD.Type                     opt        # Nomd|Opt|NVE|NVT_VS|NVT_NH
                                        # Constraint_Opt|DIIS2|Constraint_DIIS2
-MD.maxIter                   2         # default=1
+MD.maxIter                   40         # default=1
 MD.TimeStep                1.0         # default=0.5 (fs)
-MD.Opt.criterion          1.0e-14      # default=1.0e-4 (Hartree/bohr)
+MD.Opt.criterion          0.001      # default=1.0e-4 (Hartree/bohr)
 MD.Opt.DIIS_Mixing          0.01       # default=0.5
 

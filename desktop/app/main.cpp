@@ -13,6 +13,8 @@ int main(int argc, char **argv) {
   MainWindow window;
   if (app.arguments().contains("--smoke-test"))
     return window.smokeTest() ? 0 : 1;
+  if (app.arguments().size() == 5 && app.arguments()[1] == "--verify-calculation")
+    return window.verifyCalculation(app.arguments()[2], app.arguments()[3], app.arguments()[4].toInt()) ? 0 : 1;
   if (app.arguments().size() > 1)
     window.openInput(app.arguments()[1]);
   window.show();

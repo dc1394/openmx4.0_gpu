@@ -2,7 +2,7 @@ name: Windows native calculations
 on:
   push:
     branches: [feature/windows-qt-desktop]
-    paths: ['desktop/**', 'source/**', 'core/**', 'modules/**', 'cmake/**', 'tools/prepare_cpu_adapter.py', '.github/workflows/windows-calculations.yml']
+    paths: ['desktop/**', 'source/**', 'core/**', 'modules/**', 'cmake/**', 'tools/prepare_cpu_adapter.py', '.github/workflows/windows-desktop.yml', '.github/workflows/windows-calculations.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,6 +10,8 @@ concurrency:
   group: windows-calculations-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  viewer:
+    uses: ./.github/workflows/windows-desktop.yml
   cpu:
     runs-on: windows-2022
     timeout-minutes: 60
@@ -73,6 +75,24 @@ jobs:
         run: |
           export PATH="$PWD/build/native:$PWD/build/mpi:$PATH" MSMPI_BIN="$(cygpath -w "$PWD/build/mpi")"
           python desktop/windows/engine/validate.py build/native/openmx_cpu.exe build/mpi/mpiexec.exe build/calculations
+      - name: Locate app-local Microsoft runtime
+        shell: pwsh
+        run: |
+          $vs=& "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath
+          $crt=Get-ChildItem "$vs/VC/Redist/MSVC" -Directory -Recurse -Filter Microsoft.VC143.CRT | Where-Object { $_.Parent.Name -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $crt) { throw 'x64 app-local runtime missing' }
+          "OPENMX_PACKAGE_VC=$($crt.FullName)" >> $env:GITHUB_ENV
+      - name: Collect the verified engine, private DLLs and datasets
+        shell: msys2 {0}
+        run: |
+          python desktop/windows/engine/package_runtime.py build/native build/mpi "$(cygpath -m /ucrt64)" "$OPENMX_PACKAGE_VC" build/calculations/report.json build/stage/runtime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Native-CPU-runtime
+          path: build/stage/runtime/
+          retention-days: 2
+          compression-level: 1
+          if-no-files-found: error
       - name: Save validation outputs
         if: always()
         uses: actions/upload-artifact@v4
@@ -83,6 +103,54 @@ jobs:
             build/calculations/**/*.log
             build/calculations/**/*.out
             build/calculations/**/*.md
+            build/calculations/**/*.ene
             build/calculations/**/*.dat
             build/calculations/report.json
           if-no-files-found: ignore
+  portable:
+    needs: [cpu, viewer]
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            desktop
+            work/input_example
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenMX-Windows-viewer-preview-NO-CALCULATION-ENGINE
+          path: build/distribution
+      - uses: actions/download-artifact@v4
+        with:
+          name: Native-CPU-runtime
+          path: build/distribution/runtime
+      - name: Include matching FFTW source and build recipe
+        shell: pwsh
+        run: |
+          $dst="build/distribution/sources"
+          Invoke-WebRequest https://www.fftw.org/fftw-3.3.11.tar.gz -OutFile "$dst/fftw-3.3.11.tar.gz"
+          if ((Get-FileHash "$dst/fftw-3.3.11.tar.gz").Hash -ine '5630c24cdeb33b131612f7eb4b1a9934234754f9f388ff8617458d0be6f239a1') { throw 'Wrong FFTW source' }
+          $base='https://raw.githubusercontent.com/msys2/MINGW-packages/7c4b39d9bb2605b63a904a031b0aec309b4ac548/mingw-w64-fftw'
+          foreach ($n in 'PKGBUILD','0001-detect-arm64-counter.patch','0002-no-dllexport.patch','0003-shared-lib.patch') { Invoke-WebRequest "$base/$n" -OutFile "$dst/fftw-$n" }
+          Copy-Item desktop/QUICKSTART-ja.md build/distribution/
+      - name: Run Qt calculations from the portable tree
+        shell: pwsh
+        run: |
+          python desktop/windows/engine/verify_bundle.py build/distribution "${{ runner.temp }}/OpenMX 計算テスト"
+          exit $LASTEXITCODE
+      - name: Save GUI integration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qt-calculation-validation
+          path: |
+            ${{ runner.temp }}/OpenMX 計算テスト/**/*.log
+            ${{ runner.temp }}/OpenMX 計算テスト/**/*.json
+            ${{ runner.temp }}/OpenMX 計算テスト/**/*.md
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenMX-Desktop-Windows-x64-CPU
+          path: build/distribution/
+          if-no-files-found: error
