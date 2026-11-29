@@ -60,6 +60,7 @@ static hipError_t hipGetDeviceProperties(hipDeviceProp_t *prop, int)
 static hipError_t hipGetLastError(void) { hip_calls++; return hipSuccess; }
 #include "openmx_gpu_arch_policy.h"
 static int myid, Host_ID, level_stdout = 1;
+static int exx_gemmul8;
 static int input_logical(const char *key, int *value, int dflt)
 {
     if (std::strcmp(key, "scf.gemmul8.enable")) std::abort();
@@ -78,6 +79,7 @@ static void parse(int setting)
     const int before = hip_calls;
     input_setting = setting;
     parse_input();
+    expect(exx_gemmul8 == (setting == 1), "EXX must require explicit GEMMul8 opt-in");
     expect(hip_calls == before, "input parsing initialized HIP");
 }
 static void check(int d, int z)
