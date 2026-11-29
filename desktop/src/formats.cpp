@@ -348,7 +348,10 @@ Frame read_xyz_frame(std::istream &in, const Structure *reference) {
   } else {
     const auto lp = f.comment.find("Lattice=\"");
     if (lp != f.comment.npos) {
-      std::istringstream cell(f.comment.substr(lp + 9));
+      const auto end = f.comment.find('"', lp + 9);
+      if (end == std::string::npos)
+        throw std::runtime_error("Unterminated XYZ Lattice attribute.");
+      std::istringstream cell(f.comment.substr(lp + 9, end - lp - 9));
       for (auto &a : f.structure.cell.a)
         a = vector(cell);
       f.structure.periodic = true;

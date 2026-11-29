@@ -5,6 +5,7 @@
 #include <locale>
 #include <map>
 #include <openmx/desktop/document.hpp>
+#include <openmx/io/basis_spec.hpp>
 #include <openmx/io/keyword_file.hpp>
 #include <openmx/io/settings.hpp>
 #include <set>
@@ -386,7 +387,20 @@ Structure supercell(const Structure &s, std::array<int, 3> n) {
 std::vector<std::string> Document::problems() const {
   std::vector<std::string> errors;
   try {
-    (void)structure();
+    const auto parsed = structure();
+    for (const auto &species : parsed.species) {
+      if (!io::parse_basis_spec(species.basis, true))
+        errors.push_back("Select a valid PAO basis for species " +
+                         species.name + ".");
+      if (species.potential.empty() || species.potential == "UNASSIGNED")
+        errors.push_back("Select a pseudopotential for species " +
+                         species.name + ".");
+    }
+    for (const auto &atom : parsed.atoms) {
+      for (std::size_t i = 0; i < 2; ++i)
+        if (number(atom.extra.at(i)) < 0)
+          errors.push_back("Initial spin populations must be nonnegative.");
+    }
   } catch (const std::exception &e) {
     errors.push_back(e.what());
   }

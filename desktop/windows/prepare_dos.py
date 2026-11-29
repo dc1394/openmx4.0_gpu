@@ -76,3 +76,18 @@ static int openmx_dos_allocate_rows(double *rows[2], int count)
 
 if __name__ == "__main__":
     Path(sys.argv[2]).write_text(prepare(Path(sys.argv[1]).read_text(encoding="utf-8")), encoding="utf-8")
+    if len(sys.argv) == 5:
+        allocator = Path(sys.argv[3]).read_text(encoding="utf-8")
+        header = '#include "openmx_common.h"'
+        if allocator.count(header) != 1:
+            raise ValueError("Review upstream DOS allocator includes.")
+        allocator = allocator.replace(header, '''
+/* The standalone allocator needs only the legacy complex value layout. */
+typedef struct DCOMPLEX { double r, i; } dcomplex;
+#ifdef _WIN32
+#define strcasecmp _stricmp
+#else
+#include <strings.h>
+#endif
+''')
+        Path(sys.argv[4]).write_text(allocator, encoding="utf-8")

@@ -16,5 +16,6 @@ std::vector<Triangle> isosurface(const ScalarGrid &grid, double level,
 std::vector<Triangle>
 first_brillouin_zone(const std::vector<Triangle> &triangles,
                      const Cell &reciprocal,
-                     std::size_t triangle_limit = 2000000);
+                     std::size_t triangle_limit = 2000000,
+                     const std::function<bool()> &cancelled = {});
 } // namespace openmx::desktop

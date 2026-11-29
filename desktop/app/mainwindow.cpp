@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QGroupBox>
@@ -31,6 +32,7 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTabWidget>
+#include <QTableWidget>
 #include <QTextCursor>
 #include <QToolBar>
 #include <QToolBox>
@@ -57,7 +59,7 @@ void writeFile(const QString &path, const QByteArray &bytes) {
       !f.commit())
     throw std::runtime_error("Cannot save file.");
 }
-QWidget *scroll(QWidget *content) {
+QWidget *makeScroll(QWidget *content) {
   auto *s = new QScrollArea;
   s->setWidget(content);
   s->setWidgetResizable(true);
@@ -380,7 +382,7 @@ void MainWindow::buildUi() {
   addText(hf, "scf.exx.abf.pca", QString::fromUtf8("ABF PCA閾値"), "1e-4");
   scfLayout->addWidget(hybrid);
   scfLayout->addStretch();
-  toolbox->addItem(scroll(scf), QString::fromUtf8("SCF・磁性・汎関数"));
+  toolbox->addItem(makeScroll(scf), QString::fromUtf8("SCF・磁性・汎関数"));
   auto *dynamics = new QWidget;
   auto *dl = new QVBoxLayout(dynamics);
   auto *df = new QFormLayout;
@@ -416,7 +418,7 @@ void MainWindow::buildUi() {
       QString::fromUtf8("原子ごとの固定軸は「構造」タブで設定します。\nNOMD: "
                         "SCF、Opt/RF等: 構造最適化、OptC/RFC: 格子最適化")));
   dl->addStretch();
-  toolbox->addItem(scroll(dynamics),
+  toolbox->addItem(makeScroll(dynamics),
                    QString::fromUtf8("構造最適化・第一原理MD"));
   auto *outputs = new QWidget;
   auto *ol = new QVBoxLayout(outputs);
@@ -443,7 +445,7 @@ void MainWindow::buildUi() {
       "k点は逆格子ベクトルを基準に指定します。\nNC/"
       "SOCのバンドはスピノル状態です。up/downの二分割にはしません。")));
   ol->addStretch();
-  toolbox->addItem(scroll(outputs),
+  toolbox->addItem(makeScroll(outputs),
                    QString::fromUtf8("バンド・DOS・フェルミ面・軌道出力"));
   settings->addTab(options, QString::fromUtf8("設定"));
   auto *geometry = new QWidget;
@@ -840,6 +842,10 @@ void MainWindow::populateStructure(const Structure &s) {
   for (int r = 0; r < int(s.atoms.size()); ++r) {
     const auto &at = s.atoms[std::size_t(r)];
     atoms_->setItem(r, 0, item(QString::number(r + 1)));
+    QStringList extra;
+    for (const auto &field : at.extra)
+      extra << QString::fromStdString(field);
+    atoms_->item(r, 0)->setData(Qt::UserRole, extra);
     atoms_->item(r, 0)->setFlags(atoms_->item(r, 0)->flags() &
                                  ~Qt::ItemIsEditable);
     atoms_->setItem(r, 1, item(QString::fromStdString(at.species)));
@@ -878,10 +884,14 @@ void MainWindow::applyStructure() {
             number(tableText(cell_, r, j).toStdString());
     s.periodic = s.cell.valid();
     const bool nc = lower(d.value("scf.SpinPolarization", "off")) == "nc";
-    auto old = s.atoms;
     s.atoms.clear();
     for (int r = 0; r < atoms_->rowCount(); ++r) {
       Atom at;
+      const auto retained =
+          atoms_->item(r, 0)->data(Qt::UserRole).toStringList();
+      for (const auto &value : retained)
+        at.extra.push_back(value.toStdString());
+      at.extra.resize(std::max(at.extra.size(), std::size_t(nc ? 7 : 2)), "0");
       at.species = tableText(atoms_, r, 1).toStdString();
       at.element = element_of(at.species);
       for (int j = 0; j < 3; ++j)
@@ -890,7 +900,7 @@ void MainWindow::applyStructure() {
       for (int j = 0; j < (nc ? 7 : 2); ++j) {
         const auto value = tableText(atoms_, r, j + 5).toStdString();
         (void)number(value);
-        at.extra.push_back(value);
+        at.extra[std::size_t(j)] = value;
       }
       for (int j = 0; j < 3; ++j)
         at.fixed[std::size_t(j)] =
@@ -1156,7 +1166,8 @@ void MainWindow::generateSurface() {
             r.mesh = isosurface(fermi->bands.at(std::size_t(band)), shift, 0,
                                 2000000, cancel);
             if (bz && !cancel())
-              r.mesh = first_brillouin_zone(r.mesh, fermi->reciprocal);
+              r.mesh = first_brillouin_zone(r.mesh, fermi->reciprocal, 2000000,
+                                            cancel);
           }
           if (cancel())
             throw std::runtime_error("Cancelled.");

@@ -116,7 +116,8 @@ std::vector<Triangle> isosurface(const ScalarGrid &g, double level, int channel,
 }
 std::vector<Triangle>
 first_brillouin_zone(const std::vector<Triangle> &triangles, const Cell &b,
-                     std::size_t limit) {
+                     std::size_t limit,
+                     const std::function<bool()> &cancelled) {
   if (!b.valid())
     throw std::runtime_error("Invalid reciprocal lattice.");
   // For any reduced fractional coordinate, R <= (|b1|+|b2|+|b3|)/2.
@@ -144,6 +145,8 @@ first_brillouin_zone(const std::vector<Triangle> &triangles, const Cell &b,
             [](Vec3 a, Vec3 c) { return dot(a, a) < dot(c, c); });
   std::vector<Triangle> result;
   for (const auto &triangle : triangles) {
+    if (cancelled && cancelled())
+      throw std::runtime_error("Surface calculation cancelled.");
     // Enumerating translated copies and clipping them, instead of independently
     // folding vertices, preserves the topology of triangles crossing BZ faces.
     Vec3 center = (triangle.p[0] + triangle.p[1] + triangle.p[2]) / 3;

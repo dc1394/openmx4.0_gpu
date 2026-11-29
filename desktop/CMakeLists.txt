@@ -8,16 +8,22 @@ option(OPENMX_DESKTOP_BUILD_GUI "Build the Qt desktop application" ON)
 option(OPENMX_DESKTOP_IO_TESTS "Also run the upstream independent IO tests" ON)
 set(OPENMX_IO_BUILD_TESTING ${OPENMX_DESKTOP_IO_TESTS} CACHE BOOL "IO tests" FORCE)
 add_subdirectory(../modules/io ${CMAKE_CURRENT_BINARY_DIR}/io)
+if(MSVC AND TARGET openmx_io_tests)
+  target_compile_definitions(openmx_io_tests PRIVATE strncasecmp=_strnicmp _CRT_SECURE_NO_WARNINGS)
+endif()
 add_library(openmx_desktop_core STATIC src/document.cpp src/formats.cpp src/surface.cpp)
 target_include_directories(openmx_desktop_core PUBLIC include)
 target_link_libraries(openmx_desktop_core PUBLIC OpenMX::io)
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 set(_native_dos "${CMAKE_CURRENT_BINARY_DIR}/DosMain_native.c")
-add_custom_command(OUTPUT "${_native_dos}"
+set(_native_allocator "${CMAKE_CURRENT_BINARY_DIR}/malloc_multidimarray_native.c")
+add_custom_command(OUTPUT "${_native_dos}" "${_native_allocator}"
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/windows/prepare_dos.py
     ${CMAKE_CURRENT_SOURCE_DIR}/../source/DosMain.c "${_native_dos}"
-  DEPENDS windows/prepare_dos.py ../source/DosMain.c VERBATIM)
-add_executable(OpenMXDos windows/dos_entry.c "${_native_dos}" ../source/Inputtools.c)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../source/malloc_multidimarray.c "${_native_allocator}"
+  DEPENDS windows/prepare_dos.py ../source/DosMain.c ../source/malloc_multidimarray.c VERBATIM)
+add_executable(OpenMXDos windows/dos_entry.c "${_native_dos}" ../source/Inputtools.c
+  "${_native_allocator}" ../source/Tetrahedron_Blochl.c)
 set_source_files_properties("${_native_dos}" PROPERTIES COMPILE_DEFINITIONS "main=openmx_dos_main")
 target_include_directories(OpenMXDos PRIVATE ../source)
 target_link_libraries(OpenMXDos PRIVATE OpenMX::io)
@@ -36,6 +42,8 @@ if(BUILD_TESTING)
   target_link_libraries(desktop_core_tests PRIVATE openmx_desktop_core)
   target_compile_definitions(desktop_core_tests PRIVATE OPENMX_DESKTOP_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME desktop-formats-geometry COMMAND desktop_core_tests)
+  add_test(NAME desktop-native-dos COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_dos.py $<TARGET_FILE:OpenMXDos>)
 endif()
 if(OPENMX_DESKTOP_BUILD_GUI)
   find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent)
