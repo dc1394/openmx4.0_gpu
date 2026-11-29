@@ -63,6 +63,7 @@ private:
   QWidget *blockEditor(const QString &key, const QString &label);
   void appendLog(const QString &text);
   QString inputPath_, resultsDir_;
+  std::string lastFunctional_;
   QMap<QString, QWidget *> fields_;
   QMap<QString, QString> defaults_;
   QMap<QString, QPlainTextEdit *> blocks_;

@@ -9,7 +9,7 @@ The requested deliverable is **not complete** until all rows below pass.
 
 | Area | Current state | Required evidence |
 |---|---|---|
-| Independent input/geometry/result code | 28 native C++ cases pass; native DOS analytic regression passes | Upstream examples and analytic geometry/normalization checks |
+| Independent input/geometry/result code | 35 native C++ cases pass; native DOS analytic regression passes | Upstream examples and analytic geometry/normalization checks |
 | Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass | Windows CI run 46248869122 |
 | CPU SCF and forces | Not ported | Native executable, matching upstream energy and every force component |
 | CUDA SCF and forces | Not ported | Same comparisons on RTX 4070 Ti; actual CUDA execution verified |
@@ -39,6 +39,18 @@ GitHub API. A GitHub Actions Windows build is provided for independent checks.
 No fake solver, unverified runtime manifest, WSL fallback, or pre-existing engine
 picker is used to satisfy the missing native runtime.
 
+## Species defaults
+
+The official 2019 manual's Standard column is encoded with separate hard/soft
+potential rows. New imports and bundled examples use these defaults. Reading
+an existing file preserves its explicit basis; Standard can be applied with
+the geometry-tab button. Changing XC switches CA/PBE families while preserving
+the release and valence/core partition. The same conversion follows raw-editor
+XC changes. Unknown custom potentials are preserved; a missing named CA/PBE
+counterpart is reported. No recommendation is invented for unsupported entries.
+Chemical elements are inferred from the basis/potential rather than arbitrary
+species labels such as TM1.
+
 ## Tests
 
 Record actual results here after running them. Exit code 0 of a process by
@@ -51,6 +63,9 @@ works. Multi-GPU support needs a machine with at least two GPUs.
   cases, and Gaussian TDOS/PDOS normalization and peak checks against an
   analytic one-state fixture. The binary fixture deliberately contains CR/LF
   bytes inside a float projection, checking Windows binary-mode handling.
+- 2026-11-29: Seven more native C++ cases pass for functional conversion,
+  Standard initialization, valence populations, hard/soft/open-core variants,
+  explicit-basis retention and custom species labels (35 cases in total).
 - 2026-11-29: GitHub Windows 2022 / Qt 6.8.3 builds the GUI. All 12 CTest
   entries pass, including the offscreen Methane window/screenshot test, the
   eight direct IO tests and the relocated package-consumer test.

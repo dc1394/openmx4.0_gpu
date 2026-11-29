@@ -42,6 +42,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <fstream>
 #include <map>
+#include <openmx/desktop/species_defaults.hpp>
 #include <openmx/desktop/surface.hpp>
 #include <set>
 #include <sstream>
@@ -355,6 +356,10 @@ void MainWindow::buildUi() {
   addChoice(scfForm, "scf.XcType", QString::fromUtf8("交換相関"),
             {"GGA-PBE", "LDA", "LSDA-CA", "LSDA-PW", "HSE06", "PBE0"},
             "GGA-PBE");
+  auto *potentialHint = new QLabel(QString::fromUtf8(
+      "LDA/LSDA: CA、PBE/PBE0/HSE06: PBEの擬ポテンシャルへ自動切り替え"));
+  potentialHint->setWordWrap(true);
+  scfForm->addRow(potentialHint);
   addChoice(scfForm, "scf.SpinPolarization",
             QString::fromUtf8("磁性（off / on / NC）"), {"off", "on", "NC"},
             "off");
@@ -480,6 +485,21 @@ void MainWindow::buildUi() {
       QHeaderView::ResizeToContents);
   species_->setMaximumHeight(160);
   gl->addWidget(species_);
+  auto *standardBasis =
+      new QPushButton(QString::fromUtf8("Standard基底を適用"));
+  standardBasis->setToolTip(
+      QString::fromUtf8("OpenMX公式推奨表のStandard欄を、現在のVPSのH/"
+                        "S区分に合わせて適用します。"));
+  gl->addWidget(standardBasis);
+  connect(standardBasis, &QPushButton::clicked, this, [this] {
+    try {
+      Document d(raw_->toPlainText().toStdString());
+      d.apply_standard_bases();
+      replaceText(d.text());
+    } catch (const std::exception &error) {
+      showError(QString::fromUtf8(error.what()));
+    }
+  });
   cell_ = new QTableWidget(3, 3);
   cell_->setHorizontalHeaderLabels({"x (Å)", "y (Å)", "z (Å)"});
   cell_->setVerticalHeaderLabels({"a₁", "a₂", "a₃"});
@@ -771,7 +791,10 @@ void MainWindow::buildUi() {
 void MainWindow::editScalar(const QString &key, const QString &value) {
   try {
     Document d(raw_->toPlainText().toStdString());
-    d.set(key.toStdString(), value.toStdString());
+    if (key.compare("scf.XcType", Qt::CaseInsensitive) == 0)
+      d.set_functional(value.toStdString());
+    else
+      d.set(key.toStdString(), value.toStdString());
     replaceText(d.text());
   } catch (const std::exception &e) {
     showError(QString::fromUtf8(e.what()));
@@ -794,7 +817,20 @@ void MainWindow::updateFromText(bool fit) {
   updating_ = true;
   try {
     Document d(raw_->toPlainText().toStdString());
+    const auto functional =
+        canonical_functional(d.value("scf.XcType", "GGA-PBE"));
+    if (!lastFunctional_.empty() && functional != lastFunctional_) {
+      d.set_functional(functional);
+      if (d.text() != raw_->toPlainText().toStdString()) {
+        QTextCursor cursor(raw_->document());
+        cursor.beginEditBlock();
+        cursor.select(QTextCursor::Document);
+        cursor.insertText(QString::fromStdString(d.text()));
+        cursor.endEditBlock();
+      }
+    }
     const auto structure = d.structure();
+    lastFunctional_ = functional;
     inputStructure_ = structure;
     geometryValid_ = true;
     for (auto i = fields_.begin(); i != fields_.end(); ++i) {
@@ -965,6 +1001,7 @@ void MainWindow::openInput(const QString &path) {
     const auto text = readText(path);
     Document d(text.toStdString());
     (void)d.structure();
+    lastFunctional_ = canonical_functional(d.value("scf.XcType", "GGA-PBE"));
     updating_ = true;
     raw_->setPlainText(text);
     updating_ = false;
@@ -1010,7 +1047,7 @@ void MainWindow::importStructure() {
     std::map<std::string, Species> available;
     try {
       for (const auto &sp : d.structure().species)
-        available[element_of(sp.name)] = sp;
+        available[species_element(sp)] = sp;
     } catch (...) {
     }
     std::set<std::string> used;
@@ -1025,11 +1062,9 @@ void MainWindow::importStructure() {
           }
         if (used.insert(sp.name).second)
           s.species.push_back(sp);
-      } else if (used.insert(a.element).second)
-        s.species.push_back({a.element, "UNASSIGNED", "UNASSIGNED", ""});
-      if (a.extra.size() < 2)
-        a.extra = {"0", "0"};
+      }
     }
+    initialize_species(s, d.value("scf.XcType", "GGA-PBE"));
     d.set_structure(s);
     trajectory_.reset();
     cube_.reset();
@@ -1515,6 +1550,38 @@ bool MainWindow::smokeTest() {
     openInput(path);
     if (!geometryValid_ || inputStructure_.atoms.size() != 5)
       return false;
+    for (const auto &species : inputStructure_.species) {
+      const auto *standard = standard_basis(species.potential);
+      if (!standard || species.basis != standard->basis)
+        return false;
+    }
+    // Exercise the same path used by the functional selector. Check both
+    // representations so a stale species table cannot hide a correct buffer.
+    for (const auto &xc :
+         {"LDA", "LSDA-CA", "LSDA-PW", "GGA-PBE", "PBE0", "HSE06", "GGA-PBE"}) {
+      editScalar("scf.XcType", xc);
+      const auto state =
+          Document(raw_->toPlainText().toStdString()).structure();
+      for (std::size_t i = 0; i < state.species.size(); ++i) {
+        const auto expected =
+            potential_for_functional(state.species[i].potential, xc);
+        if (!expected || *expected != state.species[i].potential ||
+            tableText(species_, int(i), 2).toStdString() != *expected)
+          return false;
+      }
+    }
+    // Raw-editor changes use the same family conversion after parsing.
+    Document changed(raw_->toPlainText().toStdString());
+    changed.set("scf.XcType", "LSDA-CA");
+    raw_->setPlainText(QString::fromStdString(changed.text()));
+    parseDelay_.stop();
+    updateFromText();
+    if (Document(raw_->toPlainText().toStdString())
+            .structure()
+            .species[0]
+            .potential != "H_CA19")
+      return false;
+    editScalar("scf.XcType", "GGA-PBE");
     resize(1450, 900);
     show();
     QCoreApplication::processEvents();

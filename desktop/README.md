@@ -17,84 +17,86 @@ is an i9-13900K, RTX 4070 Ti 12 GB, and 128 GB RAM.
 In an x64 Native Tools Command Prompt for Visual Studio 2022:
 
 ```powershell
-cmake -S desktop -B build/desktop-core -DOPENMX_DESKTOP_BUILD_GUI=OFF
-cmake --build build/desktop-core --config Release --parallel 4
-ctest --test-dir build/desktop-core -C Release --output-on-failure
-```
-
-The existing `modules/io` parser is reused. `KeywordFile::from_text` adds an
-owning temporary-stream input for GUI buffers without converting Unicode paths
-to a C runtime filename. It preserves the path-based reader's rules.
-
-## Build the Qt application
-
-Install a Qt 6.5+ MSVC 2022 x64 development kit for the **build machine**. This is
-not an end-user dependency after deploying its DLLs and plugins.
-
-```powershell
-cmake -S desktop -B build/desktop -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/msvc2022_64
-cmake --build build/desktop --config Release --parallel 4
-ctest --test-dir build/desktop -C Release --output-on-failure
-cmake --install build/desktop --config Release --prefix build/viewer-preview
-windeployqt --release --compiler-runtime --no-translations build/viewer-preview/OpenMXDesktop.exe
-```
-
-`OpenMXDesktop.exe --smoke-test` loads the bundled upstream Methane example,
-creates the window and saves `desktop-smoke.png`. This checks the GUI only;
-it does not validate a calculation engine.
-
-## Implemented in this branch
-
-- OpenMX input reading through `OpenMX::io`; surgical scalar edits retain
-  unedited keywords, comments and CRLF line endings; the original editor remains
-  available. Geometry edits explicitly write Cartesian Angstrom coordinates.
-- Atom/species/lattice tables, fixed Cartesian axes, atom insertion/removal,
-  supercells; mouse rotation, zoom, pan, picking and atom movement.
-- SCF, spin, SOC, Hubbard-U and collinear HSE06/PBE0 setting controls. Unsupported
-  hybrid/noncollinear and hybrid/+U combinations are rejected before launch,
-  following the current engine rather than suggesting that every combination
-  of individually available controls is implemented.
-- Fixed/variable-cell optimization and NVE/NVT/NPT keyword controls, temperature
-  and pressure schedule blocks; pressure uses GPa, matching Input_std.c.
-- XYZ and OpenMX `.md` random-access frame indexing, variable cells and SCF
-  flags; playback; adopting a displayed final geometry as a new input.
-- CIF P1 import/export and expansion of explicit symmetry operations; ambiguous
-  asymmetric units and partial occupancies are rejected rather than silently
-  producing a different ordered structure. Imported structures require explicit
-  basis/potential/initial population selection if these cannot be reused.
-- OpenMX `.Band` parser with native Hartree-to-eV conversion and separate
-  collinear channels; path segment breaks; zoomable plots and CSV/PNG exports.
-- Numerical DOS/PDOS table plots; the upstream DOS postprocessor is built as
-  `OpenMXDos.exe`. The GUI generates total and atomic/orbital-resolved tables
-  in a separate results directory, and starts this stage after a successful
-  engine process if DOS data exist. The full SCF-to-DOS workflow remains
-  unverified until native engines are available.
-- Cube scalar fields, multiple dataset selection by orbital ID, positive/negative
-  wavefunction surfaces; FermiSurfer grid input and periodic isosurfaces, with
-  atomic projection weights and first-Brillouin-zone clipping.
-- A bundled-runtime-only launcher, isolated per-run input/data snapshots,
-  checksums, logs, MPI/OpenMP/CUDA resource settings, and Windows Job Object
-  cancellation of the owned MPI process tree. This launcher has not yet been
-  validated against native OpenMX engines.
-
-FermiSurfer format references: upstream `mitsuaki1987/fermisurfer`,
-`docs/en/input.rst` and `src/read_file.cpp`. The surface code here is an original
-marching-tetrahedra and half-space clipping implementation. No FermiSurfer
-source has been copied. OpenMX `.frmsf` energies and reciprocal vectors are
-interpreted in OpenMX atomic units; arbitrary third-party units must be
-converted before use. Upstream mesh flag 2 and OpenMX's documented flag 3 both
-denote a half-grid shift.
-
-## Required native runtime
-
-`runtime/manifest.json` is deliberately absent from viewer builds. A completed
-runtime has `format: 1`, `validation: "passed"`, `cpu`, `cuda`, and `mpi` objects
-containing package-relative `path` and `sha256` fields. Each engine's `features`
-must list the independently validated features required by the application.
-Selected PAO/VPS files are staged from `runtime/DFT_DATA19` for each job.
-The GUI offers no external executable picker or WSL execution mode.
-
-See [STATUS.md](STATUS.md) for completed checks and remaining work. A ZIP named
-`viewer-preview` is a development GUI artifact, not the requested finished ZIP.
-
-License: GPL-3.0-or-later. Bundled Qt libraries retain their own license notices.
+cmake -S desktop -B build/desktop-core -DOPENMX_DESKTOP_BU…4870 tokens truncated… for (int r : n) {
+    if (r < 1 || r > 100 || total > 1000000 / static_cast<std::size_t>(r))
+      throw std::runtime_error("Supercell exceeds one million atoms.");
+    total *= static_cast<std::size_t>(r);
+  }
+  Structure o = s;
+  o.atoms.clear();
+  o.atoms.reserve(total);
+  for (int i = 0; i < n[0]; ++i)
+    for (int j = 0; j < n[1]; ++j)
+      for (int k = 0; k < n[2]; ++k)
+        for (const auto &a : s.atoms) {
+          Atom b = a;
+          b.position =
+              b.position + s.cell.cartesian({double(i), double(j), double(k)});
+          o.atoms.push_back(std::move(b));
+        }
+  for (std::size_t i = 0; i < 3; ++i)
+    o.cell.a[i] = s.cell.a[i] * n[i];
+  return o;
+}
+std::vector<std::string> Document::problems() const {
+  std::vector<std::string> errors;
+  try {
+    const auto parsed = structure();
+    for (const auto &species : parsed.species) {
+      if (!io::parse_basis_spec(species.basis,
+                                species.basis.find('>') != std::string::npos))
+        errors.push_back("Select a valid PAO basis for species " +
+                         species.name + ".");
+      if (species.potential.empty() || species.potential == "UNASSIGNED")
+        errors.push_back("Select a pseudopotential for species " +
+                         species.name + ".");
+      if (!potential_for_functional(species.potential,
+                                    value("scf.XcType", "GGA-PBE")))
+        errors.push_back("No matching pseudopotential for " +
+                         species.potential + " and " +
+                         value("scf.XcType", "GGA-PBE") +
+                         "; its release and valence partition were preserved.");
+    }
+    for (const auto &atom : parsed.atoms) {
+      for (std::size_t i = 0; i < 2; ++i)
+        if (number(atom.extra.at(i)) < 0)
+          errors.push_back("Initial spin populations must be nonnegative.");
+    }
+  } catch (const std::exception &e) {
+    errors.push_back(e.what());
+  }
+  const auto spin = lower(value("scf.SpinPolarization", "off")),
+             xc = lower(value("scf.XcType", "gga-pbe"));
+  if (enabled(value("scf.SpinOrbit.Coupling", "off")) && spin != "nc")
+    errors.push_back(
+        "SOC requires noncollinear spin (scf.SpinPolarization NC).");
+  if (xc == "hse06" || xc == "pbe0") {
+    if (spin == "nc")
+      errors.push_back("This OpenMX revision rejects noncollinear HSE06/PBE0.");
+    if (enabled(value("scf.Hubbard.U", "off")))
+      errors.push_back(
+          "This OpenMX revision rejects hybrid DFT combined with Hubbard U.");
+  }
+  const auto md = lower(value("MD.Type", "nomd"));
+  if (md == "neb" || md == "evslc" || md == "df" || md == "constraint_diis")
+    errors.push_back(
+        "This desktop version supports SCF, relaxation and MD only.");
+  if (md.starts_with("nvt") || md.starts_with("npt")) {
+    try {
+      if (block("MD.TempControl").empty())
+        errors.push_back("A thermostat calculation requires MD.TempControl.");
+    } catch (const std::exception &e) {
+      errors.push_back(e.what());
+    }
+  }
+  if (md.starts_with("npt")) {
+    try {
+      if (block("MD.CellPressureControl").empty())
+        errors.push_back("NPT requires MD.CellPressureControl (GPa).");
+    } catch (const std::exception &e) {
+      errors.push_back(e.what());
+    }
+  }
+  return errors;
+}
+} // namespace openmx::desktop

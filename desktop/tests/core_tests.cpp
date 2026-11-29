@@ -4,7 +4,9 @@
 #include <iostream>
 #include <openmx/desktop/document.hpp>
 #include <openmx/desktop/formats.hpp>
+#include <openmx/desktop/species_defaults.hpp>
 #include <openmx/desktop/surface.hpp>
+#include <openmx/io/basis_spec.hpp>
 #include <openmx/io/keyword_file.hpp>
 #include <sstream>
 
@@ -44,6 +46,134 @@ std::string minimal() {
 } // namespace
 int main() {
   std::vector<std::pair<std::string, std::function<void()>>> tests;
+  tests.push_back(
+      {"functional families preserve coordinates, basis and comments", [] {
+         Document d(minimal());
+         d.set_block(
+             "Definition.of.Atomic.Species",
+             {" Si  Si9.0-s3p3d2  Si_PBE19  28.0855 # custom basis and mass"});
+         const auto coordinates = d.block("Atoms.SpeciesAndCoordinates");
+         const auto cell = d.block("Atoms.UnitVectors");
+         for (const auto &xc :
+              {"LDA", "LSDA", "LSDA-PW", "PBE", "PBE0", "HSE06"}) {
+           d.set_functional(xc);
+           const auto s = d.structure();
+           const auto expected = functional_family(xc) == PotentialFamily::ca
+                                     ? "Si_CA19"
+                                     : "Si_PBE19";
+           require(s.species[0].potential == expected,
+                   "Wrong pseudopotential family.");
+           require(s.species[0].basis == "Si9.0-s3p3d2",
+                   "Explicit basis was overwritten.");
+           require(d.block("Atoms.SpeciesAndCoordinates") == coordinates &&
+                       d.block("Atoms.UnitVectors") == cell,
+                   "Family conversion changed geometry.");
+           require(d.text().find("28.0855 # custom basis and mass") !=
+                       std::string::npos,
+                   "Mass or species comment was lost.");
+         }
+         d.set_functional("LSDA");
+         require(d.value("scf.XcType") == "LSDA-CA",
+                 "LSDA alias not normalized.");
+       }});
+  tests.push_back(
+      {"hard soft and open-core potential round trips", [] {
+         for (const auto &name :
+              {"Fe_PBE19H", "Fe_PBE19S", "Cu_PBE19S", "Yb_PBE26_OC",
+               "Dy_PBE19_OC", "Si_PBE19_2p"}) {
+           const auto ca = potential_for_functional(name, "LDA");
+           require(ca && ca->find("_CA") != std::string::npos,
+                   "Matching CA file was not selected.");
+           const auto pbe = potential_for_functional(*ca, "HSE06");
+           require(pbe && *pbe == name,
+                   "Release, H/S or core partition changed.");
+         }
+         require(!potential_for_functional("Fe_PBE13H", "LDA"),
+                 "Invented a missing CA13 file.");
+         require(potential_for_functional("my_custom_potential", "LDA") ==
+                     "my_custom_potential",
+                 "An unclassified custom potential was overwritten.");
+       }});
+  tests.push_back(
+      {"missing pseudopotential counterpart remains visible as an error", [] {
+         Document d(minimal());
+         d.set_block("Definition.of.Atomic.Species",
+                     {"Si Si7.0-s2p2d1 Si_PBE99"});
+         d.set_functional("LDA");
+         require(d.structure().species[0].potential == "Si_PBE99",
+                 "Unknown version was silently replaced.");
+         require(
+             !d.problems().empty(),
+             "Missing CA counterpart did not block calculation validation.");
+       }});
+  tests.push_back(
+      {"official Standard recommendations and distinct H S partitions", [] {
+         for (const auto &entry : standard_basis_catalog())
+           require(bool(openmx::io::parse_basis_spec(entry.basis, false)),
+                   "Invalid recommended basis syntax.");
+         const auto h = standard_species("H", "LDA"),
+                    c = standard_species("C", "PBE0");
+         require(h && h->basis == "H6.0-s2p1" && h->potential == "H_CA19",
+                 "Wrong H Standard default.");
+         require(c && c->basis == "C6.0-s2p2d1" && c->potential == "C_PBE19",
+                 "Wrong C Standard default.");
+         const auto *hard = standard_basis("Fe_CA19H"),
+                    *soft = standard_basis("Fe_PBE19S");
+         require(hard && soft && hard->basis == "Fe5.5H-s3p2d1" &&
+                     soft->basis == "Fe6.0S-s3p2d1",
+                 "Hard and soft Standard rows were confused.");
+         near(hard->valence, 16);
+         near(soft->valence, 14);
+         require(!standard_species("Pm", "GGA-PBE") &&
+                     !standard_species("U", "LDA"),
+                 "Invented a recommendation or a missing dataset.");
+       }});
+  tests.push_back(
+      {"Standard application only edits species basis tokens", [] {
+         Document d(minimal());
+         d.set_block("Definition.of.Atomic.Species",
+                     {"Si Si9.0-s3p3d2 Si_CA19 28.0855 # keep"});
+         const auto coordinates = d.block("Atoms.SpeciesAndCoordinates");
+         d.apply_standard_bases();
+         require(d.structure().species[0].basis == "Si7.0-s2p2d1",
+                 "Standard basis was not applied.");
+         require(d.structure().species[0].potential == "Si_CA19" &&
+                     d.text().find("28.0855 # keep") != std::string::npos,
+                 "VPS, mass or comment changed.");
+         require(d.block("Atoms.SpeciesAndCoordinates") == coordinates,
+                 "Applying Standard changed coordinates.");
+       }});
+  tests.push_back(
+      {"new species get Standard basis and neutral valence populations", [] {
+         Structure s;
+         for (const auto &element : {"C", "Fe", "C"}) {
+           Atom atom;
+           atom.element = element;
+           atom.species = element;
+           s.atoms.push_back(atom);
+         }
+         initialize_species(s, "LSDA-CA");
+         require(s.species.size() == 2,
+                 "Duplicate species definitions were created.");
+         require(s.species[0].basis == "C6.0-s2p2d1" &&
+                     s.species[1].potential == "Fe_CA19H",
+                 "Imported species were not initialized.");
+         near(number(s.atoms[0].extra[0]), 2);
+         near(number(s.atoms[1].extra[0]), 8);
+         s.atoms[1].extra = {"9", "7"};
+         initialize_species(s, "GGA-PBE");
+         require(s.atoms[1].extra == std::vector<std::string>({"9", "7"}),
+                 "Explicit magnetic initialization was overwritten.");
+       }});
+  tests.push_back({"species labels do not determine the chemical element", [] {
+                     Document d(minimal());
+                     d.set_block("Definition.of.Atomic.Species",
+                                 {"TM1 Fe6.0S-s3p2d1 Fe_PBE19S"});
+                     d.set_block("Atoms.SpeciesAndCoordinates",
+                                 {"1 TM1 0 0 0 7 7"});
+                     require(d.structure().atoms[0].element == "Fe",
+                             "Custom species label caused a wrong element.");
+                   }});
   tests.push_back({"editor buffer uses upstream parser", [] {
                      auto k = openmx::io::KeywordFile::from_text(
                          "sCf.EnErGyCuToFf 240 # comment\n");

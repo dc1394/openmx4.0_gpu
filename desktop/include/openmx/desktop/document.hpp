@@ -11,6 +11,8 @@ public:
   std::string value(std::string_view key, std::string fallback = {}) const;
   std::vector<std::string> block(std::string_view key) const;
   void set(std::string_view key, std::string_view value);
+  void set_functional(std::string_view functional);
+  void apply_standard_bases();
   void set_block(std::string_view key, const std::vector<std::string> &rows);
   void erase(std::string_view key);
   Structure structure() const;
