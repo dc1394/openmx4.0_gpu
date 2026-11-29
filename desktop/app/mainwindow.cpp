@@ -1372,9 +1372,11 @@ void MainWindow::startCalculation(const Document &d, const RunOptions &options) 
   poll_.start();
   views_->setCurrentIndex(3);
 }
-bool MainWindow::verifyCalculation(const QString &input, const QString &outputRoot, int ranks) {
+bool MainWindow::verifyCalculation(const QString &input, const QString &outputRoot, int ranks, const QString &devices) {
   openInput(input);
   if (!geometryValid_ || runner_.running() || ranks < 1) return false;
+  backend_->setCurrentIndex(devices.isEmpty()?0:1);
+  if (!devices.isEmpty()) devices_->setText(devices);
   ranks_->setValue(ranks);
   threads_->setValue(2);
   updateRuntimeStatus();
@@ -1406,6 +1408,7 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   connect(&timeout, &QTimer::timeout, &wait, [&] { runner_.stop(); wait.quit(); });
   try {
     RunOptions options;
+    options.cuda = !devices.isEmpty(); options.devices = devices.isEmpty()?QStringLiteral("0"):devices;
     options.ranks = ranks; options.threads = 2; options.outputRoot = outputRoot;
     startCalculation(d, options);
     timeout.start(480000);

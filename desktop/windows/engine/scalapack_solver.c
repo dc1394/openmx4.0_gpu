@@ -33,6 +33,10 @@ extern void pzhetrd_(TRD_ARGS);
 extern void pdormtr_(MTR_ARGS);
 extern void pzunmtr_(MTR_ARGS);
 
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+extern int openmx_windows_cuda_solve(int,int,void *,int *,double *,void *,int *,MPI_Comm);
+#endif
+
 static void die(const char *where, int info) {
     int rank = -1;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -150,7 +154,11 @@ static void solve(int z, int n, int nev, void *a, int lda, double *w,
         if (inspect) {
             for(int j=0;j<n;j++) for(int i=0;i<n;i++) initial[j*n+i]=((double *)a)[j*lda+i];
         }
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+        info = openmx_windows_cuda_solve(z,n,a,da,w,q,dq,ordered);
+#else
         info = diagonalize(z,n,a,da,w,q,dq);
+#endif
         if (inspect && !info) {
             double asym=0, resid=0, orth=0;
             for(int j=0;j<n;j++) for(int i=0;i<n;i++) {

@@ -2,6 +2,7 @@
 A zero exit code is not sufficient: OpenMX can return 0 for invalid input.
 All jobs run in fresh directories with ASCII relative PAO/VPS paths.
 """
+import argparse
 import json
 import math
 import os
@@ -67,7 +68,7 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
     source = ROOT/"work"/("input_example/"+sample+".dat" if sample!="Si_NPT_VS_WV" else sample+".dat")
     text = source.read_text(encoding="utf-8")
     for k,v in {"System.Name":"result", "System.CurrrentDirectory":"./", "DATA.PATH":"data",
-                "scf.eigen.lib":"scalapack", **settings}.items(): text=keyword(text,k,v)
+                "scf.eigen.lib":"gpusolver" if os.environ.get("OPENMX_TEST_CUDA_DEVICES") else "scalapack", **settings}.items(): text=keyword(text,k,v)
     text += extra
     (directory/"input.dat").write_text(text,encoding="utf-8")
     species = re.search(r"<Definition\.of\.Atomic\.Species\s*\n(.*?)Definition\.of\.Atomic\.Species>",text,re.S)[1]
@@ -79,6 +80,9 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
             shutil.copyfile(ROOT/"DFT_DATA19"/kind/name,target)
     args = ([str(launcher),"-n",str(ranks)] if ranks>1 else []) + [str(engine),"input.dat","-nt","1"]
     env = dict(os.environ,OMP_NUM_THREADS="1",OPENBLAS_NUM_THREADS="1",OPENMX_GPU="0",OPENMX_VALIDATE_MATRIX="1")
+    devices=os.environ.get("OPENMX_TEST_CUDA_DEVICES")
+    if devices:
+        env.update(CUDA_VISIBLE_DEVICES=devices,OPENMX_WINDOWS_GPU_COUNT=str(len(devices.split(","))))
     print("Running",case,"with",ranks,"MPI rank(s)",flush=True)
     with (directory/"console.log").open("wb") as log:
         completed=subprocess.run(args,cwd=directory,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=480)
@@ -87,7 +91,12 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
         raise RuntimeError(f"{case} exit={completed.returncode}\n"+log[-3500:])
     out=(directory/"result.out").read_text(encoding="utf-8",errors="replace")
     require(re.search(r"using\s+"+str(ranks)+r"\s+MPI processes",out), "Wrong MPI world size")
-    require("Windows CPU distributed eigensolver: ScaLAPACK" in log, "Expected native CPU backend")
+    if devices:
+        count=len(devices.split(","))
+        marker=f"OPENMX_CUDA_SOLVE devices={count} solver="+("cuSOLVERDn" if count==1 else "cuSOLVERMg")+" FP64"
+        require(marker in log, "Missing successful native CUDA solve on the selected devices: "+marker)
+    else:
+        require("Windows CPU distributed eigensolver: ScaLAPACK" in log, "Expected native CPU backend")
     for line in log.splitlines():
         if line.startswith("MATRIX "): print(line,flush=True)
     es=energies(out)
@@ -117,9 +126,18 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
     return es,frames,geom,ref
 
 def main():
-    engine, launcher, dest = (Path(x).resolve() for x in sys.argv[1:])
+    parser=argparse.ArgumentParser()
+    parser.add_argument("engine",type=Path); parser.add_argument("launcher",type=Path); parser.add_argument("dest",type=Path)
+    parser.add_argument("--cuda-devices",metavar="0,1")
+    args=parser.parse_args()
+    if args.cuda_devices:
+        parts=args.cuda_devices.split(",")
+        require(all(p.isascii() and p.isdigit() for p in parts) and len(set(map(int,parts)))==len(parts),"Invalid GPU list")
+        os.environ["OPENMX_TEST_CUDA_DEVICES"]=args.cuda_devices
+    else: os.environ.pop("OPENMX_TEST_CUDA_DEVICES",None)
+    engine, launcher, dest = args.engine.resolve(),args.launcher.resolve(),args.dest.resolve()
     dest.mkdir(parents=True,exist_ok=True)
-    report = {}
+    report = {"backend":"cuda" if args.cuda_devices else "cpu","cudaDevices":args.cuda_devices}
     for ranks in (1,2):
         es,frames,geom,ref=execute(engine,launcher,dest,f"scf-{ranks}","Methane",ranks,{})
         if ranks==1 and abs(es[0]-energies(ref)[0])>=3e-6:

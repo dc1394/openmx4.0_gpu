@@ -10,6 +10,32 @@ concurrency:
   group: windows-calculations-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  cuda-bridge-build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: desktop/windows/cuda
+      - uses: actions/cache@v4
+        id: sdk
+        with:
+          path: build/cuda-sdk
+          key: openmx-windows-cuda-12.8.1-sdk-v1
+      - if: steps.sdk.outputs.cache-hit != 'true'
+        run: python desktop/windows/cuda/sdk.py build/cuda-sdk
+      - name: Link against the native NVIDIA libraries (no device on this runner)
+        shell: pwsh
+        run: |
+          cmake -S desktop/windows/cuda -B build/cuda-bridge -A x64 "-DOPENMX_CUDA_SDK_ROOT=$PWD/build/cuda-sdk"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/cuda-bridge --config Release
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-CUDA-bridge-development-only
+          path: build/cuda-bridge/Release/openmx_cuda_dense.dll
+          if-no-files-found: error
   posix-reference:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -85,6 +111,21 @@ jobs:
             grep -inE 'fatal error|error:|undefined reference|multiple definition|CMake Error' build/native/compile.log | head -180 || true
             exit 1
           }
+      - name: Link CUDA variant of the MPI engine for hardware validation
+        shell: msys2 {0}
+        run: |
+          export CCACHE_DIR="$(cygpath -m "$PWD/build/ccache")" PYTHONUTF8=1
+          cmake -S desktop/windows/engine -B build/native-gpu -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENMX_WINDOWS_CUDA_EIGEN=ON \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_Fortran_COMPILER=gfortran \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build/native-gpu --parallel 4 > build/native-gpu/compile.log 2>&1 || { tail -100 build/native-gpu/compile.log; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-CUDA-engine-development-only
+          path: |
+            build/native-gpu/openmx_cuda.exe
+            build/native-gpu/windows_dense_eigen_test.exe
+          if-no-files-found: error
       - name: Preserve compiled objects for incremental Windows builds
         if: always() && hashFiles('build/ccache/**/*') != ''
         uses: actions/cache/save@v4

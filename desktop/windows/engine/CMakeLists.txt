@@ -17,6 +17,10 @@ else()
   set(mpi_lib MPI::MPI_C MPI::MPI_CXX)
   set(mpi_fortran MPI::MPI_Fortran)
 endif()
+option(OPENMX_WINDOWS_CUDA_EIGEN "Use the private native CUDA solver for every distributed eigensystem" OFF)
+if(OPENMX_WINDOWS_CUDA_EIGEN AND NOT MINGW)
+  message(FATAL_ERROR "The native CUDA bridge is a Windows DLL")
+endif()
 find_library(blas_lib openblas REQUIRED)
 find_library(scalapack_lib NAMES scalapack scalapack-openmpi REQUIRED)
 find_library(fftw_lib fftw3 REQUIRED)
@@ -50,6 +54,14 @@ foreach(kind sources kernels)
 endforeach()
 
 add_library(windows_solver STATIC scalapack_solver.c)
+if(MINGW)
+  # Compile the MPI/Win32 boundary in ordinary CI too; only the CUDA
+  # build dispatches calculations to it.
+  target_sources(windows_solver PRIVATE cuda_redistribute.c)
+endif()
+if(OPENMX_WINDOWS_CUDA_EIGEN)
+  target_compile_definitions(windows_solver PRIVATE OPENMX_WINDOWS_CUDA_EIGEN)
+endif()
 target_include_directories(windows_solver PRIVATE "${src}" "${mpi_inc}")
 target_compile_definitions(windows_solver PRIVATE OPENMX_GPU_BACKEND=0 MSMPI_VER=0xA01)
 target_link_libraries(windows_solver PUBLIC "${scalapack_lib}" "${blas_lib}" "${mpi_fortran}" "${mpi_lib}")
@@ -63,6 +75,10 @@ add_executable(openmx_windows_cpu ${application} "${adapter}" ${platform_sources
 set_target_properties(openmx_windows_cpu PROPERTIES OUTPUT_NAME openmx_cpu C_STANDARD 11
   C_STANDARD_REQUIRED YES CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES LINKER_LANGUAGE CXX)
 
+if(OPENMX_WINDOWS_CUDA_EIGEN)
+  set_target_properties(openmx_windows_cpu PROPERTIES OUTPUT_NAME openmx_cuda)
+  set_property(SOURCE "${src}/Input_std.c" APPEND PROPERTY COMPILE_DEFINITIONS OPENMX_WINDOWS_CUDA_EIGEN)
+endif()
 target_compile_definitions(openmx_windows_cpu PRIVATE OPENMX_GPU_BACKEND=0 OPENMX_WINDOWS_SCALAPACK=1
   OPENMX_CPU_SCALAPACK_BLOCK_SIZE=128 OPENMX_EXX_HOST_BLAS_OPENBLAS MSMPI_VER=0xA01)
 target_compile_options(openmx_windows_cpu PRIVATE

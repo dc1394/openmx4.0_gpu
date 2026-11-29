@@ -29,7 +29,7 @@ public:
   ~MainWindow() override;
   void openInput(const QString &path);
   bool smokeTest();
-  bool verifyCalculation(const QString &input, const QString &outputRoot, int ranks);
+  bool verifyCalculation(const QString &input, const QString &outputRoot, int ranks, const QString &devices = {});
 
 protected:
   void closeEvent(QCloseEvent *) override;

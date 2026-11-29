@@ -849,7 +849,11 @@ void Input_std(char *file, OpenMXCoreContext *core)
   input_string2int("scf.eigen.lib", &scf_eigen_lib_flag, 8, s_vec,i_vec);
   scf_eigen_lib_flag=ELPA2;
   if (myid==Host_ID && 0<level_stdout)
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+    printf("<OpenMX> Windows CUDA eigensolver: cuSOLVER (FP64, host MPI redistribution).\n");
+#else
     printf("<OpenMX> Windows CPU distributed eigensolver: ScaLAPACK (PDSYEVD/PZHEEVD).\n");
+#endif
 #else
   input_string2int("scf.eigen.lib", &scf_eigen_lib_flag, 7, s_vec,i_vec);
 #if OPENMX_GPU_HOST

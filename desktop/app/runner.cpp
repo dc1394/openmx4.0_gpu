@@ -300,6 +300,7 @@ void Runner::start(const Document &original, const RunOptions &options) {
                          env.value("PATH"));
   if (options.cuda) {
     env.insert("CUDA_VISIBLE_DEVICES", options.devices);
+    env.insert("OPENMX_WINDOWS_GPU_COUNT",QString::number(options.devices.count(',')+1));
   } else
     env.insert("OPENMX_GPU", "0");
   process_.setProcessEnvironment(env);
