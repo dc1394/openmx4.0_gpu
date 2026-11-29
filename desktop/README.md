@@ -3,13 +3,12 @@
 This directory contains a C++20 / Qt 6 desktop application and independent
 scientific-file/geometry tests. It builds independently of the Linux application.
 
-[Download the validated Windows CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46261600219/artifacts/15310742078) ([Japanese quick start](QUICKSTART-ja.md)).
+[Windows CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311198863) · [Windows CPU + CUDA hardware-check ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311630746) · [Japanese quick start](QUICKSTART-ja.md) · [GPU setup in the GUI](GPU-CHECK-ja.md)
 
 The Qt viewer and the complete native CPU application now build on Windows.
 The calculation workflow tests the engine against OpenMX example results before
 creating a CPU ZIP. The standalone viewer archive deliberately omits the engine.
-Check [STATUS.md](STATUS.md) for the numerical validation state. A Windows
-CUDA backend has not yet been validated or packaged.
+Check [STATUS.md](STATUS.md) for the numerical validation state. The optional Windows CUDA package includes the native solver and an offline hardware check. CPU calculations are immediately available; CUDA is enabled after the selected GPU configuration passes its numerical and GUI tests.
 
 The requested target is Windows 11 x64, CPU and NVIDIA CUDA, MPI and multiple
 GPUs, with a self-contained ZIP. The development machine specified by the user

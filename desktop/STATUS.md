@@ -14,12 +14,12 @@ The requested deliverable is **not complete** until all rows below pass.
 | Native CPU numerical core | Actual scalar core and host DLL build; C ABI, context lifetime and analytic Bessel checks pass | Windows UCRT64 CI run 46253672620; not the full application |
 | CPU SCF and forces | Methane energy and every force component match on one and two MPI ranks | Match upstream energy and every force component |
 | CUDA SCF and forces | Native FP64 device eigensolver implemented; physical end-to-end check outstanding | Same comparisons on RTX 4070 Ti; actual CUDA execution verified |
-| MPI and multiple GPUs | Native MS-MPI launcher and distributed CPU eigenpairs verified; CUDA missing | Two-rank CPU/CUDA checks and real two-GPU checks; no inference from one GPU |
+| MPI and multiple GPUs | Native MS-MPI and CPU eigenpairs verified; cuSOLVERDn/Mg build on Windows; physical CUDA results pending | Two-rank CPU/CUDA checks and real two-GPU checks; no inference from one GPU |
 | Optimization and NVE/NVT/NPT | Water relaxation, four-frame NVE and NVT, and variable-cell Si NPT pass on native Windows and Linux | Final structures, per-step cells, energies, temperatures, stress and constraints checked |
 | Noncollinear/SOC/+U/hybrids | HMn collinear and Cr2 noncollinear LSDA-CA with SOC and DFT+U reproduce reference energies, forces and spin populations; hybrids unverified | Native numerical regressions for each supported physical mode |
 | Bands/DOS/PDOS/Fermi surfaces | Readers and views implemented; native DOS utility and GUI pipeline implemented | Native SCF-to-output workflow, spin and projection checks |
 | MO output | Output settings and Cube viewer with dataset selection implemented | Native export at requested k points; arbitrary output band selection and complex/spinor components |
-| Portable complete ZIP | Verified CPU ZIP available (artifact 15310742078). CUDA bundle unavailable | Clean Windows machine, no WSL or preinstalled OpenMX, all bundled dependencies and license notices |
+| Portable complete ZIP | [Verified CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311198863) and [optional CUDA hardware-check ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311630746) available. Positive physical GPU results pending | Clean Windows machine, no WSL or preinstalled OpenMX, all bundled dependencies and license notices |
 
 ## Native engine work
 
@@ -62,7 +62,7 @@ The [Windows CUDA implementation](windows/cuda/README.md) has a real
 cuSOLVERDn/cuSOLVERMg dense eigensolver path. The remaining requirement is to
 qualify native calculations and the portable Qt package on physical NVIDIA
 devices. At least two are required to publish support for multiple GPUs.
-The CPU ZIP does not contain a CUDA manifest entry. A separate hardware-check package contains all CUDA components and the offline Qt verifier. It enables CUDA only after the end user's actual hardware passes.
+The [CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311198863) does not advertise CUDA. The separate [hardware-check ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311630746) contains the app-local NVIDIA libraries and the offline verifier. The [Windows build](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984) loads the real CUDA DLL on a host without a usable device, and verifies that a failed check in Qt preserves the CPU configuration. This test does not qualify a physical GPU. See the [Japanese instructions](GPU-CHECK-ja.md) for the device check.
 
 ## Species defaults
 

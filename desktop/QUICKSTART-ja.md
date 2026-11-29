@@ -1,6 +1,6 @@
 # OpenMX Desktop：Windows CPU版
 
-GitHub Actions の配布物 **OpenMX-Desktop-Windows-x64-CPU** を展開し、直下の `OpenMXDesktop.exe` を起動します。Qt、MPI、OpenMX、PAO・VPSの追加インストールは不要です。`runtime` と `examples` は実行ファイルと同じ場所に置いてください。
+GitHub Actions の[CPU版ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311198863) を展開し、直下の `OpenMXDesktop.exe` を起動します。Qt、MPI、OpenMX、PAO・VPSの追加インストールは不要です。`runtime` と `examples` は実行ファイルと同じ場所に置いてください。
 
 1. 「ファイル → 計算例」から入力を選びます。起動時にはメタンが表示されます。
 2. 「SCF・磁性・汎関数」と構造・MDの設定欄を編集します。既存の入力は「OpenMX入力を開く」から読めます。
@@ -18,3 +18,5 @@ GitHub Actions の配布物 **OpenMX-Desktop-Windows-x64-CPU** を展開し、�
 各計算には専用のフォルダーを作ります。`source.dat` は元の入力、`input.dat` は実行した入力、`console.log` は計算ログです。結果は `.out`、`.ene`（NPTでは `.npt.ene`）、`.md` に残ります。`run.json` には使用したエンジンと並列条件、`result.json` には終了理由とステップ数を記録します。
 
 このZIPの計算本体はCPU用です。非磁性のLDA・GGA-PBE、Cluster・Bandで上表の計算方式を検証しています。追加のSCF試験ではHMn（コリニア）とCr₂（LSDA-CA、ノンコリニア、SOC、DFT+U）のエネルギー・力・スピン占有数を照合します。各ビルドで合格した項目は `runtime/validation.json` に記録します。CUDA・複数GPUやハイブリッド汎関数など、配布物にない計算を選ぶと、画面に対象の項目が表示されます。入力の編集と既存の計算結果の閲覧は引き続き利用できます。
+
+NVIDIA GPUを使う場合は、[CUDA実機検証付きZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311630746) を展開してください。こちらにも同じCPU版が入っています。展開後、[GUIからGPUを検証する手順](GPU-CHECK-ja.md)に従ってください。

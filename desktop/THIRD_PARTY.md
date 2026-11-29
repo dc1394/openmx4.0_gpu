@@ -28,3 +28,18 @@ notices are in `runtime/build-packages.txt` and `runtime/licenses`. The
 matching FFTW source, MSYS2 recipe and patches are under `sources`.
 Microsoft MPI comes from the MIT-licensed conda-forge build of Microsoft's
 source; `runtime/mpi/SOURCE.txt` records its exact package and SHA-256.
+
+### Optional CUDA hardware-check distribution
+
+The Windows hardware-check ZIP adds official NVIDIA CUDA 12.8 Update 1
+Windows redistributables from the [release manifest](https://developer.download.nvidia.com/compute/cuda/redist/redistrib_12.8.1.json).
+The package records each component's versioned URL and SHA-256 in
+`runtime/cuda-components.json` and carries the component notices under
+`runtime/licenses/cuda`. NVIDIA components remain under their own
+[CUDA SDK terms](https://docs.nvidia.com/cuda/archive/12.8.1/eula/index.html);
+the graphics driver is not included.
+
+The private verifier uses the official [CPython 3.12.10 Windows embeddable
+distribution](https://www.python.org/downloads/release/python-31210/). Its
+license and bundled-library notices are shipped with `validation/python`.
+Neither CUDA nor CPython is required by or shipped in the CPU-only runtime.
