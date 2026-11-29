@@ -15,11 +15,11 @@ The requested deliverable is **not complete** until all rows below pass.
 | CPU SCF and forces | Methane energy and every force component match on one and two MPI ranks | Match upstream energy and every force component |
 | CUDA SCF and forces | Not ported | Same comparisons on RTX 4070 Ti; actual CUDA execution verified |
 | MPI and multiple GPUs | Native MS-MPI launcher and distributed CPU eigenpairs verified; CUDA missing | Two-rank CPU/CUDA checks and real two-GPU checks; no inference from one GPU |
-| Optimization and NVE/NVT/NPT | Water relaxation, NVE and NVT reference tests pass; Si NPT has a separate .npt.ene format | Final structures, per-step cells, energies, temperatures, stress and constraints checked |
-| Noncollinear/SOC/+U/hybrids | Dedicated input fields; current incompatible combinations rejected | Native numerical regressions for each supported physical mode |
+| Optimization and NVE/NVT/NPT | Water relaxation, four-frame NVE and NVT, and variable-cell Si NPT pass on native Windows and Linux | Final structures, per-step cells, energies, temperatures, stress and constraints checked |
+| Noncollinear/SOC/+U/hybrids | HMn collinear and Cr2 noncollinear LSDA-CA with SOC and DFT+U reproduce reference energies, forces and spin populations; hybrids unverified | Native numerical regressions for each supported physical mode |
 | Bands/DOS/PDOS/Fermi surfaces | Readers and views implemented; native DOS utility and GUI pipeline implemented | Native SCF-to-output workflow, spin and projection checks |
 | MO output | Output settings and Cube viewer with dataset selection implemented | Native export at requested k points; arbitrary output band selection and complex/spinor components |
-| Portable complete ZIP | CPU ZIP gated on numerical and deployed-GUI checks; CUDA bundle unavailable | Clean Windows machine, no WSL or preinstalled OpenMX, all bundled dependencies and license notices |
+| Portable complete ZIP | Verified CPU ZIP available (artifact 15310742078). CUDA bundle unavailable | Clean Windows machine, no WSL or preinstalled OpenMX, all bundled dependencies and license notices |
 
 ## Native engine work
 
@@ -38,6 +38,25 @@ own parser. The dense eigenvector regressions now include matrices with a
 known Householder rotation, both real and complex, at three block sizes on
 one and two MPI ranks. End-to-end distribution tests also run the extracted
 Qt application without developer tools on PATH.
+
+[Windows and Linux numerical verification](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46261600219)
+also passes the NPT check using the correct ensemble file. In the four-step
+water NVE run the total energy span is 3.34e-5 Ha, with frames at 0, 0.25, 0.50,
+and 0.75 fs. The Si cell changes from 171.54226 to 171.42240 Å³.
+The final water relaxation force is 0.01550311 Ha/bohr (test threshold 0.02).
+Native MPI SCF also matches HMn (−105.382856447558 Ha) and Cr2 with
+noncollinear spin, SOC and U (−174.535258909147 Ha).
+These short trajectories test the implementation, not thermal equilibration.
+
+The [portable CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46261600219/artifacts/15310742078)
+passed the [deployed Qt test](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46261600219/job/141343561884)
+with a Windows system-only PATH and a Japanese input/output path. The actual
+Qt job runner produced SCF, optimized and MD structures; the checks include
+two MPI ranks with two OpenMP threads, selecting the displayed final frame and
+returning to frame 1, plus the expected `scf-not-converged` and
+`force-not-converged` outcomes when the process itself exits successfully.
+The bundled **Standard-basis** methane example gives −8.2154511 Ha. The
+original minimum-basis reference above is a different input.
 
 The Windows GPU engine and real hardware tests for NVIDIA CUDA and multiple
 GPUs remain outstanding. No release manifest advertises an untested backend.
