@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "runner.hpp"
+#include "view.hpp"
+#include <QMainWindow>
+#include <QMap>
+#include <QTimer>
+#include <atomic>
+#include <memory>
+#include <openmx/desktop/formats.hpp>
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QPlainTextEdit;
+class QPushButton;
+class QSlider;
+class QSpinBox;
+class QDoubleSpinBox;
+class QTableWidget;
+class QTabWidget;
+class QFormLayout;
+class MainWindow : public QMainWindow {
+public:
+  explicit MainWindow(QWidget *parent = nullptr);
+  ~MainWindow() override;
+  void openInput(const QString &path);
+  bool smokeTest();
+
+protected:
+  void closeEvent(QCloseEvent *) override;
+
+private:
+  void buildUi();
+  void updateFromText(bool fit = false);
+  void replaceText(const std::string &text, bool fit = false);
+  void editScalar(const QString &key, const QString &value);
+  void applyStructure();
+  void populateStructure(const openmx::desktop::Structure &structure);
+  void importStructure();
+  void saveInput(bool saveAs = false);
+  void exportStructure(bool cif);
+  void showError(const QString &error);
+  void openResult(const QString &path);
+  void setPlot(PlotView *view, QListWidget *legend,
+               openmx::desktop::PlotData data, bool dos);
+  void generateSurface();
+  void refreshTrajectory();
+  void showFrame(int frame);
+  void scanResults(const QString &directory);
+  void run();
+  void updateRuntimeStatus();
+  void applyBlock(const QString &key, QPlainTextEdit *editor);
+  QLineEdit *addText(QFormLayout *, const QString &key, const QString &label,
+                     const QString &fallback);
+  QComboBox *addChoice(QFormLayout *, const QString &key, const QString &label,
+                       const QStringList &choices, const QString &fallback);
+  QCheckBox *addCheck(QFormLayout *, const QString &key, const QString &label);
+  QWidget *blockEditor(const QString &key, const QString &label);
+  void appendLog(const QString &text);
+  QString inputPath_, resultsDir_;
+  QMap<QString, QWidget *> fields_;
+  QMap<QString, QString> defaults_;
+  QMap<QString, QPlainTextEdit *> blocks_;
+  QPlainTextEdit *raw_ = nullptr;
+  QPlainTextEdit *log_ = nullptr;
+  QTableWidget *atoms_ = nullptr;
+  QTableWidget *species_ = nullptr;
+  QTableWidget *cell_ = nullptr;
+  QTabWidget *views_ = nullptr;
+  StructureView *structureView_ = nullptr;
+  PlotView *bandView_ = nullptr;
+  PlotView *dosView_ = nullptr;
+  QListWidget *bandLegend_ = nullptr;
+  QListWidget *dosLegend_ = nullptr;
+  QListWidget *resultFiles_ = nullptr;
+  QLabel *status_ = nullptr;
+  QLabel *runtime_ = nullptr;
+  QLabel *frameInfo_ = nullptr;
+  QLabel *surfaceInfo_ = nullptr;
+  QComboBox *backend_ = nullptr;
+  QSpinBox *ranks_ = nullptr;
+  QSpinBox *threads_ = nullptr;
+  QLineEdit *devices_ = nullptr;
+  QPushButton *run_ = nullptr;
+  QPushButton *stop_ = nullptr;
+  QSlider *frames_ = nullptr;
+  QTimer animation_, poll_, parseDelay_;
+  QCheckBox *follow_ = nullptr;
+  QDoubleSpinBox *iso_ = nullptr;
+  QDoubleSpinBox *fermiShift_ = nullptr;
+  QSpinBox *surfaceBand_ = nullptr;
+  QCheckBox *firstBz_ = nullptr;
+  Runner runner_;
+  openmx::desktop::Structure inputStructure_, runStructure_;
+  std::unique_ptr<openmx::desktop::Trajectory> trajectory_;
+  std::shared_ptr<openmx::desktop::Cube> cube_;
+  std::shared_ptr<openmx::desktop::FermiData> fermi_;
+  std::shared_ptr<std::atomic_bool> cancellation_;
+  bool updating_ = false, modified_ = false, geometryValid_ = false,
+       surfaceBusy_ = false;
+};

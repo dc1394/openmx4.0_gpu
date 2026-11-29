@@ -36,6 +36,9 @@ public:
   // Opens `path` for reading or throws std::runtime_error.  `diagnostics`,
   // when not null, receives every error message as it is recorded.
   explicit KeywordFile(const std::string& path, std::FILE* diagnostics = nullptr);
+  // Parse an editor buffer without encoding a filesystem path. Owns a temporary
+  // stream and uses exactly the same lookup rules as the path constructor.
+  static KeywordFile from_text(std::string_view text, std::FILE* diagnostics = nullptr);
   ~KeywordFile();
   KeywordFile(KeywordFile&& other) noexcept;
   KeywordFile& operator=(KeywordFile&& other) noexcept;
@@ -87,6 +90,7 @@ public:
   static bool choose(std::string_view text, int& value, std::span<const Choice> choices) noexcept;
 
 private:
+  KeywordFile(std::FILE* stream, std::FILE* diagnostics);
   struct Line;
   bool seek(std::string_view key, Line& line);
   void fail(std::string message);
@@ -136,3 +140,4 @@ private:
 }  // namespace openmx::io
 
 #endif
+

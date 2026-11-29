@@ -84,6 +84,22 @@ KeywordFile::KeywordFile(const std::string& path, std::FILE* diagnostics)
 
 KeywordFile::~KeywordFile() { close(); }
 
+KeywordFile::KeywordFile(std::FILE* stream, std::FILE* diagnostics)
+  : path_("<editor>"), stream_(stream), diagnostics_(diagnostics)
+{}
+
+KeywordFile KeywordFile::from_text(std::string_view text, std::FILE* diagnostics)
+{
+  std::FILE* stream = std::tmpfile();
+  if (!stream) throw std::runtime_error("cannot create keyword buffer");
+  if (std::fwrite(text.data(), 1, text.size(), stream) != text.size() || std::fflush(stream) != 0) {
+    std::fclose(stream);
+    throw std::runtime_error("cannot write keyword buffer");
+  }
+  std::rewind(stream);
+  return KeywordFile(stream, diagnostics);
+}
+
 KeywordFile::KeywordFile(KeywordFile&& other) noexcept
   : path_(std::move(other.path_)), stream_(std::exchange(other.stream_, nullptr)),
     diagnostics_(other.diagnostics_), messages_(std::move(other.messages_))
@@ -335,3 +351,4 @@ int KeywordFiles::close()
 int KeywordFiles::error_count() const noexcept { return total_errors() - base_; }
 
 }  // namespace openmx::io
+

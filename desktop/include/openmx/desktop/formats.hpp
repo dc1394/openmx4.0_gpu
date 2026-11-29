@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "model.hpp"
+#include <filesystem>
+#include <istream>
+#include <ostream>
+
+namespace openmx::desktop {
+PlotData read_band(std::istream &input);
+PlotData read_dos_table(std::istream &input, int spin_channels = 1);
+struct Cube {
+  Structure structure;
+  ScalarGrid grid;
+  int dataset_id = 0;
+};
+Cube read_cube(std::istream &input, std::size_t dataset = 0);
+void write_cube(std::ostream &output, const Cube &cube);
+struct FermiData {
+  std::vector<ScalarGrid> bands;
+  Cell reciprocal;
+  int grid_type = 1;
+};
+FermiData read_frmsf(std::istream &input);
+Frame read_xyz_frame(std::istream &input, const Structure *reference = nullptr);
+void write_xyz(std::ostream &output, const Frame &frame);
+// Offsets only: long trajectories do not keep every atom at every step in RAM.
+class Trajectory {
+public:
+  explicit Trajectory(std::filesystem::path path, Structure reference = {});
+  void refresh();
+  std::size_t size() const { return offsets_.size(); }
+  Frame frame(std::size_t index) const;
+
+private:
+  std::filesystem::path path_;
+  Structure reference_;
+  std::vector<std::streampos> offsets_;
+};
+Structure read_cif(std::istream &input);
+void write_cif(std::ostream &output, const Structure &structure);
+void write_plot_csv(std::ostream &output, const PlotData &data);
+} // namespace openmx::desktop

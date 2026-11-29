@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "mainwindow.hpp"
+#include <QApplication>
+#include <QStyleFactory>
+#include <iostream>
+
+int main(int argc, char **argv) {
+  QApplication app(argc, argv);
+  app.setApplicationName("OpenMX Desktop");
+  app.setOrganizationName("OpenMX");
+  app.setApplicationVersion("0.1.0-dev");
+  app.setStyle(QStyleFactory::create("Fusion"));
+  MainWindow window;
+  if (app.arguments().contains("--smoke-test"))
+    return window.smokeTest() ? 0 : 1;
+  if (app.arguments().size() > 1)
+    window.openInput(app.arguments()[1]);
+  window.show();
+  return app.exec();
+}

@@ -1,0 +1,60 @@
+name: Windows Qt desktop
+on:
+  push:
+    branches: [feature/windows-qt-desktop]
+    paths: ['desktop/**', 'modules/io/**', '.github/workflows/windows-desktop.yml']
+  pull_request:
+    paths: ['desktop/**', 'modules/io/**', '.github/workflows/windows-desktop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-desktop:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            desktop
+            modules/io
+            source/DosMain.c
+            source/Inputtools.c
+            source/Inputtools.h
+            source/openmx_io.h
+            work/input_example
+            LICENSE
+          sparse-checkout-cone-mode: false
+      - name: Install Qt build kit
+        shell: pwsh
+        run: |
+          python -m pip install aqtinstall==3.3.0
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -O "${{ runner.temp }}/Qt" --archives qtbase qttools
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          cmake -S desktop -B build/desktop -A x64 -DCMAKE_PREFIX_PATH="${{ runner.temp }}/Qt/6.8.3/msvc2022_64"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/desktop --config Release --parallel 4
+          exit $LASTEXITCODE
+      - name: Independent core and upstream IO tests
+        shell: pwsh
+        run: |
+          $env:PATH="${{ runner.temp }}/Qt/6.8.3/msvc2022_64/bin;$env:PATH"
+          ctest --test-dir build/desktop -C Release --output-on-failure
+          exit $LASTEXITCODE
+      - name: Stage development viewer
+        shell: pwsh
+        run: |
+          $env:PATH="${{ runner.temp }}/Qt/6.8.3/msvc2022_64/bin;$env:PATH"
+          cmake --install build/desktop --config Release --prefix build/viewer-preview
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          windeployqt --release --compiler-runtime --no-translations build/viewer-preview/OpenMXDesktop.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item LICENSE,desktop/STATUS.md build/viewer-preview/
+          Copy-Item build/desktop/Release/desktop-smoke.png build/viewer-preview/ -ErrorAction Stop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenMX-Windows-viewer-preview-NO-CALCULATION-ENGINE
+          path: build/viewer-preview/
+          if-no-files-found: error
