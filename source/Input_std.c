@@ -845,8 +845,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 #ifdef OPENMX_WINDOWS_SCALAPACK
   /* Keep the historical internal dispatch slot, but identify the real
      Windows backend in the input and log. Legacy decks can be reused. */
-  s_vec[7]="scalapack"; i_vec[7]=ELPA2;
-  s_vec[0]="scalapack"; s_vec[7]="elpa2";
+  s_vec[0]="scalapack"; s_vec[7]="elpa2"; i_vec[7]=ELPA2;
   input_string2int("scf.eigen.lib", &scf_eigen_lib_flag, 8, s_vec,i_vec);
   scf_eigen_lib_flag=ELPA2;
   if (myid==Host_ID && 0<level_stdout)

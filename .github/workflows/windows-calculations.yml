@@ -22,9 +22,10 @@ jobs:
             modules
             cmake
             tools
+            tests
             desktop
             DFT_DATA19
-            work/input_example
+            work
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -35,7 +36,7 @@ jobs:
             mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-ccache
             mingw-w64-ucrt-x86_64-openblas mingw-w64-ucrt-x86_64-fftw
             mingw-w64-ucrt-x86_64-msmpi mingw-w64-ucrt-x86_64-scalapack libarchive
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: build/ccache
           key: windows-engine-ucrt-v1-${{ github.sha }}
@@ -52,6 +53,12 @@ jobs:
             grep -inE 'fatal error|error:|undefined reference|multiple definition|CMake Error' build/native/compile.log | head -180 || true
             exit 1
           }
+      - name: Preserve compiled objects for incremental Windows builds
+        if: always() && hashFiles('build/ccache/**/*') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: build/ccache
+          key: windows-engine-ucrt-v1-${{ github.sha }}
       - name: Stage native MPI launcher
         shell: msys2 {0}
         run: python desktop/windows/engine/fetch_mpi.py build/mpi
