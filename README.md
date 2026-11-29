@@ -22,6 +22,8 @@ calculations with the Cluster, Band, DC, DC-LNO, or Krylov solver.
   with `scf.eigen.lib` keeps the full calculation on the CPU, including
   exact exchange and post-SCF output. Mixed-precision SCF checks convergence
   in FP64.
+- **Lanthanide data.** Tb, Er, and Tm now ship with 4f-in-valence
+  pseudopotentials and matching PAOs. [Dataset inventory](#extended-lanthanide-pseudopotentials-and-pao)
 - **Reliability fixes.** VPS projector storage is sized independently of
   species order. The release improves SCF input validation and output, and
   preserves the Docker work-directory link across non-root restarts.
@@ -1525,24 +1527,19 @@ were not rerun for this fix. See [the publication and verification record](bench
 
 [DFT_DATA19/VPS](DFT_DATA19/VPS) and [DFT_DATA19/PAO](DFT_DATA19/PAO) contain
 this fork's additional and updated lanthanide datasets, versioned together
-with the code. The reference for the original OpenMX 4.0 data is the
-[official VPS/PAO database (2019)](https://www.openmx-square.org/vps_pao2019/).
-This fork adds Eu and Gd datasets with both explicit 4f valence states
-and open-core treatment, and Er and Tm open-core datasets; these elements
-have no downloadable entries in that official database. It also adds Ho
-open-core data and revises datasets for elements already present upstream,
-including Yb with 4f in valence, Yb open core and Dy open core.
+with the code. The fork extends upstream coverage with explicit 4f valence
+and open-core datasets for Eu, Gd, Er, and Tm. It also supplies updated Tb
+and Yb data for both treatments, adds Ho open-core data, and updates the
+Dy and Sm open-core datasets. [Official OpenMX VPS/PAO database (2019)](https://www.openmx-square.org/vps_pao2019/).
 
-The extension includes the following combinations. `CA26` and `PBE26` are
-the filenames of this fork's LDA and GGA-PBE VPS datasets, respectively;
-they are not an upstream database release designation. `_OC` denotes
-open-core treatment of the 4f states.
+`CA26` and `PBE26` identify this fork's LDA and GGA-PBE VPS files,
+respectively. `_OC` denotes open-core treatment of the 4f states.
 
 | Element(s) | 4f in valence | Open core |
 | --- | --- | --- |
 | Eu, Gd | CA26/PBE26 VPS and PAO | CA26/PBE26_OC VPS and PAO |
-| Er, Tm | — | CA26/PBE26_OC VPS and PAO |
-| Tb | — | Updated CA26/PBE26_OC VPS and PAO |
+| Er, Tm | CA26/PBE26 VPS and PAO | CA26/PBE26_OC VPS and PAO |
+| Tb | Updated CA26/PBE26 VPS and PAO | Updated CA26/PBE26_OC VPS and PAO |
 | Yb | Updated CA26/PBE26 VPS and PAO | Updated CA26/PBE26_OC VPS and PAO |
 | Ho | Existing 2019 data | CA26/PBE26_OC VPS and PAO |
 | Dy | Existing 2019 data | Updated CA26/PBE26_OC VPS and replaced PAO |
@@ -1552,15 +1549,11 @@ The Ho open-core data are
 `Ho_CA26_OC.vps` / `Ho_PBE26_OC.vps` and `Ho8.0_OC.pao`, `Ho10.0_OC.pao`,
 `Ho12.0_OC.pao`.
 
-For Er open-core calculations, use `Er_CA26_OC.vps` or `Er_PBE26_OC.vps`
-with `Er8.0_OC.pao`, `Er10.0_OC.pao` or `Er12.0_OC.pao`. Only open-core Er
-datasets are included; the defective 4f-in-valence VPS and PAO files have
-been removed.
-
-For Tb open-core calculations, use the supplied `Tb_CA26_OC.vps` or
-`Tb_PBE26_OC.vps` with `Tb8.0_OC.pao`, `Tb10.0_OC.pao` or `Tb12.0_OC.pao`.
-Only open-core Tb datasets are included; the incomplete 4f-in-valence VPS
-and PAO files have been removed.
+For Tb, Er, and Tm with 4f in valence, pair the element's `_CA26.vps` or
+`_PBE26.vps` with its `8.0.pao`, `10.0.pao`, or `12.0.pao` basis. For
+example, pair `Er_PBE26.vps` with `Er10.0.pao`. The 4f-in-valence VPS files
+specify 19 valence electrons for Tb, 22 for Er, and 23 for Tm. For open
+core, select the matching `_OC` files for both the VPS and the PAO.
 
 PAO files use confinement radii of 8.0, 10.0 and 12.0 bohr. For example,
 `Yb8.0.pao` pairs with `Yb_PBE26.vps` for explicit 4f valence states, while
