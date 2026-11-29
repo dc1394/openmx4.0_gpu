@@ -1,0 +1,22 @@
+# Third-party components
+
+OpenMX Desktop and the bundled OpenMX DOS postprocessor are distributed under
+GPL-3.0-or-later. The source is on the `feature/windows-qt-desktop` branch of
+https://github.com/dc1394/openmx4.0_gpu. `desktop/windows/prepare_dos.py` records
+the portability transformations applied to the original DOS source at build
+time. The artifact's `SOURCE.txt` identifies its exact commit.
+
+The shared Qt 6.8.3 Core, Gui, Widgets and Concurrent libraries are from the
+official open-source MSVC 2022 x64 kit. Their license texts and third-party
+attributions are included in `sources/qtbase-v6.8.3.zip` (the `LICENSES`,
+`REUSE.toml` and `src/3rdparty` entries). Qt is dynamically linked; the DLLs are
+not modified by this application. The complete matching Qt Base source is
+included in that archive. See https://www.qt.io/licensing/open-source-lgpl-obligations
+and https://code.qt.io/cgit/qt/qtbase.git/tag/?h=v6.8.3.
+
+Microsoft runtime components copied by the Qt deployment utility retain their
+Microsoft license terms. The source archive does not contain Qt or Visual
+Studio development tools, which are required only to rebuild the application.
+
+FermiSurfer input documentation was consulted for format compatibility. No
+FermiSurfer code is redistributed in this application.

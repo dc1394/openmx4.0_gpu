@@ -54,7 +54,23 @@ jobs:
           windeployqt --release --compiler-runtime --no-translations build/viewer-preview/OpenMXDesktop.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item LICENSE,desktop/STATUS.md build/viewer-preview/
-          Copy-Item build/desktop/Release/desktop-smoke.png build/viewer-preview/ -ErrorAction Stop
+          "Source: https://github.com/${{ github.repository }}/tree/${{ github.sha }}`nCommit: ${{ github.sha }}" | Set-Content build/viewer-preview/SOURCE.txt
+      - name: Include Qt source and notices
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path build/viewer-preview/sources -Force | Out-Null
+          Invoke-WebRequest https://github.com/qt/qtbase/archive/refs/tags/v6.8.3.zip -OutFile build/viewer-preview/sources/qtbase-v6.8.3.zip
+          $archive=Get-Item build/viewer-preview/sources/qtbase-v6.8.3.zip
+          if ($archive.Length -lt 1MB) { throw 'Qt source archive is unexpectedly small' }
+      - name: Verify deployed development viewer
+        shell: pwsh
+        run: |
+          $env:PATH="$env:SystemRoot/System32;$env:SystemRoot"
+          $env:QT_QPA_PLATFORM="offscreen"
+          $viewer=(Resolve-Path build/viewer-preview/OpenMXDesktop.exe).Path
+          $test=Start-Process -FilePath $viewer -ArgumentList '--smoke-test' -WindowStyle Hidden -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Deployed viewer failed: $($test.ExitCode)" }
+          if (-not (Test-Path build/viewer-preview/desktop-smoke.png)) { throw 'Missing deployed screenshot' }
       - uses: actions/upload-artifact@v4
         with:
           name: OpenMX-Windows-viewer-preview-NO-CALCULATION-ENGINE

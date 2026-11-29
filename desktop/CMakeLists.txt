@@ -58,10 +58,10 @@ if(OPENMX_DESKTOP_BUILD_GUI)
   endif()
   install(TARGETS OpenMXDesktop RUNTIME DESTINATION .)
   install(TARGETS OpenMXDos RUNTIME DESTINATION runtime/tools)
-  install(FILES README.md DESTINATION .)
+  install(FILES README.md THIRD_PARTY.md STATUS.md DESTINATION .)
   install(DIRECTORY examples/ DESTINATION examples)
-  qt_generate_deploy_app_script(TARGET OpenMXDesktop OUTPUT_SCRIPT deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
-  install(SCRIPT ${deploy_script})
+  # The portable Windows package places its executable at the ZIP root. Deploy
+  # Qt explicitly with windeployqt instead of assuming a bin/ install layout.
   if(BUILD_TESTING)
     add_test(NAME desktop-qt-smoke COMMAND OpenMXDesktop --smoke-test)
     set_tests_properties(desktop-qt-smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)

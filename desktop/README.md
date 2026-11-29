@@ -36,6 +36,7 @@ cmake -S desktop -B build/desktop -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/msvc2022_64
 cmake --build build/desktop --config Release --parallel 4
 ctest --test-dir build/desktop -C Release --output-on-failure
 cmake --install build/desktop --config Release --prefix build/viewer-preview
+windeployqt --release --compiler-runtime --no-translations build/viewer-preview/OpenMXDesktop.exe
 ```
 
 `OpenMXDesktop.exe --smoke-test` loads the bundled upstream Methane example,
