@@ -75,7 +75,7 @@ def main():
     command = shlex.split(args.launcher) + ['-np', '4', str(binary), 'input.dat', '-nt', '1']
     cases = [('summary', 1, 0, False), ('file-detail', 0, 2, False), ('stdout-detail', 2, 1, False)]
     if gpu:
-        cases.append(('cpu-exchange', 1, 1, True))
+        cases.extend([('cpu-exchange', 1, 1, True), ('forced-cpu', 2, 2, False)])
 
     reference = None
     for name, stdout_level, file_level, fallback in cases:
@@ -86,6 +86,12 @@ def main():
         if fallback:
             case_settings['scf.exx.gpu.min.work'] = '1e30'
             case_env['OPENMX_BAND_GPU_DIAG'] = '0'
+        if name == 'forced-cpu':
+            case_settings.update({'scf.eigen.lib': 'elpa2', 'scf.mgpu.enable': 'on'})
+            case_env['OPENMX_GPU_WORKERS'] = '1'
+            if args.backend == 'hip':
+                case_env['OPENMX_ZHEEVD_SELFTEST'] = '1'
+        case_gpu = gpu and name != 'forced-cpu'
         (folder / 'input.dat').write_text(input_text(template, case_settings))
         run_log = folder / 'run.log'
         with run_log.open('w') as log:
@@ -98,8 +104,10 @@ def main():
                 raise
         assert process.returncode == 0 and 'The calculation was normally finished.' in run_log.read_text(), run_log
         report = folder / 'result.out'
-        check_output(run_log, stdout_level, gpu, fallback)
-        check_output(report, max(file_level, 1), gpu, fallback)
+        check_output(run_log, stdout_level, case_gpu, fallback)
+        check_output(report, max(file_level, 1), case_gpu, fallback)
+        if name == 'forced-cpu':
+            assert '[ZHEEVD_SELFTEST]' not in run_log.read_text(), run_log
         report_text = report.read_text()
         energies = [number(rf'^\s+{key}\.\s+(-?\d+\.\d+)', report_text) for key in ('Utot', 'Uexx')]
         forces = forces_of(folder, 'result')

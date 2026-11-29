@@ -1,10 +1,13 @@
 /* Hardware check for the runtime's NVLink auto gate and cluster scope.
    Small matrices use a reduced test threshold, keeping this probe cheap. */
 #include "openmx_mgpu_runtime.h"
+#include "openmx_gpu_policy.h"
 #include "openmx_mgpu_gemm.h"
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
+
+int scf_eigen_lib_flag_input=GPUSOLVER;
 #define HIP_OK(x) do { auto e=(x); if(e!=hipSuccess) { \
     std::fprintf(stderr,"%s: %s\n",#x,hipGetErrorString(e));return 1; } } while(0)
 int main()

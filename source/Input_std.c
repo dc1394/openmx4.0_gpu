@@ -872,11 +872,24 @@ void Input_std(char *file, OpenMXCoreContext *core)
   if (scf_eigen_lib_flag==GPUSOLVER3){
     gpusolver3_flag = 1;
     scf_eigen_lib_flag = GPUSOLVER;
-    if (myid==Host_ID && 0<level_stdout)
-      printf("<OpenMX_MGPU> scf.eigen.lib=gpusolver3: forced single-node MAGMA and cooperative matrix products.\n");
   }
 
+  if (scf_eigen_lib_flag == GPUSOLVER) {
+    /* The library entry point may be called without the CLI environment
+       broadcast. Use one policy for all ranks of this calculation. */
+    int gpu_allowed = openmx_env_flag_at(OPENMX_ENV_GPU, 1);
+    MPI_Allreduce(MPI_IN_PLACE, &gpu_allowed, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
+    if (!gpu_allowed) {
+      scf_eigen_lib_flag = ELPA2;
+      gpusolver2_flag = 0;
+      gpusolver3_flag = 0;
+      if (myid == Host_ID && 0 < level_stdout)
+        printf("<Input_std> OPENMX_GPU=0: using ELPA2 for the requested GPU eigensolver.\n");
+    }
+  }
   scf_eigen_lib_flag_input = scf_eigen_lib_flag;
+  if (gpusolver3_flag && myid==Host_ID && 0<level_stdout)
+    printf("<OpenMX_MGPU> scf.eigen.lib=gpusolver3: forced single-node MAGMA and cooperative matrix products.\n");
 
   /* use GPU? (added by H.Kawai, February 2024) */
   input_int("scf.Gpu.Num", &SCF_Gpu_Num, 30);
@@ -5264,6 +5277,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
     exx_input.inner_ratio = exx_inner_ratio;
     exx_input.radial_intervals = OneD_Grid;   /* 1DFFT.NumGridR */
     exx_input.reciprocal_maximum = PAO_Nkmax; /* square root of 1DFFT.EnergyCutoff */
+    exx_input.gpu_allowed = openmx_gpu_run_enabled();
     exx_input.device_capacity_test = openmx_gpu_capacity_test_recovery();
     exx_input.gemmul8 = exx_gemmul8;
     exx_input.gpu_min_work = exx_gpu_min_work;
@@ -5448,22 +5462,13 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
   /* A dense solver/k-point restriction must not disable node-local grid
      recovery, especially with ELPA/COSMA on multiple nodes. */
-#if OPENMX_GPU_HIP
-  openmx_mgpu_configure_auxiliary(scf_eigen_lib_flag==GPUSOLVER ? mgpu_enabled : 0);
-#else
-  openmx_mgpu_configure_auxiliary(mgpu_enabled);
-#endif
+  openmx_mgpu_configure_auxiliary(openmx_gpu_run_enabled() ? mgpu_enabled : 0);
 
   /* Record the established rank map before any device cache is created.
      Worker callbacks never use MPI to discover their rank or device. */
   {
     int visible=0;
-#if OPENMX_GPU_HIP
-    if (scf_eigen_lib_flag==GPUSOLVER && openmx_env_flag_at(OPENMX_ENV_GPU, 1) &&
-        OpenMXGpuGetDeviceCount(&visible)!=OPENMX_GPU_SUCCESS) {
-#else
-    if (scf_eigen_lib_flag==GPUSOLVER && OpenMXGpuGetDeviceCount(&visible)!=OPENMX_GPU_SUCCESS) {
-#endif
+    if (openmx_gpu_run_enabled() && OpenMXGpuGetDeviceCount(&visible)!=OPENMX_GPU_SUCCESS) {
       (void)OpenMXGpuGetLastError();
       visible=0;
     }
@@ -5471,6 +5476,14 @@ void Input_std(char *file, OpenMXCoreContext *core)
     openmx_gpu_workers_configure(openmx_gpu_local_rank_noncollective(),
         openmx_gpu_local_size_noncollective(),visible);
   }
+
+#if OPENMX_GPU_HIP
+  if (openmx_gpu_run_enabled() && MYID_MPI_COMM_WORLD == Host_ID &&
+      openmx_env_flag_at(OPENMX_ENV_ZHEEVD_SELFTEST, 0)) {
+    extern void openmx_gpu_zheevd_selftest(const char *label);
+    openmx_gpu_zheevd_selftest("startup");
+  }
+#endif
 
   /****************************************************
                    print out to std

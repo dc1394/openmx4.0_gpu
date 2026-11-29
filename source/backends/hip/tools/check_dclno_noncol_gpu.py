@@ -67,6 +67,7 @@ PREFIX = r'''
 #include "hip_runtime_compat.h"
 #include "hipblas_compat.h"
 #include "hip_complex_compat.h"
+#include "openmx_gpu_policy.h"
 typedef struct { double r, i; } dcomplex;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); exit(2); } } while (0)
 #define wait_hipfunc(call) CHECK((int)(call) == 0)
@@ -99,6 +100,7 @@ MAIN = r'''
 typedef struct { double r, i; } dcomplex;
 typedef struct { double re, im; } zc;
 int MYID_MPI_COMM_WORLD = 0;
+int scf_eigen_lib_flag_input = GPUSOLVER;
 int check_nc_solve(int n, int nh, int n2, const dcomplex *s, dcomplex *h, double *ko);
 void check_nc_release(void);
 void check_nc_destroy(void);

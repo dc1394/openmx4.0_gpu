@@ -483,13 +483,18 @@ scf.criterion             1.0e-10      # default=1.0e-6 (Hartree)
 scf.eigen.lib             gpusolver     # default=gpusolver
 ```
 
-To run the conventional CPU paths instead, specify "elpa2" or "elpa1":
+Select `elpa2`, `elpa1`, or `lapack` to run the entire calculation on the CPU,
+including exact exchange, force and stress calculations, and post-SCF
+output. These selections also apply when `OPENMX_GPU=1`.
 
 ```ini
 scf.eigen.lib             elpa2         # CPU (ELPA2) paths
 ```
 
-A run that finds no usable GPU demotes itself to ELPA2 automatically, so the default is also safe on machines without a GPU supported by the selected backend. The environment variable `OPENMX_GPU=0` forces the same demotion on a machine with a GPU, which is convenient for CPU-vs-GPU comparisons with unmodified input files.
+The default `gpusolver` selects ELPA2 when no usable GPU is available. Set
+`OPENMX_GPU=0` to disable GPU work and use ELPA2 with an input that requests
+a GPU eigensolver. This is convenient for CPU-vs-GPU comparisons with the
+same input file.
 
 With `Band.dispersion on` and `scf.eigen.lib gpusolver`, CUDA and HIP run the post-SCF band dispersion with one MPI rank per GPU. They solve repeated k-points once and preserve the input path order in `.Band` and `.LNO.Band`. Both backends include exact exchange for collinear HSE06 and PBE0 band calculations. If a GPU cannot complete its work, the ranks recompute the path on the CPU. With host SIMD enabled, `OPENMX_HOST_SIMD_PREFER=Band_DFT_kpath` selects the CPU band calculation while allowing GPU SCF.
 

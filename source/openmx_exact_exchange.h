@@ -66,6 +66,7 @@ typedef struct {
                                 build (Exact_Exchange_Inner_Criterion); 0 keeps scf.criterion */
   int radial_intervals;      /* 1DFFT.NumGridR */
   double reciprocal_maximum; /* square root of 1DFFT.EnergyCutoff, 1/bohr */
+  int gpu_allowed;
   int device_capacity_test;  /* OPENMX_GPU_CAPACITY_TEST_RECOVERY: the GPU leaves every matrix
                                 product of the builds to the host, as when its memory is short */
   int gemmul8;               /* scf.gemmul8.enable on: the GPU computes its matrix products of the

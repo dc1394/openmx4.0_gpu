@@ -982,6 +982,7 @@
     "openmx_gpu_error.c",
     "openmx_gpu_error.h",
     "openmx_gpu_memory.hpp",
+    "openmx_gpu_policy.h",
     "openmx_gpu_runtime.h",
     "openmx_gpu_solver.h",
     "openmx_gpu_task.c",

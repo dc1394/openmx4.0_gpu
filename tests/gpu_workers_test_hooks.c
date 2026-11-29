@@ -11,6 +11,9 @@
 #include <omp.h>
 #include "openmx_gpu_workers.h"
 #include "openmx_gpu_error.h"
+#include "openmx_gpu_policy.h"
+
+int scf_eigen_lib_flag_input=GPUSOLVER;
 /* This standalone fixture has no MPI world. A failed publication is fatal
    here as in production; it must never look like a successful CPU retry. */
 _Noreturn void openmx_gpu_fatal(const char *message,const char *file,int line){

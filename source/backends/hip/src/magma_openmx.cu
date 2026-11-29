@@ -4,6 +4,7 @@
 #include <magma_v2.h>
 #include "hip_runtime_compat.h"
 #include "openmx_gpu_arch_policy.h"
+#include "openmx_gpu_policy.h"
 #include "openmx_magma_lock.h"
 #include "openmx_mgpu_runtime.h"
 #include <vector>
@@ -424,6 +425,7 @@ extern "C" size_t openmx_gpusolver_cache_limit(void)
    need real copies.  Override with OPENMX_GPU_ASSUME_APU=0/1. */
 extern "C" int openmx_gpu_is_apu(void)
 {
+    if (!openmx_gpu_run_enabled()) return 0;
     static int cached = -1;
 
     if (cached >= 0) {
@@ -1423,6 +1425,7 @@ extern "C" int openmx_hipsolver_release_workspace(void)
    collapses.  Enabled via OPENMX_ZHEEVD_SELFTEST=1. */
 extern "C" void openmx_gpu_zheevd_selftest(const char *label)
 {
+    if (!openmx_gpu_run_enabled()) return;
     const int n = 2808;
     size_t    nn = (size_t)n * (size_t)n;
     hipDoubleComplex *h_A = (hipDoubleComplex *)std::malloc(sizeof(hipDoubleComplex) * nn);

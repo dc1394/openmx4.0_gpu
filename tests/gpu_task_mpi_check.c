@@ -2,6 +2,7 @@
    constrained; no artificial multi-gigabyte allocation is needed. */
 #include "openmx_gpu_task.h"
 #include "openmx_gpu_workers.h"
+#include "openmx_gpu_policy.h"
 #include "openmx_mgpu_runtime.h"
 #include "set_cuda_default_device_from_local_rank.h"
 #include <openacc.h>
@@ -12,6 +13,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+int scf_eigen_lib_flag_input=GPUSOLVER;
 static int rank_id,mode,cap=2,mask,cpu_calls,gpu_calls,logical_nodes;
 int MPI_Comm_split_type(MPI_Comm comm,int type,int key,MPI_Info info,MPI_Comm *out){
  if(logical_nodes && type==MPI_COMM_TYPE_SHARED)return PMPI_Comm_dup(MPI_COMM_SELF,out);

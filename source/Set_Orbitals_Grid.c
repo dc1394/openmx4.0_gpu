@@ -51,7 +51,7 @@
 
 /* SOG_GpuPair: orbs_grid_gpu.h */
 
-static int SOG_gpu_requested(int Cnt_kind)
+static int SOG_rows_requested(int Cnt_kind)
 {
   int w, L0;
 
@@ -74,7 +74,7 @@ static int SOG_gpu_requested(int Cnt_kind)
 
 static int SOG_gpu_eligible(int Cnt_kind)
 {
-  return SOG_gpu_requested(Cnt_kind) && (openmx_gpu_worker_device()>=0 || gpu_rank_device_usable());
+  return SOG_rows_requested(Cnt_kind) && gpu_rank_device_usable();
 }
 
 static size_t SOG_arena_off(size_t *pos, size_t bytes)
@@ -1244,7 +1244,7 @@ static int SOG_capacity_recover(const OpenMXAtomicViews *atomic, int done,int ra
     t.view[7]=(OpenMXGpuTaskView){maxl,maxl?(size_t)SpeciesNum*sizeof(int):0,0};
     t.view[8]=(OpenMXGpuTaskView){nb,nb?(size_t)SpeciesNum*(SOG_L0MAX+1)*sizeof(int):0,0};
     t.view[9]=(OpenMXGpuTaskView){out,0,(size_t)p.max_no*sizeof(float)};
-    openmx_gpu_task_execute(mpi_comm_level1,&t,1,"orbital-capacity");
+    openmx_gpu_task_execute(mpi_comm_level1,&t,openmx_gpu_run_enabled(),"orbital-capacity");
     for(size_t i=0;i<t.count;i++)for(int j=0;j<points[i].no;j++)destination[i][j]=out[i*(size_t)p.max_no+j];
   }
   free(rvo);free(rwbo);free(mesh);free(maxl);free(nb);free(rv);free(rwf);free(translations);free(points);free(destination);free(out);
@@ -1978,9 +1978,10 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 
   /* device fast path; on any ineligibility or allocation failure the
      untouched host loops below produce the same values */
-  int gpu_requested=SOG_gpu_requested(Cnt_kind);
-  MPI_Allreduce(MPI_IN_PLACE,&gpu_requested,1,MPI_INT,MPI_MIN,mpi_comm_level1);
-  if (gpu_requested && Set_Orbitals_Grid_GPU(atomic)) {
+  int rows_requested=SOG_rows_requested(Cnt_kind);
+  MPI_Allreduce(MPI_IN_PLACE,&rows_requested,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+  if (rows_requested && (openmx_gpu_run_enabled() ? Set_Orbitals_Grid_GPU(atomic)
+                                                  : SOG_capacity_recover(atomic,0,myid))) {
     dtime(&TEtime);
     return TEtime - TStime;
   }

@@ -82,6 +82,7 @@ PREFIX = r'''
 #include <time.h>
 #include "hip_runtime_compat.h"
 #include "hipblas_compat.h"
+#include "openmx_gpu_policy.h"
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); exit(2); } } while (0)
 #define wait_hipfunc(call) CHECK((int)(call) == 0)
 #define F77_NAME(lower, upper) lower ## _
@@ -96,6 +97,7 @@ size_t openmx_gemmul8DWorkspaceSize(int, int, int);
 void openmx_gemmul8ReleaseWorkspaces(void);
 int openmx_magma_dsyevdx_gpu(int n, int maxn, double *d_A, double *w, int *mout);
 int MYID_MPI_COMM_WORLD = 0;
+int scf_eigen_lib_flag_input = GPUSOLVER;
 
 /* MPI, one rank */
 typedef int MPI_Comm; typedef int MPI_Datatype; typedef int MPI_Op; typedef int MPI_Info;

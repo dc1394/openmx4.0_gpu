@@ -403,7 +403,7 @@ include openmx_core.mk
 # Rebuild consumers when a native API mapping or backend selection changes.
 OPENMX_GPU_INTERFACE_HEADERS = openmx_gpu_backend.h openmx_gpu_runtime.h \
  openmx_gpu_blas.h openmx_gpu_solver.h openmx_gpu_complex.h \
- openmx_gpu_device.h openmx_gpu_error.h openmx_gpu_views.h
+ openmx_gpu_device.h openmx_gpu_error.h openmx_gpu_policy.h openmx_gpu_views.h
 $(OBJS): $(OPENMX_GPU_INTERFACE_HEADERS)
 
 # PROG    = openmx.exe

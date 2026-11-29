@@ -88,7 +88,7 @@ static void DFT_GPU_DeviceInit(int basis_count)
 {
     int myid0;
 
-    if (!(scf_eigen_lib_flag_input == GPUSOLVER)) return;
+    if (!openmx_gpu_run_enabled()) return;
 
     MPI_Comm_rank(mpi_comm_level1,&myid0);
     scf_eigen_lib_flag = GPUSOLVER;

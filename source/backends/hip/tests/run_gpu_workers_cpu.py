@@ -39,6 +39,9 @@ void *openmx_target_alloc(size_t);void openmx_target_free(void*);void openmx_tar
     test=r'''
 #define _POSIX_C_SOURCE 200809L
 #include "openmx_gpu_workers.h"
+#include "openmx_gpu_policy.h"
+
+int scf_eigen_lib_flag_input=GPUSOLVER;
 #include <assert.h>
 #include <omp.h>
 #include <pthread.h>

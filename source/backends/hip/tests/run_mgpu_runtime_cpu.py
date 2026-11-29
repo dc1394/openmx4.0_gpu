@@ -91,6 +91,7 @@ inline int hipsolverDnGetStream(hipsolverDnHandle_t,hipStream_t *p) {*p=nullptr;
 '''
 main = r'''
 #include "openmx_mgpu_runtime.cu"
+int scf_eigen_lib_flag_input=GPUSOLVER;
 #include <sys/wait.h>
 #include <thread>
 extern "C" {int level_stdout=0;}
@@ -281,6 +282,14 @@ int main() {
  auxiliary[0]=3;CHECK(openmx_mgpu_admit_devices(auxiliary,1)==nullptr);
  openmx_mgpu_scope_leave(aux_dense_scope);
  setenv("OPENMX_GPU","0",1);CHECK(openmx_mgpu_pool_devices(auxiliary,64)==0);unsetenv("OPENMX_GPU");
+ scf_eigen_lib_flag_input=ELPA2;
+ auxiliary[0]=device;
+ CHECK(openmx_mgpu_pool_devices(auxiliary,64)==0);
+ CHECK(openmx_mgpu_admit_devices(auxiliary,1)==nullptr);
+ aux_dense_scope=openmx_mgpu_scope_enter(1);
+ CHECK(!openmx_mgpu_scope_active());
+ openmx_mgpu_scope_leave(aux_dense_scope);
+ scf_eigen_lib_flag_input=GPUSOLVER;
  openmx_mgpu_configure_auxiliary(0);CHECK(openmx_mgpu_pool_devices(auxiliary,64)==0);
  // Capacity planning never visits a GPU beyond either configured limit.
  reset();visible=8;openmx_mgpu_configure(-1,6,1);
@@ -417,7 +426,7 @@ int main() {
  worker=1;CHECK(openmx_mgpu_dispatch_dgemm((void*)1,0,0,1,1,1,&alpha,&a,1,&b,1,&beta,&c,1,&status)==0 && gemm_calls==1);
  // A device-resident product stays on its owner's GPU by default, like the
  // eigensolver; cooperation is opt-in. Unknown values keep it off.
- for(const char *mode:{(const char*)nullptr,"0","off","yes"}) {
+ for(const char *mode:{(const char*)nullptr,"0","off","invalid"}) {
   reset();openmx_mgpu_scope_enter(1);
   if(mode) setenv("OPENMX_MGPU_GEMM",mode,1);
   CHECK(openmx_mgpu_dispatch_dgemm((void*)1,0,0,8192,8192,8192,&alpha,&a,8192,&b,8192,&beta,&c,8192,&status)==0 && gemm_calls==0);
@@ -425,7 +434,7 @@ int main() {
  // Opted-in cooperation (on) is portable to PCIe and skinny matrices. The
  // optional legacy auto policy retains its NVLink and size filters.
  for(int topology=0;topology<=5;++topology) {
-  reset();openmx_mgpu_scope_enter(1);setenv("OPENMX_MGPU_GEMM","on",1);
+  reset();openmx_mgpu_scope_enter(1);setenv("OPENMX_MGPU_GEMM",topology%2?"yes":"on",1);
   setenv("OPENMX_TEST_XGMI_MODE",std::to_string(topology).c_str(),1);
   peer_support=0;ratio=64;
   CHECK(openmx_mgpu_dispatch_dgemm((void*)1,0,0,17,7,9,&alpha,&a,17,&b,9,&beta,&c,17,&status)==1 && gemm_calls==1);
@@ -540,7 +549,8 @@ with tempfile.TemporaryDirectory(prefix="openmx-mgpu-runtime-") as folder:
     compiler = shlex.split(os.environ.get("CXX", "c++"))
     command = compiler + ["-std=c++17", "-O1", "-Wall", "-Wextra",
         "-Wno-address", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-pthread", "-I"+str(tmp),
-        "-I"+str(root/"source"), str(tmp/"test.cpp"), "-ldl", "-o", str(tmp/"test")]
+        "-I"+str(root/"source"), str(tmp/"test.cpp"), str(root/"source/openmx_env.c"),
+        "-ldl", "-o", str(tmp/"test")]
     subprocess.run(command, check=True)
     environment = os.environ.copy()
     environment["LD_LIBRARY_PATH"] = str(tmp) + ":" + environment.get("LD_LIBRARY_PATH", "")

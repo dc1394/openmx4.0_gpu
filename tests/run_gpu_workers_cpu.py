@@ -42,6 +42,7 @@ void *acc_malloc(size_t);void acc_free(void*);void acc_wait_all(void);
 ''')
     test=r'''
 #define _POSIX_C_SOURCE 200809L
+#include "openmx_gpu_policy.h"
 #include "openmx_gpu_workers.h"
 #include <assert.h>
 #include <omp.h>
@@ -50,6 +51,7 @@ void *acc_malloc(size_t);void acc_free(void*);void acc_wait_all(void);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+int scf_eigen_lib_flag_input=GPUSOLVER;
 static _Thread_local int device=0,acc_device=0,acc_type=5,scope=0;
 static _Thread_local int pending_error=0;
 static int permitted=4,group_first=0,group_count=0,held=0;
@@ -148,6 +150,15 @@ int main(int argc,char **argv){
     it does not, it uses the smallest admitted group, then reports CPU. */
  {OpenMXGpuWorkers p;size_t need=(size_t)1<<30;
   unsetenv("OPENMX_GPU_WORKERS");device=acc_device=0;permitted=4;
+  CHECK(openmx_gpu_workers_capacity(&p,173,0,cost,&need) && p.count==1);
+  scf_eigen_lib_flag_input=ELPA2;
+  CHECK(!openmx_gpu_workers_capacity_enabled());
+  CHECK(!openmx_gpu_workers_run(&p,callback,NULL,"forced-cpu"));
+  CHECK(!openmx_gpu_workers_capacity(&p,173,0,cost,&need) && p.count==0);
+  openmx_gpu_workers_local(&p,173);
+  CHECK(p.count==0 && queried[0]==1);
+  scf_eigen_lib_flag_input=GPUSOLVER;
+  queried[0]=0;
   CHECK(openmx_gpu_workers_capacity(&p,173,0,cost,&need) && p.count==1 && p.devices[0]==0);
   CHECK(queried[0]==1 && queried[1]==0 && queried[2]==0 && queried[3]==0);
   OpenMXGpuWorkerRetry retry={cost,&need,{0}};

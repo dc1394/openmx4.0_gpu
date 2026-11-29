@@ -33,6 +33,9 @@
 #include <hipblas/hipblas.h>
 #include <hipsolver/hipsolver.h>
 #include <mpi.h>
+#include "openmx_gpu_policy.h"
+
+int scf_eigen_lib_flag_input=GPUSOLVER;
 
 #include <algorithm>
 #include <chrono>

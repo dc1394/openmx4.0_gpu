@@ -86,6 +86,7 @@ int OpenMX_HostSimdPreferred(const char *stage)
 
 int OpenMX_HostSimdStageOnHost(const char *stage, size_t need_bytes, size_t budget_bytes)
 {
+  if (!openmx_gpu_run_enabled()) return 1;
   const int legacy=OpenMX_HostSimdMode()==OPENMX_HOST_SIMD_LEGACY;
   const long max_pieces=openmx_env_long_at(OPENMX_ENV_HOST_SIMD_MAX_PIECES,8);
   double local[3]={0.0,0.0,0.0},all[3]={0.0,0.0,0.0};  /* host vote, device pieces, preferred */

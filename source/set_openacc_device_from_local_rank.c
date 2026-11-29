@@ -10,6 +10,7 @@
 
 int set_openacc_device_from_local_rank(acc_device_t devtype)
 {
+    if (!openmx_gpu_run_enabled()) return -1;
     // MPI_COMM_WORLD 内でノード共有 communicator を作り、ノード内 local rank を得る。
     // この関数は MPI_COMM_WORLD 上の全 rank が collective に呼ぶ前提。
     MPI_Comm shmcomm;
@@ -46,6 +47,7 @@ int set_openacc_nvidia_device_from_local_rank(void)
 
 int set_openacc_device_from_local_rank_noncollective(acc_device_t devtype)
 {
+    if (!openmx_gpu_run_enabled()) return -1;
     const int worker=openmx_gpu_worker_device();
     if (worker>=0) { acc_set_device_num(worker,devtype); return worker; }
     int ndev = acc_get_num_devices(devtype);

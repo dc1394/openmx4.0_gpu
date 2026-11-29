@@ -117,6 +117,7 @@ extern "C" int nvmlDeviceGetNvLinkRemotePciInfo_v2(nvmlDevice_t p,unsigned,nvmlP
 '''
 main = r'''
 #include "openmx_mgpu_runtime.cu"
+int scf_eigen_lib_flag_input=GPUSOLVER;
 #include <sys/wait.h>
 #include <thread>
 extern "C" {int level_stdout=0;}
@@ -271,6 +272,14 @@ int main() {
  auxiliary[0]=3;CHECK(openmx_mgpu_admit_devices(auxiliary,1)==nullptr);
  openmx_mgpu_scope_leave(aux_dense_scope);
  setenv("OPENMX_GPU","0",1);CHECK(openmx_mgpu_pool_devices(auxiliary,64)==0);unsetenv("OPENMX_GPU");
+ scf_eigen_lib_flag_input=ELPA2;
+ auxiliary[0]=device;
+ CHECK(openmx_mgpu_pool_devices(auxiliary,64)==0);
+ CHECK(openmx_mgpu_admit_devices(auxiliary,1)==nullptr);
+ aux_dense_scope=openmx_mgpu_scope_enter(1);
+ CHECK(!openmx_mgpu_scope_active());
+ openmx_mgpu_scope_leave(aux_dense_scope);
+ scf_eigen_lib_flag_input=GPUSOLVER;
  openmx_mgpu_configure_auxiliary(0);CHECK(openmx_mgpu_pool_devices(auxiliary,64)==0);
  // Capacity planning never visits a GPU beyond either configured limit.
  reset();visible=8;openmx_mgpu_configure(-1,6,1);

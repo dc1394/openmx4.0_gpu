@@ -434,7 +434,7 @@ OBJS += Band_DFT_kpath_parallel.o openmx_band_kpath_cpu.o openmx_band_kpath_gpu.
 
 OPENMX_GPU_INTERFACE_HEADERS = openmx_gpu_backend.h openmx_gpu_runtime.h \
  openmx_gpu_blas.h openmx_gpu_solver.h openmx_gpu_complex.h \
- openmx_gpu_device.h openmx_gpu_error.h openmx_gpu_views.h
+ openmx_gpu_device.h openmx_gpu_error.h openmx_gpu_policy.h openmx_gpu_views.h
 $(OBJS): $(OPENMX_GPU_INTERFACE_HEADERS)
 # Registry ids are compile-time indices. Recompile every consumer when a
 # row is added/reordered, including shared CPU/mixing and startup objects.

@@ -293,9 +293,11 @@ void OpenMX_GpuPresizeKernelStack(void)
    report errors, and the first OpenACC touch happens immediately after
    a verified free-memory margin.  An flock serializes the probes of the
    node's ranks so the margin one rank checked is still there when its
-   module loads.  OPENMX_GPU=0 disables the GPU for the whole run. */
+   module loads. The run policy takes precedence over cached probe results
+   and worker bindings, including when a test suite changes inputs. */
 int gpu_rank_device_usable(void)
 {
+    if (!openmx_gpu_run_enabled()) return 0;
     if (openmx_gpu_worker_device()>=0) return 1;
     static int checked = 0, usable = 0;
     int cuda_devices = 0, acc_devices = 0, device_count, dev;
@@ -304,11 +306,6 @@ int gpu_rank_device_usable(void)
     char lock_path[64];
     if (checked) return usable;
     checked = 1;
-
-    if (!openmx_env_flag_at(OPENMX_ENV_GPU, 1)) {
-        acc_set_device_type(acc_device_host);
-        return usable;
-    }
 
     if (cudaGetDeviceCount(&cuda_devices) != cudaSuccess || cuda_devices <= 0) {
         (void)cudaGetLastError();
@@ -392,6 +389,7 @@ int gpu_rank_device_usable(void)
 
 int set_cuda_default_device_from_local_rank()
 {
+    if (!openmx_gpu_run_enabled()) return -1;
     // MPI_COMM_WORLD 内でノード共有 communicator を作り、ノード内 local rank を得る。
     // この関数は MPI_COMM_WORLD 上の全 rank が collective に呼ぶ前提。
     MPI_Comm shmcomm;
@@ -420,6 +418,7 @@ int set_cuda_default_device_from_local_rank()
 
 int set_cuda_default_device_from_local_rank_noncollective(void)
 {
+    if (!openmx_gpu_run_enabled()) return -1;
     const int worker=openmx_gpu_worker_device();
     if (worker>=0) { wait_cudafunc(cudaSetDevice(worker)); return worker; }
     int deviceCount;

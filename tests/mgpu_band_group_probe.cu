@@ -1,10 +1,13 @@
 /* Physical-device Band group dispatch, including an origin outside its group. */
 #include "openmx_mgpu_runtime.h"
+#include "openmx_gpu_policy.h"
 #include "openmx_mgpu_gemm.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+
+int scf_eigen_lib_flag_input=GPUSOLVER;
 extern "C" {int level_stdout=0;}
 #define CUDA_OK(x) do {cudaError_t e=(x);if(e!=cudaSuccess){std::fprintf(stderr,"%s: %s\n",#x,cudaGetErrorString(e));return 1;}}while(0)
 #define REQUIRE(x) do {if(!(x)){std::fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)

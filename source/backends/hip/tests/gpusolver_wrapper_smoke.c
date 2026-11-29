@@ -31,6 +31,9 @@
 #include <string.h>
 #include <omp.h>
 #include "hip_runtime_compat.h"
+#include "openmx_gpu_policy.h"
+
+int scf_eigen_lib_flag_input=GPUSOLVER;
 
 typedef struct { double r, i; } dcomplex;
 

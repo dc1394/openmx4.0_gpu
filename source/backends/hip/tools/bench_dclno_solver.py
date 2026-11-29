@@ -67,6 +67,8 @@ PREFIX = r'''
 #include "lapack_prototypes.h"
 #include "set_hip_default_device_from_local_rank.h"
 
+int scf_eigen_lib_flag_input = GPUSOLVER;
+
 /* Bound errors in the harness instead of retrying permanently failed calls.
    Successful production calls and their numerical work are unchanged. */
 #undef wait_hipfunc

@@ -2,6 +2,7 @@
 #define _OPENMX_COMMON_H_
 
 #include "openmx_gpu_backend.h"
+#include "openmx_gpu_policy.h"
 #include "openmx_gpu_error.h"
 #include "openmx_core.h"
 #include "openmx_core_mixing.h"
@@ -2361,17 +2362,8 @@ extern int Zeeman_NCS_switch,Zeeman_NCO_switch,Polarization_ABC_flag,Calc_ABC_fl
 extern int atomnum;
 //int Catomnum,Latomnum,Ratomnum;
 extern int POLES,rlmax,Solver,dste_flag,Ngrid_fixed_flag,scf_eigen_lib_flag;
-extern int scf_eigen_lib_flag_input;
 /* GPU support (added by H.Kawai, February 2024) */
 extern int SCF_Gpu_Num;
-typedef enum
-{
-    ELPA1    = 1,
-    ELPA2    = 2,
-    GPUSOLVER = 3,
-    GPUSOLVER2 = 4,
-    GPUSOLVER3 = 5
-} SCF_Eigen_Lib;
 /* scf.eigen.lib=gpusolver2: the mainline collinear/non-collinear cluster
    diagonalization runs distributed over all ranks/GPUs with ELPA
    (eigensolver) and COSMA (matrix products); everywhere else the run behaves exactly

@@ -23,6 +23,7 @@ for node in mock_source.body:
 
 test = r'''
 #include "openmx_mgpu_runtime.cu"
+int scf_eigen_lib_flag_input=GPUSOLVER;
 #include "openmx_mgpu_band_plan.h"
 extern "C" {int level_stdout=0;}
 extern "C" int openmx_dense_cpu_eigen(int,int,int,void*,int,double*){return 0;}
@@ -158,6 +159,6 @@ with tempfile.TemporaryDirectory(prefix='openmx-band-group-') as folder:
         '-std=c++17', '-O1', '-Wall', '-Wextra', '-Wno-address',
         '-fsanitize=undefined', '-fno-sanitize-recover=all', '-pthread',
         '-I' + str(tmp), '-I' + str(root / 'source'), str(tmp / 'test.cpp'),
-        '-ldl', '-o', str(tmp / 'test')]
+        str(root / 'source/openmx_env.c'), '-ldl', '-o', str(tmp / 'test')]
     subprocess.run(command, check=True)
     subprocess.run([str(tmp / 'test')], check=True, timeout=30)

@@ -94,6 +94,7 @@ int openmx_gpu_map_rank_to_device(int local_rank, int local_size, int device_cou
    and safer choice.  Returns at least 1. */
 int openmx_gpu_ranks_per_device_noncollective(void)
 {
+    if (!openmx_gpu_run_enabled()) return 1;
     int local_size = openmx_gpu_local_size_noncollective();
     int ndev = omp_get_num_devices();
     int per;
@@ -115,6 +116,7 @@ int openmx_gpu_ranks_per_device_noncollective(void)
 
 int openmx_band_gpu_dense_oversubscribed(void)
 {
+    if (!openmx_gpu_run_enabled()) return 0;
     long limit = openmx_env_long_at(OPENMX_ENV_BAND_GPU_MAX_DEVICE_RANKS, BAND_GPU_DEFAULT_MAX_DEVICE_RANKS);
     if (limit < 0) limit = BAND_GPU_DEFAULT_MAX_DEVICE_RANKS;
     return limit > 0 && limit < openmx_gpu_ranks_per_device_noncollective();
@@ -130,9 +132,11 @@ static size_t gpu_probe_reserve_bytes(void)
 /* Many ranks sharing one device can exhaust it with their HIP contexts
    alone.  The probe is serialized across ranks on a node so the free-memory
    margin checked by one rank still exists while its OpenMP target module is
-   initialized.  OPENMX_GPU=0 disables GPU use for the whole run. */
+   initialized. The run policy takes precedence over cached probe results
+   and worker bindings, including when a test suite changes inputs. */
 int gpu_rank_device_usable(void)
 {
+    if (!openmx_gpu_run_enabled()) return 0;
     if (openmx_gpu_worker_device()>=0) return 1;
     static int checked = 0, usable = 0;
     int hip_devices = 0, omp_devices = 0, device_count, dev;
@@ -143,11 +147,6 @@ int gpu_rank_device_usable(void)
 
     if (checked) return usable;
     checked = 1;
-
-    if (!openmx_env_flag_at(OPENMX_ENV_GPU, 1)) {
-        omp_set_default_device(omp_get_initial_device());
-        return usable;
-    }
 
     if (hipGetDeviceCount(&hip_devices) != hipSuccess || hip_devices <= 0) {
         omp_set_default_device(omp_get_initial_device());
@@ -227,6 +226,7 @@ int gpu_rank_device_usable(void)
 
 int set_hip_default_device_from_local_rank()
 {
+    if (!openmx_gpu_run_enabled()) return -1;
     // MPI_COMM_WORLD 内でノード共有 communicator を作り、ノード内 local rank を得る。
     // この関数は MPI_COMM_WORLD 上の全 rank が collective に呼ぶ前提。
     MPI_Comm shmcomm;
@@ -255,6 +255,7 @@ int set_hip_default_device_from_local_rank()
 
 int set_hip_default_device_from_local_rank_noncollective(void)
 {
+    if (!openmx_gpu_run_enabled()) return -1;
     const int worker=openmx_gpu_worker_device();
     if (worker>=0) {
         wait_hipfunc(hipSetDevice(worker));

@@ -1,6 +1,7 @@
 #include "openmx_gpu_backend.h"
 #include "openmx_env.h"
 #include "openmx_gpu_architecture.h"
+#include "openmx_gpu_policy.h"
 #define OPENMX_MGPU_RUNTIME_IMPLEMENTATION
 /* Single-node multi-GPU admission and measured dispatch for cluster/Band.
    Worker backends contain no MPI. All cross-rank admission uses GPU UUID
@@ -109,7 +110,7 @@ int pool_gpu_count(bool node_local, bool auxiliary = false)
 {
     if ((!topology_single_node && !node_local) ||
         (auxiliary ? input_aux_enabled : input_enabled) == 0) return 0;
-    if (!openmx_env_flag_at(OPENMX_ENV_GPU, 1)) return 0;
+    if (!openmx_gpu_run_enabled()) return 0;
     if (openmx_env_flag_at(OPENMX_ENV_MGPU, -1) == 0) return 0;
     int count = 0;
     if (OpenMXGpuGetDeviceCount(&count) != OPENMX_GPU_SUCCESS) return 0;
@@ -719,7 +720,7 @@ extern "C" void openmx_mgpu_configure_auxiliary(int enabled)
 extern "C" int openmx_mgpu_scope_enter(int allowed)
 {
     const int previous=cluster_scope;
-    cluster_scope=allowed?previous+1:0;
+    cluster_scope=allowed && openmx_gpu_run_enabled() ? previous+1 : 0;
 #if !OPENMX_GPU_HIP
     if(cluster_scope && openmx_mgpuGemmStagingBegin && openmx_mgpuGemmStagingEnd)
         openmx_mgpuGemmStagingBegin();
@@ -756,7 +757,7 @@ extern "C" int openmx_mgpu_scope_devices(int *devices,int capacity)
 }
 extern "C" void *openmx_mgpu_admit_devices(const int *devices,int count)
 {
-    if (!devices || count<1 || count>64) return nullptr;
+    if (!openmx_gpu_run_enabled() || !devices || count<1 || count>64) return nullptr;
     int permitted=pool_gpu_count(true,true);
     if (count==1 && permitted==0) {
         /* Single-device callbacks also serve the original GPU paths when
@@ -788,7 +789,7 @@ extern "C" int openmx_mgpu_band_used_gpus(int total)
 extern "C" openmx_mgpu_scope_state openmx_mgpu_band_scope_enter(int allowed,int total,int index)
 {
     const openmx_mgpu_scope_state previous{cluster_scope,band_kpoints,band_kpoint};
-    cluster_scope=allowed && total>0 && index>=0 && index<total ? 1 : 0;
+    cluster_scope=allowed && openmx_gpu_run_enabled() && total>0 && index>=0 && index<total ? 1 : 0;
 #if !OPENMX_GPU_HIP
     if(cluster_scope && openmx_mgpuGemmStagingBegin && openmx_mgpuGemmStagingEnd)
         openmx_mgpuGemmStagingBegin();
@@ -932,7 +933,8 @@ extern "C" void openmx_mgpu_force_magma(int force) { input_force_magma=force!=0;
 extern "C" int openmx_mgpu_host_required(void)
 {
     const char *mode=openmx_env_at(OPENMX_ENV_MGPU_MEMORY);
-    return input_force_magma || (mode && std::strcmp(mode,"host")==0);
+    return openmx_gpu_run_enabled() &&
+           (input_force_magma || (mode && std::strcmp(mode,"host")==0));
 }
 extern "C" const char *openmx_mgpu_host_error(void) { return host_error; }
 

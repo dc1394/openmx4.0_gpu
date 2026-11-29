@@ -3,6 +3,7 @@
    oracle, where H=I-2*11^T/n and P is a complex diagonal phase matrix. */
 #include "openmx_cusolver_compat.h"
 #include "openmx_mgpu_runtime.h"
+#include "openmx_gpu_policy.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -11,6 +12,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+
+int scf_eigen_lib_flag_input=GPUSOLVER;
 
 /* Test-only interception proves that forced backend cases are handled by
    the production hook instead of silently succeeding via native fallback.

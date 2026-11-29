@@ -207,6 +207,7 @@ static int ExactExchange_Configure_Dispatch(OpenMXExactExchangeState *state, MPI
   state->device.sharing_ranks = 1;
   state->device.retain_bytes = 0;
 #if OPENMX_GPU_CUDA || OPENMX_GPU_HIP
+  if (!state->input.gpu_allowed) return 0;
   unsigned char uuid[16];
   int device=-1;
   const int available=!OpenMX_HostSimdPreferred("EXX") && gpu_rank_device_usable();

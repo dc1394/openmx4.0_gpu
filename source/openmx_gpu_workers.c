@@ -1,6 +1,7 @@
 #include "openmx_gpu_backend.h"
 #include "openmx_env.h"
 #include "openmx_gpu_device.h"
+#include "openmx_gpu_policy.h"
 #include "openmx_gpu_runtime.h"
 /* Noncollective, bounded per-device workers for existing GPU operations. */
 #include "openmx_gpu_workers.h"
@@ -46,7 +47,7 @@ static int workers_enabled(void)
 
 int openmx_gpu_workers_capacity_enabled(void)
 {
-    if(!openmx_env_flag_at(OPENMX_ENV_GPU, 1))return 0;
+    if(!openmx_gpu_run_enabled())return 0;
     if(openmx_env_flag_at(OPENMX_ENV_GPU_WORKERS, -1)==0)return 0;
     int devices[OPENMX_GPU_WORKERS_MAX];
     return openmx_mgpu_pool_devices(devices,OPENMX_GPU_WORKERS_MAX)>0;
@@ -66,6 +67,7 @@ static int workers_capacity(OpenMXGpuWorkers *pool,size_t items,int kind,
     const size_t reserve=(size_t)256*1024*1024;
     memset(pool,0,sizeof(*pool)); pool->items=items;
     if (!items) return 1;
+    if (!openmx_gpu_run_enabled()) return 0;
     if ((!cost && !device_cost) || OpenMXGpuPeekAtLastError()!=OPENMX_GPU_SUCCESS ||
         OpenMXGpuGetDevice(&owner)!=OPENMX_GPU_SUCCESS || owner<0) return 0;
     /* No other device is even queried when the ordinary owner fits. */
@@ -155,7 +157,7 @@ static void worker_pool(OpenMXGpuWorkers *pool, size_t items, int kind)
     int owner=-1, permitted[OPENMX_GPU_WORKERS_MAX], count=0;
     memset(pool, 0, sizeof(*pool));
     pool->items=items;
-    if (!items) return;
+    if (!items || !openmx_gpu_run_enabled()) return;
     if (OpenMXGpuGetDevice(&owner)!=OPENMX_GPU_SUCCESS || owner<0) return;
     if (worker_device>=0) { pool->devices[0]=owner; pool->count=1; return; }
     if (workers_enabled())
@@ -287,6 +289,7 @@ int openmx_gpu_device_capabilities(int device, OpenMXAcceleratorCapabilities *ca
     if (!caps) return 0;
     *caps=(OpenMXAcceleratorCapabilities){
         (OpenMXAcceleratorBackend)OPENMX_GPU_BACKEND,OPENMX_FP64_UNKNOWN,OPENMX_MEMORY_UNKNOWN,0};
+    if (!openmx_gpu_run_enabled()) return 0;
     if (OpenMXGpuPeekAtLastError()!=OPENMX_GPU_SUCCESS) return 0;
 #if OPENMX_GPU_HIP
     hipDeviceProp_t prop;
@@ -333,6 +336,7 @@ static int run_workers(const OpenMXGpuWorkers *pool,
     int ok=1, started[OPENMX_GPU_WORKERS_MAX]={0};
     if (!pool || !callback || pool->count<0 || pool->count>OPENMX_GPU_WORKERS_MAX) return 0;
     if (!pool->count) return pool->items==0;
+    if (!openmx_gpu_run_enabled()) return 0;
     /* Nested worker launch would deadlock the shared admission mutex. */
     if (worker_device>=0) return 0;
     if (OpenMXGpuPeekAtLastError()!=OPENMX_GPU_SUCCESS) return 0;
