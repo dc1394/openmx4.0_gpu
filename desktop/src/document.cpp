@@ -5,6 +5,7 @@
 #include <locale>
 #include <map>
 #include <openmx/desktop/document.hpp>
+#include <openmx/desktop/species_defaults.hpp>
 #include <openmx/io/basis_spec.hpp>
 #include <openmx/io/keyword_file.hpp>
 #include <openmx/io/settings.hpp>
@@ -256,11 +257,13 @@ Structure Document::structure() const {
                    s->unit_vectors[i][2] * cu};
   const auto raw = block("Atoms.SpeciesAndCoordinates");
   std::set<std::string> names;
+  std::map<std::string, std::string> elements;
   for (const auto &sp : s->species) {
     if (!names.insert(sp.name).second)
       throw std::runtime_error("Duplicate species: " + sp.name);
     r.species.push_back({sp.name, sp.basis, sp.pseudopotential,
                          sp.mass_given ? decimal(sp.mass) : ""});
+    elements[sp.name] = species_element(r.species.back());
   }
   for (std::size_t i = 0; i < s->atoms.size(); ++i) {
     const auto &at = s->atoms[i];
@@ -268,7 +271,7 @@ Structure Document::structure() const {
       throw std::runtime_error("Invalid atom index or undefined species.");
     Atom a;
     a.species = at.species;
-    a.element = element_of(at.species);
+    a.element = elements.at(at.species);
     a.position = {at.position[0], at.position[1], at.position[2]};
     if (s->coordinates_unit == io::LengthUnit::fractional)
       a.position = r.cell.cartesian(a.position);
@@ -396,6 +399,12 @@ std::vector<std::string> Document::problems() const {
       if (species.potential.empty() || species.potential == "UNASSIGNED")
         errors.push_back("Select a pseudopotential for species " +
                          species.name + ".");
+      if (!potential_for_functional(species.potential,
+                                    value("scf.XcType", "GGA-PBE")))
+        errors.push_back("No matching pseudopotential for " +
+                         species.potential + " and " +
+                         value("scf.XcType", "GGA-PBE") +
+                         "; its release and valence partition were preserved.");
     }
     for (const auto &atom : parsed.atoms) {
       for (std::size_t i = 0; i < 2; ++i)
