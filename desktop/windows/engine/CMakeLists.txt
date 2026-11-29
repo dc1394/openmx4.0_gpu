@@ -1,17 +1,24 @@
 cmake_minimum_required(VERSION 3.25.2)
 project(OpenMXWindowsCPU LANGUAGES C CXX Fortran)
-if(NOT MINGW OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+option(OPENMX_ENGINE_POSIX_REFERENCE "Exercise the same numerical adapter with Open MPI on Linux" OFF)
+if(NOT (MINGW OR (OPENMX_ENGINE_POSIX_REFERENCE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")) OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Use the native x64 UCRT64 GCC / GFortran toolchain")
 endif()
 get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 set(src "${root}/source")
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(OpenMP REQUIRED COMPONENTS C CXX)
-find_path(mpi_inc mpi.h REQUIRED)
-find_library(mpi_lib msmpi REQUIRED)
-find_library(mpi_fortran msmpifec REQUIRED)
+if(MINGW)
+  find_path(mpi_inc mpi.h REQUIRED)
+  find_library(mpi_lib msmpi REQUIRED)
+  find_library(mpi_fortran msmpifec REQUIRED)
+else()
+  find_package(MPI REQUIRED COMPONENTS C CXX Fortran)
+  set(mpi_lib MPI::MPI_C MPI::MPI_CXX)
+  set(mpi_fortran MPI::MPI_Fortran)
+endif()
 find_library(blas_lib openblas REQUIRED)
-find_library(scalapack_lib scalapack REQUIRED)
+find_library(scalapack_lib NAMES scalapack scalapack-openmpi REQUIRED)
 find_library(fftw_lib fftw3 REQUIRED)
 
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
@@ -46,16 +53,25 @@ add_library(windows_solver STATIC scalapack_solver.c)
 target_include_directories(windows_solver PRIVATE "${src}" "${mpi_inc}")
 target_compile_definitions(windows_solver PRIVATE OPENMX_GPU_BACKEND=0 MSMPI_VER=0xA01)
 target_link_libraries(windows_solver PUBLIC "${scalapack_lib}" "${blas_lib}" "${mpi_fortran}" "${mpi_lib}")
-add_executable(openmx_windows_cpu ${application} "${adapter}" entry.c platform.c
+if(MINGW)
+  set(platform_sources entry.c platform.c)
+else()
+  set(platform_sources "${src}/openmx_host_memory.c")
+endif()
+add_executable(openmx_windows_cpu ${application} "${adapter}" ${platform_sources}
   "${src}/backends/cpu/device.c" "${src}/backends/cpu/fortran_runtime.f90")
 set_target_properties(openmx_windows_cpu PROPERTIES OUTPUT_NAME openmx_cpu C_STANDARD 11
   C_STANDARD_REQUIRED YES CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES LINKER_LANGUAGE CXX)
-set_source_files_properties("${src}/openmx.c" PROPERTIES COMPILE_DEFINITIONS main=openmx_calculation_main)
+
 target_compile_definitions(openmx_windows_cpu PRIVATE OPENMX_GPU_BACKEND=0 OPENMX_WINDOWS_SCALAPACK=1
   OPENMX_CPU_SCALAPACK_BLOCK_SIZE=128 OPENMX_EXX_HOST_BLAS_OPENBLAS MSMPI_VER=0xA01)
 target_compile_options(openmx_windows_cpu PRIVATE
-  "$<$<COMPILE_LANGUAGE:C>:-fcommon;-include;openmx_windows_compat.h;-ffp-contract=off>"
+  "$<$<COMPILE_LANGUAGE:C>:-fcommon;-ffp-contract=off>"
   "$<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>")
+if(MINGW)
+set_source_files_properties("${src}/openmx.c" PROPERTIES COMPILE_DEFINITIONS main=openmx_calculation_main)
+target_compile_options(openmx_windows_cpu PRIVATE "$<$<COMPILE_LANGUAGE:C>:-include;openmx_windows_compat.h>")
+target_include_directories(openmx_windows_cpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 # Flush the CRT descriptor on Windows, preserving the upstream fsync checks.
 foreach(unit IN ITEMS Unfolding_Bands.c OutData.c OutData_Binary.c TRAN_Channel_Output.c
                       TRAN_CDen_Main.c openmx_mo_grid.cpp)
@@ -63,8 +79,8 @@ foreach(unit IN ITEMS Unfolding_Bands.c OutData.c OutData_Binary.c TRAN_Channel_
   set_property(SOURCE "${src}/${unit}" APPEND PROPERTY COMPILE_OPTIONS -include io.h)
 endforeach()
 target_link_options(openmx_windows_cpu PRIVATE "-Wl,--stack,67108864")
-target_include_directories(openmx_windows_cpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
-  "${src}/backends/cpu/include" "${src}" "${mpi_inc}")
+endif()
+target_include_directories(openmx_windows_cpu PRIVATE "${src}/backends/cpu/include" "${src}" "${mpi_inc}")
 target_link_libraries(openmx_windows_cpu PRIVATE OpenMX::core windows_solver
   OpenMP::OpenMP_C OpenMP::OpenMP_CXX "${fftw_lib}")
 add_custom_command(TARGET openmx_windows_cpu POST_BUILD

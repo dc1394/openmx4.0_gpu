@@ -10,6 +10,34 @@ concurrency:
   group: windows-calculations-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  posix-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            source
+            core
+            modules
+            cmake
+            tools
+            tests
+            desktop
+            DFT_DATA19
+            work
+      - name: Install reference math libraries
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gfortran libopenmpi-dev openmpi-bin libopenblas-dev libscalapack-openmpi-dev libfftw3-dev ccache ninja-build
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: posix-engine-gcc-v1-${{ github.sha }}
+          restore-keys: posix-engine-gcc-v1-
+      - name: Compare the same distributed adapter on Linux
+        run: |
+          cmake -S desktop/windows/engine -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENMX_ENGINE_POSIX_REFERENCE=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build/native --parallel 4 > build/native/build.log 2>&1 || { tail -100 build/native/build.log; exit 1; }
+          python3 desktop/windows/engine/validate.py build/native/openmx_cpu "$(command -v mpiexec)" build/calculations
   viewer:
     uses: ./.github/workflows/windows-desktop.yml
   cpu:

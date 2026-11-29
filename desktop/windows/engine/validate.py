@@ -78,7 +78,7 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
             target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(ROOT/"DFT_DATA19"/kind/name,target)
     args = ([str(launcher),"-n",str(ranks)] if ranks>1 else []) + [str(engine),"input.dat","-nt","1"]
-    env = dict(os.environ,OMP_NUM_THREADS="1",OPENBLAS_NUM_THREADS="1",OPENMX_GPU="0")
+    env = dict(os.environ,OMP_NUM_THREADS="1",OPENBLAS_NUM_THREADS="1",OPENMX_GPU="0",OPENMX_VALIDATE_MATRIX="1")
     print("Running",case,"with",ranks,"MPI rank(s)",flush=True)
     with (directory/"console.log").open("wb") as log:
         completed=subprocess.run(args,cwd=directory,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=480)
@@ -88,10 +88,12 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
     out=(directory/"result.out").read_text(encoding="utf-8",errors="replace")
     require(re.search(r"using\s+"+str(ranks)+r"\s+MPI processes",out), "Wrong MPI world size")
     require("Windows CPU distributed eigensolver: ScaLAPACK" in log, "Expected native CPU backend")
+    for line in log.splitlines():
+        if line.startswith("MATRIX "): print(line,flush=True)
     es=energies(out)
     print(case, "energy components / last SCF history:", flush=True)
     for line in out.splitlines():
-        if re.match(r"^\s*(?:U[a-zA-Z0-9]+\.|SCF=|Total Spin Moment|Sum of MulP)",line): print(line)
+        if re.match(r"^\s*(?:U[a-zA-Z0-9]+\.|SCF=\s+[123]  |Total Spin Moment|Sum of MulP)",line): print(line)
     frames=trajectory(directory/"result.md")
     require(es and len(es)==len(frames) and all(map(math.isfinite,es)), "Missing energies/frames")
     # MD writes per-step coordinates/forces to .md; optimization/SCF
@@ -112,6 +114,10 @@ def main():
     report = {}
     for ranks in (1,2):
         es,frames,geom,ref=execute(engine,launcher,dest,f"scf-{ranks}","Methane",ranks,{})
+        if ranks==1 and abs(es[0]-energies(ref)[0])>=3e-6:
+            # Help identify a host kernel regression without letting an alternate path pass the primary test.
+            os.environ["OPENMX_HOST_SIMD"]="legacy"
+            execute(engine,launcher,dest,"scf-legacy","Methane",1,{})
         require(len(es)==1 and abs(es[0]-energies(ref)[0])<3e-6,"Methane SCF energy mismatch: "+str(es))
         compare_geom(geom,geometry(ref))
         report[f"scf-{ranks}"]={"Utot_Ha":es,"frames":len(frames)}

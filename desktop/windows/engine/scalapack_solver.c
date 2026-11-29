@@ -117,7 +117,30 @@ static void solve(int z, int n, int nev, void *a, int lda, double *w,
         if (info) die("input descriptor",info);
         descinit_(dq,&n,&n,&b,&b,&zero,&zero,&ctxt,&ldq,&info);
         if (info) die("vector descriptor",info);
+        /* Optional small-molecule regression diagnostic in a single rank:
+           compare AQ to Q*lambda for the actual overlap / transformed H. */
+        double initial[16*16];
+        static int samples;
+        int inspect = getenv("OPENMX_VALIDATE_MATRIX") && !z && ar*ac==1 && n<=16 && samples<3;
+        if (inspect) {
+            for(int j=0;j<n;j++) for(int i=0;i<n;i++) initial[j*n+i]=((double *)a)[j*lda+i];
+        }
         info = diagonalize(z,n,a,da,w,q,dq);
+        if (inspect && !info) {
+            double asym=0, resid=0, orth=0;
+            for(int j=0;j<n;j++) for(int i=0;i<n;i++) {
+                asym=fmax(asym,fabs(initial[j*n+i]-initial[i*n+j]));
+                double v=-w[j]*((double *)q)[j*ldq+i], d=-(i==j);
+                for(int k=0;k<n;k++) {
+                    v+=initial[k*n+i]*((double *)q)[j*ldq+k];
+                    d+=((double *)q)[i*ldq+k]*((double *)q)[j*ldq+k];
+                }
+                resid=fmax(resid,fabs(v)); orth=fmax(orth,fabs(d));
+            }
+            printf("MATRIX sample=%d n=%d a00=%.12g a11=%.12g a01=%.12g a04=%.12g lambda_min=%.12g lambda_max=%.12g asym=%.3g residual=%.3g orth=%.3g\n",
+                   ++samples,n,initial[0],n>1?initial[n+1]:0,n>1?initial[n]:0,n>4?initial[4*n]:0,w[0],w[n-1],asym,resid,orth);
+            fflush(stdout);
+        }
         if (info) die(z ? "PZHEEVD" : "PDSYEVD", info);
         Cblacs_gridexit(ctxt);
         Cfree_blacs_system_handle(handle);
