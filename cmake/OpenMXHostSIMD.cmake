@@ -10,6 +10,11 @@ set(OPENMX_HOST_SIMD_TUNE "" CACHE STRING "Optional -mtune CPU for all isolated 
 include(ExternalProject)
 set(_host_build "${CMAKE_CURRENT_BINARY_DIR}/host-simd")
 set(_host_library "${_host_build}/lib/${CMAKE_SHARED_LIBRARY_PREFIX}openmx_host_simd${CMAKE_SHARED_LIBRARY_SUFFIX}")
+set(_host_byproducts "${_host_library}")
+if(WIN32)
+  set(_host_import_library "${_host_build}/lib/${CMAKE_IMPORT_LIBRARY_PREFIX}openmx_host_simd${CMAKE_IMPORT_LIBRARY_SUFFIX}")
+  list(APPEND _host_byproducts "${_host_import_library}")
+endif()
 set(_host_cmake_args
     "-DCMAKE_CXX_COMPILER:FILEPATH=${OPENMX_HOST_SIMD_CXX_COMPILER}"
     "-DCMAKE_CXX_FLAGS:STRING="
@@ -32,13 +37,13 @@ ExternalProject_Add(openmx_host_simd_build
     CMAKE_ARGS ${_host_cmake_args}
     BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config $<CONFIG> --parallel 2
     BUILD_ALWAYS TRUE
-    BUILD_BYPRODUCTS "${_host_library}"
+    BUILD_BYPRODUCTS ${_host_byproducts}
     INSTALL_COMMAND "")
 add_library(openmx_host_simd SHARED IMPORTED GLOBAL)
 set_target_properties(openmx_host_simd PROPERTIES IMPORTED_LOCATION "${_host_library}")
 if(WIN32)
   set_target_properties(openmx_host_simd PROPERTIES IMPORTED_IMPLIB
-    "${_host_build}/lib/${CMAKE_IMPORT_LIBRARY_PREFIX}openmx_host_simd${CMAKE_IMPORT_LIBRARY_SUFFIX}")
+    "${_host_import_library}")
 endif()
 add_dependencies(openmx_host_simd openmx_host_simd_build)
 target_link_libraries(openmx_core PRIVATE openmx_host_simd)
