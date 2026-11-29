@@ -55,10 +55,16 @@ def compare_geom(actual, expected, pos_tol=3e-5, force_tol=3e-5):
         require(a==b and all(abs(u-v) <= (pos_tol if k<3 else force_tol)
                               for k,(u,v) in enumerate(zip(x,y))), f"{a} {x} differs from {b} {y}")
 
+def ene_rows(directory):
+    rows = [[float(v) for v in l.split()] for l in (directory/"result.ene").read_text().splitlines() if l.strip()]
+    require(all(len(r)>=30 and all(math.isfinite(r[k]) for k in (1,13,14,15,18,29))
+                for r in rows), "Missing/nonfinite .ene fields")
+    return rows
+
 def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
     directory = dest/case
     directory.mkdir()
-    source = ROOT/"work"/"input_example"/(sample+".dat")
+    source = ROOT/"work"/("input_example/"+sample+".dat" if sample!="Si_NPT_VS_WV" else sample+".dat")
     text = source.read_text(encoding="utf-8")
     for k,v in {"System.Name":"result", "System.CurrrentDirectory":"./", "DATA.PATH":"data",
                 "scf.eigen.lib":"scalapack", **settings}.items(): text=keyword(text,k,v)
@@ -84,9 +90,16 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
     require("Windows CPU distributed eigensolver: ScaLAPACK" in log, "Expected native CPU backend")
     es=energies(out); frames=trajectory(directory/"result.md")
     require(es and len(es)==len(frames) and all(map(math.isfinite,es)), "Missing energies/frames")
-    geom=geometry(out)
-    compare_geom(frames[-1][1],geom)
-    ref=(source.with_suffix(".out")).read_text(encoding="utf-8")
+    # MD writes per-step coordinates/forces to .md; optimization/SCF
+    # additionally writes the final coordinates.forces block to .out.
+    geom=frames[-1][1]
+    if settings.get("MD.Type", "").upper() not in ("NVE","NVT_VS","NPT_VS_WV"):
+        geom=geometry(out)
+        compare_geom(frames[-1][1],geom)
+    rows = ene_rows(directory)
+    require(len(rows)==len(es) and all(abs(row[14]-e)<2e-6 for row,e in zip(rows,es)),
+            "Electronic total energy disagreement between .ene and .out")
+    ref=source.with_suffix(".out").read_text(encoding="utf-8") if sample!="Si_NPT_VS_WV" else ""
     return es,frames,geom,ref
 
 def main():
@@ -117,7 +130,30 @@ def main():
     require(all(abs((b-a)-0.25)<1e-6 for a,b in zip(times,times[1:])),"NVE time grid mismatch")
     shift=max(abs(a-b) for (_,x),(_,y) in zip(frames[0][1],geom) for a,b in zip(x[:3],y[:3]))
     require(shift>1e-4,"NVE atoms did not move")
-    report["nve"]={"Utot_Ha":es,"times_fs":times,"max_displacement_A":shift}
+    total=[row[15] for row in ene_rows(dest/"nve")]
+    drift=max(total)-min(total)
+    require(drift<1e-4, "Short NVE total-energy drift: "+str(drift))
+    report["nve"]={"Utot_Ha":es,"times_fs":times,"max_displacement_A":shift,"energy_span_Ha":drift}
+    thermostat="\n<MD.TempControl\n1\n4 1 300.0 0.5\nMD.TempControl>\n"
+    es,frames,geom,_=execute(engine,launcher,dest,"nvt","H2O",2,
+                            {"MD.Type":"NVT_VS","MD.maxIter":4,"MD.TimeStep":0.25},
+                            velocity+thermostat)
+    rows=ene_rows(dest/"nvt")
+    require(len(frames)==4 and all(abs(r[17]-300)<1e-5 and r[18]>0 for r in rows)
+            and abs(rows[-1][13]-ene_rows(dest/"nve")[-1][13])>1e-5, "Inactive thermostat")
+    report["nvt"]={"frames":len(frames),"target_K":rows[-1][17],"temperature_K":[r[18] for r in rows]}
+    es,frames,_,_=execute(engine,launcher,dest,"npt","Si_NPT_VS_WV",2,
+                          {"MD.Type":"NPT_VS_WV","MD.maxIter":4,"MD.TimeStep":1.0,
+                           "level.of.fileout":1,"scf.Kgrid":"2 2 2"})
+    titles=(dest/"npt"/"result.md").read_text().splitlines()
+    volumes=[]
+    for title in titles:
+        if "Cell_Vectors=" not in title: continue
+        a,b,c,d,e,f,g,h,i=map(float,title.split("Cell_Vectors=")[1].split()[:9])
+        volumes.append(a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g))
+    require(len(volumes)==len(es)==4 and min(volumes)>0 and max(volumes)-min(volumes)>1e-5,
+            "NPT lattice did not evolve")
+    report["npt"]={"frames":len(frames),"volume_A3":volumes}
     (dest/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
     print(json.dumps(report,indent=2))
 if __name__=="__main__": main()

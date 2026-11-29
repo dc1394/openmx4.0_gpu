@@ -134,10 +134,16 @@ static void write_mo_report(BandMOOutput *out, const OpenMXKPathMatrices *m, int
   const int order=m->noncollinear ? 2*m->order : m->order;
   const int width=m->noncollinear ? 2 : 4;
   const int blocks=(order+width-1)/width;
+#ifndef _WIN32
 #pragma omp parallel for ordered schedule(static,1) if (order>=64)
+#endif
   for (int block=0; block<m->spin_channels*blocks; ++block) {
     const int spin=block/blocks, first=(block%blocks)*width;
     const double *e=energy+(size_t)spin*order, *v=coeff+2*(size_t)spin*order*order;
+#ifdef _WIN32
+    /* UCRT has no open_memstream; emit the same blocks in file order. */
+    write_ev_block(fp,out,m,spin,first,e,v);
+#else
     char *text=NULL;
     size_t length=0;
     FILE *scratch=open_memstream(&text,&length);
@@ -152,6 +158,7 @@ static void write_mo_report(BandMOOutput *out, const OpenMXKPathMatrices *m, int
       else write_ev_block(fp,out,m,spin,first,e,v);
     }
     free(text);
+#endif
   }
 }
 

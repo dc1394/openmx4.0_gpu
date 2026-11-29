@@ -56,6 +56,12 @@ target_compile_definitions(openmx_windows_cpu PRIVATE OPENMX_GPU_BACKEND=0 OPENM
 target_compile_options(openmx_windows_cpu PRIVATE
   "$<$<COMPILE_LANGUAGE:C>:-fcommon;-include;openmx_windows_compat.h;-ffp-contract=off>"
   "$<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>")
+# Flush the CRT descriptor on Windows, preserving the upstream fsync checks.
+foreach(unit IN ITEMS Unfolding_Bands.c OutData.c OutData_Binary.c TRAN_Channel_Output.c
+                      TRAN_CDen_Main.c openmx_mo_grid.cpp)
+  set_property(SOURCE "${src}/${unit}" APPEND PROPERTY COMPILE_DEFINITIONS fsync=_commit)
+  set_property(SOURCE "${src}/${unit}" APPEND PROPERTY COMPILE_OPTIONS -include io.h)
+endforeach()
 target_link_options(openmx_windows_cpu PRIVATE "-Wl,--stack,67108864")
 target_include_directories(openmx_windows_cpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${src}/backends/cpu/include" "${src}" "${mpi_inc}")
