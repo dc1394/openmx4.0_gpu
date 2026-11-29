@@ -69,7 +69,9 @@
 /*  stat section */
 #include <sys/types.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <sys/resource.h>
+#endif
 #include <unistd.h>
 #if OPENMX_GPU_HIP
 #include <sys/auxv.h>

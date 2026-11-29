@@ -1,0 +1,81 @@
+name: Windows native calculations
+on:
+  push:
+    branches: [feature/windows-qt-desktop]
+    paths: ['desktop/**', 'source/**', 'core/**', 'modules/**', 'cmake/**', 'tools/prepare_cpu_adapter.py', '.github/workflows/windows-calculations.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-calculations-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  cpu:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            source
+            core
+            modules
+            cmake
+            tools
+            desktop
+            DFT_DATA19
+            work/input_example
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gcc-fortran
+            mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-ccache
+            mingw-w64-ucrt-x86_64-openblas mingw-w64-ucrt-x86_64-fftw
+            mingw-w64-ucrt-x86_64-msmpi mingw-w64-ucrt-x86_64-scalapack libarchive
+      - uses: actions/cache@v4
+        with:
+          path: build/ccache
+          key: windows-engine-ucrt-v1-${{ github.sha }}
+          restore-keys: windows-engine-ucrt-v1-
+      - name: Build full OpenMX CPU application and MPI regression
+        shell: msys2 {0}
+        run: |
+          export CCACHE_DIR="$(cygpath -m "$PWD/build/ccache")" PYTHONUTF8=1
+          mkdir -p build/ccache
+          cmake -S desktop/windows/engine -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_Fortran_COMPILER=gfortran \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build/native --parallel 4 -- -k 0 > build/native/compile.log 2>&1 || {
+            grep -inE 'fatal error|error:|undefined reference|multiple definition|CMake Error' build/native/compile.log | head -180 || true
+            exit 1
+          }
+      - name: Stage native MPI launcher
+        shell: msys2 {0}
+        run: python desktop/windows/engine/fetch_mpi.py build/mpi
+      - name: Test distributed real and complex eigenvectors
+        shell: msys2 {0}
+        run: |
+          export PATH="$PWD/build/mpi:$PATH" MSMPI_BIN="$(cygpath -w "$PWD/build/mpi")"
+          export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+          ./build/mpi/mpiexec -n 2 "$(cygpath -w "$PWD/build/native/windows_mpi_numerics.exe")"
+      - name: Run SCF, geometry optimization and dynamics
+        shell: msys2 {0}
+        run: |
+          export PATH="$PWD/build/native:$PWD/build/mpi:$PATH" MSMPI_BIN="$(cygpath -w "$PWD/build/mpi")"
+          python desktop/windows/engine/validate.py build/native/openmx_cpu.exe build/mpi/mpiexec.exe build/calculations
+      - name: Save validation outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-calculation-diagnostics
+          path: |
+            build/native/compile.log
+            build/calculations/**/*.log
+            build/calculations/**/*.out
+            build/calculations/**/*.md
+            build/calculations/**/*.dat
+            build/calculations/report.json
+          if-no-files-found: ignore

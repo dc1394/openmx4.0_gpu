@@ -14,7 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef _WIN32
 extern char **environ;
+#endif
 
 /* --- the registry table, in id order (sorted by name) ------------------- */
 #define OPENMX_ENV_ENTRY_(id, name, kind, scope, dflt, module, doc) {name, kind, scope, dflt, module, doc},
@@ -464,7 +466,11 @@ static int store(const char *name, const char *value)
 int openmx_env_set(const char *name, const char *value)
 {
     if (name == NULL || value == NULL || name[0] == '\0' || strchr(name, '=') != NULL) return -1;
+    #ifdef _WIN32
+    if (_putenv_s(name, value) != 0) return -1;
+#else
     if (setenv(name, value, 1) != 0) return -1;
+#endif
     return store(name, value);
 }
 
@@ -477,7 +483,11 @@ int openmx_env_set_if_unset(const char *name, const char *value)
 int openmx_env_unset(const char *name)
 {
     if (name == NULL || name[0] == '\0' || strchr(name, '=') != NULL) return -1;
+    #ifdef _WIN32
+    if (_putenv_s(name, "") != 0) return -1;
+#else
     if (unsetenv(name) != 0) return -1;
+#endif
     return store(name, NULL);
 }
 

@@ -842,6 +842,16 @@ void Input_std(char *file, OpenMXCoreContext *core)
   s_vec[0]="elpa2"; i_vec[0]=ELPA2;
   s_vec[3]="gpusolver"; i_vec[3]=GPUSOLVER;
 #endif
+#ifdef OPENMX_WINDOWS_SCALAPACK
+  /* Keep the historical internal dispatch slot, but identify the real
+     Windows backend in the input and log. Legacy decks can be reused. */
+  s_vec[7]="scalapack"; i_vec[7]=ELPA2;
+  s_vec[0]="scalapack"; s_vec[7]="elpa2";
+  input_string2int("scf.eigen.lib", &scf_eigen_lib_flag, 8, s_vec,i_vec);
+  scf_eigen_lib_flag=ELPA2;
+  if (myid==Host_ID && 0<level_stdout)
+    printf("<OpenMX> Windows CPU distributed eigensolver: ScaLAPACK (PDSYEVD/PZHEEVD).\n");
+#else
   input_string2int("scf.eigen.lib", &scf_eigen_lib_flag, 7, s_vec,i_vec);
 #if OPENMX_GPU_HOST
   if (scf_eigen_lib_flag==GPUSOLVER || scf_eigen_lib_flag==GPUSOLVER2 ||
@@ -864,6 +874,8 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if (myid == Host_ID && 0 < level_stdout)
       printf("<Input_std> The distributed eigensolver uses ELPA2 for scf.eigen.lib=lapack.\n");
   }
+
+#endif
 
   /* gpusolver2 = gpusolver + distributed multi-GPU cluster diagonalization
      (ELPA GPU kernels + COSMA).  Outside the mainline cluster solvers
