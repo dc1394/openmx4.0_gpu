@@ -306,6 +306,7 @@
     X(MIXH_GPU_RESERVE_MB, "OPENMX_MIXH_GPU_RESERVE_MB", "mib", "global", "max(total/10,1536)", "Mixing_H.c", "") \
     X(MIXH_GPU_VERBOSE, "OPENMX_MIXH_GPU_VERBOSE", "flag", "global", "0", "Mixing_H.c", "") \
     X(MIX_FAST, "OPENMX_MIX_FAST", "flag", "global", "1", "DIIS_Mixing_DM.c,DIIS_Mixing_Rhok.c,GR_Pulay_DM.c,Kerker_Mixing_Rhok.c,Mixing_V.c", "default 1: CPU fast paths of RMM-DIIS/DIISK/DIISV/GR-Pulay/Kerker (0 = legacy)") \
+    X(MPS, "OPENMX_MPS", "tool", "tool", "", "build/tools", "NVIDIA Docker entrypoint: 0 skips starting the NVIDIA MPS control daemon") \
     X(NC_BACKTRANSFORM_BARRIER, "OPENMX_NC_BACKTRANSFORM_BARRIER", "flag", "global", "0", "backends/hip/src/Band_DFT_NonCol.c", "Opt in to a barrier around noncollinear band back-transforms.") \
     X(NC_DENSE_BUFFER_CACHE, "OPENMX_NC_DENSE_BUFFER_CACHE", "flag", "global", "0", "backends/hip/src/Band_DFT_NonCol.c", "Keep noncollinear band dense buffers; implied by device-eigenvector DM.") \
     X(NC_DEVICE_EIGENVECTOR_DM, "OPENMX_NC_DEVICE_EIGENVECTOR_DM", "flag", "global", "0", "backends/hip/src/Band_DFT_NonCol.c", "Opt in to noncollinear band DM generation from device-resident eigenvectors.") \

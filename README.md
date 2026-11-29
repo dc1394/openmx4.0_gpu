@@ -23,7 +23,8 @@ calculations with the Cluster, Band, DC, DC-LNO, or Krylov solver.
   exact exchange and post-SCF output. Mixed-precision SCF checks convergence
   in FP64.
 - **Lanthanide data.** Tb, Er, and Tm now ship with 4f-in-valence
-  pseudopotentials and matching PAOs. [Dataset inventory](#extended-lanthanide-pseudopotentials-and-pao)
+  pseudopotentials and matching PAOs, which `cif2omx` selects by default.
+  [Dataset inventory](#extended-lanthanide-pseudopotentials-and-pao)
 - **Reliability fixes.** VPS projector storage is sized independently of
   species order. The release improves SCF input validation and output, and
   preserves the Docker work-directory link across non-root restarts.
@@ -1388,7 +1389,7 @@ From v4.0 on, use the full tag for your GPU vendor:
 
 | GPU vendor | Image | Docker Hub tag |
 | --- | --- | --- |
-| NVIDIA | `dc1394/openmx-4.0_gpu-ubuntu24.04:4.0-nvidia` | [4.0-nvidia](https://hub.docker.com/r/dc1394/openmx-4.0_gpu-ubuntu24.04/tags?name=4.0-nvidia) |
+| NVIDIA | `dc1394/openmx-4.0_gpu-ubuntu24.04:4.1-nvidia` | [4.1-nvidia](https://hub.docker.com/r/dc1394/openmx-4.0_gpu-ubuntu24.04/tags?name=4.1-nvidia) |
 | AMD | `dc1394/openmx-4.0_gpu-ubuntu24.04:4.0-amd` | [4.0-amd](https://hub.docker.com/r/dc1394/openmx-4.0_gpu-ubuntu24.04/tags?name=4.0-amd) |
 
 ### NVIDIA image
@@ -1397,7 +1398,7 @@ The steps are as follows:
 
 1. Install [Docker](https://docs.docker.com/get-started/get-docker/).
 2. Install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
-3. Run: `docker run --gpus all --shm-size=4gb --rm -it -v /path/to/inputs:/work dc1394/openmx-4.0_gpu-ubuntu24.04:4.0-nvidia`. Ensure `/path/to/inputs` is created beforehand.
+3. Run: `docker run --gpus all --shm-size=4gb --rm -it -v /path/to/inputs:/work dc1394/openmx-4.0_gpu-ubuntu24.04:4.1-nvidia`. Ensure `/path/to/inputs` is created beforehand.
 4. Run tests with `cd openmx_work` and `mpirun -np 4 ./openmx -runtest`.
 
 The test suite writes elapsed times and differences from the bundled reference
@@ -1408,7 +1409,7 @@ For your own calculations, keep the input file in `/work`, add
 `DATA.PATH /openmx4.0_gpu/DFT_DATA19` to it, and start it from there with
 `mpirun -np 4 openmx input.dat`.
 
-What the `4.0-nvidia` image contains:
+What the `4.1-nvidia` image contains:
 
 - **Toolchain:** NVIDIA HPC SDK 26.9 with its HPC-X Open MPI, and CUDA Toolkit 13.5.
 - **Solvers:** cuSOLVER, ELPA with GPU kernels, COSMA and MAGMA 2.10.0.
@@ -1508,9 +1509,10 @@ At that earlier image publication, the installed `cif2omx` converter passed eigh
 lanthanide checks: Eu, Gd, Er and Yb selected their bundled PBE26 datasets;
 Tb and Tm selected the open-core datasets with 11 valence electrons and
 printed an explanatory note; Pr and Pm warned that their datasets were not
-bundled. The defective Er 4f-in-valence data have since been removed from
-this repository. The current converter selects Er's open-core dataset
-with 11 valence electrons and reports that choice.
+bundled. The defective Er 4f-in-valence data were removed before the
+current `4.0-amd` image was built, so its converter selects Er's open-core
+dataset with 11 valence electrons and reports that choice. From v4.1, the
+converter selects the new 4f-in-valence datasets of Tb, Er and Tm by default.
 
 To pin this published image by digest:
 
@@ -1556,6 +1558,8 @@ For Tb, Er, and Tm with 4f in valence, pair the element's `_CA26.vps` or
 example, pair `Er_PBE26.vps` with `Er10.0.pao`. The 4f-in-valence VPS files
 specify 19 valence electrons for Tb, 22 for Er, and 23 for Tm. For open
 core, select the matching `_OC` files for both the VPS and the PAO.
+`cif2omx` writes the 4f-in-valence pair (for example `Tb8.0-s3p2d2f1` with
+`Tb_PBE26`) for these elements, as it does for Eu, Gd and Yb.
 
 PAO files use confinement radii of 8.0, 10.0 and 12.0 bohr. For example,
 `Yb8.0.pao` pairs with `Yb_PBE26.vps` for explicit 4f valence states, while

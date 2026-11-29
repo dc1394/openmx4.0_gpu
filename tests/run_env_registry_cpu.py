@@ -58,6 +58,7 @@ int main(void) {
     CHECK(same(openmx_env_name(OPENMX_ENV_EXT_OMPI_COMM_WORLD_LOCAL_RANK), "OMPI_COMM_WORLD_LOCAL_RANK"));
     CHECK(same(entries[OPENMX_ENV_EXT_OMPI_COMM_WORLD_LOCAL_RANK].scope, "local"));
     CHECK(same(entries[OPENMX_ENV_BAND_PROFILE].kind, "flag") && same(entries[OPENMX_ENV_SETHAM_STREAM_MB].kind, "mib"));
+    CHECK(same(entries[OPENMX_ENV_MPS].kind, "tool") && same(entries[OPENMX_ENV_MPS].scope, "tool"));   /* the NVIDIA Docker entrypoint's */
     /* the default column: a literal fallback, a resolved macro, the reader of another name, a documented text */
     CHECK(same(entries[OPENMX_ENV_BAND_PROFILE].dflt, "0"));
     CHECK(same(entries[OPENMX_ENV_BAND_GPU_SWITCH_NUM].dflt, "800"));
@@ -118,6 +119,7 @@ int main(void) {
     set("OPENMX_BAND_PROFILE", "1");
     set("OPENMX_SETHAM_STREAM_MB", "300");
     set("OPENMX_TYPO_SETTING", "1");
+    set("OPENMX_MPS", "0");                          /* a tool name: registered, so not reported */
     set("OPENMX_GEMMUL8_MAX_WORKSPACE_PERCENT", "");
     set("OPENMX_EIGEN_REFINE_UNTIL", "abc");         /* not a double: reported */
     set("OPENMX_FORCE_PROFILE", "auto");             /* a flag spelling: not reported */
@@ -158,6 +160,7 @@ int main(void) {
     {
         const char *text = report(1);
         CHECK(strstr(text, "OPENMX_TYPO_SETTING is set, but no setting") != NULL);
+        CHECK(strstr(text, "OPENMX_MPS") == NULL);
         CHECK(strstr(text, "OPENMX_EIGEN_REFINE_UNTIL=abc is not a valid ") != NULL);
         CHECK(strstr(text, "OPENMX_FORCE_PROFILE") == NULL);                                  /* auto is fine */
         text = report(0);
