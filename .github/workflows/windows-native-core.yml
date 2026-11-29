@@ -1,0 +1,45 @@
+name: Windows native numerical core
+on:
+  push:
+    branches: [feature/windows-qt-desktop]
+    paths: ['core/**', 'modules/**', 'cmake/**', 'desktop/windows/core_probe/**', '.github/workflows/windows-native-core.yml']
+  pull_request:
+    paths: ['core/**', 'modules/**', 'cmake/**', 'desktop/windows/core_probe/**', '.github/workflows/windows-native-core.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-core:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            core
+            modules
+            cmake
+            desktop/windows/core_probe
+            LICENSE
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+      - name: Build the real CPU numerical core
+        shell: msys2 {0}
+        run: |
+          cmake -S desktop/windows/core_probe -B build/windows-core -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
+          cmake --build build/windows-core --parallel 4
+      - name: Check C ABI, numerics and native PE dependencies
+        shell: msys2 {0}
+        run: |
+          ctest --test-dir build/windows-core --output-on-failure
+          objdump -f build/windows-core/native_numerical_probe.exe
+          if objdump -p build/windows-core/native_numerical_probe.exe | grep -i 'DLL Name: msys'; then
+            echo 'The numerical probe must be a native Windows executable'
+            exit 1
+          fi

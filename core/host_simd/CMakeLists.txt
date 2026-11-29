@@ -44,8 +44,18 @@ add_library(openmx_host_simd SHARED)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/OpenMXCompilerRuntime.cmake")
 openmx_compiler_runtime_rpath(openmx_host_simd CXX)
 set_target_properties(openmx_host_simd PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+if(WIN32)
+  set_target_properties(openmx_host_simd PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+endif()
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
   set_target_properties(openmx_host_simd PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} "${CMAKE_BINARY_DIR}/lib")
+  if(WIN32)
+    set_target_properties(openmx_host_simd PROPERTIES
+      RUNTIME_OUTPUT_DIRECTORY_${config} "${CMAKE_BINARY_DIR}/lib"
+      ARCHIVE_OUTPUT_DIRECTORY_${config} "${CMAKE_BINARY_DIR}/lib")
+  endif()
 endforeach()
 target_link_libraries(openmx_host_simd PRIVATE Kokkos::kokkos)
 if(UNIX AND NOT APPLE)

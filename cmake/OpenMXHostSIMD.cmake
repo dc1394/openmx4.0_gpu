@@ -36,6 +36,10 @@ ExternalProject_Add(openmx_host_simd_build
     INSTALL_COMMAND "")
 add_library(openmx_host_simd SHARED IMPORTED GLOBAL)
 set_target_properties(openmx_host_simd PROPERTIES IMPORTED_LOCATION "${_host_library}")
+if(WIN32)
+  set_target_properties(openmx_host_simd PROPERTIES IMPORTED_IMPLIB
+    "${_host_build}/lib/${CMAKE_IMPORT_LIBRARY_PREFIX}openmx_host_simd${CMAKE_IMPORT_LIBRARY_SUFFIX}")
+endif()
 add_dependencies(openmx_host_simd openmx_host_simd_build)
 target_link_libraries(openmx_core PRIVATE openmx_host_simd)
 if(APPLE)
