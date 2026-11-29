@@ -1,6 +1,9 @@
 # The frozen Inputtools.c of OpenMX 4.0 is the behavioural reference; it is
 # compiled as is (its warnings are its own).
 add_executable(openmx_io_tests test_keyword_file.cpp fixtures/Inputtools.c)
+if(MSVC)
+  target_compile_definitions(openmx_io_tests PRIVATE strncasecmp=_strnicmp _CRT_SECURE_NO_WARNINGS)
+endif()
 set_source_files_properties(fixtures/Inputtools.c PROPERTIES COMPILE_OPTIONS
   "$<$<C_COMPILER_ID:GNU,Clang,AppleClang,IntelLLVM>:-w>")
 target_include_directories(openmx_io_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/legacy_include")
@@ -27,3 +30,4 @@ add_test(NAME io-package-consumer COMMAND "${CMAKE_COMMAND}"
   "-DCXX=${CMAKE_CXX_COMPILER}" "-DCC=${CMAKE_C_COMPILER}"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/package_consumer.cmake")
 set_tests_properties(io-package-consumer PROPERTIES LABELS "integration;io" TIMEOUT 600)
+

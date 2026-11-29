@@ -1249,7 +1249,7 @@ void MainWindow::updateRuntimeStatus() {
       problem.isEmpty()
           ? QString::fromUtf8("同梱のWindows計算本体を検査しました。")
           : problem);
-  run_->setEnabled(problem.isEmpty() && geometryValid_ && !runner_.running());
+  run_->setEnabled(problem.isEmpty() && geometryValid_ && !runner_.running() && !postProcess_);
   devices_->setEnabled(backend_->currentIndex() == 1);
 }
 void MainWindow::run() {

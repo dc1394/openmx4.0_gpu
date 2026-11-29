@@ -64,7 +64,10 @@ it does not validate a calculation engine.
 - OpenMX `.Band` parser with native Hartree-to-eV conversion and separate
   collinear channels; path segment breaks; zoomable plots and CSV/PNG exports.
 - Numerical DOS/PDOS table plots; the upstream DOS postprocessor is built as
-  `OpenMXDos.exe`. Automatic postprocessing is tracked separately in STATUS.md.
+  `OpenMXDos.exe`. The GUI generates total and atomic/orbital-resolved tables
+  in a separate results directory, and starts this stage after a successful
+  engine process if DOS data exist. The full SCF-to-DOS workflow remains
+  unverified until native engines are available.
 - Cube scalar fields, multiple dataset selection in the core, positive/negative
   wavefunction surfaces; FermiSurfer grid input and periodic isosurfaces, with
   atomic projection weights and first-Brillouin-zone clipping.
