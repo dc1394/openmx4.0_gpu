@@ -12,10 +12,10 @@ The requested deliverable is **not complete** until all rows below pass.
 | Independent input/geometry/result code | 35 native C++ cases pass; native DOS analytic regression passes | Upstream examples and analytic geometry/normalization checks |
 | Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass, including functional-family changes | Windows CI run 46253672748 |
 | Native CPU numerical core | Actual scalar core and host DLL build; C ABI, context lifetime and analytic Bessel checks pass | Windows UCRT64 CI run 46253672620; not the full application |
-| CPU SCF and forces | Native full application runs; methane energy currently fails the reference check | Match upstream energy and every force component |
+| CPU SCF and forces | Methane energy and every force component match on one and two MPI ranks | Match upstream energy and every force component |
 | CUDA SCF and forces | Not ported | Same comparisons on RTX 4070 Ti; actual CUDA execution verified |
 | MPI and multiple GPUs | Native MS-MPI launcher and distributed CPU eigenpairs verified; CUDA missing | Two-rank CPU/CUDA checks and real two-GPU checks; no inference from one GPU |
-| Optimization and NVE/NVT/NPT | Native test cases implemented; packaging waits for energy/force and trajectory validation | Final structures, per-step cells, energies, temperatures, stress and constraints checked |
+| Optimization and NVE/NVT/NPT | Water relaxation, NVE and NVT reference tests pass; Si NPT has a separate .npt.ene format | Final structures, per-step cells, energies, temperatures, stress and constraints checked |
 | Noncollinear/SOC/+U/hybrids | Dedicated input fields; current incompatible combinations rejected | Native numerical regressions for each supported physical mode |
 | Bands/DOS/PDOS/Fermi surfaces | Readers and views implemented; native DOS utility and GUI pipeline implemented | Native SCF-to-output workflow, spin and projection checks |
 | MO output | Output settings and Cube viewer with dataset selection implemented | Native export at requested k points; arbitrary output band selection and complex/spinor components |
@@ -29,13 +29,15 @@ ScaLAPACK eigensolvers. The private Microsoft MPI runtime can run two
 processes without a system OpenMX installation. The distributed real and
 complex eigenpair test passes. These checks alone do not validate SCF.
 
-[Windows run 46259818375](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46259818375)
-finished a methane SCF but did not reproduce the reference energy. The CPU
-distribution is withheld while the discrepancy is investigated. The same
-run passed the Qt viewer and deployed viewer checks. The validation explicitly
-checks methane energy/forces on one and two ranks, water relaxation, NVE
-energy drift, the NVT thermostat and an evolving NPT cell. After these pass,
-the assembled ZIP must also run SCF, relaxation and MD through Qt.
+[Windows run 46261053240](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46261053240)
+reproduced the methane reference on one and two ranks (−8.033540953118 and
+−8.033540953075 Ha), including all forces. Water relaxation reproduced both
+steps and the final force; four-step NVE and NVT regressions passed. The same
+run completed four Si NPT steps; their separate `.npt.ene` file requires its
+own parser. The dense eigenvector regressions now include matrices with a
+known Householder rotation, both real and complex, at three block sizes on
+one and two MPI ranks. End-to-end distribution tests also run the extracted
+Qt application without developer tools on PATH.
 
 The Windows GPU engine and real hardware tests for NVIDIA CUDA and multiple
 GPUs remain outstanding. No release manifest advertises an untested backend.

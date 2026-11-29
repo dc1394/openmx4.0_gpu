@@ -337,17 +337,23 @@ bool Runner::assess(int code, bool stopped) {
   int records = 0, frames = 0, unconverged = 0;
   bool intact = true;
   double energy = 0, force = 0;
-  QFile ene(stem + ".ene"), md(stem + ".md");
+  const bool npt = mode_.startsWith("npt_");
+  QFile ene(stem + (npt ? ".npt.ene" : ".ene")), md(stem + ".md");
   if (ene.open(QIODevice::ReadOnly)) {
     while (!ene.atEnd()) {
       const auto line = ene.readLine().simplified();
-      if (line.isEmpty()) continue;
+      if (line.isEmpty() || (npt && line.startsWith('#'))) continue;
       const auto v = line.split(' ');
       bool goodE = false, goodF = false, goodStep = false;
-      if (v.size() < 30) { intact = false; break; }
+      if (v.size() < (npt ? 10 : 30)) { intact = false; break; }
       const int step = v[0].toInt(&goodStep);
-      energy = v[14].toDouble(&goodE); // OpenMX iterout_md.c, column 15
-      force = v[29].toDouble(&goodF);  // maximum free-atom force, column 30
+      // NPT_VS_WV writes electronic Utot in .npt.ene column 6; the
+      // ordinary .ene uses column 15, and column 30 is the free-atom force.
+      energy = v[npt ? 5 : 14].toDouble(&goodE);
+      if (npt) {
+        const double volume = v[2].toDouble(&goodF);
+        goodF = goodF && std::isfinite(volume) && volume > 0;
+      } else force = v[29].toDouble(&goodF);
       if (!goodStep || step != records + 1 || !goodE || !goodF ||
           !std::isfinite(energy) || !std::isfinite(force)) { intact = false; break; }
       ++records;

@@ -15,6 +15,6 @@ GitHub Actions の配布物 **OpenMX-Desktop-Windows-x64-CPU** を展開し、�
 | 水 / NVT（NVT_VS） | 温度スケジュールを指定する速度スケーリング法です。 |
 | Si / NPT（NPT_VS_WV） | 原子位置と単位胞が変化します。最終フレームの格子も次の入力に反映できます。 |
 
-各計算には専用のフォルダーを作ります。`source.dat` は元の入力、`input.dat` は実行した入力、`console.log` は計算ログです。結果は `.out`、`.ene`、`.md` に残ります。`run.json` には使用したエンジンと並列条件、`result.json` には終了理由とステップ数を記録します。
+各計算には専用のフォルダーを作ります。`source.dat` は元の入力、`input.dat` は実行した入力、`console.log` は計算ログです。結果は `.out`、`.ene`（NPTでは `.npt.ene`）、`.md` に残ります。`run.json` には使用したエンジンと並列条件、`result.json` には終了理由とステップ数を記録します。
 
 このZIPの計算本体はCPU用です。検証対象は非磁性のLDA・GGA-PBE、Cluster・Bandで、上表の計算方式は `runtime/validation.json` で確認できます。CUDA・複数GPU、磁性・SOC・DFT+U・ハイブリッドなど、この計算本体で未検証の設定を選んだ場合は画面にその項目を表示します。入力の編集と既存の計算結果の閲覧は引き続き利用できます。

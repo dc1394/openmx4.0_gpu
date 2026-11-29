@@ -56,7 +56,7 @@ def main():
     data={"format":2,"validation":"passed","sourceCommit":os.environ["GITHUB_SHA"],
           "cpu":{**item(engine/"openmx_cpu.exe"),"eigensolver":"scalapack",
                  "features":["mpi","md:nomd","md:opt","md:nve","md:nvt_vs","md:npt_vs_wv",
-                             "solver:cluster","solver:band","spin:off","xc:lda","xc:gga-pbe"]},
+                             "solver:cluster","solver:band","spin:off","xc:lda","xc:gga-pbe"] + evidence.get("additionalFeatures",[])},
           "mpi":item(launch/"mpiexec.exe")}
     (dest/"manifest.json").write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
     print(json.dumps(data,indent=2))

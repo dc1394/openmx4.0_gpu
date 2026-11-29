@@ -102,9 +102,17 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
     if settings.get("MD.Type", "").upper() not in ("NVE","NVT_VS","NPT_VS_WV"):
         geom=geometry(out)
         compare_geom(frames[-1][1],geom)
-    rows = ene_rows(directory)
-    require(len(rows)==len(es) and all(abs(row[14]-e)<2e-6 for row,e in zip(rows,es)),
-            "Electronic total energy disagreement between .ene and .out")
+    if settings.get("MD.Type","").upper().startswith("NPT_"):
+        # MD_pac.c writes a separate 10-column NPT ensemble log, not iterout_md's .ene.
+        rows=[[float(v) for v in line.split()] for line in (directory/"result.npt.ene").read_text().splitlines()
+              if line.strip() and not line.lstrip().startswith("#")]
+        require(len(rows)==len(es) and all(len(r)==10 and all(map(math.isfinite,r)) and
+                r[0]==k and r[2]>0 and abs(r[5]-e)<2e-6 for k,(r,e) in enumerate(zip(rows,es),1)),
+                "NPT step, cell, or electronic energy disagreement between .npt.ene and .out")
+    else:
+        rows = ene_rows(directory)
+        require(len(rows)==len(es) and all(abs(row[14]-e)<2e-6 for row,e in zip(rows,es)),
+                "Electronic total energy disagreement between .ene and .out")
     ref=source.with_suffix(".out").read_text(encoding="utf-8") if sample!="Si_NPT_VS_WV" else ""
     return es,frames,geom,ref
 
@@ -152,9 +160,14 @@ def main():
     require(len(frames)==4 and all(abs(r[17]-300)<1e-5 and r[18]>0 for r in rows)
             and abs(rows[-1][13]-ene_rows(dest/"nve")[-1][13])>1e-5, "Inactive thermostat")
     report["nvt"]={"frames":len(frames),"target_K":rows[-1][17],"temperature_K":[r[18] for r in rows]}
+    # Fixed velocities keep this barostat regression reproducible across hosts.
+    si_velocity="\n<MD.Init.Velocity\n" + "\n".join(
+        f"{i+1} {x} {y} {z}" for i,(x,y,z) in enumerate([
+        (250,100,0),(-250,-100,0),(0,200,100),(0,-200,-100),
+        (100,0,220),(-100,0,-220),(150,180,-100),(-150,-180,100)])) + "\nMD.Init.Velocity>\n"
     es,frames,_,_=execute(engine,launcher,dest,"npt","Si_NPT_VS_WV",2,
                           {"MD.Type":"NPT_VS_WV","MD.maxIter":4,"MD.TimeStep":1.0,
-                           "level.of.fileout":1,"scf.Kgrid":"2 2 2"})
+                           "level.of.fileout":1,"scf.Kgrid":"2 2 2"},si_velocity)
     titles=(dest/"npt"/"result.md").read_text().splitlines()
     volumes=[]
     for title in titles:
@@ -164,6 +177,28 @@ def main():
     require(len(volumes)==len(es)==4 and min(volumes)>0 and max(volumes)-min(volumes)>1e-5,
             "NPT lattice did not evolve")
     report["npt"]={"frames":len(frames),"volume_A3":volumes}
+    # Additional SCF capabilities are advertised only when their own absolute
+    # reference energy, forces and spin populations all pass.
+    verified, unverified = [], {}
+    for name, sample, capabilities in [
+        ("collinear","HMn",["spin:on"]),
+        ("spinor-u","Cr2",["spin:nc","xc:lsda-ca","soc","dft-u"])]:
+        try:
+            es,_,geom,ref=execute(engine,launcher,dest,name,sample,2,{})
+            require(len(es)==1 and abs(es[0]-energies(ref)[0])<3e-6, name+" energy mismatch: "+str(es))
+            compare_geom(geom,geometry(ref))
+            pop=r"Sum of MulP:\s+up\s*=\s*("+FLOAT+r")\s+down\s*=\s*("+FLOAT+r")"
+            actual=re.search(pop,(dest/name/"result.out").read_text(encoding="utf-8"))
+            target=re.search(pop,ref)
+            require(actual and target and all(abs(float(x)-float(y))<2e-4
+                    for x,y in zip(actual.groups(),target.groups())),name+" spin population mismatch")
+            report[name]={"Utot_Ha":es[0],"mulliken_up_down":list(map(float,actual.groups()))}
+            verified.extend(capabilities)
+        except (ValueError,RuntimeError,OSError,subprocess.SubprocessError) as exc:
+            unverified[name]=str(exc)
+            print("Additional mode withheld:",name,str(exc),flush=True)
+    report["additionalFeatures"]=verified
+    report["unverifiedAdditionalModes"]=unverified
     (dest/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
     print(json.dumps(report,indent=2))
 if __name__=="__main__": main()
