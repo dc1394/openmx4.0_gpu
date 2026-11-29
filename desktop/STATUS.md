@@ -13,7 +13,7 @@ The requested deliverable is **not complete** until all rows below pass.
 | Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass, including functional-family changes | Windows CI run 46253672748 |
 | Native CPU numerical core | Actual scalar core and host DLL build; C ABI, context lifetime and analytic Bessel checks pass | Windows UCRT64 CI run 46253672620; not the full application |
 | CPU SCF and forces | Methane energy and every force component match on one and two MPI ranks | Match upstream energy and every force component |
-| CUDA SCF and forces | Not ported | Same comparisons on RTX 4070 Ti; actual CUDA execution verified |
+| CUDA SCF and forces | Native FP64 device eigensolver implemented; physical end-to-end check outstanding | Same comparisons on RTX 4070 Ti; actual CUDA execution verified |
 | MPI and multiple GPUs | Native MS-MPI launcher and distributed CPU eigenpairs verified; CUDA missing | Two-rank CPU/CUDA checks and real two-GPU checks; no inference from one GPU |
 | Optimization and NVE/NVT/NPT | Water relaxation, four-frame NVE and NVT, and variable-cell Si NPT pass on native Windows and Linux | Final structures, per-step cells, energies, temperatures, stress and constraints checked |
 | Noncollinear/SOC/+U/hybrids | HMn collinear and Cr2 noncollinear LSDA-CA with SOC and DFT+U reproduce reference energies, forces and spin populations; hybrids unverified | Native numerical regressions for each supported physical mode |
@@ -58,8 +58,11 @@ returning to frame 1, plus the expected `scf-not-converged` and
 The bundled **Standard-basis** methane example gives −8.2154511 Ha. The
 original minimum-basis reference above is a different input.
 
-The Windows GPU engine and real hardware tests for NVIDIA CUDA and multiple
-GPUs remain outstanding. No release manifest advertises an untested backend.
+The [Windows CUDA implementation](windows/cuda/README.md) has a real
+cuSOLVERDn/cuSOLVERMg dense eigensolver path. The remaining requirement is to
+qualify native calculations and the portable Qt package on physical NVIDIA
+devices. At least two are required to publish support for multiple GPUs.
+The CPU ZIP does not contain a CUDA manifest entry. A separate hardware-check package contains all CUDA components and the offline Qt verifier. It enables CUDA only after the end user's actual hardware passes.
 
 ## Species defaults
 

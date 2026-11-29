@@ -77,7 +77,7 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
         for kind,name in [("PAO",basis.split("-")[0]+".pao"),("VPS",vps+".vps")]:
             target=directory/"data"/kind/name
             target.parent.mkdir(parents=True,exist_ok=True)
-            shutil.copyfile(ROOT/"DFT_DATA19"/kind/name,target)
+            shutil.copyfile(Path(os.environ.get("OPENMX_TEST_DATA_ROOT",ROOT/"DFT_DATA19"))/kind/name,target)
     args = ([str(launcher),"-n",str(ranks)] if ranks>1 else []) + [str(engine),"input.dat","-nt","1"]
     env = dict(os.environ,OMP_NUM_THREADS="1",OPENBLAS_NUM_THREADS="1",OPENMX_GPU="0",OPENMX_VALIDATE_MATRIX="1")
     devices=os.environ.get("OPENMX_TEST_CUDA_DEVICES")

@@ -17,6 +17,7 @@ class Runner : public QObject {
 public:
   explicit Runner(QObject *parent = nullptr);
   ~Runner() override;
+  void reloadManifest();
   QString runtimeProblem(bool cuda, int ranks, const openmx::desktop::Document *doc = nullptr,
                          int gpuCount = 1) const;
   QString resultMessage() const { return resultMessage_; }

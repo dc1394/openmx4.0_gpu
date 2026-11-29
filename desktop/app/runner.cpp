@@ -34,13 +34,7 @@ void save(const QString &path, const QByteArray &data) {
 } // namespace
 Runner::Runner(QObject *parent)
     : QObject(parent), root_(QCoreApplication::applicationDirPath()) {
-  QFile f(root_ + "/runtime/manifest.json");
-  if (f.open(QIODevice::ReadOnly)) {
-    QJsonParseError error;
-    const auto json = QJsonDocument::fromJson(f.readAll(), &error);
-    if (error.error == QJsonParseError::NoError && json.isObject())
-      manifest_ = json.object();
-  }
+  reloadManifest();
   process_.setProcessChannelMode(QProcess::MergedChannels);
 #ifdef Q_OS_WIN
   process_.setCreateProcessArgumentsModifier(
@@ -129,6 +123,26 @@ Runner::Runner(QObject *parent)
             }
           });
 }
+void Runner::reloadManifest() {
+  manifest_={};
+  QString name=root_+"/runtime/manifest.json";
+  // Only the command-line integration test can read a provisional receipt.
+  // Normal desktop sessions always use the atomically published manifest.
+  if (QCoreApplication::arguments().value(1)=="--verify-calculation") {
+    const auto test=qEnvironmentVariable("OPENMX_TEST_RUNTIME_MANIFEST");
+    const auto canonical=QFileInfo(test).canonicalFilePath();
+    const auto area=QFileInfo(root_+"/runtime/gpu-checks").canonicalFilePath();
+    if (!test.isEmpty() && !area.isEmpty() && canonical.startsWith(area+"/",Qt::CaseInsensitive))
+      name=canonical;
+  }
+  QFile f(name);
+  if (f.open(QIODevice::ReadOnly)) {
+    QJsonParseError error;
+    const auto json = QJsonDocument::fromJson(f.readAll(), &error);
+    if (error.error == QJsonParseError::NoError && json.isObject())
+      manifest_ = json.object();
+  }
+}
 Runner::~Runner() {
   output = {};
   finished = {};
@@ -172,6 +186,8 @@ QString Runner::runtimeProblem(bool cuda, int ranks, const Document *doc, int gp
                 : QString::fromUtf8("CPUエンジンが同梱されていません。");
   QStringList required;
   if (ranks > 1) required << "mpi";
+  if (cuda && gpuCount > engine.value("testedDeviceCount").toInt(1))
+    return QString::fromUtf8("この配布物で検証したGPU台数を超えています。");
   if (cuda && gpuCount > 1) required << "multi-gpu";
   if (doc) {
     const auto val = [doc](const char *key, const char *fallback) {

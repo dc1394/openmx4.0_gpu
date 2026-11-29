@@ -15,7 +15,7 @@ RELEASE="redistrib_12.8.1.json"
 def stage(dest, runtime):
     with urlopen(BASE+RELEASE,timeout=90) as response: manifest=json.load(response)
     packages=["cuda_cccl","cuda_cudart","cuda_nvcc","libcublas","libcusparse","libcusolver"]
-    if runtime: packages.append("libnvjitlink")
+    if runtime: packages.extend(["libnvjitlink","cuda_nvrtc"])
     needed={"cudart.lib","cusolver.lib","cusolvermg.lib"}
     records={}
     with tempfile.TemporaryDirectory() as tmp:

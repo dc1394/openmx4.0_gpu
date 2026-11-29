@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mainwindow.hpp"
+#include "gpucheck.hpp"
 #include <QApplication>
 #include <QStyleFactory>
 #include <iostream>
@@ -10,6 +11,8 @@ int main(int argc, char **argv) {
   app.setOrganizationName("OpenMX");
   app.setApplicationVersion("0.1.0-dev");
   app.setStyle(QStyleFactory::create("Fusion"));
+  if (app.arguments().value(1)=="--check-cuda")
+    return openGpuCheck(app.arguments().value(2));
   MainWindow window;
   if (app.arguments().contains("--smoke-test"))
     return window.smokeTest() ? 0 : 1;

@@ -4,6 +4,12 @@ on:
     branches: [feature/windows-qt-desktop]
     paths: ['desktop/**', 'source/**', 'core/**', 'modules/**', 'cmake/**', 'tools/prepare_cpu_adapter.py', '.github/workflows/windows-desktop.yml', '.github/workflows/windows-calculations.yml']
   workflow_dispatch:
+    inputs:
+      cuda_devices:
+        description: "Optional physical GPU ordinals on the Windows openmx-cuda runner, e.g. 0 or 0,1"
+        type: string
+        required: false
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -226,4 +232,90 @@ jobs:
         with:
           name: OpenMX-Desktop-Windows-x64-CPU
           path: build/distribution/
+          if-no-files-found: error
+
+  cuda-candidate:
+    needs: [portable, cuda-bridge-build]
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            desktop
+            work/input_example
+            work/Si_NPT_VS_WV.dat
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenMX-Desktop-Windows-x64-CPU
+          path: build/cpu-package
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-CUDA-engine-development-only
+          path: build/cuda-build
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-CUDA-bridge-development-only
+          path: build/cuda-build
+      - name: Stage the private NVIDIA components and the offline verifier
+        shell: pwsh
+        run: |
+          python desktop/windows/cuda/sdk.py build/sdk --runtime
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python desktop/windows/cuda/prepare_candidate.py build/cpu-package build/cuda-build build/cuda-build/openmx_cuda_dense.dll build/sdk build/hardware-check
+          exit $LASTEXITCODE
+      - name: Check DLL closure and real Qt rejection of a missing device
+        shell: pwsh
+        run: |
+          python desktop/windows/cuda/check_candidate.py build/hardware-check
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenMX-Desktop-Windows-x64-CUDA-hardware-check
+          path: |
+            build/hardware-check/
+            !build/hardware-check/runtime/gpu-checks/
+          compression-level: 1
+          if-no-files-found: error
+
+  hardware-package:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/windows-qt-desktop' && inputs.cuda_devices != ''
+    needs: [portable, cuda-bridge-build]
+    runs-on: [self-hosted, Windows, X64, openmx-cuda]
+    timeout-minutes: 125
+    env:
+      OPENMX_HARDWARE_DEVICES: ${{ inputs.cuda_devices }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            desktop
+            work
+            DFT_DATA19
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenMX-Desktop-Windows-x64-CPU
+          path: build/hardware/cpu-package
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-CUDA-engine-development-only
+          path: build/hardware/build
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-CUDA-bridge-development-only
+          path: build/hardware/build
+      - name: Stage private NVIDIA runtime without installing a toolkit
+        run: python desktop/windows/cuda/sdk.py build/hardware/sdk --runtime
+      - name: Exercise real eigenvectors, SCF, optimization, dynamics and Qt
+        shell: pwsh
+        run: |
+          python desktop/windows/cuda/verify_package.py build/hardware/cpu-package build/hardware/build build/hardware/build/openmx_cuda_dense.dll build/hardware/sdk build/hardware/portable --devices "$env:OPENMX_HARDWARE_DEVICES"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenMX-Desktop-Windows-x64-CPU-CUDA
+          path: build/hardware/portable/
+          compression-level: 1
           if-no-files-found: error

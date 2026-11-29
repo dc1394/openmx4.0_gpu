@@ -262,6 +262,18 @@ void MainWindow::buildUi() {
     connect(examples->addAction(QString::fromUtf8(label)), &QAction::triggered, this, [this, name] {
       openInput(QCoreApplication::applicationDirPath() + "/examples/" + name);
     });
+  if (QFileInfo::exists(QCoreApplication::applicationDirPath()+"/runtime/cuda-candidate.json"))
+    connect(file->addAction(QString::fromUtf8("CUDAの実機検証…")), &QAction::triggered, this, [this] {
+      if (runner_.running()) { showError(QString::fromUtf8("実行中の計算が終わってからGPUを検証してください。")); return; }
+      auto *check = new QProcess(this);
+      connect(check,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this,check](int,QProcess::ExitStatus){
+        runner_.reloadManifest(); updateRuntimeStatus(); check->deleteLater();
+      });
+      connect(check,&QProcess::errorOccurred,this,[this,check](QProcess::ProcessError error){
+        if(error==QProcess::FailedToStart){ showError(check->errorString()); check->deleteLater(); }
+      });
+      check->start(QCoreApplication::applicationFilePath(),{"--check-cuda"});
+    });
   auto *result = menuBar()->addMenu(QString::fromUtf8("結果"));
   connect(result->addAction(QString::fromUtf8("DOS・PDOSを生成…")),
           &QAction::triggered, this, [this] { generateDos(); });

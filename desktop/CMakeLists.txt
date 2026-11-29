@@ -44,7 +44,7 @@ if(BUILD_TESTING)
 endif()
 if(OPENMX_DESKTOP_BUILD_GUI)
   find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent)
-  qt_add_executable(OpenMXDesktop WIN32 app/main.cpp app/mainwindow.cpp app/view.cpp app/runner.cpp)
+  qt_add_executable(OpenMXDesktop WIN32 app/main.cpp app/mainwindow.cpp app/view.cpp app/runner.cpp app/gpucheck.cpp)
   target_include_directories(OpenMXDesktop PRIVATE app)
   target_link_libraries(OpenMXDesktop PRIVATE openmx_desktop_core Qt6::Widgets Qt6::Concurrent)
   add_custom_command(TARGET OpenMXDesktop POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory

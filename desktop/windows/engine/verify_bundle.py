@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 from validate import ROOT, keyword
 
 def main():
@@ -13,6 +14,8 @@ def main():
     dest.mkdir(parents=True,exist_ok=True)
     env={k:v for k,v in os.environ.items() if not (k.upper().startswith(("MSMPI","OPENMX","QT_","CONDA","OMP_","OPENBLAS")))}
     env.update(PATH=os.environ["SystemRoot"]+"/System32;"+os.environ["SystemRoot"],QT_QPA_PLATFORM="offscreen")
+    if devices and "OPENMX_TEST_RUNTIME_MANIFEST" in os.environ:
+        env["OPENMX_TEST_RUNTIME_MANIFEST"]=os.environ["OPENMX_TEST_RUNTIME_MANIFEST"]
     for name,deck,mode,ranks,maxsteps,expected,frames in [
         ("scf","Methane.dat","nomd",1,1,"complete",1), ("opt","H2O.dat","opt",2,8,"complete",2),
         ("md","H2O_NVE.dat","nve",2,4,"complete",4),
