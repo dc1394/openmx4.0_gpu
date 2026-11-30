@@ -11,7 +11,6 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
-#include <QUuid>
 #include <QJsonObject>
 #include <cmath>
 #include <limits>

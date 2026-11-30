@@ -6,7 +6,6 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QCoreApplication>
-#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDialog>
@@ -49,7 +48,6 @@
 #include <QToolBar>
 #include <QToolBox>
 #include <QUrl>
-#include <QUuid>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 #include <fstream>
@@ -1452,7 +1450,7 @@ void MainWindow::populateOrbitals(const QStringList &files, const QString &syste
     try {
       Document deck(readText(dir.filePath(input)).toStdString());
       points = deck.block("MO.kpoint");
-      spinMode = QString::fromStdString(lower(deck.value("scf.SpinPolarization","off")));
+      spinMode = QString::fromStdString(openmx::desktop::lower(deck.value("scf.SpinPolarization","off")));
       inputSystem = QString::fromStdString(deck.value("System.Name"));
     } catch (const std::exception &) { /* The Cube names are sufficient to select orbitals. */ }
     break;
@@ -1583,7 +1581,7 @@ void MainWindow::generateSurface() {
   auto *watcher = new QFutureWatcher<Result>(this);
   connect(watcher, &QFutureWatcher<Result>::finished, this,
           [this, watcher, cube, fermi] {
-            const auto r = watcher->result();
+            auto r = watcher->future().takeResult();
             surfaceBusy_ = false;
             watcher->deleteLater();
             if (surfacePending_) {
@@ -1594,10 +1592,11 @@ void MainWindow::generateSurface() {
             if (cube_ != cube || fermi_ != fermi)
               return;
             if (r.error.isEmpty()) {
-              structureView_->setSurface(r.mesh);
+              const auto triangleCount = r.mesh.size();
+              structureView_->setSurface(std::move(r.mesh));
               surfaceInfo_->setText(
                   QString::fromUtf8("等値面: ") +
-                  QString::number(r.mesh.size()) +
+                  QString::number(triangleCount) +
                   QString::fromUtf8(
                       " 三角形。MOは赤/青が正/負、FSは射影重みで着色。"));
             } else
@@ -1772,7 +1771,6 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   threads_->setValue(2);
   updateRuntimeStatus();
   if (!run_->isEnabled()) return false;
-  Document d(raw_->toPlainText().toStdString());
   QEventLoop wait;
   QTimer timeout;
   timeout.setSingleShot(true);
