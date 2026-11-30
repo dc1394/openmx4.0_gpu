@@ -838,6 +838,13 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
   MD_iter = 1;
 
   do {
+#if defined(_WIN32) && defined(OPENMX_WINDOWS_SCALAPACK)
+    /* Keep the starting state of the terminal ionic step. Several native
+       integrators suppress the final drift when they reach MD.maxIter. */
+    if (myid==Host_ID && MD_switch!=0 && MD_iter+MD_Current_Iter==MD_IterNumber &&
+        getenv("OPENMX_DESKTOP_CHECKPOINT")!=NULL)
+      openmx_windows_save_boundary(MD_iter==1 ? "input.dat" : "input.dat#",filename);
+#endif
 
     /* for DFT-D2 by okuno and DFT-D3 by Ellner, and modified by Ozaki */
     if (dftD_switch==1 && version_dftD==2) DFTDvdW_init(MD_iter);   /* DFT-D2 */

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "runner.hpp"
 #include "resultfiles.hpp"
+#include "session.hpp"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -215,8 +216,6 @@ QString BundledRuntime::runtimeProblem(bool cuda, int ranks, const Document *doc
     if (enabled("Dos.fileout") || enabled("DosGauss.fileout")) required << "dos";
     if (enabled("FermiSurfer.fileout")) required << "fermi";
     if (enabled("MO.fileout")) required << "mo";
-    if (enabled("scf.restart"))
-      return QString::fromUtf8("新しい計算フォルダーには再開データがありません。scf.restart を off にしてください。");
   }
   const auto features = engine.value("features").toArray();
   for (const auto &feature : required)
@@ -299,7 +298,21 @@ void Runner::start(const Document &original, const RunOptions &options) {
         fail(QString::fromUtf8("同梱データを準備できません: ") + relative);
     }
   }
+  prefixFrames_ = 0;
+  restartFound_ = restartRejected_ = false;
+  resumeFrom_ = options.resumeFrom;
+  if (!resumeFrom_.isEmpty()) {
+    const auto saved = readCalculation(resumeFrom_);
+    if (saved.id != options.sessionId || saved.system != systemName_)
+      fail(QStringLiteral("保存先の計算が更新されています。結果フォルダーを開き直してください。"));
+    prefixFrames_ = prepareContinuation(saved, run, directory_);
+  } else {
+    const auto restart = lower(run.value("scf.restart","off"));
+    if (restart!="off" && restart!="no" && restart!="0" && restart!="false" && restart!="none")
+      fail(QStringLiteral("再開するには結果フォルダーを開き、「続きから計算」を選んでください。"));
+  }
   run.set("System.Name", systemName_.toStdString());
+  run.set("System.CurrentDirectory", "./");
   run.set("System.CurrrentDirectory", "./");
   run.set("DATA.PATH", "data");
   run.set("level.of.stdout", "2");
@@ -320,6 +333,10 @@ void Runner::start(const Document &original, const RunOptions &options) {
                                     QCryptographicHash::Sha256)
                .toHex())},
       {"runtime", manifest_}};
+  if (!resumeFrom_.isEmpty()) {
+    meta.insert("resumedFrom", options.sessionId);
+    meta.insert("historyPrefixFrames", prefixFrames_);
+  }
   save(directory_ + "/run.json", QJsonDocument(meta).toJson());
   log_.setFileName(directory_ + "/console.log");
   if (!log_.open(QIODevice::WriteOnly))
@@ -329,6 +346,7 @@ void Runner::start(const Document &original, const RunOptions &options) {
   auto env = QProcessEnvironment::systemEnvironment();
   env.insert("OMP_NUM_THREADS", QString::number(options.threads));
   env.insert("OMP_DYNAMIC", "FALSE");
+  env.insert("OPENMX_DESKTOP_CHECKPOINT", "1");
   env.insert("OPENBLAS_NUM_THREADS", "1");
   env.insert("MSMPI_BIN", QDir::toNativeSeparators(root_ + "/runtime/mpi"));
   env.insert("PATH", root_ + "/runtime/mpi;" + root_ + "/runtime/" +
@@ -361,6 +379,10 @@ void Runner::consume() {
   if (bytes.isEmpty())
     return;
   const auto tail = bannerTail_ + bytes;
+  if (!resumeFrom_.isEmpty()) {
+    restartFound_ |= tail.contains("<Restart>  Found restart files");
+    restartRejected_ |= tail.contains("<Restart>  Could not find restart files");
+  }
   normalBanner_ = normalBanner_ || tail.contains("The calculation was normally finished.");
   if (cudaRun_) {
     deviceSolve_ = deviceSolve_ || tail.contains("OPENMX_CUDA_SOLVE devices=");
@@ -474,6 +496,7 @@ bool Runner::assess(int code, bool stopped) {
     resultMessage_ += QString::fromUtf8(" 最終全エネルギー %1 Ha。").arg(energy,0,'g',12);
   QJsonObject result{{"status",state},{"processExitCode",code},{"frames",frames},
                      {"unconvergedScfFrames",unconverged},{"normalEnd",normalBanner_}};
+  if (!resumeFrom_.isEmpty()) result.insert("readRestart", restartFound_ && !restartRejected_);
   if (cudaRun_) { result.insert("cudaSolve", deviceSolve_); if (!cudaError_.isEmpty()) result.insert("cudaError", cudaError_); }
   if (records > 0 && intact) result.insert("lastEnergyHa",energy);
   if (mode_ == "opt" && records > 0 && intact) result.insert("maxForceHaBohr",force);
@@ -482,8 +505,18 @@ bool Runner::assess(int code, bool stopped) {
   return state == "complete" || state == "finished";
 }
 void Runner::finish(int code, bool stopped) {
-  bool complete = assess(code, stopped);
+  bool complete = false;
   try {
+    if (!resumeFrom_.isEmpty()) {
+      if (stopped || code != 0 || !normalBanner_ || !restartFound_ || restartRejected_)
+        fail(QStringLiteral("継続計算を完了できませんでした。前回の再開データを保持しました。"));
+      joinTrajectory(resumeFrom_, directory_, systemName_, mode_.startsWith("npt"), prefixFrames_);
+      trajectory_.reset();
+      pollTrajectory();
+    }
+    complete = assess(code, stopped);
+    if (!resumeFrom_.isEmpty() && resultMessage_.startsWith(QStringLiteral("計算を完了できませんでした")))
+      fail(resultMessage_);
     publishResultFiles(directory_, destination_);
     directory_ = destination_;
     if (trajectory_ && trajectory_->size() && trajectoryReady) {

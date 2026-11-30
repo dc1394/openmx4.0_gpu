@@ -52,7 +52,14 @@ private:
   void openResult(const QString &path);
   void setPlot(PlotView *view, QListWidget *legend,
                openmx::desktop::PlotData data, bool dos);
-  void generateSurface();
+  struct SurfacePane {
+    StructureView *view = nullptr;
+    QLabel *info = nullptr;
+    std::shared_ptr<std::atomic_bool> task;
+  };
+  void generateSurface(bool orbital);
+  void clearFermiView(bool clearChoices = true);
+  void loadFermi(const QString &path);
   void loadCube(const QString &path, int dataset = 0, bool chooseDataset = true);
   void clearOrbitalView(bool clearChoices = false);
   void selectOrbital(const QString &path);
@@ -61,7 +68,10 @@ private:
   void displayFrame(const openmx::desktop::Frame &data, int index);
   void showFrame(int frame);
   void scanResults(const QString &directory, const QString &system = {});
-  void run();
+  bool restoreCalculation(const QString &directory);
+  void openResultsDirectory(const QString &directory);
+  void rememberCalculation(const QString &directory);
+  void run(bool resume = false);
   bool chooseOutputDirectory();
   void lockOutputDirectory(const QString &directory);
   void startCalculation(const openmx::desktop::Document &doc, const RunOptions &options);
@@ -77,6 +87,9 @@ private:
   void appendLog(const QString &text);
   QString inputPath_, suggestedPath_, resultsDir_, outputDirectory_;
   std::unique_ptr<QLockFile> outputLock_;
+  QString sessionDir_, sessionId_;
+  int savedSteps_ = 0;
+  bool canResume_ = false;
   bool runWantsOrbitals_ = false;
   std::string lastFunctional_;
   QMap<QString, QWidget *> fields_;
@@ -99,7 +112,13 @@ private:
   QLabel *pathSummary_ = nullptr;
   QLabel *runtime_ = nullptr;
   QLabel *frameInfo_ = nullptr;
-  QLabel *surfaceInfo_ = nullptr;
+  QWidget *structurePage_ = nullptr, *orbitalPage_ = nullptr, *fermiPage_ = nullptr;
+  QWidget *bandPage_ = nullptr, *dosPage_ = nullptr;
+  SurfacePane moPane_, fsPane_;
+  QComboBox *fermiChoice_ = nullptr;
+  QString fermiPath_;
+  quint64 fermiRequest_ = 0;
+  bool fermiLoading_ = false;
   QComboBox *orbitalChoice_ = nullptr;
   QString cubePath_;
   quint64 cubeRequest_ = 0;
@@ -109,7 +128,7 @@ private:
   QSpinBox *ranks_ = nullptr;
   QSpinBox *threads_ = nullptr;
   QLineEdit *devices_ = nullptr;
-  QPushButton *run_ = nullptr;
+  QPushButton *run_ = nullptr, *resume_ = nullptr;
   QPushButton *stop_ = nullptr;
   QSlider *frames_ = nullptr;
   QTimer animation_, parseDelay_;
@@ -127,7 +146,5 @@ private:
   FrameSnapshot latestFrame_;
   std::shared_ptr<openmx::desktop::Cube> cube_;
   std::shared_ptr<openmx::desktop::FermiData> fermi_;
-  std::shared_ptr<std::atomic_bool> cancellation_;
-  bool updating_ = false, modified_ = false, geometryValid_ = false,
-       surfaceBusy_ = false, surfacePending_ = false;
+  bool updating_ = false, modified_ = false, geometryValid_ = false;
 };

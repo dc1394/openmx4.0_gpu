@@ -133,7 +133,7 @@ std::vector<std::string> Document::block(std::string_view key) const {
   return {};
 }
 void Document::apply_mo_defaults() {
-  for (const auto &[key, fallback] : {std::pair{"MO.fileout", "on"},
+  for (const auto &[key, fallback] : {std::pair{"MO.fileout", "off"},
                                      {"num.HOMOs", "3"}, {"num.LUMOs", "3"}})
     if (value(key).empty()) set(key, fallback);
   const auto points = block("MO.kpoint");
@@ -469,7 +469,7 @@ std::vector<std::string> Document::problems() const {
           "This OpenMX revision rejects hybrid DFT combined with Hubbard U.");
   }
   try {
-    if (enabled(value("MO.fileout", "on"))) {
+    if (enabled(value("MO.fileout", "off"))) {
       for (const auto key : {"num.HOMOs","num.LUMOs"}) {
         const double n = number(value(key, "3"));
         if (n < 0 || n != std::floor(n) || n > std::numeric_limits<int>::max())

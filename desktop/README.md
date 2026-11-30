@@ -76,7 +76,7 @@ it does not validate a calculation engine.
   occupations and Standard basis sets. Explicit symmetry operations, Hall
   symbols, Hermann–Mauguin names, IT numbers and tabulated axis/origin settings are supported
   through Gemmi. Partial occupancies require an ordered model. CIF export uses P1.
-- The electronic output tab edits band paths by segment, labels, DOS ranges,
+- The Band/DOS settings tab edits band paths by segment, labels, DOS ranges,
   Gaussian widths, projected atoms and the shared DOS/Fermi-surface mesh.
   Band plots use cumulative reciprocal distance, labelled path breaks, separate
   collinear channels and an editable energy range in eV. CSV and PNG export
@@ -85,9 +85,12 @@ it does not validate a calculation engine.
   `OpenMXDos.exe`. The GUI generates total and atomic/orbital-resolved tables
   in a separate results directory, and starts this stage after a successful
   engine process if DOS data exist. The portable integration test runs fcc Ca through SCF, band, total/projected DOS and Fermi-surface output.
-- After convergence, the 3D viewer opens the first HOMO and offers the actual
-  HOMO−n and LUMO+n files by k point, spin and component. New inputs default
-  to three occupied and three unoccupied orbitals at Gamma.
+- The MO and Fermi surface settings and viewers have dedicated tabs. They retain
+  their own datasets, surfaces and cameras when using the structure trajectory.
+- The GUI restores the previous input, run settings, final trajectory frame and results
+  at launch. Continue reads native checkpoint files and joins the trajectory across runs.
+- After convergence with MO enabled, the MO viewer opens the first HOMO and offers the actual
+  HOMO−n and LUMO+n files by k point, spin and component. New inputs default to MO output off, with three occupied and three unoccupied orbitals at Gamma when enabled.
 - Cube scalar fields, multiple dataset selection by orbital ID, positive/negative
   wavefunction surfaces; FermiSurfer grid input and periodic isosurfaces, with
   atomic projection weights and first-Brillouin-zone clipping.

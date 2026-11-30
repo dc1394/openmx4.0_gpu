@@ -75,7 +75,7 @@ def main():
                    env=env,timeout=60,check=True)
     deck_text = converted.read_text(encoding="utf-8")
     assert re.search(r"Atoms.Number\s+4\b",deck_text) and "Al7.0-s2p2d1" in deck_text and "Al_PBE19" in deck_text
-    assert re.search(r"MO\.fileout\s+on",deck_text) and re.search(r"num\.HOMOs\s+3",deck_text)
+    assert re.search(r"MO\.fileout\s+off",deck_text) and re.search(r"num\.HOMOs\s+3",deck_text)
     assert re.search(r"num\.LUMOs\s+3",deck_text) and re.search(r"MO\.Nkpoint\s+1",deck_text)
     assert re.search(r"<MO\.kpoint\s+0\.0\s+0\.0\s+0\.0\s+MO\.kpoint>",deck_text)
     env["OPENMX_VERIFY_SETTINGS"]=str(dest/"settings")
@@ -96,7 +96,9 @@ def main():
         else: source=package/"examples"/deck
         inp=keyword(source.read_text(encoding="utf-8"),"MD.maxIter",maxsteps)
         if name=="cif": inp=keyword(inp,"scf.Kgrid","2 2 2")
-        # Start from the GUI defaults for the molecular and periodic MO cases.
+        if name in ("scf", "spectra", "md"):
+            inp = keyword(inp, "MO.fileout", "on")
+        # Other cases also exercise the default with no orbital export.
         if name in ("opt", "npt", "scf-limit", "opt-limit"):
             inp = keyword(inp, "MO.fileout", "off")
         if name=="spectra":
@@ -134,7 +136,46 @@ def main():
             assert ".lumo" in timing["switchedOrbital"] and "_1_r." in timing["switchedOrbital"] and timing["switchedTriangles"]>0, timing
             check_orbitals(job, periodic=name == "spectra")
         if name=="spectra":
+            assert timing["fermiTriangles"] > 0, timing
             check_spectra(job)
+        if name=="cif":
+            assert not timing["choices"] and not list(job.glob("*.homo*.cube*"))
+        if name in ("scf","opt-limit","md"):
+            more = {"scf":None,"opt-limit":8,"md":6}[name]
+            restart_env = dict(env)
+            if more: restart_env["OPENMX_VERIFY_TARGET_STEP"] = str(more)
+            before = next(job.glob("*.md")).read_text().splitlines()
+            cmd = [str(package/"OpenMXDesktop.exe"), "--verify-calculation", "--resume", "--saved", str(ranks)]
+            restarted = subprocess.run(cmd+([devices] if devices else []),env=restart_env,cwd=dest,timeout=240)
+            report = json.loads((job/"result.json").read_text(encoding="utf-8"))
+            if restarted.returncode or not report.get("readRestart"):
+                logs = sorted(case.rglob("console.log"), key=lambda f:f.stat().st_mtime)
+                details = logs[-1].read_text(errors="replace") if logs else ""
+                raise AssertionError(f"Resume {name}, {report}, return {restarted.returncode}, "
+                                     f"restart messages {[l for l in details.splitlines() if 'restart' in l.lower()][-12:]}, {details[-1100:]}")
+            assert report["status"]=="complete" and json.loads((job/"ui-timing.json").read_text())["restored"]
+            assert report["frames"]==({"scf":1,"opt-limit":2,"md":6}[name]), report
+            if name=="md":
+                after = next(job.glob("*.md")).read_text().splitlines()
+                first_three = 3*(int(before[0])+2)
+                assert before[:first_three]==after[:first_three]
+                times=[float(line.split("time=")[1].split()[0]) for line in after if "time=" in line]
+                assert times == [0,.25,.5,.75,1,1.25], times
+                # Compare a continuous trajectory including the first steps after the restart.
+                ref=dest/"md-reference"
+                ref.mkdir()
+                deck=ref/"input.dat"
+                deck.write_text(keyword(keyword(inp,"MD.maxIter",6),"MO.fileout","off"),encoding="utf-8")
+                refenv=dict(env,OPENMX_VERIFY_SETTINGS=str(ref/"settings"))
+                subprocess.run([str(package/"OpenMXDesktop.exe"),"--verify-calculation",str(deck),str(ref),str(ranks)]
+                               +([devices] if devices else []),env=refenv,cwd=dest,timeout=210,check=True)
+                comparison=next(ref.glob("*.md")).read_text().splitlines()
+                for i in range(6):
+                    for j in range(3):
+                        row=2+5*i+j
+                        a,b=after[row].split(),comparison[row].split()
+                        assert a[0]==b[0] and max(abs(float(x)-float(y)) for x,y in zip(a[1:4],b[1:4]))<3e-5, (row,a,b)
+            print(f"Restored {name} in a new GUI process; the engine read the checkpoint, {report['frames']} saved frames.",flush=True)
         print(name,status,timing,flush=True)
         if name == "scf":
             # A new GUI instance uses the persisted destination despite a different

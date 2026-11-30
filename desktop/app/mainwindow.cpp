@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mainwindow.hpp"
 #include "resultfiles.hpp"
+#include "session.hpp"
 #include <QAction>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -52,6 +53,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <fstream>
 #include <map>
+#include <limits>
 #include <openmx/desktop/species_defaults.hpp>
 #include <openmx/desktop/surface.hpp>
 #include <set>
@@ -129,10 +131,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
               QString::number(code) +
               (stopped ? QString::fromUtf8("（停止しました）") : QString()));
     status_->setText(runner_.resultMessage());
-    if (!runner_.directory().isEmpty()) scanResults(runner_.directory(), runner_.systemName());
+    if (!runner_.directory().isEmpty()) {
+      scanResults(runner_.directory(), runner_.systemName());
+      if (QDir(runner_.directory()) == QDir(outputDirectory_)) rememberCalculation(runner_.directory());
+    }
     if (!stopped && trajectory_ && trajectory_->size() > 0) {
       frames_->setValue(frames_->maximum());
-      views_->setCurrentIndex(0);
+      views_->setCurrentWidget(structurePage_);
     }
     if (complete && !stopped) {
       if (runWantsOrbitals_ && orbitalChoice_->count()) orbitalChoice_->setCurrentIndex(0);
@@ -142,6 +147,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
         generateDos(metadata);
     }
     if (!postProcess_) outputLock_.reset();
+    updateRuntimeStatus();
   };
   connect(&animation_, &QTimer::timeout, this, [this] {
     if (frames_->maximum() > 0) {
@@ -163,6 +169,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
       updateRuntimeStatus();
     }
   });
+  const auto args = QCoreApplication::arguments();
+  const bool reopen = args.size() == 1 || (args.value(1) == "--verify-calculation" && args.value(2) == "--resume");
+  if (reopen && restoreCalculation(QSettings().value("calculation/lastResults", outputDirectory_).toString())) return;
   const auto examples =
       QCoreApplication::applicationDirPath() + "/examples/Methane.dat";
   if (QFileInfo::exists(examples))
@@ -172,8 +181,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
 }
 MainWindow::~MainWindow() {
   if (cubeReadCancel_) cubeReadCancel_->store(true);
-  if (cancellation_)
-    cancellation_->store(true);
+  if (moPane_.task) moPane_.task->store(true);
+  if (fsPane_.task) fsPane_.task->store(true);
 }
 void MainWindow::showError(const QString &text) {
   status_->setText(text);
@@ -325,13 +334,15 @@ void MainWindow::buildUi() {
             auto p = QFileDialog::getExistingDirectory(
                 this, QString::fromUtf8("結果フォルダー"), resultsDir_);
             if (!p.isEmpty())
-              scanResults(p);
+              openResultsDirectory(p);
           });
   connect(result->addAction(QString::fromUtf8("3D表示をPNGで保存…")),
           &QAction::triggered, this, [this] {
             auto p = QFileDialog::getSaveFileName(
                 this, QString::fromUtf8("3D画像"), {}, "PNG (*.png)");
-            if (!p.isEmpty() && !structureView_->grab().save(p))
+            auto *view = views_->currentWidget() == orbitalPage_ ? moPane_.view :
+                         views_->currentWidget() == fermiPage_ ? fsPane_.view : structureView_;
+            if (!p.isEmpty() && !view->grab().save(p))
               showError(QString::fromUtf8("画像を保存できません。"));
           });
   auto *help = menuBar()->addMenu(QString::fromUtf8("情報"));
@@ -369,7 +380,11 @@ void MainWindow::buildUi() {
   if (!outputDirectory_.isEmpty()) run_->setToolTip(QDir::toNativeSeparators(outputDirectory_));
   stop_ = new QPushButton(QString::fromUtf8("停止"));
   stop_->setEnabled(false);
+  resume_ = new QPushButton(QStringLiteral("続きから計算"));
+  resume_->setEnabled(false);
+  connect(resume_, &QPushButton::clicked, this, [this]{ run(true); });
   toolbar->addWidget(run_);
+  toolbar->addWidget(resume_);
   toolbar->addWidget(stop_);
   connect(run_, &QPushButton::clicked, this, [this] { run(); });
   connect(stop_, &QPushButton::clicked, this, [this] {
@@ -523,18 +538,36 @@ void MainWindow::buildUi() {
   pdosAtoms_ = new QLineEdit;
   pdosAtoms_->setPlaceholderText(QStringLiteral("空欄は全原子、例：1 2 5"));
   dosForm->addRow(QStringLiteral("PDOSの原子番号"), pdosAtoms_);
-  auto *surfaceForm = group(QStringLiteral("フェルミ面"));
+  auto *orbitalSettings = new QWidget;
+  auto *orbitalLayout = new QVBoxLayout(orbitalSettings);
+  auto *fermiSettings = new QWidget;
+  auto *fermiLayout = new QVBoxLayout(fermiSettings);
+  auto *surfaceForm = new QFormLayout;
+  fermiLayout->addLayout(surfaceForm);
   addCheck(surfaceForm, "FermiSurfer.fileout", QStringLiteral("FermiSurfer形式（.frmsf）を出力"));
   addText(surfaceForm, "Dos.Kgrid", QStringLiteral("DOS・フェルミ面共通のkメッシュ"), "");
-  auto *orbitals = group(QStringLiteral("分子軌道"));
+  auto *dosMesh = qobject_cast<QLineEdit *>(fields_["Dos.Kgrid"]);
+  auto *meshCopy = new QLineEdit;
+  dosForm->addRow(QStringLiteral("DOS・フェルミ面共通のkメッシュ"), meshCopy);
+  connect(dosMesh, &QLineEdit::textChanged, meshCopy, &QLineEdit::setText);
+  meshCopy->setPlaceholderText(QStringLiteral("空欄はSCFと同じ"));
+  meshCopy->setObjectName("dosMeshCopy");
+  connect(meshCopy, &QLineEdit::editingFinished, this, [this,meshCopy] {
+    if (!updating_ && !meshCopy->text().trimmed().isEmpty()) editScalar("Dos.Kgrid", meshCopy->text().trimmed());
+  });
+  auto *orbitals = new QFormLayout;
+  orbitalLayout->addLayout(orbitals);
   addCheck(orbitals, "MO.fileout", QStringLiteral("分子軌道をCube出力"));
-  defaults_["MO.fileout"] = "on";
   addText(orbitals, "num.HOMOs", QStringLiteral("出力する占有軌道数"), "3");
   addText(orbitals, "num.LUMOs", QStringLiteral("出力する非占有軌道数"), "3");
-  ol->addWidget(blockEditor("MO.kpoint", QStringLiteral("軌道のk点：kx ky kz")));
+  orbitalLayout->addWidget(blockEditor("MO.kpoint", QStringLiteral("軌道のk点：kx ky kz")));
   ol->addStretch();
+  orbitalLayout->addStretch();
+  fermiLayout->addStretch();
   settings->addTab(options, QStringLiteral("設定"));
-  settings->addTab(makeScroll(outputs), QStringLiteral("電子状態出力"));
+  settings->addTab(makeScroll(outputs), QStringLiteral("バンド・DOS"));
+  settings->addTab(makeScroll(orbitalSettings), QStringLiteral("分子軌道"));
+  settings->addTab(makeScroll(fermiSettings), QStringLiteral("フェルミ面"));
   auto *geometry = new QWidget;
   auto *gl = new QVBoxLayout(geometry);
   gl->addWidget(new QLabel(QString::fromUtf8(
@@ -647,8 +680,8 @@ void MainWindow::buildUi() {
   views_ = new QTabWidget;
   split->addWidget(views_);
   split->setSizes({470, 1030});
-  auto *structurePage = new QWidget;
-  auto *sl = new QVBoxLayout(structurePage);
+  structurePage_ = new QWidget;
+  auto *sl = new QVBoxLayout(structurePage_);
   sl->setContentsMargins(0, 0, 0, 0);
   structureView_ = new StructureView;
   sl->addWidget(structureView_, 1);
@@ -683,9 +716,6 @@ void MainWindow::buildUi() {
   displayButtons->addWidget(initial);
   connect(initial, &QPushButton::clicked, this, [this] {
     animation_.stop();
-    clearOrbitalView();
-    fermi_.reset();
-    structureView_->clearSurface();
     structureView_->setStructure(inputStructure_, true);
     structureView_->resetView();
     frameInfo_->setText(QString::fromUtf8("入力構造"));
@@ -715,6 +745,11 @@ void MainWindow::buildUi() {
     }
   });
   sl->addLayout(displayButtons);
+  views_->addTab(structurePage_, QStringLiteral("構造・軌跡"));
+  orbitalPage_ = new QWidget;
+  auto *moLayout = new QVBoxLayout(orbitalPage_);
+  moPane_.view = new StructureView;
+  moLayout->addWidget(moPane_.view, 1);
   auto *moRow = new QHBoxLayout;
   auto *moLabel = new QLabel(QStringLiteral("描画する軌道"));
   orbitalChoice_ = new QComboBox;
@@ -724,46 +759,74 @@ void MainWindow::buildUi() {
   moLabel->setBuddy(orbitalChoice_);
   moRow->addWidget(moLabel);
   moRow->addWidget(orbitalChoice_, 1);
-  sl->addLayout(moRow);
+  moLayout->addLayout(moRow);
   connect(orbitalChoice_, &QComboBox::currentIndexChanged, this, [this](int index) {
     if (index >= 0) selectOrbital(orbitalChoice_->itemData(index).toString());
   });
-  auto *surf = new QHBoxLayout;
-  surf->addWidget(new QLabel("MO |ψ| isovalue"));
+  auto *moTools = new QHBoxLayout;
+  moTools->addWidget(new QLabel(QStringLiteral("等値面 |ψ|")));
   iso_ = new QDoubleSpinBox;
   iso_->setDecimals(6);
   iso_->setRange(.000001, 100);
   iso_->setSingleStep(.005);
   iso_->setValue(.03);
-  surf->addWidget(iso_);
-  surf->addWidget(new QLabel("FS band"));
+  moTools->addWidget(iso_);
+  auto surfaceControls = [this](QVBoxLayout *layout, QHBoxLayout *row, SurfacePane &pane, bool orbital) {
+    auto *render = new QPushButton(QStringLiteral("等値面を更新"));
+    auto *cancel = new QPushButton(QStringLiteral("中断"));
+    row->addWidget(render);
+    row->addWidget(cancel);
+    row->addStretch();
+    connect(render, &QPushButton::clicked, this, [this,orbital] { generateSurface(orbital); });
+    connect(cancel, &QPushButton::clicked, this, [this,orbital] {
+      auto &task = orbital ? moPane_.task : fsPane_.task;
+      if (task) task->store(true);
+    });
+    layout->addLayout(row);
+    pane.info = new QLabel;
+    pane.info->setWordWrap(true);
+    layout->addWidget(pane.info);
+  };
+  surfaceControls(moLayout, moTools, moPane_, true);
+  moPane_.info->setText(QStringLiteral("分子軌道を出力すると、HOMOを自動で表示します。"));
+  views_->addTab(orbitalPage_, QStringLiteral("分子軌道"));
+  fermiPage_ = new QWidget;
+  auto *fsLayout = new QVBoxLayout(fermiPage_);
+  fsPane_.view = new StructureView;
+  fsLayout->addWidget(fsPane_.view, 1);
+  auto *fsFiles = new QHBoxLayout;
+  fsFiles->addWidget(new QLabel(QStringLiteral("フェルミ面ファイル")));
+  fermiChoice_ = new QComboBox;
+  fermiChoice_->setPlaceholderText(QStringLiteral(".frmsf を選択"));
+  fermiChoice_->setEnabled(false);
+  fsFiles->addWidget(fermiChoice_, 1);
+  fsLayout->addLayout(fsFiles);
+  connect(fermiChoice_, &QComboBox::currentIndexChanged, this, [this](int index) {
+    if (index >= 0) loadFermi(fermiChoice_->itemData(index).toString());
+  });
+  auto *fsTools = new QHBoxLayout;
+  fsTools->addWidget(new QLabel(QStringLiteral("バンド")));
   surfaceBand_ = new QSpinBox;
   surfaceBand_->setRange(1, 1);
-  surf->addWidget(surfaceBand_);
+  fsTools->addWidget(surfaceBand_);
+  fsTools->addWidget(new QLabel(QStringLiteral("フェルミ準位のシフト")));
   fermiShift_ = new QDoubleSpinBox;
   fermiShift_->setDecimals(4);
   fermiShift_->setRange(-100, 100);
   fermiShift_->setSuffix(" eV");
-  surf->addWidget(fermiShift_);
-  firstBz_ = new QCheckBox(QString::fromUtf8("第一BZ"));
+  fsTools->addWidget(fermiShift_);
+  firstBz_ = new QCheckBox(QStringLiteral("第一BZ"));
   firstBz_->setChecked(true);
-  surf->addWidget(firstBz_);
-  auto *render = new QPushButton(QString::fromUtf8("等値面を更新"));
-  surf->addWidget(render);
-  connect(render, &QPushButton::clicked, this, [this] { generateSurface(); });
-  auto *cancel = new QPushButton(QString::fromUtf8("中断"));
-  surf->addWidget(cancel);
-  connect(cancel, &QPushButton::clicked, this, [this] {
-    surfacePending_ = false;
-    if (cancellation_)
-      cancellation_->store(true);
+  fsTools->addWidget(firstBz_);
+  surfaceControls(fsLayout, fsTools, fsPane_, false);
+  fsPane_.info->setText(QStringLiteral("バンドと等値面のエネルギーを選べます。"));
+  views_->addTab(fermiPage_, QStringLiteral("フェルミ面"));
+  connect(views_, &QTabWidget::currentChanged, this, [this] {
+    if (views_->currentWidget() == fermiPage_ && fermiChoice_->count() && fermiChoice_->currentIndex() < 0)
+      fermiChoice_->setCurrentIndex(0);
+    if (views_->currentWidget() == orbitalPage_ && cubePath_.isEmpty() && orbitalChoice_->count() && orbitalChoice_->currentIndex() < 0)
+      orbitalChoice_->setCurrentIndex(0);
   });
-  sl->addLayout(surf);
-  surfaceInfo_ = new QLabel(QString::fromUtf8(
-      "分子軌道は正負のψを色分けします。|ψ|²の表示ではありません。"));
-  surfaceInfo_->setWordWrap(true);
-  sl->addWidget(surfaceInfo_);
-  views_->addTab(structurePage, QString::fromUtf8("3D構造・軌跡・等値面"));
   const auto plotPage = [this](PlotView *&view, QListWidget *&legend,
                                bool dos) {
     auto *page = new QWidget;
@@ -837,9 +900,9 @@ void MainWindow::buildUi() {
                                        "。積分列は初期表示では非表示です。")));
     return page;
   };
-  views_->addTab(plotPage(bandView_, bandLegend_, false),
+  views_->addTab(bandPage_ = plotPage(bandView_, bandLegend_, false),
                  QString::fromUtf8("バンド分散"));
-  views_->addTab(plotPage(dosView_, dosLegend_, true), "DOS / PDOS");
+  views_->addTab(dosPage_ = plotPage(dosView_, dosLegend_, true), "DOS / PDOS");
   log_ = new QPlainTextEdit;
   log_->setReadOnly(true);
   log_->setFont(QFont("Consolas", 10));
@@ -857,7 +920,7 @@ void MainWindow::buildUi() {
     auto path = QFileDialog::getExistingDirectory(
         this, QString::fromUtf8("計算結果"), resultsDir_);
     if (!path.isEmpty())
-      scanResults(path);
+      openResultsDirectory(path);
   });
   connect(resultFiles_, &QListWidget::itemDoubleClicked, this,
           [this](QListWidgetItem *i) {
@@ -1035,8 +1098,9 @@ void MainWindow::updateFromText(bool fit) {
     if (d.value("Dos.Kgrid").empty())
       qobject_cast<QLineEdit *>(fields_["Dos.Kgrid"])->setPlaceholderText(
           QStringLiteral("SCFと同じ（%1）").arg(QString::fromStdString(d.value("scf.Kgrid", "1 1 1"))));
+    findChild<QLineEdit *>("dosMeshCopy")->setText(qobject_cast<QLineEdit *>(fields_["Dos.Kgrid"])->text());
     populateStructure(structure);
-    if (!trajectory_ && !cube_ && !fermi_) {
+    if (!trajectory_) {
       structureView_->setStructure(structure, true);
       if (fit)
         structureView_->resetView();
@@ -1151,7 +1215,7 @@ void MainWindow::applyStructure() {
     latestFrame_.reset();
     trajectory_.reset();
     cube_.reset();
-    fermi_.reset();
+    clearFermiView();
     structureView_->clearSurface();
     replaceText(d.text(), true);
   } catch (const std::exception &e) {
@@ -1211,9 +1275,10 @@ bool MainWindow::newCifInput(const QString &path, const QString &saveTo) {
         throw std::runtime_error("CIFの上書きはできません。別の.datファイルを指定してください。");
       writeFile(saveTo, QByteArray::fromStdString(doc.text()));
     }
+    canResume_ = false; sessionDir_.clear(); sessionId_.clear();
     inputPath_ = saveTo;
     suggestedPath_ = info.dir().filePath(info.completeBaseName() + ".dat");
-    latestFrame_.reset(); trajectory_.reset(); clearOrbitalView(true); fermi_.reset();
+    latestFrame_.reset(); trajectory_.reset(); clearOrbitalView(true); clearFermiView();
     animation_.stop(); structureView_->clearSurface();
     frames_->setRange(0, 0);
     frameInfo_->setText(QStringLiteral("入力構造"));
@@ -1221,7 +1286,7 @@ bool MainWindow::newCifInput(const QString &path, const QString &saveTo) {
     replaceText(doc.text(), true);
     modified_ = saveTo.isEmpty();
     setWindowTitle(info.completeBaseName() + ".dat — OpenMX Desktop");
-    views_->setCurrentIndex(0);
+    views_->setCurrentWidget(structurePage_);
     return true;
   } catch (const std::exception &e) {
     if (saveTo.isEmpty()) showError(QString::fromUtf8(e.what()));
@@ -1239,13 +1304,16 @@ void MainWindow::openInput(const QString &path) {
     updating_ = true;
     raw_->setPlainText(QString::fromStdString(d.text()));
     updating_ = false;
+    canResume_ = false; sessionDir_.clear(); sessionId_.clear();
     inputPath_ = path;
     clearOrbitalView(true);
+    frames_->setRange(0,0);
+    frameInfo_->setText(QStringLiteral("入力構造"));
     suggestedPath_.clear();
     latestFrame_.reset();
     trajectory_.reset();
     cube_.reset();
-    fermi_.reset();
+    clearFermiView();
     animation_.stop();
     structureView_->clearSurface();
     updateFromText(true);
@@ -1312,7 +1380,7 @@ void MainWindow::importStructure() {
     latestFrame_.reset();
     trajectory_.reset();
     clearOrbitalView(true);
-    fermi_.reset();
+    clearFermiView();
     structureView_->clearSurface();
     replaceText(d.text(), true);
     status_->setText(
@@ -1361,27 +1429,23 @@ void MainWindow::setPlot(PlotView *view, QListWidget *legend, PlotData data,
 }
 void MainWindow::openResult(const QString &path) {
   try {
-    animation_.stop();
     if (path.endsWith(".md", Qt::CaseInsensitive) ||
         path.endsWith(".xyz", Qt::CaseInsensitive)) {
-      clearOrbitalView();
+      animation_.stop();
       latestFrame_.reset();
       trajectory_ = std::make_shared<Trajectory>(
           std::filesystem::path(path.toStdWString()),
           runStructure_.atoms.empty() ? inputStructure_ : runStructure_);
-      cube_.reset();
-      fermi_.reset();
-      structureView_->clearSurface();
       frames_->setRange(0, std::max(0, int(trajectory_->size()) - 1));
       frames_->setValue(frames_->maximum());
       showFrame(frames_->value());
-      views_->setCurrentIndex(0);
+      views_->setCurrentWidget(structurePage_);
       return;
     }
     if (path.endsWith(".Band", Qt::CaseInsensitive)) {
       std::ifstream in(std::filesystem::path(path.toStdWString()));
       setPlot(bandView_, bandLegend_, read_band(in), false);
-      views_->setCurrentIndex(1);
+      views_->setCurrentWidget(bandPage_);
       return;
     }
     if (path.endsWith(".cube", Qt::CaseInsensitive) || path.endsWith(".cub", Qt::CaseInsensitive) ||
@@ -1390,25 +1454,12 @@ void MainWindow::openResult(const QString &path) {
       return;
     }
     if (path.endsWith(".frmsf", Qt::CaseInsensitive)) {
-      clearOrbitalView();
-      std::ifstream in(std::filesystem::path(path.toStdWString()));
-      fermi_ = std::make_shared<FermiData>(read_frmsf(in));
-      cube_.reset();
-      latestFrame_.reset();
-    trajectory_.reset();
-      surfaceBand_->setMaximum(int(fermi_->bands.size()));
-      surfaceBand_->setValue(1);
-      structureView_->setStructure({}, false);
-      surfaceInfo_->setText(
-          QFileInfo(path).fileName() +
-          QString::fromUtf8("：OpenMXのHa単位を使用。逆空間はÅ⁻¹。"));
-      views_->setCurrentIndex(0);
-      generateSurface();
+      loadFermi(path);
       return;
     }
     std::ifstream in(std::filesystem::path(path.toStdWString()));
     setPlot(dosView_, dosLegend_, read_dos_table(in), true);
-    views_->setCurrentIndex(2);
+    views_->setCurrentWidget(dosPage_);
   } catch (const std::exception &e) {
     showError(QString::fromUtf8(e.what()));
   }
@@ -1484,8 +1535,8 @@ void MainWindow::populateOrbitals(const QStringList &files, const QString &syste
 void MainWindow::clearOrbitalView(bool clearChoices) {
   ++cubeRequest_;
   if (cubeReadCancel_) cubeReadCancel_->store(true);
-  if (cancellation_) cancellation_->store(true);
-  surfacePending_ = false;
+  if (moPane_.task) moPane_.task->store(true);
+  moPane_.task.reset();
   cubeLoading_ = false;
   cubePath_.clear();
   cube_.reset();
@@ -1495,19 +1546,19 @@ void MainWindow::clearOrbitalView(bool clearChoices) {
     orbitalChoice_->clear();
     orbitalChoice_->setEnabled(false);
   }
-  structureView_->clearSurface();
+  moPane_.view->clearSurface();
+  moPane_.view->setStructure({});
+  moPane_.info->setText(QStringLiteral("描画する軌道を選択してください。"));
 }
 void MainWindow::selectOrbital(const QString &path) {
   if (path.isEmpty()) return;
-  animation_.stop();
   clearOrbitalView();
-  fermi_.reset();
   cubePath_ = QFileInfo(path).absoluteFilePath();
   {
     const QSignalBlocker block(orbitalChoice_);
     orbitalChoice_->setCurrentIndex(orbitalChoice_->findData(cubePath_));
   }
-  views_->setCurrentIndex(0);
+  views_->setCurrentWidget(orbitalPage_);
   loadCube(cubePath_);
 }
 void MainWindow::loadCube(const QString &path, int dataset, bool chooseDataset) {
@@ -1516,7 +1567,7 @@ void MainWindow::loadCube(const QString &path, int dataset, bool chooseDataset) 
   cubeReadCancel_ = std::make_shared<std::atomic_bool>(false);
   const auto cancel = cubeReadCancel_;
   cubeLoading_ = true;
-  surfaceInfo_->setText(QStringLiteral("軌道を読み込み中　") + QFileInfo(path).fileName());
+  moPane_.info->setText(QStringLiteral("軌道を読み込み中　") + QFileInfo(path).fileName());
   auto *watcher = new QFutureWatcher<Loaded>(this);
   connect(watcher, &QFutureWatcher<Loaded>::finished, this, [this, watcher, request, path, chooseDataset] {
     const auto loaded = watcher->result();
@@ -1524,7 +1575,7 @@ void MainWindow::loadCube(const QString &path, int dataset, bool chooseDataset) 
     if (request != cubeRequest_) return;
     cubeLoading_ = false;
     if (!loaded.error.isEmpty()) {
-      surfaceInfo_->setText(QFileInfo(path).fileName() + "　" + loaded.error);
+      moPane_.info->setText(QFileInfo(path).fileName() + "　" + loaded.error);
       return;
     }
     if (chooseDataset && loaded.cube->dataset_ids.size() > 1) {
@@ -1540,8 +1591,8 @@ void MainWindow::loadCube(const QString &path, int dataset, bool chooseDataset) 
     cube_ = loaded.cube;
     if (loaded.peak > 0 && loaded.peak <= iso_->value())
       iso_->setValue(std::max(iso_->minimum(), loaded.peak * .2));
-    structureView_->setStructure(cube_->structure, false);
-    generateSurface();
+    moPane_.view->setStructure(cube_->structure, false);
+    generateSurface(true);
   });
   watcher->setFuture(QtConcurrent::run([path, dataset, cancel] {
     Loaded result;
@@ -1556,52 +1607,95 @@ void MainWindow::loadCube(const QString &path, int dataset, bool chooseDataset) 
     return result;
   }));
 }
-void MainWindow::generateSurface() {
-  if (!cube_ && !fermi_)
-    return;
-  if (surfaceBusy_) {
-    surfacePending_ = true;
-    if (cancellation_)
-      cancellation_->store(true);
-    return;
+void MainWindow::clearFermiView(bool clearChoices) {
+  ++fermiRequest_;
+  fermiLoading_ = false;
+  if (fsPane_.task) fsPane_.task->store(true);
+  fsPane_.task.reset();
+  fermiPath_.clear();
+  fermi_.reset();
+  fsPane_.view->clearSurface();
+  fsPane_.info->setText(QStringLiteral("フェルミ面ファイルを選択してください。"));
+  if (clearChoices) {
+    const QSignalBlocker blocker(fermiChoice_);
+    fermiChoice_->clear();
+    fermiChoice_->setEnabled(false);
   }
-  surfaceBusy_ = true;
-  cancellation_ = std::make_shared<std::atomic_bool>(false);
-  const auto cancelled = cancellation_;
-  const auto cube = cube_;
-  const auto fermi = fermi_;
+}
+void MainWindow::loadFermi(const QString &path) {
+  if (path.isEmpty()) return;
+  clearFermiView(false);
+  fermiPath_ = QFileInfo(path).absoluteFilePath();
+  {
+    const QSignalBlocker blocker(fermiChoice_);
+    int index = fermiChoice_->findData(fermiPath_);
+    if (index < 0) {
+      fermiChoice_->addItem(QFileInfo(path).fileName(), fermiPath_);
+      index = fermiChoice_->count() - 1;
+    }
+    fermiChoice_->setCurrentIndex(index);
+    fermiChoice_->setEnabled(true);
+  }
+  views_->setCurrentWidget(fermiPage_);
+  fsPane_.info->setText(QStringLiteral("読み込み中　") + QFileInfo(path).fileName());
+  const auto request = fermiRequest_;
+  fermiLoading_ = true;
+  struct Loaded { std::shared_ptr<FermiData> data; int band = 1; QString error; };
+  auto *watcher = new QFutureWatcher<Loaded>(this);
+  connect(watcher, &QFutureWatcher<Loaded>::finished, this, [this,watcher,request] {
+    const auto loaded = watcher->result();
+    watcher->deleteLater();
+    if (request != fermiRequest_) return;
+    fermiLoading_ = false;
+    if (!loaded.error.isEmpty()) { fsPane_.info->setText(loaded.error); return; }
+    fermi_ = loaded.data;
+    surfaceBand_->setRange(1, int(fermi_->bands.size()));
+    surfaceBand_->setValue(loaded.band);
+    generateSurface(false);
+  });
+  const double level = fermiShift_->value() / hartree_ev;
+  watcher->setFuture(QtConcurrent::run([path,level] {
+    Loaded result;
+    try {
+      std::ifstream in(QFileInfo(path).filesystemFilePath());
+      result.data = std::make_shared<FermiData>(read_frmsf(in));
+      for (size_t i = 0; i < result.data->bands.size(); ++i) {
+        const auto &values = result.data->bands[i].values;
+        if (values.empty()) continue;
+        const auto [lo,hi] = std::minmax_element(values.begin(), values.end());
+        if (*lo < level && level < *hi) { result.band = int(i + 1); break; }
+      }
+    } catch (const std::exception &e) { result.error = QString::fromUtf8(e.what()); }
+    return result;
+  }));
+}
+void MainWindow::generateSurface(bool orbital) {
+  auto &pane = orbital ? moPane_ : fsPane_;
+  if (orbital ? !cube_ : !fermi_) return;
+  if (pane.task) pane.task->store(true);
+  const auto cancelled = std::make_shared<std::atomic_bool>(false);
+  pane.task = cancelled;
+  const auto cube = orbital ? cube_ : nullptr;
+  const auto fermi = orbital ? nullptr : fermi_;
   const auto band = surfaceBand_->value() - 1;
   const double level = iso_->value(), shift = fermiShift_->value() / hartree_ev;
   const bool bz = firstBz_->isChecked();
-  surfaceInfo_->setText(QString::fromUtf8("等値面を計算中…"));
-  struct Result {
-    std::vector<Triangle> mesh;
-    QString error;
-  };
+  pane.info->setText(QStringLiteral("等値面を計算中…"));
+  struct Result { std::vector<Triangle> mesh; QString error; };
   auto *watcher = new QFutureWatcher<Result>(this);
-  connect(watcher, &QFutureWatcher<Result>::finished, this,
-          [this, watcher, cube, fermi] {
-            auto r = watcher->future().takeResult();
-            surfaceBusy_ = false;
-            watcher->deleteLater();
-            if (surfacePending_) {
-              surfacePending_ = false;
-              generateSurface();
-              return;
-            }
-            if (cube_ != cube || fermi_ != fermi)
-              return;
-            if (r.error.isEmpty()) {
-              const auto triangleCount = r.mesh.size();
-              structureView_->setSurface(std::move(r.mesh));
-              surfaceInfo_->setText(
-                  QString::fromUtf8("等値面: ") +
-                  QString::number(triangleCount) +
-                  QString::fromUtf8(
-                      " 三角形。MOは赤/青が正/負、FSは射影重みで着色。"));
-            } else
-              surfaceInfo_->setText(r.error);
-          });
+  connect(watcher, &QFutureWatcher<Result>::finished, this, [this,watcher,orbital,cancelled] {
+    auto r = watcher->future().takeResult();
+    watcher->deleteLater();
+    auto &target = orbital ? moPane_ : fsPane_;
+    if (target.task != cancelled) return;
+    target.task.reset();
+    if (cancelled->load()) { target.info->setText(QStringLiteral("等値面の描画を中断しました。")); return; }
+    if (!r.error.isEmpty()) { target.info->setText(r.error); return; }
+    const auto count = r.mesh.size();
+    target.view->setSurface(std::move(r.mesh));
+    target.info->setText(QStringLiteral("%1 三角形　").arg(count) +
+        (orbital ? QStringLiteral("赤は正、青は負の波動関数です。") : QStringLiteral("射影重みで着色しています。")));
+  });
   watcher->setFuture(
       QtConcurrent::run([cube, fermi, band, level, shift, bz, cancelled] {
         Result r;
@@ -1630,9 +1724,6 @@ void MainWindow::showFrame(int frame) {
   if (!trajectory_ || frame < 0 || std::size_t(frame) >= trajectory_->size())
     return;
   try {
-    clearOrbitalView();
-    fermi_.reset();
-    structureView_->clearSurface();
     if (latestFrame_ && size_t(frame + 1) == trajectory_->size())
       displayFrame(*latestFrame_, frame);
     else
@@ -1675,6 +1766,13 @@ void MainWindow::scanResults(const QString &dir, const QString &system) {
   }
   resultFiles_->addItems(files);
   populateOrbitals(files, system);
+  const QSignalBlocker block(fermiChoice_);
+  fermiChoice_->clear();
+  for (const auto &file : files)
+    if (file.endsWith(".frmsf", Qt::CaseInsensitive))
+      fermiChoice_->addItem(file, root.absoluteFilePath(file));
+  fermiChoice_->setEnabled(fermiChoice_->count() > 0);
+  fermiChoice_->setCurrentIndex(fermiChoice_->findData(fermiPath_));
 }
 void MainWindow::updateRuntimeStatus() {
   if (!runtime_)
@@ -1693,15 +1791,19 @@ void MainWindow::updateRuntimeStatus() {
               : problem.toHtmlEscaped());
   run_->setEnabled(problem.isEmpty() && geometryValid_ && !runner_.running() &&
                    !postProcess_);
+  resume_->setEnabled(run_->isEnabled() && canResume_ && !sessionDir_.isEmpty() &&
+                      QDir(sessionDir_) == QDir(outputDirectory_));
   devices_->setEnabled(backend_->currentIndex() == 1);
 }
 bool MainWindow::chooseOutputDirectory() {
   const auto path = QFileDialog::getExistingDirectory(this, QStringLiteral("計算結果の保存先（次回も使用）"),
       outputDirectory_.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) : outputDirectory_);
   if (path.isEmpty()) return false;
+  if (runner_.running() || postProcess_) return false;
   outputDirectory_ = QDir(path).absolutePath();
   QSettings().setValue("calculation/outputDirectory", outputDirectory_);
   run_->setToolTip(QDir::toNativeSeparators(outputDirectory_));
+  updateRuntimeStatus();
   status_->setText(QStringLiteral("計算結果の保存先　") + QDir::toNativeSeparators(outputDirectory_));
   return true;
 }
@@ -1712,9 +1814,86 @@ void MainWindow::lockOutputDirectory(const QString &directory) {
     throw std::runtime_error("保存先を使用できません。他の計算が実行中か、書き込みが許可されていません。");
   outputLock_ = std::move(lock);
 }
-void MainWindow::run() {
+void MainWindow::rememberCalculation(const QString &directory) {
+  const auto saved = readCalculation(directory);
+  if (saved.id.isEmpty()) return;
+  sessionDir_ = saved.directory;
+  sessionId_ = saved.id;
+  savedSteps_ = saved.result.value("frames").toInt();
+  canResume_ = saved.restartable;
+  QSettings().setValue("calculation/lastResults", sessionDir_);
+  resume_->setToolTip(canResume_ ? QDir::toNativeSeparators(sessionDir_)
+                                 : QStringLiteral("この計算には使用できる再開データがありません。"));
+}
+bool MainWindow::restoreCalculation(const QString &directory) {
+  const auto saved = readCalculation(directory);
+  if (saved.id.isEmpty()) return false;
+  try {
+    const Document source(readText(saved.source).toStdString());
+    (void)source.structure();
+    openInput(saved.source);
+    // Keep the saved calculation's managed snapshot immutable when editing.
+    inputPath_.clear();
+    suggestedPath_ = QDir(directory).filePath(saved.system + "-edited.dat");
+    runStructure_ = inputStructure_;
+    runWantsOrbitals_ = on(source.value("MO.fileout","off"));
+    rememberCalculation(directory);
+    scanResults(directory, saved.system);
+    const auto trajectory = QDir(directory).filePath(saved.system+".md");
+    if (QFileInfo(trajectory).size() > 0) openResult(trajectory);
+    const auto paths = QDir::toNativeSeparators(sessionDir_);
+    QFile log(QDir(directory).filePath("console.log"));
+    if (log.open(QIODevice::ReadOnly)) {
+      if (log.size()>196608) { log.seek(log.size()-196608); log.readLine(); }
+      log_->setPlainText(QString::fromUtf8(log.readAll()));
+      log_->moveCursor(QTextCursor::End);
+    }
+    backend_->setCurrentIndex(saved.run.value("backend").toString()=="CUDA" ? 1 : 0);
+    ranks_->setValue(saved.run.value("ranks").toInt(1));
+    threads_->setValue(saved.run.value("threads").toInt(1));
+    devices_->setText(saved.run.value("devices").toString("0"));
+    if (runWantsOrbitals_ && orbitalChoice_->count()) orbitalChoice_->setCurrentIndex(0);
+    setWindowTitle(saved.system + QStringLiteral(" — OpenMX Desktop"));
+    status_->setText(QStringLiteral("前回の計算を復元しました。%1 ステップ　%2").arg(savedSteps_).arg(paths));
+    updateRuntimeStatus();
+    return true;
+  } catch (const std::exception &e) { status_->setText(QString::fromUtf8(e.what())); return false; }
+}
+void MainWindow::openResultsDirectory(const QString &directory) {
+  if (runner_.running() || postProcess_) return;
+  if (modified_) {
+    const auto answer = QMessageBox::question(this,QStringLiteral("入力を保存"),QStringLiteral("変更した入力を保存しますか？"),
+                         QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+    if (answer == QMessageBox::Cancel) return;
+    if (answer == QMessageBox::Save) { saveInput(); if (modified_) return; }
+  }
+  if (restoreCalculation(directory)) {
+    outputDirectory_ = QDir(directory).absolutePath();
+    QSettings().setValue("calculation/outputDirectory", outputDirectory_);
+    run_->setToolTip(QDir::toNativeSeparators(outputDirectory_));
+    updateRuntimeStatus();
+  } else {
+    clearOrbitalView(true);
+    clearFermiView();
+    scanResults(directory);
+  }
+}
+void MainWindow::run(bool resume) {
   try {
     Document d(raw_->toPlainText().toStdString());
+    if (resume) {
+      if (!canResume_ || QDir(outputDirectory_) != QDir(sessionDir_)) return;
+      if (openmx::desktop::lower(d.value("MD.Type","nomd")) != "nomd" &&
+          QString::fromStdString(d.value("MD.maxIter","1")).toInt() <= savedSteps_) {
+        bool ok = false;
+        const int count = QInputDialog::getInt(this, QStringLiteral("計算の継続"),
+            QStringLiteral("%1 ステップ保存されています。追加するステップ数").arg(savedSteps_),
+            1, 1, std::numeric_limits<int>::max()-savedSteps_, 1, &ok);
+        if (!ok) return;
+        d.set("MD.maxIter",std::to_string(savedSteps_ + count));
+        replaceText(d.text());
+      }
+    }
     const auto problems = d.problems();
     if (!problems.empty()) {
       QStringList p;
@@ -1730,6 +1909,7 @@ void MainWindow::run() {
     options.threads = threads_->value();
     options.devices = devices_->text();
     options.outputRoot = outputDirectory_;
+    if (resume) { options.resumeFrom = sessionDir_; options.sessionId = sessionId_; }
     startCalculation(d, options);
   } catch (const std::exception &e) {
     showError(QString::fromUtf8(e.what()));
@@ -1746,7 +1926,7 @@ void MainWindow::startCalculation(const Document &original, const RunOptions &op
   latestFrame_.reset();
   trajectory_.reset();
   cube_.reset();
-  fermi_.reset();
+  clearFermiView();
   structureView_->clearSurface();
   structureView_->setStructure(runStructure_, false);
   frames_->setRange(0, 0);
@@ -1763,14 +1943,23 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
     QSettings().setValue("calculation/outputDirectory", outputDirectory_);
   }
   if (outputDirectory_.isEmpty() || !QDir(outputDirectory_).exists()) return false;
-  openInput(input);
+  const bool resume = input == "--resume";
+  if (resume) {
+    if (!canResume_ || !trajectory_ || !trajectory_->size() || int(trajectory_->size()) != savedSteps_ ||
+        frames_->value() != savedSteps_-1 || resultFiles_->count()==0 || log_->toPlainText().isEmpty() ||
+        ranks_->value()!=ranks || threads_->value()!=2 ||
+        backend_->currentIndex() != (devices.isEmpty()?0:1)) return false;
+    const auto target = qEnvironmentVariable("OPENMX_VERIFY_TARGET_STEP");
+    if (!target.isEmpty()) editScalar("MD.maxIter",target);
+  } else openInput(input);
   if (!geometryValid_ || runner_.running() || ranks < 1) return false;
   backend_->setCurrentIndex(devices.isEmpty()?0:1);
   if (!devices.isEmpty()) devices_->setText(devices);
   ranks_->setValue(ranks);
   threads_->setValue(2);
   updateRuntimeStatus();
-  if (!run_->isEnabled()) return false;
+  auto *startButton = resume ? resume_ : run_;
+  if (!startButton->isEnabled()) return false;
   QEventLoop wait;
   QTimer timeout;
   timeout.setSingleShot(true);
@@ -1790,9 +1979,9 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   heartbeat.start();
   show();
   auto previous = runner_.finished;
-  bool engineDone = false, switched = false;
+  bool engineDone = false, switched = false, testingFermi = false;
   QString automatic, alternate;
-  int autoTriangles = 0, alternateTriangles = 0;
+  int autoTriangles = 0, alternateTriangles = 0, fermiTriangles = 0;
   QJsonArray choices;
   runner_.finished = [&](int code, bool stopped, bool complete) {
     previous(code, stopped, complete);
@@ -1811,12 +2000,12 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   QTimer settled;
   settled.setInterval(50);
   connect(&settled, &QTimer::timeout, &wait, [&] {
-    if (!engineDone || postProcess_ || cubeLoading_ || surfaceBusy_) return;
+    if (!engineDone || postProcess_ || cubeLoading_ || moPane_.task || fermiLoading_ || fsPane_.task) return;
     if (success && runWantsOrbitals_ && !choices.isEmpty()) {
       if (!switched) {
         automatic = QFileInfo(cubePath_).fileName();
-        autoTriangles = int(structureView_->surfaceTriangleCount());
-        success = cube_ && views_->currentIndex() == 0 && orbitalChoice_->currentIndex() == 0 &&
+        autoTriangles = int(moPane_.view->surfaceTriangleCount());
+        success = cube_ && views_->currentWidget() == orbitalPage_ && orbitalChoice_->currentIndex() == 0 &&
                   orbitalChoice_->currentData().toString() == cubePath_;
         const auto next = orbitalChoice_->findText("LUMO+1", Qt::MatchStartsWith);
         if (success && next >= 0) {
@@ -1826,13 +2015,23 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
         }
       } else {
         alternate = QFileInfo(cubePath_).fileName();
-        alternateTriangles = int(structureView_->surfaceTriangleCount());
+        alternateTriangles = int(moPane_.view->surfaceTriangleCount());
         success = cube_ && orbitalChoice_->currentText().startsWith("LUMO+1");
       }
     }
+    if (success && fermiChoice_->count()) {
+      if (!testingFermi) {
+        testingFermi = true;
+        views_->setCurrentWidget(fermiPage_);
+        return;
+      }
+      fermiTriangles = int(fsPane_.view->surfaceTriangleCount());
+      success = fermi_ && fermiTriangles > 0 && views_->currentWidget()==fermiPage_ &&
+                (!autoTriangles || moPane_.view->surfaceTriangleCount() > 0) && trajectory_;
+    }
     if (success && trajectory_ && trajectory_->size() > 1) {
       frames_->setValue(0);
-      success = frames_->value() == 0 && frameInfo_->text().contains("1 / ") && !cube_;
+      success = frames_->value() == 0 && frameInfo_->text().contains("1 / ") && (!autoTriangles || moPane_.view->surfaceTriangleCount() > 0);
       frames_->setValue(frames_->maximum());
     }
     wait.quit();
@@ -1841,7 +2040,7 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   connect(&timeout, &QTimer::timeout, &wait, [&] { runner_.stop(); wait.quit(); });
   try {
     // Exercise the same start button and persisted output path as an interactive run.
-    run_->click();
+    startButton->click();
     if (!runner_.running()) { runner_.finished = previous; return false; }
     timeout.start(480000);
     wait.exec();
@@ -1852,7 +2051,7 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   longestGap = std::max(longestGap, elapsed.elapsed() - lastTick);
   if (!runner_.directory().isEmpty()) {
     const QJsonObject report{{"elapsedMs", elapsed.elapsed()}, {"timerEvents", ticks}, {"maxEventGapMs", longestGap},
-                             {"autoOrbital", automatic}, {"autoTriangles", autoTriangles}, {"choices", choices},
+                             {"restored", resume}, {"fermiTriangles",fermiTriangles}, {"autoOrbital", automatic}, {"autoTriangles", autoTriangles}, {"choices", choices},
                              {"switchedOrbital", alternate}, {"switchedTriangles", alternateTriangles}};
     writeFile(runner_.directory()+"/ui-timing.json",QJsonDocument(report).toJson());
   }
@@ -2002,7 +2201,7 @@ void MainWindow::generateDos(const QString &supplied) {
             });
     stop_->setEnabled(true);
     run_->setEnabled(false);
-    if (showDos) views_->setCurrentIndex(3);
+    if (showDos) views_->setCurrentWidget(log_);
     if (ascii) {
       process->start();
     } else {

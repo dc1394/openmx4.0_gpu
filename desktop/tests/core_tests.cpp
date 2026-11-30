@@ -49,15 +49,15 @@ int main() {
   tests.push_back({"MO defaults round-trip without replacing explicit values", [] {
     Document d(minimal());
     d.apply_mo_defaults();
-    require(d.value("MO.fileout") == "on" && d.value("num.HOMOs") == "3" && d.value("num.LUMOs") == "3" &&
+    require(d.value("MO.fileout") == "off" && d.value("num.HOMOs") == "3" && d.value("num.LUMOs") == "3" &&
             d.value("MO.Nkpoint") == "1" && d.block("MO.kpoint") == std::vector<std::string>{"0.0  0.0  0.0"},
             "Missing GUI MO defaults.");
     const auto text = d.text();
     d.apply_mo_defaults();
     require(text == d.text(), "MO defaults are not idempotent.");
-    Document imported("MO.fileout off\nnum.LUMOs 0\n<MO.kpoint\n0 0 0\n.5 .5 0\nMO.kpoint>\n");
+    Document imported("MO.fileout on\nnum.LUMOs 0\n<MO.kpoint\n0 0 0\n.5 .5 0\nMO.kpoint>\n");
     imported.apply_mo_defaults();
-    require(imported.value("MO.fileout") == "off" && imported.value("num.LUMOs") == "0" &&
+    require(imported.value("MO.fileout") == "on" && imported.value("num.LUMOs") == "0" &&
             imported.value("MO.Nkpoint") == "2" && imported.block("MO.kpoint")[1] == ".5 .5 0", "Explicit MO controls changed.");
   }});
   tests.push_back({"OpenMX binary MO Cube", [] {

@@ -15,7 +15,7 @@
 struct RunOptions {
   bool cuda = false;
   int ranks = 1, threads = 1;
-  QString devices = "0", outputRoot;
+  QString devices = "0", outputRoot, resumeFrom, sessionId;
 };
 class BundledRuntime {
 public:
@@ -64,7 +64,9 @@ private:
   QString directory_, destination_, systemName_, resultMessage_, mode_;
   std::unique_ptr<QTemporaryDir> work_;
   double forceCriterion_ = 0;
-  int plannedSteps_ = 1;
+  int plannedSteps_ = 1, prefixFrames_ = 0;
+  QString resumeFrom_;
+  bool restartFound_ = false, restartRejected_ = false;
   bool normalBanner_ = false, cudaRun_ = false, deviceSolve_ = false;
   QByteArray bannerTail_;
   bool stopped_ = false;
