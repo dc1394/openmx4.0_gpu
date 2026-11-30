@@ -466,7 +466,7 @@ std::vector<std::string> Document::problems() const {
     const auto solver = lower(value("scf.EigenvalueSolver", "cluster"));
     if (band) {
       const auto count = validate_path(block("Band.kpath"));
-      if (!count || std::to_string(count) != trim(value("Band.Nkpath")))
+      if (!count || std::size_t(path_count(value("Band.Nkpath", "0"))) != count)
         errors.emplace_back("バンド出力にはk点経路が必要です。Band.Nkpath を区間数に合わせてください。");
     }
     if ((band || surface || gaussian) && solver != "band")

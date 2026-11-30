@@ -1,10 +1,12 @@
-# OpenMX Desktop：Windows CPU版
+# OpenMX Desktop Windows版
 
-GitHub Actions の **OpenMX-Desktop-Windows-x64-CPU** を展開し、直下の `OpenMXDesktop.exe` を起動します。Qt、MPI、OpenMX、PAO・VPSの追加インストールは不要です。`runtime` と `examples` は実行ファイルと同じ場所に置いてください。
+RTX 4070 TiなどのNVIDIA GPUを使う場合は、CPUとCUDAの両方を収録したZIPを選びます。CPU専用の小さいZIPもあります。ZIPを展開して直下の `OpenMXDesktop.exe` を起動します。`runtime` と `examples` は実行ファイルと同じ場所に置いてください。
+
+[CPU＋NVIDIA版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/artifacts/15337905391) · [CPU専用版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/artifacts/15337422202)
 
 1. 「ファイル → 計算例」から入力を選びます。起動時にはメタンが表示されます。
 2. 「SCF・磁性・汎関数」と構造・MDの設定欄を編集します。既存の入力は「OpenMX入力を開く」から読めます。
-3. ツールバーで **CPU**、MPIランク数、各ランクのOpenMPスレッド数を選び、「計算開始」で結果の保存先を指定します。
+3. ツールバーで **CPU** または **NVIDIA CUDA**、MPIランク数、各ランクのOpenMPスレッド数を選び、「計算開始」で結果の保存先を指定します。
 4. 計算中はログと構造表示を確認できます。「停止」は起動した計算プロセス群を停止します。
 
 | 計算例 | 見るところ |
@@ -14,13 +16,16 @@ GitHub Actions の **OpenMX-Desktop-Windows-x64-CPU** を展開し、直下の `
 | 水 / NVE | スライダーと再生ボタンで各時刻の原子位置を確認できます。`.ene` の第16列は電子系の全エネルギーとイオン運動エネルギーの和です。 |
 | 水 / NVT（NVT_VS） | 温度スケジュールを指定する速度スケーリング法です。 |
 | Si / NPT（NPT_VS_WV） | 原子位置と単位胞が変化します。最終フレームの格子も次の入力に反映できます。 |
+| fcc Ca / 電子状態出力 | Γ–X–Lのバンド分散、全DOS・原子軌道別PDOSとフェルミ面を出力します。 |
 
 各計算には専用のフォルダーを作ります。`source.dat` は元の入力、`input.dat` は実行した入力、`console.log` は計算ログです。結果は `.out`、`.ene`（NPTでは `.npt.ene`）、`.md` に残ります。`run.json` には使用したエンジンと並列条件、`result.json` には終了理由とステップ数を記録します。
 
-このZIPの計算本体はCPU用です。非磁性のLDA・GGA-PBE、Cluster・Bandで上表の計算方式を検証しています。追加のSCF試験ではHMn（コリニア）とCr₂（LSDA-CA、ノンコリニア、SOC、DFT+U）のエネルギー・力・スピン占有数を照合します。各ビルドで合格した項目は `runtime/validation.json` に記録します。CUDA・複数GPUやハイブリッド汎関数など、配布物にない計算を選ぶと、画面に対象の項目が表示されます。入力の編集と既存の計算結果の閲覧は引き続き利用できます。
+WindowsのCPU計算では、SCF・構造最適化・MDのほか、HMn（コリニア）とCr₂（LSDA-CA、ノンコリニア、SOC、DFT+U）のエネルギー・力・スピン占有数を照合しています。各ビルドの検証結果は `runtime/validation.json` に記録されます。HSE06とPBE0の詳細設定は対応する汎関数を選ぶと表示されます。今回のWindows配布版ではHSE06・PBE0の入力を編集・保存できます。ハイブリッド汎関数の実計算は未対応です。
 
 NVIDIA GPUを使う場合は **OpenMX-Desktop-Windows-x64-CPU-NVIDIA** を展開し、ツールバーで **NVIDIA CUDA**、GPU番号 `0`（複数枚は例 `0,1`）を指定して計算します。[実機で数値を照合する手順](GPU-CHECK-ja.md)も利用できます。
 
-「ファイル → CIFからOpenMX入力を新規作成…」で結晶構造を開き、「入力を保存」で新しい `.dat` を保存します。PBE、非磁性、Band、4×4×4のSCFメッシュが初期値です。格子・原子配置と推奨Standard基底を確認し、必要に応じて変更してください。対称操作・Hall記号・Hermann–Mauguin名を読み取ります。国際番号だけを指定したCIFは標準設定として展開します。部分占有の場合は秩序構造を指定してください。
+「ファイル → CIFからOpenMX入力を新規作成…」で結晶構造を開き、「入力を保存」で新しい `.dat` を保存します。PBE、非磁性、Band、4×4×4のSCFメッシュが初期値です。格子・原子配置と推奨Standard基底を確認し、必要に応じて変更してください。対称操作・Hall記号・Hermann–Mauguin名を読み取ります。国際番号だけを指定したCIFは標準設定として展開します。国際番号と座標設定が併記されていれば、指定の軸・原点を使います。部分占有の場合は秩序構造を指定してください。
 
 「構造」でQuick・Standard・Preciseを適用できます。「電子状態出力」でバンド出力を選び、「k点経路を編集」で区間ごとの点数、始点、終点とその名前を設定します。DOSの範囲はフェルミ準位からのeV、DOS・フェルミ面のkメッシュは共通です。計算後、「結果ファイル」の `.Band` を開き、「バンド分散」の「エネルギー」で下限・上限を指定します。DOS・PDOSと原子別フェルミ面も同じ結果一覧から開けます。
+
+「電子状態出力 → 分子軌道」でHOMO・LUMOの出力数を設定できます。周期結晶では軌道を出力するk点も指定できます。計算後は「結果ファイル」で `.homo…cube` または `.lumo…cube` を開き、波動関数の正負の等値面を確認します。

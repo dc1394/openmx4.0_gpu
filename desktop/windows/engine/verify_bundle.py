@@ -29,6 +29,27 @@ def check_spectra(job):
     assert any(min(b)<0<max(b) for b in bands), "No band crosses the Fermi energy"
     print(f"Spectra: {n} bands along G-X-L, TDOS/PDOS, {nb} Fermi grid bands",flush=True)
 
+def check_orbitals(job, periodic):
+    # The Cluster solver has one real file per orbital. Band emits one complex
+    # pair for each selected k point, spin channel and orbital.
+    for kind in ("homo", "lumo"):
+        stem = kind + ("0_0_0" if periodic else "0_0")
+        for part in (("r", "i") if periodic else ("r",)):
+            path = next(job.glob(f"*.{stem}_{part}.cube"))
+            with path.open(encoding="ascii") as grid:
+                assert "eigenvalue" in grid.readline().lower()
+                assert "chemical potential" in grid.readline().lower()
+                atoms = int(grid.readline().split()[0])
+                assert atoms == (1 if periodic else 5)
+                shape = [int(grid.readline().split()[0]) for _ in range(3)]
+                for _ in range(atoms):
+                    next(grid)
+                values = [float(v) for line in grid for v in line.split()]
+            assert len(values) == math.prod(shape) and all(math.isfinite(v) for v in values)
+            if part == "r":
+                assert max(map(abs, values)) > 1e-6
+    print("HOMO/LUMO Cube grids passed for", "fcc Ca at k=(0.25,0,0)" if periodic else "methane", flush=True)
+
 def main():
     package, dest = (Path(x).resolve() for x in sys.argv[1:3])
     devices=sys.argv[3] if len(sys.argv)==4 else None
@@ -65,7 +86,11 @@ def main():
         else: source=package/"examples"/deck
         inp=keyword(source.read_text(encoding="utf-8"),"MD.maxIter",maxsteps)
         if name=="cif": inp=keyword(inp,"scf.Kgrid","2 2 2")
-        if name=="spectra": inp=keyword(keyword(inp,"scf.Kgrid","4 4 4"),"Dos.Kgrid","6 6 6")
+        if name in ("scf", "spectra"):
+            inp = keyword(inp, "MO.fileout", "on")
+        if name=="spectra":
+            inp=keyword(keyword(inp,"scf.Kgrid","4 4 4"),"Dos.Kgrid","6 6 6")
+            inp += "\n<MO.kpoint\n 0.25 0 0\nMO.kpoint>\n"
         if mode=="opt": inp=keyword(inp,"MD.Opt.criterion","0.02")
         if name=="scf-limit": inp=keyword(inp,"scf.maxIter",1)
         dat=case/"入力.dat"; dat.write_text(inp,encoding="utf-8")
@@ -89,6 +114,8 @@ def main():
         timing=json.loads((job/"ui-timing.json").read_text(encoding="utf-8"))
         if timing["elapsedMs"] > 2500 and (timing["timerEvents"] < 5 or timing["maxEventGapMs"] > 2500):
             raise ValueError(f"GUI event loop stalled: {timing}")
+        if name in ("scf", "spectra"):
+            check_orbitals(job, periodic=name == "spectra")
         if name=="spectra":
             check_spectra(job)
         print(name,status,timing,flush=True)

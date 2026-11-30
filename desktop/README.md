@@ -3,7 +3,7 @@
 This directory contains a C++20 / Qt 6 desktop application and independent
 scientific-file/geometry tests. It builds independently of the Linux application.
 
-[Windows CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311198863) · [Windows CPU + CUDA hardware-check ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311630746) · [Japanese quick start](QUICKSTART-ja.md) · [GPU setup in the GUI](GPU-CHECK-ja.md)
+[Windows CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/artifacts/15337422202) · [Windows CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/artifacts/15337905391) · [Japanese quick start](QUICKSTART-ja.md) · [GPU setup in the GUI](GPU-CHECK-ja.md)
 
 The Qt viewer and the complete native CPU application now build on Windows.
 The calculation workflow tests the engine against OpenMX example results before
@@ -53,7 +53,8 @@ it does not validate a calculation engine.
   counterpart is reported instead of substituting a different partition.
 - Bundled examples and newly imported species start with the official 2019
   Standard basis. Explicit bases in an existing input remain editable and are
-  preserved on opening; the geometry tab has a button to apply Standard.
+  preserved on opening. The geometry tab offers Quick, Standard and Precise,
+  using both the tabulated cutoff and orbital counts for each potential.
   New atoms without spin populations start with half the recommended valence
   charge in each spin channel. Elements/variants without a published Standard
   entry remain unassigned. Reference:
@@ -71,13 +72,15 @@ it does not validate a calculation engine.
   and pressure schedule blocks; pressure uses GPa, matching Input_std.c.
 - XYZ and OpenMX `.md` random-access frame indexing, variable cells and SCF
   flags; playback; adopting a displayed final geometry as a new input.
-- CIF P1 import/export and expansion of explicit symmetry operations; ambiguous
-  asymmetric units and partial occupancies are rejected rather than silently
-  producing a different ordered structure. Imported structures require explicit
-  basis/potential/initial population selection if neither an existing choice
-  nor a published Standard recommendation is available.
-- OpenMX `.Band` parser with native Hartree-to-eV conversion and separate
-  collinear channels; path segment breaks; zoomable plots and CSV/PNG exports.
+- CIF to a new periodic OpenMX input with a 3D preview, valence-based initial
+  occupations and Standard basis sets. Explicit symmetry operations, Hall
+  symbols, Hermann–Mauguin names, IT numbers and tabulated axis/origin settings are supported
+  through Gemmi. Partial occupancies require an ordered model. CIF export uses P1.
+- The electronic output tab edits band paths by segment, labels, DOS ranges,
+  Gaussian widths, projected atoms and the shared DOS/Fermi-surface mesh.
+  Band plots use cumulative reciprocal distance, labelled path breaks, separate
+  collinear channels and an editable energy range in eV. CSV and PNG export
+  are available.
 - Numerical DOS/PDOS table plots; the upstream DOS postprocessor is built as
   `OpenMXDos.exe`. The GUI generates total and atomic/orbital-resolved tables
   in a separate results directory, and starts this stage after a successful
@@ -85,6 +88,9 @@ it does not validate a calculation engine.
 - Cube scalar fields, multiple dataset selection by orbital ID, positive/negative
   wavefunction surfaces; FermiSurfer grid input and periodic isosurfaces, with
   atomic projection weights and first-Brillouin-zone clipping.
+- A Qt worker thread for process launch, log streaming, trajectory indexing
+  and scientific completion checks. The GUI receives bounded log batches and
+  complete geometry frames while remaining available for 3D interaction.
 - A bundled-runtime-only launcher, isolated per-run input/data snapshots,
   checksums, logs, MPI/OpenMP/CUDA resource settings, and Windows Job Object
   cancellation of the owned MPI process tree. The launcher reads SCF flags, maximum

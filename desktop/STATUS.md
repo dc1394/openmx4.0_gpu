@@ -9,17 +9,18 @@ The requested deliverable is **not complete** until all rows below pass.
 
 | Area | Current state | Required evidence |
 |---|---|---|
-| Independent input/geometry/result code | 35 native C++ cases pass; native DOS analytic regression passes | Upstream examples and analytic geometry/normalization checks |
-| Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass, including functional-family changes | Windows CI run 46253672748 |
+| Independent input/geometry/result code | 39 native C++ cases pass; native DOS analytic regression passes | Upstream examples and analytic geometry/normalization checks |
+| Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass, including the CIF, basis and band-path regressions | [Windows build](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141553872043) |
 | Native CPU numerical core | Actual scalar core and host DLL build; C ABI, context lifetime and analytic Bessel checks pass | Windows UCRT64 CI run 46253672620; not the full application |
 | CPU SCF and forces | Methane energy and every force component match on one and two MPI ranks | Match upstream energy and every force component |
 | CUDA SCF and forces | Native FP64 device eigensolver implemented; physical end-to-end check outstanding | Same comparisons on RTX 4070 Ti; actual CUDA execution verified |
 | MPI and multiple GPUs | Native MS-MPI and CPU eigenpairs verified; cuSOLVERDn/Mg build on Windows; physical CUDA results pending | Two-rank CPU/CUDA checks and real two-GPU checks; no inference from one GPU |
 | Optimization and NVE/NVT/NPT | Water relaxation, four-frame NVE and NVT, and variable-cell Si NPT pass on native Windows and Linux | Final structures, per-step cells, energies, temperatures, stress and constraints checked |
 | Noncollinear/SOC/+U/hybrids | HMn collinear and Cr2 noncollinear LSDA-CA with SOC and DFT+U reproduce reference energies, forces and spin populations; hybrids unverified | Native numerical regressions for each supported physical mode |
-| Bands/DOS/PDOS/Fermi surfaces | Readers and views implemented; native DOS utility and GUI pipeline implemented | Native SCF-to-output workflow, spin and projection checks |
+| Bands/DOS/PDOS/Fermi surfaces | fcc Ca SCF produces 14 bands along Γ–X–L, nonzero total and atom/orbital-resolved DOS, and a band crossing the Fermi energy on a 6³ output mesh | [Deployed Qt calculation](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141555074591), plus collinear parser fixtures |
 | MO output | Output settings and Cube viewer with dataset selection implemented | Native export at requested k points; arbitrary output band selection and complex/spinor components |
-| Portable complete ZIP | [Verified CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311198863) and [optional CUDA hardware-check ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311630746) available. Positive physical GPU results pending | Clean Windows machine, no WSL or preinstalled OpenMX, all bundled dependencies and license notices |
+| CIF to native SCF | fcc Al in Fm-3m expands from one site to four atoms, writes a Standard-basis .dat and converges using two MPI ranks | [Deployed Qt calculation](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141555074591) |
+| Portable complete ZIP | [CPU](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/artifacts/15337422202) and [CPU + NVIDIA](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/artifacts/15337905391), including the MPI runtime and PAO/VPS data | End-to-end CUDA numerical results still require physical NVIDIA hardware |
 
 ## Native engine work
 
@@ -62,14 +63,18 @@ The [Windows CUDA implementation](windows/cuda/README.md) has a real
 cuSOLVERDn/cuSOLVERMg dense eigensolver path. The remaining requirement is to
 qualify native calculations and the portable Qt package on physical NVIDIA
 devices. At least two are required to publish support for multiple GPUs.
-The [CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311198863) does not advertise CUDA. The earlier [hardware-check ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311630746) contained the app-local NVIDIA libraries and required qualification before ordinary launches. Current CPU-NVIDIA bundles offer direct CUDA launches plus optional numerical verification. The [Windows build](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984) loads the real CUDA DLL on a host without a usable device, and verifies that a failed check in Qt preserves the CPU configuration. This test does not qualify a physical GPU. See the [Japanese instructions](GPU-CHECK-ja.md) for the device check.
+The [CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/artifacts/15337905391) supports direct CUDA
+launches and optional offline qualification. The [GPU-less package check](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141555887052)
+loads the packaged CUDA libraries, starts OpenMX from the Qt launcher and
+checks its missing-device diagnosis. See the [Japanese instructions](GPU-CHECK-ja.md)
+for physical testing.
 
 ## Species defaults
 
-The official 2019 manual's Standard column is encoded with separate hard/soft
-potential rows. New imports and bundled examples use these defaults. Reading
-an existing file preserves its explicit basis; Standard can be applied with
-the geometry-tab button. Changing XC switches CA/PBE families while preserving
+The 2019 manual's Quick, Standard and Precise columns are encoded for each
+listed element and potential variant. New inputs and bundled examples start
+with Standard. Opening an existing file preserves its explicit basis. The
+geometry tab can apply any of the three presets. Changing XC switches CA/PBE families while preserving
 the release and valence/core partition. The same conversion follows raw-editor
 XC changes. Unknown custom potentials are preserved; a missing named CA/PBE
 counterpart is reported. No recommendation is invented for unsupported entries.
@@ -83,6 +88,7 @@ itself is not proof of SCF or geometry convergence. GUI smoke tests and analytic
 file fixtures are not proof that native OpenMX runs or that GPU acceleration
 works. Multi-GPU support needs a machine with at least two GPUs.
 
+- 2026-11-30: In the [Windows deployment test](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141555074591), the longest observed GUI timer intervals were 52 ms in methane SCF, 53 ms in water relaxation, 61 ms in water NVE and 1130 ms in the 72 s Si NPT run. These are offscreen event-loop measurements on a hosted runner. The fcc Al CIF passed a two-rank SCF with a 2³ test mesh. The fcc Ca test checked 60 path samples, total DOS, atomic and orbital PDOS, and a Fermi-level crossing.
 - 2026-11-29: MSVC 19.44 x64 Release builds the independent core and
   `OpenMXDos.exe`. Both local CTest entries pass: 28 structure/format/geometry
   cases, and Gaussian TDOS/PDOS normalization and peak checks against an

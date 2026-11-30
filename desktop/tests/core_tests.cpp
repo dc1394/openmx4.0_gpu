@@ -442,6 +442,22 @@ int main() {
       for (size_t i=0;i<8;++i) near(norm(roundtrip.atoms[i].position - crystal.atoms[i].position),0);
     }
   }});
+  tests.push_back({"CIF alternate monoclinic setting and measured values", [] {
+    const std::string cell = "data_test\n_cell_length_a 5.10(2)\n_cell_length_b 5.2e0(1)\n_cell_length_c 5.4\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 100\n_cell_angle_gamma 90\n";
+    const std::string sites = "\nloop_\n_atom_site_label\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n"
+        "Si1 1.2(1)e-1 0.23 0.31\n";
+    auto crystal = [&](const std::string &group) {
+      std::istringstream input(cell + group + sites);
+      return read_cif(input);
+    };
+    const auto actual = crystal("_space_group_IT_number 14\n_space_group_IT_coordinate_system_code b2");
+    const auto named = crystal("_symmetry_space_group_name_H-M 'P 1 21/n 1'");
+    require(actual.atoms.size() == 4 && named.atoms.size() == 4, "Invalid general-position multiplicity.");
+    for (std::size_t i = 0; i < 4; ++i) near(norm(actual.atoms[i].position - named.atoms[i].position), 0);
+    near(actual.cell.fractional(actual.atoms.front().position).x, .12);
+    rejects([&]{ (void)crystal("_space_group_IT_number 14\n_space_group_IT_coordinate_system_code b9"); });
+  }});
   tests.push_back(
       {"CIF rejects ambiguous asymmetric units", [] {
          std::istringstream in(

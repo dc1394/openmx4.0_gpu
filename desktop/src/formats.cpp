@@ -530,10 +530,31 @@ std::vector<std::string> cif_tokens(std::istream &in) {
   return result;
 }
 double cif_number(std::string s) {
-  auto p = s.find('(');
-  if (p != s.npos)
-    s.erase(p);
+  const auto open = s.find('(');
+  if (open != std::string::npos) {
+    const auto close = s.find(')', open + 1);
+    if (close == std::string::npos || close == open + 1 ||
+        s.find_first_not_of("0123456789", open + 1) != close ||
+        (close + 1 < s.size() && s[close + 1] != 'E' && s[close + 1] != 'e'))
+      throw std::runtime_error("Invalid CIF standard uncertainty: " + s);
+    s.erase(open, close - open + 1);
+  }
   return number(s);
+}
+// Match the CIF coordinate-system code against the origin and axis setting
+// in Gemmi's International Tables entry (e.g. b2, 2cab, H or R).
+bool cif_setting_matches(const gemmi::SpaceGroup &group, const std::string &code) {
+  std::string axes = group.qualifier;
+  if (axes.empty() && group.crystal_system() == gemmi::CrystalSystem::Orthorhombic)
+    axes = "abc";
+  const auto origin = group.ext ? lower(std::string(1, group.ext)) : std::string{};
+  if (code == origin + axes || (axes == "abc" && code == origin))
+    return true;
+  if (group.crystal_system() == gemmi::CrystalSystem::Monoclinic &&
+      axes.size() == 1 && code == axes + "1")
+    return true;
+  return code == "h" && origin.empty() && group.is_reference_setting() &&
+         group.crystal_system() == gemmi::CrystalSystem::Trigonal;
 }
 // Standard CIF and its DDLm aliases use either "_" or "." between the
 // category and item. Keep values, in particular Hall symbols, untouched.
@@ -638,8 +659,9 @@ Structure read_cif(std::istream &in) {
       return {};
     };
     const auto hall = field({"_space_group_name_hall", "_symmetry_space_group_name_hall"});
-    auto hm = field({"_space_group_name_h-m_alt", "_symmetry_space_group_name_h-m", "_space_group_name_h-m_ref"});
-    const auto setting = field({"_space_group_it_coordinate_system_code"});
+    const auto hm = field({"_space_group_name_h-m_alt", "_symmetry_space_group_name_h-m",
+                           "_space_group_name_h-m_full", "_space_group_name_h-m_ref"});
+    const auto setting = lower(field({"_space_group_it_coordinate_system_code"}));
     const auto it = field({"_space_group_it_number", "_symmetry_int_tables_number"});
     gemmi::GroupOps group;
     if (!hall.empty()) {
@@ -647,9 +669,6 @@ Structure read_cif(std::istream &in) {
     } else {
       const gemmi::SpaceGroup *sg = nullptr;
       if (!hm.empty()) {
-        if (!setting.empty() && hm.find(':') == hm.npos &&
-            (setting == "1" || setting == "2" || lower(setting) == "h" || lower(setting) == "r"))
-          hm += ":" + setting;
         sg = gemmi::find_spacegroup_by_name(hm, alpha*180/pi, gamma*180/pi);
         if (!sg) throw std::runtime_error("未知の空間群名です。CIFに対称操作かHall記号を指定してください。");
       }
@@ -657,10 +676,21 @@ Structure read_cif(std::istream &in) {
         const double n = cif_number(it);
         if (n < 1 || n > 230 || std::floor(n) != n || (sg && sg->number != int(n)))
           throw std::runtime_error("CIFの空間群名と国際番号を確認してください。");
-        if (!sg && !setting.empty()) throw std::runtime_error("この設定の空間群にはH-M名、Hall記号、または対称操作が必要です。");
         if (!sg) sg = &gemmi::get_spacegroup_reference_setting(int(n));
       }
       if (!sg) throw std::runtime_error("CIFに空間群または対称操作が必要です。");
+      if (!setting.empty() && !cif_setting_matches(*sg, setting)) {
+        const auto named = sg;
+        sg = nullptr;
+        for (const auto &candidate : gemmi::spacegroup_tables::main) {
+          if (candidate.number == named->number && cif_setting_matches(candidate, setting)) {
+            sg = &candidate;
+            break;
+          }
+        }
+        if (!sg || (hm.find(':') != std::string::npos && named != sg))
+          throw std::runtime_error("空間群の座標設定を確認し、必要に応じて対称操作かHall記号を指定してください。");
+      }
       group = sg->operations();
     }
     for (const auto &op : group) ops.push_back(op.triplet());

@@ -29,7 +29,7 @@ logs=list((rt/"gpu-checks").glob("console-*.log"))
 contents="\n".join(p.read_text(encoding="utf-8",errors="replace") for p in logs)
 if run.returncode==0 or manifest.read_bytes()!=before or "OpenMX native CUDA:" not in contents or "cannot load bundled" in contents:
     raise RuntimeError(f"GUI device verification failed its rejection check ({run.returncode})\n"+contents[-3500:])
-print("Qt rejected an absent GPU and preserved the CPU-only manifest.",flush=True)
+print("Qt rejected an absent GPU and preserved the dual-backend manifest.",flush=True)
 
 # Launch an ordinary calculation before any optional hardware qualification.
 # On the hosted VM it must reach the CUDA engine and report the real driver/device error.
