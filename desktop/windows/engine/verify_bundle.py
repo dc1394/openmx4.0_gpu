@@ -152,6 +152,12 @@ def main():
             if name=="scf-limit": restart_env["OPENMX_VERIFY_SCF_ITERATIONS"]="100"
             if more: restart_env["OPENMX_VERIFY_TARGET_STEP"] = str(more)
             before = next(job.glob("*.md")).read_text().splitlines()
+            if name=="nvt":
+                # Exercise the final-coordinate deck and ionic velocities produced by
+                # previously distributed executables, which did not save a boundary copy.
+                state = job/"OpenMX-boundary"/"state.dat"
+                assert state.is_file()
+                state.unlink()
             cmd = [str(package/"OpenMXDesktop.exe"), "--verify-calculation", "--resume", "--saved", str(ranks)]
             restarted = subprocess.run(cmd+([devices] if devices else []),env=restart_env,cwd=dest,timeout=240)
             report = json.loads((job/"result.json").read_text(encoding="utf-8"))
@@ -169,22 +175,23 @@ def main():
                 if name=="npt":
                     records = [l.split() for l in next(job.glob("*.npt.ene")).read_text().splitlines() if l.strip() and not l.startswith("#")]
                     assert [int(r[0]) for r in records]==[1,2,3,4] and all(float(r[2])>0 for r in records)
-            if name=="md":
+            if name in ("md","nvt"):
                 after = next(job.glob("*.md")).read_text().splitlines()
-                first_three = 3*(int(before[0])+2)
-                assert before[:first_three]==after[:first_three]
+                prefix_lines = (frames-1)*(int(before[0])+2)
+                assert before[:prefix_lines]==after[:prefix_lines]
                 times=[float(line.split("time=")[1].split()[0]) for line in after if "time=" in line]
-                assert times == [0,.25,.5,.75,1,1.25], times
+                step_fs = float(re.search(r"^\s*MD\.TimeStep\s+(\S+)",inp,re.I|re.M)[1])
+                assert times == [round(i*step_fs,6) for i in range(more)], times
                 # Compare a continuous trajectory including the first steps after the restart.
-                ref=dest/"md-reference"
+                ref=dest/(name+"-reference")
                 ref.mkdir()
                 deck=ref/"input.dat"
-                deck.write_text(keyword(keyword(inp,"MD.maxIter",6),"MO.fileout","off"),encoding="utf-8")
+                deck.write_text(keyword(keyword(inp,"MD.maxIter",more),"MO.fileout","off"),encoding="utf-8")
                 refenv=dict(env,OPENMX_VERIFY_SETTINGS=str(ref/"settings"))
                 subprocess.run([str(package/"OpenMXDesktop.exe"),"--verify-calculation",str(deck),str(ref),str(ranks)]
                                +([devices] if devices else []),env=refenv,cwd=dest,timeout=210,check=True)
                 comparison=next(ref.glob("*.md")).read_text().splitlines()
-                for i in range(6):
+                for i in range(more):
                     for j in range(3):
                         row=2+5*i+j
                         a,b=after[row].split(),comparison[row].split()

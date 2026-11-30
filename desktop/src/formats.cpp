@@ -394,7 +394,8 @@ FermiData read_frmsf(std::istream &in) {
   }
   return f;
 }
-Frame read_xyz_frame(std::istream &in, const Structure *reference) {
+Frame read_xyz_frame(std::istream &in, const Structure *reference, std::vector<Vec3> *velocities) {
+  if (velocities) velocities->clear();
   Frame f;
   std::string line;
   while (std::getline(in, line) && trim(line).empty()) {
@@ -450,6 +451,10 @@ Frame read_xyz_frame(std::istream &in, const Structure *reference) {
     if (a.species.empty())
       a.species = t[0];
     a.position = {number(t[1]), number(t[2]), number(t[3])};
+    if (velocities) {
+      if (t.size() < 10) throw std::runtime_error("The saved MD frame has no ionic velocity columns.");
+      velocities->push_back({number(t[7]),number(t[8]),number(t[9])});
+    }
     f.structure.atoms.push_back(std::move(a));
   }
   if (reference && !reference->atoms.empty() &&
@@ -515,12 +520,12 @@ void Trajectory::refresh() {
       throw std::runtime_error("Trajectory exceeds ten million frames.");
   }
 }
-Frame Trajectory::frame(std::size_t i) const {
+Frame Trajectory::frame(std::size_t i, std::vector<Vec3> *velocities) const {
   if (i >= offsets_.size())
     throw std::out_of_range("Trajectory frame.");
   std::ifstream in(path_, std::ios::binary);
   in.seekg(offsets_[i]);
-  return read_xyz_frame(in, reference_->atoms.empty() ? nullptr : reference_.get());
+  return read_xyz_frame(in, reference_->atoms.empty() ? nullptr : reference_.get(), velocities);
 }
 namespace {
 // CIF 1.1 tokens, including quoted symmetry expressions and semicolon text.

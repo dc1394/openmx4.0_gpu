@@ -25,7 +25,9 @@ struct FermiData {
   int grid_type = 1;
 };
 FermiData read_frmsf(std::istream &input);
-Frame read_xyz_frame(std::istream &input, const Structure *reference = nullptr);
+// OpenMX .md columns 8–10 hold the pre-integration ionic velocities in m/s.
+Frame read_xyz_frame(std::istream &input, const Structure *reference = nullptr,
+                     std::vector<Vec3> *velocities = nullptr);
 void write_xyz(std::ostream &output, const Frame &frame);
 // Offsets only: long trajectories do not keep every atom at every step in RAM.
 class Trajectory {
@@ -34,7 +36,7 @@ public:
   void refresh();
   void relocate(const std::filesystem::path &path) { path_ = path; }
   std::size_t size() const { return offsets_.size(); }
-  Frame frame(std::size_t index) const;
+  Frame frame(std::size_t index, std::vector<Vec3> *velocities = nullptr) const;
 
 private:
   std::filesystem::path path_;

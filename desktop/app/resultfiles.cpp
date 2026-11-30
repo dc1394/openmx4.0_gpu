@@ -65,7 +65,7 @@ QJsonObject oldDesktopInventory(const QDir &root) {
     const openmx::desktop::Document deck(checkpoint.readAll().toStdString());
     if (QString::fromStdString(deck.value("System.Name")) == name) engine << "input.dat#";
   }
-  for (const QString &ext : {"crd","xyz","xyz2","bulk.xyz","scfout","tden.cube","sden.cube",
+  for (const QString &ext : {"crd","SD","EF","BFGS","RF","DIIS","xyz","xyz2","bulk.xyz","scfout","tden.cube","sden.cube",
                              "v0.cube","v1.cube","vHart.cube","dden.cube","EvsLC","frac","xyz_ang","xyz_au"})
     engine << name + "." + ext;
   const QString rst = name + "_rst";

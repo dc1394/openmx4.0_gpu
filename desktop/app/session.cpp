@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "session.hpp"
+#include <openmx/desktop/formats.hpp>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -124,7 +125,22 @@ int prepareContinuation(const SavedCalculation &s, Document &deck, const QString
     // Older portable packages have the native final-coordinate deck only.
     // For Verlet the saved previous half velocity exactly reconstructs the terminal kick.
     if (mode == "nve" && last > 1 && !checkpoint.block("MD.Init.Velocity.Prev").empty()) --prefix;
-    if (mode == "opt" && last == 1) { checkpoint = old; prefix = 0; }
+    if (mode == "nvt_vs" && last > 1) {
+      // Old NVT terminal decks contain the post-kick velocity but the drift
+      // was skipped. Replay that kick from the velocities logged in the .md frame.
+      Trajectory trajectory(QFileInfo(from.filePath(s.system+".md")).filesystemFilePath(),old.structure());
+      std::vector<Vec3> velocity;
+      trajectory.frame(size_t(last-1), &velocity);
+      std::vector<std::string> rows;
+      for (const auto &v : velocity)
+        rows.push_back(std::to_string(rows.size()+1)+" "+decimal(v.x)+" "+decimal(v.y)+" "+decimal(v.z));
+      checkpoint.set_block("MD.Init.Velocity",rows);
+      --prefix;
+    }
+    if (mode == "opt") {
+      if (last == 1) checkpoint = old;
+      --prefix;
+    }
   }
   if (moving && (prefix < 0 || prefix > last || prefix < last-1))
     fail(QStringLiteral("再開入力と保存された軌跡のステップ番号が一致しません。"));
