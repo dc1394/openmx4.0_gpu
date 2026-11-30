@@ -47,7 +47,12 @@ def stage(base,build,bridge,sdk,dst,embed):
         with ZipFile(io.BytesIO(data)) as archive: archive.extractall(v/"python")
         if not (v/"python"/"LICENSE.txt").is_file(): raise ValueError("CPython license missing")
         print("Private CPython SHA256",hashlib.sha256(data).hexdigest(),flush=True)
-    # No cuda entry in runtime/manifest.json until the user's hardware passes.
+    # Installed capabilities and optional numerical qualification are separate.
+    # A real run reports device/driver errors without silently falling back to CPU.
+    manifest["cuda"] = {"path":"runtime/cuda/openmx_cuda.exe", "sha256":digest(gp/"openmx_cuda.exe"),
+                        "eigensolver":"gpusolver", "hardwareValidation":"not-run",
+                        "features":list(manifest["cpu"]["features"]) + ["multi-gpu"]}
+    (rt/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n",encoding="utf-8")
     (rt/"cuda-candidate.json").write_text(json.dumps({"sourceCommit":manifest["sourceCommit"],
         "files":{p.name:digest(p) for p in sorted(gp.iterdir()) if p.is_file()}},indent=2)+"\n",encoding="utf-8")
 if __name__=="__main__":

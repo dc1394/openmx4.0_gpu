@@ -129,6 +129,27 @@ int main() {
                  "Invented a recommendation or a missing dataset.");
        }});
   tests.push_back(
+      {"Quick and Precise use the recommended cutoff as well as orbital counts", [] {
+         Document d(minimal());
+         d.set_block("Definition.of.Atomic.Species", {"Si H6.0-s2p1 H_CA19 1.0 # label"});
+         d.apply_bases(BasisQuality::Quick);
+         require(d.block("Definition.of.Atomic.Species")[0] == "Si H5.0-s2 H_CA19 1.0 # label", "Wrong Quick H.");
+         d.apply_bases(BasisQuality::Precise);
+         require(d.block("Definition.of.Atomic.Species")[0] == "Si H7.0-s2p2d1 H_CA19 1.0 # label", "Wrong Precise H.");
+         for (const auto &v : standard_basis_catalog())
+           require(bool(openmx::io::parse_basis_spec(v.quick, false)) &&
+                   bool(openmx::io::parse_basis_spec(v.precise, false)), "Invalid preset.");
+       }});
+  tests.push_back(
+      {"band path changes are atomic and retain the user's labels", [] {
+         Document d(minimal());
+         d.set_band_path({"12 0 0 0 .5 .5 0 G X", "7 .5 .5 0 .5 .5 .5 X L"});
+         const auto before = d.text();
+         rejects([&] { d.set_band_path({"12x 0 0 0 .5 .5 0 G X"}); });
+         rejects([&] { d.set_band_path({"12 0 0 0 NaN .5 0 G X"}); });
+         require(before == d.text() && d.value("Band.Nkpath") == "2", "Damaged input on rejection.");
+       }});
+  tests.push_back(
       {"Standard application only edits species basis tokens", [] {
          Document d(minimal());
          d.set_block("Definition.of.Atomic.Species",
@@ -403,6 +424,24 @@ int main() {
          near(f.y, .8);
          near(f.z, .7);
        }});
+  tests.push_back({"CIF H-M, Hall and international number give the same fcc salt cell", [] {
+    const std::string cell = "_cell_length_a 5.64\n_cell_length_b 5.64\n_cell_length_c 5.64\n"
+      "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n";
+    const std::string sites = "loop_\n_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n"
+                              "Na 0 0 0\nCl .5 .5 .5\n";
+    for (const auto tag : {"_space_group.name_H-M_alt 'F m -3 m'", "_symmetry_Int_Tables_number 225",
+                           "_space_group_name_Hall '-F 4 2 3'"}) {
+      std::istringstream input("data_salt\n"+cell+tag+"\n"+sites);
+      auto crystal = read_cif(input);
+      require(crystal.atoms.size() == 8, "fcc conventional cell must contain four formula units.");
+      initialize_species(crystal, "GGA-PBE");
+      Document d; d.set_structure(crystal);
+      const auto roundtrip = Document(d.text()).structure();
+      near(roundtrip.cell.determinant(), std::pow(5.64,3));
+      require(roundtrip.species.size() == 2 && roundtrip.atoms.size() == 8, "Conversion lost atoms/species.");
+      for (size_t i=0;i<8;++i) near(norm(roundtrip.atoms[i].position - crystal.atoms[i].position),0);
+    }
+  }});
   tests.push_back(
       {"CIF rejects ambiguous asymmetric units", [] {
          std::istringstream in(

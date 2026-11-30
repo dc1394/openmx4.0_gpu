@@ -62,7 +62,7 @@ The [Windows CUDA implementation](windows/cuda/README.md) has a real
 cuSOLVERDn/cuSOLVERMg dense eigensolver path. The remaining requirement is to
 qualify native calculations and the portable Qt package on physical NVIDIA
 devices. At least two are required to publish support for multiple GPUs.
-The [CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311198863) does not advertise CUDA. The separate [hardware-check ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311630746) contains the app-local NVIDIA libraries and the offline verifier. The [Windows build](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984) loads the real CUDA DLL on a host without a usable device, and verifies that a failed check in Qt preserves the CPU configuration. This test does not qualify a physical GPU. See the [Japanese instructions](GPU-CHECK-ja.md) for the device check.
+The [CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311198863) does not advertise CUDA. The earlier [hardware-check ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311630746) contained the app-local NVIDIA libraries and required qualification before ordinary launches. Current CPU-NVIDIA bundles offer direct CUDA launches plus optional numerical verification. The [Windows build](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984) loads the real CUDA DLL on a host without a usable device, and verifies that a failed check in Qt preserves the CPU configuration. This test does not qualify a physical GPU. See the [Japanese instructions](GPU-CHECK-ja.md) for the device check.
 
 ## Species defaults
 

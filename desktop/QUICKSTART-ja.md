@@ -1,6 +1,6 @@
 # OpenMX Desktop：Windows CPU版
 
-GitHub Actions の[CPU版ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311198863) を展開し、直下の `OpenMXDesktop.exe` を起動します。Qt、MPI、OpenMX、PAO・VPSの追加インストールは不要です。`runtime` と `examples` は実行ファイルと同じ場所に置いてください。
+GitHub Actions の **OpenMX-Desktop-Windows-x64-CPU** を展開し、直下の `OpenMXDesktop.exe` を起動します。Qt、MPI、OpenMX、PAO・VPSの追加インストールは不要です。`runtime` と `examples` は実行ファイルと同じ場所に置いてください。
 
 1. 「ファイル → 計算例」から入力を選びます。起動時にはメタンが表示されます。
 2. 「SCF・磁性・汎関数」と構造・MDの設定欄を編集します。既存の入力は「OpenMX入力を開く」から読めます。
@@ -19,4 +19,8 @@ GitHub Actions の[CPU版ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/ru
 
 このZIPの計算本体はCPU用です。非磁性のLDA・GGA-PBE、Cluster・Bandで上表の計算方式を検証しています。追加のSCF試験ではHMn（コリニア）とCr₂（LSDA-CA、ノンコリニア、SOC、DFT+U）のエネルギー・力・スピン占有数を照合します。各ビルドで合格した項目は `runtime/validation.json` に記録します。CUDA・複数GPUやハイブリッド汎関数など、配布物にない計算を選ぶと、画面に対象の項目が表示されます。入力の編集と既存の計算結果の閲覧は引き続き利用できます。
 
-NVIDIA GPUを使う場合は、[CUDA実機検証付きZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46263640984/artifacts/15311630746) を展開してください。こちらにも同じCPU版が入っています。展開後、[GUIからGPUを検証する手順](GPU-CHECK-ja.md)に従ってください。
+NVIDIA GPUを使う場合は **OpenMX-Desktop-Windows-x64-CPU-NVIDIA** を展開し、ツールバーで **NVIDIA CUDA**、GPU番号 `0`（複数枚は例 `0,1`）を指定して計算します。[実機で数値を照合する手順](GPU-CHECK-ja.md)も利用できます。
+
+「ファイル → CIFからOpenMX入力を新規作成…」で結晶構造を開き、「入力を保存」で新しい `.dat` を保存します。PBE、非磁性、Band、4×4×4のSCFメッシュが初期値です。格子・原子配置と推奨Standard基底を確認し、必要に応じて変更してください。対称操作・Hall記号・Hermann–Mauguin名を読み取ります。国際番号だけを指定したCIFは標準設定として展開します。部分占有の場合は秩序構造を指定してください。
+
+「構造」でQuick・Standard・Preciseを適用できます。「電子状態出力」でバンド出力を選び、「k点経路を編集」で区間ごとの点数、始点、終点とその名前を設定します。DOSの範囲はフェルミ準位からのeV、DOS・フェルミ面のkメッシュは共通です。計算後、「結果ファイル」の `.Band` を開き、「バンド分散」の「エネルギー」で下限・上限を指定します。DOS・PDOSと原子別フェルミ面も同じ結果一覧から開けます。

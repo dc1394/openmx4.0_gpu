@@ -8,7 +8,7 @@ scientific-file/geometry tests. It builds independently of the Linux application
 The Qt viewer and the complete native CPU application now build on Windows.
 The calculation workflow tests the engine against OpenMX example results before
 creating a CPU ZIP. The standalone viewer archive deliberately omits the engine.
-Check [STATUS.md](STATUS.md) for the numerical validation state. The optional Windows CUDA package includes the native solver and an offline hardware check. CPU calculations are immediately available; CUDA is enabled after the selected GPU configuration passes its numerical and GUI tests.
+Check [STATUS.md](STATUS.md) for the numerical validation state. The optional Windows CUDA package includes the native solver and an offline hardware check. The CPU-NVIDIA ZIP can run either backend immediately. Optional hardware qualification records numerical checks for the selected devices.
 
 The requested target is Windows 11 x64, CPU and NVIDIA CUDA, MPI and multiple
 GPUs, with a self-contained ZIP. The development machine specified by the user
@@ -81,8 +81,7 @@ it does not validate a calculation engine.
 - Numerical DOS/PDOS table plots; the upstream DOS postprocessor is built as
   `OpenMXDos.exe`. The GUI generates total and atomic/orbital-resolved tables
   in a separate results directory, and starts this stage after a successful
-  engine process if DOS data exist. The full SCF-to-DOS workflow remains
-  outside the scope of the current native SCF/optimization/dynamics gate.
+  engine process if DOS data exist. The portable integration test runs fcc Ca through SCF, band, total/projected DOS and Fermi-surface output.
 - Cube scalar fields, multiple dataset selection by orbital ID, positive/negative
   wavefunction surfaces; FermiSurfer grid input and periodic isosurfaces, with
   atomic projection weights and first-Brillouin-zone clipping.

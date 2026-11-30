@@ -34,7 +34,7 @@ int openGpuCheck(const QString &automaticDevices) {
 #endif
   QDialog dialog; dialog.resize(750,520); dialog.setWindowTitle(QStringLiteral("OpenMX：CUDAの実機検証"));
   QVBoxLayout layout(&dialog);
-  QLabel intro(QStringLiteral("検証するGPU番号を指定してください。複数枚なら 0,1 のように入力します。\n実際にSCF・構造最適化・MDを行い、エネルギーと力が参照値と一致した場合にCUDAを有効にします。"));
+  QLabel intro(QStringLiteral("検証するGPU番号を指定してください。複数枚なら 0,1 のように入力します。\n実際にSCF・構造最適化・MDを行い、エネルギーと力を参照値と比較します。"));
   intro.setWordWrap(true); layout.addWidget(&intro);
   QLineEdit devices(automaticDevices.isEmpty()?QStringLiteral("0"):automaticDevices); layout.addWidget(&devices);
   QPushButton start(QStringLiteral("GPUで検証を開始")); layout.addWidget(&start);
@@ -53,8 +53,8 @@ int openGpuCheck(const QString &automaticDevices) {
   QObject::connect(&worker,&QProcess::readyReadStandardOutput,&dialog,drain);
   QObject::connect(&worker,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),&dialog,[&](int c,QProcess::ExitStatus e){
     drain(); status=(e==QProcess::NormalExit && c==0)?0:1;
-    result.setText(status==0?QStringLiteral("検証に合格しました。このウィンドウを閉じ、計算画面でCUDAを選んでください。"):
-      QStringLiteral("検証に合格しませんでした。CPU設定と、以前に合格したGPU設定は保持しています。ログを確認してください。"));
+    result.setText(status==0?QStringLiteral("指定したGPUで数値検証に合格しました。"):
+      QStringLiteral("検証に合格しませんでした。失敗した計算と理由をログで確認してください。"));
     start.setEnabled(true); devices.setEnabled(true); if(!automaticDevices.isEmpty()) dialog.done(status);
   });
   QObject::connect(&worker,&QProcess::errorOccurred,&dialog,[&](QProcess::ProcessError e){

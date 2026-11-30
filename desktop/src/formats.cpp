@@ -7,6 +7,7 @@
 #include <numeric>
 #include <openmx/desktop/document.hpp>
 #include <openmx/desktop/formats.hpp>
+#include <gemmi/symmetry.hpp>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -105,12 +106,15 @@ PlotData read_band(std::istream &in) {
   if (!ns || nb > 64000000 / (nk * (spin + 1)))
     throw std::runtime_error("Band file is too large.");
   PlotData result;
-  result.x_label = "k distance (1/Angstrom)";
+  result.x_label = "k-point path";
   result.y_label = "E - E_F (eV)";
   double distance = 0;
   for (const auto &s : segments) {
     const double length = norm(reciprocal.cartesian(s.end - s.begin));
-    result.ticks.push_back({distance, s.left});
+    if (!result.ticks.empty() && result.ticks.back().first == distance) {
+      auto &previous = result.ticks.back().second;
+      if (previous != s.left) previous += " | " + s.left;
+    } else result.ticks.push_back({distance, s.left});
     const auto first_curve = result.curves.size();
     for (std::size_t sp = 0; sp <= spin; ++sp)
       for (std::size_t b = 0; b < nb; ++b)
@@ -421,43 +425,50 @@ void write_xyz(std::ostream &o, const Frame &f) {
   }
 }
 Trajectory::Trajectory(std::filesystem::path p, Structure ref)
-    : path_(std::move(p)), reference_(std::move(ref)) {
+    : path_(std::move(p)), reference_(std::make_shared<const Structure>(std::move(ref))) {
   refresh();
 }
 void Trajectory::refresh() {
   std::ifstream in(path_, std::ios::binary);
   if (!in)
     throw std::runtime_error("Cannot open trajectory.");
-  std::vector<std::streampos> offsets;
-  // Index headers and verify complete row counts; parse one frame only on
-  // demand.
+  in.seekg(0, std::ios::end);
+  const auto end = in.tellg();
+  if (end < next_) { offsets_.clear(); next_ = 0; }
+  if (end == next_) return;
+  in.seekg(next_);
   std::string line;
-  while (true) {
+  while (in && in.tellg() < end) {
     const auto pos = in.tellg();
-    if (!std::getline(in, line))
-      break;
-    if (trim(line).empty())
-      continue;
-    const double d = number(trim(line));
-    if (d < 1 || d > 1000000 || d != std::floor(d))
+    if (!std::getline(in, line)) break;
+    if (trim(line).empty()) continue;
+    if (in.eof()) break; // writer may still be writing the count
+    const double atoms = number(trim(line));
+    if (atoms < 1 || atoms > 1000000 || atoms != std::floor(atoms))
       throw std::runtime_error("Malformed trajectory count.");
-    bool complete = bool(std::getline(in, line));
-    for (std::size_t i = 0; complete && i < static_cast<std::size_t>(d); ++i)
-      complete = bool(std::getline(in, line));
-    if (!complete)
-      break;
-    offsets.push_back(pos);
-    if (offsets.size() > 10000000)
+    if (!std::getline(in, line)) break;
+    bool complete = true;
+    for (int i = 0; i < int(atoms); ++i) {
+      if (!std::getline(in, line)) { complete = false; break; }
+      if (in.eof()) {
+        if (tokens(line).size() < 4) { complete = false; break; }
+        // A growing MD file always ends a complete atom row with a newline.
+        if (path_.extension() == ".md") { complete = false; break; }
+      }
+    }
+    if (!complete) break; // retry this frame on the next poll
+    offsets_.push_back(pos);
+    next_ = in.eof() ? std::streamoff(end) : std::streamoff(in.tellg());
+    if (offsets_.size() > 10000000)
       throw std::runtime_error("Trajectory exceeds ten million frames.");
   }
-  offsets_ = std::move(offsets);
 }
 Frame Trajectory::frame(std::size_t i) const {
   if (i >= offsets_.size())
     throw std::out_of_range("Trajectory frame.");
   std::ifstream in(path_, std::ios::binary);
   in.seekg(offsets_[i]);
-  return read_xyz_frame(in, reference_.atoms.empty() ? nullptr : &reference_);
+  return read_xyz_frame(in, reference_->atoms.empty() ? nullptr : reference_.get());
 }
 namespace {
 // CIF 1.1 tokens, including quoted symmetry expressions and semicolon text.
@@ -524,72 +535,12 @@ double cif_number(std::string s) {
     s.erase(p);
   return number(s);
 }
-double rational(const std::string &s) {
-  auto p = s.find('/');
-  if (p == s.npos)
-    return number(s);
-  double d = number(s.substr(p + 1));
-  if (d == 0)
-    throw std::runtime_error("Zero symmetry denominator.");
-  return number(s.substr(0, p)) / d;
-}
-double sym_coordinate(std::string expression, Vec3 f) {
-  expression.erase(
-      std::remove_if(
-          expression.begin(), expression.end(),
-          [](char c) { return std::isspace(static_cast<unsigned char>(c)); }),
-      expression.end());
-  if (expression.empty())
-    throw std::runtime_error("Empty CIF symmetry coordinate.");
-  double sum = 0;
-  std::size_t p = 0;
-  while (p < expression.size()) {
-    double sign = 1;
-    if (expression[p] == '+' || expression[p] == '-')
-      sign = expression[p++] == '-' ? -1 : 1;
-    auto e = expression.find_first_of("+-", p);
-    if (e == expression.npos)
-      e = expression.size();
-    auto t = expression.substr(p, e - p);
-    if (t.empty())
-      throw std::runtime_error("Invalid CIF symmetry operation.");
-    const auto v = t.find_first_of("xyzXYZ");
-    double value = 0;
-    if (v != t.npos) {
-      if (t.find_first_of("xyzXYZ", v + 1) != t.npos)
-        throw std::runtime_error("Nonlinear CIF symmetry operation.");
-      const auto variable = lower(t.substr(v, 1));
-      const int index = variable == "x" ? 0 : variable == "y" ? 1 : 2;
-      auto before = t.substr(0, v);
-      if (!before.empty() && before.back() == '*')
-        before.pop_back();
-      double coefficient = before.empty() ? 1 : rational(before);
-      auto after = t.substr(v + 1);
-      if (!after.empty()) {
-        if (after.front() != '/')
-          throw std::runtime_error("Invalid CIF symmetry coefficient.");
-        const double den = number(after.substr(1));
-        if (den == 0)
-          throw std::runtime_error("Zero symmetry denominator.");
-        coefficient /= den;
-      }
-      value = coefficient * f[index];
-    } else
-      value = rational(t);
-    sum += sign * value;
-    p = e;
-  }
-  return sum - std::floor(sum);
-}
-Vec3 symmetry(const std::string &operation, Vec3 f) {
-  auto p = operation.find(','),
-       q = operation.find(',', p == operation.npos ? 0 : p + 1);
-  if (p == operation.npos || q == operation.npos ||
-      operation.find(',', q + 1) != operation.npos)
-    throw std::runtime_error("Invalid CIF symmetry triplet.");
-  return {sym_coordinate(operation.substr(0, p), f),
-          sym_coordinate(operation.substr(p + 1, q - p - 1), f),
-          sym_coordinate(operation.substr(q + 1), f)};
+// Standard CIF and its DDLm aliases use either "_" or "." between the
+// category and item. Keep values, in particular Hall symbols, untouched.
+std::string cif_tag(std::string tag) {
+  tag = lower(tag);
+  std::replace(tag.begin(), tag.end(), '.', '_');
+  return tag;
 }
 } // namespace
 Structure read_cif(std::istream &in) {
@@ -611,7 +562,7 @@ Structure read_cif(std::istream &in) {
       ++i;
       Loop loop;
       while (i < ts.size() && ts[i].starts_with('_'))
-        loop.keys.push_back(lower(ts[i++]));
+        loop.keys.push_back(cif_tag(ts[i++]));
       if (loop.keys.empty())
         throw std::runtime_error("Empty CIF loop.");
       while (i < ts.size() && !ts[i].starts_with('_') &&
@@ -629,7 +580,7 @@ Structure read_cif(std::istream &in) {
     } else if (s.starts_with('_')) {
       if (i + 1 >= ts.size())
         throw std::runtime_error("Missing CIF scalar.");
-      scalar[s] = ts[i + 1];
+      scalar[cif_tag(s)] = ts[i + 1];
       i += 2;
     } else if (s == "stop_")
       ++i;
@@ -679,23 +630,43 @@ Structure read_cif(std::istream &in) {
     if (scalar.contains(k))
       ops.push_back(scalar[k]);
   if (ops.empty()) {
-    bool p1 = scalar.contains("_space_group_it_number") &&
-              scalar["_space_group_it_number"] == "1";
-    p1 = p1 || (scalar.contains("_symmetry_int_tables_number") &&
-                scalar["_symmetry_int_tables_number"] == "1");
-    for (const auto &k :
-         {"_space_group_name_h-m_alt", "_symmetry_space_group_name_h-m"})
-      if (scalar.contains(k)) {
-        auto s = lower(scalar[k]);
-        s.erase(std::remove(s.begin(), s.end(), ' '), s.end());
-        p1 = p1 || s == "p1";
+    auto field = [&](std::initializer_list<const char*> keys) -> std::string {
+      for (const auto key : keys) {
+        auto it = scalar.find(key);
+        if (it != scalar.end() && it->second != "." && it->second != "?") return it->second;
       }
-    if (!p1)
-      throw std::runtime_error(
-          "CIF needs explicit symmetry operations or a declared P1 space "
-          "group; an asymmetric unit cannot be imported as a full cell.");
-    ops.push_back("x,y,z");
+      return {};
+    };
+    const auto hall = field({"_space_group_name_hall", "_symmetry_space_group_name_hall"});
+    auto hm = field({"_space_group_name_h-m_alt", "_symmetry_space_group_name_h-m", "_space_group_name_h-m_ref"});
+    const auto setting = field({"_space_group_it_coordinate_system_code"});
+    const auto it = field({"_space_group_it_number", "_symmetry_int_tables_number"});
+    gemmi::GroupOps group;
+    if (!hall.empty()) {
+      group = gemmi::symops_from_hall(hall.c_str());
+    } else {
+      const gemmi::SpaceGroup *sg = nullptr;
+      if (!hm.empty()) {
+        if (!setting.empty() && hm.find(':') == hm.npos &&
+            (setting == "1" || setting == "2" || lower(setting) == "h" || lower(setting) == "r"))
+          hm += ":" + setting;
+        sg = gemmi::find_spacegroup_by_name(hm, alpha*180/pi, gamma*180/pi);
+        if (!sg) throw std::runtime_error("未知の空間群名です。CIFに対称操作かHall記号を指定してください。");
+      }
+      if (!it.empty()) {
+        const double n = cif_number(it);
+        if (n < 1 || n > 230 || std::floor(n) != n || (sg && sg->number != int(n)))
+          throw std::runtime_error("CIFの空間群名と国際番号を確認してください。");
+        if (!sg && !setting.empty()) throw std::runtime_error("この設定の空間群にはH-M名、Hall記号、または対称操作が必要です。");
+        if (!sg) sg = &gemmi::get_spacegroup_reference_setting(int(n));
+      }
+      if (!sg) throw std::runtime_error("CIFに空間群または対称操作が必要です。");
+      group = sg->operations();
+    }
+    for (const auto &op : group) ops.push_back(op.triplet());
   }
+  std::vector<gemmi::Op> symmetry_ops;
+  for (const auto &triplet : ops) symmetry_ops.push_back(gemmi::parse_triplet(triplet));
   if (!sites)
     throw std::runtime_error("CIF has no atom-coordinate loop.");
   const auto column = [&](const std::string &k) -> int {
@@ -716,14 +687,15 @@ Structure read_cif(std::istream &in) {
   for (const auto &row : sites->rows) {
     if (occ >= 0 && std::abs(cif_number(row[occ]) - 1) > 1e-8)
       throw std::runtime_error(
-          "Partial CIF occupancies require an explicit ordered structure.");
+          "部分占有のサイトがあります。占有サイトを決めた秩序構造を用意してください。");
     Vec3 f{cif_number(row[ix]), cif_number(row[iy]), cif_number(row[iz])};
     if (!frac)
       f = result.cell.fractional(f);
     const auto element = element_of(row[type >= 0 ? type : label]);
     (void)atomic_number(element);
-    for (const auto &op : ops) {
-      auto transformed = symmetry(op, f);
+    for (const auto &op : symmetry_ops) {
+      const auto xyz = op.apply_to_xyz({f.x,f.y,f.z});
+      Vec3 transformed{xyz[0]-std::floor(xyz[0]), xyz[1]-std::floor(xyz[1]), xyz[2]-std::floor(xyz[2])};
       const auto position = result.cell.cartesian(transformed);
       bool duplicate = false;
       for (const auto &atom : result.atoms) {
@@ -749,6 +721,7 @@ Structure read_cif(std::istream &in) {
       }
     }
   }
+  if (result.atoms.empty()) throw std::runtime_error("CIFに原子サイトがありません。");
   return result;
 }
 void write_cif(std::ostream &o, const Structure &s) {

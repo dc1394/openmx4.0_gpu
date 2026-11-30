@@ -14,6 +14,8 @@ int main(int argc, char **argv) {
   if (app.arguments().value(1)=="--check-cuda")
     return openGpuCheck(app.arguments().value(2));
   MainWindow window;
+  if (app.arguments().size() == 4 && app.arguments()[1] == "--convert-cif")
+    return window.newCifInput(app.arguments()[2], app.arguments()[3]) ? 0 : 1;
   if (app.arguments().contains("--smoke-test"))
     return window.smokeTest() ? 0 : 1;
   if ((app.arguments().size() == 5 || app.arguments().size() == 6) && app.arguments()[1] == "--verify-calculation")

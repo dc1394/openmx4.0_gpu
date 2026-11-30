@@ -23,11 +23,13 @@ class QDoubleSpinBox;
 class QTableWidget;
 class QTabWidget;
 class QFormLayout;
+class QGroupBox;
 class MainWindow : public QMainWindow {
 public:
   explicit MainWindow(QWidget *parent = nullptr);
   ~MainWindow() override;
   void openInput(const QString &path);
+  bool newCifInput(const QString &path, const QString &saveTo = {});
   bool smokeTest();
   bool verifyCalculation(const QString &input, const QString &outputRoot, int ranks, const QString &devices = {});
 
@@ -38,6 +40,7 @@ private:
   void buildUi();
   void updateFromText(bool fit = false);
   void replaceText(const std::string &text, bool fit = false);
+  void editBandPath();
   void editScalar(const QString &key, const QString &value);
   void applyStructure();
   void populateStructure(const openmx::desktop::Structure &structure);
@@ -49,7 +52,7 @@ private:
   void setPlot(PlotView *view, QListWidget *legend,
                openmx::desktop::PlotData data, bool dos);
   void generateSurface();
-  void refreshTrajectory();
+  void displayFrame(const openmx::desktop::Frame &data, int index);
   void showFrame(int frame);
   void scanResults(const QString &directory);
   void run();
@@ -64,7 +67,7 @@ private:
   QCheckBox *addCheck(QFormLayout *, const QString &key, const QString &label);
   QWidget *blockEditor(const QString &key, const QString &label);
   void appendLog(const QString &text);
-  QString inputPath_, resultsDir_;
+  QString inputPath_, suggestedPath_, resultsDir_;
   std::string lastFunctional_;
   QMap<QString, QWidget *> fields_;
   QMap<QString, QString> defaults_;
@@ -74,6 +77,7 @@ private:
   QTableWidget *atoms_ = nullptr;
   QTableWidget *species_ = nullptr;
   QTableWidget *cell_ = nullptr;
+  QGroupBox *hybridSettings_ = nullptr;
   QTabWidget *views_ = nullptr;
   StructureView *structureView_ = nullptr;
   PlotView *bandView_ = nullptr;
@@ -82,6 +86,7 @@ private:
   QListWidget *dosLegend_ = nullptr;
   QListWidget *resultFiles_ = nullptr;
   QLabel *status_ = nullptr;
+  QLabel *pathSummary_ = nullptr;
   QLabel *runtime_ = nullptr;
   QLabel *frameInfo_ = nullptr;
   QLabel *surfaceInfo_ = nullptr;
@@ -92,7 +97,7 @@ private:
   QPushButton *run_ = nullptr;
   QPushButton *stop_ = nullptr;
   QSlider *frames_ = nullptr;
-  QTimer animation_, poll_, parseDelay_;
+  QTimer animation_, parseDelay_;
   QCheckBox *follow_ = nullptr;
   QDoubleSpinBox *iso_ = nullptr;
   QDoubleSpinBox *dosWidth_ = nullptr;
@@ -101,9 +106,10 @@ private:
   QDoubleSpinBox *fermiShift_ = nullptr;
   QSpinBox *surfaceBand_ = nullptr;
   QCheckBox *firstBz_ = nullptr;
-  Runner runner_;
+  CalculationController runner_;
   openmx::desktop::Structure inputStructure_, runStructure_;
-  std::unique_ptr<openmx::desktop::Trajectory> trajectory_;
+  TrajectorySnapshot trajectory_;
+  FrameSnapshot latestFrame_;
   std::shared_ptr<openmx::desktop::Cube> cube_;
   std::shared_ptr<openmx::desktop::FermiData> fermi_;
   std::shared_ptr<std::atomic_bool> cancellation_;

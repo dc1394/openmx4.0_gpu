@@ -36,6 +36,7 @@ private:
   int pick(QPointF p) const;
   openmx::desktop::Structure structure_;
   std::vector<openmx::desktop::Triangle> mesh_;
+  std::vector<std::pair<std::size_t, std::size_t>> bonds_;
   QQuaternion rotation_;
   openmx::desktop::Vec3 center_;
   double scale_ = 50, zoom_ = 1;
@@ -51,6 +52,8 @@ public:
   const openmx::desktop::PlotData &data() const { return data_; }
   void setCurveVisible(int index, bool visible);
   void fit();
+  bool setEnergyRange(double minimum, double maximum);
+  std::function<void(double, double)> rangeChanged;
 
 protected:
   void paintEvent(QPaintEvent *) override;

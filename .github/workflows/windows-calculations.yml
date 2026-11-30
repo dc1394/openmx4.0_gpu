@@ -265,14 +265,14 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python desktop/windows/cuda/prepare_candidate.py build/cpu-package build/cuda-build build/cuda-build/openmx_cuda_dense.dll build/sdk build/hardware-check
           exit $LASTEXITCODE
-      - name: Check DLL closure and real Qt rejection of a missing device
+      - name: Test normal CUDA launch, driver diagnostics and optional numerical verification
         shell: pwsh
         run: |
           python desktop/windows/cuda/check_candidate.py build/hardware-check
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenMX-Desktop-Windows-x64-CUDA-hardware-check
+          name: OpenMX-Desktop-Windows-x64-CPU-NVIDIA
           path: |
             build/hardware-check/
             !build/hardware-check/runtime/gpu-checks/

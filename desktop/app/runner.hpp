@@ -3,6 +3,9 @@
 #include <QFile>
 #include <QJsonObject>
 #include <QObject>
+#include <QThread>
+#include <QTimer>
+#include <openmx/desktop/formats.hpp>
 #include <QProcess>
 #include <QStringConverter>
 #include <functional>
@@ -13,38 +16,75 @@ struct RunOptions {
   int ranks = 1, threads = 1;
   QString devices = "0", outputRoot;
 };
-class Runner : public QObject {
+class BundledRuntime {
 public:
-  explicit Runner(QObject *parent = nullptr);
-  ~Runner() override;
+  BundledRuntime();
   void reloadManifest();
   QString runtimeProblem(bool cuda, int ranks, const openmx::desktop::Document *doc = nullptr,
                          int gpuCount = 1) const;
-  QString resultMessage() const { return resultMessage_; }
-  void start(const openmx::desktop::Document &document,
-             const RunOptions &options);
+protected:
+  QString verifiedFile(const QJsonObject &item) const;
+  QString root_;
+  QJsonObject manifest_;
+};
+
+using TrajectorySnapshot = std::shared_ptr<const openmx::desktop::Trajectory>;
+using FrameSnapshot = std::shared_ptr<const openmx::desktop::Frame>;
+using FrameCallback = std::function<void(TrajectorySnapshot, FrameSnapshot)>;
+
+class Runner : public QObject, public BundledRuntime {
+public:
+  explicit Runner(QObject *parent = nullptr);
+  ~Runner() override;
+  void start(const openmx::desktop::Document &document, const RunOptions &options);
   void stop();
   bool running() const;
-  QString directory() const { return directory_; }
-  QString systemName() const { return systemName_; }
+  std::function<void(QString, QString)> prepared;
   std::function<void(const QString &)> output;
-  // Process exit, user cancellation, and scientific completion are independent.
   std::function<void(int, bool, bool)> finished;
+  FrameCallback trajectoryReady;
+  QString resultMessage() const { return resultMessage_; }
 
 private:
-  QString verifiedFile(const QJsonObject &item) const;
   void consume();
+  void flushPreview();
+  void pollTrajectory();
   bool assess(int code, bool stopped);
   void *windowsJob_ = nullptr;
   QProcess process_;
   QFile log_;
+  QTimer previewTimer_, trajectoryTimer_;
+  QString pendingPreview_, cudaError_;
+  bool previewSkipped_ = false;
+  std::unique_ptr<openmx::desktop::Trajectory> trajectory_;
+  openmx::desktop::Structure reference_;
   QStringDecoder decoder_{QStringDecoder::Utf8};
-  QString root_, directory_, systemName_;
-  QJsonObject manifest_;
-  QString resultMessage_, mode_;
+  QString directory_, systemName_, resultMessage_, mode_;
   double forceCriterion_ = 0;
   int plannedSteps_ = 1;
-  bool normalBanner_ = false;
+  bool normalBanner_ = false, cudaRun_ = false, deviceSolve_ = false;
   QByteArray bannerTail_;
   bool stopped_ = false;
+};
+
+// All public state and callbacks on this object belong to the GUI thread.
+// Its worker owns the process tree, output files and live trajectory index.
+class CalculationController : public QObject, public BundledRuntime {
+public:
+  explicit CalculationController(QObject *parent = nullptr);
+  ~CalculationController() override;
+  void start(const openmx::desktop::Document &document, const RunOptions &options);
+  void stop();
+  bool running() const { return active_; }
+  QString directory() const { return directory_; }
+  QString systemName() const { return systemName_; }
+  QString resultMessage() const { return resultMessage_; }
+  std::function<void(const QString &)> output;
+  std::function<void(int, bool, bool)> finished;
+  FrameCallback trajectoryReady;
+private:
+  QThread thread_;
+  Runner *worker_;
+  QString directory_, systemName_, resultMessage_;
+  bool active_ = false;
 };

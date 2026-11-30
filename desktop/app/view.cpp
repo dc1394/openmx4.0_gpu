@@ -6,6 +6,8 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <numeric>
+#include <map>
+#include <array>
 #include <openmx/desktop/document.hpp>
 
 using namespace openmx::desktop;
@@ -55,6 +57,32 @@ StructureView::Projection StructureView::project(Vec3 p) const {
 void StructureView::setStructure(Structure s, bool editable) {
   structure_ = std::move(s);
   editable_ = editable;
+  bonds_.clear();
+  if (structure_.atoms.size() <= 3000) {
+    const auto &atoms = structure_.atoms;
+    std::vector<double> radii;
+    radii.reserve(atoms.size());
+    double cellWidth = 1;
+    for (const auto &atom : atoms) {
+      radii.push_back(covalent_radius(atom.element));
+      cellWidth = std::max(cellWidth, 2.4 * radii.back());
+    }
+    using Bin = std::array<double, 3>;
+    std::map<Bin, std::vector<std::size_t>> bins;
+    for (std::size_t i = 0; i < atoms.size(); ++i) {
+      const auto &p = atoms[i].position;
+      const Bin bin{std::floor(p.x/cellWidth), std::floor(p.y/cellWidth), std::floor(p.z/cellWidth)};
+      for (int x = -1; x <= 1; ++x) for (int y = -1; y <= 1; ++y) for (int z = -1; z <= 1; ++z) {
+        const auto near = bins.find({bin[0]+x, bin[1]+y, bin[2]+z});
+        if (near == bins.end()) continue;
+        for (const auto j : near->second) {
+          const double distance = norm(p - atoms[j].position);
+          if (distance > .15 && distance < 1.2*(radii[i]+radii[j])) bonds_.emplace_back(i,j);
+        }
+      }
+      bins[bin].push_back(i);
+    }
+  }
   if (selected_ >= int(structure_.atoms.size()))
     selected_ = -1;
   update();
@@ -146,15 +174,8 @@ void StructureView::paintEvent(QPaintEvent *) {
     p.setPen(QPen(QColor("#536883"),
                   std::clamp(scale_ * zoom_ * .045, 1.0, 4.0), Qt::SolidLine,
                   Qt::RoundCap));
-    for (std::size_t i = 0; i < structure_.atoms.size(); ++i)
-      for (std::size_t j = i + 1; j < structure_.atoms.size(); ++j) {
-        const auto &a = structure_.atoms[i];
-        const auto &b = structure_.atoms[j];
-        const double d = norm(a.position - b.position);
-        if (d > .15 &&
-            d < 1.2 * (covalent_radius(a.element) + covalent_radius(b.element)))
-          p.drawLine(project(a.position).p, project(b.position).p);
-      }
+    for (const auto &[i, j] : bonds_)
+      p.drawLine(project(structure_.atoms[i].position).p, project(structure_.atoms[j].position).p);
   }
   for (const auto &item : items) {
     if (item.type == 0) {
@@ -335,7 +356,20 @@ void PlotView::fit() {
   const double padding = (y1_ - y0_) * .06;
   y0_ -= padding;
   y1_ += padding;
+  if (!data_.ticks.empty() && data_.ticks.front().first < data_.ticks.back().first) {
+    x0_ = data_.ticks.front().first;
+    x1_ = data_.ticks.back().first;
+  }
+  if (rangeChanged) rangeChanged(y0_, y1_);
   update();
+}
+bool PlotView::setEnergyRange(double minimum, double maximum) {
+  if (!std::isfinite(minimum) || !std::isfinite(maximum) || minimum >= maximum) return false;
+  y0_ = minimum;
+  y1_ = maximum;
+  if (rangeChanged) rangeChanged(y0_, y1_);
+  update();
+  return true;
 }
 void PlotView::paintEvent(QPaintEvent *) {
   QPainter p(this);
@@ -345,7 +379,7 @@ void PlotView::paintEvent(QPaintEvent *) {
   p.setPen(QPen(QColor("#dce3ed"), 1));
   for (int i = 0; i <= 5; ++i) {
     double x = a.left() + a.width() * i / 5, y = a.top() + a.height() * i / 5;
-    p.drawLine(QPointF(x, a.top()), QPointF(x, a.bottom()));
+    if (data_.ticks.empty()) p.drawLine(QPointF(x, a.top()), QPointF(x, a.bottom()));
     p.drawLine(QPointF(a.left(), y), QPointF(a.right(), y));
     p.setPen(QColor("#536075"));
     p.drawText(QRectF(2, y - 10, 66, 20), Qt::AlignRight | Qt::AlignVCenter,
@@ -390,9 +424,14 @@ void PlotView::paintEvent(QPaintEvent *) {
   p.setPen(QColor("#536075"));
   p.drawRect(a);
   for (const auto &tick : data_.ticks)
-    if (tick.first >= x0_ && tick.first <= x1_)
+    if (tick.first >= x0_ && tick.first <= x1_) {
+      QStringList names = QString::fromStdString(tick.second).split(" | ");
+      for (auto &label : names)
+        if (label == "G" || label.compare("Gamma", Qt::CaseInsensitive) == 0 || label == "\\Gamma")
+          label = QStringLiteral("Γ");
       p.drawText(QRectF(map(tick.first, y0_).x() - 38, a.bottom() + 6, 76, 20),
-                 Qt::AlignCenter, QString::fromStdString(tick.second));
+                 Qt::AlignCenter, names.join(" | "));
+    }
   p.drawText(QRectF(a.left(), height() - 29, a.width(), 22), Qt::AlignCenter,
              QString::fromStdString(data_.x_label));
   p.save();
@@ -410,10 +449,13 @@ void PlotView::wheelEvent(QWheelEvent *e) {
                               0.0, 1.0),
                factor = std::exp(-e->angleDelta().y() / 1200.0),
                x = x0_ + t * (x1_ - x0_), y = y0_ + u * (y1_ - y0_);
-  x0_ = x + (x0_ - x) * factor;
-  x1_ = x + (x1_ - x) * factor;
+  if (data_.ticks.empty()) {
+    x0_ = x + (x0_ - x) * factor;
+    x1_ = x + (x1_ - x) * factor;
+  }
   y0_ = y + (y0_ - y) * factor;
   y1_ = y + (y1_ - y) * factor;
+  if (rangeChanged) rangeChanged(y0_, y1_);
   update();
 }
 void PlotView::mousePressEvent(QMouseEvent *e) { last_ = e->position(); }
@@ -424,10 +466,10 @@ void PlotView::mouseMoveEvent(QMouseEvent *e) {
   last_ = e->position();
   double dx = d.x() / area().width() * (x1_ - x0_),
          dy = d.y() / area().height() * (y1_ - y0_);
-  x0_ -= dx;
-  x1_ -= dx;
+  if (data_.ticks.empty()) { x0_ -= dx; x1_ -= dx; }
   y0_ += dy;
   y1_ += dy;
+  if (rangeChanged) rangeChanged(y0_, y1_);
   update();
 }
 void PlotView::mouseDoubleClickEvent(QMouseEvent *) { fit(); }

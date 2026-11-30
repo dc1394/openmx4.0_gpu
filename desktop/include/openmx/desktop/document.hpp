@@ -4,6 +4,7 @@
 #include <string_view>
 
 namespace openmx::desktop {
+enum class BasisQuality { Quick, Standard, Precise };
 class Document {
 public:
   explicit Document(std::string text = {});
@@ -13,6 +14,8 @@ public:
   void set(std::string_view key, std::string_view value);
   void set_functional(std::string_view functional);
   void apply_standard_bases();
+  void apply_bases(BasisQuality quality);
+  void set_band_path(const std::vector<std::string> &rows);
   void set_block(std::string_view key, const std::vector<std::string> &rows);
   void erase(std::string_view key);
   Structure structure() const;

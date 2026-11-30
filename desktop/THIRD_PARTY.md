@@ -43,3 +43,5 @@ The private verifier uses the official [CPython 3.12.10 Windows embeddable
 distribution](https://www.python.org/downloads/release/python-31210/). Its
 license and bundled-library notices are shipped with `validation/python`.
 Neither CUDA nor CPython is required by or shipped in the CPU-only runtime.
+
+Gemmi 0.7.3 provides the CIF space-group tables and symmetry operations. The unmodified subset from https://github.com/project-gemmi/gemmi/tree/6b9910a51c3f41bda204012bed9329aa01ba2442 is included in `third_party/gemmi` (and in `sources/gemmi` in the ZIP), with its MPL-2.0 license.

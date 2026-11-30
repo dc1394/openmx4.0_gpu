@@ -8,8 +8,13 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QEventLoop>
+#include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -24,6 +29,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QScrollArea>
 #include <QSignalBlocker>
@@ -98,16 +104,26 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
   setWindowTitle(QString::fromUtf8("OpenMX Desktop — Windows 開発版"));
   buildUi();
   runner_.output = [this](const QString &text) { appendLog(text); };
+  runner_.trajectoryReady = [this](TrajectorySnapshot trajectory, FrameSnapshot latest) {
+    const bool first = !trajectory_;
+    trajectory_ = std::move(trajectory);
+    latestFrame_ = std::move(latest);
+    QSignalBlocker guard(frames_);
+    frames_->setRange(0, int(trajectory_->size()) - 1);
+    if (first || follow_->isChecked()) {
+      frames_->setValue(frames_->maximum());
+      displayFrame(*latestFrame_, frames_->value());
+      if (first) structureView_->resetView();
+    }
+  };
   runner_.finished = [this](int code, bool stopped, bool complete) {
-    poll_.stop();
     stop_->setEnabled(false);
     updateRuntimeStatus();
     appendLog(QString::fromUtf8("\n計算プロセス終了: ") +
               QString::number(code) +
               (stopped ? QString::fromUtf8("（停止しました）") : QString()));
     status_->setText(runner_.resultMessage());
-    scanResults(runner_.directory());
-    refreshTrajectory();
+    if (!runner_.directory().isEmpty()) scanResults(runner_.directory());
     if (!stopped && trajectory_ && trajectory_->size() > 0) {
       frames_->setValue(frames_->maximum());
       views_->setCurrentIndex(0);
@@ -127,8 +143,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
     }
   });
   animation_.setInterval(100);
-  connect(&poll_, &QTimer::timeout, this, [this] { refreshTrajectory(); });
-  poll_.setInterval(1500);
   parseDelay_.setSingleShot(true);
   parseDelay_.setInterval(450);
   connect(&parseDelay_, &QTimer::timeout, this, [this] { updateFromText(); });
@@ -237,9 +251,13 @@ void MainWindow::buildUi() {
   open->setShortcut(QKeySequence::Open);
   connect(open, &QAction::triggered, this, [this] {
     auto p = QFileDialog::getOpenFileName(this, QString::fromUtf8("OpenMX入力"),
-                                          {}, "OpenMX (*.dat);;All files (*)");
+                                          {}, "OpenMX・CIF (*.dat *.cif);;OpenMX (*.dat);;CIF (*.cif);;All files (*)");
     if (!p.isEmpty())
       openInput(p);
+  });
+  connect(file->addAction(QStringLiteral("CIFからOpenMX入力を新規作成…")), &QAction::triggered, this, [this] {
+    const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("結晶構造を開く"), {}, "CIF (*.cif)");
+    if (!path.isEmpty()) newCifInput(path);
   });
   connect(file->addAction(QString::fromUtf8("CIF・XYZから構造を取り込む…")),
           &QAction::triggered, this, [this] { importStructure(); });
@@ -257,7 +275,8 @@ void MainWindow::buildUi() {
   const std::pair<const char *, const char *> samples[] = {
     {"メタン：SCF", "Methane.dat"}, {"水：構造最適化", "H2O.dat"},
     {"水：NVE分子動力学", "H2O_NVE.dat"}, {"水：NVT分子動力学", "H2O_NVT.dat"},
-    {"シリコン：NPT分子動力学", "Si_NPT.dat"}};
+    {"シリコン：NPT分子動力学", "Si_NPT.dat"},
+    {"fcc Ca：バンド・DOS・フェルミ面", "Ca_spectra.dat"}};
   for (auto [label, name] : samples)
     connect(examples->addAction(QString::fromUtf8(label)), &QAction::triggered, this, [this, name] {
       openInput(QCoreApplication::applicationDirPath() + "/examples/" + name);
@@ -303,14 +322,11 @@ void MainWindow::buildUi() {
   auto *help = menuBar()->addMenu(QString::fromUtf8("情報"));
   connect(help->addAction(QString::fromUtf8("このビルドの状態")),
           &QAction::triggered, this, [this] {
-            QMessageBox::information(
-                this, "OpenMX Desktop",
-                QString::fromUtf8("Windows向けC++/Qt開発版\n\n") +
-                    runner_.runtimeProblem(backend_->currentIndex() == 1,
-                                           ranks_->value()) +
-                    QString::fromUtf8(
-                        "\n\n計算本体の検証完了までは、計算可能な配布版として扱"
-                        "わないでください。\nGPL-3.0-or-later"));
+            const auto problem = runner_.runtimeProblem(backend_->currentIndex() == 1, ranks_->value());
+            QMessageBox::information(this, "OpenMX Desktop",
+                QStringLiteral("OpenMX Desktop Windows x64\n") +
+                (problem.isEmpty() ? QStringLiteral("選択した計算本体を利用できます。") : problem) +
+                QStringLiteral("\nGPL-3.0-or-later"));
           });
   auto *toolbar = addToolBar(QString::fromUtf8("計算"));
   toolbar->setMovable(false);
@@ -342,8 +358,10 @@ void MainWindow::buildUi() {
   connect(run_, &QPushButton::clicked, this, [this] { run(); });
   connect(stop_, &QPushButton::clicked, this, [this] {
     runner_.stop();
-    if (postProcess_)
-      postProcess_->kill();
+    if (postProcess_) {
+      if (postProcess_->state() == QProcess::NotRunning) postProcess_.clear();
+      else postProcess_->kill();
+    }
   });
   connect(backend_, qOverload<int>(&QComboBox::currentIndexChanged), this,
           [this] { updateRuntimeStatus(); });
@@ -410,15 +428,16 @@ void MainWindow::buildUi() {
   scfLayout->addWidget(
       blockEditor("Hubbard.U.values",
                   QString::fromUtf8("U値 (eV)：元素 s0 値 s1 値 p0 値 …")));
-  auto *hybrid = new QGroupBox(QString::fromUtf8("HSE06 / PBE0"));
-  auto *hf = new QFormLayout(hybrid);
+  hybridSettings_ = new QGroupBox(QString::fromUtf8("HSE06 / PBE0"));
+  auto *hf = new QFormLayout(hybridSettings_);
   addText(hf, "scf.exx.alpha", QString::fromUtf8("厳密交換の割合"), "0.25");
   addText(hf, "scf.exx.omega", QString::fromUtf8("HSE遮蔽 ω (bohr⁻¹)"), "0.11");
   addText(hf, "scf.exx.outer.maxIter", QString::fromUtf8("最大外側反復"), "30");
   addText(hf, "scf.exx.outer.criterion", QString::fromUtf8("外側収束値 (Ha)"),
           "1e-6");
   addText(hf, "scf.exx.abf.pca", QString::fromUtf8("ABF PCA閾値"), "1e-4");
-  scfLayout->addWidget(hybrid);
+  scfLayout->addWidget(hybridSettings_);
+  hybridSettings_->hide();
   scfLayout->addStretch();
   toolbox->addItem(makeScroll(scf), QString::fromUtf8("SCF・磁性・汎関数"));
   auto *dynamics = new QWidget;
@@ -460,41 +479,45 @@ void MainWindow::buildUi() {
                    QString::fromUtf8("構造最適化・第一原理MD"));
   auto *outputs = new QWidget;
   auto *ol = new QVBoxLayout(outputs);
-  auto *of = new QFormLayout;
-  ol->addLayout(of);
+  auto group = [ol](const QString &title) {
+    auto *box = new QGroupBox(title);
+    ol->addWidget(box);
+    return new QFormLayout(box);
+  };
+  auto *bands = group(QStringLiteral("バンド分散"));
+  addCheck(bands, "Band.dispersion", QStringLiteral("バンド分散を出力"));
+  pathSummary_ = new QLabel;
+  pathSummary_->setWordWrap(true);
+  bands->addRow(QStringLiteral("k点経路"), pathSummary_);
+  auto *pathButton = new QPushButton(QStringLiteral("k点経路を編集…"));
+  bands->addRow(pathButton);
+  connect(pathButton, &QPushButton::clicked, this, [this]{ editBandPath(); });
+  auto *dosForm = group(QStringLiteral("状態密度（DOS・PDOS）"));
+  addCheck(dosForm, "Dos.fileout", QStringLiteral("DOS・原子／軌道別PDOSを出力"));
+  addCheck(dosForm, "DosGauss.fileout", QStringLiteral("Gaussian DOSを計算中に積算"));
+  addText(dosForm, "Dos.Erange", QStringLiteral("エネルギー範囲（EF基準、eV）"), "-20 20");
+  addText(dosForm, "DosGauss.Width", QStringLiteral("積算用Gaussian幅（eV）"), "0.2");
+  addText(dosForm, "DosGauss.Num.Mesh", QStringLiteral("積算エネルギー分割数"), "200");
   dosWidth_ = new QDoubleSpinBox;
   dosWidth_->setRange(.001, 10);
   dosWidth_->setDecimals(4);
   dosWidth_->setValue(.1);
   dosWidth_->setSuffix(" eV");
-  of->addRow(QString::fromUtf8("DOS後処理のGaussian幅"), dosWidth_);
+  dosForm->addRow(QStringLiteral("後処理のGaussian幅"), dosWidth_);
   pdosAtoms_ = new QLineEdit;
-  pdosAtoms_->setPlaceholderText(QString::fromUtf8("空欄: 全原子、例: 1 2 5"));
-  of->addRow(QString::fromUtf8("PDOSの原子番号"), pdosAtoms_);
-  addCheck(of, "Band.dispersion", QString::fromUtf8("バンド分散を出力"));
-  addCheck(of, "Dos.fileout", QString::fromUtf8("DOS用データを出力"));
-  addCheck(of, "DosGauss.fileout",
-           QString::fromUtf8("Gaussian DOS用データを出力"));
-  addCheck(of, "FermiSurfer.fileout", QString::fromUtf8("フェルミ面を出力"));
-  addCheck(of, "MO.fileout", QString::fromUtf8("分子軌道をCube出力"));
-  addText(of, "Dos.Kgrid", QString::fromUtf8("DOS / フェルミ面 kメッシュ"),
-          "10 10 10");
-  addText(of, "Dos.Erange", QString::fromUtf8("DOS範囲 (eV、EF基準)"),
-          "-10 10");
-  addText(of, "num.HOMOs", QString::fromUtf8("出力する占有軌道数"), "1");
-  addText(of, "num.LUMOs", QString::fromUtf8("出力する非占有軌道数"), "1");
-  ol->addWidget(blockEditor(
-      "Band.kpath",
-      QString::fromUtf8("バンド経路：点数 k始点(3) k終点(3) 始点名 終点名")));
-  ol->addWidget(
-      blockEditor("MO.kpoint", QString::fromUtf8("軌道のk点：kx ky kz")));
-  ol->addWidget(new QLabel(QString::fromUtf8(
-      "k点は逆格子ベクトルを基準に指定します。\nNC/"
-      "SOCのバンドはスピノル状態です。up/downの二分割にはしません。")));
+  pdosAtoms_->setPlaceholderText(QStringLiteral("空欄は全原子、例：1 2 5"));
+  dosForm->addRow(QStringLiteral("PDOSの原子番号"), pdosAtoms_);
+  auto *surfaceForm = group(QStringLiteral("フェルミ面"));
+  addCheck(surfaceForm, "FermiSurfer.fileout", QStringLiteral("FermiSurfer形式（.frmsf）を出力"));
+  addText(surfaceForm, "Dos.Kgrid", QStringLiteral("DOS・フェルミ面共通のkメッシュ"), "");
+  auto *orbitals = group(QStringLiteral("分子軌道"));
+  addCheck(orbitals, "MO.fileout", QStringLiteral("分子軌道をCube出力"));
+  addText(orbitals, "num.HOMOs", QStringLiteral("出力する占有軌道数"), "1");
+  addText(orbitals, "num.LUMOs", QStringLiteral("出力する非占有軌道数"), "1");
+  ol->addWidget(blockEditor("MO.kpoint", QStringLiteral("軌道のk点：kx ky kz")));
   ol->addStretch();
-  toolbox->addItem(makeScroll(outputs),
-                   QString::fromUtf8("バンド・DOS・フェルミ面・軌道出力"));
-  settings->addTab(options, QString::fromUtf8("設定"));
+  settings->addTab(options, QStringLiteral("設定"));
+  settings->addTab(makeScroll(outputs), QStringLiteral("電子状態出力"));
   auto *geometry = new QWidget;
   auto *gl = new QVBoxLayout(geometry);
   gl->addWidget(new QLabel(QString::fromUtf8(
@@ -505,21 +528,21 @@ void MainWindow::buildUi() {
       QHeaderView::ResizeToContents);
   species_->setMaximumHeight(160);
   gl->addWidget(species_);
-  auto *standardBasis =
-      new QPushButton(QString::fromUtf8("Standard基底を適用"));
-  standardBasis->setToolTip(
-      QString::fromUtf8("OpenMX公式推奨表のStandard欄を、現在のVPSのH/"
-                        "S区分に合わせて適用します。"));
-  gl->addWidget(standardBasis);
-  connect(standardBasis, &QPushButton::clicked, this, [this] {
-    try {
-      Document d(raw_->toPlainText().toStdString());
-      d.apply_standard_bases();
-      replaceText(d.text());
-    } catch (const std::exception &error) {
-      showError(QString::fromUtf8(error.what()));
-    }
-  });
+  auto *basisButtons = new QHBoxLayout;
+  for (const auto &[name, quality] : {
+           std::pair{"Quick", BasisQuality::Quick}, {"Standard", BasisQuality::Standard},
+           {"Precise", BasisQuality::Precise}}) {
+    auto *button = new QPushButton(QString::fromLatin1(name) + QStringLiteral("基底を適用"));
+    basisButtons->addWidget(button);
+    connect(button, &QPushButton::clicked, this, [this, quality] {
+      try {
+        Document d(raw_->toPlainText().toStdString());
+        d.apply_bases(quality);
+        replaceText(d.text());
+      } catch (const std::exception &e) { showError(QString::fromUtf8(e.what())); }
+    });
+  }
+  gl->addLayout(basisButtons);
   cell_ = new QTableWidget(3, 3);
   cell_->setHorizontalHeaderLabels({"x (Å)", "y (Å)", "z (Å)"});
   cell_->setVerticalHeaderLabels({"a₁", "a₂", "a₃"});
@@ -725,6 +748,30 @@ void MainWindow::buildUi() {
     auto *fit = new QPushButton(QString::fromUtf8("全体表示"));
     buttons->addWidget(fit);
     connect(fit, &QPushButton::clicked, view, [view] { view->fit(); });
+    if (!dos) {
+      auto *min = new QDoubleSpinBox;
+      auto *max = new QDoubleSpinBox;
+      for (auto *field : {min, max}) {
+        field->setRange(-1e8, 1e8);
+        field->setDecimals(4);
+        field->setSuffix(" eV");
+        field->setKeyboardTracking(false);
+      }
+      min->setValue(-5); max->setValue(5);
+      buttons->addWidget(new QLabel(QStringLiteral("エネルギー")));
+      buttons->addWidget(min);
+      buttons->addWidget(new QLabel(QStringLiteral("～")));
+      buttons->addWidget(max);
+      auto *apply = new QPushButton(QStringLiteral("範囲を適用"));
+      buttons->addWidget(apply);
+      connect(apply, &QPushButton::clicked, this, [this,view,min,max] {
+        if (!view->setEnergyRange(min->value(), max->value()))
+          status_->setText(QStringLiteral("エネルギーの下限は上限より小さくしてください。"));
+      });
+      view->rangeChanged = [min,max](double lo, double hi) {
+        min->setValue(lo); max->setValue(hi);
+      };
+    }
     auto *csv = new QPushButton("CSV");
     buttons->addWidget(csv);
     connect(csv, &QPushButton::clicked, this, [this, view] {
@@ -765,7 +812,9 @@ void MainWindow::buildUi() {
   log_ = new QPlainTextEdit;
   log_->setReadOnly(true);
   log_->setFont(QFont("Consolas", 10));
-  log_->setMaximumBlockCount(30000);
+  log_->setMaximumBlockCount(1500);
+  log_->setLineWrapMode(QPlainTextEdit::NoWrap);
+  log_->setUndoRedoEnabled(false);
   views_->addTab(log_, QString::fromUtf8("計算ログ"));
   auto *results = new QWidget;
   auto *rl = new QVBoxLayout(results);
@@ -808,13 +857,77 @@ void MainWindow::buildUi() {
   connect(atoms_, &QTableWidget::currentCellChanged, this,
           [this](int row, int, int, int) { structureView_->setSelected(row); });
 }
+void MainWindow::editBandPath() {
+  try {
+    Document doc(raw_->toPlainText().toStdString());
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("バンドのk点経路"));
+    dialog.resize(800, 380);
+    QVBoxLayout layout(&dialog);
+    layout.addWidget(new QLabel(QStringLiteral("座標は逆格子ベクトルの分率座標です。各行が1つの区間です。")));
+    QTableWidget table(0, 9);
+    table.setHorizontalHeaderLabels({QStringLiteral("点数"), "kx₁","ky₁","kz₁","kx₂","ky₂","kz₂",
+                                     QStringLiteral("始点名"),QStringLiteral("終点名")});
+    table.horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table.setSelectionBehavior(QAbstractItemView::SelectRows);
+    layout.addWidget(&table);
+    auto append = [&](const std::vector<std::string> &fields) {
+      const int r = table.rowCount();
+      table.insertRow(r);
+      for (int c=0; c<9; ++c)
+        table.setItem(r,c,item(c<int(fields.size()) ? QString::fromStdString(fields[c]) : QString()));
+    };
+    for (const auto &row : doc.block("Band.kpath")) {
+      auto fields = tokens(row);
+      if (!fields.empty()) append(fields);
+    }
+    auto addSegment = [&] {
+      std::vector<std::string> row{"40","0","0","0","0.5","0","0","G","X"};
+      if (const int last = table.rowCount()-1; last >= 0) {
+        for (int axis=0; axis<3; ++axis) row[1+axis] = tableText(&table,last,4+axis).toStdString();
+        row[7] = tableText(&table,last,8).toStdString();
+        row[8].clear();
+      }
+      append(row);
+    };
+    if (!table.rowCount()) addSegment();
+    QDialogButtonBox buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    auto *add = buttons.addButton(QStringLiteral("区間を追加"),QDialogButtonBox::ActionRole);
+    auto *remove = buttons.addButton(QStringLiteral("選択区間を削除"),QDialogButtonBox::ActionRole);
+    QLabel message;
+    message.setWordWrap(true);
+    layout.addWidget(&message);
+    layout.addWidget(&buttons);
+    connect(add,&QPushButton::clicked,&dialog,addSegment);
+    connect(remove,&QPushButton::clicked,&dialog,[&]{ if (table.currentRow()>=0) table.removeRow(table.currentRow()); });
+    connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    connect(&buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+      std::vector<std::string> rows;
+      for (int r=0; r<table.rowCount(); ++r) {
+        QStringList fields;
+        for (int c=0; c<9; ++c) fields << tableText(&table,r,c);
+        rows.push_back(fields.join(' ').toStdString());
+      }
+      try { doc.set_band_path(rows); dialog.accept(); }
+      catch (const std::exception &e) { message.setText(QString::fromUtf8(e.what())); }
+    });
+    if (dialog.exec()==QDialog::Accepted) replaceText(doc.text());
+  } catch (const std::exception &e) { showError(QString::fromUtf8(e.what())); }
+}
 void MainWindow::editScalar(const QString &key, const QString &value) {
   try {
     Document d(raw_->toPlainText().toStdString());
     if (key.compare("scf.XcType", Qt::CaseInsensitive) == 0)
       d.set_functional(value.toStdString());
-    else
+    else {
       d.set(key.toStdString(), value.toStdString());
+      if (on(value.toStdString())) {
+        if (key == "DosGauss.fileout") d.set("Dos.fileout", "off");
+        if (key == "Dos.fileout") d.set("DosGauss.fileout", "off");
+        if (key == "Band.dispersion" || key == "FermiSurfer.fileout" || key == "DosGauss.fileout")
+          d.set("scf.EigenvalueSolver", "Band");
+      }
+    }
     replaceText(d.text());
   } catch (const std::exception &e) {
     showError(QString::fromUtf8(e.what()));
@@ -849,6 +962,9 @@ void MainWindow::updateFromText(bool fit) {
         cursor.endEditBlock();
       }
     }
+    hybridSettings_->setVisible(functional == "HSE06" || functional == "PBE0");
+    auto *hybridForm = static_cast<QFormLayout *>(hybridSettings_->layout());
+    hybridForm->setRowVisible(fields_["scf.exx.omega"], functional == "HSE06");
     const auto structure = d.structure();
     lastFunctional_ = functional;
     inputStructure_ = structure;
@@ -876,6 +992,16 @@ void MainWindow::updateFromText(bool fit) {
       QSignalBlocker blocked(i.value());
       i.value()->setPlainText(text.join('\n'));
     }
+    QStringList segments;
+    for (const auto &row : d.block("Band.kpath")) {
+      const auto fields = tokens(row);
+      if (fields.size() == 9)
+        segments << QString::fromStdString(fields[7] + " → " + fields[8] + " (" + fields[0] + ")");
+    }
+    pathSummary_->setText(segments.isEmpty() ? QStringLiteral("未設定") : segments.join("  /  "));
+    if (d.value("Dos.Kgrid").empty())
+      qobject_cast<QLineEdit *>(fields_["Dos.Kgrid"])->setPlaceholderText(
+          QStringLiteral("SCFと同じ（%1）").arg(QString::fromStdString(d.value("scf.Kgrid", "1 1 1"))));
     populateStructure(structure);
     if (!trajectory_ && !cube_ && !fermi_) {
       structureView_->setStructure(structure, true);
@@ -988,6 +1114,7 @@ void MainWindow::applyStructure() {
       s.atoms.push_back(at);
     }
     d.set_structure(s);
+    latestFrame_.reset();
     trajectory_.reset();
     cube_.reset();
     fermi_.reset();
@@ -1016,7 +1143,52 @@ void MainWindow::applyBlock(const QString &key, QPlainTextEdit *editor) {
     showError(QString::fromUtf8(e.what()));
   }
 }
+bool MainWindow::newCifInput(const QString &path, const QString &saveTo) {
+  try {
+    std::istringstream in(readText(path, 64000000).toStdString());
+    auto crystal = read_cif(in);
+    initialize_species(crystal, "GGA-PBE");
+    const QFileInfo info(path);
+    Document doc;
+    QString name = info.completeBaseName();
+    name.replace(QRegularExpression("[^A-Za-z0-9_-]+"), "_");
+    if (name.isEmpty() || name == "_") name = "crystal";
+    doc.set("System.Name", name.toStdString());
+    doc.set("scf.XcType", "GGA-PBE");
+    doc.set("scf.SpinPolarization", "off");
+    doc.set("scf.EigenvalueSolver", "Band");
+    doc.set("scf.Kgrid", "4 4 4");
+    doc.set("scf.energycutoff", "150");
+    doc.set("scf.maxIter", "100");
+    doc.set("scf.criterion", "1e-6");
+    doc.set("MD.Type", "NOMD");
+    doc.set_structure(crystal);
+    // Assemble and parse first, so a broken CIF does not replace the current input.
+    (void)doc.structure();
+    if (modified_ && saveTo.isEmpty()) {
+      auto answer = QMessageBox::question(this, QStringLiteral("現在の入力"), QStringLiteral("変更した入力を保存しますか？"),
+          QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+      if (answer == QMessageBox::Cancel) return false;
+      if (answer == QMessageBox::Save) { saveInput(); if (modified_) return false; }
+    }
+    if (!saveTo.isEmpty()) writeFile(saveTo, QByteArray::fromStdString(doc.text()));
+    inputPath_ = saveTo;
+    suggestedPath_ = info.dir().filePath(info.completeBaseName() + ".dat");
+    latestFrame_.reset(); trajectory_.reset(); cube_.reset(); fermi_.reset();
+    animation_.stop(); structureView_->clearSurface();
+    lastFunctional_ = "GGA-PBE";
+    replaceText(doc.text(), true);
+    modified_ = saveTo.isEmpty();
+    setWindowTitle(info.completeBaseName() + ".dat — OpenMX Desktop");
+    views_->setCurrentIndex(0);
+    return true;
+  } catch (const std::exception &e) {
+    if (saveTo.isEmpty()) showError(QString::fromUtf8(e.what()));
+    return false;
+  }
+}
 void MainWindow::openInput(const QString &path) {
+  if (path.endsWith(".cif", Qt::CaseInsensitive)) { newCifInput(path); return; }
   try {
     const auto text = readText(path);
     Document d(text.toStdString());
@@ -1026,6 +1198,8 @@ void MainWindow::openInput(const QString &path) {
     raw_->setPlainText(text);
     updating_ = false;
     inputPath_ = path;
+    suggestedPath_.clear();
+    latestFrame_.reset();
     trajectory_.reset();
     cube_.reset();
     fermi_.reset();
@@ -1042,12 +1216,15 @@ void MainWindow::saveInput(bool saveAs) {
   auto path = inputPath_;
   if (saveAs || path.isEmpty())
     path = QFileDialog::getSaveFileName(this, QString::fromUtf8("OpenMX入力"),
-                                        path, "OpenMX (*.dat)");
+                                        path.isEmpty() ? suggestedPath_ : path, "OpenMX (*.dat)");
   if (path.isEmpty())
     return;
   try {
+    if (QFileInfo(path).suffix().isEmpty()) path += ".dat";
+    if (path.endsWith(".cif", Qt::CaseInsensitive)) throw std::runtime_error("OpenMX入力は.datファイルに保存してください。");
     writeFile(path, raw_->toPlainText().toUtf8());
     inputPath_ = path;
+    setWindowTitle(QFileInfo(path).fileName() + " — OpenMX Desktop");
     modified_ = false;
   } catch (const std::exception &e) {
     showError(QString::fromUtf8(e.what()));
@@ -1086,6 +1263,7 @@ void MainWindow::importStructure() {
     }
     initialize_species(s, d.value("scf.XcType", "GGA-PBE"));
     d.set_structure(s);
+    latestFrame_.reset();
     trajectory_.reset();
     cube_.reset();
     fermi_.reset();
@@ -1140,7 +1318,8 @@ void MainWindow::openResult(const QString &path) {
     animation_.stop();
     if (path.endsWith(".md", Qt::CaseInsensitive) ||
         path.endsWith(".xyz", Qt::CaseInsensitive)) {
-      trajectory_ = std::make_unique<Trajectory>(
+      latestFrame_.reset();
+      trajectory_ = std::make_shared<Trajectory>(
           std::filesystem::path(path.toStdWString()),
           runStructure_.atoms.empty() ? inputStructure_ : runStructure_);
       cube_.reset();
@@ -1182,7 +1361,8 @@ void MainWindow::openResult(const QString &path) {
       }
       cube_ = std::move(selected);
       fermi_.reset();
-      trajectory_.reset();
+      latestFrame_.reset();
+    trajectory_.reset();
       structureView_->setStructure(cube_->structure, false);
       surfaceInfo_->setText(
           QFileInfo(path).fileName() +
@@ -1195,7 +1375,8 @@ void MainWindow::openResult(const QString &path) {
       std::ifstream in(std::filesystem::path(path.toStdWString()));
       fermi_ = std::make_shared<FermiData>(read_frmsf(in));
       cube_.reset();
-      trajectory_.reset();
+      latestFrame_.reset();
+    trajectory_.reset();
       surfaceBand_->setMaximum(int(fermi_->bands.size()));
       surfaceBand_->setValue(1);
       structureView_->setStructure({}, false);
@@ -1286,7 +1467,15 @@ void MainWindow::showFrame(int frame) {
   if (!trajectory_ || frame < 0 || std::size_t(frame) >= trajectory_->size())
     return;
   try {
-    const auto f = trajectory_->frame(std::size_t(frame));
+    if (latestFrame_ && size_t(frame + 1) == trajectory_->size())
+      displayFrame(*latestFrame_, frame);
+    else
+      displayFrame(trajectory_->frame(size_t(frame)), frame);
+  } catch (const std::exception &e) {
+    status_->setText(QString::fromUtf8(e.what()));
+  }
+}
+void MainWindow::displayFrame(const Frame &f, int frame) {
     structureView_->setStructure(f.structure, false);
     frameInfo_->setText(
         QString::fromUtf8("ステップ ") + QString::number(frame + 1) + " / " +
@@ -1296,30 +1485,8 @@ void MainWindow::showFrame(int frame) {
         " Ha" + (std::isfinite(f.temperature_k) ? "   T=" + QString::number(f.temperature_k, 'g', 7) + " K" : QString()) + "   " +
         (f.scf_converged ? QString::fromUtf8("SCF収束")
                          : QString::fromUtf8("SCF収束未確認")));
-    if (frame == 0)
-      structureView_->resetView();
-  } catch (const std::exception &e) {
-    status_->setText(QString::fromUtf8(e.what()));
-  }
 }
-void MainWindow::refreshTrajectory() {
-  const auto file = runner_.directory() + "/" + runner_.systemName() + ".md";
-  if (runner_.directory().isEmpty() || !QFileInfo::exists(file))
-    return;
-  try {
-    if (!trajectory_)
-      trajectory_ = std::make_unique<Trajectory>(
-          std::filesystem::path(file.toStdWString()), runStructure_);
-    else
-      trajectory_->refresh();
-    frames_->setRange(0, std::max(0, int(trajectory_->size()) - 1));
-    if (follow_->isChecked())
-      frames_->setValue(frames_->maximum());
-    showFrame(frames_->value());
-  } catch (const std::exception &e) {
-    status_->setText(QString::fromUtf8(e.what()));
-  }
-}
+
 void MainWindow::scanResults(const QString &dir) {
   resultsDir_ = dir;
   resultFiles_->clear();
@@ -1328,6 +1495,11 @@ void MainWindow::scanResults(const QString &dir) {
                            "*.cub", "*.DOS.*", "*.PDOS.*"},
                           QDir::Files, QDir::Name);
   resultFiles_->addItems(files);
+  const QDir root(dir);
+  for (const auto &child : root.entryList({"dos-*"}, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+    const auto tables = QDir(root.filePath(child)).entryList({"*.DOS.*", "*.PDOS.*"}, QDir::Files, QDir::Name);
+    for (const auto &name : tables) resultFiles_->addItem(child + "/" + name);
+  }
 }
 void MainWindow::updateRuntimeStatus() {
   if (!runtime_)
@@ -1335,11 +1507,15 @@ void MainWindow::updateRuntimeStatus() {
   const Document doc(raw_ ? raw_->toPlainText().toStdString() : std::string{});
   const auto problem = runner_.runtimeProblem(backend_->currentIndex() == 1, ranks_->value(), &doc,
                                               devices_->text().count(',') + 1);
+  runtime_->setTextFormat(Qt::RichText);
+  runtime_->setOpenExternalLinks(true);
   runtime_->setText(
       problem.isEmpty()
           ? (backend_->currentIndex() ? QString::fromUtf8("同梱CUDAエンジンで計算できます。")
                                       : QString::fromUtf8("同梱CPUエンジンで計算できます（MS-MPI・ScaLAPACK）。"))
-          : problem);
+          : problem.startsWith(QStringLiteral("CPU専用ZIP"))
+              ? problem.toHtmlEscaped() + QStringLiteral(" <a href=\"https://github.com/dc1394/openmx4.0_gpu/tree/feature/windows-qt-desktop/desktop\">配布ページ</a>")
+              : problem.toHtmlEscaped());
   run_->setEnabled(problem.isEmpty() && geometryValid_ && !runner_.running() &&
                    !postProcess_);
   devices_->setEnabled(backend_->currentIndex() == 1);
@@ -1373,16 +1549,18 @@ void MainWindow::run() {
 }
 void MainWindow::startCalculation(const Document &d, const RunOptions &options) {
   runStructure_ = d.structure();
+  latestFrame_.reset();
   trajectory_.reset();
   cube_.reset();
   fermi_.reset();
   structureView_->clearSurface();
   structureView_->setStructure(runStructure_, false);
+  frames_->setRange(0, 0);
+  frameInfo_->clear();
   runner_.start(d, options);
   stop_->setEnabled(true);
   updateRuntimeStatus();
-  poll_.start();
-  views_->setCurrentIndex(3);
+  status_->setText(QStringLiteral("計算中"));
 }
 bool MainWindow::verifyCalculation(const QString &input, const QString &outputRoot, int ranks, const QString &devices) {
   openInput(input);
@@ -1398,6 +1576,20 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   QTimer timeout;
   timeout.setSingleShot(true);
   bool success = false;
+  QElapsedTimer elapsed;
+  elapsed.start();
+  qint64 lastTick = 0, longestGap = 0;
+  int ticks = 0;
+  QTimer heartbeat;
+  heartbeat.setInterval(40);
+  connect(&heartbeat, &QTimer::timeout, &wait, [&] {
+    const auto now = elapsed.elapsed();
+    longestGap = std::max(longestGap, now - lastTick);
+    lastTick = now;
+    ++ticks;
+  });
+  heartbeat.start();
+  show();
   auto previous = runner_.finished;
   runner_.finished = [&](int code, bool stopped, bool complete) {
     previous(code, stopped, complete);
@@ -1415,7 +1607,12 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
         frames_->setValue(frames_->maximum());
       }
     }
-    wait.quit();
+    if (postProcess_) {
+      auto *post = new QTimer(&wait);
+      post->setInterval(40);
+      connect(post, &QTimer::timeout, &wait, [&] { if (!postProcess_) wait.quit(); });
+      post->start();
+    } else wait.quit();
   };
   connect(&timeout, &QTimer::timeout, &wait, [&] { runner_.stop(); wait.quit(); });
   try {
@@ -1429,6 +1626,11 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
     appendLog(QString::fromUtf8(e.what()));
   }
   runner_.finished = previous;
+  longestGap = std::max(longestGap, elapsed.elapsed() - lastTick);
+  if (!runner_.directory().isEmpty()) {
+    const QJsonObject report{{"elapsedMs", elapsed.elapsed()}, {"timerEvents", ticks}, {"maxEventGapMs", longestGap}};
+    writeFile(runner_.directory()+"/ui-timing.json",QJsonDocument(report).toJson());
+  }
   return success;
 }
 void MainWindow::generateDos(const QString &supplied) {
@@ -1503,10 +1705,12 @@ void MainWindow::generateDos(const QString &supplied) {
         QFileInfo(metadata).absolutePath() + "/dos-" +
         QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + "-" +
         QUuid::createUuid().toString(QUuid::Id128).left(8);
-    if (!QDir().mkpath(directory) ||
-        !QFile::copy(metadata, directory + "/results.Dos.val") ||
-        !QFile::copy(vector, directory + "/results.Dos.vec"))
-      throw std::runtime_error("Cannot stage DOS data; check free disk space.");
+    if (!QDir().mkpath(directory)) throw std::runtime_error("Cannot create the DOS results directory.");
+    const auto name = QFileInfo(metadata).fileName();
+    const bool ascii = name.toLatin1() == name.toUtf8();
+    const QStringList inputArgs = ascii
+        ? QStringList{QDir(directory).relativeFilePath(metadata), QDir(directory).relativeFilePath(vector)}
+        : QStringList{"results.Dos.val", "results.Dos.vec"};
     const auto executable =
         QCoreApplication::applicationDirPath() + "/runtime/tools/OpenMXDos.exe";
     if (!QFileInfo::exists(executable))
@@ -1519,7 +1723,7 @@ void MainWindow::generateDos(const QString &supplied) {
     auto *process = new QProcess(this);
     postProcess_ = process;
     process->setProgram(executable);
-    process->setArguments({"results.Dos.val", "results.Dos.vec"});
+    process->setArguments(inputArgs);
     process->setWorkingDirectory(directory);
     process->setProcessChannelMode(QProcess::MergedChannels);
     auto index = std::make_shared<int>(0);
@@ -1552,7 +1756,7 @@ void MainWindow::generateDos(const QString &supplied) {
               postProcess_.clear();
               stop_->setEnabled(false);
               updateRuntimeStatus();
-              scanResults(directory);
+              scanResults(QFileInfo(directory).absolutePath());
               process->deleteLater();
               if (code != 0 || status != QProcess::NormalExit) {
                 status_->setText(QString::fromUtf8(
@@ -1574,7 +1778,27 @@ void MainWindow::generateDos(const QString &supplied) {
     stop_->setEnabled(true);
     run_->setEnabled(false);
     views_->setCurrentIndex(3);
-    process->start();
+    if (ascii) {
+      process->start();
+    } else {
+      // The legacy DOS reader uses narrow CRT paths. Copy files with Unicode
+      // basenames off the UI thread; normal engine jobs use relative ASCII names.
+      auto *stage = new QFutureWatcher<bool>(this);
+      connect(stage, &QFutureWatcher<bool>::finished, this, [this,stage,process] {
+        const bool ready = stage->result();
+        stage->deleteLater();
+        if (ready && postProcess_ == process) process->start();
+        else {
+          postProcess_.clear(); process->deleteLater(); stop_->setEnabled(false);
+          updateRuntimeStatus();
+          status_->setText(QStringLiteral("DOSファイルの準備を終了しました。"));
+        }
+      });
+      stage->setFuture(QtConcurrent::run([metadata,vector,directory] {
+        return QFile::copy(metadata,directory+"/results.Dos.val") &&
+               QFile::copy(vector,directory+"/results.Dos.vec");
+      }));
+    }
   } catch (const std::exception &error) {
     showError(QString::fromUtf8(error.what()));
   }
@@ -1591,8 +1815,10 @@ void MainWindow::closeEvent(QCloseEvent *e) {
       return;
     }
     runner_.stop();
-    if (postProcess_)
-      postProcess_->kill();
+    if (postProcess_) {
+      if (postProcess_->state() == QProcess::NotRunning) postProcess_.clear();
+      else postProcess_->kill();
+    }
   }
   if (modified_) {
     const auto answer = QMessageBox::question(
@@ -1632,6 +1858,8 @@ bool MainWindow::smokeTest() {
     for (const auto &xc :
          {"LDA", "LSDA-CA", "LSDA-PW", "GGA-PBE", "PBE0", "HSE06", "GGA-PBE"}) {
       editScalar("scf.XcType", xc);
+      const bool hybrid = QString::fromLatin1(xc) == "HSE06" || QString::fromLatin1(xc) == "PBE0";
+      if (hybridSettings_->isHidden() == hybrid) return false;
       const auto state =
           Document(raw_->toPlainText().toStdString()).structure();
       for (std::size_t i = 0; i < state.species.size(); ++i) {

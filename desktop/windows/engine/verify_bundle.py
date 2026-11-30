@@ -1,5 +1,6 @@
 """Run the deployed Qt controls and actual MPI workers with a system-only PATH."""
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -7,6 +8,26 @@ import subprocess
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from validate import ROOT, keyword
+
+def check_spectra(job):
+    band=next(job.glob("*.Band")).read_text().split()
+    n, spin=int(band[0]),int(band[1])
+    assert n>1 and spin==0 and int(band[12])==2
+    assert band[20:22]==["G","X"] and band[29:31]==["X","L"]
+    assert len(band)==31+60*(4+n)
+    for name in ("*.DOS.Gaussian","*.PDOS.Gaussian.atom1","*.PDOS.Gaussian.atom1.s1"):
+        data=next(job.glob("dos-*/"+name)).read_text().splitlines()
+        rows=[list(map(float,line.split())) for line in data if line.strip() and not line.startswith("#")]
+        assert len(rows)>10 and all(math.isfinite(x) for row in rows for x in row)
+        assert max(row[1] for row in rows)>0
+    grid=next(job.glob("*.frmsf")).read_text().split()
+    nx,ny,nz,_,nb=map(int,grid[:5])
+    stride=nx*ny*nz
+    assert (nx,ny,nz)==(6,6,6) and nb>0
+    assert len(grid)==14+2*nb*stride
+    bands=[list(map(float,grid[14+b*stride:14+(b+1)*stride])) for b in range(nb)]
+    assert any(min(b)<0<max(b) for b in bands), "No band crosses the Fermi energy"
+    print(f"Spectra: {n} bands along G-X-L, TDOS/PDOS, {nb} Fermi grid bands",flush=True)
 
 def main():
     package, dest = (Path(x).resolve() for x in sys.argv[1:3])
@@ -16,10 +37,23 @@ def main():
     env.update(PATH=os.environ["SystemRoot"]+"/System32;"+os.environ["SystemRoot"],QT_QPA_PLATFORM="offscreen")
     if devices and "OPENMX_TEST_RUNTIME_MANIFEST" in os.environ:
         env["OPENMX_TEST_RUNTIME_MANIFEST"]=os.environ["OPENMX_TEST_RUNTIME_MANIFEST"]
+    # Conventional fcc Al reference setting: a single inequivalent origin generates four atoms.
+    cif = dest/"結晶構造.cif"
+    converted = dest/"結晶入力.dat"
+    cif.write_text("data_Al\n_space_group_name_H-M_alt 'F m -3 m'\n"
+                   "_cell_length_a 4.05\n_cell_length_b 4.05\n_cell_length_c 4.05\n"
+                   "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+                   "loop_\n_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\nAl 0 0 0\n", encoding="utf-8")
+    subprocess.run([str(package/"OpenMXDesktop.exe"),"--convert-cif",str(cif),str(converted)],
+                   env=env,timeout=60,check=True)
+    deck_text = converted.read_text(encoding="utf-8")
+    assert re.search(r"Atoms.Number\s+4\b",deck_text) and "Al7.0-s2p2d1" in deck_text and "Al_PBE19" in deck_text
     for name,deck,mode,ranks,maxsteps,expected,frames in [
         ("scf","Methane.dat","nomd",1,1,"complete",1), ("opt","H2O.dat","opt",2,8,"complete",2),
         ("md","H2O_NVE.dat","nve",2,4,"complete",4),
         ("npt","Si_NPT.dat","npt_vs_wv",2,3,"complete",3),
+        ("cif","cif","nomd",2,1,"complete",1),
+        ("spectra","Ca_spectra.dat","nomd",2,1,"complete",1),
         ("scf-limit","Methane.dat","nomd",1,1,"scf-not-converged",1),
         ("opt-limit","H2O.dat","opt",1,1,"force-not-converged",1)]:
         case=dest/name
@@ -27,8 +61,11 @@ def main():
         if mode=="opt":
             # This original deck has a paired, two-step reference result.
             source=ROOT/"work"/"input_example"/deck
+        elif name=="cif": source=converted
         else: source=package/"examples"/deck
         inp=keyword(source.read_text(encoding="utf-8"),"MD.maxIter",maxsteps)
+        if name=="cif": inp=keyword(inp,"scf.Kgrid","2 2 2")
+        if name=="spectra": inp=keyword(keyword(inp,"scf.Kgrid","4 4 4"),"Dos.Kgrid","6 6 6")
         if mode=="opt": inp=keyword(inp,"MD.Opt.criterion","0.02")
         if name=="scf-limit": inp=keyword(inp,"scf.maxIter",1)
         dat=case/"入力.dat"; dat.write_text(inp,encoding="utf-8")
@@ -49,5 +86,10 @@ def main():
             raise ValueError("GUI resource counts differ from the actual MPI/OpenMP run")
         if devices and "OPENMX_CUDA_SOLVE devices="+str(len(devices.split(",")))+" " not in logs[0].read_text(errors="replace"):
             raise ValueError("Qt launched without a completed GPU solve")
-        print(name,status,flush=True)
+        timing=json.loads((job/"ui-timing.json").read_text(encoding="utf-8"))
+        if timing["elapsedMs"] > 2500 and (timing["timerEvents"] < 5 or timing["maxEventGapMs"] > 2500):
+            raise ValueError(f"GUI event loop stalled: {timing}")
+        if name=="spectra":
+            check_spectra(job)
+        print(name,status,timing,flush=True)
 if __name__=="__main__": main()

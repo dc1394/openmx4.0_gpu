@@ -8,6 +8,7 @@ namespace openmx::desktop {
 struct BasisRecommendation {
   std::string_view potential, basis;
   double valence;
+  std::string_view quick, precise;
 };
 enum class PotentialFamily { unspecified, ca, pbe };
 std::span<const BasisRecommendation> standard_basis_catalog();

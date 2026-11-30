@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QUuid>
 #include <QJsonObject>
 #include <cmath>
@@ -33,13 +34,16 @@ void save(const QString &path, const QByteArray &data) {
 }
 } // namespace
 Runner::Runner(QObject *parent)
-    : QObject(parent), root_(QCoreApplication::applicationDirPath()) {
-  reloadManifest();
+    : QObject(parent), process_(this), log_(this), previewTimer_(this), trajectoryTimer_(this) {
+  previewTimer_.setInterval(120);
+  trajectoryTimer_.setInterval(800);
+  connect(&previewTimer_, &QTimer::timeout, this, [this]{ flushPreview(); });
+  connect(&trajectoryTimer_, &QTimer::timeout, this, [this]{ pollTrajectory(); });
   process_.setProcessChannelMode(QProcess::MergedChannels);
 #ifdef Q_OS_WIN
   process_.setCreateProcessArgumentsModifier(
       [](QProcess::CreateProcessArguments *args) {
-        args->flags |= CREATE_NO_WINDOW | CREATE_SUSPENDED;
+        args->flags |= CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS;
       });
 #endif
   connect(&process_, &QProcess::readyReadStandardOutput, this,
@@ -99,6 +103,10 @@ Runner::Runner(QObject *parent)
   connect(&process_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
           this, [this](int code, QProcess::ExitStatus status) {
             consume();
+            previewTimer_.stop();
+            trajectoryTimer_.stop();
+            flushPreview();
+            pollTrajectory();
             log_.close();
 #ifdef Q_OS_WIN
             if (windowsJob_) {
@@ -116,6 +124,9 @@ Runner::Runner(QObject *parent)
             if (output)
               output(process_.errorString() + "\n");
             if (error == QProcess::FailedToStart) {
+              previewTimer_.stop();
+              trajectoryTimer_.stop();
+              flushPreview();
               log_.close();
               assess(-1, false);
               if (finished)
@@ -123,7 +134,8 @@ Runner::Runner(QObject *parent)
             }
           });
 }
-void Runner::reloadManifest() {
+BundledRuntime::BundledRuntime() : root_(QCoreApplication::applicationDirPath()) { reloadManifest(); }
+void BundledRuntime::reloadManifest() {
   manifest_={};
   QString name=root_+"/runtime/manifest.json";
   // Only the command-line integration test can read a provisional receipt.
@@ -152,7 +164,7 @@ Runner::~Runner() {
 bool Runner::running() const {
   return process_.state() != QProcess::NotRunning;
 }
-QString Runner::verifiedFile(const QJsonObject &item) const {
+QString BundledRuntime::verifiedFile(const QJsonObject &item) const {
   const auto relative = item.value("path").toString();
   if (relative.isEmpty() || QDir::isAbsolutePath(relative))
     fail(QString::fromUtf8("実行ファイルの同梱情報が不正です。"));
@@ -177,17 +189,17 @@ QString Runner::verifiedFile(const QJsonObject &item) const {
     fail(QString::fromUtf8("同梱ファイルの検査に失敗しました: ") + relative);
   return path;
 }
-QString Runner::runtimeProblem(bool cuda, int ranks, const Document *doc, int gpuCount) const {
+QString BundledRuntime::runtimeProblem(bool cuda, int ranks, const Document *doc, int gpuCount) const {
   if (manifest_.value("format").toInt() != 2 || manifest_.value("validation").toString() != "passed")
     return QString::fromUtf8("この配布物には検証済みのWindows計算本体がありません。");
   const auto engine = manifest_.value(cuda ? "cuda" : "cpu").toObject();
   if (engine.isEmpty())
-    return cuda ? QString::fromUtf8("この版にはCUDAエンジンが同梱されていません。")
+    return cuda ? QStringLiteral("CPU専用ZIPです。GPUを使うにはCPU＋NVIDIA版ZIPを展開してください。")
                 : QString::fromUtf8("CPUエンジンが同梱されていません。");
   QStringList required;
   if (ranks > 1) required << "mpi";
-  if (cuda && gpuCount > engine.value("testedDeviceCount").toInt(1))
-    return QString::fromUtf8("この配布物で検証したGPU台数を超えています。");
+  if (cuda && (gpuCount < 1 || gpuCount > 32))
+    return QStringLiteral("GPUの指定台数は1～32です。");
   if (cuda && gpuCount > 1) required << "multi-gpu";
   if (doc) {
     const auto val = [doc](const char *key, const char *fallback) {
@@ -205,6 +217,7 @@ QString Runner::runtimeProblem(bool cuda, int ranks, const Document *doc, int gp
     if (enabled("scf.Hubbard.U")) required << "dft-u";
     if (enabled("Band.dispersion")) required << "bands";
     if (enabled("Dos.fileout") || enabled("DosGauss.fileout")) required << "dos";
+    if (enabled("FermiSurfer.fileout")) required << "fermi";
     if (enabled("MO.fileout")) required << "mo";
     if (enabled("scf.restart"))
       return QString::fromUtf8("新しい計算フォルダーには再開データがありません。scf.restart を off にしてください。");
@@ -234,6 +247,15 @@ void Runner::start(const Document &original, const RunOptions &options) {
   const auto launcher = options.ranks > 1 ? verifiedFile(manifest_.value("mpi").toObject()) : QString();
   if (options.cuda && !QRegularExpression("^[0-9]+(,[0-9]+)*$").match(options.devices).hasMatch())
     fail(QString::fromUtf8("GPU番号は 0 または 0,1 の形式で指定してください。"));
+  if (options.cuda) {
+    QSet<int> selected;
+    for (const auto &token : options.devices.split(',')) {
+      bool ok = false;
+      const auto ordinal = token.toInt(&ok);
+      if (!ok || selected.contains(ordinal)) fail(QStringLiteral("GPU番号は重複しない整数を指定してください。"));
+      selected.insert(ordinal);
+    }
+  }
   Document run = original;
   // Match the visible editor defaults when an imported file omits these
   // keys. The legacy parser's first solver is the obsolete Recursion.
@@ -244,9 +266,16 @@ void Runner::start(const Document &original, const RunOptions &options) {
   plannedSteps_ = mode_ == "nomd" ? 1 : QString::fromStdString(run.value("MD.maxIter", "1")).toInt();
   if (plannedSteps_ < 1) fail(QString::fromUtf8("最大ステップ数には正の整数を指定してください。"));
   normalBanner_ = false;
+  cudaRun_ = options.cuda;
+  deviceSolve_ = false;
+  cudaError_.clear();
+  pendingPreview_.clear();
+  previewSkipped_ = false;
+  trajectory_.reset();
   bannerTail_.clear();
   resultMessage_.clear();
   const auto structure = run.structure();
+  reference_ = structure;
   systemName_ = QString::fromStdString(run.value("System.Name", "openmx"));
   systemName_.replace(QRegularExpression("[^A-Za-z0-9_-]"), "_");
   if (systemName_.isEmpty())
@@ -279,11 +308,7 @@ void Runner::start(const Document &original, const RunOptions &options) {
   run.set("System.CurrrentDirectory", "./");
   run.set("DATA.PATH", "data");
   run.set("level.of.stdout", "2");
-  if (!options.cuda)
-    run.set("scf.eigen.lib", engineInfo.value("eigensolver").toString().toStdString());
-  else if (!QString::fromStdString(run.value("scf.eigen.lib", "gpusolver"))
-                .startsWith("gpusolver"))
-    run.set("scf.eigen.lib", "gpusolver");
+  run.set("scf.eigen.lib", engineInfo.value("eigensolver").toString().toStdString());
   save(directory_ + "/source.dat", QByteArray::fromStdString(original.text()));
   save(directory_ + "/input.dat", QByteArray::fromStdString(run.text()));
   QJsonObject meta{
@@ -331,6 +356,9 @@ void Runner::start(const Document &original, const RunOptions &options) {
   process_.setArguments(args);
   if (output)
     output(QString::fromUtf8("計算フォルダー: ") + directory_ + "\n");
+  if (prepared) prepared(directory_, systemName_);
+  previewTimer_.start();
+  trajectoryTimer_.start();
   process_.start();
 }
 void Runner::consume() {
@@ -339,13 +367,42 @@ void Runner::consume() {
     return;
   const auto tail = bannerTail_ + bytes;
   normalBanner_ = normalBanner_ || tail.contains("The calculation was normally finished.");
-  bannerTail_ = tail.right(64);
-  if (log_.isOpen()) {
-    log_.write(bytes);
-    log_.flush();
+  if (cudaRun_) {
+    deviceSolve_ = deviceSolve_ || tail.contains("OPENMX_CUDA_SOLVE devices=");
+    const auto start = tail.lastIndexOf("OpenMX native CUDA:");
+    if (start >= 0) cudaError_ = QString::fromUtf8(tail.mid(start).split('\n').first()).trimmed();
   }
-  if (output)
-    output(decoder_(bytes));
+  bannerTail_ = tail.right(512);
+  if (log_.isOpen()) log_.write(bytes);
+  pendingPreview_ += decoder_(bytes);
+  constexpr int previewLimit = 8192;
+  if (pendingPreview_.size() > previewLimit) {
+    pendingPreview_ = pendingPreview_.right(previewLimit);
+    previewSkipped_ = true;
+  }
+}
+void Runner::flushPreview() {
+  if (log_.isOpen()) log_.flush();
+  if (pendingPreview_.isEmpty()) return;
+  if (previewSkipped_) pendingPreview_.prepend(QStringLiteral("\n…（全出力は console.log に保存）\n"));
+  if (output) output(pendingPreview_);
+  pendingPreview_.clear();
+  previewSkipped_ = false;
+}
+void Runner::pollTrajectory() {
+  const auto path = directory_ + "/" + systemName_ + ".md";
+  if (!QFileInfo::exists(path)) return;
+  try {
+    const auto previous = trajectory_ ? trajectory_->size() : 0;
+    if (trajectory_) trajectory_->refresh();
+    else trajectory_ = std::make_unique<Trajectory>(QFileInfo(path).filesystemFilePath(), reference_);
+    if (trajectoryReady && previous != trajectory_->size() && trajectory_->size()) {
+      auto frame = std::make_shared<Frame>(trajectory_->frame(trajectory_->size() - 1));
+      trajectoryReady(std::make_shared<Trajectory>(*trajectory_), std::move(frame));
+    }
+  } catch (const std::exception &error) {
+    if (output) output(QString::fromUtf8(error.what()) + "\n");
+  }
 }
 // The legacy executable also returns 0 for some input errors and when a
 // maximum iteration count is reached. Read scientific outcomes independently.
@@ -395,9 +452,10 @@ bool Runner::assess(int code, bool stopped) {
   QString state;
   if (stopped) {
     state = "stopped"; resultMessage_ = QString::fromUtf8("計算を停止しました。");
-  } else if (code != 0 || !normalBanner_ || !intact || frames == 0 ||
+  } else if (code != 0 || (cudaRun_ && !deviceSolve_) || !normalBanner_ || !intact || frames == 0 ||
              records != frames || !QFileInfo::exists(stem + ".out")) {
     state = "failed"; resultMessage_ = QString::fromUtf8("計算を完了できませんでした。console.log を確認してください。");
+    if (!cudaError_.isEmpty()) resultMessage_ += "\n" + cudaError_;
   } else if (unconverged) {
     state = "scf-not-converged";
     resultMessage_ = QString::fromUtf8("%1 ステップでSCFが未収束です。").arg(unconverged);
@@ -421,6 +479,7 @@ bool Runner::assess(int code, bool stopped) {
     resultMessage_ += QString::fromUtf8(" 最終全エネルギー %1 Ha。").arg(energy,0,'g',12);
   QJsonObject result{{"status",state},{"processExitCode",code},{"frames",frames},
                      {"unconvergedScfFrames",unconverged},{"normalEnd",normalBanner_}};
+  if (cudaRun_) { result.insert("cudaSolve", deviceSolve_); if (!cudaError_.isEmpty()) result.insert("cudaError", cudaError_); }
   if (records > 0 && intact) result.insert("lastEnergyHa",energy);
   if (mode_ == "opt" && records > 0 && intact) result.insert("maxForceHaBohr",force);
   try { save(directory_ + "/result.json", QJsonDocument(result).toJson()); }
@@ -439,4 +498,60 @@ void Runner::stop() {
 #else
   process_.kill();
 #endif
+}
+
+CalculationController::CalculationController(QObject *parent)
+    : QObject(parent), worker_(new Runner) {
+  worker_->moveToThread(&thread_);
+  connect(&thread_, &QThread::finished, worker_, &QObject::deleteLater);
+  worker_->prepared = [this](QString dir, QString name) {
+    QMetaObject::invokeMethod(this, [this, dir, name]{ directory_ = dir; systemName_ = name; });
+  };
+  worker_->output = [this](const QString &text) {
+    QMetaObject::invokeMethod(this, [this, text]{ if (output) output(text); });
+  };
+  worker_->trajectoryReady = [this](TrajectorySnapshot trajectory, FrameSnapshot frame) {
+    QMetaObject::invokeMethod(this, [this, trajectory, frame] {
+      if (trajectoryReady) trajectoryReady(trajectory, frame);
+    });
+  };
+  worker_->finished = [this](int code, bool stopped, bool complete) {
+    const auto message = worker_->resultMessage();
+    QMetaObject::invokeMethod(this, [this, code, stopped, complete, message] {
+      active_ = false;
+      resultMessage_ = message;
+      if (finished) finished(code, stopped, complete);
+    });
+  };
+  thread_.start();
+}
+CalculationController::~CalculationController() {
+  if (thread_.isRunning()) {
+    QMetaObject::invokeMethod(worker_, [worker = worker_]{ worker->stop(); }, Qt::BlockingQueuedConnection);
+    thread_.quit();
+    thread_.wait();
+  }
+}
+void CalculationController::start(const Document &document, const RunOptions &options) {
+  if (active_) fail(QStringLiteral("計算は実行中です。"));
+  active_ = true;
+  directory_.clear();
+  systemName_.clear();
+  QMetaObject::invokeMethod(worker_, [this, document, options] {
+    try {
+      worker_->reloadManifest();
+      worker_->start(document, options);
+    } catch (const std::exception &error) {
+      const auto message = QString::fromUtf8(error.what());
+      QMetaObject::invokeMethod(this, [this, message] {
+        active_ = false;
+        resultMessage_ = message;
+        if (output) output(message + "\n");
+        if (finished) finished(-1, false, false);
+      });
+    }
+  });
+}
+void CalculationController::stop() {
+  if (active_) QMetaObject::invokeMethod(worker_, [worker = worker_]{ worker->stop(); });
 }

@@ -7,52 +7,93 @@
 
 namespace openmx::desktop {
 std::span<const BasisRecommendation> standard_basis_catalog() {
-  // Standard column and valence charges, OpenMX manual, database Ver. 2019:
+  // Quick, Standard, Precise and valence charges, OpenMX manual, database Ver. 2019:
   // https://www.openmx-square.org/openmx_man3.9jp/node27.html (2026-11-29).
   // Separate H/S rows are intentional; their valence partitions differ.
   static constexpr BasisRecommendation table[] = {
-      {"E", "Kr10.0-s2p1d1", 0},          {"H_PBE19", "H6.0-s2p1", 1},
-      {"He_PBE19", "He8.0-s2p1", 2},      {"Li_PBE19", "Li8.0-s3p2", 3},
-      {"Be_PBE19", "Be7.0-s2p2", 2},      {"B_PBE19", "B7.0-s2p2d1", 3},
-      {"C_PBE19", "C6.0-s2p2d1", 4},      {"N_PBE19", "N6.0-s2p2d1", 5},
-      {"O_PBE19", "O6.0-s2p2d1", 6},      {"F_PBE19", "F6.0-s2p2d1", 7},
-      {"Ne_PBE19", "Ne9.0-s2p2d1", 8},    {"Na_PBE19", "Na9.0-s3p2d1", 9},
-      {"Mg_PBE19", "Mg9.0-s3p2d1", 8},    {"Al_PBE19", "Al7.0-s2p2d1", 3},
-      {"Si_PBE19", "Si7.0-s2p2d1", 4},    {"P_PBE19", "P7.0-s2p2d1f1", 5},
-      {"S_PBE19", "S7.0-s2p2d1f1", 6},    {"Cl_PBE19", "Cl7.0-s2p2d1f1", 7},
-      {"Ar_PBE19", "Ar9.0-s2p2d1f1", 8},  {"K_PBE19", "K10.0-s3p2d1", 9},
-      {"Ca_PBE19", "Ca9.0-s3p2d1", 10},   {"Sc_PBE19", "Sc9.0-s3p2d1", 11},
-      {"Ti_PBE19", "Ti7.0-s3p2d1", 12},   {"V_PBE19", "V6.0-s3p2d1", 13},
-      {"Cr_PBE19", "Cr6.0-s3p2d1", 14},   {"Mn_PBE19", "Mn6.0-s3p2d1", 15},
-      {"Fe_PBE19H", "Fe5.5H-s3p2d1", 16}, {"Fe_PBE19S", "Fe6.0S-s3p2d1", 14},
-      {"Co_PBE19H", "Co6.0H-s3p2d1", 17}, {"Co_PBE19S", "Co6.0S-s3p2d1", 15},
-      {"Ni_PBE19H", "Ni6.0H-s3p2d1", 18}, {"Ni_PBE19S", "Ni6.0S-s3p2d1", 16},
-      {"Cu_PBE19H", "Cu6.0H-s3p2d1", 19}, {"Cu_PBE19S", "Cu6.0S-s3p2d1", 11},
-      {"Zn_PBE19H", "Zn6.0H-s3p2d1", 20}, {"Zn_PBE19S", "Zn6.0S-s3p2d1", 12},
-      {"Ga_PBE19", "Ga7.0-s3p2d2", 13},   {"Ge_PBE19", "Ge7.0-s3p2d2", 4},
-      {"As_PBE19", "As7.0-s3p2d2", 15},   {"Se_PBE19", "Se7.0-s3p2d2", 6},
-      {"Br_PBE19", "Br7.0-s3p2d2", 7},    {"Kr_PBE19", "Kr10.0-s3p2d2", 8},
-      {"Rb_PBE19", "Rb11.0-s3p2d2", 9},   {"Sr_PBE19", "Sr10.0-s3p2d2", 10},
-      {"Y_PBE19", "Y10.0-s3p2d2", 11},    {"Zr_PBE19", "Zr7.0-s3p2d2", 12},
-      {"Nb_PBE19", "Nb7.0-s3p2d2", 13},   {"Mo_PBE19", "Mo7.0-s3p2d2", 14},
-      {"Tc_PBE19", "Tc7.0-s3p2d2", 15},   {"Ru_PBE19", "Ru7.0-s3p2d2", 14},
-      {"Rh_PBE19", "Rh7.0-s3p2d2", 15},   {"Pd_PBE19", "Pd7.0-s3p2d2", 16},
-      {"Ag_PBE19", "Ag7.0-s3p2d2", 17},   {"Cd_PBE19", "Cd7.0-s3p2d2", 12},
-      {"In_PBE19", "In7.0-s3p2d2", 13},   {"Sn_PBE19", "Sn7.0-s3p2d2", 14},
-      {"Sb_PBE19", "Sb7.0-s3p2d2", 15},   {"Te_PBE19", "Te7.0-s3p2d2f1", 16},
-      {"I_PBE19", "I7.0-s3p2d2f1", 7},    {"Xe_PBE19", "Xe11.0-s3p2d2", 8},
-      {"Cs_PBE19", "Cs12.0-s3p2d2", 9},   {"Ba_PBE19", "Ba10.0-s3p2d2", 10},
-      {"La_PBE19", "La8.0-s3p2d2f1", 11}, {"Ce_PBE19", "Ce8.0-s3p2d2f1", 12},
-      {"Pr_PBE19", "Pr8.0-s3p2d2f1", 13}, {"Nd_PBE19", "Nd8.0-s3p2d2f1", 14},
-      {"Pm_PBE19", "Pm8.0-s3p2d2f1", 15}, {"Sm_PBE19", "Sm8.0-s3p2d2f1", 16},
-      {"Dy_PBE19", "Dy8.0-s3p2d2f1", 20}, {"Ho_PBE19", "Ho8.0-s3p2d2f1", 21},
-      {"Lu_PBE19", "Lu8.0-s3p2d2f1", 11}, {"Hf_PBE19", "Hf9.0-s3p2d2f1", 12},
-      {"Ta_PBE19", "Ta7.0-s3p2d2f1", 13}, {"W_PBE19", "W7.0-s3p2d2f1", 12},
-      {"Re_PBE19", "Re7.0-s3p2d2f1", 15}, {"Os_PBE19", "Os7.0-s3p2d2f1", 14},
-      {"Ir_PBE19", "Ir7.0-s3p2d2f1", 15}, {"Pt_PBE19", "Pt7.0-s3p2d2f1", 16},
-      {"Au_PBE19", "Au7.0-s3p2d2f1", 17}, {"Hg_PBE19", "Hg8.0-s3p2d2f1", 18},
-      {"Tl_PBE19", "Tl8.0-s3p2d2f1", 19}, {"Pb_PBE19", "Pb8.0-s3p2d2f1", 14},
-      {"Bi_PBE19", "Bi8.0-s3p2d2f1", 15},
+      {"E", "Kr10.0-s2p1d1", 0, "Kr10.0-s1p1", "Kr10.0-s2p2d1f1"},
+      {"H_PBE19", "H6.0-s2p1", 1, "H5.0-s2", "H7.0-s2p2d1"},
+      {"He_PBE19", "He8.0-s2p1", 2, "He8.0-s1p1", "He10.0-s2p2d1"},
+      {"Li_PBE19", "Li8.0-s3p2", 3, "Li8.0-s3p1", "Li8.0-s3p2d1"},
+      {"Be_PBE19", "Be7.0-s2p2", 2, "Be7.0-s2p1", "Be7.0-s3p2d1"},
+      {"B_PBE19", "B7.0-s2p2d1", 3, "B7.0-s2p2", "B7.0-s3p2d2"},
+      {"C_PBE19", "C6.0-s2p2d1", 4, "C6.0-s2p2", "C6.0-s3p2d2"},
+      {"N_PBE19", "N6.0-s2p2d1", 5, "N6.0-s2p2", "N6.0-s3p2d2"},
+      {"O_PBE19", "O6.0-s2p2d1", 6, "O6.0-s2p2", "O6.0-s3p2d2"},
+      {"F_PBE19", "F6.0-s2p2d1", 7, "F6.0-s2p2", "F6.0-s3p3d2f1"},
+      {"Ne_PBE19", "Ne9.0-s2p2d1", 8, "Ne9.0-s2p2", "Ne9.0-s3p2d2"},
+      {"Na_PBE19", "Na9.0-s3p2d1", 9, "Na9.0-s3p2", "Na9.0-s3p2d2"},
+      {"Mg_PBE19", "Mg9.0-s3p2d1", 8, "Mg9.0-s2p2", "Mg9.0-s3p2d2"},
+      {"Al_PBE19", "Al7.0-s2p2d1", 3, "Al7.0-s2p1d1", "Al7.0-s3p2d2"},
+      {"Si_PBE19", "Si7.0-s2p2d1", 4, "Si7.0-s2p1d1", "Si7.0-s3p3d2"},
+      {"P_PBE19", "P7.0-s2p2d1f1", 5, "P7.0-s2p2d1", "P7.0-s3p2d2f1"},
+      {"S_PBE19", "S7.0-s2p2d1f1", 6, "S7.0-s2p2d1", "S7.0-s3p2d2f1"},
+      {"Cl_PBE19", "Cl7.0-s2p2d1f1", 7, "Cl7.0-s2p2d1", "Cl7.0-s3p2d2f1"},
+      {"Ar_PBE19", "Ar9.0-s2p2d1f1", 8, "Ar9.0-s2p2d1", "Ar9.0-s3p2d2f1"},
+      {"K_PBE19", "K10.0-s3p2d1", 9, "K10.0-s3p2", "K10.0-s3p2d2"},
+      {"Ca_PBE19", "Ca9.0-s3p2d1", 10, "Ca9.0-s3p2", "Ca9.0-s3p2d2"},
+      {"Sc_PBE19", "Sc9.0-s3p2d1", 11, "Sc9.0-s2p2d1", "Sc9.0-s3p2d2"},
+      {"Ti_PBE19", "Ti7.0-s3p2d1", 12, "Ti7.0-s2p2d1", "Ti7.0-s3p2d2f1"},
+      {"V_PBE19", "V6.0-s3p2d1", 13, "V6.0-s2p2d1", "V6.0-s3p2d2f1"},
+      {"Cr_PBE19", "Cr6.0-s3p2d1", 14, "Cr6.0-s2p2d1", "Cr6.0-s3p2d2f1"},
+      {"Mn_PBE19", "Mn6.0-s3p2d1", 15, "Mn6.0-s2p2d1", "Mn6.0-s3p2d2f1"},
+      {"Fe_PBE19H", "Fe5.5H-s3p2d1", 16, "Fe5.5H-s2p2d1", "Fe5.5H-s3p2d2f1"},
+      {"Fe_PBE19S", "Fe6.0S-s3p2d1", 14, "Fe6.0S-s2p2d1", "Fe6.0S-s3p2d2f1"},
+      {"Co_PBE19H", "Co6.0H-s3p2d1", 17, "Co6.0H-s2p2d1", "Co6.0H-s3p2d2f1"},
+      {"Co_PBE19S", "Co6.0S-s3p2d1", 15, "Co6.0S-s2p2d1", "Co6.0S-s3p2d2f1"},
+      {"Ni_PBE19H", "Ni6.0H-s3p2d1", 18, "Ni6.0H-s2p2d1", "Ni6.0H-s3p2d2f1"},
+      {"Ni_PBE19S", "Ni6.0S-s3p2d1", 16, "Ni6.0S-s2p2d1", "Ni6.0S-s3p2d2f1"},
+      {"Cu_PBE19H", "Cu6.0H-s3p2d1", 19, "Cu6.0H-s2p2d1", "Cu6.0H-s3p2d2f1"},
+      {"Cu_PBE19S", "Cu6.0S-s3p2d1", 11, "Cu6.0S-s2p1d1", "Cu6.0S-s3p2d2f1"},
+      {"Zn_PBE19H", "Zn6.0H-s3p2d1", 20, "Zn6.0H-s2p2d1", "Zn6.0H-s3p2d2f1"},
+      {"Zn_PBE19S", "Zn6.0S-s3p2d1", 12, "Zn6.0S-s2p1d1", "Zn6.0S-s3p2d2f1"},
+      {"Ga_PBE19", "Ga7.0-s3p2d2", 13, "Ga7.0-s2p2d1", "Ga7.0-s3p2d2f1"},
+      {"Ge_PBE19", "Ge7.0-s3p2d2", 4, "Ge7.0-s2p1d1", "Ge7.0-s3p2d2f1"},
+      {"As_PBE19", "As7.0-s3p2d2", 15, "As7.0-s3p2d1", "As7.0-s3p2d2f1"},
+      {"Se_PBE19", "Se7.0-s3p2d2", 6, "Se7.0-s3p2d1", "Se7.0-s3p2d2f1"},
+      {"Br_PBE19", "Br7.0-s3p2d2", 7, "Br7.0-s3p2d1", "Br7.0-s3p2d2f1"},
+      {"Kr_PBE19", "Kr10.0-s3p2d2", 8, "Kr10.0-s2p2d1", "Kr10.0-s3p2d2f1"},
+      {"Rb_PBE19", "Rb11.0-s3p2d2", 9, "Rb11.0-s2p2d1", "Rb11.0-s3p2d2f1"},
+      {"Sr_PBE19", "Sr10.0-s3p2d2", 10, "Sr10.0-s2p2d1", "Sr10.0-s3p3d2f1"},
+      {"Y_PBE19", "Y10.0-s3p2d2", 11, "Y10.0-s3p2d1", "Y10.0-s3p3d2f1"},
+      {"Zr_PBE19", "Zr7.0-s3p2d2", 12, "Zr7.0-s3p2d1", "Zr7.0-s3p2d2f1"},
+      {"Nb_PBE19", "Nb7.0-s3p2d2", 13, "Nb7.0-s3p2d1", "Nb7.0-s3p2d2f1"},
+      {"Mo_PBE19", "Mo7.0-s3p2d2", 14, "Mo7.0-s3p2d1", "Mo7.0-s3p2d2f1"},
+      {"Tc_PBE19", "Tc7.0-s3p2d2", 15, "Tc7.0-s3p2d1", "Tc7.0-s3p2d2f1"},
+      {"Ru_PBE19", "Ru7.0-s3p2d2", 14, "Ru7.0-s3p2d1", "Ru7.0-s3p2d2f1"},
+      {"Rh_PBE19", "Rh7.0-s3p2d2", 15, "Rh7.0-s3p2d1", "Rh7.0-s3p2d2f1"},
+      {"Pd_PBE19", "Pd7.0-s3p2d2", 16, "Pd7.0-s3p2d1", "Pd7.0-s3p2d2f1"},
+      {"Ag_PBE19", "Ag7.0-s3p2d2", 17, "Ag7.0-s3p2d1", "Ag7.0-s3p2d2f1"},
+      {"Cd_PBE19", "Cd7.0-s3p2d2", 12, "Cd7.0-s3p2d1", "Cd7.0-s3p2d2f1"},
+      {"In_PBE19", "In7.0-s3p2d2", 13, "In7.0-s3p2d1", "In7.0-s3p2d2f1"},
+      {"Sn_PBE19", "Sn7.0-s3p2d2", 14, "Sn7.0-s3p2d1", "Sn7.0-s3p2d2f1"},
+      {"Sb_PBE19", "Sb7.0-s3p2d2", 15, "Sb7.0-s3p2d1", "Sb7.0-s3p2d2f1"},
+      {"Te_PBE19", "Te7.0-s3p2d2f1", 16, "Te7.0-s3p2d2", "Te7.0-s3p3d2f1"},
+      {"I_PBE19", "I7.0-s3p2d2f1", 7, "I7.0-s3p2d2", "I7.0-s3p3d2f1"},
+      {"Xe_PBE19", "Xe11.0-s3p2d2", 8, "Xe11.0-s3p2d1", "Xe11.0-s3p2d2f1"},
+      {"Cs_PBE19", "Cs12.0-s3p2d2", 9, "Cs12.0-s3p2d1", "Cs12.0-s3p2d2f1"},
+      {"Ba_PBE19", "Ba10.0-s3p2d2", 10, "Ba10.0-s3p2d1", "Ba10.0-s3p2d2f1"},
+      {"La_PBE19", "La8.0-s3p2d2f1", 11, "La8.0-s3p2d1f1", "La8.0-s3p3d2f1"},
+      {"Ce_PBE19", "Ce8.0-s3p2d2f1", 12, "Ce8.0-s3p2d1f1", "Ce8.0-s3p3d2f1"},
+      {"Pr_PBE19", "Pr8.0-s3p2d2f1", 13, "Pr8.0-s3p2d1f1", "Pr8.0-s3p3d2f1"},
+      {"Nd_PBE19", "Nd8.0-s3p2d2f1", 14, "Nd8.0-s3p2d1f1", "Nd8.0-s3p3d2f1"},
+      {"Pm_PBE19", "Pm8.0-s3p2d2f1", 15, "Pm8.0-s3p2d1f1", "Pm8.0-s3p3d2f1"},
+      {"Sm_PBE19", "Sm8.0-s3p2d2f1", 16, "Sm8.0-s3p2d1f1", "Sm8.0-s3p3d2f1"},
+      {"Dy_PBE19", "Dy8.0-s3p2d2f1", 20, "Dy8.0-s3p2d1f1", "Dy8.0-s3p3d2f1"},
+      {"Ho_PBE19", "Ho8.0-s3p2d2f1", 21, "Ho8.0-s3p2d1f1", "Ho8.0-s3p3d2f1"},
+      {"Lu_PBE19", "Lu8.0-s3p2d2f1", 11, "Lu8.0-s3p2d2", "Lu8.0-s3p3d2f1"},
+      {"Hf_PBE19", "Hf9.0-s3p2d2f1", 12, "Hf9.0-s3p2d2", "Hf9.0-s3p3d2f1"},
+      {"Ta_PBE19", "Ta7.0-s3p2d2f1", 13, "Ta7.0-s3p2d2", "Ta7.0-s3p3d2f1"},
+      {"W_PBE19", "W7.0-s3p2d2f1", 12, "W7.0-s3p2d2", "W7.0-s3p3d2f1"},
+      {"Re_PBE19", "Re7.0-s3p2d2f1", 15, "Re7.0-s3p2d2", "Re7.0-s3p3d2f1"},
+      {"Os_PBE19", "Os7.0-s3p2d2f1", 14, "Os7.0-s3p2d2", "Os7.0-s3p3d2f1"},
+      {"Ir_PBE19", "Ir7.0-s3p2d2f1", 15, "Ir7.0-s3p2d2", "Ir7.0-s3p3d2f1"},
+      {"Pt_PBE19", "Pt7.0-s3p2d2f1", 16, "Pt7.0-s3p2d2", "Pt7.0-s3p3d2f1"},
+      {"Au_PBE19", "Au7.0-s3p2d2f1", 17, "Au7.0-s3p2d2", "Au7.0-s3p3d2f1"},
+      {"Hg_PBE19", "Hg8.0-s3p2d2f1", 18, "Hg8.0-s3p2d2", "Hg8.0-s3p3d2f1"},
+      {"Tl_PBE19", "Tl8.0-s3p2d2f1", 19, "Tl8.0-s3p2d2", "Tl8.0-s3p3d2f1"},
+      {"Pb_PBE19", "Pb8.0-s3p2d2f1", 14, "Pb8.0-s3p2d2", "Pb8.0-s3p3d2f1"},
+      {"Bi_PBE19", "Bi8.0-s3p2d2f1", 15, "Bi8.0-s3p2d2", "Bi8.0-s3p3d2f1"},
   };
   return table;
 }
@@ -345,7 +386,9 @@ void Document::set_functional(std::string_view functional) {
     next.set_block("Definition.of.Atomic.Species", rows);
   *this = std::move(next);
 }
-void Document::apply_standard_bases() {
+void Document::apply_standard_bases() { apply_bases(BasisQuality::Standard); }
+
+void Document::apply_bases(BasisQuality quality) {
   Document next = *this;
   auto rows = next.block("Definition.of.Atomic.Species");
   bool changed = false;
@@ -353,9 +396,12 @@ void Document::apply_standard_bases() {
     const auto fields = tokens(row);
     if (fields.size() < 3)
       continue;
-    if (const auto *standard = standard_basis(fields[2]);
-        standard && fields[1] != standard->basis) {
-      replace_token(row, 1, standard->basis);
+    const auto *entry = standard_basis(fields[2]);
+    if (!entry) continue;
+    const auto basis = quality == BasisQuality::Quick ? entry->quick :
+                       quality == BasisQuality::Precise ? entry->precise : entry->basis;
+    if (fields[1] != basis) {
+      replace_token(row, 1, basis);
       changed = true;
     }
   }

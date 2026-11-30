@@ -8,7 +8,7 @@ import sys
 
 base=Path(sys.argv[1]).resolve()
 rt=base/"runtime";folder=rt/"cuda";manifest=rt/"manifest.json"; before=manifest.read_bytes()
-assert "cuda" not in json.loads(before)
+assert json.loads(before)["cuda"]["hardwareValidation"] == "not-run"
 system=Path(os.environ["SystemRoot"])
 os.environ["PATH"]=str(system/"System32")+os.pathsep+str(system)
 os.environ["CUDA_VISIBLE_DEVICES"]="2147483647"
@@ -30,3 +30,18 @@ contents="\n".join(p.read_text(encoding="utf-8",errors="replace") for p in logs)
 if run.returncode==0 or manifest.read_bytes()!=before or "OpenMX native CUDA:" not in contents or "cannot load bundled" in contents:
     raise RuntimeError(f"GUI device verification failed its rejection check ({run.returncode})\n"+contents[-3500:])
 print("Qt rejected an absent GPU and preserved the CPU-only manifest.",flush=True)
+
+# Launch an ordinary calculation before any optional hardware qualification.
+# On the hosted VM it must reach the CUDA engine and report the real driver/device error.
+import tempfile
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    app = subprocess.run([str(base/"OpenMXDesktop.exe"), "--verify-calculation",
+                          str(base/"examples"/"Methane.dat"), str(root), "1", "2147483647"],
+                         env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), timeout=120)
+    results = list(root.glob("*/result.json"))
+    if app.returncode == 0 or len(results) != 1: raise RuntimeError("Ordinary CUDA launch was blocked before starting OpenMX")
+    result = json.loads(results[0].read_text(encoding="utf-8"))
+    if result["status"] != "failed" or result.get("cudaSolve") or "OpenMX native CUDA:" not in result.get("cudaError",""):
+        raise RuntimeError(f"Missing device failure from actual calculation: {result}")
+    print("Normal GUI launch reached the NVIDIA backend and returned:", result["cudaError"], flush=True)

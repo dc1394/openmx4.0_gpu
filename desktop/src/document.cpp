@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <iomanip>
 #include <locale>
 #include <map>
@@ -387,6 +388,37 @@ Structure supercell(const Structure &s, std::array<int, 3> n) {
     o.cell.a[i] = s.cell.a[i] * n[i];
   return o;
 }
+namespace {
+int path_count(const std::string &word) {
+  int result;
+  const auto [end, error] = std::from_chars(word.data(), word.data()+word.size(), result);
+  if (error != std::errc{} || end != word.data()+word.size() || result < 1)
+    throw std::runtime_error("k点数には正の整数を指定してください。");
+  return result;
+}
+std::size_t validate_path(const std::vector<std::string> &rows) {
+  std::size_t segments = 0;
+  for (const auto &row : rows) {
+    const auto fields = tokens(row);
+    if (fields.empty()) continue;
+    if (fields.size() != 9)
+      throw std::runtime_error("k点経路の各行に点数、始点と終点の3座標、2つの点名が必要です。");
+    path_count(fields[0]);
+    for (int i=1; i<=6; ++i) number(fields[i]);
+    if (fields[7].size() >= 500 || fields[8].size() >= 500)
+      throw std::runtime_error("k点のラベルが長すぎます。");
+    ++segments;
+  }
+  return segments;
+}
+}
+void Document::set_band_path(const std::vector<std::string> &rows) {
+  const auto segments = validate_path(rows);
+  auto next = *this;
+  next.set_block("Band.kpath", rows);
+  next.set("Band.Nkpath", std::to_string(segments));
+  *this = std::move(next);
+}
 std::vector<std::string> Document::problems() const {
   std::vector<std::string> errors;
   try {
@@ -426,6 +458,32 @@ std::vector<std::string> Document::problems() const {
       errors.push_back(
           "This OpenMX revision rejects hybrid DFT combined with Hubbard U.");
   }
+  try {
+    const bool band = enabled(value("Band.dispersion", "off"));
+    const bool dos = enabled(value("Dos.fileout", "off"));
+    const bool gaussian = enabled(value("DosGauss.fileout", "off"));
+    const bool surface = enabled(value("FermiSurfer.fileout", "off"));
+    const auto solver = lower(value("scf.EigenvalueSolver", "cluster"));
+    if (band) {
+      const auto count = validate_path(block("Band.kpath"));
+      if (!count || std::to_string(count) != trim(value("Band.Nkpath")))
+        errors.emplace_back("バンド出力にはk点経路が必要です。Band.Nkpath を区間数に合わせてください。");
+    }
+    if ((band || surface || gaussian) && solver != "band")
+      errors.emplace_back("バンド・フェルミ面・Gaussian DOSの計算にはBandソルバーを選んでください。");
+    if (dos && gaussian)
+      errors.emplace_back("Dos.fileout と DosGauss.fileout のどちらか一方を選んでください。");
+    if (dos || gaussian || surface) {
+      const auto mesh = tokens(value("Dos.Kgrid", value("scf.Kgrid", "1 1 1")));
+      if (mesh.size() != 3) throw std::runtime_error("DOSのkメッシュに3つの正の整数を指定してください。");
+      for (const auto &entry : mesh) path_count(entry);
+      const auto range = tokens(value("Dos.Erange", "-20 20"));
+      if (range.size() != 2 || number(range[0]) >= number(range[1]))
+        errors.emplace_back("DOSの最小エネルギーは最大エネルギーより小さくしてください。");
+      if (gaussian && (number(value("DosGauss.Width","0.2")) <= 0 || path_count(value("DosGauss.Num.Mesh","200")) < 2))
+        errors.emplace_back("Gaussian幅は正、エネルギーの分割数は2以上にしてください。");
+    }
+  } catch (const std::exception &error) { errors.emplace_back(error.what()); }
   const auto md = lower(value("MD.Type", "nomd"));
   if (md == "neb" || md == "evslc" || md == "df" || md == "constraint_diis")
     errors.push_back(

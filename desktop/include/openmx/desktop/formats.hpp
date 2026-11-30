@@ -3,6 +3,7 @@
 #include "model.hpp"
 #include <filesystem>
 #include <istream>
+#include <memory>
 #include <ostream>
 
 namespace openmx::desktop {
@@ -34,7 +35,8 @@ public:
 
 private:
   std::filesystem::path path_;
-  Structure reference_;
+  std::shared_ptr<const Structure> reference_;
+  std::streamoff next_ = 0;
   std::vector<std::streampos> offsets_;
 };
 Structure read_cif(std::istream &input);

@@ -53,11 +53,11 @@ def verify(root, ids):
             report=json.loads((case/"report.json").read_text(encoding="utf-8"))
             if report["backend"]!="cuda" or report["cudaDevices"]!=config: raise ValueError("Missing hardware evidence")
             features=set(report["additionalFeatures"]);extra=features if extra is None else extra & features
-        features=["mpi","md:nomd","md:opt","md:nve","md:nvt_vs","md:npt_vs_wv","solver:cluster",
-                  "solver:band","spin:off","xc:lda","xc:gga-pbe"]+sorted(extra or [])
-        if len(ids)>1: features.append("multi-gpu")
-        manifest["cuda"]={"path":"runtime/cuda/openmx_cuda.exe","sha256":sha(exe),"eigensolver":"gpusolver",
-                          "testedDeviceCount":len(ids),"features":features,"validationDirectory":"runtime/gpu-checks/"+run.name}
+        supported = manifest["cuda"]
+        if supported["sha256"] != sha(exe): raise ValueError("CUDA engine checksum mismatch")
+        supported.update(hardwareValidation="passed", testedDeviceCount=len(ids),
+                         testedDevices=ids, testedAdditionalFeatures=sorted(extra or []),
+                         validationDirectory="runtime/gpu-checks/"+run.name)
         draft=run/"manifest.json"
         draft.write_text(json.dumps(manifest,indent=2)+"\n",encoding="utf-8")
         for config in configs:
