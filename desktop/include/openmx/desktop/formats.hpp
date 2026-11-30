@@ -2,6 +2,7 @@
 #pragma once
 #include "model.hpp"
 #include <filesystem>
+#include <functional>
 #include <istream>
 #include <memory>
 #include <ostream>
@@ -15,7 +16,8 @@ struct Cube {
   int dataset_id = 0;
   std::vector<int> dataset_ids;
 };
-Cube read_cube(std::istream &input, std::size_t dataset = 0);
+Cube read_cube(std::istream &input, std::size_t dataset = 0, const std::function<bool()> &cancel = {});
+Cube read_openmx_binary_cube(std::istream &input);
 void write_cube(std::ostream &output, const Cube &cube);
 struct FermiData {
   std::vector<ScalarGrid> bands;
@@ -30,6 +32,7 @@ class Trajectory {
 public:
   explicit Trajectory(std::filesystem::path path, Structure reference = {});
   void refresh();
+  void relocate(const std::filesystem::path &path) { path_ = path; }
   std::size_t size() const { return offsets_.size(); }
   Frame frame(std::size_t index) const;
 

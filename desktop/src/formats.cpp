@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <algorithm>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <locale>
@@ -199,7 +200,7 @@ PlotData read_dos_table(std::istream &in, int channels) {
     throw std::runtime_error("No numerical DOS rows.");
   return p;
 }
-Cube read_cube(std::istream &in, std::size_t dataset) {
+Cube read_cube(std::istream &in, std::size_t dataset, const std::function<bool()> &cancel) {
   in.imbue(std::locale::classic());
   Cube c;
   std::string line, second;
@@ -267,12 +268,63 @@ Cube read_cube(std::istream &in, std::size_t dataset) {
   c.dataset_ids = ids;
   c.dataset_id = ids.empty() ? int(dataset) : ids[dataset];
   c.grid.values.reserve(total);
-  for (std::size_t i = 0; i < total; ++i)
+  for (std::size_t i = 0; i < total; ++i) {
+    if ((i % 4096) == 0 && cancel && cancel()) throw std::runtime_error("Cube loading cancelled.");
     for (std::size_t j = 0; j < nv; ++j) {
       double v = real(in);
       if (j == dataset)
         c.grid.values.push_back(v);
     }
+  }
+  return c;
+}
+Cube read_openmx_binary_cube(std::istream &in) {
+  // Native Windows OpenMX writes two fixed strings, 32-bit counts and raw FP64.
+  auto get = [&](void *bytes, std::size_t n) {
+    if (!in.read(static_cast<char *>(bytes), static_cast<std::streamsize>(n)))
+      throw std::runtime_error("Truncated OpenMX binary Cube.");
+  };
+  auto count32 = [&] {
+    std::int32_t n;
+    get(&n, sizeof(n));
+    return n;
+  };
+  auto scalar = [&] {
+    double value;
+    get(&value, sizeof(value));
+    if (!std::isfinite(value)) throw std::runtime_error("Nonfinite binary Cube data.");
+    return value;
+  };
+  auto xyz = [&] { return Vec3{scalar(), scalar(), scalar()} * bohr_angstrom; };
+  char title[201]{}, comment[200];
+  get(title, 200); get(comment, 200);
+  Cube c;
+  c.grid.name = title;
+  c.dataset_ids = {0};
+  const auto atoms = count32();
+  if (atoms < 0 || atoms > 1000000) throw std::runtime_error("Invalid binary Cube atom count.");
+  c.grid.origin = xyz();
+  for (std::size_t i = 0; i < 3; ++i) {
+    const auto count = count32();
+    if (count <= 0) throw std::runtime_error("Invalid binary Cube grid.");
+    c.grid.n[i] = std::size_t(count);
+    c.grid.steps.a[i] = xyz();
+  }
+  const auto total = grid_count(c.grid.n);
+  if (!c.grid.steps.valid()) throw std::runtime_error("Singular binary Cube axes.");
+  for (int i = 0; i < atoms; ++i) {
+    const auto z = scalar();
+    if (z < 0 || z > 118 || z != std::floor(z)) throw std::runtime_error("Invalid Cube atomic number.");
+    (void)scalar();
+    Atom a;
+    a.species = a.element = atomic_symbol(static_cast<int>(z));
+    a.position = xyz();
+    c.structure.atoms.push_back(a);
+  }
+  c.grid.values.resize(total);
+  get(c.grid.values.data(), total * sizeof(double));
+  for (double v : c.grid.values)
+    if (!std::isfinite(v)) throw std::runtime_error("Nonfinite binary Cube field.");
   return c;
 }
 void write_cube(std::ostream &o, const Cube &c) {

@@ -132,6 +132,16 @@ std::vector<std::string> Document::block(std::string_view key) const {
     throw std::runtime_error("Unterminated block: " + std::string(key));
   return {};
 }
+void Document::apply_mo_defaults() {
+  for (const auto &[key, fallback] : {std::pair{"MO.fileout", "on"},
+                                     {"num.HOMOs", "3"}, {"num.LUMOs", "3"}})
+    if (value(key).empty()) set(key, fallback);
+  const auto points = block("MO.kpoint");
+  if (value("MO.Nkpoint").empty())
+    set("MO.Nkpoint", std::to_string(std::max<std::size_t>(1, points.size())));
+  if (points.empty() && number(value("MO.Nkpoint")) == 1)
+    set_block("MO.kpoint", {"0.0  0.0  0.0"});
+}
 void Document::set(std::string_view key, std::string_view v) {
   if (key.empty() || key.find_first_of(" \t\r\n#<>") != key.npos ||
       v.find_first_of("\r\n") != v.npos)
@@ -459,6 +469,24 @@ std::vector<std::string> Document::problems() const {
           "This OpenMX revision rejects hybrid DFT combined with Hubbard U.");
   }
   try {
+    if (enabled(value("MO.fileout", "on"))) {
+      for (const auto key : {"num.HOMOs","num.LUMOs"}) {
+        const double n = number(value(key, "3"));
+        if (n < 0 || n != std::floor(n) || n > std::numeric_limits<int>::max())
+          errors.emplace_back("出力する軌道数には0以上の整数を指定してください。");
+      }
+      const auto rows = block("MO.kpoint");
+      const auto n = path_count(value("MO.Nkpoint", rows.empty() ? "1" : std::to_string(rows.size())));
+      if (!rows.empty() && std::size_t(n) != rows.size())
+        errors.emplace_back("MO.Nkpointが座標の行数と一致しません。");
+      if (lower(value("scf.EigenvalueSolver","cluster")) == "cluster" && n != 1)
+        errors.emplace_back("Clusterの軌道出力は1つのk点に対応します。");
+      for (const auto &row : rows) {
+        const auto coords = tokens(row);
+        if (coords.size() != 3) throw std::runtime_error("軌道のk点には3つの座標を指定してください。");
+        for (const auto &x : coords) number(x);
+      }
+    }
     const bool band = enabled(value("Band.dispersion", "off"));
     const bool dos = enabled(value("Dos.fileout", "off"));
     const bool gaussian = enabled(value("DosGauss.fileout", "off"));

@@ -16,7 +16,7 @@ def check_spectra(job):
     assert band[20:22]==["G","X"] and band[29:31]==["X","L"]
     assert len(band)==31+60*(4+n)
     for name in ("*.DOS.Gaussian","*.PDOS.Gaussian.atom1","*.PDOS.Gaussian.atom1.s1"):
-        data=next(job.glob("dos-*/"+name)).read_text().splitlines()
+        data=next((job/"dos").glob(name)).read_text().splitlines()
         rows=[list(map(float,line.split())) for line in data if line.strip() and not line.startswith("#")]
         assert len(rows)>10 and all(math.isfinite(x) for row in rows for x in row)
         assert max(row[1] for row in rows)>0
@@ -73,6 +73,10 @@ def main():
                    env=env,timeout=60,check=True)
     deck_text = converted.read_text(encoding="utf-8")
     assert re.search(r"Atoms.Number\s+4\b",deck_text) and "Al7.0-s2p2d1" in deck_text and "Al_PBE19" in deck_text
+    assert re.search(r"MO\.fileout\s+on",deck_text) and re.search(r"num\.HOMOs\s+3",deck_text)
+    assert re.search(r"num\.LUMOs\s+3",deck_text) and re.search(r"MO\.Nkpoint\s+1",deck_text)
+    assert re.search(r"<MO\.kpoint\s+0\.0\s+0\.0\s+0\.0\s+MO\.kpoint>",deck_text)
+    env["OPENMX_VERIFY_SETTINGS"]=str(dest/"settings")
     for name,deck,mode,ranks,maxsteps,expected,frames in [
         ("scf","Methane.dat","nomd",1,1,"complete",1), ("opt","H2O.dat","opt",2,8,"complete",2),
         ("md","H2O_NVE.dat","nve",2,4,"complete",4),
@@ -90,18 +94,20 @@ def main():
         else: source=package/"examples"/deck
         inp=keyword(source.read_text(encoding="utf-8"),"MD.maxIter",maxsteps)
         if name=="cif": inp=keyword(inp,"scf.Kgrid","2 2 2")
-        if name in ("scf", "spectra"):
-            inp = keyword(inp, "MO.fileout", "on")
+        # Start from the GUI defaults for the molecular and periodic MO cases.
+        if name in ("opt", "npt", "scf-limit", "opt-limit"):
+            inp = keyword(inp, "MO.fileout", "off")
         if name=="spectra":
             inp=keyword(keyword(inp,"scf.Kgrid","4 4 4"),"Dos.Kgrid","6 6 6")
             inp += "\n<MO.kpoint\n 0.25 0 0\nMO.kpoint>\n"
         if mode=="opt": inp=keyword(inp,"MD.Opt.criterion","0.02")
         if name=="scf-limit": inp=keyword(inp,"scf.maxIter",1)
-        dat=case/"入力.dat"; dat.write_text(inp,encoding="utf-8")
+        (case/"keep.txt").write_text("personal note", encoding="utf-8")
+        dat=case/"input.dat"; dat.write_text(inp,encoding="utf-8")
         result=subprocess.run([str(package/"OpenMXDesktop.exe"),"--verify-calculation",str(dat),
                                str(case),str(ranks)]+([devices] if devices else []),env=env,cwd=dest,timeout=510)
-        outcomes=list(case.glob("*/result.json"))
-        logs=list(case.glob("*/console.log"))
+        outcomes=list(case.glob("result.json"))
+        logs=list(case.glob("console.log"))
         if (result.returncode == 0) != (expected=="complete") or len(outcomes)!=1:
             tail=logs[0].read_text(errors="replace")[-1800:] if logs else "(no worker log)"
             raise RuntimeError(f"{name}: GUI exit {result.returncode}; "+tail)
@@ -118,9 +124,36 @@ def main():
         timing=json.loads((job/"ui-timing.json").read_text(encoding="utf-8"))
         if timing["elapsedMs"] > 2500 and (timing["timerEvents"] < 5 or timing["maxEventGapMs"] > 2500):
             raise ValueError(f"GUI event loop stalled: {timing}")
+        assert dat.read_text(encoding="utf-8")==inp and (case/"keep.txt").read_text()=="personal note"
         if name in ("scf", "spectra"):
+            labels={label.split()[0] for label in timing["choices"]}
+            assert labels=={"HOMO","HOMO-1","HOMO-2","LUMO","LUMO+1","LUMO+2"}, labels
+            assert ".homo" in timing["autoOrbital"] and timing["autoTriangles"]>0, timing
+            assert ".lumo" in timing["switchedOrbital"] and "_1_r." in timing["switchedOrbital"] and timing["switchedTriangles"]>0, timing
             check_orbitals(job, periodic=name == "spectra")
         if name=="spectra":
             check_spectra(job)
         print(name,status,timing,flush=True)
+        if name == "scf":
+            # A new GUI instance uses the persisted destination despite a different
+            # input location, system name and MO settings. Keep unrelated files.
+            stale = list(case.glob(snapshot["system"]+".*.cube"))
+            prior = case/(snapshot["system"]+".out")
+            rerun = dest/"rerun.dat"
+            rerun.write_text(keyword(keyword(inp, "MO.fileout", "off"), "System.Name", "Second"), encoding="utf-8")
+            args = [str(package/"OpenMXDesktop.exe"), "--verify-calculation", str(rerun), "--saved", str(ranks)]
+            subprocess.run(args + ([devices] if devices else []), env=env, cwd=dest, check=True, timeout=180)
+            assert (case/"Second.out").is_file() and not prior.exists() and all(not p.exists() for p in stale)
+            assert dat.read_text(encoding="utf-8")==inp and (case/"keep.txt").read_text()=="personal note"
+            assert not json.loads((case/"ui-timing.json").read_text())["choices"]
+            assert not list(case.glob(".openmx-run-*"))
+            smaller = keyword(keyword(keyword(rerun.read_text(encoding="utf-8"),"MO.fileout","on"),
+                                      "num.HOMOs",1),"num.LUMOs",0)
+            rerun.write_text(keyword(smaller,"OutData.bin.flag","on"),encoding="utf-8")
+            subprocess.run(args + ([devices] if devices else []), env=env, cwd=dest, check=True, timeout=180)
+            small = json.loads((case/"ui-timing.json").read_text())
+            assert len(small["choices"]) == 1 and small["autoOrbital"].endswith(".cube.bin") and small["autoTriangles"] > 0
+            assert (case/"Second.out").is_file() and not list(case.glob("Second.lumo*.cube*"))
+            assert dat.read_text(encoding="utf-8")==inp and (case/"keep.txt").read_text()=="personal note"
+            print("Rerun used the saved directory, replaced the prior outputs and kept the user's files.", flush=True)
 if __name__=="__main__": main()

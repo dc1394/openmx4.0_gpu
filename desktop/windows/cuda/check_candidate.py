@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as temp:
     app = subprocess.run([str(base/"OpenMXDesktop.exe"), "--verify-calculation",
                           str(base/"examples"/"Methane.dat"), str(root), "1", "2147483647"],
                          env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), timeout=120)
-    results = list(root.glob("*/result.json"))
+    results = list(root.glob("result.json"))
     if app.returncode == 0 or len(results) != 1: raise RuntimeError("Ordinary CUDA launch was blocked before starting OpenMX")
     result = json.loads(results[0].read_text(encoding="utf-8"))
     if result["status"] != "failed" or result.get("cudaSolve") or "OpenMX native CUDA:" not in result.get("cudaError",""):

@@ -85,13 +85,16 @@ it does not validate a calculation engine.
   `OpenMXDos.exe`. The GUI generates total and atomic/orbital-resolved tables
   in a separate results directory, and starts this stage after a successful
   engine process if DOS data exist. The portable integration test runs fcc Ca through SCF, band, total/projected DOS and Fermi-surface output.
+- After convergence, the 3D viewer opens the first HOMO and offers the actual
+  HOMO−n and LUMO+n files by k point, spin and component. New inputs default
+  to three occupied and three unoccupied orbitals at Gamma.
 - Cube scalar fields, multiple dataset selection by orbital ID, positive/negative
   wavefunction surfaces; FermiSurfer grid input and periodic isosurfaces, with
   atomic projection weights and first-Brillouin-zone clipping.
 - A Qt worker thread for process launch, log streaming, trajectory indexing
   and scientific completion checks. The GUI receives bounded log batches and
   complete geometry frames while remaining available for 3D interaction.
-- A bundled-runtime-only launcher, isolated per-run input/data snapshots,
+- A bundled-runtime-only launcher, a persistent output folder, input/data snapshots,
   checksums, logs, MPI/OpenMP/CUDA resource settings, and Windows Job Object
   cancellation of the owned MPI process tree. The launcher reads SCF flags, maximum
   force, time steps and physical outputs independently of the process exit code.
@@ -108,9 +111,10 @@ denote a half-grid shift.
 
 The CPU runtime is built in [windows/engine](windows/engine). It uses the full
 OpenMX application, MS-MPI, OpenMP, OpenBLAS, ScaLAPACK and FFTW. The GUI
-creates one job directory and stages the input and the PAO/VPS tables referenced
-by that input. It runs `openmx_cpu.exe input.dat -nt T` directly or through the
-included `mpiexec -n P`. Each run preserves its original input and exact run
+stages the input and the referenced PAO/VPS tables in a private work directory.
+At completion it replaces the previously generated files in the selected folder.
+Input snapshots live under `OpenMX-inputs/`; other user files are preserved. It runs `openmx_cpu.exe input.dat -nt T` directly or through the
+included `mpiexec -n P`. The current result includes its original input and exact run
 parameters. The optimization viewer selects the last geometry; MD playback
 uses the structures and cells recorded by OpenMX.
 

@@ -2,6 +2,7 @@
 #include "mainwindow.hpp"
 #include "gpucheck.hpp"
 #include <QApplication>
+#include <QSettings>
 #include <QStyleFactory>
 #include <iostream>
 
@@ -13,6 +14,13 @@ int main(int argc, char **argv) {
   app.setStyle(QStyleFactory::create("Fusion"));
   if (app.arguments().value(1)=="--check-cuda")
     return openGpuCheck(app.arguments().value(2));
+  if (app.arguments().value(1) == "--verify-calculation") {
+    const auto settings = qEnvironmentVariable("OPENMX_VERIFY_SETTINGS");
+    if (!settings.isEmpty()) {
+      QSettings::setDefaultFormat(QSettings::IniFormat);
+      QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings);
+    } else app.setApplicationName("OpenMX Desktop Validation");
+  }
   MainWindow window;
   if (app.arguments().size() == 4 && app.arguments()[1] == "--convert-cif")
     return window.newCifInput(app.arguments()[2], app.arguments()[3]) ? 0 : 1;

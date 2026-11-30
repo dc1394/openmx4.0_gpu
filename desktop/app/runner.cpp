@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "runner.hpp"
+#include "resultfiles.hpp"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -115,9 +116,7 @@ Runner::Runner(QObject *parent)
             }
 #endif
             const int exitCode = status == QProcess::NormalExit ? code : -1;
-            const bool complete = assess(exitCode, stopped_);
-            if (finished)
-              finished(exitCode, stopped_, complete);
+            finish(exitCode, stopped_);
           });
   connect(&process_, &QProcess::errorOccurred, this,
           [this](QProcess::ProcessError error) {
@@ -128,9 +127,7 @@ Runner::Runner(QObject *parent)
               trajectoryTimer_.stop();
               flushPreview();
               log_.close();
-              assess(-1, false);
-              if (finished)
-                finished(-1, false, false);
+              finish(-1, false);
             }
           });
 }
@@ -280,11 +277,10 @@ void Runner::start(const Document &original, const RunOptions &options) {
   systemName_.replace(QRegularExpression("[^A-Za-z0-9_-]"), "_");
   if (systemName_.isEmpty())
     systemName_ = "openmx";
-  const QString runId =
-      QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz") + "-" +
-      QUuid::createUuid().toString(QUuid::Id128).left(8);
-  directory_ =
-      QDir(options.outputRoot).absoluteFilePath(systemName_ + "-" + runId);
+  destination_ = QDir(options.outputRoot).absolutePath();
+  work_ = std::make_unique<QTemporaryDir>(QDir(destination_).filePath(".openmx-run-XXXXXX"));
+  if (!work_->isValid()) fail(QStringLiteral("計算用の一時フォルダーを作成できません。"));
+  directory_ = work_->path();
   if (!QDir().mkpath(directory_ + "/data/PAO") ||
       !QDir().mkpath(directory_ + "/data/VPS"))
     fail(QString::fromUtf8("計算フォルダーを作成できません。"));
@@ -355,8 +351,8 @@ void Runner::start(const Document &original, const RunOptions &options) {
   args << "input.dat" << "-nt" << QString::number(options.threads);
   process_.setArguments(args);
   if (output)
-    output(QString::fromUtf8("計算フォルダー: ") + directory_ + "\n");
-  if (prepared) prepared(directory_, systemName_);
+    output(QString::fromUtf8("計算結果の保存先: ") + destination_ + "\n");
+  if (prepared) prepared(destination_, systemName_);
   previewTimer_.start();
   trajectoryTimer_.start();
   process_.start();
@@ -485,6 +481,26 @@ bool Runner::assess(int code, bool stopped) {
   try { save(directory_ + "/result.json", QJsonDocument(result).toJson()); }
   catch (const std::exception &e) { if (output) output(QString::fromUtf8(e.what()) + "\n"); }
   return state == "complete" || state == "finished";
+}
+void Runner::finish(int code, bool stopped) {
+  bool complete = assess(code, stopped);
+  try {
+    publishResultFiles(directory_, destination_);
+    directory_ = destination_;
+    if (trajectory_ && trajectory_->size() && trajectoryReady) {
+      trajectory_->relocate(QFileInfo(directory_ + "/" + systemName_ + ".md").filesystemFilePath());
+      auto last = std::make_shared<Frame>(trajectory_->frame(trajectory_->size() - 1));
+      trajectoryReady(std::make_shared<Trajectory>(*trajectory_), std::move(last));
+    }
+  } catch (const std::exception &error) {
+    work_->setAutoRemove(false);
+    complete = false;
+    resultMessage_ = QString::fromUtf8(error.what()) + QStringLiteral(" 今回の計算フォルダー: ") + work_->path();
+    if (output) output(resultMessage_ + "\n");
+    if (prepared) prepared(work_->path(), systemName_);
+  }
+  work_.reset();
+  if (finished) finished(code, stopped, complete);
 }
 void Runner::stop() {
   if (!running())

@@ -3,6 +3,7 @@
 #include "runner.hpp"
 #include "view.hpp"
 #include <QMainWindow>
+#include <QLockFile>
 #include <QMap>
 #include <QPointer>
 #include <QTimer>
@@ -52,10 +53,17 @@ private:
   void setPlot(PlotView *view, QListWidget *legend,
                openmx::desktop::PlotData data, bool dos);
   void generateSurface();
+  void loadCube(const QString &path, int dataset = 0, bool chooseDataset = true);
+  void clearOrbitalView(bool clearChoices = false);
+  void selectOrbital(const QString &path);
+  void populateOrbitals(const QStringList &files, const QString &system);
+
   void displayFrame(const openmx::desktop::Frame &data, int index);
   void showFrame(int frame);
-  void scanResults(const QString &directory);
+  void scanResults(const QString &directory, const QString &system = {});
   void run();
+  bool chooseOutputDirectory();
+  void lockOutputDirectory(const QString &directory);
   void startCalculation(const openmx::desktop::Document &doc, const RunOptions &options);
   void generateDos(const QString &metadata = {});
   void updateRuntimeStatus();
@@ -67,7 +75,9 @@ private:
   QCheckBox *addCheck(QFormLayout *, const QString &key, const QString &label);
   QWidget *blockEditor(const QString &key, const QString &label);
   void appendLog(const QString &text);
-  QString inputPath_, suggestedPath_, resultsDir_;
+  QString inputPath_, suggestedPath_, resultsDir_, outputDirectory_;
+  std::unique_ptr<QLockFile> outputLock_;
+  bool runWantsOrbitals_ = false;
   std::string lastFunctional_;
   QMap<QString, QWidget *> fields_;
   QMap<QString, QString> defaults_;
@@ -90,6 +100,11 @@ private:
   QLabel *runtime_ = nullptr;
   QLabel *frameInfo_ = nullptr;
   QLabel *surfaceInfo_ = nullptr;
+  QComboBox *orbitalChoice_ = nullptr;
+  QString cubePath_;
+  quint64 cubeRequest_ = 0;
+  bool cubeLoading_ = false;
+  std::shared_ptr<std::atomic_bool> cubeReadCancel_;
   QComboBox *backend_ = nullptr;
   QSpinBox *ranks_ = nullptr;
   QSpinBox *threads_ = nullptr;

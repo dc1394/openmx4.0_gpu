@@ -46,6 +46,41 @@ std::string minimal() {
 } // namespace
 int main() {
   std::vector<std::pair<std::string, std::function<void()>>> tests;
+  tests.push_back({"MO defaults round-trip without replacing explicit values", [] {
+    Document d(minimal());
+    d.apply_mo_defaults();
+    require(d.value("MO.fileout") == "on" && d.value("num.HOMOs") == "3" && d.value("num.LUMOs") == "3" &&
+            d.value("MO.Nkpoint") == "1" && d.block("MO.kpoint") == std::vector<std::string>{"0.0  0.0  0.0"},
+            "Missing GUI MO defaults.");
+    const auto text = d.text();
+    d.apply_mo_defaults();
+    require(text == d.text(), "MO defaults are not idempotent.");
+    Document imported("MO.fileout off\nnum.LUMOs 0\n<MO.kpoint\n0 0 0\n.5 .5 0\nMO.kpoint>\n");
+    imported.apply_mo_defaults();
+    require(imported.value("MO.fileout") == "off" && imported.value("num.LUMOs") == "0" &&
+            imported.value("MO.Nkpoint") == "2" && imported.block("MO.kpoint")[1] == ".5 .5 0", "Explicit MO controls changed.");
+  }});
+  tests.push_back({"OpenMX binary MO Cube", [] {
+    std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
+    std::string comments(400, '\0'); stream.write(comments.data(), 400);
+    auto put = [&](auto x){ stream.write(reinterpret_cast<const char*>(&x), sizeof(x)); };
+    put(std::int32_t{1});
+    for (double x : {1.,0.,0.}) put(x);
+    for (int i = 0; i < 3; ++i) {
+      put(std::int32_t{2});
+      for (int j = 0; j < 3; ++j) put(i == j ? .5 : 0.);
+    }
+    for (double x : {6.,0.,1.,2.,3.}) put(x);
+    for (int i=0; i<8; ++i) put(double(i)-3.);
+    stream.seekg(0);
+    const auto c = read_openmx_binary_cube(stream);
+    require(c.structure.atoms[0].element == "C" && c.grid.values.size()==8 && c.grid.values[0]==-3 &&
+            c.grid.values[7]==4, "Binary field was not preserved.");
+    near(c.grid.origin.x, bohr_angstrom);
+    near(c.structure.atoms[0].position.z, 3*bohr_angstrom);
+    std::istringstream bad(stream.str().substr(0,505));
+    rejects([&]{ (void)read_openmx_binary_cube(bad); });
+  }});
   tests.push_back(
       {"functional families preserve coordinates, basis and comments", [] {
          Document d(minimal());

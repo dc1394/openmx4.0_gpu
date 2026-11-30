@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QThread>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <openmx/desktop/formats.hpp>
 #include <QProcess>
@@ -50,6 +51,7 @@ private:
   void flushPreview();
   void pollTrajectory();
   bool assess(int code, bool stopped);
+  void finish(int code, bool stopped);
   void *windowsJob_ = nullptr;
   QProcess process_;
   QFile log_;
@@ -59,7 +61,8 @@ private:
   std::unique_ptr<openmx::desktop::Trajectory> trajectory_;
   openmx::desktop::Structure reference_;
   QStringDecoder decoder_{QStringDecoder::Utf8};
-  QString directory_, systemName_, resultMessage_, mode_;
+  QString directory_, destination_, systemName_, resultMessage_, mode_;
+  std::unique_ptr<QTemporaryDir> work_;
   double forceCriterion_ = 0;
   int plannedSteps_ = 1;
   bool normalBanner_ = false, cudaRun_ = false, deviceSolve_ = false;

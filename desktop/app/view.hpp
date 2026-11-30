@@ -12,6 +12,7 @@ public:
                     bool editable = false);
   void setSurface(std::vector<openmx::desktop::Triangle> triangles);
   void clearSurface();
+  std::size_t surfaceTriangleCount() const { return mesh_.size(); }
   void resetView();
   void setSelected(int atom);
   const openmx::desktop::Structure &structure() const { return structure_; }
