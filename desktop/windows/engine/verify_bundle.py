@@ -82,6 +82,7 @@ def main():
     for name,deck,mode,ranks,maxsteps,expected,frames in [
         ("scf","Methane.dat","nomd",1,1,"complete",1), ("opt","H2O.dat","opt",2,8,"complete",2),
         ("md","H2O_NVE.dat","nve",2,4,"complete",4),
+        ("nvt","H2O_NVT.dat","nvt_vs",2,2,"complete",2),
         ("npt","Si_NPT.dat","npt_vs_wv",2,3,"complete",3),
         ("cif","cif","nomd",2,1,"complete",1),
         ("spectra","Ca_spectra.dat","nomd",2,1,"complete",1),
@@ -140,9 +141,15 @@ def main():
             check_spectra(job)
         if name=="cif":
             assert not timing["choices"] and not list(job.glob("*.homo*.cube*"))
-        if name in ("scf","opt-limit","md"):
-            more = {"scf":None,"opt-limit":8,"md":6}[name]
+        if name in ("scf","scf-limit","opt-limit","md","nvt","npt"):
+            if name == "scf":
+                # The preceding GUI release persisted the destination only.
+                for settings_file in (dest/"settings").rglob("*.ini"):
+                    lines = settings_file.read_bytes().splitlines(keepends=True)
+                    settings_file.write_bytes(b"".join(l for l in lines if b"lastResults" not in l))
+            more = {"scf":None,"scf-limit":None,"opt-limit":8,"md":6,"nvt":4,"npt":4}[name]
             restart_env = dict(env)
+            if name=="scf-limit": restart_env["OPENMX_VERIFY_SCF_ITERATIONS"]="100"
             if more: restart_env["OPENMX_VERIFY_TARGET_STEP"] = str(more)
             before = next(job.glob("*.md")).read_text().splitlines()
             cmd = [str(package/"OpenMXDesktop.exe"), "--verify-calculation", "--resume", "--saved", str(ranks)]
@@ -154,7 +161,14 @@ def main():
                 raise AssertionError(f"Resume {name}, {report}, return {restarted.returncode}, "
                                      f"restart messages {[l for l in details.splitlines() if 'restart' in l.lower()][-12:]}, {details[-1100:]}")
             assert report["status"]=="complete" and json.loads((job/"ui-timing.json").read_text())["restored"]
-            assert report["frames"]==({"scf":1,"opt-limit":2,"md":6}[name]), report
+            assert report["frames"]==({"scf":1,"scf-limit":1,"opt-limit":2,"md":6,"nvt":4,"npt":4}[name]), report
+            if name in ("nvt","npt"):
+                trajectory = next(job.glob("*.md")).read_text().splitlines()
+                times = [float(l.split("time=")[1].split()[0]) for l in trajectory if "time=" in l]
+                assert len(times)==4 and all(y>x for x,y in zip(times,times[1:])), times
+                if name=="npt":
+                    records = [l.split() for l in next(job.glob("*.npt.ene")).read_text().splitlines() if l.strip() and not l.startswith("#")]
+                    assert [int(r[0]) for r in records]==[1,2,3,4] and all(float(r[2])>0 for r in records)
             if name=="md":
                 after = next(job.glob("*.md")).read_text().splitlines()
                 first_three = 3*(int(before[0])+2)
@@ -190,6 +204,12 @@ def main():
             assert dat.read_text(encoding="utf-8")==inp and (case/"keep.txt").read_text()=="personal note"
             assert not json.loads((case/"ui-timing.json").read_text())["choices"]
             assert not list(case.glob(".openmx-run-*"))
+            # Enable an output in the restored GUI after a plain SCF.
+            resume_args = [str(package/"OpenMXDesktop.exe"),"--verify-calculation","--resume","--saved",str(ranks)]
+            subprocess.run(resume_args+([devices] if devices else []), env=dict(env,OPENMX_VERIFY_ENABLE_MO="1"),
+                           cwd=dest,check=True,timeout=180)
+            enabled=json.loads((case/"ui-timing.json").read_text())
+            assert enabled["restored"] and len(enabled["choices"])==6 and enabled["autoTriangles"]>0
             smaller = keyword(keyword(keyword(rerun.read_text(encoding="utf-8"),"MO.fileout","on"),
                                       "num.HOMOs",1),"num.LUMOs",0)
             rerun.write_text(keyword(smaller,"OutData.bin.flag","on"),encoding="utf-8")

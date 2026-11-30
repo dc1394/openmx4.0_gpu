@@ -164,7 +164,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
     if (!updating_) {
       modified_ = true;
       geometryValid_ = false;
-      structureView_->setStructure({}, false);
+      if (!trajectory_) structureView_->setStructure({}, false);
       parseDelay_.start();
       updateRuntimeStatus();
     }
@@ -1213,7 +1213,7 @@ void MainWindow::applyStructure() {
     d.set_structure(s);
     clearOrbitalView(true);
     latestFrame_.reset();
-    trajectory_.reset();
+    ++trajectoryRequest_; loadingTrajectory_ = false; trajectory_.reset();
     cube_.reset();
     clearFermiView();
     structureView_->clearSurface();
@@ -1276,9 +1276,12 @@ bool MainWindow::newCifInput(const QString &path, const QString &saveTo) {
       writeFile(saveTo, QByteArray::fromStdString(doc.text()));
     }
     canResume_ = false; sessionDir_.clear(); sessionId_.clear();
+    resultFiles_->clear(); resultsDir_.clear(); runStructure_ = {};
+    setPlot(bandView_,bandLegend_,{},false);
+    setPlot(dosView_,dosLegend_,{},true);
     inputPath_ = saveTo;
     suggestedPath_ = info.dir().filePath(info.completeBaseName() + ".dat");
-    latestFrame_.reset(); trajectory_.reset(); clearOrbitalView(true); clearFermiView();
+    latestFrame_.reset(); ++trajectoryRequest_; loadingTrajectory_ = false; trajectory_.reset(); clearOrbitalView(true); clearFermiView();
     animation_.stop(); structureView_->clearSurface();
     frames_->setRange(0, 0);
     frameInfo_->setText(QStringLiteral("入力構造"));
@@ -1305,13 +1308,16 @@ void MainWindow::openInput(const QString &path) {
     raw_->setPlainText(QString::fromStdString(d.text()));
     updating_ = false;
     canResume_ = false; sessionDir_.clear(); sessionId_.clear();
+    resultFiles_->clear(); resultsDir_.clear(); runStructure_ = {};
+    setPlot(bandView_,bandLegend_,{},false);
+    setPlot(dosView_,dosLegend_,{},true);
     inputPath_ = path;
     clearOrbitalView(true);
     frames_->setRange(0,0);
     frameInfo_->setText(QStringLiteral("入力構造"));
     suggestedPath_.clear();
     latestFrame_.reset();
-    trajectory_.reset();
+    ++trajectoryRequest_; loadingTrajectory_ = false; trajectory_.reset();
     cube_.reset();
     clearFermiView();
     animation_.stop();
@@ -1378,7 +1384,7 @@ void MainWindow::importStructure() {
     initialize_species(s, d.value("scf.XcType", "GGA-PBE"));
     d.set_structure(s);
     latestFrame_.reset();
-    trajectory_.reset();
+    ++trajectoryRequest_; loadingTrajectory_ = false; trajectory_.reset();
     clearOrbitalView(true);
     clearFermiView();
     structureView_->clearSurface();
@@ -1427,19 +1433,45 @@ void MainWindow::setPlot(PlotView *view, QListWidget *legend, PlotData data,
   }
   view->fit();
 }
+void MainWindow::loadTrajectory(const QString &path) {
+  animation_.stop();
+  const auto request = ++trajectoryRequest_;
+  const auto reference = runStructure_.atoms.empty() ? inputStructure_ : runStructure_;
+  loadingTrajectory_ = true;
+  views_->setCurrentWidget(structurePage_);
+  frameInfo_->setText(QStringLiteral("軌跡を読み込み中…"));
+  struct Loaded { TrajectorySnapshot trajectory; FrameSnapshot last; QString error; };
+  auto *watcher = new QFutureWatcher<Loaded>(this);
+  connect(watcher, &QFutureWatcher<Loaded>::finished, this, [this,watcher,request] {
+    const auto loaded = watcher->result();
+    watcher->deleteLater();
+    if (request != trajectoryRequest_) return;
+    loadingTrajectory_ = false;
+    if (!loaded.error.isEmpty()) { frameInfo_->setText(loaded.error); return; }
+    trajectory_ = loaded.trajectory;
+    latestFrame_ = loaded.last;
+    const QSignalBlocker block(frames_);
+    frames_->setRange(0,int(trajectory_->size())-1);
+    frames_->setValue(frames_->maximum());
+    displayFrame(*latestFrame_,frames_->maximum());
+    structureView_->resetView();
+  });
+  watcher->setFuture(QtConcurrent::run([path,reference] {
+    Loaded loaded;
+    try {
+      auto indexed = std::make_shared<Trajectory>(QFileInfo(path).filesystemFilePath(),reference);
+      if (!indexed->size()) throw std::runtime_error("軌跡に完了したステップがありません。");
+      loaded.last = std::make_shared<Frame>(indexed->frame(indexed->size()-1));
+      loaded.trajectory = std::move(indexed);
+    } catch (const std::exception &e) { loaded.error = QString::fromUtf8(e.what()); }
+    return loaded;
+  }));
+}
 void MainWindow::openResult(const QString &path) {
   try {
     if (path.endsWith(".md", Qt::CaseInsensitive) ||
         path.endsWith(".xyz", Qt::CaseInsensitive)) {
-      animation_.stop();
-      latestFrame_.reset();
-      trajectory_ = std::make_shared<Trajectory>(
-          std::filesystem::path(path.toStdWString()),
-          runStructure_.atoms.empty() ? inputStructure_ : runStructure_);
-      frames_->setRange(0, std::max(0, int(trajectory_->size()) - 1));
-      frames_->setValue(frames_->maximum());
-      showFrame(frames_->value());
-      views_->setCurrentWidget(structurePage_);
+      loadTrajectory(path);
       return;
     }
     if (path.endsWith(".Band", Qt::CaseInsensitive)) {
@@ -1796,10 +1828,10 @@ void MainWindow::updateRuntimeStatus() {
   devices_->setEnabled(backend_->currentIndex() == 1);
 }
 bool MainWindow::chooseOutputDirectory() {
+  if (runner_.running() || postProcess_) return false;
   const auto path = QFileDialog::getExistingDirectory(this, QStringLiteral("計算結果の保存先（次回も使用）"),
       outputDirectory_.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) : outputDirectory_);
   if (path.isEmpty()) return false;
-  if (runner_.running() || postProcess_) return false;
   outputDirectory_ = QDir(path).absolutePath();
   QSettings().setValue("calculation/outputDirectory", outputDirectory_);
   run_->setToolTip(QDir::toNativeSeparators(outputDirectory_));
@@ -1832,6 +1864,9 @@ bool MainWindow::restoreCalculation(const QString &directory) {
     const Document source(readText(saved.source).toStdString());
     (void)source.structure();
     openInput(saved.source);
+    outputDirectory_ = saved.directory;
+    QSettings().setValue("calculation/outputDirectory", outputDirectory_);
+    run_->setToolTip(QDir::toNativeSeparators(outputDirectory_));
     // Keep the saved calculation's managed snapshot immutable when editing.
     inputPath_.clear();
     suggestedPath_ = QDir(directory).filePath(saved.system + "-edited.dat");
@@ -1867,12 +1902,11 @@ void MainWindow::openResultsDirectory(const QString &directory) {
     if (answer == QMessageBox::Cancel) return;
     if (answer == QMessageBox::Save) { saveInput(); if (modified_) return; }
   }
-  if (restoreCalculation(directory)) {
-    outputDirectory_ = QDir(directory).absolutePath();
-    QSettings().setValue("calculation/outputDirectory", outputDirectory_);
-    run_->setToolTip(QDir::toNativeSeparators(outputDirectory_));
+  if (!restoreCalculation(directory)) {
+    canResume_ = false;
+    sessionDir_.clear();
+    sessionId_.clear();
     updateRuntimeStatus();
-  } else {
     clearOrbitalView(true);
     clearFermiView();
     scanResults(directory);
@@ -1924,7 +1958,7 @@ void MainWindow::startCalculation(const Document &original, const RunOptions &op
   clearOrbitalView(true);
   animation_.stop();
   latestFrame_.reset();
-  trajectory_.reset();
+  ++trajectoryRequest_; loadingTrajectory_ = false; trajectory_.reset();
   cube_.reset();
   clearFermiView();
   structureView_->clearSurface();
@@ -1945,10 +1979,21 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   if (outputDirectory_.isEmpty() || !QDir(outputDirectory_).exists()) return false;
   const bool resume = input == "--resume";
   if (resume) {
+    QElapsedTimer indexTime;
+    indexTime.start();
+    while (loadingTrajectory_ && indexTime.elapsed()<30000)
+      QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 50);
     if (!canResume_ || !trajectory_ || !trajectory_->size() || int(trajectory_->size()) != savedSteps_ ||
         frames_->value() != savedSteps_-1 || resultFiles_->count()==0 || log_->toPlainText().isEmpty() ||
         ranks_->value()!=ranks || threads_->value()!=2 ||
         backend_->currentIndex() != (devices.isEmpty()?0:1)) return false;
+    if (qEnvironmentVariableIsSet("OPENMX_VERIFY_ENABLE_MO")) {
+      auto *mo = qobject_cast<QCheckBox *>(fields_["MO.fileout"]);
+      if (mo->isChecked()) return false;
+      mo->click();
+    }
+    const auto scfMax = qEnvironmentVariable("OPENMX_VERIFY_SCF_ITERATIONS");
+    if (!scfMax.isEmpty()) editScalar("scf.maxIter",scfMax);
     const auto target = qEnvironmentVariable("OPENMX_VERIFY_TARGET_STEP");
     if (!target.isEmpty()) editScalar("MD.maxIter",target);
   } else openInput(input);
@@ -2271,7 +2316,10 @@ bool MainWindow::smokeTest() {
     if (!QFileInfo::exists(path))
       return false;
     openInput(path);
-    if (!geometryValid_ || inputStructure_.atoms.size() != 5)
+    if (!geometryValid_ || inputStructure_.atoms.size() != 5 ||
+        qobject_cast<QCheckBox *>(fields_["MO.fileout"])->isChecked() ||
+        !orbitalPage_->isAncestorOf(orbitalChoice_) || !fermiPage_->isAncestorOf(fermiChoice_) ||
+        structurePage_->isAncestorOf(iso_) || structurePage_->isAncestorOf(surfaceBand_))
       return false;
     for (const auto &species : inputStructure_.species) {
       const auto *standard = standard_basis(species.potential);

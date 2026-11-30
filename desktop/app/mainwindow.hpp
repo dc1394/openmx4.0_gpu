@@ -65,6 +65,9 @@ private:
   void selectOrbital(const QString &path);
   void populateOrbitals(const QStringList &files, const QString &system);
 
+  void loadTrajectory(const QString &path);
+  quint64 trajectoryRequest_ = 0;
+  bool loadingTrajectory_ = false;
   void displayFrame(const openmx::desktop::Frame &data, int index);
   void showFrame(int frame);
   void scanResults(const QString &directory, const QString &system = {});

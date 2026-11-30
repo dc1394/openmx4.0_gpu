@@ -44,6 +44,6 @@ void openmx_windows_save_boundary(const char *input, const char *system) {
         if (ok && GetLastError()!=ERROR_NO_MORE_FILES) ok=FALSE;
         FindClose(files);
         if (!ok) return;
-    } else if (GetLastError()!=ERROR_FILE_NOT_FOUND) return;
+    } else if (GetLastError()!=ERROR_FILE_NOT_FOUND && GetLastError()!=ERROR_PATH_NOT_FOUND) return;
     CopyFileA(input,"OpenMX-boundary/state.dat",FALSE);
 }

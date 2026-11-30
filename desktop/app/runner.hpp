@@ -61,7 +61,7 @@ private:
   std::unique_ptr<openmx::desktop::Trajectory> trajectory_;
   openmx::desktop::Structure reference_;
   QStringDecoder decoder_{QStringDecoder::Utf8};
-  QString directory_, destination_, systemName_, resultMessage_, mode_;
+  QString directory_, destination_, systemName_, resultMessage_, mode_, resultStatus_;
   std::unique_ptr<QTemporaryDir> work_;
   double forceCriterion_ = 0;
   int plannedSteps_ = 1, prefixFrames_ = 0;

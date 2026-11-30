@@ -112,7 +112,7 @@ int prepareContinuation(const SavedCalculation &s, Document &deck, const QString
   // Most fixed-cell integrators suppress the last drift. Restart immediately before
   // that step, then join the histories without duplicating the boundary frame.
   bool replay = false;
-  if (moving && !npt && !boundary.isEmpty()) {
+  if (moving && !npt && !boundary.isEmpty() && (last > 1 || !mode.starts_with("nv"))) {
     Document before(readSmall(boundary).toStdString());
     const int at = QString::fromStdString(before.value("MD.Current.Iter","0")).toInt();
     if (prefix == last && at == last - 1) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "resultfiles.hpp"
+#include <openmx/desktop/document.hpp>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
@@ -56,6 +57,22 @@ QJsonObject oldDesktopInventory(const QDir &root) {
   for (const QString &ext : QStringList{"out","md","ene","npt.ene","Band","Dos.val","Dos.vec","xyz"})
     engine << name + "." + ext;
   engine += root.entryList({name+".*.cube", name+".*.cub", name+"*.frmsf", name+".*.cube.bin"}, QDir::Files);
+  // Older GUI builds put all engine outputs directly in a per-run folder.
+  // Keep root input.dat/source.dat intact and recognize their native checkpoint separately.
+  const auto snapshot = root.filePath("input.dat#");
+  QFile checkpoint(snapshot);
+  if (checkpoint.open(QIODevice::ReadOnly) && checkpoint.size() <= 16000000) {
+    const openmx::desktop::Document deck(checkpoint.readAll().toStdString());
+    if (QString::fromStdString(deck.value("System.Name")) == name) engine << "input.dat#";
+  }
+  for (const QString &ext : {"crd","xyz","xyz2","bulk.xyz","scfout","tden.cube","sden.cube",
+                             "v0.cube","v1.cube","vHart.cube","dden.cube","EvsLC","frac","xyz_ang","xyz_au"})
+    engine << name + "." + ext;
+  const QString rst = name + "_rst";
+  const QDir saved(root.filePath(rst));
+  const auto parts = saved.entryList({name+".rst*", name+".crst*", name+".adrst*", name+".cc"},
+                                      QDir::Files | QDir::NoSymLinks);
+  for (const auto &part : parts) engine << rst + "/" + part;
   return {{"engine", QJsonArray::fromStringList(engine)}};
 }
 void moveFile(const QString &from, const QString &to) {

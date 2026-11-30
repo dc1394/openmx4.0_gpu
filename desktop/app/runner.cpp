@@ -494,6 +494,7 @@ bool Runner::assess(int code, bool stopped) {
   }
   if (records > 0 && intact)
     resultMessage_ += QString::fromUtf8(" 最終全エネルギー %1 Ha。").arg(energy,0,'g',12);
+  resultStatus_ = state;
   QJsonObject result{{"status",state},{"processExitCode",code},{"frames",frames},
                      {"unconvergedScfFrames",unconverged},{"normalEnd",normalBanner_}};
   if (!resumeFrom_.isEmpty()) result.insert("readRestart", restartFound_ && !restartRejected_);
@@ -515,7 +516,7 @@ void Runner::finish(int code, bool stopped) {
       pollTrajectory();
     }
     complete = assess(code, stopped);
-    if (!resumeFrom_.isEmpty() && resultMessage_.startsWith(QStringLiteral("計算を完了できませんでした")))
+    if (!resumeFrom_.isEmpty() && resultStatus_ == "failed")
       fail(resultMessage_);
     publishResultFiles(directory_, destination_);
     directory_ = destination_;
