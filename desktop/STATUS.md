@@ -10,7 +10,7 @@ The requested deliverable is **not complete** until all rows below pass.
 | Area | Current state | Required evidence |
 |---|---|---|
 | Independent input/geometry/result code | 40 native C++ cases pass; native DOS analytic regression passes | Upstream examples and analytic geometry/normalization checks |
-| Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass, including the CIF, basis and band-path regressions | [Windows build](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141553872043) |
+| Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass, including the CIF, basis and band-path regressions | [Windows build](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46330731809/job/141559715780) |
 | Native CPU numerical core | Actual scalar core and host DLL build; C ABI, context lifetime and analytic Bessel checks pass | Windows UCRT64 CI run 46253672620; not the full application |
 | CPU SCF and forces | Methane energy and every force component match on one and two MPI ranks | Match upstream energy and every force component |
 | CUDA SCF and forces | Native FP64 device eigensolver implemented; physical end-to-end check outstanding | Same comparisons on RTX 4070 Ti; actual CUDA execution verified |
@@ -18,9 +18,9 @@ The requested deliverable is **not complete** until all rows below pass.
 | Optimization and NVE/NVT/NPT | Water relaxation, four-frame NVE and NVT, and variable-cell Si NPT pass on native Windows and Linux | Final structures, per-step cells, energies, temperatures, stress and constraints checked |
 | Noncollinear/SOC/+U/hybrids | HMn collinear and Cr2 noncollinear LSDA-CA with SOC and DFT+U reproduce reference energies, forces and spin populations; hybrids unverified | Native numerical regressions for each supported physical mode |
 | Bands/DOS/PDOS/Fermi surfaces | fcc Ca SCF produces 14 bands along Γ–X–L, nonzero total and atom/orbital-resolved DOS, and a band crossing the Fermi energy on a 6³ output mesh | [Deployed Qt calculation](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141555074591), plus collinear parser fixtures |
-| MO output | Output settings and Cube viewer with dataset selection implemented | Native export at requested k points; arbitrary output band selection and complex/spinor components |
+| MO output | Deployed Qt runs write methane HOMO/LUMO and real and imaginary HOMO/LUMO Cube files at k=(0.25,0,0) in fcc Ca. Smoke checks verify each grid size and finite values. | [Native calculation](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46330731809/job/141562053053); arbitrary band selection and spinor verification remain open |
 | CIF to native SCF | fcc Al in Fm-3m expands from one site to four atoms, writes a Standard-basis .dat and converges using two MPI ranks | [Deployed Qt calculation](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141555074591) |
-| Portable complete ZIP | [CPU](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/artifacts/15337422202) and [CPU + NVIDIA](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/artifacts/15337905391), including the MPI runtime and PAO/VPS data | End-to-end CUDA numerical results still require physical NVIDIA hardware |
+| Portable complete ZIP | [CPU](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46330731809/artifacts/15337194876) and [CPU + NVIDIA](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46330731809/artifacts/15337694194), including the MPI runtime and PAO/VPS data | End-to-end CUDA numerical results still require physical NVIDIA hardware |
 
 ## Native engine work
 
@@ -63,8 +63,8 @@ The [Windows CUDA implementation](windows/cuda/README.md) has a real
 cuSOLVERDn/cuSOLVERMg dense eigensolver path. The remaining requirement is to
 qualify native calculations and the portable Qt package on physical NVIDIA
 devices. At least two are required to publish support for multiple GPUs.
-The [CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/artifacts/15337905391) supports direct CUDA
-launches and optional offline qualification. The [GPU-less package check](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141555887052)
+The [CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46330731809/artifacts/15337694194) supports direct CUDA
+launches and optional offline qualification. The [GPU-less package check](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46330731809/job/141563027193)
 loads the packaged CUDA libraries, starts OpenMX from the Qt launcher and
 checks its missing-device diagnosis. See the [Japanese instructions](GPU-CHECK-ja.md)
 for physical testing.
@@ -88,6 +88,7 @@ itself is not proof of SCF or geometry convergence. GUI smoke tests and analytic
 file fixtures are not proof that native OpenMX runs or that GPU acceleration
 works. Multi-GPU support needs a machine with at least two GPUs.
 
+- 2026-11-30: The [released portable build](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46330731809/job/141562053053) passed CIF source-file protection, Al CIF to two-rank SCF, Ca spectra and molecular/bulk orbital export. Maximum observed Qt event gaps in this run were 48 ms (methane SCF), 49 ms (water relaxation), 67 ms (water NVE) and 955 ms (Si NPT).
 - 2026-11-30: Converted three published COD structures to OpenMX input using the native C++ core. The conventional cells retain Si₄C₄ (1011031), MgI₂ (2013551), and FeN₄ (2242624), matching the formula and Z in each CIF. In MgI₂ the rounded special position (0.3333, 0.6667, z) expands to two iodine atoms. The importer averages periodic copies of the same asymmetric site and checks reported site multiplicities. [CIF fixtures](https://github.com/project-gemmi/gemmi/tree/6b9910a51c3f41bda204012bed9329aa01ba2442/tests)
 - 2026-11-30: In the [Windows deployment test](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141555074591), the longest observed GUI timer intervals were 52 ms in methane SCF, 53 ms in water relaxation, 61 ms in water NVE and 1130 ms in the 72 s Si NPT run. These are offscreen event-loop measurements on a hosted runner. The fcc Al CIF passed a two-rank SCF with a 2³ test mesh. The fcc Ca test checked 60 path samples, total DOS, atomic and orbital PDOS, and a Fermi-level crossing.
 - 2026-11-29: MSVC 19.44 x64 Release builds the independent core and

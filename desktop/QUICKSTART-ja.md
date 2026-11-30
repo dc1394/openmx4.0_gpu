@@ -2,7 +2,7 @@
 
 RTX 4070 TiなどのNVIDIA GPUを使う場合は、CPUとCUDAの両方を収録したZIPを選びます。CPU専用の小さいZIPもあります。ZIPを展開して直下の `OpenMXDesktop.exe` を起動します。`runtime` と `examples` は実行ファイルと同じ場所に置いてください。
 
-[CPU＋NVIDIA版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/artifacts/15337905391) · [CPU専用版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/artifacts/15337422202)
+[CPU＋NVIDIA版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46330731809/artifacts/15337694194) · [CPU専用版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46330731809/artifacts/15337194876)
 
 1. 「ファイル → 計算例」から入力を選びます。起動時にはメタンが表示されます。
 2. 「SCF・磁性・汎関数」と構造・MDの設定欄を編集します。既存の入力は「OpenMX入力を開く」から読めます。
@@ -24,7 +24,7 @@ WindowsのCPU計算では、SCF・構造最適化・MDのほか、HMn（コリ�
 
 NVIDIA GPUを使う場合は **OpenMX-Desktop-Windows-x64-CPU-NVIDIA** を展開し、ツールバーで **NVIDIA CUDA**、GPU番号 `0`（複数枚は例 `0,1`）を指定して計算します。[実機で数値を照合する手順](GPU-CHECK-ja.md)も利用できます。
 
-「ファイル → CIFからOpenMX入力を新規作成…」で結晶構造を開き、「入力を保存」で新しい `.dat` を保存します。PBE、非磁性、Band、4×4×4のSCFメッシュが初期値です。格子・原子配置と推奨Standard基底を確認し、必要に応じて変更してください。対称操作・Hall記号・Hermann–Mauguin名を読み取ります。国際番号だけを指定したCIFは標準設定として展開します。国際番号と座標設定が併記されていれば、指定の軸・原点を使います。部分占有の場合は秩序構造を指定してください。
+「ファイル → CIFからOpenMX入力を新規作成…」で結晶構造を開き、「入力を保存」で新しい `.dat` を保存します。PBE、非磁性、Band、4×4×4のSCFメッシュが初期値です。格子・原子配置と推奨Standard基底を確認し、必要に応じて変更してください。対称操作・Hall記号・Hermann–Mauguin名を読み取ります。国際番号だけを指定したCIFは標準設定として展開します。国際番号と座標設定が併記されていれば、指定の軸・原点を使います。1ファイルにつき1つのデータブロックを読み込みます。部分占有の場合は秩序構造を指定してください。特殊位置の端数を処理するため、同じサイトから展開した対称像を0.01 Å以内でまとめます。記載された多重度がある場合は照合します。
 
 「構造」でQuick・Standard・Preciseを適用できます。「電子状態出力」でバンド出力を選び、「k点経路を編集」で区間ごとの点数、始点、終点とその名前を設定します。DOSの範囲はフェルミ準位からのeV、DOS・フェルミ面のkメッシュは共通です。計算後、「結果ファイル」の `.Band` を開き、「バンド分散」の「エネルギー」で下限・上限を指定します。DOS・PDOSと原子別フェルミ面も同じ結果一覧から開けます。
 
