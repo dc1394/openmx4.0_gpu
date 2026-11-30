@@ -51,6 +51,8 @@ def check_orbitals(job, periodic):
     print("HOMO/LUMO Cube grids passed for", "fcc Ca at k=(0.25,0,0)" if periodic else "methane", flush=True)
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     package, dest = (Path(x).resolve() for x in sys.argv[1:3])
     devices=sys.argv[3] if len(sys.argv)==4 else None
     dest.mkdir(parents=True,exist_ok=True)
