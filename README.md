@@ -1390,7 +1390,7 @@ From v4.0 on, use the full tag for your GPU vendor:
 | GPU vendor | Image | Docker Hub tag |
 | --- | --- | --- |
 | NVIDIA | `dc1394/openmx-4.0_gpu-ubuntu24.04:4.1-nvidia` | [4.1-nvidia](https://hub.docker.com/r/dc1394/openmx-4.0_gpu-ubuntu24.04/tags?name=4.1-nvidia) |
-| AMD | `dc1394/openmx-4.0_gpu-ubuntu24.04:4.0-amd` | [4.0-amd](https://hub.docker.com/r/dc1394/openmx-4.0_gpu-ubuntu24.04/tags?name=4.0-amd) |
+| AMD | `dc1394/openmx-4.0_gpu-ubuntu24.04:4.1-amd` | [4.1-amd](https://hub.docker.com/r/dc1394/openmx-4.0_gpu-ubuntu24.04/tags?name=4.1-amd) |
 
 ### NVIDIA image
 
@@ -1428,14 +1428,12 @@ What the `4.1-nvidia` image contains:
 
 ### AMD image
 
-The `4.0-amd` image contains ROCm 10.1.0 and OpenMX built from commit
-[`6c6b3943`](https://github.com/dc1394/openmx4.0_gpu/commit/6c6b394354a316729114f246e2e98fcbe11af80b).
-It was republished on 2026-11-12 with an entrypoint fix for repeated starts
-as a non-root user in the same bind-mounted working directory.
+The `4.1-amd` Linux x86-64 image is built from source tag `v4.1` at
+[`24ff0368`](https://github.com/dc1394/openmx4.0_gpu/commit/24ff03681c0015a9bd00a3f65b92d01690efb770).
 It contains Ubuntu 24.04, ROCm Core SDK 10.1.0 (HIP 7.16, Clang 24),
 Open MPI 4.1.6, OpenBLAS 0.3.26 (pthread), ScaLAPACK 2.2.1, FFTW 3.3.10,
 ELPA 2026.02.002, COSMA,
-MAGMA 2.10.0 and GEMMul8. Post-processing tools, including `cohp`, are
+MAGMA 2.10.0 and GEMMul8 3.5.7. Post-processing tools, including `cohp`, are
 installed alongside `openmx`.
 
 The GPU target is **gfx1200 only**, tested on a Radeon RX 9060 XT (16 GiB).
@@ -1451,12 +1449,12 @@ Create the input directory before starting the container:
 
 ```sh
 mkdir -p /path/to/inputs
-docker pull dc1394/openmx-4.0_gpu-ubuntu24.04:4.0-amd
+docker pull dc1394/openmx-4.0_gpu-ubuntu24.04:4.1-amd
 docker run --rm -it \
   --device /dev/kfd --device /dev/dri \
   --security-opt seccomp=unconfined --shm-size=4gb \
   -v /path/to/inputs:/work \
-  dc1394/openmx-4.0_gpu-ubuntu24.04:4.0-amd
+  dc1394/openmx-4.0_gpu-ubuntu24.04:4.1-amd
 ```
 
 Inside the container, check that the GPU is visible and run the regression
@@ -1486,6 +1484,36 @@ modification; stale links are replaced without following them. Existing
 user files and directories named `openmx_work` are preserved. The fix and
 its startup regression test are available in [the container sources](docker/amd/README.md).
 
+Validation on the Radeon RX 9060 XT compared total energies and every
+force component with the bundled references using tolerances of 1e-7 Ha
+and 1e-7 Ha/bohr.
+
+| Check | MPI × OpenMP | Result | Max abs ΔE (Ha) | Max abs ΔF (Ha/bohr) |
+| --- | --- | --- | ---: | ---: |
+| CPU `-runtest` | 4 × 1 | 14/14 PASS | 5.9e-11 | 7.8e-11 |
+| HIP `-runtest` | 4 × 1 | 14/14 PASS | 7.4e-11 | 2.09e-10 |
+| Cr2 with MAGMA GPU diagonalization forced | 4 × 4 | 1/1 PASS | 1.2e-11 | 8.1e-11 |
+
+A two-atom diamond HSE06 calculation converged on both paths. HIP computed
+the 24-point DOS with exact exchange on the GPU. The CPU/HIP total energy
+difference was 8e-12 Ha. The DOS eigenvalues agreed
+at the output precision.
+All 15 startup checks passed. The installed `cif2omx` selected the
+4f-in-valence Tb, Er, and Tm datasets in its quick, standard, and precise modes.
+
+Pin this image by its Docker Hub manifest digest.
+
+```sh
+docker pull dc1394/openmx-4.0_gpu-ubuntu24.04@sha256:623476e0653e3e7103f502bdb0b58e0c6240f4f66569d147ed7398669f0a65ff
+```
+
+#### Earlier AMD image
+
+The `4.0-amd` image contains ROCm 10.1.0 and OpenMX built from commit
+[`6c6b3943`](https://github.com/dc1394/openmx4.0_gpu/commit/6c6b394354a316729114f246e2e98fcbe11af80b).
+It was republished on 2026-11-12 with an entrypoint fix for repeated starts
+as a non-root user in the same bind-mounted working directory.
+
 Validation of the earlier image built from `98019945` on 2026-11-08
 compared total energies and **every force
 component** with the bundled references, with tolerances of 1e-7 Ha and
@@ -1510,9 +1538,8 @@ lanthanide checks: Eu, Gd, Er and Yb selected their bundled PBE26 datasets;
 Tb and Tm selected the open-core datasets with 11 valence electrons and
 printed an explanatory note; Pr and Pm warned that their datasets were not
 bundled. The defective Er 4f-in-valence data were removed before the
-current `4.0-amd` image was built, so its converter selects Er's open-core
-dataset with 11 valence electrons and reports that choice. From v4.1, the
-converter selects the new 4f-in-valence datasets of Tb, Er and Tm by default.
+published `4.0-amd` image was built, so its converter selects Er's open-core
+dataset with 11 valence electrons and reports that choice.
 
 To pin this published image by digest:
 
