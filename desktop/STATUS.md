@@ -10,7 +10,7 @@ The requested deliverable is **not complete** until all rows below pass.
 | Area | Current state | Required evidence |
 |---|---|---|
 | Independent input/geometry/result code | 42 native C++ cases pass; native DOS analytic regression passes | Upstream examples and analytic geometry/normalization checks |
-| Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass, including the CIF, basis and band-path regressions | [Windows build](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46341692588/job/141594613240) |
+| Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass, including the CIF, basis and band-path regressions | [Windows build](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46352490445/job/141629047010) |
 | Native CPU numerical core | Actual scalar core and host DLL build; C ABI, context lifetime and analytic Bessel checks pass | Windows UCRT64 CI run 46253672620; not the full application |
 | CPU SCF and forces | Methane energy and every force component match on one and two MPI ranks | Match upstream energy and every force component |
 | CUDA SCF and forces | Native FP64 device eigensolver implemented. The preceding package ran successfully on the user’s NVIDIA hardware. | Automated energy and force comparisons on a physical NVIDIA GPU remain pending. |
@@ -18,10 +18,10 @@ The requested deliverable is **not complete** until all rows below pass.
 | Optimization and NVE/NVT/NPT | Water relaxation, four-frame NVE and NVT, and variable-cell Si NPT pass on native Windows and Linux | Final structures, per-step cells, energies, temperatures, stress and constraints checked |
 | Noncollinear/SOC/+U/hybrids | HMn collinear and Cr2 noncollinear LSDA-CA with SOC and DFT+U reproduce reference energies, forces and spin populations; hybrids unverified | Native numerical regressions for each supported physical mode |
 | Bands/DOS/PDOS/Fermi surfaces | fcc Ca SCF produces 14 bands along Γ–X–L, nonzero total and atom/orbital-resolved DOS, and a band crossing the Fermi energy on a 6³ output mesh | [Deployed Qt calculation](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141555074591), plus collinear parser fixtures |
-| MO output | Methane and periodic fcc Ca offer three occupied and three unoccupied levels. The deployed 3D viewer automatically renders HOMO and switches to LUMO+1, with a nonempty isosurface for each. A separate run loads the binary OpenMX Cube for a single HOMO. | [Windows GUI calculation](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46341692588/job/141596545945) |
-| Reusing the output directory | A new application instance reads the saved destination, writes directly there and replaces obsolete orbitals. A user’s `input.dat` and a separate note survive both same-name and changed-name reruns. | [Windows GUI calculation](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46341692588/job/141596545945) |
+| Molecular orbitals and Fermi surface | MO is off in new inputs. The deployed GUI renders methane HOMO and LUMO+1 on the MO tab, loads binary Cube, and retains the Ca orbital when it opens the independent Fermi surface. | [Windows GUI calculation](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46352490445/job/141631397622) |
+| Saved calculation and restart | A new GUI process restores input, final trajectory frame, results, log and parallel settings. The Windows engine reads the checkpoint for SCF, geometry optimization, NVE, NVT and NPT. For water, all trajectory coordinates and energies agree at the printed precision with uninterrupted runs for 4+2 NVE steps and 2+2 NVT steps using the earlier checkpoint format. User files survive reruns. | [Calculation evidence](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46352490445/artifacts/15347138733) |
 | CIF to native SCF | fcc Al in Fm-3m expands from one site to four atoms, writes a Standard-basis .dat and converges using two MPI ranks | [Deployed Qt calculation](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141555074591) |
-| Portable complete ZIP | [CPU](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46341692588/artifacts/15341864611) and [CPU + NVIDIA](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46341692588/artifacts/15343410461), including the MPI runtime and PAO/VPS data | Physical single-GPU operation was reported by a user of the preceding release. Automated numerical comparison on two physical GPUs remains outstanding. |
+| Portable complete ZIP | [CPU](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46352490445/artifacts/15347427040) and [CPU + NVIDIA](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46352490445/artifacts/15348215200), including the MPI runtime and PAO/VPS data | Physical single-GPU operation was reported by a user of the preceding release. Automated numerical comparison on two physical GPUs remains outstanding. |
 
 ## Native engine work
 
@@ -64,8 +64,8 @@ The [Windows CUDA implementation](windows/cuda/README.md) has a real
 cuSOLVERDn/cuSOLVERMg dense eigensolver path. The remaining requirement is to
 qualify native calculations and the portable Qt package on physical NVIDIA
 devices. At least two are required to publish support for multiple GPUs.
-The [CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46341692588/artifacts/15343410461) supports direct CUDA
-launches and optional offline qualification. The [GPU-less package check](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46341692588/job/141597854941)
+The [CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46352490445/artifacts/15348215200) supports direct CUDA
+launches and optional offline qualification. The [GPU-less package check](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46352490445/job/141632590502)
 loads the packaged CUDA libraries, starts OpenMX from the Qt launcher and
 checks its missing-device diagnosis. See the [Japanese instructions](GPU-CHECK-ja.md)
 for physical testing.
