@@ -65,6 +65,10 @@ def main():
                    "_cell_length_a 4.05\n_cell_length_b 4.05\n_cell_length_c 4.05\n"
                    "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
                    "loop_\n_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\nAl 0 0 0\n", encoding="utf-8")
+    source_bytes = cif.read_bytes()
+    overwrite = subprocess.run([str(package/"OpenMXDesktop.exe"), "--convert-cif", str(cif), str(cif)],
+                               env=env, timeout=60)
+    assert overwrite.returncode != 0 and cif.read_bytes() == source_bytes
     subprocess.run([str(package/"OpenMXDesktop.exe"),"--convert-cif",str(cif),str(converted)],
                    env=env,timeout=60,check=True)
     deck_text = converted.read_text(encoding="utf-8")

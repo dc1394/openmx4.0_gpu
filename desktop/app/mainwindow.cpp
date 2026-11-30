@@ -1171,11 +1171,17 @@ bool MainWindow::newCifInput(const QString &path, const QString &saveTo) {
       if (answer == QMessageBox::Cancel) return false;
       if (answer == QMessageBox::Save) { saveInput(); if (modified_) return false; }
     }
-    if (!saveTo.isEmpty()) writeFile(saveTo, QByteArray::fromStdString(doc.text()));
+    if (!saveTo.isEmpty()) {
+      if (QFileInfo(path) == QFileInfo(saveTo) || saveTo.endsWith(".cif", Qt::CaseInsensitive))
+        throw std::runtime_error("CIFの上書きはできません。別の.datファイルを指定してください。");
+      writeFile(saveTo, QByteArray::fromStdString(doc.text()));
+    }
     inputPath_ = saveTo;
     suggestedPath_ = info.dir().filePath(info.completeBaseName() + ".dat");
     latestFrame_.reset(); trajectory_.reset(); cube_.reset(); fermi_.reset();
     animation_.stop(); structureView_->clearSurface();
+    frames_->setRange(0, 0);
+    frameInfo_->setText(QStringLiteral("入力構造"));
     lastFunctional_ = "GGA-PBE";
     replaceText(doc.text(), true);
     modified_ = saveTo.isEmpty();

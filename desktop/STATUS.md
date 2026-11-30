@@ -9,7 +9,7 @@ The requested deliverable is **not complete** until all rows below pass.
 
 | Area | Current state | Required evidence |
 |---|---|---|
-| Independent input/geometry/result code | 39 native C++ cases pass; native DOS analytic regression passes | Upstream examples and analytic geometry/normalization checks |
+| Independent input/geometry/result code | 40 native C++ cases pass; native DOS analytic regression passes | Upstream examples and analytic geometry/normalization checks |
 | Qt desktop executable | Windows build, all 12 CTest entries and deployed viewer smoke test pass, including the CIF, basis and band-path regressions | [Windows build](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141553872043) |
 | Native CPU numerical core | Actual scalar core and host DLL build; C ABI, context lifetime and analytic Bessel checks pass | Windows UCRT64 CI run 46253672620; not the full application |
 | CPU SCF and forces | Methane energy and every force component match on one and two MPI ranks | Match upstream energy and every force component |
@@ -88,6 +88,7 @@ itself is not proof of SCF or geometry convergence. GUI smoke tests and analytic
 file fixtures are not proof that native OpenMX runs or that GPU acceleration
 works. Multi-GPU support needs a machine with at least two GPUs.
 
+- 2026-11-30: Converted three published COD structures to OpenMX input using the native C++ core. The conventional cells retain Si₄C₄ (1011031), MgI₂ (2013551), and FeN₄ (2242624), matching the formula and Z in each CIF. In MgI₂ the rounded special position (0.3333, 0.6667, z) expands to two iodine atoms. The importer averages periodic copies of the same asymmetric site and checks reported site multiplicities. [CIF fixtures](https://github.com/project-gemmi/gemmi/tree/6b9910a51c3f41bda204012bed9329aa01ba2442/tests)
 - 2026-11-30: In the [Windows deployment test](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46328883089/job/141555074591), the longest observed GUI timer intervals were 52 ms in methane SCF, 53 ms in water relaxation, 61 ms in water NVE and 1130 ms in the 72 s Si NPT run. These are offscreen event-loop measurements on a hosted runner. The fcc Al CIF passed a two-rank SCF with a 2³ test mesh. The fcc Ca test checked 60 path samples, total DOS, atomic and orbital PDOS, and a Fermi-level crossing.
 - 2026-11-29: MSVC 19.44 x64 Release builds the independent core and
   `OpenMXDos.exe`. Both local CTest entries pass: 28 structure/format/geometry

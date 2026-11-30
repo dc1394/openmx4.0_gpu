@@ -458,6 +458,23 @@ int main() {
     near(actual.cell.fractional(actual.atoms.front().position).x, .12);
     rejects([&]{ (void)crystal("_space_group_IT_number 14\n_space_group_IT_coordinate_system_code b9"); });
   }});
+  tests.push_back({"rounded CIF special positions preserve magnesium iodide stoichiometry", [] {
+    const std::string cell = "data_MgI2\n_space_group_IT_number 164\n"
+        "_cell_length_a 4.1537\n_cell_length_b 4.1537\n_cell_length_c 6.862\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 120\n";
+    const std::string sites = "loop_\n_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n"
+        "_atom_site_fract_z\n_atom_site_symmetry_multiplicity\nMg 0 1 1 1\nI .3333 .6667 .75763 ";
+    for (const std::string multiplicity : {"?", "2"}) {
+      std::istringstream input(cell + sites + multiplicity);
+      const auto crystal = read_cif(input);
+      require(crystal.atoms.size() == 3 && crystal.atoms[1].element == "I" && crystal.atoms[2].element == "I",
+              "Rounded third-coordinate generated extra iodine atoms.");
+      const auto first = crystal.cell.fractional(crystal.atoms[1].position);
+      near(first.x, 1.0/3); near(first.y, 2.0/3); near(first.z, .75763);
+    }
+    std::istringstream invalid(cell + sites + "5");
+    rejects([&]{ (void)read_cif(invalid); });
+  }});
   tests.push_back(
       {"CIF rejects ambiguous asymmetric units", [] {
          std::istringstream in(

@@ -556,6 +556,36 @@ bool cif_setting_matches(const gemmi::SpaceGroup &group, const std::string &code
   return code == "h" && origin.empty() && group.is_reference_setting() &&
          group.crystal_system() == gemmi::CrystalSystem::Trigonal;
 }
+Vec3 nearest_fractional_image(Vec3 delta) {
+  return {delta.x - std::round(delta.x), delta.y - std::round(delta.y),
+          delta.z - std::round(delta.z)};
+}
+std::vector<Vec3> cif_orbit(const std::vector<gemmi::Op> &ops, Vec3 site, const Cell &cell,
+                            double tolerance) {
+  struct Mates { Vec3 first, offsets; int count; };
+  std::vector<Mates> groups;
+  for (const auto &op : ops) {
+    const auto xyz = op.apply_to_xyz({site.x, site.y, site.z});
+    Vec3 point{xyz[0], xyz[1], xyz[2]};
+    auto same = std::find_if(groups.begin(), groups.end(), [&](const Mates &g) {
+      return norm(cell.cartesian(nearest_fractional_image(point - g.first))) < tolerance;
+    });
+    if (same == groups.end()) {
+      groups.push_back({point, {}, 1});
+    } else {
+      same->offsets = same->offsets + nearest_fractional_image(point - same->first);
+      ++same->count;
+    }
+  }
+  std::vector<Vec3> positions;
+  for (const auto &g : groups) {
+    // Average around one periodic image, so a special site at a cell boundary
+    // stays on that boundary even when the CIF rounds the reported fractions.
+    const auto f = g.first + g.offsets / double(g.count);
+    positions.push_back({f.x - std::floor(f.x), f.y - std::floor(f.y), f.z - std::floor(f.z)});
+  }
+  return positions;
+}
 // Standard CIF and its DDLm aliases use either "_" or "." between the
 // category and item. Keep values, in particular Hall symbols, untouched.
 std::string cif_tag(std::string tag) {
@@ -712,6 +742,8 @@ Structure read_cif(std::istream &in) {
             occ = column("_atom_site_occupancy"),
             type = column("_atom_site_type_symbol"),
             label = column("_atom_site_label");
+  int multiplicity = column("_atom_site_symmetry_multiplicity");
+  if (multiplicity < 0) multiplicity = column("_atom_site_site_symmetry_multiplicity");
   if (ix < 0 || iy < 0 || iz < 0 || (type < 0 && label < 0))
     throw std::runtime_error("Incomplete CIF coordinates.");
   for (const auto &row : sites->rows) {
@@ -723,15 +755,22 @@ Structure read_cif(std::istream &in) {
       f = result.cell.fractional(f);
     const auto element = element_of(row[type >= 0 ? type : label]);
     (void)atomic_number(element);
-    for (const auto &op : symmetry_ops) {
-      const auto xyz = op.apply_to_xyz({f.x,f.y,f.z});
-      Vec3 transformed{xyz[0]-std::floor(xyz[0]), xyz[1]-std::floor(xyz[1]), xyz[2]-std::floor(xyz[2])};
-      const auto position = result.cell.cartesian(transformed);
+    // The loose tolerance applies only to symmetry copies of this one row.
+    // A second, independently reported site is compared at full precision.
+    auto positions = cif_orbit(symmetry_ops, f, result.cell, 0.01);
+    if (multiplicity >= 0 && row[multiplicity] != "." && row[multiplicity] != "?") {
+      const double expected = cif_number(row[multiplicity]);
+      if (expected != double(positions.size())) {
+        positions = cif_orbit(symmetry_ops, f, result.cell, 1e-7);
+        if (expected != double(positions.size()))
+          throw std::runtime_error("CIFに記載されたサイト多重度と対称展開の結果が一致しません。");
+      }
+    }
+    for (const auto &fractional : positions) {
+      const auto position = result.cell.cartesian(fractional);
       bool duplicate = false;
       for (const auto &atom : result.atoms) {
-        auto delta = result.cell.fractional(position - atom.position);
-        for (std::size_t j = 0; j < 3; ++j)
-          delta[j] -= std::round(delta[j]);
+        const auto delta = nearest_fractional_image(fractional - result.cell.fractional(atom.position));
         if (norm(result.cell.cartesian(delta)) < 1e-5) {
           if (atom.element != element)
             throw std::runtime_error(
