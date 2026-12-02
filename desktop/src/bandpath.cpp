@@ -71,9 +71,11 @@ BandAxis input_band_axis(const Document &d, const Cell &cell) {
 BandTicks band_ticks(const BandAxis &axis) {
   BandTicks ticks;
   double x = 0;
+  std::string lastLabel;
   auto add = [&](const std::string &label) {
     if (ticks.empty() || ticks.back().first != x) ticks.emplace_back(x, label);
-    else if (ticks.back().second != label) ticks.back().second += " | " + label;
+    else if (lastLabel != label) ticks.back().second += " | " + label;
+    lastLabel = label;
   };
   for (const auto &s : axis.segments) {
     add(s.left);

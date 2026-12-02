@@ -441,7 +441,13 @@ void PlotView::paintEvent(QPaintEvent *) {
         } else
           path.lineTo(q);
       }
-      p.drawPath(path);
+      if (curve.x.size() == 1) {
+        p.setBrush(p.pen().color());
+        p.drawEllipse(map(curve.x.front(), curve.y.front()), 2.2, 2.2);
+        p.setBrush(Qt::NoBrush);
+      } else {
+        p.drawPath(path);
+      }
     }
   p.restore();
   p.setPen(QColor("#536075"));

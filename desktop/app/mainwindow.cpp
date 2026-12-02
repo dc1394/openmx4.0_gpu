@@ -1355,7 +1355,8 @@ bool MainWindow::newCifInput(const QString &path, const QString &saveTo, bool pr
     setWindowTitle(info.completeBaseName() + ".dat — OpenMX Desktop");
     views_->setCurrentWidget(structurePage_);
     return true;
-  } catch (const CifSelectionCancelled &) { return false;
+  } catch (const CifSelectionCancelled &) {
+    return false;
   } catch (const std::exception &e) {
     if (saveTo.isEmpty()) showError(QString::fromUtf8(e.what()));
     return false;
@@ -1458,6 +1459,7 @@ void MainWindow::importStructure() {
     d.set_structure(s);
     latestFrame_.reset();
     ++trajectoryRequest_; loadingTrajectory_ = false; trajectory_.reset();
+    clearBandResult();
     clearOrbitalView(true);
     clearFermiView();
     structureView_->clearSurface();
@@ -1465,7 +1467,8 @@ void MainWindow::importStructure() {
     status_->setText(
         QString::fromUtf8("構造を取り込みました。PAO/VPSと各原子のup/"
                           "down電子数を確認して反映してください。"));
-  } catch (const CifSelectionCancelled &) { return;
+  } catch (const CifSelectionCancelled &) {
+    return;
   } catch (const std::exception &e) {
     showError(QString::fromUtf8(e.what()));
   }

@@ -398,6 +398,25 @@ int main() {
     require(conv.value("Band.Nkpath")=="6", "Conventional cubic Brillouin zone expected.");
     near(norm(path.reciprocal.cartesian(path.segments[0].end)),2*pi/5.64,1e-9);
   }});
+  tests.push_back({"CIF pure translations reduce base, body and rhombohedral settings", [] {
+    const Cell cell{{Vec3{4,0,0},Vec3{-2,2*std::sqrt(3.),0},Vec3{0,0,9}}};
+    const std::vector<std::pair<char,std::vector<Vec3>>> translations{
+      {'P',{}}, {'A',{{0,.5,.5}}}, {'B',{{.5,0,.5}}}, {'C',{{.5,.5,0}}}, {'I',{{.5,.5,.5}}},
+      {'R',{{2./3,1./3,1./3},{1./3,2./3,2./3}}}, {'T',{{1./3,2./3,1./3},{2./3,1./3,2./3}}}};
+    for (const auto &[center, shifts] : translations) {
+      Structure s; s.periodic=true; s.cell=cell;
+      const Vec3 site{.17,.37,.23};
+      Atom at; at.element=at.species="Si"; at.position=cell.cartesian(site); s.atoms.push_back(at);
+      for (const auto t : shifts) { at.position=cell.cartesian(site+t); s.atoms.push_back(at); }
+      const auto p = cif_primitive_cell(s,center);
+      require(p.atoms.size()==1,"Incorrect primitive multiplicity.");
+      near(p.cell.determinant()*s.atoms.size(),s.cell.determinant());
+      const auto f = p.cell.fractional(p.atoms[0].position);
+      for (int j=0;j<3;++j) require(f[j]>=-1e-10 && f[j]<1+1e-10,"Primitive site outside cell.");
+      auto delta = p.cell.fractional(s.atoms[0].position-p.atoms[0].position);
+      for (int j=0;j<3;++j) near(delta[j],std::round(delta[j]));
+    }
+  }});
   tests.push_back({"CIF skips publication metadata and selects the requested coordinate block", [] {
     const std::string fields = "\n_space_group_IT_number 1\n_cell_length_a 6\n_cell_length_b 6\n_cell_length_c 6\n"
        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\nloop_\n_atom_site_label\n"
@@ -413,10 +432,39 @@ int main() {
     require(choice.atoms.size()==1 && choice.atoms[0].element=="C","Mixed CIF blocks.");
     near(choice.atoms[0].position.x,1.5);
   }});
+  tests.push_back({"Viewer reciprocal paths reproduce the upstream Bravais variants", [] {
+    std::ifstream input(std::filesystem::path(OPENMX_DESKTOP_SOURCE_DIR)/"tests"/"data"/"viewer-paths.txt");
+    std::string line;
+    while (input.peek()=='#') std::getline(input,line);
+    int cases = 0;
+    std::string name;
+    std::size_t segments;
+    while (input>>name>>segments) {
+      Cell cell;
+      for (auto &v : cell.a) input>>v.x>>v.y>>v.z;
+      const auto actual = viewer_band_path(cell);
+      require((actual.lattice.empty()?"NONE":actual.lattice)==name && actual.segments.size()==segments,
+              "Viewer lattice or segment count mismatch for "+name);
+      for (const auto &s : actual.segments) {
+        std::string left,right;
+        Vec3 from,to;
+        input>>left>>right>>from.x>>from.y>>from.z>>to.x>>to.y>>to.z;
+        require(s.left==left && s.right==right && norm(from-s.begin)<1e-8 && norm(to-s.end)<1e-8,
+                "Viewer endpoint mismatch for "+name+" "+left+"-"+right);
+      }
+      require(bool(input),"Incomplete Viewer path fixture.");
+      ++cases;
+    }
+    require(cases==26,"Missing Viewer path reference cases.");
+  }});
   tests.push_back({"Viewer meshes and paths track anisotropic cells and permuted axes", [] {
     const Cell c{{Vec3{0,0,25},Vec3{3,0,0},Vec3{-1.5,1.5*std::sqrt(3.),0}}};
     const auto hex = viewer_band_path(c);
     require(hex.lattice=="HEX" && hex.segments.front().right=="M", "Lost hexagonal axis permutation.");
+    // Equal conventional a,b in a nonstandard F-tetragonal basis cannot be
+    // treated as ORCF or MCLC. A manual path is preferable to wrong labels.
+    const Cell nonstandard{{Vec3{0,2,3},Vec3{2,0,3},Vec3{2,2,0}}};
+    require(viewer_band_path(nonstandard).segments.empty(), "Misidentified a nonstandard tetragonal basis.");
     const auto axis = c.reciprocal();
     const auto first = axis.cartesian(hex.segments.front().end);
     near(first.z,0);

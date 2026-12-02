@@ -21,7 +21,7 @@ struct Metric {
     alpha(angle(cell.a[1],cell.a[2])), beta(angle(cell.a[2],cell.a[0])), gamma(angle(cell.a[0],cell.a[1])) {}
   bool orthogonal() const { return close(alpha,90) && close(beta,90) && close(gamma,90); }
   bool cubic() const { return orthogonal() && close(a,b) && close(b,c); }
-  bool increasing() const { return a < b && b < c; }
+  bool increasing() const { return a < b && b < c && !close(a,b) && !close(b,c); }
 };
 struct Lattice {
   int priority;
@@ -38,22 +38,27 @@ Lattice classify(const Cell &cell) {
   if (body.cubic()) return {3,"BCC",body};
   if (p.orthogonal() && close(p.a,p.b)) return {4,"TET",p};
   if (body.orthogonal() && close(body.a,body.b)) return {5,body.c<body.a ? "BCT1":"BCT2",body};
-  if (p.orthogonal() && p.increasing()) return {6,"ORC",p};
-  if (face.orthogonal() && face.increasing()) {
+  // An orthogonal candidate in the wrong axis order must be retried in a
+  // different orientation. Falling through could assign a lower-symmetry path.
+  const Lattice unknown{99,{},p};
+  if (p.orthogonal()) return p.increasing() ? Lattice{6,"ORC",p} : unknown;
+  if (face.orthogonal()) {
+    if (!face.increasing()) return unknown;
     const double x = 1/(face.a*face.a), y = 1/(face.b*face.b) + 1/(face.c*face.c);
     return {7,close(x,y) ? "ORCF3" : (x>y ? "ORCF1":"ORCF2"),face};
   }
-  if (body.orthogonal() && body.increasing()) return {8,"ORCI",body};
+  if (body.orthogonal()) return body.increasing() ? Lattice{8,"ORCI",body} : unknown;
   if (close(p.a,p.b) && close(p.alpha,90) && close(p.beta,90) && close(p.gamma,120)) return {9,"HEX",p};
   const Metric base(Cell{{a+b,b-a,c}});
-  if (base.orthogonal() && base.a<base.b) return {10,"ORCC",base};
+  if (base.orthogonal()) return base.a<base.b ? Lattice{10,"ORCC",base} : unknown;
   if (close(p.a,p.b) && close(p.b,p.c) && close(p.alpha,p.beta) && close(p.beta,p.gamma))
     return {11,p.alpha<90 ? "RHL1":"RHL2",p};
-  if (close(p.beta,90) && close(p.gamma,90) && p.alpha<90) return {12,"MCL",p};
+  if (close(p.beta,90) && close(p.gamma,90)) return p.alpha<90 ? Lattice{12,"MCL",p} : unknown;
   const Metric monoclinic(Cell{{a-b,a+b,c}});
   const auto reciprocal = cell.reciprocal();
   const Metric k(reciprocal);
-  if (close(monoclinic.beta,90) && close(monoclinic.gamma,90) && monoclinic.alpha<90) {
+  if (close(monoclinic.beta,90) && close(monoclinic.gamma,90)) {
+    if (monoclinic.alpha>=90) return unknown;
     if (close(k.gamma,90)) return {13,"MCLC2",monoclinic};
     if (k.gamma>90) return {13,"MCLC1",monoclinic};
     const auto rad = monoclinic.alpha*pi/180;
@@ -65,7 +70,7 @@ Lattice classify(const Cell &cell) {
   if (k.alpha<90 && k.beta<90 && close(k.gamma,90)) return {14,"TRI2b",p};
   if (k.gamma>90 && k.alpha>=k.gamma && k.beta>=k.gamma) return {14,"TRI1a",p};
   if (k.gamma<90 && k.alpha<=k.gamma && k.beta<=k.gamma) return {14,"TRI1b",p};
-  return {99,{},p};
+  return unknown;
 }
 struct Point { const char *label; Vec3 k; };
 using Edges = std::vector<std::pair<Point,Point>>;
