@@ -55,7 +55,7 @@ public:
   void setData(openmx::desktop::PlotData data);
   void showBandAxis(openmx::desktop::PlotData axis, bool preview);
   const openmx::desktop::PlotData &data() const { return preview_ ? *preview_ : data_; }
-  void setCurveVisible(int index, bool visible);
+  void setCurveVisible(const std::string &name, bool visible);
   void fit();
   bool setEnergyRange(double minimum, double maximum);
   std::function<void(double, double)> rangeChanged;

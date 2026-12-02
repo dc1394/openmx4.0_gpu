@@ -329,9 +329,9 @@ void PlotView::setData(PlotData p) {
   visible_.assign(data_.curves.size(), true);
   fit();
 }
-void PlotView::setCurveVisible(int i, bool visible) {
-  if (i >= 0 && std::size_t(i) < visible_.size())
-    visible_[std::size_t(i)] = visible;
+void PlotView::setCurveVisible(const std::string &name, bool visible) {
+  for (std::size_t i = 0; i < data_.curves.size(); ++i)
+    if (data_.curves[i].name == name) visible_[i] = visible;
   update();
 }
 void PlotView::showBandAxis(PlotData axis, bool preview) {

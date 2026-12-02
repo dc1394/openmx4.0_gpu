@@ -910,9 +910,8 @@ void MainWindow::buildUi() {
     buttons->addStretch();
     pl->addLayout(buttons);
     connect(legend, &QListWidget::itemChanged, this,
-            [view, legend](QListWidgetItem *i) {
-              view->setCurveVisible(legend->row(i),
-                                    i->checkState() == Qt::Checked);
+            [view](QListWidgetItem *item) {
+              view->setCurveVisible(item->text().toStdString(), item->checkState() == Qt::Checked);
             });
     if (dos)
       pl->addWidget(
@@ -1498,15 +1497,16 @@ void MainWindow::setPlot(PlotView *view, QListWidget *legend, PlotData data,
   QSignalBlocker blocked(legend);
   legend->clear();
   view->setData(std::move(data));
-  for (std::size_t i = 0; i < view->data().curves.size(); ++i) {
-    auto *entry = new QListWidgetItem(
-        QString::fromStdString(view->data().curves[i].name), legend);
+  std::set<std::string> listed;
+  for (const auto &curve : view->data().curves) {
+    const auto &name = curve.name;
+    if (!listed.insert(name).second) continue;
+    auto *entry = new QListWidgetItem(QString::fromStdString(name), legend);
     entry->setFlags(entry->flags() | Qt::ItemIsUserCheckable);
-    const auto &name = view->data().curves[i].name;
     const bool visible = !dos || (!name.starts_with("integrated") &&
                                   !name.starts_with("column"));
     entry->setCheckState(visible ? Qt::Checked : Qt::Unchecked);
-    view->setCurveVisible(int(i), visible);
+    if (!visible) view->setCurveVisible(name, false);
   }
   view->fit();
 }
@@ -2295,7 +2295,8 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
     plottedCurves = int(plot.curves.size());
     for (const auto &tick : plot.ticks) plottedTicks.append(bandTickLabel(tick.second));
     success = !bandLoading_ && plottedCurves > 0 && bandSource_->currentIndex() == 0 &&
-              plottedTicks == previewTicks && same_band_sampling(inputBand_,resultBand_);
+              plottedTicks == previewTicks && same_band_sampling(inputBand_,resultBand_) &&
+              plot.curves.size() == std::size_t(bandLegend_->count()) * resultBand_.segments.size();
     if (success) {
       // Exercise live input editing against actual eigenvalues. Relabeling keeps
       // them; resampling switches to the new preview and the file remains available.
