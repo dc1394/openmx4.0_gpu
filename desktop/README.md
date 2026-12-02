@@ -3,7 +3,7 @@
 This directory contains a C++20 / Qt 6 desktop application and independent
 scientific-file/geometry tests. It builds independently of the Linux application.
 
-[Windows CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46352490445/artifacts/15347427040) · [Windows CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46352490445/artifacts/15348215200) · [Japanese quick start](QUICKSTART-ja.md) · [GPU setup in the GUI](GPU-CHECK-ja.md)
+[Windows CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46800742205/artifacts/15565769425) · [Windows CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46800742205/artifacts/15566283421) · [Japanese quick start](QUICKSTART-ja.md) · [GPU setup in the GUI](GPU-CHECK-ja.md)
 
 The Qt viewer and the complete native CPU application now build on Windows.
 The calculation workflow tests the engine against OpenMX example results before
@@ -61,7 +61,8 @@ it does not validate a calculation engine.
   https://www.openmx-square.org/openmx_man3.9jp/node27.html.
 - OpenMX input reading through `OpenMX::io`; surgical scalar edits retain
   unedited keywords, comments and CRLF line endings; the original editor remains
-  available. Geometry edits explicitly write Cartesian Angstrom coordinates.
+  available. Geometry edits preserve fractional, Cartesian ångström or Cartesian
+  bohr units for the atom coordinates.
 - Atom/species/lattice tables, fixed Cartesian axes, atom insertion/removal,
   supercells; mouse rotation, zoom, pan, picking and atom movement.
 - SCF, spin, SOC, Hubbard-U and collinear HSE06/PBE0 setting controls. Unsupported
@@ -84,7 +85,8 @@ it does not validate a calculation engine.
 - The Band/DOS settings tab edits band paths by segment, labels, DOS ranges,
   Gaussian widths, projected atoms and the shared DOS/Fermi-surface mesh.
   Band plots use cumulative reciprocal distance, labelled path breaks, separate
-  collinear channels and an editable energy range in eV. CSV and PNG export
+  collinear channels and an editable energy range in eV. Each band or spin has
+  one visibility switch across all segments. CSV and PNG export
   are available.
 - Numerical DOS/PDOS table plots; the upstream DOS postprocessor is built as
   `OpenMXDos.exe`. The GUI generates total and atomic/orbital-resolved tables
