@@ -3,6 +3,7 @@
 #include <QQuaternion>
 #include <QWidget>
 #include <functional>
+#include <optional>
 #include <openmx/desktop/model.hpp>
 
 class StructureView : public QWidget {
@@ -46,11 +47,14 @@ private:
   bool editable_ = false, drag_atom_ = false, dragging_ = false;
 };
 
+QString bandTickLabel(const std::string &label);
+
 class PlotView : public QWidget {
 public:
   explicit PlotView(QWidget *parent = nullptr);
   void setData(openmx::desktop::PlotData data);
-  const openmx::desktop::PlotData &data() const { return data_; }
+  void showBandAxis(openmx::desktop::PlotData axis, bool preview);
+  const openmx::desktop::PlotData &data() const { return preview_ ? *preview_ : data_; }
   void setCurveVisible(int index, bool visible);
   void fit();
   bool setEnergyRange(double minimum, double maximum);
@@ -67,6 +71,7 @@ private:
   QRectF area() const;
   QPointF map(double x, double y) const;
   openmx::desktop::PlotData data_;
+  std::optional<openmx::desktop::PlotData> preview_;
   std::vector<bool> visible_;
   double x0_ = 0, x1_ = 1, y0_ = 0, y1_ = 1;
   QPointF last_;

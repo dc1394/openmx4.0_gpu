@@ -73,7 +73,7 @@ int atomic_number(const std::string &s) {
   throw std::runtime_error("Unknown element: " + s);
 }
 } // namespace
-PlotData read_band(std::istream &in) {
+PlotData read_band(std::istream &in, BandAxis *axis) {
   in.imbue(std::locale::classic());
   const auto nb = count(in, 100000), spin = count(in, 1);
   const double mu = real(in);
@@ -84,38 +84,31 @@ PlotData read_band(std::istream &in) {
     a = vector(in) / bohr_angstrom;
   if (!reciprocal.valid())
     throw std::runtime_error("Invalid reciprocal lattice in Band file.");
-  struct Segment {
-    std::size_t n;
-    Vec3 begin, end;
-    std::string left, right;
-  };
   const auto ns = count(in, 10000);
-  std::vector<Segment> segments;
+  std::vector<BandSegment> segments;
   std::size_t nk = 0;
   for (std::size_t i = 0; i < ns; ++i) {
-    Segment s;
-    s.n = count(in, 10000000);
+    BandSegment s;
+    s.count = static_cast<int>(count(in, 10000000));
     s.begin = vector(in);
     s.end = vector(in);
     s.left = token(in);
     s.right = token(in);
-    if (!s.n || nk > 10000000 - s.n)
+    if (!s.count || nk + s.count > 10000000)
       throw std::runtime_error("Invalid band path length.");
-    nk += s.n;
+    nk += s.count;
     segments.push_back(s);
   }
   if (!ns || nb > 64000000 / (nk * (spin + 1)))
     throw std::runtime_error("Band file is too large.");
   PlotData result;
-  result.x_label = "k-point path";
+  result.x_label = "k点経路 (Å⁻¹)";
+  BandAxis sampled{reciprocal, std::move(segments)};
+  result.ticks = band_ticks(sampled);
   result.y_label = "E - E_F (eV)";
   double distance = 0;
-  for (const auto &s : segments) {
+  for (const auto &s : sampled.segments) {
     const double length = norm(reciprocal.cartesian(s.end - s.begin));
-    if (!result.ticks.empty() && result.ticks.back().first == distance) {
-      auto &previous = result.ticks.back().second;
-      if (previous != s.left) previous += " | " + s.left;
-    } else result.ticks.push_back({distance, s.left});
     const auto first_curve = result.curves.size();
     for (std::size_t sp = 0; sp <= spin; ++sp)
       for (std::size_t b = 0; b < nb; ++b)
@@ -124,14 +117,14 @@ PlotData read_band(std::istream &in) {
                                  {},
                                  {},
                                  static_cast<int>(sp)});
-    for (std::size_t p = 0; p < s.n; ++p)
+    for (int p = 0; p < s.count; ++p)
       for (std::size_t sp = 0; sp <= spin; ++sp) {
         if (count(in, 100000) != nb)
           throw std::runtime_error("Inconsistent band count.");
         const auto k = vector(in);
         const Vec3 expected =
             s.begin +
-            (s.end - s.begin) * (s.n == 1 ? 0 : double(p) / double(s.n - 1));
+            (s.end - s.begin) * (s.count == 1 ? 0 : double(p) / double(s.count - 1));
         if (norm(k - expected) > 1e-7)
           throw std::runtime_error(
               "Band k points do not match their declared path.");
@@ -143,8 +136,8 @@ PlotData read_band(std::istream &in) {
         }
       }
     distance += length;
-    result.ticks.push_back({distance, s.right});
   }
+  if (axis) *axis = std::move(sampled);
   return result;
 }
 PlotData read_dos_table(std::istream &in, int channels) {
@@ -529,14 +522,25 @@ Frame Trajectory::frame(std::size_t i, std::vector<Vec3> *velocities) const {
 }
 namespace {
 // CIF 1.1 tokens, including quoted symmetry expressions and semicolon text.
-std::vector<std::string> cif_tokens(std::istream &in) {
-  std::vector<std::string> result;
+struct CifToken {
+  std::string text;
+  bool bare;
+  bool tag() const { return bare && text.starts_with('_'); }
+  bool reserved() const {
+    if (!bare) return false;
+    const auto key = lower(text);
+    return tag() || key=="loop_" || key=="stop_" || key=="global_" ||
+           key.starts_with("data_") || key.starts_with("save_");
+  }
+};
+std::vector<CifToken> cif_tokens(std::istream &in) {
+  std::vector<CifToken> result;
   std::string line, multiline;
   bool semicolon = false;
   while (std::getline(in, line)) {
     if (!line.empty() && line[0] == ';') {
       if (semicolon) {
-        result.push_back(multiline);
+        result.push_back({std::move(multiline),false});
         multiline.clear();
         semicolon = false;
       } else {
@@ -557,7 +561,8 @@ std::vector<std::string> cif_tokens(std::istream &in) {
       if (i == line.size() || line[i] == '#')
         break;
       std::string t;
-      if (line[i] == '\'' || line[i] == '"') {
+      const bool quoted = line[i] == '\'' || line[i] == '"';
+      if (quoted) {
         const char q = line[i++];
         bool closed = false;
         while (i < line.size()) {
@@ -577,7 +582,7 @@ std::vector<std::string> cif_tokens(std::istream &in) {
                !std::isspace(static_cast<unsigned char>(line[i])))
           t += line[i++];
       }
-      result.push_back(t);
+      result.push_back({std::move(t),!quoted});
       if (result.size() > 16000000)
         throw std::runtime_error("CIF token limit exceeded.");
     }
@@ -651,51 +656,58 @@ std::string cif_tag(std::string tag) {
   return tag;
 }
 } // namespace
-Structure read_cif(std::istream &in) {
+Structure read_cif(std::istream &in, char *centering, const CifBlockSelector &select) {
   const auto ts = cif_tokens(in);
+  struct Block { std::string name; std::size_t first, end; bool sites; };
+  std::vector<Block> blocks{{"",0,ts.size(),false}};
+  for (std::size_t i=0; i<ts.size(); ++i) {
+    if (!ts[i].bare) continue;
+    const auto key = cif_tag(ts[i].text);
+    if (key.starts_with("data_")) {
+      blocks.back().end = i;
+      blocks.push_back({ts[i].text.substr(5), i+1, ts.size(), false});
+    } else if (key=="_atom_site_fract_x" || key=="_atom_site_cartn_x")
+      blocks.back().sites = true;
+  }
+  std::erase_if(blocks, [](const auto &b){ return !b.sites; });
+  if (blocks.empty()) throw std::runtime_error("原子座標を含むCIFデータブロックがありません。");
+  std::size_t index = 0;
+  if (blocks.size()>1 && select) {
+    std::vector<std::string> names;
+    for (const auto &b : blocks) names.push_back(b.name);
+    index = select(names);
+  }
+  const auto &chosen = blocks.at(index);
   std::map<std::string, std::string> scalar;
   struct Loop {
     std::vector<std::string> keys;
     std::vector<std::vector<std::string>> rows;
   };
   std::vector<Loop> loops;
-  int blocks = 0;
-  for (std::size_t i = 0; i < ts.size();) {
-    auto s = lower(ts[i]);
-    if (s.starts_with("data_")) {
-      if (++blocks > 1)
-        throw std::runtime_error("Select a CIF containing one data block.");
-      ++i;
-    } else if (s == "loop_") {
+  for (std::size_t i = chosen.first; i < chosen.end;) {
+    const auto s = ts[i].bare ? lower(ts[i].text) : std::string{};
+    if (s == "loop_") {
       ++i;
       Loop loop;
-      while (i < ts.size() && ts[i].starts_with('_'))
-        loop.keys.push_back(cif_tag(ts[i++]));
-      if (loop.keys.empty())
-        throw std::runtime_error("Empty CIF loop.");
-      while (i < ts.size() && !ts[i].starts_with('_') &&
-             lower(ts[i]) != "loop_" && !lower(ts[i]).starts_with("data_") &&
-             !lower(ts[i]).starts_with("save_") && lower(ts[i]) != "stop_") {
+      while (i < chosen.end && ts[i].tag())
+        loop.keys.push_back(cif_tag(ts[i++].text));
+      if (loop.keys.empty()) throw std::runtime_error("Empty CIF loop.");
+      while (i < chosen.end && !ts[i].reserved()) {
         std::vector<std::string> row;
         for (std::size_t j = 0; j < loop.keys.size(); ++j) {
-          if (i >= ts.size())
-            throw std::runtime_error("Incomplete CIF loop.");
-          row.push_back(ts[i++]);
+          if (i >= chosen.end || ts[i].reserved()) throw std::runtime_error("Incomplete CIF loop.");
+          row.push_back(ts[i++].text);
         }
         loop.rows.push_back(std::move(row));
       }
       loops.push_back(std::move(loop));
-    } else if (s.starts_with('_')) {
-      if (i + 1 >= ts.size())
-        throw std::runtime_error("Missing CIF scalar.");
-      scalar[cif_tag(s)] = ts[i + 1];
+    } else if (ts[i].tag()) {
+      if (i + 1 >= chosen.end || ts[i+1].reserved()) throw std::runtime_error("Missing CIF scalar.");
+      scalar[cif_tag(s)] = ts[i + 1].text;
       i += 2;
-    } else if (s == "stop_")
-      ++i;
-    else if (s.starts_with("save_"))
+    } else if (s.starts_with("save_")) {
       throw std::runtime_error("CIF save frames are not supported.");
-    else
-      ++i;
+    } else ++i;
   }
   const auto get = [&](const std::string &k) {
     if (!scalar.contains(k))
@@ -784,6 +796,12 @@ Structure read_cif(std::istream &in) {
   }
   std::vector<gemmi::Op> symmetry_ops;
   for (const auto &triplet : ops) symmetry_ops.push_back(gemmi::parse_triplet(triplet));
+  if (centering) {
+    auto group = gemmi::split_centering_vectors(symmetry_ops);
+    std::sort(group.cen_ops.begin(), group.cen_ops.end());
+    group.cen_ops.erase(std::unique(group.cen_ops.begin(), group.cen_ops.end()), group.cen_ops.end());
+    *centering = group.find_centering();
+  }
   if (!sites)
     throw std::runtime_error("CIF has no atom-coordinate loop.");
   const auto column = [&](const std::string &k) -> int {
@@ -848,6 +866,58 @@ Structure read_cif(std::istream &in) {
     }
   }
   if (result.atoms.empty()) throw std::runtime_error("CIFに原子サイトがありません。");
+  return result;
+}
+// CIF_constructAtom in OpenMX Viewer folds conventional-cell sites into the
+// chosen primitive basis. Here the pure translations come from the actual CIF setting.
+Structure cif_primitive_cell(const Structure &s, char centering) {
+  if (centering == 'P') return s;
+  // Match Viewer's axis order for the three base-centred settings. Gemmi's
+  // standard F, I and obverse R bases already have that orientation.
+  auto transform = gemmi::centred_to_primitive(centering == 'T' ? 'R' : centering);
+  constexpr int d = gemmi::Op::DEN, h = d/2;
+  if (centering == 'A') transform = {{{d,0,0}, {0,h,-h}, {0,h,h}}};
+  if (centering == 'B') transform = {{{h,0,-h}, {0,d,0}, {h,0,h}}};
+  if (centering == 'C') transform = {{{h,-h,0}, {h,h,0}, {0,0,d}}};
+  if (centering == 'T') { // reverse rhombohedral setting
+    for (int i=0; i<3; ++i) transform[2][i] *= -1;
+    for (auto &row : transform) std::swap(row[0],row[1]);
+  }
+  Structure result;
+  result.periodic = true;
+  result.species = s.species;
+  for (int i=0; i<3; ++i) {
+    // The columns of Gemmi's change of basis are the new direct vectors.
+    result.cell.a[i] = s.cell.cartesian(Vec3{double(transform[0][i]), double(transform[1][i]),
+                                             double(transform[2][i])} / gemmi::Op::DEN);
+  }
+  const auto multiplicity = gemmi::centring_vectors(centering).size();
+  std::vector<Vec3> positions;
+  std::vector<std::size_t> copies;
+  for (const auto &atom : s.atoms) {
+    auto f = result.cell.fractional(atom.position);
+    for (int i=0; i<3; ++i) {
+      f[i] -= std::floor(f[i]);
+      if (std::abs(f[i]-1.) < 1e-12) f[i]=0;
+    }
+    std::size_t i = 0;
+    for (; i<positions.size(); ++i) {
+      if (norm(result.cell.cartesian(nearest_fractional_image(f - positions[i]))) >= 1e-5)
+        continue;
+      if (result.atoms[i].species != atom.species)
+        throw std::runtime_error("原始胞の同じサイトに異なる原子種があります。");
+      ++copies[i];
+      break;
+    }
+    if (i == positions.size()) {
+      positions.push_back(f);
+      copies.push_back(1);
+      result.atoms.push_back(atom);
+      result.atoms.back().position = result.cell.cartesian(f);
+    }
+  }
+  if (std::any_of(copies.begin(), copies.end(), [&](auto n){ return n != multiplicity; }))
+    throw std::runtime_error("原始胞の格子並進とCIFの原子サイトが一致しません。");
   return result;
 }
 void write_cif(std::ostream &o, const Structure &s) {

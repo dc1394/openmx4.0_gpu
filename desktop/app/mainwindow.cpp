@@ -822,6 +822,8 @@ void MainWindow::buildUi() {
   fsPane_.info->setText(QStringLiteral("バンドと等値面のエネルギーを選べます。"));
   views_->addTab(fermiPage_, QStringLiteral("フェルミ面"));
   connect(views_, &QTabWidget::currentChanged, this, [this] {
+    if (views_->currentWidget() == bandPage_ && bandFile_.isEmpty() && !availableBand_.isEmpty())
+      loadBand(availableBand_, false);
     if (views_->currentWidget() == fermiPage_ && fermiChoice_->count() && fermiChoice_->currentIndex() < 0)
       fermiChoice_->setCurrentIndex(0);
     if (views_->currentWidget() == orbitalPage_ && cubePath_.isEmpty() && orbitalChoice_->count() && orbitalChoice_->currentIndex() < 0)
@@ -831,6 +833,24 @@ void MainWindow::buildUi() {
                                bool dos) {
     auto *page = new QWidget;
     auto *pl = new QVBoxLayout(page);
+    if (!dos) {
+      auto *sourceRow = new QHBoxLayout;
+      bandSource_ = new QComboBox;
+      bandSource_->addItems({QStringLiteral("入力のk点経路"), QStringLiteral("結果ファイルのk点経路")});
+      bandSource_->setEnabled(false);
+      sourceRow->addWidget(bandSource_);
+      auto *edit = new QPushButton(QStringLiteral("k点経路を編集…"));
+      sourceRow->addWidget(edit);
+      sourceRow->addStretch();
+      pl->addLayout(sourceRow);
+      bandInfo_ = new QLabel;
+      bandInfo_->setTextFormat(Qt::PlainText);
+      bandInfo_->setWordWrap(true);
+      bandInfo_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+      pl->addWidget(bandInfo_);
+      connect(edit, &QPushButton::clicked, this, [this]{ editBandPath(); });
+      connect(bandSource_, &QComboBox::currentIndexChanged, this, [this]{ refreshBandPlot(); });
+    }
     auto *row = new QHBoxLayout;
     view = new PlotView;
     legend = new QListWidget;
@@ -986,12 +1006,25 @@ void MainWindow::editBandPath() {
     };
     if (!table.rowCount()) addSegment();
     QDialogButtonBox buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    auto *suggest = buttons.addButton(QStringLiteral("格子から経路を生成"),QDialogButtonBox::ActionRole);
     auto *add = buttons.addButton(QStringLiteral("区間を追加"),QDialogButtonBox::ActionRole);
     auto *remove = buttons.addButton(QStringLiteral("選択区間を削除"),QDialogButtonBox::ActionRole);
     QLabel message;
     message.setWordWrap(true);
     layout.addWidget(&message);
     layout.addWidget(&buttons);
+    connect(suggest, &QPushButton::clicked, &dialog, [&] {
+      try {
+        const auto path = viewer_band_path(band_reference_cell(doc, doc.structure().cell));
+        if (path.segments.empty()) {
+          message.setText(QStringLiteral("この格子の経路を特定できません。区間を手入力してください。"));
+          return;
+        }
+        table.setRowCount(0);
+        for (const auto &line : band_rows(path.segments)) append(tokens(line));
+        message.setText(QStringLiteral("格子型 %1 の経路です。「保存」で入力に反映します。").arg(QString::fromStdString(path.lattice)));
+      } catch (const std::exception &e) { message.setText(QString::fromUtf8(e.what())); }
+    });
     connect(add,&QPushButton::clicked,&dialog,addSegment);
     connect(remove,&QPushButton::clicked,&dialog,[&]{ if (table.currentRow()>=0) table.removeRow(table.currentRow()); });
     connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
@@ -1088,6 +1121,7 @@ void MainWindow::updateFromText(bool fit) {
       QSignalBlocker blocked(i.value());
       i.value()->setPlainText(text.join('\n'));
     }
+    updateInputBand(d, structure.cell);
     QStringList segments;
     for (const auto &row : d.block("Band.kpath")) {
       const auto fields = tokens(row);
@@ -1118,8 +1152,11 @@ void MainWindow::updateFromText(bool fit) {
             : errors.join("\n"));
   } catch (const std::exception &e) {
     geometryValid_ = false;
+    inputBand_ = {};
+    bandError_ = QString::fromUtf8(e.what());
+    refreshBandPlot();
     structureView_->setStructure({}, false);
-    status_->setText(QString::fromUtf8(e.what()));
+    status_->setText(bandError_);
   }
   updating_ = false;
   updateRuntimeStatus();
@@ -1241,27 +1278,54 @@ void MainWindow::applyBlock(const QString &key, QPlainTextEdit *editor) {
     showError(QString::fromUtf8(e.what()));
   }
 }
-bool MainWindow::newCifInput(const QString &path, const QString &saveTo) {
+namespace {
+struct CifSelectionCancelled {};
+CifBlockSelector selectCifBlock(QWidget *parent) {
+  return [parent](const std::vector<std::string> &names) -> std::size_t {
+    QStringList items;
+    for (const auto &name : names) items << QString::fromStdString(name);
+    bool ok = false;
+    const auto choice = QInputDialog::getItem(parent,QStringLiteral("CIFの構造を選択"),
+        QStringLiteral("原子座標を含むデータブロック"),items,0,false,&ok);
+    if (!ok) throw CifSelectionCancelled{};
+    return static_cast<std::size_t>(items.indexOf(choice));
+  };
+}
+bool cifCellOptions(QWidget *parent, char centering, bool &primitive, bool &fractional) {
+  QDialog dialog(parent);
+  dialog.setWindowTitle(QStringLiteral("CIFからOpenMX入力を作成"));
+  QFormLayout layout(&dialog);
+  QComboBox cell, coordinates;
+  cell.addItem(QStringLiteral("CIF記載のセル（慣用胞の場合はそのまま）"));
+  if (centering && std::string_view("ABCFIRHT").find(centering) != std::string_view::npos)
+    cell.addItem(QStringLiteral("原始胞"));
+  cell.setEnabled(cell.count() > 1);
+  coordinates.addItems({QStringLiteral("分率座標（Frac）"), QStringLiteral("直交座標（Å）")});
+  coordinates.setCurrentIndex(fractional ? 0 : 1);
+  layout.addRow(QStringLiteral("単位胞"), &cell);
+  layout.addRow(QStringLiteral("OpenMXの原子座標"), &coordinates);
+  QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  layout.addRow(&buttons);
+  QObject::connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  QObject::connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  if (dialog.exec() != QDialog::Accepted) return false;
+  primitive = cell.currentIndex() == 1;
+  fractional = coordinates.currentIndex() == 0;
+  return true;
+}
+}
+bool MainWindow::newCifInput(const QString &path, const QString &saveTo, bool primitive, bool fractional) {
   try {
     std::istringstream in(readText(path, 64000000).toStdString());
-    auto crystal = read_cif(in);
-    initialize_species(crystal, "GGA-PBE");
+    char centering = 0;
+    auto crystal = read_cif(in, &centering, saveTo.isEmpty() ? selectCifBlock(this) : CifBlockSelector{});
+    if (saveTo.isEmpty() && !cifCellOptions(this, centering, primitive, fractional)) return false;
+    if (primitive) crystal = cif_primitive_cell(crystal, centering);
     const QFileInfo info(path);
-    Document doc;
     QString name = info.completeBaseName();
     name.replace(QRegularExpression("[^A-Za-z0-9_-]+"), "_");
     if (name.isEmpty() || name == "_") name = "crystal";
-    doc.set("System.Name", name.toStdString());
-    doc.set("scf.XcType", "GGA-PBE");
-    doc.set("scf.SpinPolarization", "off");
-    doc.set("scf.EigenvalueSolver", "Band");
-    doc.set("scf.Kgrid", "4 4 4");
-    doc.set("scf.energycutoff", "150");
-    doc.set("scf.maxIter", "100");
-    doc.set("scf.criterion", "1e-6");
-    doc.set("MD.Type", "NOMD");
-    doc.set_structure(crystal);
-    doc.apply_mo_defaults();
+    const auto doc = make_cif_input(std::move(crystal), name.toStdString(), fractional);
     // Assemble and parse first, so a broken CIF does not replace the current input.
     (void)doc.structure();
     if (modified_ && saveTo.isEmpty()) {
@@ -1277,7 +1341,7 @@ bool MainWindow::newCifInput(const QString &path, const QString &saveTo) {
     }
     canResume_ = false; sessionDir_.clear(); sessionId_.clear();
     resultFiles_->clear(); resultsDir_.clear(); runStructure_ = {};
-    setPlot(bandView_,bandLegend_,{},false);
+    clearBandResult();
     setPlot(dosView_,dosLegend_,{},true);
     inputPath_ = saveTo;
     suggestedPath_ = info.dir().filePath(info.completeBaseName() + ".dat");
@@ -1291,6 +1355,7 @@ bool MainWindow::newCifInput(const QString &path, const QString &saveTo) {
     setWindowTitle(info.completeBaseName() + ".dat — OpenMX Desktop");
     views_->setCurrentWidget(structurePage_);
     return true;
+  } catch (const CifSelectionCancelled &) { return false;
   } catch (const std::exception &e) {
     if (saveTo.isEmpty()) showError(QString::fromUtf8(e.what()));
     return false;
@@ -1309,7 +1374,7 @@ void MainWindow::openInput(const QString &path) {
     updating_ = false;
     canResume_ = false; sessionDir_.clear(); sessionId_.clear();
     resultFiles_->clear(); resultsDir_.clear(); runStructure_ = {};
-    setPlot(bandView_,bandLegend_,{},false);
+    clearBandResult();
     setPlot(dosView_,dosLegend_,{},true);
     inputPath_ = path;
     clearOrbitalView(true);
@@ -1357,10 +1422,18 @@ void MainWindow::importStructure() {
     return;
   try {
     std::istringstream stream(readText(path, 64000000).toStdString());
-    Structure s = path.endsWith(".cif", Qt::CaseInsensitive)
-                      ? read_cif(stream)
-                      : read_xyz_frame(stream).structure;
     Document d(raw_->toPlainText().toStdString());
+    Structure s;
+    if (path.endsWith(".cif", Qt::CaseInsensitive)) {
+      char centering = 0;
+      s = read_cif(stream, &centering, selectCifBlock(this));
+      bool primitive = false, fractional = true;
+      if (!cifCellOptions(this, centering, primitive, fractional)) return;
+      if (primitive) s = cif_primitive_cell(s, centering);
+      d.set("Atoms.SpeciesAndCoordinates.Unit", fractional ? "Frac" : "Ang");
+    } else {
+      s = read_xyz_frame(stream).structure;
+    }
     std::map<std::string, Species> available;
     try {
       for (const auto &sp : d.structure().species)
@@ -1392,6 +1465,7 @@ void MainWindow::importStructure() {
     status_->setText(
         QString::fromUtf8("構造を取り込みました。PAO/VPSと各原子のup/"
                           "down電子数を確認して反映してください。"));
+  } catch (const CifSelectionCancelled &) { return;
   } catch (const std::exception &e) {
     showError(QString::fromUtf8(e.what()));
   }
@@ -1432,6 +1506,106 @@ void MainWindow::setPlot(PlotView *view, QListWidget *legend, PlotData data,
     view->setCurveVisible(int(i), visible);
   }
   view->fit();
+}
+void MainWindow::updateInputBand(const Document &doc, const Cell &cell) {
+  try {
+    inputBand_ = input_band_axis(doc, cell);
+    bandError_.clear();
+  } catch (const std::exception &e) {
+    inputBand_ = {};
+    bandError_ = QString::fromUtf8(e.what());
+  }
+  refreshBandPlot();
+}
+void MainWindow::refreshBandPlot() {
+  const bool haveResult = !resultBand_.segments.empty();
+  const bool resultSelected = haveResult && bandSource_->currentIndex() == 1;
+  const bool matches = haveResult && same_band_sampling(inputBand_, resultBand_);
+  const auto &axis = resultSelected ? resultBand_ : inputBand_;
+  const bool preview = !resultSelected && !matches;
+  PlotData display;
+  display.x_label = "k点経路 (Å⁻¹)";
+  display.y_label = "E - E_F (eV)";
+  display.ticks = band_ticks(axis);
+  if (matches && !resultSelected) {
+    // Curves use the reciprocal lattice written by the solver. Keep those exact
+    // tick positions even when the input and the Band headers differ by rounding.
+    const auto outputTicks = band_ticks(resultBand_);
+    if (display.ticks.size() == outputTicks.size())
+      for (std::size_t i=0; i<display.ticks.size(); ++i) display.ticks[i].first = outputTicks[i].first;
+  }
+  QStringList labels;
+  for (const auto &tick : display.ticks) labels << bandTickLabel(tick.second);
+  QString state;
+  if (!bandError_.isEmpty() && !resultSelected) state = bandError_;
+  else if (bandLoading_) state = QStringLiteral("計算結果を読み込み中…");
+  else if (!bandReadError_.isEmpty()) state = bandReadError_;
+  else if (resultSelected && !matches && !inputBand_.segments.empty())
+    state = QStringLiteral("計算結果の経路を表示中。開いている入力とは経路または格子が異なります。");
+  else if (!preview) state = QStringLiteral("計算結果　") + QFileInfo(bandFile_).fileName();
+  else if (axis.segments.empty()) state = QStringLiteral("入力にk点経路がありません。");
+  else if (haveResult) state = QStringLiteral("入力の経路を表示中。この経路の分散を得るには再計算してください。");
+  else state = QStringLiteral("入力の経路を表示中。バンド計算後に分散が表示されます。");
+  bandInfo_->setText(labels.isEmpty() ? state : labels.join(QStringLiteral(" → ")) + "\n" + state);
+  bandLegend_->setVisible(!preview);
+  bandView_->showBandAxis(std::move(display), preview);
+}
+void MainWindow::clearBandResult() {
+  ++bandRequest_;
+  bandLoading_ = false;
+  bandFile_.clear();
+  availableBand_.clear();
+  bandReadError_.clear();
+  resultBand_ = {};
+  const QSignalBlocker block(bandSource_);
+  bandSource_->setCurrentIndex(0);
+  bandSource_->setEnabled(false);
+  setPlot(bandView_, bandLegend_, {}, false);
+  refreshBandPlot();
+}
+void MainWindow::loadBand(const QString &path, bool explicitFile) {
+  if (path == bandFile_ && (bandLoading_ || !resultBand_.segments.empty())) {
+    if (explicitFile && !bandLoading_)
+      bandSource_->setCurrentIndex(same_band_sampling(inputBand_,resultBand_) ? 0 : 1);
+    return;
+  }
+  const auto request = ++bandRequest_;
+  bandFile_ = path;
+  bandLoading_ = true;
+  bandReadError_.clear();
+  resultBand_ = {};
+  bandSource_->setEnabled(false);
+  setPlot(bandView_, bandLegend_, {}, false);
+  refreshBandPlot();
+  struct Loaded { PlotData plot; BandAxis axis; QString error; };
+  auto *watcher = new QFutureWatcher<std::shared_ptr<Loaded>>(this);
+  connect(watcher, &QFutureWatcherBase::finished, this, [this,watcher,request,explicitFile] {
+    auto read = watcher->result();
+    watcher->deleteLater();
+    if (request != bandRequest_) return;
+    bandLoading_ = false;
+    if (!read->error.isEmpty()) {
+      bandReadError_ = read->error;
+    } else {
+      resultBand_ = std::move(read->axis);
+      setPlot(bandView_, bandLegend_, std::move(read->plot), false);
+      const QSignalBlocker block(bandSource_);
+      const bool showFile = inputBand_.segments.empty() ||
+                            (explicitFile && !same_band_sampling(inputBand_, resultBand_));
+      bandSource_->setCurrentIndex(showFile ? 1 : 0);
+      bandSource_->setEnabled(true);
+    }
+    refreshBandPlot();
+  });
+  watcher->setFuture(QtConcurrent::run([path] {
+    auto result = std::make_shared<Loaded>();
+    try {
+      std::ifstream in(QFileInfo(path).filesystemFilePath());
+      if (!in) throw std::runtime_error("バンド結果ファイルを開けません。");
+      result->plot = read_band(in, &result->axis);
+    } catch (const std::exception &e) { result->error = QString::fromUtf8(e.what()); }
+    return result;
+  }));
 }
 void MainWindow::loadTrajectory(const QString &path) {
   animation_.stop();
@@ -1475,8 +1649,7 @@ void MainWindow::openResult(const QString &path) {
       return;
     }
     if (path.endsWith(".Band", Qt::CaseInsensitive)) {
-      std::ifstream in(std::filesystem::path(path.toStdWString()));
-      setPlot(bandView_, bandLegend_, read_band(in), false);
+      loadBand(path, true);
       views_->setCurrentWidget(bandPage_);
       return;
     }
@@ -1797,6 +1970,15 @@ void MainWindow::scanResults(const QString &dir, const QString &system) {
     files.removeIf([&](const QString &name){ return !owned.contains(name); });
   }
   resultFiles_->addItems(files);
+  QStringList bands;
+  for (const auto &file : files)
+    if (file.endsWith(".Band", Qt::CaseInsensitive)) bands << file;
+  availableBand_.clear();
+  const auto selectedSystem = system.isEmpty() ? QString::fromStdString(Document(raw_->toPlainText().toStdString()).value("System.Name")) : system;
+  if (bands.contains(selectedSystem+".Band")) availableBand_ = root.absoluteFilePath(selectedSystem+".Band");
+  else if (bands.size() == 1) availableBand_ = root.absoluteFilePath(bands.front());
+  if (views_->currentWidget() == bandPage_ && bandFile_.isEmpty() && !availableBand_.isEmpty())
+    loadBand(availableBand_, false);
   populateOrbitals(files, system);
   const QSignalBlocker block(fermiChoice_);
   fermiChoice_->clear();
@@ -1909,6 +2091,7 @@ void MainWindow::openResultsDirectory(const QString &directory) {
     updateRuntimeStatus();
     clearOrbitalView(true);
     clearFermiView();
+    clearBandResult();
     scanResults(directory);
   }
 }
@@ -1955,6 +2138,7 @@ void MainWindow::startCalculation(const Document &original, const RunOptions &op
   runStructure_ = d.structure();
   lockOutputDirectory(options.outputRoot);
   runWantsOrbitals_ = on(d.value("MO.fileout"));
+  clearBandResult();
   clearOrbitalView(true);
   animation_.stop();
   latestFrame_.reset();
@@ -2042,6 +2226,8 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
     }
     for (int i = 0; i < orbitalChoice_->count(); ++i) choices.append(orbitalChoice_->itemText(i));
   };
+  QJsonArray previewTicks;
+  for (const auto &tick : bandView_->data().ticks) previewTicks.append(bandTickLabel(tick.second));
   QTimer settled;
   settled.setInterval(50);
   connect(&settled, &QTimer::timeout, &wait, [&] {
@@ -2092,11 +2278,43 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   } catch (const std::exception &e) {
     appendLog(QString::fromUtf8(e.what()));
   }
+  QJsonArray plottedTicks;
+  int plottedCurves = 0;
+  if (success && on(Document(raw_->toPlainText().toStdString()).value("Band.dispersion"))) {
+    views_->setCurrentWidget(bandPage_);
+    QElapsedTimer readTime;
+    readTime.start();
+    while (bandLoading_ && readTime.elapsed()<30000)
+      QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 50);
+    const auto &plot = bandView_->data();
+    plottedCurves = int(plot.curves.size());
+    for (const auto &tick : plot.ticks) plottedTicks.append(bandTickLabel(tick.second));
+    success = !bandLoading_ && plottedCurves > 0 && bandSource_->currentIndex() == 0 &&
+              plottedTicks == previewTicks && same_band_sampling(inputBand_,resultBand_);
+    if (success) {
+      // Exercise live input editing against actual eigenvalues. Relabeling keeps
+      // them; resampling switches to the new preview and the file remains available.
+      Document edited(raw_->toPlainText().toStdString());
+      auto path = parse_band_segments(edited.block("Band.kpath"));
+      path.front().left = "Kstart";
+      edited.set_band_path(band_rows(path));
+      replaceText(edited.text());
+      success = int(bandView_->data().curves.size()) == plottedCurves &&
+                bandView_->data().ticks.front().second == "Kstart";
+      path.front().count++;
+      edited.set_band_path(band_rows(path));
+      replaceText(edited.text());
+      success = success && bandView_->data().curves.empty() && !bandView_->data().ticks.empty();
+      bandSource_->setCurrentIndex(1);
+      success = success && int(bandView_->data().curves.size())==plottedCurves &&
+                bandView_->data().ticks.front().second==resultBand_.segments.front().left;
+    }
+  }
   runner_.finished = previous;
   longestGap = std::max(longestGap, elapsed.elapsed() - lastTick);
   if (!runner_.directory().isEmpty()) {
     const QJsonObject report{{"elapsedMs", elapsed.elapsed()}, {"timerEvents", ticks}, {"maxEventGapMs", longestGap},
-                             {"restored", resume}, {"fermiTriangles",fermiTriangles}, {"autoOrbital", automatic}, {"autoTriangles", autoTriangles}, {"choices", choices},
+                             {"restored", resume}, {"previewTicks",previewTicks}, {"plottedTicks",plottedTicks}, {"bandCurves",plottedCurves}, {"fermiTriangles",fermiTriangles}, {"autoOrbital", automatic}, {"autoTriangles", autoTriangles}, {"choices", choices},
                              {"switchedOrbital", alternate}, {"switchedTriangles", alternateTriangles}};
     writeFile(runner_.directory()+"/ui-timing.json",QJsonDocument(report).toJson());
   }

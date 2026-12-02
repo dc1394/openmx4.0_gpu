@@ -346,6 +346,86 @@ int main() {
              "1 0 0\n1 0 0 0 1 0 0 0 1\n1\n2 0 0 0 .5 0 0 G X\n1 0 0 0\n");
          rejects([&] { (void)read_band(in); });
        }});
+  tests.push_back({"input axis maps a reference cell in AU and preserves disconnected ticks", [] {
+    Document d(minimal());
+    d.set_block("Band.kpath.UnitCell", {"8 0 0", "0 8 0", "0 0 8"});
+    d.set_band_path({"3 0 0 0 .5 0 0 Gamma X", "5 0 .5 0 0 .5 .5 Y Z"});
+    const auto crystal = d.structure();
+    const auto axis = input_band_axis(d, crystal.cell);
+    const auto ticks = band_ticks(axis);
+    require(ticks.size()==3 && ticks[0].second=="Gamma" && ticks[1].second=="X | Y" && ticks[2].second=="Z",
+            "Disconnected segments or labels lost.");
+    near(ticks[1].first, pi/(8*bohr_angstrom));
+    near(ticks[2].first, 2*ticks[1].first);
+    d.set_structure(crystal);
+    require(same_band_sampling(axis, input_band_axis(d, d.structure().cell)), "Geometry rewrite moved the reference path.");
+    auto changed = axis;
+    changed.segments[0].left = "Custom";
+    require(same_band_sampling(axis,changed), "A label edit invalidated the energies.");
+    changed.segments[0].end.z += .25;
+    require(!same_band_sampling(axis,changed), "An energy curve was assigned to a different endpoint.");
+    changed = axis;
+    changed.segments[0].count++;
+    require(!same_band_sampling(axis,changed), "A new sampling density reused old bands.");
+    d.set("Band.Nkpath","3");
+    rejects([&]{(void)input_band_axis(d,crystal.cell);});
+  }});
+  tests.push_back({"Viewer CIF export for conventional and primitive NaCl", [] {
+    std::istringstream in("data_salt\n_space_group_name_H-M_alt 'F m -3 m'\n"
+      "_cell_length_a 5.64\n_cell_length_b 5.64\n_cell_length_c 5.64\n_cell_angle_alpha 90\n"
+      "_cell_angle_beta 90\n_cell_angle_gamma 90\nloop_\n_atom_site_type_symbol\n_atom_site_fract_x\n"
+      "_atom_site_fract_y\n_atom_site_fract_z\nNa 0 0 0\nCl .5 .5 .5\n");
+    char center = 0;
+    const auto conventional = read_cif(in, &center);
+    const auto primitive = cif_primitive_cell(conventional, center);
+    require(center=='F' && conventional.atoms.size()==8 && primitive.atoms.size()==2, "Incorrect fcc cell contents.");
+    near(primitive.cell.determinant()*4, conventional.cell.determinant());
+    require(primitive.atoms[0].element=="Na" && primitive.atoms[1].element=="Cl","Lost salt stoichiometry.");
+    const auto conv = make_cif_input(conventional, "salt", false);
+    const auto prim = make_cif_input(primitive, "salt", true);
+    require(conv.value("scf.Kgrid")=="3 3 3" && prim.value("scf.Kgrid")=="5 5 5" &&
+            prim.value("Dos.Kgrid")=="8 8 8", "Meshes ignore the cell basis.");
+    require(conv.value("Atoms.SpeciesAndCoordinates.Unit")=="Ang" && prim.value("Atoms.SpeciesAndCoordinates.Unit")=="Frac",
+            "Selected coordinate type was lost.");
+    const auto reconstructed = prim.structure();
+    near(norm(reconstructed.atoms[1].position-primitive.atoms[1].position),0,1e-8);
+    require(prim.value("MO.fileout")=="off" && prim.value("Band.dispersion")=="off" && prim.problems().empty(),
+            "Invalid CIF calculation defaults.");
+    const auto path = input_band_axis(prim,reconstructed.cell);
+    require(path.segments.size()==10 && path.segments[0].left=="G" && path.segments[0].right=="X" &&
+            path.segments[1].right=="W" && path.segments[9].left=="U" && path.segments[9].right=="X",
+            "Expected the fcc path in the selected primitive reciprocal basis.");
+    require(conv.value("Band.Nkpath")=="6", "Conventional cubic Brillouin zone expected.");
+    near(norm(path.reciprocal.cartesian(path.segments[0].end)),2*pi/5.64,1e-9);
+  }});
+  tests.push_back({"CIF skips publication metadata and selects the requested coordinate block", [] {
+    const std::string fields = "\n_space_group_IT_number 1\n_cell_length_a 6\n_cell_length_b 6\n_cell_length_c 6\n"
+       "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\nloop_\n_atom_site_label\n"
+       "_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n";
+    const auto text = "data_publication\n_publ_section\n;title\ndata_fictitious\n_atom_site_fract_x\n;\n"
+        "data_first" + fields + "'data_label' Si 0 0 0\ndata_second" + fields + "'_site' C .25 0 0\n";
+    std::istringstream first(text), second(text);
+    require(read_cif(first).atoms.at(0).element=="Si","Metadata was parsed as a structure.");
+    const auto choice = read_cif(second,nullptr,[](const auto &names) {
+      require(names==std::vector<std::string>{"first","second"},"Wrong coordinate block names.");
+      return 1;
+    });
+    require(choice.atoms.size()==1 && choice.atoms[0].element=="C","Mixed CIF blocks.");
+    near(choice.atoms[0].position.x,1.5);
+  }});
+  tests.push_back({"Viewer meshes and paths track anisotropic cells and permuted axes", [] {
+    const Cell c{{Vec3{0,0,25},Vec3{3,0,0},Vec3{-1.5,1.5*std::sqrt(3.),0}}};
+    const auto hex = viewer_band_path(c);
+    require(hex.lattice=="HEX" && hex.segments.front().right=="M", "Lost hexagonal axis permutation.");
+    const auto axis = c.reciprocal();
+    const auto first = axis.cartesian(hex.segments.front().end);
+    near(first.z,0);
+    near(norm(first),2*pi/(3*std::sqrt(3.)));
+    Structure s; s.cell=c; s.periodic=true;
+    Atom atom; atom.species=atom.element="C"; s.atoms.push_back(atom);
+    const auto d=make_cif_input(s,"layer",true);
+    require(d.value("scf.Kgrid")=="1 7 7" && d.value("Dos.Kgrid")=="2 11 11","Vacuum direction mesh incorrect.");
+  }});
   tests.push_back({"DOS channels and CSV quoting", [] {
                      std::istringstream in(
                          "# example\n-1 2 3 4 5\n0 6 7 8 9\n");

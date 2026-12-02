@@ -303,6 +303,14 @@ void StructureView::wheelEvent(QWheelEvent *e) {
 }
 void StructureView::mouseDoubleClickEvent(QMouseEvent *) { resetView(); }
 
+QString bandTickLabel(const std::string &label) {
+  auto names = QString::fromStdString(label).split(" | ");
+  for (auto &name : names)
+    if (name == "G" || name.compare("Gamma", Qt::CaseInsensitive) == 0 || name == "\\Gamma")
+      name = QStringLiteral("Γ");
+  return names.join(" | ");
+}
+
 PlotView::PlotView(QWidget *p) : QWidget(p) {
   setMinimumSize(360, 260);
   setMouseTracking(true);
@@ -316,6 +324,7 @@ QPointF PlotView::map(double x, double y) const {
           a.bottom() - (y - y0_) / (y1_ - y0_) * a.height()};
 }
 void PlotView::setData(PlotData p) {
+  preview_.reset();
   data_ = std::move(p);
   visible_.assign(data_.curves.size(), true);
   fit();
@@ -325,12 +334,26 @@ void PlotView::setCurveVisible(int i, bool visible) {
     visible_[std::size_t(i)] = visible;
   update();
 }
+void PlotView::showBandAxis(PlotData axis, bool preview) {
+  const bool changed = preview != preview_.has_value();
+  if (preview) {
+    const bool rescale = changed || preview_->ticks != axis.ticks;
+    preview_ = std::move(axis);
+    if (rescale) fit();
+    else update();
+  } else {
+    preview_.reset();
+    data_.ticks = std::move(axis.ticks);
+    if (changed) fit();
+    else update();
+  }
+}
 void PlotView::fit() {
   x0_ = y0_ = 1e100;
   x1_ = y1_ = -1e100;
-  for (std::size_t c = 0; c < data_.curves.size(); ++c)
+  for (std::size_t c = 0; c < data().curves.size(); ++c)
     if (visible_[c]) {
-      const auto &curve = data_.curves[c];
+      const auto &curve = data().curves[c];
       for (std::size_t i = 0; i < curve.x.size(); ++i) {
         const auto x = curve.x[i], y = curve.y[i];
         if (!std::isfinite(x) || !std::isfinite(y))
@@ -356,9 +379,9 @@ void PlotView::fit() {
   const double padding = (y1_ - y0_) * .06;
   y0_ -= padding;
   y1_ += padding;
-  if (!data_.ticks.empty() && data_.ticks.front().first < data_.ticks.back().first) {
-    x0_ = data_.ticks.front().first;
-    x1_ = data_.ticks.back().first;
+  if (!data().ticks.empty() && data().ticks.front().first < data().ticks.back().first) {
+    x0_ = data().ticks.front().first;
+    x1_ = data().ticks.back().first;
   }
   if (rangeChanged) rangeChanged(y0_, y1_);
   update();
@@ -379,12 +402,12 @@ void PlotView::paintEvent(QPaintEvent *) {
   p.setPen(QPen(QColor("#dce3ed"), 1));
   for (int i = 0; i <= 5; ++i) {
     double x = a.left() + a.width() * i / 5, y = a.top() + a.height() * i / 5;
-    if (data_.ticks.empty()) p.drawLine(QPointF(x, a.top()), QPointF(x, a.bottom()));
+    if (data().ticks.empty()) p.drawLine(QPointF(x, a.top()), QPointF(x, a.bottom()));
     p.drawLine(QPointF(a.left(), y), QPointF(a.right(), y));
     p.setPen(QColor("#536075"));
     p.drawText(QRectF(2, y - 10, 66, 20), Qt::AlignRight | Qt::AlignVCenter,
                QString::number(y1_ - (y1_ - y0_) * i / 5, 'g', 5));
-    if (data_.ticks.empty())
+    if (data().ticks.empty())
       p.drawText(QRectF(x - 38, a.bottom() + 8, 76, 20), Qt::AlignCenter,
                  QString::number(x0_ + (x1_ - x0_) * i / 5, 'g', 4));
     p.setPen(QColor("#dce3ed"));
@@ -395,14 +418,14 @@ void PlotView::paintEvent(QPaintEvent *) {
     p.setPen(QPen(QColor("#a0aabc"), 1, Qt::DashLine));
     p.drawLine(map(x0_, 0), map(x1_, 0));
   }
-  for (const auto &tick : data_.ticks)
+  for (const auto &tick : data().ticks)
     if (tick.first >= x0_ && tick.first <= x1_) {
       p.setPen(QPen(QColor("#d0d8e5"), 1, Qt::DashLine));
       p.drawLine(map(tick.first, y0_), map(tick.first, y1_));
     }
-  for (std::size_t c = 0; c < data_.curves.size(); ++c)
+  for (std::size_t c = 0; c < data().curves.size(); ++c)
     if (visible_[c]) {
-      const auto &curve = data_.curves[c];
+      const auto &curve = data().curves[c];
       p.setPen(QPen(curve.spin ? QColor("#d35e71") : QColor("#367fa8"), 1.35));
       QPainterPath path;
       bool first = true;
@@ -423,22 +446,18 @@ void PlotView::paintEvent(QPaintEvent *) {
   p.restore();
   p.setPen(QColor("#536075"));
   p.drawRect(a);
-  for (const auto &tick : data_.ticks)
+  for (const auto &tick : data().ticks)
     if (tick.first >= x0_ && tick.first <= x1_) {
-      QStringList names = QString::fromStdString(tick.second).split(" | ");
-      for (auto &label : names)
-        if (label == "G" || label.compare("Gamma", Qt::CaseInsensitive) == 0 || label == "\\Gamma")
-          label = QStringLiteral("Γ");
       p.drawText(QRectF(map(tick.first, y0_).x() - 38, a.bottom() + 6, 76, 20),
-                 Qt::AlignCenter, names.join(" | "));
+                 Qt::AlignCenter, bandTickLabel(tick.second));
     }
   p.drawText(QRectF(a.left(), height() - 29, a.width(), 22), Qt::AlignCenter,
-             QString::fromStdString(data_.x_label));
+             QString::fromStdString(data().x_label));
   p.save();
   p.translate(18, a.center().y());
   p.rotate(-90);
   p.drawText(QRectF(-a.height() / 2, -12, a.height(), 24), Qt::AlignCenter,
-             QString::fromStdString(data_.y_label));
+             QString::fromStdString(data().y_label));
   p.restore();
 }
 void PlotView::wheelEvent(QWheelEvent *e) {
@@ -449,7 +468,7 @@ void PlotView::wheelEvent(QWheelEvent *e) {
                               0.0, 1.0),
                factor = std::exp(-e->angleDelta().y() / 1200.0),
                x = x0_ + t * (x1_ - x0_), y = y0_ + u * (y1_ - y0_);
-  if (data_.ticks.empty()) {
+  if (data().ticks.empty()) {
     x0_ = x + (x0_ - x) * factor;
     x1_ = x + (x1_ - x) * factor;
   }
@@ -466,7 +485,7 @@ void PlotView::mouseMoveEvent(QMouseEvent *e) {
   last_ = e->position();
   double dx = d.x() / area().width() * (x1_ - x0_),
          dy = d.y() / area().height() * (y1_ - y0_);
-  if (data_.ticks.empty()) { x0_ -= dx; x1_ -= dx; }
+  if (data().ticks.empty()) { x0_ -= dx; x1_ -= dx; }
   y0_ += dy;
   y1_ += dy;
   if (rangeChanged) rangeChanged(y0_, y1_);

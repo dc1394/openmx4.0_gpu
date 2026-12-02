@@ -78,6 +78,13 @@ def main():
     assert re.search(r"MO\.fileout\s+off",deck_text) and re.search(r"num\.HOMOs\s+3",deck_text)
     assert re.search(r"num\.LUMOs\s+3",deck_text) and re.search(r"MO\.Nkpoint\s+1",deck_text)
     assert re.search(r"<MO\.kpoint\s+0\.0\s+0\.0\s+0\.0\s+MO\.kpoint>",deck_text)
+    assert re.search(r"Atoms.SpeciesAndCoordinates.Unit\s+Frac",deck_text) and re.search(r"Band.Nkpath\s+6\b",deck_text)
+    primitive = dest/"primitive.dat"
+    subprocess.run([str(package/"OpenMXDesktop.exe"),"--convert-cif",str(cif),str(primitive),"--primitive","--cartesian"],
+                   env=env, timeout=60, check=True)
+    prim = primitive.read_text(encoding="utf-8")
+    assert re.search(r"Atoms.Number\s+1\b",prim) and re.search(r"Atoms.SpeciesAndCoordinates.Unit\s+Ang",prim)
+    assert re.search(r"Band.Nkpath\s+10\b",prim) and re.search(r"scf.Kgrid\s+8 8 8",prim)
     env["OPENMX_VERIFY_SETTINGS"]=str(dest/"settings")
     for name,deck,mode,ranks,maxsteps,expected,frames in [
         ("scf","Methane.dat","nomd",1,1,"complete",1), ("opt","H2O.dat","opt",2,8,"complete",2),
@@ -85,6 +92,7 @@ def main():
         ("nvt","H2O_NVT.dat","nvt_vs",2,2,"complete",2),
         ("npt","Si_NPT.dat","npt_vs_wv",2,3,"complete",3),
         ("cif","cif","nomd",2,1,"complete",1),
+        ("cif-primitive","cif-primitive","nomd",2,1,"complete",1),
         ("spectra","Ca_spectra.dat","nomd",2,1,"complete",1),
         ("scf-limit","Methane.dat","nomd",1,1,"scf-not-converged",1),
         ("opt-limit","H2O.dat","opt",1,1,"force-not-converged",1)]:
@@ -94,9 +102,11 @@ def main():
             # This original deck has a paired, two-step reference result.
             source=ROOT/"work"/"input_example"/deck
         elif name=="cif": source=converted
+        elif name=="cif-primitive": source=primitive
         else: source=package/"examples"/deck
         inp=keyword(source.read_text(encoding="utf-8"),"MD.maxIter",maxsteps)
-        if name=="cif": inp=keyword(inp,"scf.Kgrid","2 2 2")
+        if name in ("cif","cif-primitive"): inp=keyword(inp,"scf.Kgrid","2 2 2")
+        if name=="cif-primitive": inp=keyword(inp,"Band.dispersion","on")
         if name in ("scf", "spectra", "md"):
             inp = keyword(inp, "MO.fileout", "on")
         # Other cases also exercise the default with no orbital export.
@@ -139,6 +149,11 @@ def main():
         if name=="spectra":
             assert timing["fermiTriangles"] > 0, timing
             check_spectra(job)
+            assert timing["previewTicks"] == timing["plottedTicks"] == ["Γ","X","L"] and timing["bandCurves"] > 0
+        if name=="cif-primitive":
+            expected_path = ["Γ","X","W","K","Γ","L","U","W","L","K | U","X"]
+            assert timing["previewTicks"] == timing["plottedTicks"] == expected_path and timing["bandCurves"] > 0, timing
+            print(f"Primitive Al CIF: {timing['bandCurves']} segment curves, input and result axis {expected_path}", flush=True)
         if name=="cif":
             assert not timing["choices"] and not list(job.glob("*.homo*.cube*"))
         if name in ("scf","scf-limit","opt-limit","md","nvt","npt"):

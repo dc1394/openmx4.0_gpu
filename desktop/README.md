@@ -72,10 +72,15 @@ it does not validate a calculation engine.
   and pressure schedule blocks; pressure uses GPa, matching Input_std.c.
 - XYZ and OpenMX `.md` random-access frame indexing, variable cells and SCF
   flags; playback; adopting a displayed final geometry as a new input.
-- CIF to a new periodic OpenMX input with a 3D preview, valence-based initial
-  occupations and Standard basis sets. Explicit symmetry operations, Hall
-  symbols, Hermann–Mauguin names, IT numbers and tabulated axis/origin settings are supported
-  through Gemmi. Partial occupancies require an ordered model. CIF export uses P1.
+- Create a periodic input from a CIF structure block. Choose the supplied cell or its
+  primitive cell and fractional or Cartesian coordinates. The converter expands
+  sites with Gemmi, assigns neutral spin populations and Standard bases, and sets
+  SCF/DOS meshes for the selected reciprocal cell. Partial occupancies require an
+  ordered model. CIF export uses P1.
+- The native OpenMX Viewer path generator supplies high-symmetry segments in the
+  selected basis. The band tab previews the input axis before SCF and loads the
+  calculated eigenvalues on demand. Labels can be edited without losing a matching
+  dispersion. A changed route or mesh can be compared with the original result.
 - The Band/DOS settings tab edits band paths by segment, labels, DOS ranges,
   Gaussian widths, projected atoms and the shared DOS/Fermi-surface mesh.
   Band plots use cumulative reciprocal distance, labelled path breaks, separate

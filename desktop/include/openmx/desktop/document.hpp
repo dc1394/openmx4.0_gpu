@@ -26,9 +26,11 @@ public:
 private:
   std::string text_;
 };
+Document make_cif_input(Structure crystal, const std::string &name, bool fractional);
 std::string trim(std::string_view s);
 std::string lower(std::string_view s);
 std::vector<std::string> tokens(std::string_view s);
 double number(std::string s);
+int positive_count(const std::string &s);
 std::string decimal(double d);
 } // namespace openmx::desktop

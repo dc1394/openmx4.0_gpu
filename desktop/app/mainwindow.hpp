@@ -30,7 +30,7 @@ public:
   explicit MainWindow(QWidget *parent = nullptr);
   ~MainWindow() override;
   void openInput(const QString &path);
-  bool newCifInput(const QString &path, const QString &saveTo = {});
+  bool newCifInput(const QString &path, const QString &saveTo = {}, bool primitive = false, bool fractional = true);
   bool smokeTest();
   bool verifyCalculation(const QString &input, const QString &outputRoot, int ranks, const QString &devices = {});
 
@@ -42,6 +42,10 @@ private:
   void updateFromText(bool fit = false);
   void replaceText(const std::string &text, bool fit = false);
   void editBandPath();
+  void clearBandResult();
+  void loadBand(const QString &path, bool explicitFile);
+  void refreshBandPlot();
+  void updateInputBand(const openmx::desktop::Document &doc, const openmx::desktop::Cell &cell);
   void editScalar(const QString &key, const QString &value);
   void applyStructure();
   void populateStructure(const openmx::desktop::Structure &structure);
@@ -112,7 +116,12 @@ private:
   QListWidget *dosLegend_ = nullptr;
   QListWidget *resultFiles_ = nullptr;
   QLabel *status_ = nullptr;
-  QLabel *pathSummary_ = nullptr;
+  QLabel *pathSummary_ = nullptr, *bandInfo_ = nullptr;
+  QComboBox *bandSource_ = nullptr;
+  openmx::desktop::BandAxis inputBand_, resultBand_;
+  QString bandError_, bandReadError_, bandFile_, availableBand_;
+  quint64 bandRequest_ = 0;
+  bool bandLoading_ = false;
   QLabel *runtime_ = nullptr;
   QLabel *frameInfo_ = nullptr;
   QWidget *structurePage_ = nullptr, *orbitalPage_ = nullptr, *fermiPage_ = nullptr;

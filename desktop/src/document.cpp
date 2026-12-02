@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <openmx/desktop/bandpath.hpp>
 #include <iomanip>
 #include <locale>
 #include <map>
@@ -35,6 +36,13 @@ std::vector<std::string> tokens(std::string_view s) {
   while (in >> v)
     r.push_back(v);
   return r;
+}
+int positive_count(const std::string &s) {
+  int n = 0;
+  const auto [end, error] = std::from_chars(s.data(), s.data()+s.size(), n);
+  if (error != std::errc{} || end != s.data()+s.size() || n < 1)
+    throw std::runtime_error("点数には正の整数を指定してください。");
+  return n;
 }
 double number(std::string s) {
   std::replace(s.begin(), s.end(), 'D', 'e');
@@ -330,13 +338,16 @@ void Document::set_structure(const Structure &s) {
   next.set_block("Definition.of.Atomic.Species", rows);
   rows.clear();
   next.set("Atoms.Number", std::to_string(s.atoms.size()));
-  next.set("Atoms.SpeciesAndCoordinates.Unit", "Ang");
+  const auto unit = lower(value("Atoms.SpeciesAndCoordinates.Unit", "Ang"));
+  const bool fractional = s.periodic && unit == "frac";
+  const bool bohr = unit == "au";
+  next.set("Atoms.SpeciesAndCoordinates.Unit", fractional ? "Frac" : (bohr ? "AU" : "Ang"));
   const bool nc = lower(value("scf.SpinPolarization", "off")) == "nc";
   for (std::size_t i = 0; i < s.atoms.size(); ++i) {
     const auto &at = s.atoms[i];
+    const Vec3 position = fractional ? s.cell.fractional(at.position) : at.position / (bohr ? bohr_angstrom : 1.);
     std::string row = std::to_string(i + 1) + "  " + at.species + "  " +
-                      decimal(at.position.x) + "  " + decimal(at.position.y) +
-                      "  " + decimal(at.position.z);
+                      decimal(position.x) + "  " + decimal(position.y) + "  " + decimal(position.z);
     auto extra = at.extra;
     if (extra.size() < 2)
       throw std::runtime_error(
@@ -352,9 +363,12 @@ void Document::set_structure(const Structure &s) {
   if (s.periodic) {
     if (!s.cell.valid())
       throw std::runtime_error("Invalid cell.");
-    next.set("Atoms.UnitVectors.Unit", "Ang");
-    for (const auto &a : s.cell.a)
+    const bool cell_bohr = lower(value("Atoms.UnitVectors.Unit", "Ang")) == "au";
+    next.set("Atoms.UnitVectors.Unit", cell_bohr ? "AU" : "Ang");
+    for (const auto &vector : s.cell.a) {
+      const auto a = vector / (cell_bohr ? bohr_angstrom : 1.);
       rows.push_back(decimal(a.x) + "  " + decimal(a.y) + "  " + decimal(a.z));
+    }
     next.set_block("Atoms.UnitVectors", rows);
   } else
     next.erase("Atoms.UnitVectors");
@@ -372,6 +386,41 @@ void Document::set_structure(const Structure &s) {
     next.erase("MD.Fixed.XYZ");
   (void)next.structure();
   text_ = std::move(next.text_);
+}
+Document make_cif_input(Structure crystal, const std::string &name, bool fractional) {
+  initialize_species(crystal, "GGA-PBE");
+  Document doc;
+  doc.set("System.Name", name);
+  doc.set("scf.XcType", "GGA-PBE");
+  doc.set("scf.SpinPolarization", "off");
+  doc.set("scf.EigenvalueSolver", "Band");
+  doc.set("scf.ElectronicTemperature", "300");
+  doc.set("scf.energycutoff", "220");
+  doc.set("scf.maxIter", "100");
+  doc.set("scf.criterion", "1e-7");
+  doc.set("MD.Type", "NOMD");
+  doc.set("Dos.fileout", "off");
+  doc.set("Dos.Erange", "-25 20");
+  doc.set("Band.dispersion", "off");
+  // save_files.js uses floor(|b_i| / 0.33) and a DOS mesh 1.6 times denser.
+  const auto reciprocal = crystal.cell.reciprocal();
+  std::string scf, dos;
+  for (const auto &b : reciprocal.a) {
+    const double n = std::max(1., std::floor(norm(b)/0.33));
+    if (!std::isfinite(n) || 1.6*n > std::numeric_limits<int>::max())
+      throw std::runtime_error("CIFの格子長から有効なkメッシュを作成できません。");
+    if (!scf.empty()) { scf += " "; dos += " "; }
+    scf += std::to_string(int(n));
+    dos += std::to_string(int(std::round(1.6*n)));
+  }
+  doc.set("scf.Kgrid", scf);
+  doc.set("Dos.Kgrid", dos);
+  const auto path = viewer_band_path(crystal.cell);
+  if (!path.segments.empty()) doc.set_band_path(band_rows(path.segments));
+  doc.set("Atoms.SpeciesAndCoordinates.Unit", fractional ? "Frac" : "Ang");
+  doc.set_structure(crystal);
+  doc.apply_mo_defaults();
+  return doc;
 }
 Structure supercell(const Structure &s, std::array<int, 3> n) {
   if (!s.periodic || !s.cell.valid())
@@ -398,32 +447,8 @@ Structure supercell(const Structure &s, std::array<int, 3> n) {
     o.cell.a[i] = s.cell.a[i] * n[i];
   return o;
 }
-namespace {
-int path_count(const std::string &word) {
-  int result;
-  const auto [end, error] = std::from_chars(word.data(), word.data()+word.size(), result);
-  if (error != std::errc{} || end != word.data()+word.size() || result < 1)
-    throw std::runtime_error("k点数には正の整数を指定してください。");
-  return result;
-}
-std::size_t validate_path(const std::vector<std::string> &rows) {
-  std::size_t segments = 0;
-  for (const auto &row : rows) {
-    const auto fields = tokens(row);
-    if (fields.empty()) continue;
-    if (fields.size() != 9)
-      throw std::runtime_error("k点経路の各行に点数、始点と終点の3座標、2つの点名が必要です。");
-    path_count(fields[0]);
-    for (int i=1; i<=6; ++i) number(fields[i]);
-    if (fields[7].size() >= 500 || fields[8].size() >= 500)
-      throw std::runtime_error("k点のラベルが長すぎます。");
-    ++segments;
-  }
-  return segments;
-}
-}
 void Document::set_band_path(const std::vector<std::string> &rows) {
-  const auto segments = validate_path(rows);
+  const auto segments = parse_band_segments(rows).size();
   auto next = *this;
   next.set_block("Band.kpath", rows);
   next.set("Band.Nkpath", std::to_string(segments));
@@ -431,8 +456,10 @@ void Document::set_band_path(const std::vector<std::string> &rows) {
 }
 std::vector<std::string> Document::problems() const {
   std::vector<std::string> errors;
+  Cell cell;
   try {
     const auto parsed = structure();
+    cell = parsed.cell;
     for (const auto &species : parsed.species) {
       if (!io::parse_basis_spec(species.basis,
                                 species.basis.find('>') != std::string::npos))
@@ -476,7 +503,7 @@ std::vector<std::string> Document::problems() const {
           errors.emplace_back("出力する軌道数には0以上の整数を指定してください。");
       }
       const auto rows = block("MO.kpoint");
-      const auto n = path_count(value("MO.Nkpoint", rows.empty() ? "1" : std::to_string(rows.size())));
+      const auto n = positive_count(value("MO.Nkpoint", rows.empty() ? "1" : std::to_string(rows.size())));
       if (!rows.empty() && std::size_t(n) != rows.size())
         errors.emplace_back("MO.Nkpointが座標の行数と一致しません。");
       if (lower(value("scf.EigenvalueSolver","cluster")) == "cluster" && n != 1)
@@ -493,8 +520,7 @@ std::vector<std::string> Document::problems() const {
     const bool surface = enabled(value("FermiSurfer.fileout", "off"));
     const auto solver = lower(value("scf.EigenvalueSolver", "cluster"));
     if (band) {
-      const auto count = validate_path(block("Band.kpath"));
-      if (!count || std::size_t(path_count(value("Band.Nkpath", "0"))) != count)
+      if (input_band_axis(*this, cell).segments.empty())
         errors.emplace_back("バンド出力にはk点経路が必要です。Band.Nkpath を区間数に合わせてください。");
     }
     if ((band || surface || gaussian) && solver != "band")
@@ -504,11 +530,11 @@ std::vector<std::string> Document::problems() const {
     if (dos || gaussian || surface) {
       const auto mesh = tokens(value("Dos.Kgrid", value("scf.Kgrid", "1 1 1")));
       if (mesh.size() != 3) throw std::runtime_error("DOSのkメッシュに3つの正の整数を指定してください。");
-      for (const auto &entry : mesh) path_count(entry);
+      for (const auto &entry : mesh) positive_count(entry);
       const auto range = tokens(value("Dos.Erange", "-20 20"));
       if (range.size() != 2 || number(range[0]) >= number(range[1]))
         errors.emplace_back("DOSの最小エネルギーは最大エネルギーより小さくしてください。");
-      if (gaussian && (number(value("DosGauss.Width","0.2")) <= 0 || path_count(value("DosGauss.Num.Mesh","200")) < 2))
+      if (gaussian && (number(value("DosGauss.Width","0.2")) <= 0 || positive_count(value("DosGauss.Num.Mesh","200")) < 2))
         errors.emplace_back("Gaussian幅は正、エネルギーの分割数は2以上にしてください。");
     }
   } catch (const std::exception &error) { errors.emplace_back(error.what()); }

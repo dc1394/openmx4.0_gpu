@@ -1,7 +1,6 @@
 # Third-party components
 
-OpenMX Desktop and the bundled OpenMX DOS postprocessor are distributed under
-GPL-3.0-or-later. The source is on the `feature/windows-qt-desktop` branch of
+OpenMX Desktop is distributed under GPL version 3. The bundled OpenMX DOS postprocessor is GPL-3.0-or-later. The source is on the `feature/windows-qt-desktop` branch of
 https://github.com/dc1394/openmx4.0_gpu. `desktop/windows/prepare_dos.py` records
 the portability transformations applied to the original DOS source at build
 time. The artifact's `SOURCE.txt` identifies its exact commit.
@@ -45,3 +44,12 @@ license and bundled-library notices are shipped with `validation/python`.
 Neither CUDA nor CPython is required by or shipped in the CPU-only runtime.
 
 Gemmi 0.7.3 provides the CIF space-group tables and symmetry operations. The unmodified subset from https://github.com/project-gemmi/gemmi/tree/6b9910a51c3f41bda204012bed9329aa01ba2442 is included in `third_party/gemmi` (and in `sources/gemmi` in the ZIP), with its MPL-2.0 license.
+
+The native band-path tables and Bravais-lattice selection in src/viewer_kpath.cpp
+adapt OpenMX Viewer 1.78, copyright Taisuke Ozaki and Yung-Ting Lee, under GPL
+version 3. The CIF cell choices, coordinate export and reciprocal mesh defaults
+follow the same version. The upstream files are [cif.js](https://www.openmx-square.org/viewer/js/cif.js),
+[save_files.js](https://www.openmx-square.org/viewer/js/save_files.js) and
+[brillouin.js](https://www.openmx-square.org/viewer/js/brillouin.js).
+The Viewer paper is [Lee and Ozaki (2019)](https://doi.org/10.1016/j.jmgm.2019.03.013).
+The paths follow [Setyawan and Curtarolo (2010)](https://doi.org/10.1016/j.commatsci.2010.05.010).
