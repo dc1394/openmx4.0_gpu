@@ -2317,7 +2317,7 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   longestGap = std::max(longestGap, elapsed.elapsed() - lastTick);
   if (!runner_.directory().isEmpty()) {
     const QJsonObject report{{"elapsedMs", elapsed.elapsed()}, {"timerEvents", ticks}, {"maxEventGapMs", longestGap},
-                             {"restored", resume}, {"previewTicks",previewTicks}, {"plottedTicks",plottedTicks}, {"bandCurves",plottedCurves}, {"fermiTriangles",fermiTriangles}, {"autoOrbital", automatic}, {"autoTriangles", autoTriangles}, {"choices", choices},
+                             {"restored", resume}, {"previewTicks",previewTicks}, {"plottedTicks",plottedTicks}, {"bandCurves",plottedCurves}, {"bandFile",QFileInfo(bandFile_).fileName()}, {"bandStatus",bandInfo_->text()}, {"fermiTriangles",fermiTriangles}, {"autoOrbital", automatic}, {"autoTriangles", autoTriangles}, {"choices", choices},
                              {"switchedOrbital", alternate}, {"switchedTriangles", alternateTriangles}};
     writeFile(runner_.directory()+"/ui-timing.json",QJsonDocument(report).toJson());
   }

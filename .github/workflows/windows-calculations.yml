@@ -227,6 +227,8 @@ jobs:
             ${{ runner.temp }}/OpenMX 計算テスト/**/*.log
             ${{ runner.temp }}/OpenMX 計算テスト/**/*.json
             ${{ runner.temp }}/OpenMX 計算テスト/**/*.md
+            ${{ runner.temp }}/OpenMX 計算テスト/**/*.Band
+            ${{ runner.temp }}/OpenMX 計算テスト/*/input.dat
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:

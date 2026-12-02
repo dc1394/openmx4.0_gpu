@@ -87,13 +87,13 @@ def main():
     assert re.search(r"Band.Nkpath\s+10\b",prim) and re.search(r"scf.Kgrid\s+8 8 8",prim)
     env["OPENMX_VERIFY_SETTINGS"]=str(dest/"settings")
     for name,deck,mode,ranks,maxsteps,expected,frames in [
+        ("cif","cif","nomd",2,1,"complete",1),
+        ("cif-primitive","cif-primitive","nomd",2,1,"complete",1),
+        ("spectra","Ca_spectra.dat","nomd",2,1,"complete",1),
         ("scf","Methane.dat","nomd",1,1,"complete",1), ("opt","H2O.dat","opt",2,8,"complete",2),
         ("md","H2O_NVE.dat","nve",2,4,"complete",4),
         ("nvt","H2O_NVT.dat","nvt_vs",2,2,"complete",2),
         ("npt","Si_NPT.dat","npt_vs_wv",2,3,"complete",3),
-        ("cif","cif","nomd",2,1,"complete",1),
-        ("cif-primitive","cif-primitive","nomd",2,1,"complete",1),
-        ("spectra","Ca_spectra.dat","nomd",2,1,"complete",1),
         ("scf-limit","Methane.dat","nomd",1,1,"scf-not-converged",1),
         ("opt-limit","H2O.dat","opt",1,1,"force-not-converged",1)]:
         case=dest/name
@@ -125,7 +125,9 @@ def main():
         logs=list(case.glob("console.log"))
         if (result.returncode == 0) != (expected=="complete") or len(outcomes)!=1:
             tail=logs[0].read_text(errors="replace")[-1800:] if logs else "(no worker log)"
-            raise RuntimeError(f"{name}: GUI exit {result.returncode}; "+tail)
+            report = case/"ui-timing.json"
+            ui = report.read_text(encoding="utf-8") if report.is_file() else "(no GUI report)"
+            raise RuntimeError(f"{name}: GUI exit {result.returncode}; {ui}\\n{tail}")
         job=outcomes[0].parent
         status=json.loads(outcomes[0].read_text(encoding="utf-8"))
         if status["status"]!=expected or status["frames"]!=frames or status["processExitCode"]!=0:

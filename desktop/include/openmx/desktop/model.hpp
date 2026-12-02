@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace openmx::desktop {
-inline constexpr double bohr_angstrom = 0.5291772083; // OpenMX's BohrR
+inline constexpr double bohr_angstrom = 0.529177249;  // source/openmx_common.h: BohrR
 inline constexpr double hartree_ev = 27.2113845;      // OpenMX's eV2Hartree
 inline constexpr double pi = 3.14159265358979323846;
 struct Vec3 {

@@ -370,6 +370,20 @@ int main() {
     d.set("Band.Nkpath","3");
     rejects([&]{(void)input_band_axis(d,crystal.cell);});
   }});
+  tests.push_back({"fcc Al input matches the Windows engine reciprocal lattice", [] {
+    const Cell al{{Vec3{0,2.025,2.025},Vec3{2.025,0,2.025},Vec3{2.025,2.025,0}}};
+    BandAxis input{al.reciprocal(), {{2,{0,0,0},{.5,0,.5},"G","X"}}};
+    // Reciprocal vector components in bohr^-1 from the native two-rank Al calculation.
+    std::istringstream file("1 0 0\n-.820967584151 .820967584151 .820967584151\n"
+       ".820967584151 -.820967584151 .820967584151\n.820967584151 .820967584151 -.820967584151\n"
+       "1\n2 0 0 0 .5 0 .5 G X\n1 0 0 0\n0.1\n1 .5 0 .5\n0.2\n");
+    BandAxis output;
+    const auto plot = read_band(file, &output);
+    near(plot.curves[0].x.back(),2*pi/4.05,1e-10);
+    require(same_band_sampling(input,output), "False mismatch between Angstrom and OpenMX Bohr.");
+    for (auto &row : output.reciprocal.a) row = row * 1.0002;
+    require(!same_band_sampling(input,output), "A genuinely different lattice reused Al energies.");
+  }});
   tests.push_back({"Viewer CIF export for conventional and primitive NaCl", [] {
     std::istringstream in("data_salt\n_space_group_name_H-M_alt 'F m -3 m'\n"
       "_cell_length_a 5.64\n_cell_length_b 5.64\n_cell_length_c 5.64\n_cell_angle_alpha 90\n"

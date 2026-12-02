@@ -90,7 +90,11 @@ bool same_band_sampling(const BandAxis &a, const BandAxis &b) {
   for (int i=0; i<3; ++i) for (int j=0; j<=i; ++j) {
     const auto x = dot(a.reciprocal.a[i], a.reciprocal.a[j]);
     const auto y = dot(b.reciprocal.a[i], b.reciprocal.a[j]);
-    if (std::abs(x-y) > 1e-7 * std::max({1., std::abs(x), std::abs(y)})) return false;
+    // Legacy Band exporters round reciprocal vectors or use a slightly
+    // different Bohr radius. Scale off-diagonal tolerances by the vector norms.
+    const double scale = std::max(norm(a.reciprocal.a[i])*norm(a.reciprocal.a[j]),
+                                  norm(b.reciprocal.a[i])*norm(b.reciprocal.a[j]));
+    if (std::abs(x-y) > 1e-6 * scale) return false;
   }
   for (std::size_t i=0; i<a.segments.size(); ++i) {
     const auto &s = a.segments[i], &t = b.segments[i];
