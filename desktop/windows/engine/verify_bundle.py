@@ -183,7 +183,7 @@ def main():
                 details = logs[-1].read_text(errors="replace") if logs else ""
                 raise AssertionError(f"Resume {name}, {report}, return {restarted.returncode}, "
                                      f"restart messages {[l for l in details.splitlines() if 'restart' in l.lower()][-12:]}, {details[-1100:]}")
-            assert report["status"]=="complete" and json.loads((job/"ui-timing.json").read_text())["restored"]
+            assert report["status"]=="complete" and json.loads((job/"ui-timing.json").read_text(encoding="utf-8"))["restored"]
             assert report["frames"]==({"scf":1,"scf-limit":1,"opt-limit":2,"md":6,"nvt":4,"npt":4}[name]), report
             if name in ("nvt","npt"):
                 trajectory = next(job.glob("*.md")).read_text().splitlines()
@@ -226,19 +226,19 @@ def main():
             subprocess.run(args + ([devices] if devices else []), env=env, cwd=dest, check=True, timeout=180)
             assert (case/"Second.out").is_file() and not prior.exists() and all(not p.exists() for p in stale)
             assert dat.read_text(encoding="utf-8")==inp and (case/"keep.txt").read_text()=="personal note"
-            assert not json.loads((case/"ui-timing.json").read_text())["choices"]
+            assert not json.loads((case/"ui-timing.json").read_text(encoding="utf-8"))["choices"]
             assert not list(case.glob(".openmx-run-*"))
             # Enable an output in the restored GUI after a plain SCF.
             resume_args = [str(package/"OpenMXDesktop.exe"),"--verify-calculation","--resume","--saved",str(ranks)]
             subprocess.run(resume_args+([devices] if devices else []), env=dict(env,OPENMX_VERIFY_ENABLE_MO="1"),
                            cwd=dest,check=True,timeout=180)
-            enabled=json.loads((case/"ui-timing.json").read_text())
+            enabled=json.loads((case/"ui-timing.json").read_text(encoding="utf-8"))
             assert enabled["restored"] and len(enabled["choices"])==6 and enabled["autoTriangles"]>0
             smaller = keyword(keyword(keyword(rerun.read_text(encoding="utf-8"),"MO.fileout","on"),
                                       "num.HOMOs",1),"num.LUMOs",0)
             rerun.write_text(keyword(smaller,"OutData.bin.flag","on"),encoding="utf-8")
             subprocess.run(args + ([devices] if devices else []), env=env, cwd=dest, check=True, timeout=180)
-            small = json.loads((case/"ui-timing.json").read_text())
+            small = json.loads((case/"ui-timing.json").read_text(encoding="utf-8"))
             assert len(small["choices"]) == 1 and small["autoOrbital"].endswith(".cube.bin") and small["autoTriangles"] > 0
             assert (case/"Second.out").is_file() and not list(case.glob("Second.lumo*.cube*"))
             assert dat.read_text(encoding="utf-8")==inp and (case/"keep.txt").read_text()=="personal note"

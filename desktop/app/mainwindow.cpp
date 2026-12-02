@@ -2282,6 +2282,7 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
     appendLog(QString::fromUtf8(e.what()));
   }
   QJsonArray plottedTicks;
+  QString bandStatus = bandInfo_->text();
   int plottedCurves = 0;
   if (success && on(Document(raw_->toPlainText().toStdString()).value("Band.dispersion"))) {
     views_->setCurrentWidget(bandPage_);
@@ -2290,6 +2291,7 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
     while (bandLoading_ && readTime.elapsed()<30000)
       QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 50);
     const auto &plot = bandView_->data();
+    bandStatus = bandInfo_->text();
     plottedCurves = int(plot.curves.size());
     for (const auto &tick : plot.ticks) plottedTicks.append(bandTickLabel(tick.second));
     success = !bandLoading_ && plottedCurves > 0 && bandSource_->currentIndex() == 0 &&
@@ -2317,7 +2319,7 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   longestGap = std::max(longestGap, elapsed.elapsed() - lastTick);
   if (!runner_.directory().isEmpty()) {
     const QJsonObject report{{"elapsedMs", elapsed.elapsed()}, {"timerEvents", ticks}, {"maxEventGapMs", longestGap},
-                             {"restored", resume}, {"previewTicks",previewTicks}, {"plottedTicks",plottedTicks}, {"bandCurves",plottedCurves}, {"bandFile",QFileInfo(bandFile_).fileName()}, {"bandStatus",bandInfo_->text()}, {"fermiTriangles",fermiTriangles}, {"autoOrbital", automatic}, {"autoTriangles", autoTriangles}, {"choices", choices},
+                             {"restored", resume}, {"previewTicks",previewTicks}, {"plottedTicks",plottedTicks}, {"bandCurves",plottedCurves}, {"bandFile",QFileInfo(bandFile_).fileName()}, {"bandStatus",bandStatus}, {"fermiTriangles",fermiTriangles}, {"autoOrbital", automatic}, {"autoTriangles", autoTriangles}, {"choices", choices},
                              {"switchedOrbital", alternate}, {"switchedTriangles", alternateTriangles}};
     writeFile(runner_.directory()+"/ui-timing.json",QJsonDocument(report).toJson());
   }
