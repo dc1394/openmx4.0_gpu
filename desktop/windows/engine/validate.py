@@ -68,7 +68,7 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
     source = ROOT/"work"/("input_example/"+sample+".dat" if sample!="Si_NPT_VS_WV" else sample+".dat")
     text = source.read_text(encoding="utf-8")
     for k,v in {"System.Name":"result", "System.CurrrentDirectory":"./", "DATA.PATH":"data",
-                "scf.eigen.lib":"gpusolver" if os.environ.get("OPENMX_TEST_CUDA_DEVICES") else "scalapack", **settings}.items(): text=keyword(text,k,v)
+                "scf.eigen.lib":"gpusolver" if os.environ.get("OPENMX_TEST_CUDA_DEVICES") else "elpa2", **settings}.items(): text=keyword(text,k,v)
     text += extra
     (directory/"input.dat").write_text(text,encoding="utf-8")
     species = re.search(r"<Definition\.of\.Atomic\.Species\s*\n(.*?)Definition\.of\.Atomic\.Species>",text,re.S)[1]
@@ -95,8 +95,10 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
         count=len(devices.split(","))
         marker=f"OPENMX_CUDA_SOLVE devices={count} solver="+("cuSOLVERDn" if count==1 else "cuSOLVERMg")+" FP64"
         require(marker in log, "Missing successful native CUDA solve on the selected devices: "+marker)
+    elif settings.get("scf.eigen.lib")=="scalapack":
+        require("Windows CPU distributed eigensolver: ScaLAPACK" in log, "Expected ScaLAPACK")
     else:
-        require("Windows CPU distributed eigensolver: ScaLAPACK" in log, "Expected native CPU backend")
+        require("OPENMX_ELPA2_SOLVE two-stage FP64 completed" in log, "Missing completed ELPA2 solve")
     for line in log.splitlines():
         if line.startswith("MATRIX "): print(line,flush=True)
     es=energies(out)
@@ -147,6 +149,10 @@ def main():
         require(len(es)==1 and abs(es[0]-energies(ref)[0])<3e-6,"Methane SCF energy mismatch: "+str(es))
         compare_geom(geom,geometry(ref))
         report[f"scf-{ranks}"]={"Utot_Ha":es,"frames":len(frames)}
+    if not args.cuda_devices:
+        es,_,geom,ref=execute(engine,launcher,dest,"scf-scalapack","Methane",2,{"scf.eigen.lib":"scalapack"})
+        require(abs(es[0]-energies(ref)[0])<3e-6,"ScaLAPACK methane SCF energy mismatch")
+        compare_geom(geom,geometry(ref))
     # Repo H2O.opt has two reference iterations. A 0.02 Ha/bohr threshold
     # lies between their forces; allow eight steps so stopping on convergence
     # is distinguishable from exhausting MD.maxIter.

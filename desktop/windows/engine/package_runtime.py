@@ -49,12 +49,16 @@ def main():
     kokkos=build/"_deps"/"kokkos-src"/"LICENSE"
     if not kokkos.is_file(): raise FileNotFoundError(kokkos)
     shutil.copy2(kokkos,dest/"licenses"/"Kokkos.txt")
+    elpa_source = ROOT/"desktop"/"third_party"/"elpa-2018.05.001"
+    shutil.copytree(elpa_source,dest/"sources"/"elpa-2018.05.001")
+    shutil.copytree(Path(__file__).parent/"elpa2",dest/"sources"/"elpa-windows")
+    shutil.copy2(Path(__file__).parent/"elpa2"/"COPYING.LESSER",dest/"licenses"/"ELPA-LGPL-3.txt")
     shutil.copy2(report,dest/"validation.json")
     (dest/"build-packages.txt").write_bytes(subprocess.check_output(["pacman","-Q"]))
     def item(path):
         return {"path":"runtime/"+path.relative_to(dest).as_posix(),"sha256":digest(path)}
     data={"format":2,"validation":"passed","sourceCommit":os.environ["GITHUB_SHA"],
-          "cpu":{**item(engine/"openmx_cpu.exe"),"eigensolver":"scalapack",
+          "cpu":{**item(engine/"openmx_cpu.exe"),"eigensolver":"elpa2", "eigensolvers":["elpa2","scalapack"],
                  "features":["mpi","bands","dos","fermi","mo","md:nomd","md:opt","md:nve","md:nvt_vs","md:npt_vs_wv",
                              "solver:cluster","solver:band","spin:off","xc:lda","xc:gga-pbe"] + evidence.get("additionalFeatures",[])},
           "mpi":item(launch/"mpiexec.exe")}

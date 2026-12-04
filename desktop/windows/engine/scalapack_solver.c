@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* Preserve OpenMX's block-cyclic eigensolver ABI, including all N eigenvalues.
-   The historical ELPA names at the call sites do not imply an ELPA dependency.
-   Windows uses the LP64 PDSYEVD/PZHEEVD drivers (vectors are distributed). */
+   Select native two-stage ELPA or ScaLAPACK on CPU, or the CUDA bridge. */
 #include "openmx_elpa_cpu.h"
+#include "windows_solver.h"
+#include <string.h>
 #include "elpa_cosma_bridge.h"
 #include <mpi.h>
 #include <complex.h>
@@ -40,7 +41,7 @@ extern int openmx_windows_cuda_solve(int,int,void *,int *,double *,void *,int *,
 static void die(const char *where, int info) {
     int rank = -1;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-    fprintf(stderr, "OpenMX Windows ScaLAPACK: %s on rank %d (info=%d)\n", where, rank, info);
+    fprintf(stderr, "OpenMX Windows eigensolver: %s on rank %d (info=%d)\n", where, rank, info);
     fflush(stderr);
     MPI_Abort(MPI_COMM_WORLD, 1);
     abort();
@@ -115,6 +116,51 @@ static int local_count(int n, int b, int p, int np) {
     return (blocks / np) * b + (p < blocks % np ? b : p == blocks % np ? n % b : 0);
 }
 
+#ifndef OPENMX_WINDOWS_CUDA_EIGEN
+static int use_elpa2 = 1;
+void openmx_windows_use_elpa2(int enabled) { use_elpa2 = enabled; }
+
+typedef void elpa_2stage_fn(int *,int *,void *,int *,double *,void *,int *,int *,int *,int *,int *,int *);
+extern elpa_2stage_fn desktop_elpa_real_2stage_double_impl_;
+extern elpa_2stage_fn desktop_elpa_complex_2stage_double_impl_;
+
+static void elpa2_solve(int z, int n, int block, void *a, int lda, double *ev,
+                        void *q, int ldq, MPI_Comm grid, int row, int col, int rows, int cols) {
+    MPI_Comm along_rows, along_cols;
+    MPI_Comm_split(grid, col, row, &along_rows);
+    MPI_Comm_split(grid, row, col, &along_cols);
+    int rcomm = MPI_Comm_c2f(along_rows), ccomm = MPI_Comm_c2f(along_cols), parent = MPI_Comm_c2f(grid);
+    if (block > n) block = n; /* Same distribution, without an oversized ELPA band. */
+    int nr = local_count(n,block,row,rows), nc = local_count(n,block,col,cols);
+    const size_t elem = z ? 2*sizeof(double) : sizeof(double);
+    /* ELPA's backtransform expects compact local arrays. OpenMX also permits
+       padded matrices and independent input and eigenvector leading dimensions. */
+    void *matrix = a, *vectors = q;
+    if (lda != nr) {
+        matrix = malloc((size_t)nr*nc*elem);
+        if (!matrix) die("ELPA matrix allocation",-1);
+        for (int j=0;j<nc;j++) memcpy((char *)matrix+j*(size_t)nr*elem,(char *)a+j*(size_t)lda*elem,nr*elem);
+    }
+    if (ldq != nr && !(vectors=malloc((size_t)nr*nc*elem))) die("ELPA eigenvector allocation",-1);
+    elpa_2stage_fn *diagonalize_elpa = z ? desktop_elpa_complex_2stage_double_impl_ : desktop_elpa_real_2stage_double_impl_;
+    int nev = n;
+    for (int i=0;i<n;i++) ev[i]=NAN;
+    diagonalize_elpa(&n,&nev,matrix,&nr,ev,vectors,&nr,&block,&nc,&rcomm,&ccomm,&parent);
+    for (int i=0;i<n;i++) if (!isfinite(ev[i])) die("ELPA2 eigenvalue calculation",-1);
+    if (vectors != q) {
+        for (int j=0;j<nc;j++) memcpy((char *)q+j*(size_t)ldq*elem,(char *)vectors+j*(size_t)nr*elem,nr*elem);
+        free(vectors);
+    }
+    if (matrix != a) free(matrix);
+    MPI_Comm_free(&along_rows);
+    MPI_Comm_free(&along_cols);
+    static int reported;
+    if (!reported && row==0 && col==0) {
+        printf("OPENMX_ELPA2_SOLVE two-stage FP64 completed (N=%d)\n",n); fflush(stdout); reported=1;
+    }
+}
+#endif
+
 static void solve(int z, int n, int nev, void *a, int lda, double *w,
                   void *q, int ldq, int b, int supplied_cols, MPI_Comm rows,
                   MPI_Comm cols, MPI_Comm parent) {
@@ -157,7 +203,8 @@ static void solve(int z, int n, int nev, void *a, int lda, double *w,
 #ifdef OPENMX_WINDOWS_CUDA_EIGEN
         info = openmx_windows_cuda_solve(z,n,a,da,w,q,dq,ordered);
 #else
-        info = diagonalize(z,n,a,da,w,q,dq);
+        if (use_elpa2) elpa2_solve(z,n,b,a,lda,w,q,ldq,ordered,row,col,ar,ac);
+        else info = diagonalize(z,n,a,da,w,q,dq);
 #endif
         if (inspect && !info) {
             double asym=0, resid=0, orth=0;

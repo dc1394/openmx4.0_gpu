@@ -10,6 +10,9 @@
 #endif
 #include <ctype.h>
 #include "openmx_common.h"
+#if defined(OPENMX_WINDOWS_SCALAPACK) && !defined(OPENMX_WINDOWS_CUDA_EIGEN)
+#include "windows_solver.h"
+#endif
 #include "openmx_env.h"
 #include "openmx_electronic.h"
 #include "openmx_precision.h"
@@ -843,17 +846,25 @@ void Input_std(char *file, OpenMXCoreContext *core)
   s_vec[3]="gpusolver"; i_vec[3]=GPUSOLVER;
 #endif
 #ifdef OPENMX_WINDOWS_SCALAPACK
-  /* Keep the historical internal dispatch slot, but identify the real
-     Windows backend in the input and log. Legacy decks can be reused. */
-  s_vec[0]="scalapack"; s_vec[7]="elpa2"; i_vec[7]=ELPA2;
-  input_string2int("scf.eigen.lib", &scf_eigen_lib_flag, 8, s_vec,i_vec);
-  scf_eigen_lib_flag=ELPA2;
-  if (myid==Host_ID && 0<level_stdout)
+  /* Both portable engines enter through the existing distributed solver ABI.
+     Select the actual numerical implementation before using its dispatch slot. */
+  s_vec[7]="scalapack";
+  for (i=0; i<7; i++) i_vec[i]=1;
+  i_vec[7]=0;
 #ifdef OPENMX_WINDOWS_CUDA_EIGEN
+  s_vec[0]="gpusolver"; s_vec[3]="elpa2";
+  input_string2int("scf.eigen.lib", &scf_eigen_lib_flag, 8, s_vec,i_vec);
+  if (myid==Host_ID && 0<level_stdout)
     printf("<OpenMX> Windows CUDA eigensolver: cuSOLVER (FP64, host MPI redistribution).\n");
 #else
-    printf("<OpenMX> Windows CPU distributed eigensolver: ScaLAPACK (PDSYEVD/PZHEEVD).\n");
+  s_vec[0]="elpa2"; s_vec[3]="gpusolver";
+  input_string2int("scf.eigen.lib", &scf_eigen_lib_flag, 8, s_vec,i_vec);
+  openmx_windows_use_elpa2(scf_eigen_lib_flag);
+  if (myid==Host_ID && 0<level_stdout)
+    printf("<OpenMX> Windows CPU distributed eigensolver: %s\n",
+           scf_eigen_lib_flag ? "ELPA2 (two-stage)." : "ScaLAPACK (PDSYEVD/PZHEEVD).");
 #endif
+  scf_eigen_lib_flag=ELPA2;
 #else
   input_string2int("scf.eigen.lib", &scf_eigen_lib_flag, 7, s_vec,i_vec);
 #if OPENMX_GPU_HOST
