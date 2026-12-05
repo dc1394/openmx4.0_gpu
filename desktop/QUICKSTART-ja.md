@@ -2,12 +2,14 @@
 
 RTX 4070 TiなどのNVIDIA GPUを使う場合は、CPUとCUDAの両方を収録したZIPを選びます。CPU専用の小さいZIPもあります。ZIPを展開して直下の `OpenMXDesktop.exe` を起動します。`runtime` と `examples` は実行ファイルと同じ場所に置いてください。
 
-[CPU＋NVIDIA版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47452836769/artifacts/15903803650) · [CPU専用版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47452836769/artifacts/15903357283)
+[CPU＋NVIDIA版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47473282860/artifacts/15912474438) · [CPU専用版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47473282860/artifacts/15913540206)
 
 1. 「ファイル → 計算例」から入力を選びます。初回はメタンが表示されます。次回は前回の入力、計算条件、軌跡、ログ、結果ファイルが開きます。
 2. 「SCF・磁性・汎関数」と構造・MDの設定欄を編集します。既存の入力は「OpenMX入力を開く」から読めます。
 3. ツールバーで **CPU** または **NVIDIA CUDA**、MPIランク数、各ランクのOpenMPスレッド数を選び、初回の「計算開始」で結果の保存先を指定します。
 4. 「計算開始」「続きから計算」で計算コンソールが開きます。右上の「×」で閉じても計算は続きます。同じ画面を開き直すには、ツールバーの「計算コンソールを表示」、メニューの「表示 → 計算コンソールを表示」、または Ctrl+Shift+L を使います。「計算ログ」タブでも直近の出力を読めます。完了後の全文は保存先の `console.log` にあります。「停止」は起動した計算プロセス群を停止します。
+
+MPI並列でも、計算コンソールと `console.log` には行単位で出力されます。各ランクが担当した原子の力は保存ログにすべて残ります。集計済みの `force(8)` は代表ランクが原子ごとに1行ずつ出力します。
 
 対角化法（`scf.eigen.lib`）はCPUを選ぶと `elpa2`、NVIDIA CUDAを選ぶと `gpusolver` になります。新たにCIFを開くたびに、その時点で選んでいる計算本体の既定値を使います。CPUで `scalapack` を明示した既存の入力はその指定で実行します。使用した対角化法は保存先の `run.json` と `OpenMX-inputs/input.dat` で確認できます。
 

@@ -3,7 +3,7 @@
 This directory contains a C++20 / Qt 6 desktop application and independent
 scientific-file/geometry tests. It builds independently of the Linux application.
 
-[Windows CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47452836769/artifacts/15903357283) · [Windows CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47452836769/artifacts/15903803650) · [Japanese quick start](QUICKSTART-ja.md) · [GPU setup in the GUI](GPU-CHECK-ja.md)
+[Windows CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47473282860/artifacts/15913540206) · [Windows CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47473282860/artifacts/15912474438) · [Japanese quick start](QUICKSTART-ja.md) · [GPU setup in the GUI](GPU-CHECK-ja.md)
 
 The Qt viewer and the complete native CPU application now build on Windows.
 The calculation workflow tests the engine against OpenMX example results before
@@ -103,7 +103,9 @@ it does not validate a calculation engine.
   atomic projection weights and first-Brillouin-zone clipping.
 - The calculation console opens on each run or continuation. Close it to keep working,
   and reopen it from the View menu, toolbar or Ctrl+Shift+L. The console and the
-  log tab share their live history. CPU defaults to ELPA2 (ScaLAPACK is selectable),
+  log tab share their live history. During MPI calculations, the worker reads
+  each rank’s stdout and stderr separately and writes complete lines to both
+  the console and the saved log. CPU defaults to ELPA2 (ScaLAPACK is selectable),
   and NVIDIA CUDA defaults to gpusolver, including when generating a new CIF input.
 - A Qt worker thread for process launch, log streaming, trajectory indexing
   and scientific completion checks. The GUI receives bounded log batches and
