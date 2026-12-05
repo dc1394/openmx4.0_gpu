@@ -1401,7 +1401,7 @@ void MainWindow::openInput(const QString &path) {
     (void)d.structure();
     d.apply_mo_defaults();
     const bool cuda = backend_->currentIndex() == 1;
-    if (!supported_eigen_library(cuda, lower(d.value("scf.eigen.lib"))))
+    if (!supported_eigen_library(cuda, openmx::desktop::lower(d.value("scf.eigen.lib"))))
       d.set("scf.eigen.lib", default_eigen_library(cuda));
     lastFunctional_ = canonical_functional(d.value("scf.XcType", "GGA-PBE"));
     updating_ = true;
