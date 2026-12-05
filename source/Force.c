@@ -15,6 +15,10 @@
 #include "openmx_common.h"
 #include "openmx_xc.h"
 #include "openmx_env.h"
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+#include "windows_matrix_stage.h"
+#include "windows_forces.h"
+#endif
 #include "openmx_force_workspace.h"
 #include "openmx_hubbard_dual_force.h"
 #include "openmx_force_vna_halo.h"
@@ -80,6 +84,9 @@ static int Force_gpu_stage_default(void)
     return openmx_env_flag_at(OPENMX_ENV_FORCE_GPU, 1);
 }
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+int openmx_windows_forces_requested(void) { return Force_gpu_stage_default(); }
+#endif
 static void Force_profile_report(const char* label, double local_elapsed,
     MPI_Comm comm, int myid, int numprocs)
 {
@@ -205,6 +212,10 @@ static void Force_openacc_reduce_xyz(int num_atoms,const size_t *offsets,size_t 
     const double *weights,const double *vx,const double *vy,const double *vz,
     double *Fx,double *Fy,double *Fz)
 {
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    (void)total_terms;
+    openmx_windows_force_reduce(openmx_windows_active_stage(),num_atoms,offsets,weights,vx,vy,vz,Fx,Fy,Fz);
+#else
     (void)total_terms;
     OpenMXGpuTask t={0};t.count=(size_t)num_atoms;t.inputs=4;t.outputs=3;t.kernel=Force_Reduction_Kernel;
     const double *input[]={weights,vx,vy,vz};double *output[]={Fx,Fy,Fz};
@@ -212,6 +223,7 @@ static void Force_openacc_reduce_xyz(int num_atoms,const size_t *offsets,size_t 
     for (int i=0;i<3;i++) {output[i][0]=0;t.view[4+i]=(OpenMXGpuTaskView){output[i]+1,0,sizeof(double)};}
     /* Force #2/#4/#5 enter this phase on every rank, including empty ones. */
     openmx_gpu_task_execute(mpi_comm_level1,&t,1,"force-atom-reduction");
+#endif
 }
 
 static size_t Force2_Kinetic_OpenACC(double***** H0_src,
@@ -1772,6 +1784,10 @@ static void Force3_points_create(Force3Points *p, int mode)
     int Mc_AN, h_AN;
 
     memset(p, 0, sizeof(*p));
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    /* The CUDA grid trace batches the grid points of each atom pair. */
+    if (openmx_windows_stage_enabled(OMX_F3)) return;
+#endif
     if (mode == OPENMX_HOST_SIMD_LEGACY) return;
     for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
         const int Gc_AN = M2G[Mc_AN];
@@ -2034,7 +2050,10 @@ static int Force3_simd_pair(int mode, void *scratch, size_t bytes, int myid, int
     sums[0] = *sumx;
     sums[1] = *sumy;
     sums[2] = *sumz;
-    if (!openmx_core_force_grid_pair(&pair, sums, scratch, bytes, mode)) return 0;
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    if (!openmx_windows_force_grid(&pair,sums))
+#endif
+      if (!openmx_core_force_grid_pair(&pair, sums, scratch, bytes, mode)) return 0;
     *sumx = sums[0];
     *sumy = sums[1];
     *sumz = sums[2];
@@ -2309,6 +2328,9 @@ static int Force4B_simd_block(const Force4BSimd *simd, int terms, int lanes_rows
     b.column_derivative[2] = (const float *const *)cz;
     for (c = 0; c < 3; c++) b.output[c] = output + (size_t)c * simd->plane;
     b.output_stride = simd->stride;
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    if(openmx_windows_force_vna(&b)) return 1;
+#endif
     return openmx_core_force_vna_block(&b, lanes ? NULL : simd->scratch, lanes ? 0 : simd->scratch_bytes, simd->mode);
 }
 
@@ -3115,8 +3137,12 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
     size_t* gpu_atom_terms = NULL;
     size_t gpu_total_terms;
     const int force_profile = openmx_env_flag_at(OPENMX_ENV_FORCE_PROFILE, 0);
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    const int use_force_openacc = Force_gpu_stage_default();
+#else
     const int use_force_openacc = (scf_eigen_lib_flag == GPUSOLVER
         && openmx_env_flag_at(OPENMX_ENV_FORCE_GPU, 1));
+#endif
     const int use_force4_openacc = (use_force_openacc
         && F_VNA_flag == 1
         && (ProExpn_VNA == 0 || ProExpn_VNA == 1));
@@ -3152,10 +3178,12 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
     /* the SCF-side device caches were released just before Force; return
        any blocks still parked in this rank's OpenACC freelist so the force
        batches (and the peer ranks) measure the true free device memory */
+#ifndef OPENMX_WINDOWS_FORCE_KERNELS
     if (use_force_openacc) {
         acc_wait_all();
         Force_gpu_pool_flush();
     }
+#endif
 
     /****************************************************
      allocation of arrays:
@@ -3587,10 +3615,15 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
                 +\int V_XC drho_pcc/dx dr
     ****************************************************/
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    openmx_windows_stage_begin(OMX_F1,mpi_comm_level1,Host_ID,0,level_stdout,
+                               use_force_openacc,"1");
+#else
     if (myid == Host_ID && 0 < level_stdout) {
         printf("  Force calculation #1\n");
         fflush(stdout);
     }
+#endif
 
     dtime(&stime);
 
@@ -3633,6 +3666,11 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
             sumy = 0.0;
             sumz = 0.0;
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+            const size_t grid_points=(size_t)GridN_Atom[Gc_AN];
+            double *weighted=openmx_windows_stage_enabled(OMX_F1) && grid_points
+                             ? calloc(grid_points,4*sizeof(double)) : NULL;
+#endif
             for (Nc = 0; Nc < GridN_Atom[Gc_AN]; Nc++) {
 
                 GNc = GridListAtom[Mc_AN][Nc];
@@ -3647,6 +3685,11 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
                 dx = Gxyz[Gc_AN][1] - x;
                 dy = Gxyz[Gc_AN][2] - y;
                 dz = Gxyz[Gc_AN][3] - z;
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+                if(weighted){
+                    weighted[grid_points+Nc]=dx;weighted[2*grid_points+Nc]=dy;weighted[3*grid_points+Nc]=dz;
+                }
+#endif
                 r2 = dx * dx + dy * dy + dz * dz;
                 if (r2 < 1.0e-20)
                     r2 = 1.0e-20;
@@ -3663,16 +3706,24 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
                         openmx_radial_row2(&atomic->pao_log_radii,Cwan), openmx_radial_row2(&atomic->pao_radii,Cwan), openmx_radial_row2(&atomic->density,Cwan));
 
                     tmp1 = dVHart_Grid[MNc] * tmp0 / r * F_dVHart_flag;
-                    sumx += tmp1 * dx;
-                    sumy += tmp1 * dy;
-                    sumz += tmp1 * dz;
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+                    if(weighted) weighted[Nc] += tmp1;
+                    else
+#endif
+                    {
+                        sumx += tmp1 * dx; sumy += tmp1 * dy; sumz += tmp1 * dz;
+                    }
 
                     /* contribution of Exc^(0) */
 
                     tmp1 = RefVxc_Grid[MNc] * tmp0 / r * F_Vxc_flag;
-                    sumx += tmp1 * dx;
-                    sumy += tmp1 * dy;
-                    sumz += tmp1 * dz;
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+                    if(weighted) weighted[Nc] += tmp1;
+                    else
+#endif
+                    {
+                        sumx += tmp1 * dx; sumy += tmp1 * dy; sumz += tmp1 * dz;
+                    }
 
                     /* partial core correction */
                     if (PCC_switch == 1) {
@@ -3692,21 +3743,37 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
                         }
 
                         tmp1 = tmp2 * tmp0 / r;
-                        sumx -= tmp1 * dx;
-                        sumy -= tmp1 * dy;
-                        sumz -= tmp1 * dz;
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+                        if(weighted) weighted[Nc] -= tmp1;
+                        else
+#endif
+                        {
+                            sumx -= tmp1 * dx; sumy -= tmp1 * dy; sumz -= tmp1 * dz;
+                        }
 
                         /* contribution of Exc^(0) */
 
                         tmp2 = 2.0 * RefVxc_Grid[MNc];
                         tmp1 = tmp2 * tmp0 / r;
-                        sumx += tmp1 * dx;
-                        sumy += tmp1 * dy;
-                        sumz += tmp1 * dz;
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+                        if(weighted) weighted[Nc] += tmp1;
+                        else
+#endif
+                        {
+                            sumx += tmp1 * dx; sumy += tmp1 * dy; sumz += tmp1 * dz;
+                        }
                     }
                 }
             }
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+            if(weighted){
+                const size_t offsets[]={0,grid_points};double sx[2],sy[2],sz[2];
+                openmx_windows_force_reduce(OMX_F1,1,offsets,weighted,weighted+grid_points,
+                                             weighted+2*grid_points,weighted+3*grid_points,sx,sy,sz);
+                sumx=sx[1];sumy=sy[1];sumz=sz[1];free(weighted);
+            }
+#endif
             Gxyz[Gc_AN][17] = -sumx * GridVol;
             Gxyz[Gc_AN][18] = -sumy * GridVol;
             Gxyz[Gc_AN][19] = -sumz * GridVol;
@@ -3802,6 +3869,9 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
         Cont_Matrix0(OLP[3], CntOLP[3], local_basis);
     }
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    openmx_windows_stage_end();
+#endif
     if (Hub_U_switch == 1 && Hub_U_occupation == 1) {
         MPI_OLP(OLP, scratch);
     }
@@ -3818,10 +3888,15 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
 
     dtime(&stime);
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    openmx_windows_stage_begin(OMX_F2,mpi_comm_level1,Host_ID,0,level_stdout,
+                               use_force_openacc,"2");
+#else
     if (myid == Host_ID && 0 < level_stdout) {
         printf("  Force calculation #2%s\n", use_force2_openacc ? " (GPU reduction)" : "");
         fflush(stdout);
     }
+#endif
 
     if (use_force2_openacc) {
 
@@ -4193,6 +4268,9 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
     }
 
     dtime(&etime);
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    openmx_windows_stage_end();
+#endif
     if (force_profile) {
         Force_profile_report("force#2", etime - stime,
             mpi_comm_level1, myid, numprocs);
@@ -4212,15 +4290,23 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
 
     dtime(&stime);
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    openmx_windows_stage_begin(OMX_F3,mpi_comm_level1,Host_ID,0,level_stdout,
+                               use_force_openacc && openmx_env_flag_at(OPENMX_ENV_FORCE3_GPU, Force_gpu_stage_default()),"3");
+#else
     if (myid == Host_ID && 0 < level_stdout) {
         printf("  Force calculation #3%s\n",
             (scf_eigen_lib_flag == GPUSOLVER && openmx_env_flag_at(OPENMX_ENV_FORCE3_GPU, Force_gpu_stage_default()))
                 ? " (GPU-accelerated)" : "");
         fflush(stdout);
     }
+#endif
 
     OpenMX_ForceGrid(hamiltonian_state,atomic,electronic,local_basis);
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    openmx_windows_stage_end();
+#endif
     dtime(&etime);
     if (force_profile) {
         Force_profile_report("force#3", etime - stime,
@@ -4258,6 +4344,10 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
 
     dtime(&stime);
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    openmx_windows_stage_begin(ProExpn_VNA ? OMX_F4 : OMX_F4_GRID,mpi_comm_level1,Host_ID,0,level_stdout,
+                               use_force4_openacc && (!ProExpn_VNA || openmx_env_flag_at(OPENMX_ENV_FORCE4B_GPU, Force_gpu_stage_default())),"4");
+#else
     if (myid == Host_ID && 0 < level_stdout) {
         printf("  Force calculation #4%s\n",
             (ProExpn_VNA == 0 && use_force4_openacc) ? " (GPU reduction)"
@@ -4265,6 +4355,7 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
                openmx_env_flag_at(OPENMX_ENV_FORCE4B_GPU, Force_gpu_stage_default())) ? " (GPU-accelerated)" : "");
         fflush(stdout);
     }
+#endif
 
     if (ProExpn_VNA == 0 && F_VNA_flag == 1) {
         if (use_force_openacc) {
@@ -4291,6 +4382,9 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
     }
 
     dtime(&etime);
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    openmx_windows_stage_end();
+#endif
     if (force_profile) {
         Force_profile_report("force#4", etime - stime,
             mpi_comm_level1, myid, numprocs);
@@ -4308,10 +4402,15 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
 
     dtime(&stime);
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    openmx_windows_stage_begin(OMX_F5,mpi_comm_level1,Host_ID,0,level_stdout,
+                               use_force_openacc,"5");
+#else
     if (myid == Host_ID && 0 < level_stdout) {
         printf("  Force calculation #5%s\n", use_force_openacc ? " (GPU reduction)" : "");
         fflush(stdout);
     }
+#endif
 
     for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
         Fx[Mc_AN] = 0.0;
@@ -4386,6 +4485,9 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
     }
 
     dtime(&etime);
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    openmx_windows_stage_end();
+#endif
     if (force_profile) {
         Force_profile_report("force#5", etime - stime,
             mpi_comm_level1, myid, numprocs);
@@ -4600,7 +4702,14 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
     ****************************************************/
 
     dtime(&stime);
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    openmx_windows_stage_begin(OMX_FHNL,mpi_comm_level1,Host_ID,0,level_stdout,
+                               use_force_openacc && openmx_env_flag_at(OPENMX_ENV_FORCEHNL_GPU,1),"HNL");
+#endif
     OpenMX_ForceNonlocal(atomic,CDM0,iDM0,electronic,local_basis);
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    openmx_windows_stage_end();
+#endif
     dtime(&etime);
     if (force_profile) {
         Force_profile_report("force-HNL", etime - stime,

@@ -21,6 +21,8 @@ NVIDIA CUDA版で各行列の動径積分をGPUで計算すると、既定の出
 
 CPUで計算した行には接尾辞が付きません。出力レベルが `0` または `-1` のときはこれらの行を省きます。
 
+原子に働く力は `Force calculation #1` ～ `#7` の各行で確認できます。力の和をGPUで取った項には `(GPU reduction)`、格子点や原子対の計算をGPUで実行した項には `(GPU-accelerated)` が付きます。SCF・構造最適化・MDで同じ表示を使います。
+
 対角化法（`scf.eigen.lib`）はCPUを選ぶと `elpa2`、NVIDIA CUDAを選ぶと `gpusolver` になります。新たにCIFを開くたびに、その時点で選んでいる計算本体の既定値を使います。CPUで `scalapack` を明示した既存の入力はその指定で実行します。使用した対角化法は保存先の `run.json` と `OpenMX-inputs/input.dat` で確認できます。
 
 | 計算例 | 見るところ |

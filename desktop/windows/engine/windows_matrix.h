@@ -5,9 +5,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-enum OpenMXWindowsStage { OMX_STAGE_NONE, OMX_OVERLAP, OMX_NONLOCAL, OMX_VNA, OMX_EIGEN };
+enum OpenMXWindowsStage { OMX_STAGE_NONE, OMX_OVERLAP, OMX_NONLOCAL, OMX_VNA, OMX_EIGEN, OMX_F1, OMX_F2, OMX_F3, OMX_F4, OMX_F4_GRID, OMX_F5, OMX_F6, OMX_F7, OMX_FHNL };
 int openmx_windows_stage_enabled(enum OpenMXWindowsStage stage);
 void openmx_windows_stage_used(enum OpenMXWindowsStage stage);
+enum OpenMXWindowsStage openmx_windows_active_stage(void);
 int openmx_windows_overlap(const OpenMXVnaOverlapRadial *q);
 int openmx_windows_nonlocal(const OpenMXVnaNonlocalRadial *q);
 int openmx_windows_vna(const OpenMXVnaContract *q);

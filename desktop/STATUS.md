@@ -61,8 +61,7 @@ returning to frame 1, plus the expected `scf-not-converged` and
 The bundled **Standard-basis** methane example gives −8.2154511 Ha. The
 original minimum-basis reference above is a different input.
 
-The [Windows CUDA implementation](windows/cuda/README.md) has a real
-cuSOLVERDn/cuSOLVERMg dense eigensolver path. The remaining requirement is to
+The [Windows CUDA implementation](windows/cuda/README.md) uses cuBLAS for overlap/kinetic, nonlocal and VNA projector radial integrals and cuSOLVERDn/cuSOLVERMg for dense diagonalization. The remaining requirement is to
 qualify native calculations and the portable Qt package on physical NVIDIA
 devices. At least two are required to publish support for multiple GPUs.
 The [CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47479534268/artifacts/15915762648) supports direct CUDA
@@ -92,9 +91,10 @@ species labels such as TM1.
   total-force rows in both the console and the log. All three calculations
   gave −8.2154511 Ha. Level 0 printed compact SCF residuals and a separate
   quiet restart read its checkpoint. Level −1 omitted the SCF residuals.
-  The console stream test replayed single- and multi-device CUDA completion
-  records under fragmented, duplicate and bursty output. The Windows CUDA
-  package test checked error reporting on a host without a usable GPU.
+  The Qt stream test replays the three native matrix progress lines across fragmented writes
+  and compares the visible text with the saved log. Private completion files distinguish
+  single- and multi-device solves even in quiet mode. The CUDA package test checks that an
+  absent device leaves the three matrix lines unmarked and the driver error visible.
 
 - 2026-12-05. The previous Windows engine produced 14,708 one-character lines
   in the four-rank methane SCF log at stdout level 2. The same test with the

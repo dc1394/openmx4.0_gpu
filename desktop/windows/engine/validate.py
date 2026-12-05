@@ -34,6 +34,13 @@ def check_matrix_progress(stream, level, gpu, step=1):
     require("GPU対角化 有効" not in stream and "OPENMX_CUDA_SOLVE" not in stream,
             "A desktop solver badge or a private solve record escaped into the console")
 
+def check_force_progress(stream, level, gpu):
+    for number in range(1, 8):
+        suffix = (" (GPU reduction)" if number in (1,2,5) else " (GPU-accelerated)") if gpu else ""
+        rows = [row for row in stream.splitlines() if row.startswith(f"  Force calculation #{number}")]
+        require(rows == ([f"  Force calculation #{number}"+suffix] if level > 0 else []),
+                f"Unexpected force stage {number}: {rows}")
+
 def check_console_forces(log, atom_count, ranks):
     # A rank switch between tiny writes makes MS-MPI insert a newline.
     # Test the actual merged stream, including output from atom owners.
@@ -139,6 +146,11 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
         match = re.search(r"(?im)^level\.of\.stdout\s+(-?\d+)", text)
         level = int(match[1]) if match else 1
         check_matrix_progress(log, level, bool(devices))
+        check_force_progress(log, level, bool(devices))
+        if os.environ.get("OPENMX_TEST_FORCE_REFERENCE"):
+            active=(directory/"force-reference.txt").read_text().splitlines()
+            require(active == [f"{k} 1" for k in ("1","2","3","4","5","HNL","6","7")],
+                    f"Numerical force path bypassed: {active}")
         if level > 0:
             label = "<Cluster>  Solving the eigenvalue problem" + (" (GPU-accelerated)" if devices else "") + "..."
             require(label in log.splitlines(), "Unexpected eigensolver progress")

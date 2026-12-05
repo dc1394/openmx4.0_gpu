@@ -3,9 +3,22 @@ project(OpenMXWindowsCudaSolver LANGUAGES CXX)
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Use an x64 Windows CUDA 12 build kit")
 endif()
-# The bridge is ordinary C++; device code is provided by cuBLAS and cuSOLVER.
+# The DLL and its embedded force kernels can be built without a physical GPU.
 set(OPENMX_CUDA_SDK_ROOT "" CACHE PATH "Optional prefix staged from NVIDIA CUDA redist archives")
-add_library(openmx_cuda_dense SHARED dense.cpp products.cpp)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+if(OPENMX_CUDA_SDK_ROOT)
+  set(nvrtc_bin "${OPENMX_CUDA_SDK_ROOT}/bin")
+else()
+  find_package(CUDAToolkit 12.8 REQUIRED)
+  set(nvrtc_bin "${CUDAToolkit_BIN_DIR}")
+endif()
+set(force_image "${CMAKE_CURRENT_BINARY_DIR}/force_image.hpp")
+add_custom_command(OUTPUT "${force_image}"
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/build_force_ptx.py"
+    "${nvrtc_bin}" "${CMAKE_CURRENT_SOURCE_DIR}/force_kernel.cu" "${force_image}"
+  DEPENDS build_force_ptx.py force_kernel.cu force_task.h VERBATIM)
+add_library(openmx_cuda_dense SHARED dense.cpp products.cpp "${force_image}")
+target_include_directories(openmx_cuda_dense PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_features(openmx_cuda_dense PRIVATE cxx_std_17)
 set_target_properties(openmx_cuda_dense PROPERTIES PREFIX "")
 if(OPENMX_CUDA_SDK_ROOT)

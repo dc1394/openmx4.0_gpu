@@ -15,7 +15,8 @@ RELEASE="redistrib_12.8.1.json"
 def stage(dest, runtime):
     with urlopen(BASE+RELEASE,timeout=90) as response: manifest=json.load(response)
     packages=["cuda_cccl","cuda_cudart","cuda_nvcc","libcublas","libcusparse","libcusolver"]
-    if runtime: packages.extend(["libnvjitlink","cuda_nvrtc"])
+    packages.append("cuda_nvrtc")
+    if runtime: packages.append("libnvjitlink")
     needed={"cudart.lib","cublas.lib","cusolver.lib","cusolvermg.lib"}
     records={}
     with tempfile.TemporaryDirectory() as tmp:
@@ -34,7 +35,7 @@ def stage(dest, runtime):
                     if "include" in parts:
                         target=dest.joinpath("include",*parts[parts.index("include")+1:])
                     elif low in needed: target=dest/"lib"/name
-                    elif runtime and "bin" in parts and low.endswith(".dll") and package not in {"cuda_nvcc","cuda_cccl"}:
+                    elif (runtime or package=="cuda_nvrtc") and "bin" in parts and low.endswith(".dll") and package not in {"cuda_nvcc","cuda_cccl"}:
                         target=dest/"bin"/name
                     elif low.startswith(("license","eula","copyright")) and len(parts)==2:
                         target=dest/"licenses"/package/name

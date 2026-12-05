@@ -27,6 +27,10 @@
 #include "openmx_host_simd.h"
 #include "openmx_core_energy_simd.h"
 #include "openmx_neutral_atom.h"
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+#include "windows_matrix_stage.h"
+#include "windows_forces.h"
+#endif
 #include "openmx_core_neutral_grid.h"
 #include "openmx_core_neutral_grid_metadata.h"
 #include "mpi.h"
@@ -1171,6 +1175,10 @@ double Calc_Ecore(OpenMXSolverInvocation *scratch)
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+  openmx_windows_stage_begin(OMX_F6,mpi_comm_level1,Host_ID,0,level_stdout,
+                             openmx_windows_forces_requested() && openmx_env_flag_at(OPENMX_ENV_TOTALENERGY_GPU,1),"6");
+#else
   if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
     printf("  Force calculation #6%s\n",
 #if OPENMX_GPU_HIP
@@ -1179,6 +1187,7 @@ double Calc_Ecore(OpenMXSolverInvocation *scratch)
            TotalEnergyUseOpenACC() ? " (GPU-accelerated)" : "");fflush(stdout);
 #endif
   }
+#endif
 
   /* get Nthrds0 */  
   /* Dynamic teams may grow after a separate probe region. */
@@ -1207,8 +1216,14 @@ double Calc_Ecore(OpenMXSolverInvocation *scratch)
       dEx = 0.0;
       dEy = 0.0;
       dEz = 0.0;
-      TmpEcore = 0.0;       
-
+      TmpEcore = 0.0;
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+      double ion[4];
+      if(openmx_windows_force_ions(FNAN[Gc_AN],Gc_AN,natn[Gc_AN],ncn[Gc_AN],WhatSpecies,Spe_Core_Charge,
+                                   Dis[Gc_AN],Gxyz,atv,ion)){
+        TmpEcore=ion[0];dEx=ion[1];dEy=ion[2];dEz=ion[3];
+      } else
+#endif
       for (h_AN=1; h_AN<=FNAN[Gc_AN]; h_AN++){
 
 	Gh_AN = natn[Gc_AN][h_AN];
@@ -1268,6 +1283,9 @@ double Calc_Ecore(OpenMXSolverInvocation *scratch)
 
   /* The invocation retains the reusable partial sums. */
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+  openmx_windows_stage_end();
+#endif
   return Ecore;  
 }
 
@@ -1491,6 +1509,10 @@ double Calc_EH0(const OpenMXEnergyWorkspace *workspace, OpenMXCoreContext *core,
   }
 
   My_EH0 = 0.0;
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+  openmx_windows_stage_begin(OMX_F7,mpi_comm_level1,Host_ID,MD_iter,level_stdout,
+                             openmx_windows_forces_requested() && openmx_env_flag_at(OPENMX_ENV_TOTALENERGY_GPU,1),"7");
+#endif
 
   int eh0_device = scf_eigen_lib_flag == GPUSOLVER;
 #ifdef OPENMX_HOST_SIMD_H
@@ -1737,6 +1759,9 @@ double Calc_EH0(const OpenMXEnergyWorkspace *workspace, OpenMXCoreContext *core,
    the neutral atomic charge and the neutral potential 
   *******************************************************/
 
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+  openmx_windows_stage_end();
+#else
   if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
     printf("  Force calculation #7%s\n",
 #if OPENMX_GPU_HIP
@@ -1745,6 +1770,7 @@ double Calc_EH0(const OpenMXEnergyWorkspace *workspace, OpenMXCoreContext *core,
            TotalEnergyUseOpenACC() ? " (GPU-accelerated)" : "");fflush(stdout);
 #endif
   }
+#endif
 
   for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
     Gc_AN = M2G[Mc_AN];

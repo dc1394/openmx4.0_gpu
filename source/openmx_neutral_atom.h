@@ -2,6 +2,9 @@
 #define OPENMX_NEUTRAL_ATOM_H
 #include "openmx_core_atomic.h"
 #include <math.h>
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+#include "windows_forces.h"
+#endif
 /* Include openmx_host_simd.h before this header to route the integrand through
    the Core's host SIMD kernel (OPENMX_HOST_SIMD); on its own, as in the test
    harnesses, only the legacy loops are compiled. */
@@ -92,6 +95,22 @@ static inline void OpenMX_Neutral_Pair(const OpenMXNeutralGridView *grid,
   const int mode=OpenMX_HostSimdMode();
   sum = 0.0;
   sumr = 0.0;
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+  int done=0;
+  if(openmx_windows_stage_enabled(OMX_F7) && potential->mesh>=6){
+    const double r=potential->radii[0]*0.5;
+    const double a=0.5*Dr_VH_AtomF(potential->charge,potential->mesh,log(r),r,
+                        potential->log_radii,potential->radii,potential->hartree)/r;
+    const double b=VH_AtomF(potential->charge,potential->mesh,log(r),0.0,
+                        potential->log_radii,potential->radii,potential->hartree);
+    const double *rows[]={grid->x,grid->y,grid->z,grid->density,grid->weight};
+    double partial[2];
+    done=openmx_windows_force_neutral(grid->count,potential->mesh,derivative,separation,potential->charge,a,b,
+            potential->log_radii,potential->radii,potential->hartree,rows,partial);
+    if(done){sum=partial[0];sumr=partial[1];}
+  }
+  if(!done)
+#endif
   if (mode==OPENMX_HOST_SIMD_LEGACY ||
       !OpenMX_Neutral_PairSimd(grid,potential,derivative,separation,1,0,grid->count,&sum,&sumr,mode)){
 #else

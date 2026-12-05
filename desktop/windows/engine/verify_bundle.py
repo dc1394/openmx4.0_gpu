@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from validate import ROOT, check_console_forces, check_matrix_progress, keyword
+from validate import ROOT, check_console_forces, check_matrix_progress, check_force_progress, keyword
 
 def check_spectra(job):
     band=next(job.glob("*.Band")).read_text().split()
@@ -177,9 +177,11 @@ def main():
                 if level < 1: assert not re.search(r"(?m)^\s*\d+\s+\w+\s+MulP", stream)
                 assert "OMX_DESKTOP_RESTART" not in stream and "no setting of this build" not in stream
             check_matrix_progress(transcript, level, bool(devices))
+            check_force_progress(transcript, level, bool(devices))
             # At high verbosity the bounded live preview may discard early force/SCF output.
             if level <= 1:
                 check_matrix_progress(visible, level, bool(devices))
+                check_force_progress(visible, level, bool(devices))
             if devices: assert "OPENMX_GPU=0" not in transcript
             print(f"{name}: level {level}, {len(transcript.splitlines())} log lines, "
                   f"{len(visible.splitlines())} console lines", flush=True)

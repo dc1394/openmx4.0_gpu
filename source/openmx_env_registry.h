@@ -180,7 +180,7 @@
     X(FORCE4B_GPU, "OPENMX_FORCE4B_GPU", "flag", "global", "1", "Force.c,backends/hip/src/Force.c", "") \
     X(FORCE4B_ORDERN_AUTO, "OPENMX_FORCE4B_ORDERN_AUTO", "flag", "global", "0", "backends/hip/src/Force.c", "Opt in to automatic order-N Force4B policy.") \
     X(FORCE4B_WEAK_FP64_AUTO, "OPENMX_FORCE4B_WEAK_FP64_AUTO", "flag", "global", "0", "backends/hip/src/Force.c", "Opt in to automatic Force4B policy on GPUs with weak native FP64.") \
-    X(FORCEHNL_GPU, "OPENMX_FORCEHNL_GPU", "flag", "global", "1", "openmx_force_hnl_gpu.h", "default 1: Force_HNL GPU batch") \
+    X(FORCEHNL_GPU, "OPENMX_FORCEHNL_GPU", "flag", "global", "1", "Force.c,openmx_force_hnl_gpu.h", "default 1: Force_HNL GPU batch") \
     X(FORCE_GPU, "OPENMX_FORCE_GPU", "flag", "global", "", "Force.c,backends/hip/src/Force.c", "default 1: Parent gate for all force GPU paths (collective)") \
     X(FORCE_PROFILE, "OPENMX_FORCE_PROFILE", "flag", "global", "0", "Force.c,backends/hip/src/Force.c,openmx_force_archive_lease.h", "default 0: [Force profile] lines (per-stage max/avg seconds)") \
     X(FORCE_RELEASE_SCF_CACHES, "OPENMX_FORCE_RELEASE_SCF_CACHES", "flag", "global", "1", "Force.c,backends/hip/src/Force.c", "") \

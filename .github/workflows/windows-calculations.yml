@@ -27,7 +27,7 @@ jobs:
         id: sdk
         with:
           path: build/cuda-sdk
-          key: openmx-windows-cuda-12.8.1-sdk-v2
+          key: openmx-windows-cuda-12.8.1-sdk-v3
       - if: steps.sdk.outputs.cache-hit != 'true'
         run: python desktop/windows/cuda/sdk.py build/cuda-sdk
       - name: Link against the native NVIDIA libraries (no device on this runner)
@@ -73,6 +73,11 @@ jobs:
           build/native/windows_dense_eigen_test
           mpiexec -n 2 build/native/windows_dense_eigen_test
           python3 desktop/windows/engine/validate.py build/native/openmx_cpu "$(command -v mpiexec)" build/calculations
+      - name: Compare the Windows force kernels and all atomic forces with CPU references
+        run: |
+          cmake -S desktop/windows/engine -B build/native -DOPENMX_FORCE_REFERENCE=ON
+          cmake --build build/native --target openmx_windows_cpu --parallel 4
+          OPENMX_TEST_FORCE_REFERENCE=1 python3 desktop/windows/engine/validate.py build/native/openmx_cpu "$(command -v mpiexec)" build/force-reference
   viewer:
     uses: ./.github/workflows/windows-desktop.yml
   cpu:

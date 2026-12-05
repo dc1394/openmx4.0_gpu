@@ -1,5 +1,8 @@
 #ifndef OPENMX_FORCE_WORKSPACE_H
 #define OPENMX_FORCE_WORKSPACE_H
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+#include "windows_forces.h"
+#endif
 #include "openmx_core_force.h"
 #include "openmx_core_local_basis.h"
 #include "openmx_core_core_hole.h"
@@ -74,7 +77,10 @@ static inline void OpenMX_ForceSpinTrace(int spin,int spinor,double prefactor,in
     input.derivative[0]=dx[0][0];input.derivative[1]=dy[0][0];input.derivative[2]=dz[0][0];
   }
   double force[3]={*fx,*fy,*fz};char error[256];
-  if(!openmx_core_force_spin_trace(&input,force,error,sizeof(error)))OpenMX_Solver_Failure(error);
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+  if(!openmx_windows_force_spin(&input,force))
+#endif
+    if(!openmx_core_force_spin_trace(&input,force,error,sizeof(error)))OpenMX_Solver_Failure(error);
   *fx=force[0];*fy=force[1];*fz=force[2];
 }
 #endif
