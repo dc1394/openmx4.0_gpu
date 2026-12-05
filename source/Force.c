@@ -2030,7 +2030,11 @@ static int Force3_simd_pair(int mode, void *scratch, size_t bytes, int myid, int
     double sums[3];
     int spin;
 
-    if (mode == OPENMX_HOST_SIMD_LEGACY || scratch == NULL || NumOLG[Mc_AN][h_AN] <= 0) return 0;
+    int can_trace = mode != OPENMX_HOST_SIMD_LEGACY && scratch != NULL;
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    can_trace = can_trace || openmx_windows_stage_enabled(OMX_F3);
+#endif
+    if (!can_trace || NumOLG[Mc_AN][h_AN] <= 0) return 0;
     memset(&pair, 0, sizeof(pair));
     pair.rows = NO0;
     pair.columns = NO1;
@@ -2053,7 +2057,8 @@ static int Force3_simd_pair(int mode, void *scratch, size_t bytes, int myid, int
 #ifdef OPENMX_WINDOWS_FORCE_KERNELS
     if (!openmx_windows_force_grid(&pair,sums))
 #endif
-      if (!openmx_core_force_grid_pair(&pair, sums, scratch, bytes, mode)) return 0;
+      if (mode == OPENMX_HOST_SIMD_LEGACY || scratch == NULL ||
+          !openmx_core_force_grid_pair(&pair, sums, scratch, bytes, mode)) return 0;
     *sumx = sums[0];
     *sumy = sums[1];
     *sumz = sums[2];
@@ -2257,6 +2262,11 @@ static void Force4B_simd_prepare(OpenMXSolverInvocation *scratch, Force4BSimd *s
 
     memset(simd, 0, sizeof(*simd));
     simd->mode = OpenMX_HostSimdMode();
+#ifdef OPENMX_WINDOWS_FORCE_KERNELS
+    /* Legacy CPU SIMD selection must not bypass the device projector blocks. */
+    if (simd->mode == OPENMX_HOST_SIMD_LEGACY && openmx_windows_stage_enabled(OMX_F4))
+        simd->mode = OPENMX_GRID_SCALAR;
+#endif
     simd->projectors = num_projectors;
     simd->stride = (size_t)List_YOUSO[7];
     simd->plane = simd->stride * simd->stride;

@@ -6,7 +6,11 @@ import sys
 
 def build(bindir, source, target):
     nvrtc = next(p for p in bindir.rglob("nvrtc64_*.dll") if ".alt." not in p.name.lower())
-    with os.add_dll_directory(str(nvrtc.parent)):
+    builtins = next(p for p in bindir.rglob("nvrtc-builtins64_*.dll") if ".alt." not in p.name.lower())
+    # NVRTC loads its own builtins by basename at first compilation. Register
+    # the module before that legacy LoadLibrary call, including in MSBuild.
+    with os.add_dll_directory(str(nvrtc.parent)), os.add_dll_directory(str(builtins.parent)):
+        builtins_dll = c.WinDLL(str(builtins))
         lib = c.WinDLL(str(nvrtc))
         prog = c.c_void_p()
         headers = (c.c_char_p*1)((source.parent/"force_task.h").read_bytes())

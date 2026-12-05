@@ -44,12 +44,18 @@ def verify(root, ids):
         scripts=root/"validation"/"desktop"/"windows"/"engine"
         configs=ids[:] + ([",".join(ids)] if len(ids)>1 else [])
         extra=None
+        baseline=run/"cpu-forces"
         for config in configs:
             env=dict(e,CUDA_VISIBLE_DEVICES=config,OPENMX_GPU="1",OMX_DESKTOP_GPU_COUNT=str(len(config.split(","))))
             for ranks in (1,2):
                 invoke(([mpi,"-n",ranks] if ranks>1 else [])+[gp/"windows_dense_eigen_test.exe"],env,run)
+            if not baseline.exists():
+                cpu=rt/"cpu"
+                cpu_env=dict(e,PATH=os.pathsep.join(map(str,(cpu,rt/"mpi",system/"System32",system))))
+                invoke([sys.executable,"-X","utf8","-u",scripts/"validate.py",cpu/"openmx_cpu.exe",mpi,baseline],cpu_env,run)
             case=run/("native-"+config)
-            invoke([sys.executable,"-X","utf8","-u",scripts/"validate.py",exe,mpi,case,"--cuda-devices",config],env,run)
+            invoke([sys.executable,"-X","utf8","-u",scripts/"validate.py",exe,mpi,case,
+                    "--cuda-devices",config,"--compare-forces",baseline],env,run)
             report=json.loads((case/"report.json").read_text(encoding="utf-8"))
             if report["backend"]!="cuda" or report["cudaDevices"]!=config: raise ValueError("Missing hardware evidence")
             features=set(report["additionalFeatures"]);extra=features if extra is None else extra & features

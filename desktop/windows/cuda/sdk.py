@@ -35,7 +35,7 @@ def stage(dest, runtime):
                     if "include" in parts:
                         target=dest.joinpath("include",*parts[parts.index("include")+1:])
                     elif low in needed: target=dest/"lib"/name
-                    elif (runtime or package=="cuda_nvrtc") and "bin" in parts and low.endswith(".dll") and package not in {"cuda_nvcc","cuda_cccl"}:
+                    elif low.endswith(".dll") and (package=="cuda_nvrtc" or (runtime and "bin" in parts and package not in {"cuda_nvcc","cuda_cccl"})):
                         target=dest/"bin"/name
                     elif low.startswith(("license","eula","copyright")) and len(parts)==2:
                         target=dest/"licenses"/package/name
