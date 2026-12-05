@@ -23,7 +23,17 @@ int main(int argc, char **argv) {
     /* Several upstream binary results use fopen("w"/"r"); CR/LF translation
        or DOS EOF handling would corrupt their double and integer fields. */
     if (_set_fmode(_O_BINARY)) return EXIT_FAILURE;
+    HANDLE launcher_error = NULL;
     if (getenv("OMX_DESKTOP_RANK_LOGS")) {
+        /* smpd waits for a worker to exit when both of its forwarding pipes
+           reach EOF. Keep one non-inheritable writer until MPI has finalized,
+           so smpd can service PMI requests throughout the calculation. */
+        HANDLE self = GetCurrentProcess();
+        if (!DuplicateHandle(self, GetStdHandle(STD_ERROR_HANDLE), self, &launcher_error,
+                             0, FALSE, DUPLICATE_SAME_ACCESS)) {
+            fputs("OpenMX: cannot retain the MPI launcher error pipe.\n", stderr);
+            return EXIT_FAILURE;
+        }
         const char *rank = getenv("PMI_RANK");
         if (!rank || !*rank || strlen(rank)>10 || rank[strspn(rank,"0123456789")] ||
             !open_rank_stream(rank, "out", stdout, STD_OUTPUT_HANDLE) ||
@@ -31,13 +41,17 @@ int main(int argc, char **argv) {
             /* stderr may already have been closed by a failed freopen. */
             const char error[] = "OpenMX: cannot open this MPI rank's calculation log.\n";
             DWORD written;
-            WriteFile(GetStdHandle(STD_ERROR_HANDLE), error, sizeof(error)-1, &written, NULL);
+            WriteFile(launcher_error, error, sizeof(error)-1, &written, NULL);
+            CloseHandle(launcher_error);
             return EXIT_FAILURE;
         }
     }
     /* MinGW formatted output on an unbuffered stream can write one byte per
        request. OpenMX flushes at its SCF, force, timing and completion reports. */
     static char output_buffer[32768];
-    if (setvbuf(stdout, output_buffer, _IOFBF, sizeof output_buffer)) return EXIT_FAILURE;
-    return openmx_calculation_main(argc, argv);
+    int result = EXIT_FAILURE;
+    if (setvbuf(stdout, output_buffer, _IOFBF, sizeof output_buffer) == 0)
+        result = openmx_calculation_main(argc, argv);
+    if (launcher_error) CloseHandle(launcher_error);
+    return result;
 }

@@ -154,7 +154,7 @@ def main():
         if name=="console-4":
             transcript = logs[0].read_text(encoding="utf-8")
             check_console_forces(transcript, 5, ranks)
-            visible = timing["consoleText"]
+            visible = timing.pop("consoleText")
             assert not re.search(r"(?m)^(?:\S\n){8,}", visible), "Fragmented live console"
             totals = [line for line in transcript.splitlines() if "<Total_Ene>  force(t)" in line]
             assert len(totals)==5 and all(line in visible.splitlines() for line in totals), "Missing on-screen force rows"
