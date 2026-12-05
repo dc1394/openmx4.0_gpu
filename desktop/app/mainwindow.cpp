@@ -2382,9 +2382,11 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   runner_.finished = previous;
   longestGap = std::max(longestGap, elapsed.elapsed() - lastTick);
   if (!runner_.directory().isEmpty()) {
-    const QJsonObject report{{"consoleReopenedDuringRun",reopenedDuringRun}, {"elapsedMs", elapsed.elapsed()}, {"timerEvents", ticks}, {"maxEventGapMs", longestGap},
+    QJsonObject report{{"consoleReopenedDuringRun",reopenedDuringRun}, {"elapsedMs", elapsed.elapsed()}, {"timerEvents", ticks}, {"maxEventGapMs", longestGap},
                              {"restored", resume}, {"previewTicks",previewTicks}, {"plottedTicks",plottedTicks}, {"bandCurves",plottedCurves}, {"bandFile",QFileInfo(bandFile_).fileName()}, {"bandStatus",bandStatus}, {"fermiTriangles",fermiTriangles}, {"autoOrbital", automatic}, {"autoTriangles", autoTriangles}, {"choices", choices},
                              {"switchedOrbital", alternate}, {"switchedTriangles", alternateTriangles}};
+    if (qEnvironmentVariableIsSet("OPENMX_VERIFY_CONSOLE_TEXT"))
+      report.insert("consoleText", consoleView_->toPlainText());
     writeFile(runner_.directory()+"/ui-timing.json",QJsonDocument(report).toJson());
   }
   return success;

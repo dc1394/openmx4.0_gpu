@@ -38,7 +38,10 @@ Runner::Runner(QObject *parent)
     : QObject(parent), process_(this), log_(this), previewTimer_(this), trajectoryTimer_(this) {
   previewTimer_.setInterval(120);
   trajectoryTimer_.setInterval(800);
-  connect(&previewTimer_, &QTimer::timeout, this, [this]{ flushPreview(); });
+  connect(&previewTimer_, &QTimer::timeout, this, [this]{
+    readRankLogs(false);
+    flushPreview();
+  });
   connect(&trajectoryTimer_, &QTimer::timeout, this, [this]{ pollTrajectory(); });
   process_.setProcessChannelMode(QProcess::MergedChannels);
 #ifdef Q_OS_WIN
@@ -103,9 +106,10 @@ Runner::Runner(QObject *parent)
   });
   connect(&process_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
           this, [this](int code, QProcess::ExitStatus status) {
-            consume();
+            consume(true);
             previewTimer_.stop();
             trajectoryTimer_.stop();
+            readRankLogs(true);
             flushPreview();
             pollTrajectory();
             log_.close();
@@ -286,6 +290,19 @@ void Runner::start(const Document &original, const RunOptions &options) {
   work_ = std::make_unique<QTemporaryDir>(QDir(destination_).filePath(".openmx-run-XXXXXX"));
   if (!work_->isValid()) fail(QStringLiteral("計算用の一時フォルダーを作成できません。"));
   directory_ = work_->path();
+  processPartial_.clear();
+  rankLogs_.clear();
+  rankReadError_.clear();
+  if (options.ranks > 1) {
+    const QDir logs(work_->filePath(".openmx-console"));
+    if (!logs.mkpath("."))
+      fail(QStringLiteral("MPIランクのログフォルダーを作成できません。"));
+    // Drain the host's stdout last in a poll, so its summary follows workers'
+    // output from the same interval. Order within each stream is preserved.
+    for (int rank = options.ranks - 1; rank >= 0; --rank)
+      for (const auto *suffix : {".err", ".out"})
+        rankLogs_.push_back(std::make_unique<RankLog>(logs.filePath(QString::number(rank) + suffix)));
+  }
   if (!QDir().mkpath(directory_ + "/data/PAO") ||
       !QDir().mkpath(directory_ + "/data/VPS"))
     fail(QString::fromUtf8("計算フォルダーを作成できません。"));
@@ -353,6 +370,8 @@ void Runner::start(const Document &original, const RunOptions &options) {
   decoder_.resetState();
   stopped_ = false;
   auto env = QProcessEnvironment::systemEnvironment();
+  if (rankLogs_.empty()) env.remove("OMX_DESKTOP_RANK_LOGS");
+  else env.insert("OMX_DESKTOP_RANK_LOGS", "1");
   env.insert("OMP_NUM_THREADS", QString::number(options.threads));
   env.insert("OMP_DYNAMIC", "FALSE");
   env.insert("OPENMX_DESKTOP_CHECKPOINT", "1");
@@ -383,8 +402,50 @@ void Runner::start(const Document &original, const RunOptions &options) {
   trajectoryTimer_.start();
   process_.start();
 }
-void Runner::consume() {
-  const auto bytes = process_.readAllStandardOutput();
+void Runner::consume(bool final) {
+  // Direct engine output on one rank, or diagnostics from mpiexec itself.
+  appendOutputLines(processPartial_, process_.readAllStandardOutput(), final);
+}
+void Runner::appendOutputLines(QByteArray &partial, QByteArrayView bytes, bool final) {
+  const auto newline = bytes.lastIndexOf('\n');
+  if (newline < 0) {
+    if (!bytes.empty()) partial.append(bytes.data(), bytes.size());
+  } else {
+    partial.append(bytes.data(), newline + 1);
+    recordOutput(partial);
+    partial = QByteArray(bytes.data() + newline + 1, bytes.size() - newline - 1);
+  }
+  // A crash or an exit diagnostic may leave a genuine unterminated line.
+  if (final && !partial.isEmpty()) {
+    partial += '\n';
+    recordOutput(partial);
+    partial.clear();
+  }
+}
+void Runner::readRankLogs(bool final) {
+  if (rankLogs_.empty()) return;
+  char buffer[64 * 1024];
+  for (auto &reader : rankLogs_) {
+    QFile &file = reader->file;
+    if (!file.isOpen() && !file.open(QIODevice::ReadOnly | QIODevice::Unbuffered)) {
+      if (final && file.exists()) rankReadError_ = file.fileName() + " — " + file.errorString();
+      continue;
+    }
+    // Each poll reads a bounded chunk per stream directly from its open
+    // handle. Windows directory entries can have a stale size during a run.
+    qint64 count;
+    do {
+      count = file.read(buffer, sizeof buffer);
+      if (count > 0) appendOutputLines(reader->partial, {buffer, count}, false);
+    } while (final && count > 0);
+    if (final) {
+      if (count < 0) rankReadError_ = file.fileName() + " — " + file.errorString();
+      appendOutputLines(reader->partial, {}, true);
+    }
+  }
+  if (final) rankLogs_.clear();
+}
+void Runner::recordOutput(const QByteArray &bytes) {
   if (bytes.isEmpty())
     return;
   const auto tail = bannerTail_ + bytes;
@@ -403,13 +464,16 @@ void Runner::consume() {
   pendingPreview_ += decoder_(bytes);
   constexpr int previewLimit = 8192;
   if (pendingPreview_.size() > previewLimit) {
-    pendingPreview_ = pendingPreview_.right(previewLimit);
+    // Every source now delivers whole lines. Do not show the clipped tail
+    // of an old line when a burst exceeds the live preview budget.
+    const auto newline = pendingPreview_.indexOf('\n', pendingPreview_.size() - previewLimit - 1);
+    pendingPreview_.remove(0, newline + 1);
     previewSkipped_ = true;
   }
 }
 void Runner::flushPreview() {
   if (log_.isOpen()) log_.flush();
-  if (pendingPreview_.isEmpty()) return;
+  if (pendingPreview_.isEmpty() && !previewSkipped_) return;
   if (previewSkipped_) pendingPreview_.prepend(QStringLiteral("\n…（全出力は console.log に保存）\n"));
   if (output) output(pendingPreview_);
   pendingPreview_.clear();
@@ -525,6 +589,8 @@ void Runner::finish(int code, bool stopped) {
       pollTrajectory();
     }
     complete = assess(code, stopped);
+    if (!rankReadError_.isEmpty())
+      fail(QStringLiteral("MPIランクのログを読み取れませんでした。 ") + rankReadError_);
     if (!resumeFrom_.isEmpty() && resultStatus_ == "failed")
       fail(resultMessage_);
     publishResultFiles(directory_, destination_);

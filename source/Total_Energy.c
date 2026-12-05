@@ -2518,7 +2518,8 @@ void Calc_EXC_EH1(OpenMXSolverInvocation *scratch, const OpenMXAtomicViews *atom
       Gxyz[Gc_AN][18] += gradxyz[1];
       Gxyz[Gc_AN][19] += gradxyz[2];
 
-      if (2<=level_stdout){
+      /* The reduction gives every rank the same force contribution. */
+      if (2<=level_stdout && MYID_MPI_COMM_WORLD==Host_ID){
 	printf("<Total_Ene>  force(8) myid=%2d Gc_AN=%2d  %15.12f %15.12f %15.12f\n",
 	       myid,Gc_AN,gradxyz[0],gradxyz[1],gradxyz[2]);
       }

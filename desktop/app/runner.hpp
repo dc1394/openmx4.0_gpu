@@ -2,6 +2,7 @@
 #pragma once
 #include <QFile>
 #include <QJsonObject>
+#include <QByteArrayView>
 #include <QObject>
 #include <QThread>
 #include <QTemporaryDir>
@@ -10,6 +11,7 @@
 #include <QProcess>
 #include <QStringConverter>
 #include <functional>
+#include <vector>
 #include <openmx/desktop/document.hpp>
 
 struct RunOptions {
@@ -47,7 +49,10 @@ public:
   QString resultMessage() const { return resultMessage_; }
 
 private:
-  void consume();
+  void consume(bool final = false);
+  void appendOutputLines(QByteArray &partial, QByteArrayView bytes, bool final);
+  void recordOutput(const QByteArray &bytes);
+  void readRankLogs(bool final);
   void flushPreview();
   void pollTrajectory();
   bool assess(int code, bool stopped);
@@ -55,6 +60,14 @@ private:
   void *windowsJob_ = nullptr;
   QProcess process_;
   QFile log_;
+  struct RankLog {
+    explicit RankLog(const QString &path) : file(path) {}
+    QFile file;
+    QByteArray partial;
+  };
+  QByteArray processPartial_;
+  std::vector<std::unique_ptr<RankLog>> rankLogs_;
+  QString rankReadError_;
   QTimer previewTimer_, trajectoryTimer_;
   QString pendingPreview_, cudaError_;
   bool previewSkipped_ = false;

@@ -102,6 +102,7 @@ void publishResultFiles(const QString &work, const QString &destination, bool do
 
   QMap<QString,QString> incoming;
   for (const auto &file : filesBelow(work)) {
+    if (!dos && file.startsWith(".openmx-console/")) continue;
     if (dos && (file == "results.Dos.val" || file == "results.Dos.vec")) continue;
     QString relative = file;
     if (dos) relative.prepend("dos/");

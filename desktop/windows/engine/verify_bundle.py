@@ -125,6 +125,7 @@ def main():
         (case/"keep.txt").write_text("personal note", encoding="utf-8")
         dat=case/"input.dat"; dat.write_text(inp,encoding="utf-8")
         run_env = dict(env,OPENMX_VERIFY_REOPEN_CONSOLE="1") if name in ("cif","cif-primitive","console-4") else env
+        if name=="console-4": run_env["OPENMX_VERIFY_CONSOLE_TEXT"]="1"
         result=subprocess.run([str(package/"OpenMXDesktop.exe"),"--verify-calculation",str(dat),
                                str(case),str(ranks)]+([devices] if devices else []),env=run_env,cwd=dest,timeout=510)
         outcomes=list(case.glob("result.json"))
@@ -151,7 +152,14 @@ def main():
         assert snapshot["eigensolver"] == solver and re.search(r"(?im)^\s*scf\.eigen\.lib[ \t]+"+solver+r"\b",actual)
         if solver=="elpa2": assert "OPENMX_ELPA2_SOLVE two-stage FP64 completed" in logs[0].read_text(encoding="utf-8",errors="replace")
         if name=="console-4":
-            check_console_forces(logs[0].read_text(encoding="utf-8"), 5, ranks)
+            transcript = logs[0].read_text(encoding="utf-8")
+            check_console_forces(transcript, 5, ranks)
+            visible = timing["consoleText"]
+            assert not re.search(r"(?m)^(?:\S\n){8,}", visible), "Fragmented live console"
+            totals = [line for line in transcript.splitlines() if "<Total_Ene>  force(t)" in line]
+            assert len(totals)==5 and all(line in visible.splitlines() for line in totals), "Missing on-screen force rows"
+            assert "The calculation was normally finished." in visible
+            assert not (job/".openmx-console").exists(), "Private MPI streams in published results"
         if name in ("cif","cif-primitive","console-4"): assert timing["consoleReopenedDuringRun"], timing
         if timing["elapsedMs"] > 2500 and (timing["timerEvents"] < 5 or timing["maxEventGapMs"] > 2500):
             raise ValueError(f"GUI event loop stalled: {timing}")
