@@ -35,17 +35,21 @@ print("Qt rejected an absent GPU and preserved the dual-backend manifest.",flush
 # Launch an ordinary calculation before any optional hardware qualification.
 # On the hosted VM it must reach the CUDA engine and report the real driver/device error.
 import tempfile
-with tempfile.TemporaryDirectory() as temp:
-    root = Path(temp)
-    app = subprocess.run([str(base/"OpenMXDesktop.exe"), "--verify-calculation",
-                          str(base/"examples"/"Methane.dat"), str(root), "1", "2147483647"],
-                         env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), timeout=120)
-    results = list(root.glob("result.json"))
-    if app.returncode == 0 or len(results) != 1: raise RuntimeError("Ordinary CUDA launch was blocked before starting OpenMX")
-    result = json.loads(results[0].read_text(encoding="utf-8"))
-    run_info=json.loads((root/"run.json").read_text(encoding="utf-8"))
-    deck=(root/"OpenMX-inputs"/"input.dat").read_text(encoding="utf-8")
-    assert run_info["eigensolver"]=="gpusolver" and re.search(r"(?im)^scf\.eigen\.lib\s+gpusolver\s*$",deck)
-    if result["status"] != "failed" or result.get("cudaSolve") or "OpenMX native CUDA:" not in result.get("cudaError",""):
-        raise RuntimeError(f"Missing device failure from actual calculation: {result}")
-    print("Normal GUI launch reached the NVIDIA backend and returned:", result["cudaError"], flush=True)
+for ranks in (1, 4):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        app = subprocess.run([str(base/"OpenMXDesktop.exe"), "--verify-calculation",
+                              str(base/"examples"/"Methane.dat"), str(root), str(ranks), "2147483647"],
+                             env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), timeout=120)
+        results = list(root.glob("result.json"))
+        if app.returncode == 0 or len(results) != 1: raise RuntimeError("Ordinary CUDA launch was blocked before starting OpenMX")
+        result = json.loads(results[0].read_text(encoding="utf-8"))
+        run_info=json.loads((root/"run.json").read_text(encoding="utf-8"))
+        deck=(root/"OpenMX-inputs"/"input.dat").read_text(encoding="utf-8")
+        assert run_info["eigensolver"]=="gpusolver" and re.search(r"(?im)^scf\.eigen\.lib\s+gpusolver\s*$",deck)
+        if result["status"] != "failed" or result.get("cudaSolve") or "OpenMX native CUDA:" not in result.get("cudaError",""):
+            raise RuntimeError(f"Missing device failure from actual calculation: {result}")
+        transcript = (root/"console.log").read_text(encoding="utf-8")
+        assert run_info["ranks"] == ranks and result["cudaError"] in transcript.splitlines()
+        assert not re.search(r"(?m)^(?:\S\n){8,}", transcript), "Fragmented CUDA console output"
+        print(f"CUDA stderr ({ranks} MPI ranks):", result["cudaError"], flush=True)
