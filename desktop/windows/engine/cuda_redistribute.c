@@ -43,7 +43,8 @@ int openmx_windows_cuda_solve(int z,int n,void *a,int *da,double *w,void *q,int 
     device_eigen run=NULL;
     int count=1;
     if(root) {
-        const char *s=getenv("OPENMX_WINDOWS_GPU_COUNT"); char *end=NULL;
+        const char *s=getenv("OMX_DESKTOP_GPU_COUNT"); char *end=NULL;
+        if(!s) s=getenv("OPENMX_WINDOWS_GPU_COUNT"); /* Older command-line launchers. */
         long c=s?strtol(s,&end,10):1;
         if(c<1 || c>32 || (s && (!end || *end))) {info=1;snprintf(msg,sizeof(msg),"invalid GPU count");}
         else count=(int)c;
@@ -67,6 +68,19 @@ int openmx_windows_cuda_solve(int z,int n,void *a,int *da,double *w,void *q,int 
     }
     if(root) {
         if(info) {fprintf(stderr,"OpenMX native CUDA: %s\n",msg);fflush(stderr);}
+        else {
+            /* Write through the engine's redirected CRT stream after the
+               device solve and redistribution, including on a nonzero k-group root. */
+            static int reported;
+            if(!reported) {
+                char record[96];
+                int len=snprintf(record,sizeof record,"OPENMX_CUDA_SOLVE devices=%d solver=%s FP64\n",
+                                 count,count==1?"cuSOLVERDn":"cuSOLVERMg");
+                fwrite(record,1,(size_t)len,stdout);
+                fflush(stdout);
+                reported=1;
+            }
+        }
         if(full!=placeholder) free(full);
     }
     return info;

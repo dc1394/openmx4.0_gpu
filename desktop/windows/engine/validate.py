@@ -106,7 +106,7 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
     env = dict(os.environ,OMP_NUM_THREADS="1",OPENBLAS_NUM_THREADS="1",OPENMX_GPU="0",OPENMX_VALIDATE_MATRIX="1")
     devices=os.environ.get("OPENMX_TEST_CUDA_DEVICES")
     if devices:
-        env.update(CUDA_VISIBLE_DEVICES=devices,OPENMX_WINDOWS_GPU_COUNT=str(len(devices.split(","))))
+        env.update(CUDA_VISIBLE_DEVICES=devices,OPENMX_GPU="1",OMX_DESKTOP_GPU_COUNT=str(len(devices.split(","))))
     print("Running",case,"with",ranks,"MPI rank(s)",flush=True)
     with (directory/"console.log").open("wb") as log:
         completed=subprocess.run(args,cwd=directory,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=480)

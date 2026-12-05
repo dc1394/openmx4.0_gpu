@@ -12,6 +12,7 @@ public:
   std::string value(std::string_view key, std::string fallback = {}) const;
   std::vector<std::string> block(std::string_view key) const;
   void set(std::string_view key, std::string_view value);
+  int stdout_level() const;
   void apply_mo_defaults();
   void set_functional(std::string_view functional);
   void apply_standard_bases();

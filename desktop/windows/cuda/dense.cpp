@@ -122,11 +122,6 @@ extern "C" __declspec(dllexport) int openmx_cuda_eigen_v1(int z,int n,int reques
         int count=0; cu(cudaGetDeviceCount(&count),"enumerate visible NVIDIA devices");
         if(!a || !w || n<1 || requested<1 || requested>count) throw std::runtime_error("requested devices unavailable");
         if(requested==1) single(z!=0,n,a,w); else multi(z!=0,n,requested,a,w);
-        static bool reported=false;
-        if(!reported) {
-            std::printf("OPENMX_CUDA_SOLVE devices=%d solver=%s FP64\n",requested,requested==1?"cuSOLVERDn":"cuSOLVERMg");
-            std::fflush(stdout); reported=true;
-        }
         return 0;
     } catch(const std::exception& e) {
         if(capacity) std::snprintf(error,capacity,"%s",e.what()); return 1;

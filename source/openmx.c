@@ -842,7 +842,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
     /* Keep the starting state of the terminal ionic step. Several native
        integrators suppress the final drift when they reach MD.maxIter. */
     if (myid==Host_ID && MD_switch!=0 && MD_iter+MD_Current_Iter==MD_IterNumber &&
-        getenv("OPENMX_DESKTOP_CHECKPOINT")!=NULL)
+        (getenv("OMX_DESKTOP_CHECKPOINT") || getenv("OPENMX_DESKTOP_CHECKPOINT")))
       openmx_windows_save_boundary(MD_iter==1 ? "input.dat" : "input.dat#",filename);
 #endif
 

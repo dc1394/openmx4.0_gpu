@@ -415,7 +415,7 @@ double Mulliken_Charge( char *mode , const OpenMXElectronicViews *electronic)
         Total_Mul_up += InitN_USpin[Gc_AN];
         Total_Mul_dn += InitN_DSpin[Gc_AN];
 
-        if (MYID_MPI_COMM_WORLD==Host_ID && Gc_AN<=20 && level_stdout<=1){
+        if (MYID_MPI_COMM_WORLD==Host_ID && Gc_AN<=20 && 1<=level_stdout){
           printf(" %4d %4s  MulP %8.4f %8.4f sum %8.4f diff %8.4f\n",
                     Gc_AN,SpeName[wan1],
                     InitN_USpin[Gc_AN],InitN_DSpin[Gc_AN],
@@ -444,7 +444,7 @@ double Mulliken_Charge( char *mode , const OpenMXElectronicViews *electronic)
         Total_Mul_up += InitN_USpin[Gc_AN];
         Total_Mul_dn += InitN_DSpin[Gc_AN];
 
-        if (MYID_MPI_COMM_WORLD==Host_ID && Gc_AN<=20 && level_stdout<=1){
+        if (MYID_MPI_COMM_WORLD==Host_ID && Gc_AN<=20 && 1<=level_stdout){
           printf(" %4d %4s  MulP%5.2f%5.2f sum %5.2f diff %5.2f (%6.2f %6.2f)  Ml %4.2f (%6.2f %6.2f)  Ml+s %4.2f (%6.2f %6.2f)\n",
                  Gc_AN,SpeName[wan1],
                  InitN_USpin[Gc_AN],InitN_DSpin[Gc_AN],
@@ -464,7 +464,7 @@ double Mulliken_Charge( char *mode , const OpenMXElectronicViews *electronic)
 
     } /* Gc_AN */
 
-    if (MYID_MPI_COMM_WORLD==Host_ID && 20<atomnum && level_stdout<=1){
+    if (MYID_MPI_COMM_WORLD==Host_ID && 20<atomnum && 1<=level_stdout){
       printf("     ..........\n");
       printf("     ......\n\n");
     }

@@ -855,7 +855,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
   s_vec[0]="gpusolver"; s_vec[3]="elpa2";
   input_string2int("scf.eigen.lib", &scf_eigen_lib_flag, 8, s_vec,i_vec);
   if (myid==Host_ID && 0<level_stdout)
-    printf("<OpenMX> Windows CUDA eigensolver: cuSOLVER (FP64, host MPI redistribution).\n");
+    printf("<OpenMX> Windows CUDA eigensolver selected: gpusolver (cuSOLVER FP64, host MPI redistribution).\n");
 #else
   s_vec[0]="elpa2"; s_vec[3]="gpusolver";
   input_string2int("scf.eigen.lib", &scf_eigen_lib_flag, 8, s_vec,i_vec);

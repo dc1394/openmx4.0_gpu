@@ -45,7 +45,7 @@ def verify(root, ids):
         configs=ids[:] + ([",".join(ids)] if len(ids)>1 else [])
         extra=None
         for config in configs:
-            env=dict(e,CUDA_VISIBLE_DEVICES=config,OPENMX_WINDOWS_GPU_COUNT=str(len(config.split(","))))
+            env=dict(e,CUDA_VISIBLE_DEVICES=config,OPENMX_GPU="1",OMX_DESKTOP_GPU_COUNT=str(len(config.split(","))))
             for ranks in (1,2):
                 invoke(([mpi,"-n",ranks] if ranks>1 else [])+[gp/"windows_dense_eigen_test.exe"],env,run)
             case=run/("native-"+config)

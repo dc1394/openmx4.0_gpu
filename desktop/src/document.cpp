@@ -455,10 +455,19 @@ void Document::set_band_path(const std::vector<std::string> &rows) {
   next.set("Band.Nkpath", std::to_string(segments));
   *this = std::move(next);
 }
+int Document::stdout_level() const {
+  std::istringstream field(value("level.of.stdout", "1"));
+  field.imbue(std::locale::classic());
+  int level;
+  if (!(field >> level) || !field.eof() || level < -1 || level > 3)
+    throw std::runtime_error("level.of.stdout には -1 から 3 の整数を指定してください。");
+  return level;
+}
 std::vector<std::string> Document::problems() const {
   std::vector<std::string> errors;
   Cell cell;
   try {
+    stdout_level();
     const auto parsed = structure();
     cell = parsed.cell;
     for (const auto &species : parsed.species) {

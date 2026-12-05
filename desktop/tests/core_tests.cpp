@@ -60,6 +60,18 @@ int main() {
     require(imported.value("MO.fileout") == "on" && imported.value("num.LUMOs") == "0" &&
             imported.value("MO.Nkpoint") == "2" && imported.block("MO.kpoint")[1] == ".5 .5 0", "Explicit MO controls changed.");
   }});
+  tests.push_back({"OpenMX stdout levels", [] {
+    Document deck(minimal());
+    require(deck.stdout_level() == 1, "Missing level.of.stdout must use 1.");
+    for (int level=-1; level<=3; ++level) {
+      deck.set("LEVEL.OF.STDOUT", std::to_string(level));
+      require(deck.stdout_level() == level, "Explicit stdout level lost.");
+    }
+    for (const auto *bad : {"-2", "4", "1.5", "1x", "1 2"}) {
+      deck.set("level.of.stdout", bad);
+      rejects([&]{ deck.stdout_level(); });
+    }
+  }});
   tests.push_back({"OpenMX binary MO Cube", [] {
     std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
     std::string comments(400, '\0'); stream.write(comments.data(), 400);

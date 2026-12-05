@@ -849,6 +849,14 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 	MPI_Allreduce(&My_SucceedReadingDMfile, &SucceedReadingDMfile,
 		      1, MPI_INT, MPI_PROD, mpi_comm_level1);
 
+#if defined(_WIN32) && defined(OPENMX_WINDOWS_SCALAPACK)
+        /* The GUI needs the actual read result even when OpenMX suppresses
+           the human-readable restart message. This record stays private. */
+        if (MYID_MPI_COMM_WORLD==Host_ID && level_stdout<=0 && getenv("OMX_DESKTOP_RESTART_REPORT")){
+          puts(SucceedReadingDMfile==1 ? "OMX_DESKTOP_RESTART read" : "OMX_DESKTOP_RESTART rejected");
+          fflush(stdout);
+        }
+#endif
         if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
           if (SucceedReadingDMfile==1){
             printf("<Restart>  Found restart files\n");          fflush(stdout);

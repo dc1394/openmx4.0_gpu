@@ -40,7 +40,8 @@ for ranks in (1, 4):
         root = Path(temp)
         app = subprocess.run([str(base/"OpenMXDesktop.exe"), "--verify-calculation",
                               str(base/"examples"/"Methane.dat"), str(root), str(ranks), "2147483647"],
-                             env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), timeout=120)
+                             env=dict(os.environ, QT_QPA_PLATFORM="offscreen", OPENMX_VERIFY_CONSOLE_TEXT="1",
+                                      OPENMX_GPU="0"), timeout=120)
         results = list(root.glob("result.json"))
         if app.returncode == 0 or len(results) != 1: raise RuntimeError("Ordinary CUDA launch was blocked before starting OpenMX")
         result = json.loads(results[0].read_text(encoding="utf-8"))
@@ -52,4 +53,11 @@ for ranks in (1, 4):
         transcript = (root/"console.log").read_text(encoding="utf-8")
         assert run_info["ranks"] == ranks and result["cudaError"] in transcript.splitlines()
         assert not re.search(r"(?m)^(?:\S\n){8,}", transcript), "Fragmented CUDA console output"
+        ui = json.loads((root/"ui-timing.json").read_text(encoding="utf-8"))
+        assert "未確認" in ui["consoleGpu"]
+        for stream in (transcript, ui["consoleText"]):
+            assert "gpusolver" in stream and result["cudaError"] in stream
+            assert "GPU対角化 有効" not in stream and "OPENMX_CUDA_SOLVE" not in stream
+            assert "OPENMX_GPU=0" not in stream and "OPENMX_ELPA2_SOLVE" not in stream
+            assert "no setting of this build" not in stream
         print(f"CUDA stderr ({ranks} MPI ranks):", result["cudaError"], flush=True)

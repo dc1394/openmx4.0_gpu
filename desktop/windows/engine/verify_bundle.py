@@ -87,10 +87,13 @@ def main():
     assert re.search(r"Atoms.Number\s+1\b",prim) and re.search(r"Atoms.SpeciesAndCoordinates.Unit\s+Ang",prim)
     assert re.search(r"Band.Nkpath\s+10\b",prim) and re.search(r"scf.Kgrid\s+8 8 8",prim)
     env["OPENMX_VERIFY_SETTINGS"]=str(dest/"settings")
+    stdout_cases = {"console-default": None, "console-1": 1, "console-0": 0,
+                    "console-min": -1, "console-4": 2, "console-3": 3}
     for name,deck,mode,ranks,maxsteps,expected,frames in [
         ("cif","cif","nomd",2,1,"complete",1),
         ("cif-primitive","cif-primitive","nomd",2,1,"complete",1),
-        ("console-4","Methane.dat","nomd",4,1,"complete",1),
+        *((name, "Methane.dat", "nomd", 4 if name in ("console-default", "console-1", "console-4") else 1,
+           1, "complete", 1) for name in stdout_cases),
         ("spectra","Ca_spectra.dat","nomd",2,1,"complete",1),
         ("scf","Methane.dat","nomd",1,1,"complete",1), ("opt","H2O.dat","opt",2,8,"complete",2),
         ("md","H2O_NVE.dat","nve",2,4,"complete",4),
@@ -109,7 +112,15 @@ def main():
         inp=keyword(source.read_text(encoding="utf-8"),"MD.maxIter",maxsteps)
         if name in ("cif","cif-primitive"): inp=keyword(inp,"scf.Kgrid","2 2 2")
         if name=="cif-primitive": inp=keyword(inp,"Band.dispersion","on")
-        if name=="console-4": inp=keyword(inp,"level.of.stdout",2)
+        if name in stdout_cases:
+            level = stdout_cases[name]
+            if level is None:
+                inp = re.sub(r"(?im)^[ \t]*level\.of\.stdout\b[^\n]*\n?", "", inp)
+            else:
+                inp = keyword(inp, "level.of.stdout", level)
+            if name == "console-min":
+                inp = keyword(inp, "scf.SpinPolarization", "on")
+        if name == "scf-limit": inp = keyword(inp, "level.of.stdout", 0)
         if name in ("scf", "spectra", "md"):
             inp = keyword(inp, "MO.fileout", "on")
         # Other cases also exercise the default with no orbital export.
@@ -124,8 +135,9 @@ def main():
             if not devices: inp=keyword(inp,"scf.eigen.lib","scalapack")
         (case/"keep.txt").write_text("personal note", encoding="utf-8")
         dat=case/"input.dat"; dat.write_text(inp,encoding="utf-8")
-        run_env = dict(env,OPENMX_VERIFY_REOPEN_CONSOLE="1") if name in ("cif","cif-primitive","console-4") else env
-        if name=="console-4": run_env["OPENMX_VERIFY_CONSOLE_TEXT"]="1"
+        run_env = dict(env)
+        if name in ("cif","cif-primitive","console-4"): run_env["OPENMX_VERIFY_REOPEN_CONSOLE"]="1"
+        if name in stdout_cases: run_env["OPENMX_VERIFY_CONSOLE_TEXT"]="1"
         result=subprocess.run([str(package/"OpenMXDesktop.exe"),"--verify-calculation",str(dat),
                                str(case),str(ranks)]+([devices] if devices else []),env=run_env,cwd=dest,timeout=510)
         outcomes=list(case.glob("result.json"))
@@ -151,10 +163,29 @@ def main():
         actual = (job/"OpenMX-inputs"/"input.dat").read_text(encoding="utf-8")
         assert snapshot["eigensolver"] == solver and re.search(r"(?im)^\s*scf\.eigen\.lib[ \t]+"+solver+r"\b",actual)
         if solver=="elpa2": assert "OPENMX_ELPA2_SOLVE two-stage FP64 completed" in logs[0].read_text(encoding="utf-8",errors="replace")
-        if name=="console-4":
+        if name in stdout_cases:
+            level = 1 if stdout_cases[name] is None else stdout_cases[name]
+            assert snapshot["stdoutLevel"] == level
+            assert re.search(r"(?im)^level\.of\.stdout[ \t]+" + str(level) + r"\s*(?:#.*)?$", actual)
             transcript = logs[0].read_text(encoding="utf-8")
-            check_console_forces(transcript, 5, ranks)
             visible = timing.pop("consoleText")
+            for stream in (transcript, visible):
+                assert ("<Total_Ene>  force(t)" in stream) == (level >= 2), (name, "force detail")
+                assert ("<DFT>  NormRD" in stream) == (level >= 1), (name, "SCF detail")
+                assert bool(re.search(r"<DFT> MD=\s*1 SCF=", stream)) == (level == 0), (name, "compact SCF")
+                assert "The calculation was normally finished." in stream
+                if level < 1: assert not re.search(r"(?m)^\s*\d+\s+\w+\s+MulP", stream)
+                assert "OMX_DESKTOP_RESTART" not in stream and "no setting of this build" not in stream
+            if devices:
+                assert status["cudaSolve"] and timing["consoleGpu"].startswith("GPU対角化 有効")
+                assert transcript.count(timing["consoleGpu"]) == visible.count(timing["consoleGpu"]) == 1
+                assert "OPENMX_GPU=0" not in transcript
+            else:
+                assert not timing["consoleGpu"] and "GPU対角化 有効" not in transcript
+            print(f"{name}: level {level}, {len(transcript.splitlines())} log lines, "
+                  f"{len(visible.splitlines())} console lines", flush=True)
+        if name=="console-4":
+            check_console_forces(transcript, 5, ranks)
             assert not re.search(r"(?m)^(?:\S\n){8,}", visible), "Fragmented live console"
             totals = [line for line in transcript.splitlines() if "<Total_Ene>  force(t)" in line]
             assert len(totals)==5 and all(line in visible.splitlines() for line in totals), "Missing on-screen force rows"
@@ -205,6 +236,10 @@ def main():
                 details = logs[-1].read_text(errors="replace") if logs else ""
                 raise AssertionError(f"Resume {name}, {report}, return {restarted.returncode}, "
                                      f"restart messages {[l for l in details.splitlines() if 'restart' in l.lower()][-12:]}, {details[-1100:]}")
+            if name == "scf-limit":
+                assert json.loads((job/"run.json").read_text(encoding="utf-8"))["stdoutLevel"] == 0
+                restart_log = (job/"console.log").read_text(encoding="utf-8")
+                assert "OMX_DESKTOP_RESTART" not in restart_log and "<DFT>  NormRD" not in restart_log
             assert report["status"]=="complete" and json.loads((job/"ui-timing.json").read_text(encoding="utf-8"))["restored"]
             assert report["frames"]==({"scf":1,"scf-limit":1,"opt-limit":2,"md":6,"nvt":4,"npt":4}[name]), report
             if name in ("nvt","npt"):
