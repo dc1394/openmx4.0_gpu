@@ -24,6 +24,30 @@ def keyword(text, key, value):
 def require(condition, message):
     if not condition: raise ValueError(message)
 
+def check_console_forces(log, atom_count, ranks):
+    # A rank switch between tiny writes makes MS-MPI insert a newline.
+    # Test the actual merged stream, including output from atom owners.
+    fragments = re.search(r"(?m)^(?:\S\r?\n){8,}", log)
+    if fragments:
+        raise ValueError(f"Fragmented MPI console output: {fragments[0][:36]!r}")
+    require(re.search(r"(?m)^<DFT> +NormRD\s*=", log), "Missing SCF convergence progress")
+    row = re.compile(r"<Total_Ene> +force\(([678t])\) +myid= *([0-9]+) +"
+                     r"(?:Mc_AN= *[0-9]+ +)?Gc_AN= *([0-9]+)" + (r" +(" + FLOAT + r")")*3 + r" *")
+    expected = list(range(1, atom_count+1))
+    records = {kind: [] for kind in ("6","7","8","t")}
+    for line in log.splitlines():
+        match = row.fullmatch(line)
+        if match:
+            kind, rank, atom, *xyz = match.groups()
+            require(all(math.isfinite(float(x)) for x in xyz), "Non-finite console force")
+            records[kind].append((int(rank), int(atom)))
+    for kind, rows in records.items():
+        require(sorted(atom for _,atom in rows) == expected, f"Missing or duplicate force({kind}) rows: {rows}")
+        owners = {rank for rank,_ in rows}
+        require(owners == ({0} if kind in ("8","t") else set(range(ranks))),
+                f"Wrong reporting ranks for force({kind}): {owners}")
+    print(f"MPI console: {atom_count} complete rows per force term, {ranks} ranks, SCF progress intact", flush=True)
+
 def energies(out):
     return [float(x) for x in re.findall(r"(?m)^\s*Utot\.\s+(" + FLOAT + r")", out)]
 
@@ -149,6 +173,12 @@ def main():
         require(len(es)==1 and abs(es[0]-energies(ref)[0])<3e-6,"Methane SCF energy mismatch: "+str(es))
         compare_geom(geom,geometry(ref))
         report[f"scf-{ranks}"]={"Utot_Ha":es,"frames":len(frames)}
+    if os.name == "nt" and not args.cuda_devices:
+        es, _, geom, ref = execute(engine, launcher, dest, "scf-console-4", "Methane", 4, {"level.of.stdout":2})
+        require(len(es)==1 and abs(es[0]-energies(ref)[0])<3e-6, "Four-rank methane energy mismatch")
+        compare_geom(geom,geometry(ref))
+        check_console_forces((dest/"scf-console-4"/"console.log").read_text(encoding="utf-8"), len(geom), 4)
+        report["scf-console-4"] = {"Utot_Ha":es, "atoms":len(geom)}
     if not args.cuda_devices:
         es,_,geom,ref=execute(engine,launcher,dest,"scf-scalapack","Methane",2,{"scf.eigen.lib":"scalapack"})
         require(abs(es[0]-energies(ref)[0])<3e-6,"ScaLAPACK methane SCF energy mismatch")

@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from validate import ROOT, keyword
+from validate import ROOT, check_console_forces, keyword
 
 def check_spectra(job):
     band=next(job.glob("*.Band")).read_text().split()
@@ -90,6 +90,7 @@ def main():
     for name,deck,mode,ranks,maxsteps,expected,frames in [
         ("cif","cif","nomd",2,1,"complete",1),
         ("cif-primitive","cif-primitive","nomd",2,1,"complete",1),
+        ("console-4","Methane.dat","nomd",4,1,"complete",1),
         ("spectra","Ca_spectra.dat","nomd",2,1,"complete",1),
         ("scf","Methane.dat","nomd",1,1,"complete",1), ("opt","H2O.dat","opt",2,8,"complete",2),
         ("md","H2O_NVE.dat","nve",2,4,"complete",4),
@@ -108,6 +109,7 @@ def main():
         inp=keyword(source.read_text(encoding="utf-8"),"MD.maxIter",maxsteps)
         if name in ("cif","cif-primitive"): inp=keyword(inp,"scf.Kgrid","2 2 2")
         if name=="cif-primitive": inp=keyword(inp,"Band.dispersion","on")
+        if name=="console-4": inp=keyword(inp,"level.of.stdout",2)
         if name in ("scf", "spectra", "md"):
             inp = keyword(inp, "MO.fileout", "on")
         # Other cases also exercise the default with no orbital export.
@@ -122,7 +124,7 @@ def main():
             if not devices: inp=keyword(inp,"scf.eigen.lib","scalapack")
         (case/"keep.txt").write_text("personal note", encoding="utf-8")
         dat=case/"input.dat"; dat.write_text(inp,encoding="utf-8")
-        run_env = dict(env,OPENMX_VERIFY_REOPEN_CONSOLE="1") if name in ("cif","cif-primitive") else env
+        run_env = dict(env,OPENMX_VERIFY_REOPEN_CONSOLE="1") if name in ("cif","cif-primitive","console-4") else env
         result=subprocess.run([str(package/"OpenMXDesktop.exe"),"--verify-calculation",str(dat),
                                str(case),str(ranks)]+([devices] if devices else []),env=run_env,cwd=dest,timeout=510)
         outcomes=list(case.glob("result.json"))
@@ -148,7 +150,9 @@ def main():
         actual = (job/"OpenMX-inputs"/"input.dat").read_text(encoding="utf-8")
         assert snapshot["eigensolver"] == solver and re.search(r"(?im)^\s*scf\.eigen\.lib[ \t]+"+solver+r"\b",actual)
         if solver=="elpa2": assert "OPENMX_ELPA2_SOLVE two-stage FP64 completed" in logs[0].read_text(encoding="utf-8",errors="replace")
-        if name in ("cif","cif-primitive"): assert timing["consoleReopenedDuringRun"], timing
+        if name=="console-4":
+            check_console_forces(logs[0].read_text(encoding="utf-8"), 5, ranks)
+        if name in ("cif","cif-primitive","console-4"): assert timing["consoleReopenedDuringRun"], timing
         if timing["elapsedMs"] > 2500 and (timing["timerEvents"] < 5 or timing["maxEventGapMs"] > 2500):
             raise ValueError(f"GUI event loop stalled: {timing}")
         assert dat.read_text(encoding="utf-8")==inp and (case/"keep.txt").read_text()=="personal note"
