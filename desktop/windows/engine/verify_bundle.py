@@ -75,6 +75,7 @@ def main():
                    env=env,timeout=60,check=True)
     deck_text = converted.read_text(encoding="utf-8")
     assert re.search(r"Atoms.Number\s+4\b",deck_text) and "Al7.0-s2p2d1" in deck_text and "Al_PBE19" in deck_text
+    assert re.search(r"(?im)^scf\.eigen\.lib\s+elpa2\s*$",deck_text)
     assert re.search(r"MO\.fileout\s+off",deck_text) and re.search(r"num\.HOMOs\s+3",deck_text)
     assert re.search(r"num\.LUMOs\s+3",deck_text) and re.search(r"MO\.Nkpoint\s+1",deck_text)
     assert re.search(r"<MO\.kpoint\s+0\.0\s+0\.0\s+0\.0\s+MO\.kpoint>",deck_text)
@@ -116,11 +117,14 @@ def main():
             inp=keyword(keyword(inp,"scf.Kgrid","4 4 4"),"Dos.Kgrid","6 6 6")
             inp += "\n<MO.kpoint\n 0.25 0 0\nMO.kpoint>\n"
         if mode=="opt": inp=keyword(inp,"MD.Opt.criterion","0.02")
-        if name=="scf-limit": inp=keyword(inp,"scf.maxIter",1)
+        if name=="scf-limit":
+            inp=keyword(inp,"scf.maxIter",1)
+            if not devices: inp=keyword(inp,"scf.eigen.lib","scalapack")
         (case/"keep.txt").write_text("personal note", encoding="utf-8")
         dat=case/"input.dat"; dat.write_text(inp,encoding="utf-8")
+        run_env = dict(env,OPENMX_VERIFY_REOPEN_CONSOLE="1") if name in ("cif","cif-primitive") else env
         result=subprocess.run([str(package/"OpenMXDesktop.exe"),"--verify-calculation",str(dat),
-                               str(case),str(ranks)]+([devices] if devices else []),env=env,cwd=dest,timeout=510)
+                               str(case),str(ranks)]+([devices] if devices else []),env=run_env,cwd=dest,timeout=510)
         outcomes=list(case.glob("result.json"))
         logs=list(case.glob("console.log"))
         if (result.returncode == 0) != (expected=="complete") or len(outcomes)!=1:
@@ -139,6 +143,12 @@ def main():
         if devices and "OPENMX_CUDA_SOLVE devices="+str(len(devices.split(",")))+" " not in logs[0].read_text(errors="replace"):
             raise ValueError("Qt launched without a completed GPU solve")
         timing=json.loads((job/"ui-timing.json").read_text(encoding="utf-8"))
+        requested = re.search(r"(?im)^\s*scf\.eigen\.lib[ \t]+(\S+)",inp)
+        solver = "gpusolver" if devices else ("scalapack" if requested and requested[1].lower()=="scalapack" else "elpa2")
+        actual = (job/"OpenMX-inputs"/"input.dat").read_text(encoding="utf-8")
+        assert snapshot["eigensolver"] == solver and re.search(r"(?im)^\s*scf\.eigen\.lib[ \t]+"+solver+r"\b",actual)
+        if solver=="elpa2": assert "OPENMX_ELPA2_SOLVE two-stage FP64 completed" in logs[0].read_text(encoding="utf-8",errors="replace")
+        if name in ("cif","cif-primitive"): assert timing["consoleReopenedDuringRun"], timing
         if timing["elapsedMs"] > 2500 and (timing["timerEvents"] < 5 or timing["maxEventGapMs"] > 2500):
             raise ValueError(f"GUI event loop stalled: {timing}")
         assert dat.read_text(encoding="utf-8")==inp and (case/"keep.txt").read_text()=="personal note"

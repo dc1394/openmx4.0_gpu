@@ -206,6 +206,13 @@ QString BundledRuntime::runtimeProblem(bool cuda, int ranks, const Document *doc
       const auto v = val(key, "off");
       return v == "on" || v == "yes" || v == "true" || v == "1";
     };
+    const auto solver = lower(doc->value("scf.eigen.lib", default_eigen_library(cuda)));
+    if (!supported_eigen_library(cuda, solver))
+      return QStringLiteral("選択した計算本体では対角化 %1 を実行できません。%2 を選んでください。")
+          .arg(QString::fromStdString(solver), QString::fromLatin1(default_eigen_library(cuda)));
+    const auto requested = QString::fromStdString(solver);
+    if (engine.value("eigensolver").toString() != requested && !engine.value("eigensolvers").toArray().contains(requested))
+      return QStringLiteral("同梱の実行ファイルは %1 に対応していません。この版のZIPを一式展開してください。").arg(requested);
     required << "md:" + val("MD.Type","nomd")
              << "solver:" + val("scf.EigenvalueSolver","cluster")
              << "spin:" + val("scf.SpinPolarization","off")
@@ -316,7 +323,8 @@ void Runner::start(const Document &original, const RunOptions &options) {
   run.set("System.CurrrentDirectory", "./");
   run.set("DATA.PATH", "data");
   run.set("level.of.stdout", "2");
-  run.set("scf.eigen.lib", engineInfo.value("eigensolver").toString().toStdString());
+  const auto solver = lower(original.value("scf.eigen.lib", default_eigen_library(options.cuda)));
+  run.set("scf.eigen.lib", solver);
   save(directory_ + "/source.dat", QByteArray::fromStdString(original.text()));
   save(directory_ + "/input.dat", QByteArray::fromStdString(run.text()));
   QJsonObject meta{
@@ -324,6 +332,7 @@ void Runner::start(const Document &original, const RunOptions &options) {
       {"createdUtc",
        QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
       {"backend", options.cuda ? "CUDA" : "CPU"},
+      {"eigensolver", QString::fromStdString(solver)},
       {"ranks", options.ranks},
       {"threads", options.threads},
       {"devices", options.devices},

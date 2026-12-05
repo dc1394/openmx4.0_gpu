@@ -26,7 +26,11 @@ public:
 private:
   std::string text_;
 };
-Document make_cif_input(Structure crystal, const std::string &name, bool fractional);
+constexpr const char *default_eigen_library(bool cuda) { return cuda ? "gpusolver" : "elpa2"; }
+inline bool supported_eigen_library(bool cuda, std::string_view name) {
+  return name == default_eigen_library(cuda) || (!cuda && name == "scalapack");
+}
+Document make_cif_input(Structure crystal, const std::string &name, bool fractional, bool cuda = false);
 std::string trim(std::string_view s);
 std::string lower(std::string_view s);
 std::vector<std::string> tokens(std::string_view s);

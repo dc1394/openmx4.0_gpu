@@ -1,6 +1,7 @@
 """Run on the GPU-less Windows builder: verify DLL closure and the fail-closed GUI path."""
 import ctypes as c
 import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -42,6 +43,9 @@ with tempfile.TemporaryDirectory() as temp:
     results = list(root.glob("result.json"))
     if app.returncode == 0 or len(results) != 1: raise RuntimeError("Ordinary CUDA launch was blocked before starting OpenMX")
     result = json.loads(results[0].read_text(encoding="utf-8"))
+    run_info=json.loads((root/"run.json").read_text(encoding="utf-8"))
+    deck=(root/"OpenMX-inputs"/"input.dat").read_text(encoding="utf-8")
+    assert run_info["eigensolver"]=="gpusolver" and re.search(r"(?im)^scf\.eigen\.lib\s+gpusolver\s*$",deck)
     if result["status"] != "failed" or result.get("cudaSolve") or "OpenMX native CUDA:" not in result.get("cudaError",""):
         raise RuntimeError(f"Missing device failure from actual calculation: {result}")
     print("Normal GUI launch reached the NVIDIA backend and returned:", result["cudaError"], flush=True)

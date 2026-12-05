@@ -397,6 +397,9 @@ int main() {
     require(primitive.atoms[0].element=="Na" && primitive.atoms[1].element=="Cl","Lost salt stoichiometry.");
     const auto conv = make_cif_input(conventional, "salt", false);
     const auto prim = make_cif_input(primitive, "salt", true);
+    require(prim.value("scf.eigen.lib")=="elpa2" &&
+            make_cif_input(primitive,"salt",true,true).value("scf.eigen.lib")=="gpusolver",
+            "New CIF input used the wrong backend diagonalizer.");
     require(conv.value("scf.Kgrid")=="3 3 3" && prim.value("scf.Kgrid")=="5 5 5" &&
             prim.value("Dos.Kgrid")=="8 8 8", "Meshes ignore the cell basis.");
     require(conv.value("Atoms.SpeciesAndCoordinates.Unit")=="Ang" && prim.value("Atoms.SpeciesAndCoordinates.Unit")=="Frac",

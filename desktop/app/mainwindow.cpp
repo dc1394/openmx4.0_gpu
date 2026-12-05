@@ -35,6 +35,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
@@ -192,11 +193,21 @@ void MainWindow::showError(const QString &text) {
   }
   QMessageBox::warning(this, QString::fromUtf8("OpenMX Desktop"), text);
 }
+void MainWindow::showConsole() {
+  if (consoleWindow_->isMinimized()) consoleWindow_->showNormal();
+  else consoleWindow_->show();
+  consoleView_->moveCursor(QTextCursor::End);
+  consoleWindow_->raise();
+  consoleWindow_->activateWindow();
+}
 void MainWindow::appendLog(const QString &text) {
+  auto *scroll = consoleView_->verticalScrollBar();
+  const bool atEnd = !consoleView_->textCursor().hasSelection() && scroll->value() >= scroll->maximum();
   QTextCursor cursor(log_->document());
   cursor.movePosition(QTextCursor::End);
   cursor.insertText(text);
   log_->setTextCursor(cursor);
+  if (atEnd && consoleWindow_->isVisible()) consoleView_->moveCursor(QTextCursor::End);
 }
 QLineEdit *MainWindow::addText(QFormLayout *form, const QString &key,
                                const QString &label, const QString &fallback) {
@@ -345,6 +356,10 @@ void MainWindow::buildUi() {
             if (!p.isEmpty() && !view->grab().save(p))
               showError(QString::fromUtf8("画像を保存できません。"));
           });
+  auto *viewMenu = menuBar()->addMenu(QStringLiteral("表示"));
+  consoleAction_ = viewMenu->addAction(QStringLiteral("計算コンソールを表示"));
+  consoleAction_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+L")));
+  connect(consoleAction_, &QAction::triggered, this, &MainWindow::showConsole);
   auto *help = menuBar()->addMenu(QString::fromUtf8("情報"));
   connect(help->addAction(QString::fromUtf8("このビルドの状態")),
           &QAction::triggered, this, [this] {
@@ -356,6 +371,7 @@ void MainWindow::buildUi() {
           });
   auto *toolbar = addToolBar(QString::fromUtf8("計算"));
   toolbar->setMovable(false);
+  viewMenu->addAction(toolbar->toggleViewAction());
   toolbar->addAction(open);
   toolbar->addAction(save);
   toolbar->addSeparator();
@@ -386,6 +402,7 @@ void MainWindow::buildUi() {
   toolbar->addWidget(run_);
   toolbar->addWidget(resume_);
   toolbar->addWidget(stop_);
+  toolbar->addAction(consoleAction_);
   connect(run_, &QPushButton::clicked, this, [this] { run(); });
   connect(stop_, &QPushButton::clicked, this, [this] {
     runner_.stop();
@@ -394,8 +411,13 @@ void MainWindow::buildUi() {
       else postProcess_->kill();
     }
   });
-  connect(backend_, qOverload<int>(&QComboBox::currentIndexChanged), this,
-          [this] { updateRuntimeStatus(); });
+  connect(backend_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
+    updateSolverChoices();
+    if (raw_ && !raw_->toPlainText().isEmpty())
+      editScalar("scf.eigen.lib", defaults_.value("scf.eigen.lib"));
+    else
+      updateRuntimeStatus();
+  });
   connect(ranks_, qOverload<int>(&QSpinBox::valueChanged), this,
           [this] { updateRuntimeStatus(); });
   connect(devices_, &QLineEdit::textChanged, this, [this] { updateRuntimeStatus(); });
@@ -443,8 +465,8 @@ void MainWindow::buildUi() {
             {"Cluster", "Band", "DC", "DC-LNO", "Krylov"}, "Cluster");
   addChoice(
       scfForm, "scf.eigen.lib", QString::fromUtf8("対角化"),
-      {"scalapack", "elpa2", "elpa1", "lapack", "gpusolver", "gpusolver2", "gpusolver3"},
-      "scalapack");
+      {}, default_eigen_library(false));
+  updateSolverChoices();
   addText(scfForm, "scf.maxIter", QString::fromUtf8("最大SCF回数"), "100");
   addText(scfForm, "scf.criterion", QString::fromUtf8("SCF収束値 (Ha)"),
           "1e-6");
@@ -929,6 +951,16 @@ void MainWindow::buildUi() {
   log_->setLineWrapMode(QPlainTextEdit::NoWrap);
   log_->setUndoRedoEnabled(false);
   views_->addTab(log_, QString::fromUtf8("計算ログ"));
+  consoleWindow_ = new QDialog(this, Qt::Window | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
+  consoleWindow_->setWindowTitle(QStringLiteral("計算コンソール — OpenMX Desktop"));
+  consoleWindow_->resize(840, 480);
+  auto *consoleLayout = new QVBoxLayout(consoleWindow_);
+  consoleView_ = new QPlainTextEdit;
+  consoleView_->setReadOnly(true);
+  consoleView_->setFont(log_->font());
+  consoleView_->setLineWrapMode(QPlainTextEdit::NoWrap);
+  consoleView_->setDocument(log_->document());
+  consoleLayout->addWidget(consoleView_);
   auto *results = new QWidget;
   auto *rl = new QVBoxLayout(results);
   resultFiles_ = new QListWidget;
@@ -1324,7 +1356,7 @@ bool MainWindow::newCifInput(const QString &path, const QString &saveTo, bool pr
     QString name = info.completeBaseName();
     name.replace(QRegularExpression("[^A-Za-z0-9_-]+"), "_");
     if (name.isEmpty() || name == "_") name = "crystal";
-    const auto doc = make_cif_input(std::move(crystal), name.toStdString(), fractional);
+    const auto doc = make_cif_input(std::move(crystal), name.toStdString(), fractional, backend_->currentIndex() == 1);
     // Assemble and parse first, so a broken CIF does not replace the current input.
     (void)doc.structure();
     if (modified_ && saveTo.isEmpty()) {
@@ -1368,6 +1400,9 @@ void MainWindow::openInput(const QString &path) {
     Document d(text.toStdString());
     (void)d.structure();
     d.apply_mo_defaults();
+    const bool cuda = backend_->currentIndex() == 1;
+    if (!supported_eigen_library(cuda, lower(d.value("scf.eigen.lib"))))
+      d.set("scf.eigen.lib", default_eigen_library(cuda));
     lastFunctional_ = canonical_functional(d.value("scf.XcType", "GGA-PBE"));
     updating_ = true;
     raw_->setPlainText(QString::fromStdString(d.text()));
@@ -1991,6 +2026,16 @@ void MainWindow::scanResults(const QString &dir, const QString &system) {
   fermiChoice_->setEnabled(fermiChoice_->count() > 0);
   fermiChoice_->setCurrentIndex(fermiChoice_->findData(fermiPath_));
 }
+void MainWindow::updateSolverChoices() {
+  const bool cuda = backend_->currentIndex() == 1;
+  auto *choice = qobject_cast<QComboBox *>(fields_.value("scf.eigen.lib"));
+  const QSignalBlocker block(choice);
+  const auto fallback = QString::fromLatin1(default_eigen_library(cuda));
+  defaults_["scf.eigen.lib"] = fallback;
+  choice->clear();
+  choice->addItem(fallback);
+  if (!cuda) choice->addItem("scalapack");
+}
 void MainWindow::updateRuntimeStatus() {
   if (!runtime_)
     return;
@@ -2002,7 +2047,7 @@ void MainWindow::updateRuntimeStatus() {
   runtime_->setText(
       problem.isEmpty()
           ? (backend_->currentIndex() ? QString::fromUtf8("同梱CUDAエンジンで計算できます。")
-                                      : QString::fromUtf8("同梱CPUエンジンで計算できます（MS-MPI・ScaLAPACK）。"))
+                                      : QString::fromUtf8("同梱CPUエンジンで計算できます（MS-MPI）。"))
           : problem.startsWith(QStringLiteral("CPU専用ZIP"))
               ? problem.toHtmlEscaped() + QStringLiteral(" <a href=\"https://github.com/dc1394/openmx4.0_gpu/tree/feature/windows-qt-desktop/desktop\">配布ページ</a>")
               : problem.toHtmlEscaped());
@@ -2048,6 +2093,11 @@ bool MainWindow::restoreCalculation(const QString &directory) {
   try {
     const Document source(readText(saved.source).toStdString());
     (void)source.structure();
+    {
+      const QSignalBlocker block(backend_);
+      backend_->setCurrentIndex(saved.run.value("backend").toString()=="CUDA" ? 1 : 0);
+      updateSolverChoices();
+    }
     openInput(saved.source);
     outputDirectory_ = saved.directory;
     QSettings().setValue("calculation/outputDirectory", outputDirectory_);
@@ -2068,7 +2118,6 @@ bool MainWindow::restoreCalculation(const QString &directory) {
       log_->setPlainText(QString::fromUtf8(log.readAll()));
       log_->moveCursor(QTextCursor::End);
     }
-    backend_->setCurrentIndex(saved.run.value("backend").toString()=="CUDA" ? 1 : 0);
     ranks_->setValue(saved.run.value("ranks").toInt(1));
     threads_->setValue(saved.run.value("threads").toInt(1));
     devices_->setText(saved.run.value("devices").toString("0"));
@@ -2152,9 +2201,11 @@ void MainWindow::startCalculation(const Document &original, const RunOptions &op
   structureView_->setStructure(runStructure_, false);
   frames_->setRange(0, 0);
   frameInfo_->clear();
+  if (options.resumeFrom.isEmpty()) log_->clear();
   try { runner_.start(d, options); }
   catch (...) { outputLock_.reset(); throw; }
   stop_->setEnabled(true);
+  showConsole();
   updateRuntimeStatus();
   status_->setText(QStringLiteral("計算中"));
 }
@@ -2199,7 +2250,9 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   QElapsedTimer elapsed;
   elapsed.start();
   qint64 lastTick = 0, longestGap = 0;
-  int ticks = 0;
+  int ticks = 0, hiddenRevision = 0;
+  const bool testConsole = qEnvironmentVariableIsSet("OPENMX_VERIFY_REOPEN_CONSOLE");
+  bool closedDuringRun = false, reopenedDuringRun = false;
   QTimer heartbeat;
   heartbeat.setInterval(40);
   connect(&heartbeat, &QTimer::timeout, &wait, [&] {
@@ -2207,6 +2260,11 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
     longestGap = std::max(longestGap, now - lastTick);
     lastTick = now;
     ++ticks;
+    if (closedDuringRun && !reopenedDuringRun && runner_.running() &&
+        log_->document()->revision() != hiddenRevision && log_->document()->characterCount() > 512) {
+      consoleAction_->trigger();
+      reopenedDuringRun = consoleWindow_->isVisible() && consoleView_->document() == log_->document();
+    }
   });
   heartbeat.start();
   show();
@@ -2276,6 +2334,11 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
     // Exercise the same start button and persisted output path as an interactive run.
     startButton->click();
     if (!runner_.running()) { runner_.finished = previous; return false; }
+    if (testConsole && consoleWindow_->isVisible()) {
+      hiddenRevision = log_->document()->revision();
+      consoleWindow_->close();
+      closedDuringRun = !consoleWindow_->isVisible() && runner_.running();
+    }
     timeout.start(480000);
     wait.exec();
   } catch (const std::exception &e) {
@@ -2319,7 +2382,7 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
   runner_.finished = previous;
   longestGap = std::max(longestGap, elapsed.elapsed() - lastTick);
   if (!runner_.directory().isEmpty()) {
-    const QJsonObject report{{"elapsedMs", elapsed.elapsed()}, {"timerEvents", ticks}, {"maxEventGapMs", longestGap},
+    const QJsonObject report{{"consoleReopenedDuringRun",reopenedDuringRun}, {"elapsedMs", elapsed.elapsed()}, {"timerEvents", ticks}, {"maxEventGapMs", longestGap},
                              {"restored", resume}, {"previewTicks",previewTicks}, {"plottedTicks",plottedTicks}, {"bandCurves",plottedCurves}, {"bandFile",QFileInfo(bandFile_).fileName()}, {"bandStatus",bandStatus}, {"fermiTriangles",fermiTriangles}, {"autoOrbital", automatic}, {"autoTriangles", autoTriangles}, {"choices", choices},
                              {"switchedOrbital", alternate}, {"switchedTriangles", alternateTriangles}};
     writeFile(runner_.directory()+"/ui-timing.json",QJsonDocument(report).toJson());
@@ -2550,6 +2613,40 @@ bool MainWindow::smokeTest() {
       if (!standard || species.basis != standard->basis)
         return false;
     }
+    QTemporaryDir inputs;
+    const auto cif = inputs.filePath("Al.cif"), dat = inputs.filePath("Al.dat");
+    writeFile(cif, "data_Al\n_space_group_name_H-M_alt 'F m -3 m'\n"
+        "_cell_length_a 4.05\n_cell_length_b 4.05\n_cell_length_c 4.05\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\nloop_\n"
+        "_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\nAl 0 0 0\n");
+    auto selected = [&](const char *value) {
+      return scalarText(fields_["scf.eigen.lib"]) == QLatin1String(value) &&
+             Document(raw_->toPlainText().toStdString()).value("scf.eigen.lib") == value;
+    };
+    editScalar("scf.eigen.lib", "scalapack");
+    if (!newCifInput(cif,dat) || !selected("elpa2")) return false;
+    backend_->setCurrentIndex(1);
+    if (!selected("gpusolver") || !newCifInput(cif,dat) || !selected("gpusolver") ||
+        Document(readText(dat).toStdString()).value("scf.eigen.lib") != "gpusolver") return false;
+    backend_->setCurrentIndex(0);
+    if (!selected("elpa2")) return false;
+
+    show();
+    QCoreApplication::processEvents();
+    consoleAction_->trigger();
+    if (!consoleWindow_->isVisible()) return false;
+    consoleWindow_->close();
+    appendLog(QStringLiteral("非表示中のログ\n"));
+    consoleAction_->trigger();
+    if (!consoleWindow_->isVisible() || !consoleView_->toPlainText().contains(QStringLiteral("非表示中のログ"))) return false;
+    consoleWindow_->close();
+    consoleAction_->trigger();
+    if (!consoleWindow_->isVisible()) return false;
+    consoleWindow_->showMinimized();
+    consoleAction_->trigger();
+    if (consoleWindow_->isMinimized()) return false;
+    consoleWindow_->close();
+    openInput(path);
     // Exercise the same path used by the functional selector. Check both
     // representations so a stale species table cannot hide a correct buffer.
     for (const auto &xc :

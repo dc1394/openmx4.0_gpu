@@ -11,6 +11,8 @@
 #include <memory>
 #include <openmx/desktop/formats.hpp>
 
+class QAction;
+class QDialog;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -92,6 +94,8 @@ private:
   QCheckBox *addCheck(QFormLayout *, const QString &key, const QString &label);
   QWidget *blockEditor(const QString &key, const QString &label);
   void appendLog(const QString &text);
+  void showConsole();
+  void updateSolverChoices();
   QString inputPath_, suggestedPath_, resultsDir_, outputDirectory_;
   std::unique_ptr<QLockFile> outputLock_;
   QString sessionDir_, sessionId_;
@@ -104,6 +108,9 @@ private:
   QMap<QString, QPlainTextEdit *> blocks_;
   QPlainTextEdit *raw_ = nullptr;
   QPlainTextEdit *log_ = nullptr;
+  QDialog *consoleWindow_ = nullptr;
+  QPlainTextEdit *consoleView_ = nullptr;
+  QAction *consoleAction_ = nullptr;
   QTableWidget *atoms_ = nullptr;
   QTableWidget *species_ = nullptr;
   QTableWidget *cell_ = nullptr;

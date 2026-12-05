@@ -25,6 +25,12 @@ Kokkos 5.2.2, the unmodified DFT_DATA19 PAO and VPS files, and the UCRT64
 OpenBLAS, ScaLAPACK, FFTW and compiler runtime DLLs. Their versions and
 notices are in `runtime/build-packages.txt` and `runtime/licenses`. The
 matching FFTW source, MSYS2 recipe and patches are under `sources`.
+The Windows CPU engine links a separate ELPA2 DLL for real symmetric and complex
+Hermitian problems. It builds ELPA 2018.05.001 from the OpenMX distribution at
+[revision 004edcfc](https://github.com/dc1394/openmx4.0_gpu/tree/004edcfc6717d1669b4b280b02c2332e9bc8a7f4/source/elpa-2018.05.001).
+The ZIP includes these sources and its Windows alignment module in
+`runtime/sources`, with the LGPL v3 text in `runtime/licenses/ELPA-LGPL-3.txt`.
+
 Microsoft MPI comes from the MIT-licensed conda-forge build of Microsoft's
 source; `runtime/mpi/SOURCE.txt` records its exact package and SHA-256.
 

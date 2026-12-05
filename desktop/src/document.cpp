@@ -387,13 +387,14 @@ void Document::set_structure(const Structure &s) {
   (void)next.structure();
   text_ = std::move(next.text_);
 }
-Document make_cif_input(Structure crystal, const std::string &name, bool fractional) {
+Document make_cif_input(Structure crystal, const std::string &name, bool fractional, bool cuda) {
   initialize_species(crystal, "GGA-PBE");
   Document doc;
   doc.set("System.Name", name);
   doc.set("scf.XcType", "GGA-PBE");
   doc.set("scf.SpinPolarization", "off");
   doc.set("scf.EigenvalueSolver", "Band");
+  doc.set("scf.eigen.lib", default_eigen_library(cuda));
   doc.set("scf.ElectronicTemperature", "300");
   doc.set("scf.energycutoff", "220");
   doc.set("scf.maxIter", "100");

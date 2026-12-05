@@ -101,6 +101,10 @@ it does not validate a calculation engine.
 - Cube scalar fields, multiple dataset selection by orbital ID, positive/negative
   wavefunction surfaces; FermiSurfer grid input and periodic isosurfaces, with
   atomic projection weights and first-Brillouin-zone clipping.
+- The calculation console opens on each run or continuation. Close it to keep working,
+  and reopen it from the View menu, toolbar or Ctrl+Shift+L. The console and the
+  log tab share their live history. CPU defaults to ELPA2 (ScaLAPACK is selectable),
+  and NVIDIA CUDA defaults to gpusolver, including when generating a new CIF input.
 - A Qt worker thread for process launch, log streaming, trajectory indexing
   and scientific completion checks. The GUI receives bounded log batches and
   complete geometry frames while remaining available for 3D interaction.

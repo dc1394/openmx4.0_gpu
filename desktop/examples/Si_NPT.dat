@@ -90,5 +90,3 @@ MD.TempControl>
   1
  500   10.0                           # step, pressure[GPa]
 MD.CellPressureControl>
-
-scf.eigen.lib scalapack
