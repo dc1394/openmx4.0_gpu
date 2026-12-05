@@ -2,7 +2,7 @@
 
 RTX 4070 TiなどのNVIDIA GPUを使う場合は、CPUとCUDAの両方を収録したZIPを選びます。CPU専用の小さいZIPもあります。ZIPを展開して直下の `OpenMXDesktop.exe` を起動します。`runtime` と `examples` は実行ファイルと同じ場所に置いてください。
 
-[CPU＋NVIDIA版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46800742205/artifacts/15566283421) · [CPU専用版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46800742205/artifacts/15565769425)
+[CPU＋NVIDIA版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47452836769/artifacts/15903803650) · [CPU専用版](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47452836769/artifacts/15903357283)
 
 1. 「ファイル → 計算例」から入力を選びます。初回はメタンが表示されます。次回は前回の入力、計算条件、軌跡、ログ、結果ファイルが開きます。
 2. 「SCF・磁性・汎関数」と構造・MDの設定欄を編集します。既存の入力は「OpenMX入力を開く」から読めます。

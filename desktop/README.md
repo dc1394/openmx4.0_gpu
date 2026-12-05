@@ -3,7 +3,7 @@
 This directory contains a C++20 / Qt 6 desktop application and independent
 scientific-file/geometry tests. It builds independently of the Linux application.
 
-[Windows CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46800742205/artifacts/15565769425) · [Windows CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/46800742205/artifacts/15566283421) · [Japanese quick start](QUICKSTART-ja.md) · [GPU setup in the GUI](GPU-CHECK-ja.md)
+[Windows CPU ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47452836769/artifacts/15903357283) · [Windows CPU + NVIDIA ZIP](https://github.com/dc1394/openmx4.0_gpu/actions/runs/47452836769/artifacts/15903803650) · [Japanese quick start](QUICKSTART-ja.md) · [GPU setup in the GUI](GPU-CHECK-ja.md)
 
 The Qt viewer and the complete native CPU application now build on Windows.
 The calculation workflow tests the engine against OpenMX example results before
