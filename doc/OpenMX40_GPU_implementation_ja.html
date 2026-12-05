@@ -2267,7 +2267,7 @@ input_int("scf.Gpu.Num", &amp;SCF_Gpu_Num, 30);</code></pre>
 <tr><td><code>OPENMX_SETNL_OPENACC</code></td><td>1</td><td>Set_Nonlocal の GPU バッチ(0 で CPU パス)</td></tr>
 <tr><td><code>OPENMX_SETPRO_GPU</code></td><td>—</td><td>Set_ProExpn_VNA の 3 バッチ(0 で CPU)</td></tr>
 <tr><td><code>OPENMX_SETPRO_VERBOSE</code></td><td>0</td><td>Set_ProExpn_VNA のデバイス段ごとにランク 1 行を stderr へ: 採用判定の数値(必要量、予算、空き、ペアバッチ、ランクターン)、バッチの大きさ、所要時間、その時点のデバイス空き容量</td></tr>
-<tr><td><code>OPENMX_OLPKIN_RADIAL_GPU</code></td><td>0</td><td>Set_OLP_Kin の動径積分を GPU 実行(スレッド数 1 必須。転送律速で通常は CPU が速い)</td></tr>
+<tr><td><code>OPENMX_OLPKIN_RADIAL_GPU</code></td><td>OpenACC版は0、Windows CUDA版は1</td><td>重なり積分と運動エネルギー行列の動径積分をGPUで計算する。Windows CUDA版は倍精度cuBLASを使う。OpenACC版ではOpenMPスレッド数を1にする必要があり、原子対ごとの転送時間が支配的になる場合がある。</td></tr>
 <tr><td><code>OPENMX_SETNL_BESSEL_CACHE_MAX</code> / <code>OPENMX_OLPKIN_BESSEL_CACHE_MAX</code></td><td>128 / 128</td><td>対の距離をキーとする球ベッセル表キャッシュのスレッドあたりエントリ数（Set_Nonlocal、Set_OLP_Kin）。0 でキャッシュ無効。</td></tr>
 <tr><td><code>OPENMX_ORBS_GRID_GPU</code> / <code>_VERBOSE</code></td><td>1 / 0</td><td>Set_Orbitals_Grid の GPU 実行（統合対カーネルと一時アリーナ。L0 ≤ 3、Mul ≤ 8 の軌道。0 で CPU）と、経路が有効・失敗したときの一度だけの通知。</td></tr>
 <tr><td><code>OPENMX_UCELL_OLG_GPU</code> / <code>_VERBOSE</code></td><td>1 / 0</td><td>truncation.c: UCell_Box の重なり格子の交差計算を GPU で行う（CPU 結果とビット単位で一致。0 で CPU）と、その一度だけの通知。</td></tr>
@@ -2405,7 +2405,7 @@ input_int("scf.Gpu.Num", &amp;SCF_Gpu_Num, 30);</code></pre>
 <tr><td><code>OPENMX_SETHAM_ONTHEFLY_PINNED_MB</code></td><td>1024</td><td>必要時計算Hamiltonian転送用の固定ホストメモリ上限（MiB）。</td></tr>
 <tr><td><code>OPENMX_SETHAM_TIMING</code></td><td>0</td><td>HIP Hamiltonianの時間を表示。1を超えるとデバイスカーネル時間も計測。</td></tr>
 <tr><td><code>OPENMX_SETNL_OPENMP</code></td><td>1</td><td>HIP/OpenMP非局所行列経路を有効化。</td></tr>
-<tr><td><code>OPENMX_SETPRO_DSVNA_GPU</code></td><td>—</td><td>VNA射影微分段階のGPU設定を上書き。未指定時はSETPRO_GPUとデバイス方針を継承。</td></tr>
+<tr><td><code>OPENMX_SETPRO_DSVNA_GPU</code></td><td>OPENMX_SETPRO_GPUに従う</td><td>VNA射影微分段階のGPU設定を上書き。未指定時はSETPRO_GPUとデバイス方針を継承。 Windows CUDA版では、0でVNA射影の動径積分に使うcuBLASを無効にする。</td></tr>
 <tr><td><code>OPENMX_SETPRO_HVNA_GPU</code></td><td>—</td><td>VNA射影エネルギー段階のGPU設定を上書き。未指定時はSETPRO_GPUとデバイス方針を継承。</td></tr>
 <tr><td><code>OPENMX_SETPRO_HVNA_TURNS</code></td><td>1</td><td>VNA射影エネルギー縮約をGPUターンで実行。</td></tr>
 <tr><td><code>OPENMX_SETPRO_VNA23_GPU</code></td><td>—</td><td>VNA23力計算段階のGPU設定を上書き。未指定時はSETPRO_GPUとデバイス方針を継承。</td></tr>

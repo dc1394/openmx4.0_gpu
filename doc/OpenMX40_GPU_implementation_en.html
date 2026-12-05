@@ -2397,7 +2397,7 @@ decimal numbers.</p>
 <tr><td><code>OPENMX_SETNL_OPENACC</code></td><td>1</td><td>The Set_Nonlocal GPU batch (0 = CPU path)</td></tr>
 <tr><td><code>OPENMX_SETPRO_GPU</code></td><td>—</td><td>The three Set_ProExpn_VNA batches (0 = CPU)</td></tr>
 <tr><td><code>OPENMX_SETPRO_VERBOSE</code></td><td>0</td><td>One stderr line per rank and device stage of Set_ProExpn_VNA: the admission figures (need, budget, free memory, pair batch, rank turns), the batch sizes, the elapsed time and the device memory free at that point</td></tr>
-<tr><td><code>OPENMX_OLPKIN_RADIAL_GPU</code></td><td>0</td><td>GPU radial integrals in Set_OLP_Kin (single thread required; usually slower — transfer-bound)</td></tr>
+<tr><td><code>OPENMX_OLPKIN_RADIAL_GPU</code></td><td>0 (OpenACC), 1 (Windows CUDA)</td><td>Use the GPU for overlap and kinetic radial integrals. The Windows CUDA build uses FP64 cuBLAS. The OpenACC implementation requires one OpenMP thread and its per-pair transfers can dominate the cost.</td></tr>
 <tr><td><code>OPENMX_SETNL_BESSEL_CACHE_MAX</code> / <code>OPENMX_OLPKIN_BESSEL_CACHE_MAX</code></td><td>128 / 128</td><td>Entries per thread of the spherical-Bessel table caches keyed on the pair distance (Set_Nonlocal, Set_OLP_Kin); 0 disables a cache.</td></tr>
 <tr><td><code>OPENMX_ORBS_GRID_GPU</code> / <code>_VERBOSE</code></td><td>1 / 0</td><td>Set_Orbitals_Grid on the GPU (the unified pair kernel with a transient arena; orbitals with L0 ≤ 3 and Mul ≤ 8; 0 = CPU) and a one-time notice when the path is active or failed.</td></tr>
 <tr><td><code>OPENMX_UCELL_OLG_GPU</code> / <code>_VERBOSE</code></td><td>1 / 0</td><td>truncation.c: the overlap-grid intersection of UCell_Box on the GPU (bitwise identical to the CPU result; 0 = CPU) and its one-time notice.</td></tr>
@@ -2535,7 +2535,7 @@ decimal numbers.</p>
 <tr><td><code>OPENMX_SETHAM_ONTHEFLY_PINNED_MB</code></td><td>1024</td><td>Pinned host-memory cap in MiB for on-demand Hamiltonian staging.</td></tr>
 <tr><td><code>OPENMX_SETHAM_TIMING</code></td><td>0</td><td>Print HIP Hamiltonian timings; values above 1 include device-kernel timing.</td></tr>
 <tr><td><code>OPENMX_SETNL_OPENMP</code></td><td>1</td><td>Enable the HIP/OpenMP nonlocal matrix path.</td></tr>
-<tr><td><code>OPENMX_SETPRO_DSVNA_GPU</code></td><td>—</td><td>Override the VNA-projector derivative stage; otherwise inherit SETPRO_GPU and the device policy.</td></tr>
+<tr><td><code>OPENMX_SETPRO_DSVNA_GPU</code></td><td>follows OPENMX_SETPRO_GPU</td><td>Override the VNA-projector derivative stage; otherwise inherit SETPRO_GPU and the device policy. In the Windows CUDA build, 0 disables the cuBLAS radial contractions for VNA projectors.</td></tr>
 <tr><td><code>OPENMX_SETPRO_HVNA_GPU</code></td><td>—</td><td>Override the VNA-projector energy stage; otherwise inherit SETPRO_GPU and the device policy.</td></tr>
 <tr><td><code>OPENMX_SETPRO_HVNA_TURNS</code></td><td>1</td><td>Use GPU turns for VNA-projector energy contractions.</td></tr>
 <tr><td><code>OPENMX_SETPRO_VNA23_GPU</code></td><td>—</td><td>Override the VNA23 force stage; otherwise inherit SETPRO_GPU and the device policy.</td></tr>

@@ -315,7 +315,7 @@
     X(NC_HIPSOLVER_TURN_RELEASE, "OPENMX_NC_HIPSOLVER_TURN_RELEASE", "flag", "global", "", "backends/hip/src/Band_DFT_NonCol.c", "Release hipSOLVER workspaces after a noncollinear band turn; default follows APU detection.") \
     X(NC_MAGMA_TURN_RELEASE, "OPENMX_NC_MAGMA_TURN_RELEASE", "flag", "global", "", "backends/hip/src/Band_DFT_NonCol.c", "Release MAGMA workspaces after a noncollinear band turn; default follows APU detection.") \
     X(OLPKIN_BESSEL_CACHE_MAX, "OPENMX_OLPKIN_BESSEL_CACHE_MAX", "int", "global", "128", "Set_OLP_Kin.c", "") \
-    X(OLPKIN_RADIAL_GPU, "OPENMX_OLPKIN_RADIAL_GPU", "flag", "global", "0", "Set_OLP_Kin.c", "default 0: GPU radial integrals in Set_OLP_Kin (single thread required; usually slower — transfer-bound)") \
+    X(OLPKIN_RADIAL_GPU, "OPENMX_OLPKIN_RADIAL_GPU", "flag", "global", "0 (OpenACC), 1 (Windows CUDA)", "DFT.c,Set_OLP_Kin.c", "GPU radial integrals in Set_OLP_Kin. OpenACC is opt-in for one OpenMP thread. Windows CUDA uses cuBLAS by default.") \
     X(ORBS_EVAL_PRECISION, "OPENMX_ORBS_EVAL_PRECISION", "string", "global", "df / fp64", "Set_Orbitals_Grid.c,backends/hip/src/Set_Orbitals_Grid.c", "default df / fp64: The arithmetic of the on-the-fly orbital evaluation (the device code of Set_Orbitals_Grid that the Hamiltonian and density tiles use when a rank ha...") \
     X(ORBS_GRID_GPU, "OPENMX_ORBS_GRID_GPU", "flag", "global", "1", "Set_Orbitals_Grid.c,backends/hip/src/Set_Orbitals_Grid.c", "") \
     X(ORBS_GRID_GPU_VERBOSE, "OPENMX_ORBS_GRID_GPU_VERBOSE", "flag", "global", "0", "Set_Orbitals_Grid.c,backends/hip/src/Set_Orbitals_Grid.c", "") \
@@ -353,9 +353,9 @@
     X(SETHAM_STREAM_MB, "OPENMX_SETHAM_STREAM_MB", "mib", "global", "256", "Set_Hamiltonian.c", "") \
     X(SETHAM_TIMING, "OPENMX_SETHAM_TIMING", "int", "global", "0", "backends/hip/src/Set_Hamiltonian.c,backends/hip/src/set_hamiltonian_hip.cu", "Print HIP Hamiltonian timings; values above 1 include device-kernel timing.") \
     X(SETNL_BESSEL_CACHE_MAX, "OPENMX_SETNL_BESSEL_CACHE_MAX", "int", "global", "128", "Set_Nonlocal.c,backends/hip/src/Set_Nonlocal.c", "") \
-    X(SETNL_OPENACC, "OPENMX_SETNL_OPENACC", "flag", "global", "1", "Set_Nonlocal.c", "default 1: The Set_Nonlocal GPU batch (0 = CPU path)") \
+    X(SETNL_OPENACC, "OPENMX_SETNL_OPENACC", "flag", "global", "1", "DFT.c,Set_Nonlocal.c", "default 1: The Set_Nonlocal GPU batch (0 = CPU path)") \
     X(SETNL_OPENMP, "OPENMX_SETNL_OPENMP", "flag", "global", "1", "backends/hip/src/Set_Nonlocal.c", "Enable the HIP/OpenMP nonlocal matrix path.") \
-    X(SETPRO_DSVNA_GPU, "OPENMX_SETPRO_DSVNA_GPU", "flag", "global", "", "backends/hip/src/Set_ProExpn_VNA.c", "Override the VNA-projector derivative stage; otherwise inherit SETPRO_GPU and the device policy.") \
+    X(SETPRO_DSVNA_GPU, "OPENMX_SETPRO_DSVNA_GPU", "flag", "global", "follows OPENMX_SETPRO_GPU", "DFT.c,backends/hip/src/Set_ProExpn_VNA.c", "Override the VNA-projector derivative stage; otherwise inherit SETPRO_GPU and the device policy.") \
     X(SETPRO_GPU, "OPENMX_SETPRO_GPU", "flag", "global", "", "DFT.c,Set_ProExpn_VNA.c,backends/hip/src/Set_ProExpn_VNA.c", "default 1: The three Set_ProExpn_VNA batches (0 = CPU)") \
     X(SETPRO_HVNA_GPU, "OPENMX_SETPRO_HVNA_GPU", "flag", "global", "", "backends/hip/src/Set_ProExpn_VNA.c", "Override the VNA-projector energy stage; otherwise inherit SETPRO_GPU and the device policy.") \
     X(SETPRO_HVNA_TURNS, "OPENMX_SETPRO_HVNA_TURNS", "flag", "global", "1", "backends/hip/src/Set_ProExpn_VNA.c", "Use GPU turns for VNA-projector energy contractions.") \

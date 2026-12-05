@@ -907,8 +907,14 @@
    "names": [
     "OPENMX_OLPKIN_RADIAL_GPU"
    ],
-   "en": "GPU radial integrals in Set_OLP_Kin (single thread required; usually slower — transfer-bound)",
-   "ja": "Set_OLP_Kin の動径積分を GPU 実行(スレッド数 1 必須。転送律速で通常は CPU が速い)"
+   "en": "Use the GPU for overlap and kinetic radial integrals. The Windows CUDA build uses FP64 cuBLAS. The OpenACC implementation requires one OpenMP thread and its per-pair transfers can dominate the cost.",
+   "ja": "重なり積分と運動エネルギー行列の動径積分をGPUで計算する。Windows CUDA版は倍精度cuBLASを使う。OpenACC版ではOpenMPスレッド数を1にする必要があり、原子対ごとの転送時間が支配的になる場合がある。",
+   "defaults": {
+    "OPENMX_OLPKIN_RADIAL_GPU": {
+     "en": "0 (OpenACC), 1 (Windows CUDA)",
+     "ja": "OpenACC版は0、Windows CUDA版は1"
+    }
+   }
   },
   {
    "group": "density",
@@ -2632,8 +2638,14 @@
    "names": [
     "OPENMX_SETPRO_DSVNA_GPU"
    ],
-   "en": "Override the VNA-projector derivative stage; otherwise inherit SETPRO_GPU and the device policy.",
-   "ja": "VNA射影微分段階のGPU設定を上書き。未指定時はSETPRO_GPUとデバイス方針を継承。"
+   "en": "Override the VNA-projector derivative stage; otherwise inherit SETPRO_GPU and the device policy. In the Windows CUDA build, 0 disables the cuBLAS radial contractions for VNA projectors.",
+   "ja": "VNA射影微分段階のGPU設定を上書き。未指定時はSETPRO_GPUとデバイス方針を継承。 Windows CUDA版では、0でVNA射影の動径積分に使うcuBLASを無効にする。",
+   "defaults": {
+    "OPENMX_SETPRO_DSVNA_GPU": {
+     "en": "follows OPENMX_SETPRO_GPU",
+     "ja": "OPENMX_SETPRO_GPUに従う"
+    }
+   }
   },
   {
    "group": "hip",
