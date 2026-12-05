@@ -156,7 +156,17 @@ static void elpa2_solve(int z, int n, int block, void *a, int lda, double *ev,
     MPI_Comm_free(&along_cols);
     static int reported;
     if (!reported && row==0 && col==0) {
-        printf("OPENMX_ELPA2_SOLVE two-stage FP64 completed (N=%d)\n",n); fflush(stdout); reported=1;
+        /* Several k-point groups can finish at once. MS-MPI merges their
+           redirected streams, so emit one complete line from the host. */
+        int world_rank;
+        MPI_Comm_rank(MPI_COMM_WORLD,&world_rank);
+        if (world_rank==0) {
+            char message[96];
+            int count=snprintf(message,sizeof message,"OPENMX_ELPA2_SOLVE two-stage FP64 completed (N=%d)\n",n);
+            fwrite(message,1,(size_t)count,stdout);
+            fflush(stdout);
+        }
+        reported=1;
     }
 }
 #endif
