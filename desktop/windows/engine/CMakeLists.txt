@@ -60,6 +60,8 @@ if(MINGW)
   target_sources(windows_solver PRIVATE cuda_redistribute.c)
 endif()
 if(OPENMX_WINDOWS_CUDA_EIGEN)
+  target_sources(windows_solver PRIVATE matrix_stages.c matrix_integrals.cpp)
+  target_compile_features(windows_solver PRIVATE cxx_std_17)
   target_compile_definitions(windows_solver PRIVATE OPENMX_WINDOWS_CUDA_EIGEN)
 else()
   add_subdirectory(elpa2)
@@ -80,7 +82,7 @@ set_target_properties(openmx_windows_cpu PROPERTIES OUTPUT_NAME openmx_cpu C_STA
 
 if(OPENMX_WINDOWS_CUDA_EIGEN)
   set_target_properties(openmx_windows_cpu PROPERTIES OUTPUT_NAME openmx_cuda)
-  set_property(SOURCE "${src}/Input_std.c" APPEND PROPERTY COMPILE_DEFINITIONS OPENMX_WINDOWS_CUDA_EIGEN)
+  target_compile_definitions(openmx_windows_cpu PRIVATE OPENMX_WINDOWS_CUDA_EIGEN)
 endif()
 target_compile_definitions(openmx_windows_cpu PRIVATE OPENMX_GPU_BACKEND=0 OPENMX_WINDOWS_SCALAPACK=1
   OPENMX_CPU_SCALAPACK_BLOCK_SIZE=128 OPENMX_EXX_HOST_BLAS_OPENBLAS MSMPI_VER=0xA01)
@@ -105,6 +107,11 @@ target_link_libraries(openmx_windows_cpu PRIVATE OpenMX::core windows_solver
 add_custom_command(TARGET openmx_windows_cpu POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:openmx_core> $<TARGET_FILE_DIR:openmx_windows_cpu>
   COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:openmx_host_simd> $<TARGET_FILE_DIR:openmx_windows_cpu>)
+add_executable(windows_matrix_integrals_test matrix_integrals.cpp matrix_integrals_test.cpp)
+target_compile_features(windows_matrix_integrals_test PRIVATE cxx_std_17)
+target_include_directories(windows_matrix_integrals_test PRIVATE "${src}")
+target_link_libraries(windows_matrix_integrals_test PRIVATE "${blas_lib}")
+
 add_executable(windows_mpi_numerics "${root}/tests/cpu_numerics.c")
 target_include_directories(windows_mpi_numerics PRIVATE "${src}" "${mpi_inc}")
 target_compile_definitions(windows_mpi_numerics PRIVATE MSMPI_VER=0xA01)

@@ -54,9 +54,12 @@ for ranks in (1, 4):
         assert run_info["ranks"] == ranks and result["cudaError"] in transcript.splitlines()
         assert not re.search(r"(?m)^(?:\S\n){8,}", transcript), "Fragmented CUDA console output"
         ui = json.loads((root/"ui-timing.json").read_text(encoding="utf-8"))
-        assert "未確認" in ui["consoleGpu"]
+        assert "consoleGpu" not in ui
         for stream in (transcript, ui["consoleText"]):
-            assert "gpusolver" in stream and result["cudaError"] in stream
+            assert result["cudaError"] in stream
+            for matrix in ("overlap", "nonlocal", "VNA projector"):
+                assert f"<MD= 1>  Calculation of the {matrix} matrix" in stream.splitlines(), stream
+            assert "(GPU-accelerated)" not in stream
             assert "GPU対角化 有効" not in stream and "OPENMX_CUDA_SOLVE" not in stream
             assert "OPENMX_GPU=0" not in stream and "OPENMX_ELPA2_SOLVE" not in stream
             assert "no setting of this build" not in stream

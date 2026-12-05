@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "runner.hpp"
 #include <QApplication>
+#include <QDir>
 #include <QPlainTextEdit>
 #include <cstdio>
 #include <stdexcept>
@@ -11,51 +12,56 @@ void check(bool ok, const char *message) {
 }
 }
 
-// Replay engine reports through the same line assembly, recognition, preview
-// and console.log writer as a calculation. No CUDA library is substituted.
 struct RunnerConsoleTest {
-  static void replay(const QString &devices, const QByteArray &record) {
-    QTemporaryDir directory;
+  static void replay(int deviceCount) {
     Runner runner;
-    runner.resetCudaOutput(true, devices);
-    runner.log_.setFileName(directory.filePath("console.log"));
+    runner.work_ = std::make_unique<QTemporaryDir>();
+    check(runner.work_->isValid(), "create run directory");
+    runner.directory_ = runner.work_->path();
+    runner.cudaRun_ = true;
+    runner.cudaDeviceCount_ = deviceCount;
+    runner.log_.setFileName(runner.work_->filePath("console.log"));
     check(runner.log_.open(QIODevice::WriteOnly), "open transcript");
     QPlainTextEdit console;
-    QString badge;
-    int confirmations = 0;
     runner.output = [&](const QString &text){ console.insertPlainText(text); };
-    runner.cudaConfirmed = [&](const QString &text){ badge = text; ++confirmations; };
-    QByteArray root0, root1;
-    runner.appendOutputLines(root0, "Windows CUDA eigensolver selected: gpusolver\n", false);
-    runner.appendOutputLines(root1, "OPENMX_CUDA_SOLVE devices=32 solver=cuSOLVERDn FP64\n", false);
-    runner.appendOutputLines(root1, "quoted " + record + "\n", false);
-    const auto middle = record.size() / 2;
-    runner.appendOutputLines(root1, record.first(middle), false);
-    check(!runner.deviceSolve_ && badge.isEmpty(), "selection or partial line reported as active");
-    runner.appendOutputLines(root1, record.sliced(middle) + "\r\n", false);
-    runner.appendOutputLines(root0, record + "\n", false);
-    for (int i=0; i<200; ++i) runner.appendOutputLines(root0, QByteArray(100,'x') + '\n', false);
+    QByteArray host, worker, expected;
+    for (const auto *matrix : {"overlap", "nonlocal", "VNA projector"}) {
+      const QByteArray row = QByteArray("<MD= 1>  Calculation of the ") + matrix + " matrix (GPU-accelerated)\n";
+      const auto split = row.size()/2;
+      runner.appendOutputLines(host, row.first(split), false);
+      runner.flushPreview();
+      check(console.toPlainText().toUtf8() == expected, "premature partial line");
+      runner.appendOutputLines(host, row.sliced(split), false);
+      runner.flushPreview();
+      expected += row;
+    }
+    const QByteArray error = "OpenMX native CUDA: requested devices unavailable";
+    runner.appendOutputLines(worker, error, true);
     runner.flushPreview();
+    expected += error + '\n';
     QFile saved(runner.log_.fileName());
     check(saved.open(QIODevice::ReadOnly), "read transcript");
-    const QString log = QString::fromUtf8(saved.readAll());
-    const QString expected = confirmedCudaText(devices);
-    check(runner.deviceSolve_ && badge == expected && confirmations == 1, "confirmed status");
-    check(console.toPlainText().count(expected) == 1 && log.count(expected) == 1, "missing or duplicate status");
-    check(log.contains(expected + " | " + QString::fromLatin1(record)), "wrong solver record");
-    runner.resetCudaOutput(true, devices);
-    runner.appendOutputLines(root0, "OpenMX native CUDA: requested devices unavailable\n", true);
-    check(!runner.deviceSolve_ && runner.cudaError_.contains("unavailable") && confirmations == 1, "failed solve");
-    runner.resetCudaOutput(false, {});
-    runner.appendOutputLines(root0, record + "\n", true);
-    check(!runner.deviceSolve_ && confirmations == 1, "CPU reported CUDA");
+    check(saved.readAll() == expected && console.toPlainText().toUtf8() == expected, "unexpected console output");
+    check(runner.cudaError_ == QString::fromLatin1(error), "missing driver error");
+    const QDir receipts(runner.work_->filePath(".openmx-console"));
+    check(receipts.mkpath("."), "create private receipt directory");
+    auto receipt = [&](int count){
+      QFile file(receipts.filePath(QStringLiteral("cuda-solve-%1.ok").arg(count)));
+      check(file.open(QIODevice::WriteOnly | QIODevice::NewOnly), "write receipt");
+    };
+    receipt(deviceCount + 1);
+    runner.assess(1, false);
+    check(!runner.deviceSolve_, "text or wrong device count accepted as a solve");
+    receipt(deviceCount);
+    runner.assess(1, false);
+    check(runner.deviceSolve_, "completed solve not recognized");
   }
 };
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
   try {
-    RunnerConsoleTest::replay("2", "OPENMX_CUDA_SOLVE devices=1 solver=cuSOLVERDn FP64");
-    RunnerConsoleTest::replay("2,0", "OPENMX_CUDA_SOLVE devices=2 solver=cuSOLVERMg FP64");
+    RunnerConsoleTest::replay(1);
+    RunnerConsoleTest::replay(2);
     return 0;
   } catch (const std::exception &e) {
     std::fprintf(stderr, "%s\n", e.what());

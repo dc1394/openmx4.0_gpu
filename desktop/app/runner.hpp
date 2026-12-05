@@ -19,7 +19,6 @@ struct RunOptions {
   int ranks = 1, threads = 1;
   QString devices = "0", outputRoot, resumeFrom, sessionId;
 };
-QString confirmedCudaText(const QString &devices);
 class BundledRuntime {
 public:
   BundledRuntime();
@@ -45,14 +44,12 @@ public:
   bool running() const;
   std::function<void(QString, QString)> prepared;
   std::function<void(const QString &)> output;
-  std::function<void(const QString &)> cudaConfirmed;
   std::function<void(int, bool, bool)> finished;
   FrameCallback trajectoryReady;
   QString resultMessage() const { return resultMessage_; }
 
 private:
   friend struct RunnerConsoleTest;
-  void resetCudaOutput(bool cuda, const QString &devices);
   void consume(bool final = false);
   void appendOutputLines(QByteArray &partial, QByteArrayView bytes, bool final);
   void recordOutput(const QByteArray &bytes);
@@ -86,8 +83,7 @@ private:
   QString resumeFrom_;
   bool restartFound_ = false, restartRejected_ = false;
   bool normalBanner_ = false, cudaRun_ = false, deviceSolve_ = false;
-  QByteArray cudaRecord_;
-  QString cudaDevices_;
+  int cudaDeviceCount_ = 0;
   bool stopped_ = false;
 };
 
@@ -104,7 +100,6 @@ public:
   QString systemName() const { return systemName_; }
   QString resultMessage() const { return resultMessage_; }
   std::function<void(const QString &)> output;
-  std::function<void(const QString &)> cudaConfirmed;
   std::function<void(int, bool, bool)> finished;
   FrameCallback trajectoryReady;
 private:

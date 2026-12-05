@@ -34,10 +34,6 @@ void save(const QString &path, const QByteArray &data) {
     fail(QString::fromUtf8("ファイルを保存できません: ") + path);
 }
 } // namespace
-QString confirmedCudaText(const QString &devices) {
-  return QStringLiteral("GPU対角化 有効（gpusolver / %1、GPU ID %2）")
-      .arg(devices.contains(',') ? QStringLiteral("cuSOLVERMg") : QStringLiteral("cuSOLVERDn"), devices);
-}
 Runner::Runner(QObject *parent)
     : QObject(parent), process_(this), log_(this), previewTimer_(this), trajectoryTimer_(this) {
   previewTimer_.setInterval(120);
@@ -276,7 +272,10 @@ void Runner::start(const Document &original, const RunOptions &options) {
   plannedSteps_ = mode_ == "nomd" ? 1 : QString::fromStdString(run.value("MD.maxIter", "1")).toInt();
   if (plannedSteps_ < 1) fail(QString::fromUtf8("最大ステップ数には正の整数を指定してください。"));
   normalBanner_ = false;
-  resetCudaOutput(options.cuda, options.devices);
+  cudaRun_ = options.cuda;
+  cudaDeviceCount_ = options.cuda ? options.devices.count(',') + 1 : 0;
+  deviceSolve_ = false;
+  cudaError_.clear();
   pendingPreview_.clear();
   previewSkipped_ = false;
   trajectory_.reset();
@@ -294,10 +293,12 @@ void Runner::start(const Document &original, const RunOptions &options) {
   processPartial_.clear();
   rankLogs_.clear();
   rankReadError_.clear();
-  if (options.ranks > 1) {
-    const QDir logs(work_->filePath(".openmx-console"));
+  const QDir logs(work_->filePath(".openmx-console"));
+  if (options.ranks > 1 || cudaRun_) {
     if (!logs.mkpath("."))
-      fail(QStringLiteral("MPIランクのログフォルダーを作成できません。"));
+      fail(QStringLiteral("計算プロセスの作業フォルダーを作成できません。"));
+  }
+  if (options.ranks > 1) {
     // Drain the host's stdout last in a poll, so its summary follows workers'
     // output from the same interval. Order within each stream is preserved.
     for (int rank = options.ranks - 1; rank >= 0; --rank)
@@ -385,6 +386,8 @@ void Runner::start(const Document &original, const RunOptions &options) {
   if (!resumeFrom_.isEmpty() && stdoutLevel <= 0) env.insert("OMX_DESKTOP_RESTART_REPORT", "1");
   else env.remove("OMX_DESKTOP_RESTART_REPORT");
   env.insert("OPENMX_GPU", options.cuda ? "1" : "0");
+  if (cudaRun_) env.insert("OMX_DESKTOP_SOLVE_RECEIPT", "1");
+  else env.remove("OMX_DESKTOP_SOLVE_RECEIPT");
   env.insert("OPENBLAS_NUM_THREADS", "1");
   env.insert("MSMPI_BIN", QDir::toNativeSeparators(root_ + "/runtime/mpi"));
   env.insert("PATH", root_ + "/runtime/mpi;" + root_ + "/runtime/" +
@@ -410,15 +413,6 @@ void Runner::start(const Document &original, const RunOptions &options) {
   previewTimer_.start();
   trajectoryTimer_.start();
   process_.start();
-}
-void Runner::resetCudaOutput(bool cuda, const QString &devices) {
-  cudaRun_ = cuda;
-  deviceSolve_ = false;
-  cudaError_.clear();
-  cudaDevices_ = devices;
-  const int count = devices.count(',') + 1;
-  cudaRecord_ = "OPENMX_CUDA_SOLVE devices=" + QByteArray::number(count)
-                + (count == 1 ? " solver=cuSOLVERDn FP64" : " solver=cuSOLVERMg FP64");
 }
 void Runner::consume(bool final) {
   // Direct engine output on one rank, or diagnostics from mpiexec itself.
@@ -476,8 +470,7 @@ void Runner::recordOutput(const QByteArray &bytes) {
     const auto start = bytes.lastIndexOf("OpenMX native CUDA:");
     if (start >= 0) cudaError_ = QString::fromUtf8(bytes.mid(start).split('\n').first()).trimmed();
   }
-  if ((!cudaRun_ || !bytes.contains(cudaRecord_)) &&
-      (resumeFrom_.isEmpty() || !bytes.contains("OMX_DESKTOP_RESTART "))) {
+  if (resumeFrom_.isEmpty() || !bytes.contains("OMX_DESKTOP_RESTART ")) {
     writeOutput(bytes);
     return;
   }
@@ -487,18 +480,7 @@ void Runner::recordOutput(const QByteArray &bytes) {
     const auto line = rest.first(length);
     rest = rest.sliced(length);
     const auto payload = line.trimmed();
-    if (cudaRun_ && payload == cudaRecord_) {
-      // Independent MPI grid roots can report the same successful solve.
-      // Flush around this single line so a verbose burst cannot clip it.
-      if (!deviceSolve_) {
-        deviceSolve_ = true;
-        const auto status = confirmedCudaText(cudaDevices_);
-        flushPreview();
-        writeOutput(status.toUtf8() + " | " + cudaRecord_ + "\n");
-        flushPreview();
-        if (cudaConfirmed) cudaConfirmed(status);
-      }
-    } else if (!resumeFrom_.isEmpty() && payload == "OMX_DESKTOP_RESTART read") {
+    if (payload == "OMX_DESKTOP_RESTART read") {
       restartFound_ = true;
     } else if (!resumeFrom_.isEmpty() && payload == "OMX_DESKTOP_RESTART rejected") {
       restartRejected_ = true;
@@ -546,6 +528,8 @@ void Runner::pollTrajectory() {
 // The legacy executable also returns 0 for some input errors and when a
 // maximum iteration count is reached. Read scientific outcomes independently.
 bool Runner::assess(int code, bool stopped) {
+  if (cudaRun_)
+    deviceSolve_ = QFileInfo(work_->filePath(QStringLiteral(".openmx-console/cuda-solve-%1.ok").arg(cudaDeviceCount_))).isFile();
   const QString stem = directory_ + "/" + systemName_;
   int records = 0, frames = 0, unconverged = 0;
   bool intact = true;
@@ -682,9 +666,6 @@ CalculationController::CalculationController(QObject *parent)
   };
   worker_->output = [this](const QString &text) {
     QMetaObject::invokeMethod(this, [this, text]{ if (output) output(text); });
-  };
-  worker_->cudaConfirmed = [this](const QString &status) {
-    QMetaObject::invokeMethod(this, [this, status]{ if (cudaConfirmed) cudaConfirmed(status); });
   };
   worker_->trajectoryReady = [this](TrajectorySnapshot trajectory, FrameSnapshot frame) {
     QMetaObject::invokeMethod(this, [this, trajectory, frame] {

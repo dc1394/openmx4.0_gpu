@@ -7,6 +7,9 @@
 #include "openmx_two_center.h"
 #include "openmx_host_simd.h"
 #include "openmx_core_vna_simd.h"
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+#include "windows_matrix.h"
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -94,7 +97,12 @@ static int SetNonlocal_RadialHost(SetNonlocalHostRadial *host, int mode, const O
     int orders, int onsite)
 {
   int combos = 0;
-  if (mode==OPENMX_HOST_SIMD_LEGACY || mode==OPENMX_GRID_SCALAR) return 0;
+  if (mode==OPENMX_HOST_SIMD_LEGACY) return 0;
+  if (mode==OPENMX_GRID_SCALAR
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+      && !openmx_windows_stage_enabled(OMX_NONLOCAL)
+#endif
+  ) return 0;
   if (grid_dim<=0 || orders<=0 || projector_count<=0) return 0;
   for (int L0=0; L0<=atomic->species.basis_lmax[Cwan]; L0++)
     combos += atomic->species.basis[(size_t)(Cwan)*atomic->species.angular_channels+(L0)];
@@ -137,6 +145,10 @@ static int SetNonlocal_RadialHost(SetNonlocalHostRadial *host, int mode, const O
   q.h = h; q.k = Normk_grid; q.rft = host->rows; q.nlrft = host->rows+points*n; q.table_stride = n;
   q.sb = SphB; q.sbp = SphBp; q.sb_stride = points;
   q.out[0] = host->sums; q.out[1] = host->sums+(size_t)orders*n; q.out_stride = n;
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+  if (openmx_windows_nonlocal(&q)) return 1;
+  if (mode==OPENMX_GRID_SCALAR) return 0;
+#endif
   return openmx_core_vna_nonlocal_radial(&q,mode);
 }
 

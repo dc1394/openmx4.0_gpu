@@ -24,6 +24,16 @@ def keyword(text, key, value):
 def require(condition, message):
     if not condition: raise ValueError(message)
 
+def check_matrix_progress(stream, level, gpu, step=1):
+    lines = stream.splitlines()
+    suffix = " (GPU-accelerated)" if gpu else ""
+    for matrix in ("overlap", "nonlocal", "VNA projector"):
+        prefix = f"<MD={step:2d}>  Calculation of the {matrix} matrix"
+        actual = [line for line in lines if line.startswith(prefix)]
+        require(actual == ([prefix + suffix] if level > 0 else []), f"Unexpected {matrix} progress: {actual}")
+    require("GPU対角化 有効" not in stream and "OPENMX_CUDA_SOLVE" not in stream,
+            "A desktop solver badge or a private solve record escaped into the console")
+
 def check_console_forces(log, atom_count, ranks):
     # A rank switch between tiny writes makes MS-MPI insert a newline.
     # Test the actual merged stream, including output from atom owners.
@@ -106,7 +116,9 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
     env = dict(os.environ,OMP_NUM_THREADS="1",OPENBLAS_NUM_THREADS="1",OPENMX_GPU="0",OPENMX_VALIDATE_MATRIX="1")
     devices=os.environ.get("OPENMX_TEST_CUDA_DEVICES")
     if devices:
-        env.update(CUDA_VISIBLE_DEVICES=devices,OPENMX_GPU="1",OMX_DESKTOP_GPU_COUNT=str(len(devices.split(","))))
+        (directory/".openmx-console").mkdir()
+        env.update(CUDA_VISIBLE_DEVICES=devices,OPENMX_GPU="1",OMX_DESKTOP_SOLVE_RECEIPT="1",
+                   OMX_DESKTOP_GPU_COUNT=str(len(devices.split(","))))
     print("Running",case,"with",ranks,"MPI rank(s)",flush=True)
     with (directory/"console.log").open("wb") as log:
         completed=subprocess.run(args,cwd=directory,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=480)
@@ -117,12 +129,19 @@ def execute(engine, launcher, dest, case, sample, ranks, settings, extra=""):
     require(re.search(r"using\s+"+str(ranks)+r"\s+MPI processes",out), "Wrong MPI world size")
     if devices:
         count=len(devices.split(","))
-        marker=f"OPENMX_CUDA_SOLVE devices={count} solver="+("cuSOLVERDn" if count==1 else "cuSOLVERMg")+" FP64"
-        require(marker in log, "Missing successful native CUDA solve on the selected devices: "+marker)
+        receipt=directory/".openmx-console"/f"cuda-solve-{count}.ok"
+        require(receipt.is_file() and receipt.stat().st_size == 0, "Missing completed CUDA solve on the requested devices")
     elif settings.get("scf.eigen.lib")=="scalapack":
         require("Windows CPU distributed eigensolver: ScaLAPACK" in log, "Expected ScaLAPACK")
     else:
         require("OPENMX_ELPA2_SOLVE two-stage FP64 completed" in log, "Missing completed ELPA2 solve")
+    if sample == "Methane":
+        match = re.search(r"(?im)^level\.of\.stdout\s+(-?\d+)", text)
+        level = int(match[1]) if match else 1
+        check_matrix_progress(log, level, bool(devices))
+        if level > 0:
+            label = "<Cluster>  Solving the eigenvalue problem" + (" (GPU-accelerated)" if devices else "") + "..."
+            require(label in log.splitlines(), "Unexpected eigensolver progress")
     for line in log.splitlines():
         if line.startswith("MATRIX "): print(line,flush=True)
     es=energies(out)

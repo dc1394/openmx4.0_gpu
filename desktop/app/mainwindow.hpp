@@ -110,8 +110,6 @@ private:
   QPlainTextEdit *log_ = nullptr;
   QDialog *consoleWindow_ = nullptr;
   QPlainTextEdit *consoleView_ = nullptr;
-  QLabel *consoleGpu_ = nullptr;
-  bool waitingForCuda_ = false;
   QAction *consoleAction_ = nullptr;
   QTableWidget *atoms_ = nullptr;
   QTableWidget *species_ = nullptr;

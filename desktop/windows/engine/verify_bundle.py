@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from validate import ROOT, check_console_forces, keyword
+from validate import ROOT, check_console_forces, check_matrix_progress, keyword
 
 def check_spectra(job):
     band=next(job.glob("*.Band")).read_text().split()
@@ -155,7 +155,7 @@ def main():
         output=(job/(snapshot["system"]+".out")).read_text(encoding="utf-8",errors="replace")
         if f"using {ranks} MPI processes and 2 OpenMP threads" not in output:
             raise ValueError("GUI resource counts differ from the actual MPI/OpenMP run")
-        if devices and "OPENMX_CUDA_SOLVE devices="+str(len(devices.split(",")))+" " not in logs[0].read_text(errors="replace"):
+        if devices and not status.get("cudaSolve"):
             raise ValueError("Qt launched without a completed GPU solve")
         timing=json.loads((job/"ui-timing.json").read_text(encoding="utf-8"))
         requested = re.search(r"(?im)^\s*scf\.eigen\.lib[ \t]+(\S+)",inp)
@@ -176,12 +176,11 @@ def main():
                 assert "The calculation was normally finished." in stream
                 if level < 1: assert not re.search(r"(?m)^\s*\d+\s+\w+\s+MulP", stream)
                 assert "OMX_DESKTOP_RESTART" not in stream and "no setting of this build" not in stream
-            if devices:
-                assert status["cudaSolve"] and timing["consoleGpu"].startswith("GPU対角化 有効")
-                assert transcript.count(timing["consoleGpu"]) == visible.count(timing["consoleGpu"]) == 1
-                assert "OPENMX_GPU=0" not in transcript
-            else:
-                assert not timing["consoleGpu"] and "GPU対角化 有効" not in transcript
+            check_matrix_progress(transcript, level, bool(devices))
+            # At high verbosity the bounded live preview may discard early force/SCF output.
+            if level <= 1:
+                check_matrix_progress(visible, level, bool(devices))
+            if devices: assert "OPENMX_GPU=0" not in transcript
             print(f"{name}: level {level}, {len(transcript.splitlines())} log lines, "
                   f"{len(visible.splitlines())} console lines", flush=True)
         if name=="console-4":

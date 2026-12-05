@@ -1,10 +1,10 @@
 # Native Windows CUDA eigenvalue solver
 
-This optional build uses OpenMX's existing CPU/MPI application for the real-space operations, forces and MD. The standard symmetric/Hermitian eigensystems in the SCF loop are executed in FP64 on NVIDIA devices. It does **not** execute the Linux OpenACC real-space kernels on Windows.
+The Windows CUDA engine evaluates radial quadratures for the overlap/kinetic, nonlocal and VNA projector matrices with FP64 cuBLAS. It uses each completed product in OpenMX's matrix assembly. MPI workers share the selected devices in rank order. Other assembly, forces and MD use the existing host routines. Each stage prints OpenMX's ordinary progress line at positive stdout levels, adding `(GPU-accelerated)` after a device result is consumed. The SCF symmetric/Hermitian eigensystems run in FP64 through cuSOLVER.
 
 The ScaLAPACK descriptor determines the matrix distribution. Each participating BLACS grid redistributes the input to its grid root with `P?GEMR2D`, and redistributes the computed eigenvectors back. One selected device uses cuSOLVERDn DSYEVD/ZHEEVD. Multiple selected devices use cuSOLVERMg SYEVD on one host, distributing column tiles across the GPUs for each matrix. The latter uses the conjugate lower triangle reconstructed from the authoritative upper triangle. This initial design needs room for one full matrix in host RAM on the group root; it is not a distributed-memory GPU eigensolver across nodes.
 
-The bridge has a versioned C ABI between the UCRT64 MPI executable and an MSVC DLL built with NVIDIA headers and import libraries. Missing devices, failed allocations, library load errors, and nonzero solver `info` fail the calculation. It does not fall back silently to CPU. The private CUDA DLLs are staged relative to the application; users of a validated ZIP need a compatible NVIDIA driver but no SDK or preinstalled OpenMX.
+The bridge has a versioned C ABI between the UCRT64 MPI executable and an MSVC DLL built with NVIDIA headers and import libraries. Eigensolver failures stop the calculation and report the native CUDA error. A refused radial product is recomputed by the existing CPU integrator. At stdout levels 2 and 3 the engine reports the reason for this fallback. The private CUDA DLLs are staged relative to the application; users of a validated ZIP need a compatible NVIDIA driver but no SDK or preinstalled OpenMX.
 
 ## Building and qualifying a package
 

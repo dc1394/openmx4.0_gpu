@@ -7,6 +7,9 @@
 #include "openmx_projector_matrix.h"
 #include "openmx_host_simd.h"
 #include "openmx_core_vna_simd.h"
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+#include "windows_matrix.h"
+#endif
 #include "openmx_setpro_gaunt.h"
 
 /* Read-only inputs of the Core's host kernels for DS_VNA, shared by all
@@ -339,7 +342,11 @@ static void SetPro_DSVNA_CPU(const OpenMXProjectorMatrix *DS_VNA, const OpenMXVn
           contract.weight_stride = simd.weight_stride;
           contract.out0 = simd_angular ? simd_sums+(size_t)LL*simd_sum_slice : SumNL0;
           contract.out1 = simd_angular ? simd_sums+((size_t)(host.llmax+1)+LL)*simd_sum_slice : SumNLr0;
-          simd_contracted = openmx_core_vna_contract_flat(&contract,host.mode);
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+          simd_contracted = openmx_windows_vna(&contract);
+          if (!simd_contracted)
+#endif
+            simd_contracted = openmx_core_vna_contract_flat(&contract,host.mode);
           if (simd_angular && !simd_contracted)
             SetPro_gpu_abort("Set_ProExpn_VNA: the Core refused a contraction it accepted at planning.");
           if (simd_angular && h_AN==0)   /* derivatives of "on site" */

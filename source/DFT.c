@@ -33,6 +33,9 @@
 #include "grid_precision.h"
 #include "Inputtools.h"
 #include "mpi.h"
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+#include "windows_matrix_stage.h"
+#endif
 #include "tran_prototypes.h"
 #include "lapack_prototypes.h"
 #include "flpq_dm.h"
@@ -641,21 +644,37 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
          matrices for DFTSCF
   ****************************************************/
 
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+  openmx_windows_stage_begin(OMX_OVERLAP,mpi_comm_level1,Host_ID,MD_iter,level_stdout,
+                             openmx_env_flag_at(OPENMX_ENV_OLPKIN_RADIAL_GPU,1),"overlap matrix");
+#else
   if (MYID_MPI_COMM_WORLD==Host_ID  && 0<level_stdout){
     printf("<MD=%2d>  Calculation of the overlap matrix%s\n",MD_iter,
            DFT_SetOLPKinUseGPU() ? " (GPU-accelerated)" : "");
     fflush(stdout);
   }
+#endif
 
   time1 = Set_OLP_Kin(&atomic->real_harmonics,reciprocal, OLP,H0, electronic);
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+  openmx_windows_stage_end();
+#endif
 
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+  openmx_windows_stage_begin(OMX_NONLOCAL,mpi_comm_level1,Host_ID,MD_iter,level_stdout,
+                             openmx_env_flag_at(OPENMX_ENV_SETNL_OPENACC,1),"nonlocal matrix");
+#else
   if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
     printf("<MD=%2d>  Calculation of the nonlocal matrix%s\n",MD_iter,
            (scf_eigen_lib_flag==GPUSOLVER) ? " (GPU-accelerated)" : "");
     fflush(stdout);
   }
+#endif
 
   time2 = Set_Nonlocal(atomic, reciprocal, HNL,DS_NL, electronic);
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+  openmx_windows_stage_end();
+#endif
 
   if (core_hole_state_flag==1){
     if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
@@ -666,12 +685,21 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 
   if (ProExpn_VNA==1){
     const OpenMXGaussRuleData radial=OpenMX_RadialQuadrature(core,GL_Mesh,mpi_comm_level1);
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+    openmx_windows_stage_begin(OMX_VNA,mpi_comm_level1,Host_ID,MD_iter,level_stdout,
+                               openmx_env_flag_at(OPENMX_ENV_SETPRO_GPU,1) &&
+                               openmx_env_flag_at(OPENMX_ENV_SETPRO_DSVNA_GPU,1),"VNA projector matrix");
+#else
     if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
       printf("<MD=%2d>  Calculation of the VNA projector matrix%s\n",MD_iter,
              DFT_SetProExpnVNAUseGPU() ? " (GPU-accelerated)" : "");
       fflush(stdout);
     }
+#endif
     time12 = Set_ProExpn_VNA(&atomic->real_harmonics,&radial,vna,reciprocal);
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+    openmx_windows_stage_end();
+#endif
   }
 
   /* exact exchange of a hybrid functional: the quantities that the
@@ -1096,6 +1124,10 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
     s_vec[6]="Cluster-DIIS";  s_vec[7]="Krylov";   s_vec[8]="Cluster2";
     s_vec[9]="EGAC";          s_vec[10]="DC-LNO";  s_vec[11]="Cluster-LNO";
 
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+    openmx_windows_stage_begin(OMX_EIGEN,mpi_comm_level1,Host_ID,MD_iter,level_stdout,
+                               1,s_vec[Solver-1]);
+#else
     if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
       printf("<%s>  Solving the eigenvalue problem%s...\n",
              s_vec[Solver-1],
@@ -1110,6 +1142,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       }
       fflush(stdout);
     }
+#endif
 
     DFT_PrepareGpuSolverHSPackedCache(hamiltonian_cache, electronic);
 
@@ -1444,6 +1477,9 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       }
     }
 
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+    openmx_windows_stage_end();
+#endif
     energies->os[0] = Eele0[0];
     energies->os[1] = Eele0[1];
     energies->is[0] = Eele1[0];

@@ -113,10 +113,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
   outputDirectory_ = QSettings().value("calculation/outputDirectory").toString();
   buildUi();
   runner_.output = [this](const QString &text) { appendLog(text); };
-  runner_.cudaConfirmed = [this](const QString &status) {
-    waitingForCuda_ = false;
-    consoleGpu_->setText(status);
-  };
   runner_.trajectoryReady = [this](TrajectorySnapshot trajectory, FrameSnapshot latest) {
     const bool first = !trajectory_;
     trajectory_ = std::move(trajectory);
@@ -130,10 +126,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(this) {
     }
   };
   runner_.finished = [this](int code, bool stopped, bool complete) {
-    if (waitingForCuda_) {
-      consoleGpu_->setText(QStringLiteral("GPU対角化 未確認（gpusolver）"));
-      waitingForCuda_ = false;
-    }
     stop_->setEnabled(false);
     updateRuntimeStatus();
     appendLog(QString::fromUtf8("\n計算プロセス終了: ") +
@@ -965,9 +957,6 @@ void MainWindow::buildUi() {
   consoleWindow_->setWindowTitle(QStringLiteral("計算コンソール — OpenMX Desktop"));
   consoleWindow_->resize(840, 480);
   auto *consoleLayout = new QVBoxLayout(consoleWindow_);
-  consoleGpu_ = new QLabel;
-  consoleGpu_->hide();
-  consoleLayout->addWidget(consoleGpu_);
   consoleView_ = new QPlainTextEdit;
   consoleView_->setReadOnly(true);
   consoleView_->setFont(log_->font());
@@ -2128,16 +2117,13 @@ bool MainWindow::restoreCalculation(const QString &directory) {
     QFile log(QDir(directory).filePath("console.log"));
     if (log.open(QIODevice::ReadOnly)) {
       if (log.size()>196608) { log.seek(log.size()-196608); log.readLine(); }
-      log_->setPlainText(QString::fromUtf8(log.readAll()));
+      auto history = QString::fromUtf8(log.readAll());
+      // Older desktop releases inserted a solver badge into the saved transcript.
+      static const QRegularExpression legacyBadge(QStringLiteral(
+          R"((?m)^GPU対角化 有効（gpusolver / cuSOLVER(?:Dn|Mg)、GPU ID [0-9, ]+） \| OPENMX_CUDA_SOLVE devices=\d+ solver=cuSOLVER(?:Dn|Mg) FP64\r?(?:\n|$))"));
+      log_->setPlainText(history.remove(legacyBadge));
       log_->moveCursor(QTextCursor::End);
     }
-    const bool cuda = saved.run.value("backend").toString() == "CUDA";
-    consoleGpu_->setVisible(cuda);
-    waitingForCuda_ = false;
-    if (cuda)
-      consoleGpu_->setText(saved.result.value("cudaSolve").toBool()
-          ? confirmedCudaText(saved.run.value("devices").toString("0"))
-          : QStringLiteral("GPU対角化 未確認（gpusolver）"));
     ranks_->setValue(saved.run.value("ranks").toInt(1));
     threads_->setValue(saved.run.value("threads").toInt(1));
     devices_->setText(saved.run.value("devices").toString("0"));
@@ -2224,10 +2210,6 @@ void MainWindow::startCalculation(const Document &original, const RunOptions &op
   if (options.resumeFrom.isEmpty()) log_->clear();
   try { runner_.start(d, options); }
   catch (...) { outputLock_.reset(); throw; }
-  waitingForCuda_ = options.cuda;
-  consoleGpu_->setVisible(options.cuda);
-  if (options.cuda)
-    consoleGpu_->setText(QStringLiteral("GPU対角化 確認待ち（gpusolver、GPU ID %1）").arg(options.devices));
   stop_->setEnabled(true);
   showConsole();
   updateRuntimeStatus();
@@ -2409,10 +2391,8 @@ bool MainWindow::verifyCalculation(const QString &input, const QString &outputRo
     QJsonObject report{{"consoleReopenedDuringRun",reopenedDuringRun}, {"elapsedMs", elapsed.elapsed()}, {"timerEvents", ticks}, {"maxEventGapMs", longestGap},
                              {"restored", resume}, {"previewTicks",previewTicks}, {"plottedTicks",plottedTicks}, {"bandCurves",plottedCurves}, {"bandFile",QFileInfo(bandFile_).fileName()}, {"bandStatus",bandStatus}, {"fermiTriangles",fermiTriangles}, {"autoOrbital", automatic}, {"autoTriangles", autoTriangles}, {"choices", choices},
                              {"switchedOrbital", alternate}, {"switchedTriangles", alternateTriangles}};
-    if (qEnvironmentVariableIsSet("OPENMX_VERIFY_CONSOLE_TEXT")) {
+    if (qEnvironmentVariableIsSet("OPENMX_VERIFY_CONSOLE_TEXT"))
       report.insert("consoleText", consoleView_->toPlainText());
-      report.insert("consoleGpu", consoleGpu_->isHidden() ? QString() : consoleGpu_->text());
-    }
     writeFile(runner_.directory()+"/ui-timing.json",QJsonDocument(report).toJson());
   }
   return success;

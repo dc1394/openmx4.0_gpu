@@ -27,7 +27,7 @@ jobs:
         id: sdk
         with:
           path: build/cuda-sdk
-          key: openmx-windows-cuda-12.8.1-sdk-v1
+          key: openmx-windows-cuda-12.8.1-sdk-v2
       - if: steps.sdk.outputs.cache-hit != 'true'
         run: python desktop/windows/cuda/sdk.py build/cuda-sdk
       - name: Link against the native NVIDIA libraries (no device on this runner)
@@ -69,6 +69,7 @@ jobs:
         run: |
           cmake -S desktop/windows/engine -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENMX_ENGINE_POSIX_REFERENCE=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build/native --parallel 4 > build/native/build.log 2>&1 || { tail -100 build/native/build.log; exit 1; }
+          build/native/windows_matrix_integrals_test
           build/native/windows_dense_eigen_test
           mpiexec -n 2 build/native/windows_dense_eigen_test
           python3 desktop/windows/engine/validate.py build/native/openmx_cpu "$(command -v mpiexec)" build/calculations
@@ -117,6 +118,7 @@ jobs:
             grep -inE 'fatal error|error:|undefined reference|multiple definition|CMake Error' build/native/compile.log | head -180 || true
             exit 1
           }
+          build/native/windows_matrix_integrals_test.exe
       - name: Link CUDA variant of the MPI engine for hardware validation
         shell: msys2 {0}
         run: |

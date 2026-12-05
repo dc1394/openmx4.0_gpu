@@ -17,19 +17,54 @@ extern void pdgemr2d_(REDIST);
 extern void pzgemr2d_(REDIST);
 typedef int (*device_eigen)(int,int,int,double *,double *,char *,size_t);
 
-static device_eigen local_bridge(char *error,size_t cap) {
-    static device_eigen run;
-    if(run) return run;
+#include "cuda_library.h"
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+#include "windows_matrix.h"
+#endif
+
+static INIT_ONCE dll_once=INIT_ONCE_STATIC_INIT;
+static HMODULE library;
+static BOOL CALLBACK load_library(PINIT_ONCE once,void *parameter,void **context) {
     wchar_t path[32768];
     DWORD size=GetModuleFileNameW(NULL,path,32768);
     const wchar_t dll[]=L"openmx_cuda_dense.dll";
     wchar_t *last=size>0 && size<32768 ? wcsrchr(path,L'\\') : NULL;
-    if(!last || (size_t)(last-path)+1+sizeof(dll)/sizeof(*dll)>32768) {snprintf(error,cap,"GPU runtime path too long");return NULL;}
+    if(!last || (size_t)(last-path)+1+sizeof(dll)/sizeof(*dll)>32768) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE;
+    }
     wcscpy(last+1,dll);
-    HMODULE lib=LoadLibraryExW(path,NULL,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if(lib) run=(device_eigen)(void*)GetProcAddress(lib,"openmx_cuda_eigen_v1");
-    if(!run) snprintf(error,cap,"cannot load bundled cuSOLVER bridge (Windows error %lu)",(unsigned long)GetLastError());
-    return run;
+    library=LoadLibraryExW(path,NULL,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return library!=NULL;
+}
+FARPROC openmx_windows_cuda_symbol(const char *name,char *error,size_t cap) {
+    FARPROC fn=NULL;
+    if(InitOnceExecuteOnce(&dll_once,load_library,NULL,NULL)) fn=GetProcAddress(library,name);
+    if(!fn) snprintf(error,cap,"cannot load bundled CUDA function %s (Windows error %lu)",name,(unsigned long)GetLastError());
+    return fn;
+}
+int openmx_windows_gpu_count(void) {
+    const char *s=getenv("OMX_DESKTOP_GPU_COUNT");
+    if(!s) s=getenv("OPENMX_WINDOWS_GPU_COUNT");
+    if(!s) return 1;
+    char *end;
+    long n=strtol(s,&end,10);
+    return n>=1 && n<=32 && *end=='\0' ? (int)n : 0;
+}
+static void completed_device_solve(int count) {
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+    openmx_windows_stage_used(OMX_EIGEN);
+#endif
+    static int recorded;
+    if(recorded || !getenv("OMX_DESKTOP_SOLVE_RECEIPT")) return;
+    char path[80];
+    snprintf(path,sizeof path,".openmx-console/cuda-solve-%d.ok",count);
+    /* All grid roots share this fresh working directory. CREATE_NEW
+       publishes a single empty receipt only after numerical success. */
+    HANDLE file=CreateFileA(path,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,
+                            CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(file!=INVALID_HANDLE_VALUE) { CloseHandle(file); recorded=1; }
+    else if(GetLastError()==ERROR_FILE_EXISTS) recorded=1;
+    else fprintf(stderr,"OpenMX native CUDA: could not record the completed solve (Windows error %lu)\n",(unsigned long)GetLastError());
 }
 int openmx_windows_cuda_solve(int z,int n,void *a,int *da,double *w,void *q,int *dq,MPI_Comm ordered) {
     int nr,nc,row,col,ctxt=da[1],one=1,zero=0,info=0,dd[9];
@@ -43,16 +78,13 @@ int openmx_windows_cuda_solve(int z,int n,void *a,int *da,double *w,void *q,int 
     device_eigen run=NULL;
     int count=1;
     if(root) {
-        const char *s=getenv("OMX_DESKTOP_GPU_COUNT"); char *end=NULL;
-        if(!s) s=getenv("OPENMX_WINDOWS_GPU_COUNT"); /* Older command-line launchers. */
-        long c=s?strtol(s,&end,10):1;
-        if(c<1 || c>32 || (s && (!end || *end))) {info=1;snprintf(msg,sizeof(msg),"invalid GPU count");}
-        else count=(int)c;
+        count=openmx_windows_gpu_count();
+        if(!count) {info=1;snprintf(msg,sizeof(msg),"invalid GPU count");}
         size_t unit=z?2*sizeof(double):sizeof(double);
         if(!info && ((size_t)n>SIZE_MAX/(size_t)n/unit || !(full=malloc((size_t)n*n*unit)))) {
             info=1;snprintf(msg,sizeof(msg),"insufficient host memory to redistribute the eigensystem");
         }
-        if(!info && !(run=local_bridge(msg,sizeof(msg)))) info=1;
+        if(!info && !(run=(device_eigen)(void*)openmx_windows_cuda_symbol("openmx_cuda_eigen_v1",msg,sizeof(msg)))) info=1;
     }
     MPI_Bcast(&info,1,MPI_INT,0,ordered);
     if(!info) {
@@ -68,19 +100,7 @@ int openmx_windows_cuda_solve(int z,int n,void *a,int *da,double *w,void *q,int 
     }
     if(root) {
         if(info) {fprintf(stderr,"OpenMX native CUDA: %s\n",msg);fflush(stderr);}
-        else {
-            /* Write through the engine's redirected CRT stream after the
-               device solve and redistribution, including on a nonzero k-group root. */
-            static int reported;
-            if(!reported) {
-                char record[96];
-                int len=snprintf(record,sizeof record,"OPENMX_CUDA_SOLVE devices=%d solver=%s FP64\n",
-                                 count,count==1?"cuSOLVERDn":"cuSOLVERMg");
-                fwrite(record,1,(size_t)len,stdout);
-                fflush(stdout);
-                reported=1;
-            }
-        }
+        else completed_device_solve(count);
         if(full!=placeholder) free(full);
     }
     return info;

@@ -25,6 +25,9 @@
 #include "openmx_host_simd.h"
 #include "openmx_core_overlap.h"
 #include "openmx_core_vna_simd.h"
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+#include "windows_matrix.h"
+#endif
 #include "openmx_two_center.h"
 #include "openmx_integral_pairs.h"
 #include "mpi.h"
@@ -184,6 +187,9 @@ static int OLPKin_Radial_Host(OLPKinHostRadial *host,int mode,const OLPKinRadial
   q.sb=w->sph;q.sbp=w->sphp;q.sb_stride=points;
   for (int c=0; c<4; c++) q.out[c]=w->out[c];
   q.out_stride=combos;
+#ifdef OPENMX_WINDOWS_CUDA_EIGEN
+  if (openmx_windows_overlap(&q)) return 1;
+#endif
   return openmx_core_vna_overlap_radial(&q,mode);
 }
 

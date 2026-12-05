@@ -11,7 +11,15 @@ RTX 4070 TiなどのNVIDIA GPUを使う場合は、CPUとCUDAの両方を収録�
 
 「SCF・磁性・汎関数」の「コンソール出力レベル」で `level.of.stdout` を設定できます。既定値の `1` ではSCFの収束経過が表示されます。`0` では各SCF反復の残差を1行で表示し、`-1` ではこの反復表示も省きます。`2` と `3` では原子別の力の内訳も表示されます。保存先の `console.log` も同じ設定に従います。MPI並列の出力はランクごとに完全な行を読み取って記録します。
 
-NVIDIA CUDAを選ぶと、最初の対角化が成功した時点で、計算コンソールの上部と `console.log` に「GPU対角化 有効」と表示されます。同じ行で使用したcuSOLVERとGPU番号を確認できます。
+NVIDIA CUDA版で各行列の動径積分をGPUで計算すると、既定の出力レベルでは計算コンソールと `console.log` に次のように表示されます。
+
+```text
+<MD= 1>  Calculation of the overlap matrix (GPU-accelerated)
+<MD= 1>  Calculation of the nonlocal matrix (GPU-accelerated)
+<MD= 1>  Calculation of the VNA projector matrix (GPU-accelerated)
+```
+
+CPUで計算した行には接尾辞が付きません。出力レベルが `0` または `-1` のときはこれらの行を省きます。
 
 対角化法（`scf.eigen.lib`）はCPUを選ぶと `elpa2`、NVIDIA CUDAを選ぶと `gpusolver` になります。新たにCIFを開くたびに、その時点で選んでいる計算本体の既定値を使います。CPUで `scalapack` を明示した既存の入力はその指定で実行します。使用した対角化法は保存先の `run.json` と `OpenMX-inputs/input.dat` で確認できます。
 
