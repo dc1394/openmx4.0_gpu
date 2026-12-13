@@ -37,7 +37,9 @@ function(openmx_add_native_state_tests)
     endforeach()
     list(REMOVE_DUPLICATES _openmp_runtime_dirs)
     foreach(_directory IN LISTS _openmp_runtime_dirs)
-      list(APPEND _openmp_flags "-Wl,-rpath,${_directory}")
+      # ROCm Clang also adds -lomp for -fopenmp, even with the absolute
+      # libomp path above. Make that lookup independent of LIBRARY_PATH.
+      list(APPEND _openmp_flags "-L${_directory}" "-Wl,-rpath,${_directory}")
     endforeach()
     foreach(_flag IN LISTS _openmp_flags)
       list(APPEND _olg_openmp_args "--openmp-arg=${_flag}")

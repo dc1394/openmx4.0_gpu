@@ -588,6 +588,12 @@ MPI ベンダーにかかわらず ROCm Clang を使います。MPI ラッパー
 置き換わることはありません。Fortran の `mpi.mod` が選択したコンパイラに対応しない
 場合、ELPA は `mpif.h` インターフェースを使います。
 
+`-DOPENMX_BUILD_API=ON` では外部呼び出し用の C と Fortran のライブラリも構築します。
+HIP 版の `openmx_api_f08` モジュールは、選択した Fortran コンパイラで
+`mpi_f08` が使える場合は `type(MPI_Comm)`、使えない場合は `use mpi` などの
+整数コミュニケータを `openmx_run` の第1引数に受け取ります。後者の場合は
+ビルド時にその旨を表示します。MPI の初期化と終了は呼び出し側で行います。
+
 ROCm 10.1 の AMD APT パッケージでは、`amdrocm10.1` は実行用であり、
 HIP ヘッダーと CMake の開発用ファイルを含みません。ビルドには同じバージョンの
 開発パッケージも必要です。例えば Radeon RX 9060 XT（gfx1200）では次を使用できます。

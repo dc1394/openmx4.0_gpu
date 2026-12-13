@@ -57,7 +57,6 @@ static hipError_t hipGetDeviceProperties(hipDeviceProp_t *prop, int)
     prop->integrated = std::atoi(std::getenv("TEST_INTEGRATED"));
     return hipSuccess;
 }
-static hipError_t hipGetLastError(void) { hip_calls++; return hipSuccess; }
 #include "openmx_gpu_arch_policy.h"
 static int myid, Host_ID, level_stdout = 1;
 static int exx_gemmul8;

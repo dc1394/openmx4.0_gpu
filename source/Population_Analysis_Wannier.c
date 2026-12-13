@@ -31,11 +31,6 @@ static void Calc_Gradient( int step, int dim, int Nto,
                     double *similarity, double **overlap_wanniers, double **SDS,
                     int *MP, int *atom_targeted_orbital, int *orbital_targeted_orbital, const OpenMXElectronicViews *electronic);
 
-int *dim_SRS;
-double *****RhoPA;
-double ****SPA;
-double ***SRS;
-
 void Population_Analysis_Wannier(char *argv[], const OpenMXElectronicViews *electronic)
 {
   int spe,n,l,i,j,max_occupied_N,Number_VPS;
@@ -295,6 +290,10 @@ void Population_Analysis_Wannier(char *argv[], const OpenMXElectronicViews *elec
 
 void Copy_OLP_DM(const OpenMXElectronicViews *electronic)
 {
+  int *dim_SRS;
+  double *****RhoPA;
+  double ****SPA;
+  double ***SRS;
   double ******DM=electronic->DM;
   double *****OLP=electronic->OLP;
 
@@ -886,6 +885,7 @@ void Copy_OLP_DM(const OpenMXElectronicViews *electronic)
     for (i=0; i<n2; i++){
       free(Rho_DC[i]);
     }
+    free(Rho_DC);
 
     for (i=0; i<n2; i++){
       free(C[i]);
@@ -897,10 +897,36 @@ void Copy_OLP_DM(const OpenMXElectronicViews *electronic)
                    freeing of arrays:
   ****************************************************/
 
+  free(MP);
   free(Snd_H_Size);
   free(Rcv_H_Size);
   free(Snd_S_Size);
   free(Rcv_S_Size);
+
+  /* This variant uses the copied matrices only while forming S*Rho*S. */
+  for (Mc_AN=0; Mc_AN<=Matomnum; Mc_AN++){
+    for (i=0; i<dim_SRS[Mc_AN]; i++) free(SRS[Mc_AN][i]);
+    free(SRS[Mc_AN]);
+  }
+  free(SRS);
+  free(dim_SRS);
+  for (Mc_AN=0; Mc_AN<=Matomnum+MatomnumF+MatomnumS; Mc_AN++){
+    Gc_AN = Mc_AN==0 ? 0 : S_M2G[Mc_AN];
+    tno0 = Mc_AN==0 ? 1 : Spe_Total_NO[WhatSpecies[Gc_AN]];
+    for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
+      for (i=0; i<tno0; i++) free(SPA[Mc_AN][h_AN][i]);
+      free(SPA[Mc_AN][h_AN]);
+      for (k=0; k<=SpinP_switch; k++){
+        for (i=0; i<tno0; i++) free(RhoPA[k][Mc_AN][h_AN][i]);
+        free(RhoPA[k][Mc_AN][h_AN]);
+      }
+    }
+    free(SPA[Mc_AN]);
+    for (k=0; k<=SpinP_switch; k++) free(RhoPA[k][Mc_AN]);
+  }
+  free(SPA);
+  for (k=0; k<=SpinP_switch; k++) free(RhoPA[k]);
+  free(RhoPA);
 }
 
 

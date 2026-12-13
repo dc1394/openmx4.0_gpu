@@ -9,7 +9,7 @@
 "common-header objects referenced by some function": 921,
 "common-header objects written by some function (direct or through)": 693,
 "function-object edges (common header)": 12504,
-"objects with external linkage defined outside openmx_globals.c": 328,
+"objects with external linkage defined outside openmx_globals.c": 324,
 "file-scope statics": 344,
 "function-local statics": 273,
 "environment variables (names read, every unit)": 259,
@@ -18215,12 +18215,6 @@
 "units": 1
 },
 {
-"name": "RhoPA",
-"defined_in": "source/Population_Analysis_Wannier2.c",
-"type": "ptr null",
-"units": 2
-},
-{
 "name": "S00_e",
 "defined_in": "source/openmx_common.c",
 "type": "ptr null",
@@ -18293,12 +18287,6 @@
 "units": 1
 },
 {
-"name": "SPA",
-"defined_in": "source/Population_Analysis_Wannier2.c",
-"type": "ptr null",
-"units": 2
-},
-{
 "name": "SP_Atoms",
 "defined_in": "source/DFT.c",
 "type": "ptr null",
@@ -18309,12 +18297,6 @@
 "defined_in": "source/DFT.c",
 "type": "ptr null",
 "units": 1
-},
-{
-"name": "SRS",
-"defined_in": "source/Population_Analysis_Wannier2.c",
-"type": "ptr null",
-"units": 2
 },
 {
 "name": "SU_Band",
@@ -18855,12 +18837,6 @@
 "defined_in": "source/Calc_optical.c",
 "type": "double 0x41165771270FA1DF",
 "units": 1
-},
-{
-"name": "dim_SRS",
-"defined_in": "source/Population_Analysis_Wannier2.c",
-"type": "ptr null",
-"units": 2
 },
 {
 "name": "error_counter",

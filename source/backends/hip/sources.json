@@ -1104,6 +1104,7 @@
     "tran_variables.h"
   ],
   "integrated_overrides": {
+    "openmx_api_mpi.f90": "src/openmx_api_mpi.f90",
     "set_hamiltonian_hip.cu": "src/set_hamiltonian_hip.cu",
     "gemmul8_bridge.cu": "src/gemmul8_bridge.cu",
     "cuComplex.h": "include/cuComplex.h",

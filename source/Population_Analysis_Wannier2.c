@@ -23,21 +23,23 @@
 #include "mpi.h"
 #include <omp.h>
 
+typedef struct {
+  int *dim_SRS;
+  double *****RhoPA;
+  double ****SPA;
+  double ***SRS;
+} WannierMatrices;
+
 static void Set_Inf_SndRcv_for_PopAnal();
-static void Copy_OLP_DM(const OpenMXElectronicViews *electronic);
+static WannierMatrices Copy_OLP_DM(const OpenMXElectronicViews *electronic);
 static void Opt_Object_Function( int Nto, int *atom_targeted_orbital, int *orbital_targeted_orbital, 
-                          int **spe_targeted_orbital, int *Num_vOrbs, const OpenMXElectronicViews *electronic);
+                          int **spe_targeted_orbital, int *Num_vOrbs, double ***SRS, const OpenMXElectronicViews *electronic);
 static void Calc_Gradient( int step, int dim, int Nto, int ****RMI3,
                            double ****acoes, double ****gra, double **occupation, 
                            double **similarity, double ****overlap_wanniers, double ****b,
                            int *MP, int *atom_targeted_orbital, int *orbital_targeted_orbital, 
-			   int **spe_targeted_orbital, int *Num_vOrbs, const OpenMXElectronicViews *electronic);
+			   int **spe_targeted_orbital, int *Num_vOrbs, double ***SRS, const OpenMXElectronicViews *electronic);
 
-
-int *dim_SRS;
-double *****RhoPA;
-double ****SPA;
-double ***SRS;
 
 #pragma optimization_level 1
 void Population_Analysis_Wannier2(char *argv[], const OpenMXElectronicViews *electronic)
@@ -301,14 +303,14 @@ void Population_Analysis_Wannier2(char *argv[], const OpenMXElectronicViews *ele
                      Copy_OLP_DM
   ***************************************************/
 
-  Copy_OLP_DM(electronic);
+  WannierMatrices matrices = Copy_OLP_DM(electronic);
 
   /***************************************************
           optimization of the object function
   ***************************************************/
 
   Opt_Object_Function(Nto, atom_targeted_orbital,orbital_targeted_orbital,
-                      spe_targeted_orbital,Num_vOrbs, electronic);
+                      spe_targeted_orbital,Num_vOrbs, matrices.SRS, electronic);
 
   /***************************************************
                      freeing of arrays
@@ -329,7 +331,7 @@ void Population_Analysis_Wannier2(char *argv[], const OpenMXElectronicViews *ele
   }
   free(spe_targeted_orbital);
 
-  free(dim_SRS);
+  free(matrices.dim_SRS);
 
   for (Mc_AN=0; Mc_AN<(Matomnum+1); Mc_AN++){
 
@@ -348,11 +350,11 @@ void Population_Analysis_Wannier2(char *argv[], const OpenMXElectronicViews *ele
     }
 
     for (i=0; i<Bnum; i++){
-      free(SRS[Mc_AN][i]);
+      free(matrices.SRS[Mc_AN][i]);
     }
-    free(SRS[Mc_AN]);
+    free(matrices.SRS[Mc_AN]);
   }
-  free(SRS);
+  free(matrices.SRS);
 
   for (k=0; k<=SpinP_switch; k++){
     FNAN[0] = 0;
@@ -380,15 +382,15 @@ void Population_Analysis_Wannier2(char *argv[], const OpenMXElectronicViews *ele
         } 
 
         for (i=0; i<tno0; i++){
-          free(RhoPA[k][Mc_AN][h_AN][i]);
+          free(matrices.RhoPA[k][Mc_AN][h_AN][i]);
         }
-        free(RhoPA[k][Mc_AN][h_AN]);
+        free(matrices.RhoPA[k][Mc_AN][h_AN]);
       }
-      free(RhoPA[k][Mc_AN]);
+      free(matrices.RhoPA[k][Mc_AN]);
     }
-    free(RhoPA[k]);
+    free(matrices.RhoPA[k]);
   }
-  free(RhoPA);
+  free(matrices.RhoPA);
 
   FNAN[0] = 0;
   for (Mc_AN=0; Mc_AN<=(Matomnum+MatomnumF+MatomnumS); Mc_AN++){
@@ -415,20 +417,24 @@ void Population_Analysis_Wannier2(char *argv[], const OpenMXElectronicViews *ele
       } 
 
       for (i=0; i<tno0; i++){
-	free(SPA[Mc_AN][h_AN][i]);
+	free(matrices.SPA[Mc_AN][h_AN][i]);
       }
-      free(SPA[Mc_AN][h_AN]);
+      free(matrices.SPA[Mc_AN][h_AN]);
     }
-    free(SPA[Mc_AN]);
+    free(matrices.SPA[Mc_AN]);
   }
-  free(SPA);
+  free(matrices.SPA);
 
 }
 
 
 
-void Copy_OLP_DM(const OpenMXElectronicViews *electronic)
+WannierMatrices Copy_OLP_DM(const OpenMXElectronicViews *electronic)
 {
+  int *dim_SRS;
+  double *****RhoPA;
+  double ****SPA;
+  double ***SRS;
   double ******DM=electronic->DM;
   double *****OLP=electronic->OLP;
 
@@ -1040,6 +1046,7 @@ void Copy_OLP_DM(const OpenMXElectronicViews *electronic)
     for (i=0; i<n2; i++){
       free(Rho_DC[i]);
     }
+    free(Rho_DC);
 
     for (i=0; i<n2; i++){
       free(C[i]);
@@ -1051,10 +1058,12 @@ void Copy_OLP_DM(const OpenMXElectronicViews *electronic)
                    freeing of arrays:
   ****************************************************/
 
+  free(MP);
   free(Snd_H_Size);
   free(Rcv_H_Size);
   free(Snd_S_Size);
   free(Rcv_S_Size);
+  return (WannierMatrices){dim_SRS, RhoPA, SPA, SRS};
 }
 
 
@@ -1062,7 +1071,7 @@ void Copy_OLP_DM(const OpenMXElectronicViews *electronic)
 
 #pragma optimization_level 1
 void Opt_Object_Function( int Nto, int *atom_targeted_orbital, int *orbital_targeted_orbital, 
-                          int **spe_targeted_orbital, int *Num_vOrbs, const OpenMXElectronicViews *electronic)
+                          int **spe_targeted_orbital, int *Num_vOrbs, double ***SRS, const OpenMXElectronicViews *electronic)
 {
   int dim,wanA,i,j,k;
   int Gc_AN,gamma,step,ian,ih,kl;
@@ -1353,7 +1362,7 @@ void Opt_Object_Function( int Nto, int *atom_targeted_orbital, int *orbital_targ
 
     Calc_Gradient( step,dim,Nto,RMI3,
                    acoes,gra,occupation,similarity,overlap_wanniers, bb,
-                   MP,atom_targeted_orbital,orbital_targeted_orbital,spe_targeted_orbital,Num_vOrbs, electronic);
+                   MP,atom_targeted_orbital,orbital_targeted_orbital,spe_targeted_orbital,Num_vOrbs, SRS, electronic);
 
     /* update acoes by a steepest decent method */
 
@@ -1593,7 +1602,7 @@ void Calc_Gradient( int step, int dim, int Nto, int ****RMI3,
                     double ****acoes, double ****gra, double **occupation, 
                     double **similarity, double ****overlap_wanniers, double ****bb,
                     int *MP, int *atom_targeted_orbital, int *orbital_targeted_orbital, 
-                    int **spe_targeted_orbital, int *Num_vOrbs, const OpenMXElectronicViews *electronic)
+                    int **spe_targeted_orbital, int *Num_vOrbs, double ***SRS, const OpenMXElectronicViews *electronic)
 {
   double *****OLP=electronic->OLP;
 

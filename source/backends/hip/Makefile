@@ -460,17 +460,27 @@ Input_std.o DFT.o Cluster_DFT_Col.o Cluster_DFT_NonCol.o Band_DFT_Col.o \
 .PHONY: openmx_api openmx_api_f08 api-clean
 openmx_api: libopenmx_api.a
 openmx_api_f08: libopenmx_api_f08.a libopenmx_api.a
-openmx_api.o: openmx_api.c openmx_api.h openmx_startup.h openmx_common.h
+openmx_api.o: openmx_api.c openmx_api.h openmx_startup.h openmx_common.h $(OPENMX_BUILD_CONFIG)
 	$(CC) -c $< -o $@
-openmx_api_f08.o: openmx_api_f08.f90
-	$(FC) -c $< -o $@
+# MPI modules are compiler-specific. Some ROCm Open MPI builds provide
+# only integer communicators. Probe the binding separately so that a
+# compilation error in the actual wrapper still fails the build.
+openmx_api_f08.o: openmx_api_f08.f90 openmx_api_mpi.f90 $(OPENMX_BUILD_CONFIG)
+	@if printf '%s\n' 'program probe' 'use mpi_f08, only: MPI_Comm' 'type(MPI_Comm) :: comm' 'end program' | \
+	    $(FC) -x f95 -fsyntax-only - >/dev/null 2>&1; then \
+	  $(FC) -c openmx_api_f08.f90 -o $@; \
+	else \
+	  echo "HIP Fortran API: mpi_f08 unavailable, using integer MPI communicators"; \
+	  $(FC) -c openmx_api_mpi.f90 -o $@; \
+	fi
 libopenmx_api.a: $(filter-out openmx.o,$(OBJS)) openmx_api.o
 	rm -f $@
 	$(AR) rcs $@ $(filter %.o,$^)
 libopenmx_api_f08.a: openmx_api_f08.o
 	$(AR) rcs $@ $<
 api-clean:
-	rm -f libopenmx_api.a libopenmx_api_f08.a openmx_api_f08.mod
+	rm -f libopenmx_api.a libopenmx_api_f08.a openmx_api_f08.mod \
+	      openmx_api.o openmx_api_f08.o
 clean: api-clean
 
 openmx:	$(FFTW3_LIB) $(GEMMUL8_LIB) $(MAGMA_LIB) $(OBJS)

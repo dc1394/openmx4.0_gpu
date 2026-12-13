@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Verify CUDA/HIP source selection and build isolation without GPU toolchains.
 
-Real repository inputs are projected into temporary directories. Native make
-is exercised only with non-recursive object dry runs. Independent C adapters
-are syntax checked; no dependency downloads or builds are made.
+Real repository inputs are projected into temporary directories. Native rules
+are dry-run except for the standalone Fortran API wrapper. Independent C
+adapters are syntax checked; no dependency downloads or builds are made.
 """
 
 import hashlib
@@ -477,6 +477,41 @@ cuda2
                     self.assertIn("-ffp-contract=off", md_recipe)
                     self.assertNotIn(" -acc ", recipes)
                 self.assertFalse(list(stage.glob("*.o")), "make -n unexpectedly compiled an object")
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("make", "gfortran", "cc", "ar")),
+                         "Fortran API test requires GNU make, gfortran, cc and ar")
+    def test_hip_fortran_api_communicator(self):
+        build = self.workspace / "hip-api"
+        prepared = self.prepare(build, "HIP")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        stage = build / "native" / "source"
+
+        def run(*args):
+            result = subprocess.run(args, cwd=stage, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        (stage / "stub.c").write_text(
+            '#include <string.h>\n'
+            'int openmx_api_f(int comm, const char *file, int nt) {\n'
+            '    return comm == 17 && !strcmp(file, "si.dat") && nt == 2 ? 42 : 1;\n'
+            '}\n')
+        run("cc", "-c", "stub.c")
+        make = ("make", "ARCH=gfx1200", "FC=gfortran")
+        for typed in (True, False):
+            with self.subTest(typed=typed):
+                # A local module also masks any system mpi_f08 when testing the fallback.
+                definition = "type MPI_Comm\ninteger :: MPI_VAL\nend type\n" if typed else ""
+                (stage / "mpi_stub.f90").write_text(
+                    f"module mpi_f08\n{definition}end module\n")
+                run("gfortran", "-c", "mpi_stub.f90")
+                run(*make, "api-clean")
+                run(*make, "libopenmx_api_f08.a")
+                comm = "MPI_Comm(17)" if typed else "17"
+                (stage / "caller.f90").write_text(
+                    "program caller\nuse mpi_f08\nuse openmx_api_f08\nimplicit none\n"
+                    f"if (openmx_run({comm}, 'si.dat   ', 2) /= 42) error stop\nend program\n")
+                run("gfortran", "caller.f90", "libopenmx_api_f08.a", "stub.o", "-o", "caller")
+                run("./caller")
 
     @unittest.skipUnless(shutil.which("make"), "GNU make is required for native dependency inspection")
     def test_registry_ids_invalidate_shared_hip_objects(self):

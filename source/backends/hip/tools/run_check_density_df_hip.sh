@@ -21,6 +21,7 @@ for name in openmx_env openmx_precision; do
 done
 # Compile and link separately: hipcc can retain '-x hip' after a .cu input.
 "$ROCM/bin/hipcc" -std=c++20 -O3 --offload-arch="$ARCH" -ffp-contract=off \
+    -D__HIP_PLATFORM_AMD__ -I"$root/include" \
     -DOCML_BASIC_ROUNDED_OPERATIONS -Wno-unused-result -Wno-unused-value \
     -I"$kernel_dir" -I"$source_dir" -c "$root/tools/check_density_df_hip.cu" \
     -o "$OUT/check_density_df_hip.o" > "$OUT/build.log" 2>&1 ||
