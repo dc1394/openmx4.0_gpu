@@ -5,6 +5,11 @@ on:
   workflow_dispatch:
 
 jobs:
+  backend-drift:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/check_backend_drift.py
   hip:
     name: ${{ matrix.arch == 'gfx942' && 'hip' || 'hip (gfx1200)' }}
     runs-on: ubuntu-24.04
@@ -16,12 +21,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Host compilation dependencies
-        run: apt-get update && apt-get install -y python3 make libopenmpi-dev openmpi-bin libfftw3-dev
+        run: apt-get update && apt-get install -y python3 make libopenmpi-dev openmpi-bin libfftw3-dev libelpa-dev
       - name: ROCm C ABI, HIP kernels and OpenMP offload without a GPU
         run: >-
           python3 tools/check_gpu_compilation.py --backend HIP
           --sdk /opt/rocm --cc /opt/rocm/llvm/bin/clang --cxx /opt/rocm/llvm/bin/clang++
           --arch ${{ matrix.arch }} --build build/hip-compile --jobs 2
+      - name: Check global state in the HIP C build
+        if: matrix.arch == 'gfx942'
+        run: >-
+          python3 tools/audit_global_usage.py --clang /opt/rocm/llvm/bin/clang
+          --hip-source build/hip-compile/native/source --jobs 2 --make-arg GEMMUL8_GPU_ARCH=gfx942
+          --baseline docs/global-usage-hip-baseline.json --check-no-new
+          --output build/hip-compile/globals.json -- -I/opt/rocm/include -I/usr/include/elpa $(mpicc --showme:compile)
   cuda:
     runs-on: ubuntu-24.04
     container: nvcr.io/nvidia/nvhpc:26.9-devel-cuda13.3-ubuntu24.04

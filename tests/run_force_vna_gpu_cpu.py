@@ -4,6 +4,7 @@
 GPU arithmetic and real MPI progress are covered by separate integration tests;
 this test checks ownership, packing, admission, partial allocation and teardown.
 """
+from native_source import native_source
 from pathlib import Path
 import os
 import resource
@@ -36,7 +37,7 @@ functions = [
 with tempfile.TemporaryDirectory(prefix="openmx-force-vna-resources-") as directory:
     folder = Path(directory)
     for hip in (0, 1):
-        source = (ROOT / ("source/backends/hip/src/Force.c" if hip else "source/Force.c")).read_text()
+        source = native_source(ROOT / "source/Force.c", "hip" if hip else "cuda")
         # The host-availability query is independent of the owner. Use a fixed
         # node budget so CI RAM and unrelated jobs do not change admission.
         bodies = extract_struct(source, "Force4BCase1Device")

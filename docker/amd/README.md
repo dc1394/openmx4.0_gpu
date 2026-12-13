@@ -1,4 +1,16 @@
-# AMD container entrypoint fix
+# AMD container builds
+
+Build the [full image](Dockerfile) from the repository root with
+`docker build -t openmx:local-amd docker/amd`. The default target is gfx1200.
+Use `--build-arg OPENMX_GPU_ARCH=gfx942` for a different GPU.
+
+The recipe combines the v4.1 build guide with the base image digest and
+runtime settings recorded for the published `4.1-amd` image. Its build
+stage was reconstructed. A rebuild can differ from the published layers.
+The source revision and the ROCm 10.1.0 base are pinned. Distribution
+packages are resolved when the build runs.
+
+## AMD container entrypoint fix
 
 The 2026-11-12 `4.0-amd` startup fix adds an entrypoint layer to the pinned
 published ROCm image. This recipe preserves its OpenMX binaries and runtime;

@@ -24,6 +24,7 @@ Example (after the main benchmark queue is idle):
   # Executable options: --n 600 --pairs half --warmup 2 --repeats 3
 """
 
+from native_source import native_source
 import argparse
 import hashlib
 from pathlib import Path
@@ -300,7 +301,7 @@ def main():
     args = parser.parse_args()
     if any(not re.match(r"^[A-Za-z_][A-Za-z_0-9]*=", item) for item in args.make_option):
         parser.error("--make-option requires NAME=VALUE")
-    source = (root / "source/Divide_Conquer_LNO.c").read_text()
+    source = native_source(root / "source/Divide_Conquer_LNO.c")
     output = args.build_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     context_end = source.index("} DCLNO_GpuSolverCtx;") + len("} DCLNO_GpuSolverCtx;")

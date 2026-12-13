@@ -5310,7 +5310,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
   if (po>0 || input_errorCount()>0) {
     printf("errors in the inputfile\n");
     MPI_Finalize();
-    exit(0);
+    exit(EXIT_FAILURE);
   } 
 
   /****************************************************

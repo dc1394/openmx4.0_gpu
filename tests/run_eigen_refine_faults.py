@@ -6,6 +6,7 @@ This verifies fallback input preservation and error propagation, not GPU timing
 or the numerical convergence of cuSOLVER. With --core-library, the real C++
 owner tracks callback allocations, including repeated release and reuse. --sanitize adds ASan/UBSan.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -177,7 +178,7 @@ int main(void) {
 REFINE_PREFIX = PREFIX + r'''
 typedef struct {
     double *b1,*b2,*b3,*lam,*occ; void *own; int products_ready,basis_valid,basis_n;
-    double delta_cold;
+    double delta_cold,anorm;
     int cplx,capacity;
     OpenMXNativeResources *resources;
 } EigenRefineState;
@@ -199,7 +200,6 @@ typedef struct {
     int fp32_solved;
 } EigenRefineReport;
 enum { CUBLAS_OP_N,CUBLAS_OP_C };
-static double refine_anorm=4.0;
 static int gemm_calls, fault_call, fault_component, rr_fault, checks, synchronize_calls;
 static double fault_value;
 static int env_flag(const char *s,int def) { return def; }
@@ -290,6 +290,7 @@ static void one(int cplx,int fault) {
     int n=4,width=cplx?2:1;
     double a[32]={0},saved[32],x[32]={0},lam[4]={1,2,3,4},occ[4],f[4]={1,0,0,0},out[4];
     EigenRefineState st={0}; EigenRefineReport rep={0};
+    st.anorm=4.0;
     EigenRefineDevice dev={0,hmalloc,NULL,resources};
     EigenRefineProblem pb={cplx,n,n,2,0,0,0,a,x,NULL,out,0,occupation,NULL};
     gemm_calls=0; fault_call=0; rr_fault=0; fault_component=0; fault_value=NAN;
@@ -383,7 +384,7 @@ def main():
             "\nint main(void) {\n" + lifecycle +
             '\nopenmx_core_destroy(core); puts("PASS HIP refinement ownership: 1000 state lifecycles"); return 0; }\n')
     if args.core_library:
-        band = (root / "source/Band_DFT_NonCol.c").read_text()
+        band = native_source(root / "source/Band_DFT_NonCol.c")
         end = band.index("} BandNonColRefineState;") + len("} BandNonColRefineState;")
         state_type = band[band.rfind("typedef struct", 0, end):end]
         boundary_prefix = r'''

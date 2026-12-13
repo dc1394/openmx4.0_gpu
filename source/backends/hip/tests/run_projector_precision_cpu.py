@@ -6,6 +6,7 @@ the actual loops under both settings of scf.fp32.enable. Assembly and
 forces use the upstream float-product reference. Stress uses the selected
 product precision. The cases cover local/halo rows and batches.
 """
+from native_source import native_source
 import os
 from pathlib import Path
 import re
@@ -29,8 +30,8 @@ def block(text, start):
 
 from run_force4b_stream_cpu import extract_function
 
-force = (ROOT / "source/Force.c").read_text()
-vna = (ROOT / "source/Set_ProExpn_VNA.c").read_text()
+force = native_source(ROOT / "source/Force.c", "HIP")
+vna = native_source(ROOT / "source/Set_ProExpn_VNA.c", "HIP")
 item = '#include "openmx_core_force_hnl_batch.h"\ntypedef OpenMXForcePairItem Force4BGpuItem;'
 functions = "\n".join(
     extract_function(force,name+"_Single").replace(name+"_Single",name)
@@ -62,7 +63,7 @@ functions = functions.replace("/* VNA_POLICY */", vna_policy)
 # Exercise the actual local/halo derivative contractions in force and stress.
 derivative_calls = []
 for filename in ("Force.c", "Stress.c"):
-    source = (ROOT / "source" / filename).read_text()
+    source = native_source(ROOT / "source" / filename, "HIP")
     source = block(source, source.index("\nvoid dHVNA(") + 1)
     derivative_policy = re.search(r"const int fp32\s*=\s*[^;]+;", source).group(0)
     loops = []

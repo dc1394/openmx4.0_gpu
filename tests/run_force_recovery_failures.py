@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Inject every real C++ packet allocation failure before native dispatch."""
+from native_source import native_source
 from pathlib import Path
 import os
 import resource
@@ -11,7 +12,7 @@ from force_gpu_fixture import core_library_flags
 from run_force4b_stream_cpu import extract_function, extract_struct
 
 ROOT = Path(__file__).resolve().parents[1]
-source = (ROOT / "source/Force.c").read_text()
+source = native_source(ROOT / "source/Force.c")
 hnl = (ROOT / "source/openmx_force_hnl_gpu.h").read_text()
 a = hnl.index("struct ForceHNLGpuContext {")
 b = hnl.index("};", a) + 2

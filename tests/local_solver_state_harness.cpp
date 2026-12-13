@@ -57,6 +57,7 @@ static void openmx_magma_ozaki2_release(){external_drains++;}
 static void refine_check(int status){check(status==0,"SDK status");}
 #define wait_cudafunc(status) refine_check(status)
 #define wait_hipfunc(status) refine_check(status)
+#define OpenMXGpuWait(status) refine_check(status)
 #define OpenMXBlasWait(status) refine_check(status)
 #define OpenMXSolverWait(status) refine_check(status)
 #include "local_solver_state.inc"

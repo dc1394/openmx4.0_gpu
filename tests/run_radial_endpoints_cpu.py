@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real scalar interpolation functions at their final stencil."""
+from native_source import native_source
 import os
 import re
 from pathlib import Path
@@ -44,9 +45,8 @@ int main(void) {
 # Compile the device and capacity-recovery copies as ordinary C as well.
 # This executes their real arithmetic under ASan without a GPU runtime.
 flat_functions, flat_checks = [], []
-for label, relative in (("cuda", "source/Total_Energy_GPU.c"),
-                        ("hip", "source/backends/hip/src/Total_Energy_GPU.c")):
-    text = (root / relative).read_text()
+for label in ("cuda", "hip"):
+    text = native_source(root / "source/Total_Energy_GPU.c", label)
     pattern = r"static double ((?:AMD_)?TotalEnergy_(?:EH0|Exc0)_(?:Dr_)?(?:VH_AtomF|KumoF)_flat)\("
     found = list(re.finditer(pattern, text))
     assert len(found) == (4 if label == "cuda" else 8)

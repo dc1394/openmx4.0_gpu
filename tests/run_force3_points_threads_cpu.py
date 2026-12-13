@@ -6,6 +6,7 @@ thread must consume each group before its shared plan is reused. Removing
 the entry barrier is a negative control: it reproduces the lost iteration
 and mismatched OpenMP barriers without MPI or a GPU.
 """
+from native_source import native_source
 import os
 from pathlib import Path
 import shlex
@@ -79,8 +80,8 @@ def main():
     compiler = shlex.split(os.environ.get('CC', 'cc'))
     with tempfile.TemporaryDirectory(prefix='openmx-force3-threads-') as directory:
         folder = Path(directory)
-        for backend, path in [('cuda', 'source/Force.c'), ('hip', 'source/backends/hip/src/Force.c')]:
-            source = (ROOT/path).read_text()
+        for backend in ("cuda", "hip"):
+            source = native_source(ROOT / "source/Force.c", backend)
             start = source.index('int f3_done = 0;')
             end = source.index('if (!f3_done) {', start)
             loop = source[start:end]

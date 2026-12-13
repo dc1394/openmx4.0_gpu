@@ -27,6 +27,7 @@ Run: python3 tests/run_density_prepare_mpi.py [--mpicc MPICC] [--mpirun MPIRUN]
 (defaults: $MPICC/$MPIEXEC, else the Open MPI of the OpenMX build when it
 exists, else mpicc/mpirun from PATH; OMPI_CC=gcc unless set).
 """
+from native_source import sdk_source
 import argparse
 import os
 from pathlib import Path
@@ -37,9 +38,14 @@ import subprocess
 import tempfile
 
 
-ROOT = Path(__file__).resolve().parents[4]
 import sys
-sys.path.insert(0, str(ROOT / 'tests'))
+
+ROOT = Path(__file__).resolve().parents[1]
+if not (ROOT / 'source/Set_Density_Grid_GPU.c').is_file():
+    ROOT = Path(__file__).resolve().parents[4]
+# The HIP stage links its production C driver to the common tree.
+driver = (ROOT / 'source/Set_Density_Grid_GPU.c').resolve()
+sys.path.insert(0, str(driver.parents[1] / 'tests'))
 from run_density_state_cpu import declarations
 MPI_HOME = Path(os.environ.get("MPI_HOME", "/home/kawai/opt/openmpi-rocmclang"))
 
@@ -295,7 +301,7 @@ def main():
     parser.add_argument("--mpirun", default=tool("MPIEXEC", "mpirun"))
     args = parser.parse_args()
 
-    source = (ROOT / "source/backends/hip/src/Set_Density_Grid_GPU.c").read_text()
+    source = sdk_source(ROOT / "source/Set_Density_Grid_GPU.c", "HIP")
     header = (ROOT / "source/openmx_common.h").read_text()
 
     parts = [PREFIX, typedef(header, "SetHamiltonianMETables"), declarations(source), STUBS]

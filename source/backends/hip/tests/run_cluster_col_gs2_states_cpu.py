@@ -5,6 +5,7 @@ This dispatch regression uses the production branch and partition functions.
 It prevents a zero-state solve when adapting the refined native path's API.
 No GPU or external numerical library is needed.
 """
+from native_source import native_source
 from pathlib import Path
 import os
 import re
@@ -25,7 +26,7 @@ def block(source, start):
 
 
 def main():
-    source = (ROOT / 'source/Cluster_DFT_Col.c').read_text()
+    source = native_source(ROOT / 'source/Cluster_DFT_Col.c', "HIP")
     functions = []
     for name in ('ClusterCol_GpuPathMaxN', 'ClusterCol_SetMaxNAndPartitions'):
         match = re.search(r'^static (?:int|void) ' + name + r'\(', source, re.M)
@@ -39,14 +40,14 @@ static double system_charge;
 static int cal_partial_charge;
 static int solved;
 #define CHECK(c) do { if(!(c)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#c);exit(1); } } while(0)
-#define ClusterCol_UnionGs2Path(n,maxn,...) do { CHECK((maxn)>0 && (maxn)<=(n)); solved=(maxn); } while(0)
+#define ClusterCol_UnionGs2Path(owner,n,maxn,...) do { CHECK((maxn)>0 && (maxn)<=(n)); solved=(maxn); } while(0)
 '''
     code += '\n'.join(functions)
     code += r'''
 static void run(int n,int numprocs1,int SCF_iter) {
     int gpusolver2_flag=0,SpinP_switch=1,numprocs0=2*numprocs1;
-    int ClusterCol_gs2_fallback_n=n,firsttime=1,MaxN=-1,is2[32],ie2[32];
-    struct {int n;} ClusterCol_ugrid={n};
+    int MaxN=-1,is2[32],ie2[32];
+    struct {int gs2_fallback_n,firsttime; struct {int n;} ugrid;} fixture={n,1,{n}}, *state=&fixture;
     const char *mode="scf";
     double TZ=8.0;
     solved=0;
@@ -55,7 +56,7 @@ static void run(int n,int numprocs1,int SCF_iter) {
     code += r'''
     CHECK(0);
 diagonalize_finished:
-    CHECK(firsttime==0 && solved==MaxN);
+    CHECK(state->firsttime==0 && solved==MaxN);
     int expected=SCF_iter==1?n:(n<404?n:404),count=0;
     CHECK(MaxN==expected);
     for(int i=0;i<numprocs1;++i) {

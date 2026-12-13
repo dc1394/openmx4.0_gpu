@@ -5,6 +5,7 @@ OpenACC pragmas are ignored on the CPU.  This exercises full-pair and compact
 point-group indexing against an independent long-double quadrature, including
 spin channels, repeated output indices, empty overlaps and group boundaries.
 """
+from native_source import native_source
 import os
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-source = (ROOT / "source/Set_Hamiltonian.c").read_text()
+source = native_source(ROOT / "source/Set_Hamiltonian.c")
 start = source.index("static void Set_Hamiltonian_OTF_DensityPart(")
 depth = 0
 for end in range(source.index('{', start), len(source)):

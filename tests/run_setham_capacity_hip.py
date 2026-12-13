@@ -4,6 +4,7 @@
 Uses the real ragged GPU task packer and verifies its CPU recovery path too.
 Requires an AMD GPU, ROCm, and the application MPI headers.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -119,7 +120,7 @@ def main():
         folder = Path(directory)
         source = folder / "check.c"
         source.write_text(FIXTURE.replace("@SETH_CAPACITY@", function(
-            (ROOT / "source/backends/hip/src/Set_Hamiltonian.c").read_text(), "SetH_capacity_kernel")))
+            native_source(ROOT / "source/Set_Hamiltonian.c", "HIP"), "SetH_capacity_kernel")))
         probe=folder / "task_probe.o"
         subprocess.run([str(args.rocm / "llvm/bin/clang++"),"-std=c++17","-O3",
             "-D__HIP_PLATFORM_AMD__","-ffunction-sections","-fdata-sections",

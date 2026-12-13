@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise both production Force entry points against the real C++ owner."""
+from native_source import native_source
 import os
 from pathlib import Path
 import re
@@ -145,8 +146,8 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix="openmx-force-lifetime-") as directory:
     tmp = Path(directory)
-    for backend, name in (("cuda", "source/Force.c"), ("hip", "source/backends/hip/src/Force.c")):
-        source = (ROOT / name).read_text()
+    for backend in ("cuda", "hip"):
+        source = native_source(ROOT / "source/Force.c", backend)
         arguments = re.search(r"typedef struct \{\s*OpenMXHamiltonianGpuState \*hamiltonian_state;\s*OpenMXDensityGpuState \*density_state;\s*const OpenMXAtomicViews \*atomic;.*?\} ForceArguments;", source, re.S)
         assert arguments, name
         first = source.index("static double Force_Impl(")

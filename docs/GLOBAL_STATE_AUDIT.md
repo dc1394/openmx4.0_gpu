@@ -8,11 +8,11 @@
 共通ヘッダーの供給側を数えるのに対し、ここでは消費側を数えます。
 
 生成物は [利用一覧](GLOBAL_STATE_INVENTORY.md)（Markdown、`tools/audit_global_usage.py` が生成）と
-`docs/global-usage-baseline.json`（ゲート用のベースライン）です。
+CUDA 用の `docs/global-usage-baseline.json`、HIP 用の `docs/global-usage-hip-baseline.json` です。
 
 ## 手法
 
-`tools/audit_global_usage.py` は、NVIDIA ビルドの Makefile が列挙する C の翻訳単位を
+`tools/audit_global_usage.py` は、各バックエンドの Makefile が列挙する C の翻訳単位を
 clang で `-O0 -emit-llvm` にコンパイルし、LLVM IR を関数ごとに走査します。
 `-O0` ではすべてのアクセスが明示的な `load` / `store` になり、`static` は内部リンケージ、
 関数内 `static` は `関数名.変数名` という名前で現れるため、ソースの字面に頼らずに数えられます。
@@ -30,7 +30,8 @@ clang で `-O0 -emit-llvm` にコンパイルし、LLVM IR を関数ごとに走
 `MPI_Comm` のようなハンドルも IR 上はポインタなので、`mpi_comm_level1` の escape は
 実際には読み取りです。分類では escape を書き込みに数えません。
 
-対象外: `.cu` / `.cpp` の翻訳単位、Fortran、`source/backends/hip/` の HIP 版ソース。
+既定では CUDA ビルドを、`--hip-source` 指定時には HIP ビルドを解析します。
+共有ファイルも、それぞれのビルドで有効な分岐を検査します。どちらも `.cu` / `.cpp` と Fortran の本体は解析しません。
 ただし「どの関数からも参照されない」オブジェクトの判定では、これらのソースを
 文字列で検索し、参照があるものを削除候補から外します。
 
@@ -47,23 +48,53 @@ python3 tools/audit_global_usage.py --output build/globals-usage.json \
 ```
 
 ゲートは「減る方向」だけを許します。所有権を移した段階でベースラインを更新してください。
-CI の GitHub Actions には CUDA・MPI・NVHPC のヘッダーが無いので、ゲートはこの計算機で手動で実行します。
+NVIDIA の全体監査にはコンパイラ、MPI と ELPA のヘッダーが必要です。
+CMake の隔離ビルドを使う場合は、実際の ELPA の include ディレクトリを
+`-- -I/path/to/include/elpa_openmp-<version>` として末尾に加えます。
+翻訳に失敗した単位がある場合は監査も失敗します。
 
-## 現状（2026-10-28、`aeadecf0`を基準とする実調和関数変換表の所有権移行後）
+### HIP ビルドとソースの重複検査
 
-| 項目 | 値 |
-| --- | ---: |
-| 解析した翻訳単位 / 関数 | 291 / 3,414 |
-| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 935 |
-| うち、どこかの関数が参照するもの | 929 |
-| うち、どこかの関数が書くもの（直接または中身） | 696 |
-| (関数, オブジェクト) の組 | 12,368 |
-| 共通ヘッダー外で外部リンケージを持つ定義 | 353（`openmx.c` 132、`DFT.c` 79、`Cluster_DFT_ON2.c` 28 …） |
-| ファイルスコープ `static` | 300（第94段階で307から削減; `TRAN_Main_Analysis*.c` 173、`TRAN_RestartFile.c` 31 …、`openmx_env.c` 2） |
-| 関数内 `static` | 277（第94段階で286から削減; `MD_pac.c` 58、`zero_cfrac.c` 54 …） |
-| 環境変数名（全翻訳単位、id 経由の読み取りを含む） | 254 |
-| `getenv` を直接呼ぶ関数（`openmx_env.c` 以外） | 0 |
-| レジストリに無い環境変数名 | 0 |
+`gpu-compile.yml` は ROCm 7.2 コンテナで HIP のビルド用ディレクトリを生成し、
+`gfx942` のジョブで HIP Makefile の `OBJS` に対応する C ファイルを検査します。
+CI での実行例を示します。ELPA は Ubuntu の `libelpa-dev` を使用します。
+
+```sh
+python3 tools/audit_global_usage.py --clang /opt/rocm/llvm/bin/clang \
+    --hip-source build/hip-compile/native/source --jobs 2 --make-arg GEMMUL8_GPU_ARCH=gfx942 \
+    --baseline docs/global-usage-hip-baseline.json --check-no-new \
+    --output build/hip-compile/globals.json -- -I/opt/rocm/include -I/usr/include/elpa $(mpicc --showme:compile)
+python3 tools/check_backend_drift.py
+```
+
+同名の C ファイル 19 組を `source/` に統合しました。大きなデバイス固有ルーチンは
+`source/openmx_*_cuda.h` と `source/backends/hip/include/openmx_*_hip.h` に置き、
+呼び出し元の翻訳単位だけが選択して取り込みます。`check_backend_drift.py` は
+`source/` と `source/backends/hip/src/` に同名の C ファイルがあれば失敗します。
+`tests/test_unified_build.py` で両ビルドが共有元を参照していることも確認します。
+
+## 現状（2026-12-13、`b16c11e3` を基にした共通化後）
+
+HIP の監査範囲を個別実装と定義元の 22 単位から 294 単位に拡張しました。
+同名ファイルの統合前後で、ファイルの移動、力の集約関数の改名、OpenMP の自動採番を
+そろえて比較したところ、従来から監査していた範囲で関数と共通大域変数の参照関係は
+両ビルドとも変わりませんでした。共有ソースを両方で集計するため、列を合算しません。
+
+| 項目 | CUDA | HIP |
+| --- | ---: | ---: |
+| 解析した翻訳単位 / 関数 | 295 / 3,811 | 294 / 4,040 |
+| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 935 | 935 |
+| うち、どこかの関数が参照するもの | 926 | 926 |
+| うち、どこかの関数が書くもの（直接または中身） | 697 | 697 |
+| (関数, オブジェクト) の組 | 12,517 | 12,575 |
+| 共通ヘッダー外で外部リンケージを持つ定義 | 353 | 353 |
+| ファイルスコープ `static` | 295 | 281 |
+| 関数内 `static` | 277 | 276 |
+| 環境変数名（id 経由の読み取りを含む） | 258 | 291 |
+| `getenv` を直接呼ぶ関数（`openmx_env.c` 以外） | 0 | 0 |
+| レジストリに無い環境変数名 | 0 | 0 |
+
+### 以前の移行記録
 
 共通GPU読み取りビューを `openmx_gpu_views.c` から C++17 の `openmx_gpu_views.cpp` へ移しました。
 この監査は C のみを対象とするため、対象が1翻訳単位・5関数減っています。大域変数や関数を
@@ -477,8 +508,8 @@ ScaLAPACK 文脈の 12 個（`bhandle2_2`、`ictxt2_2`、`bhandle2_CWF1`〜`CWF5
   ランク間配布と設定変更は同じ snapshot を通り、ライブラリ向け既定値も snapshot と環境を同時更新します。
   HIP Makefile は全オブジェクトをレジストリヘッダーへ依存させ、id の追加・並び替え時の古い番号の混在を防ぎます。
   HIP でのビルド・実行・回帰の記録は `work/codex_radeon_refactor_20261023/` に保存します。
-- **監査の範囲とベースライン**: レジストリ生成・同期検査は HIP も含みますが、この LLVM 監査の
-  CUDA/C 専用範囲は `scan_sources(..., include_hip=False)` で維持します。同じ範囲の環境名は
+- **2026-10-23 時点の監査範囲とベースライン**　当時はレジストリ生成・同期検査に HIP を含め、LLVM 監査の
+  CUDA/C 専用範囲を `scan_sources(..., include_hip=False)` で維持しました。同じ範囲の環境名は
   従来と同じ251名で、追加・削除とも0でした。共通大域・数値コアの所有権は今回移しておらず、
   設定298個・構造表278個の分類と既存ベースラインを保持します。HIP を解析範囲から外して
   削減した数として報告したものではありません。今後所有権を移した段階で、検証後にベースラインを更新します。

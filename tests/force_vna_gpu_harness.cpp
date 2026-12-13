@@ -48,6 +48,7 @@ static unsigned long long openmx_host_mem_available(){return host_room;}
 static int OpenMX_GpuMemGetInfo(size_t *f,size_t *t){*f=free_room;*t=1ULL<<40;return 0;}
 static void acc_wait_all(){++waits;}
 static void acc_clear_freelists(){++clears;}
+#define Force_upload acc_memcpy_to_device
 static void acc_memcpy_to_device(void *d,const void *s,size_t n){std::memcpy(d,s,n);}
 static void openmx_target_wait(){++waits;}
 static void openmx_target_clear_freelists(){}

@@ -7,6 +7,7 @@ builders must complete matching collectives and retain distributed execution
 under memory pressure. This does not validate CUDA kernels or physical density
 values.
 """
+from native_source import sdk_source
 import os
 from pathlib import Path
 import re
@@ -40,7 +41,7 @@ def typedef(source, name):
     return source[source.rfind("typedef struct {", 0, end):end]
 
 
-source = (ROOT / "source/Set_Density_Grid_GPU.c").read_text()
+source = sdk_source(ROOT / "source/Set_Density_Grid_GPU.c")
 header = (ROOT / "source/openmx_common.h").read_text()
 prefix = r'''
 #define _POSIX_C_SOURCE 200809L

@@ -15,6 +15,7 @@ static int OpenMXGpuDeviceSynchronize(){record(400);return 0;}
 static int OpenMX_GpuMemGetInfo(size_t* free_bytes,size_t* total){*free_bytes=*total=1ULL<<40;return 0;}
 static void acc_wait_all(){++waits;}
 static void acc_clear_freelists(){++clears;}
+#define Force_upload acc_memcpy_to_device
 static void acc_memcpy_to_device(void* d,const void* s,size_t n){std::memcpy(d,s,n);}
 static void openmx_target_wait(){++waits;check(!OpenMXGpuDeviceSynchronize(),"HIP wait");}
 static void openmx_target_clear_freelists(){}

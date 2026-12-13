@@ -19,7 +19,6 @@
 #include "openmx_env.h"
 #include "openmx_orbitals.h"
 #include "openmx_gpu_workers.h"
-#include "openmx_gpu_views.h"
 #include "openmx_gpu_task.h"
 #include "openmx_host_memory.h"
 #include "openmx_host_simd.h"
@@ -27,11 +26,41 @@
 #include <stdint.h>
 #include "mpi.h"
 #include <omp.h>
+#include "openmx_precision.h"
+#if OPENMX_GPU_HIP
+#include "set_hip_default_device_from_local_rank.h"
+#include "orbs_otf_hip.h"
+#include "orbs_otf_state_hip.h"
+
+/***********************************************************************
+   GPU evaluation of the primitive (Cnt_kind==0) basis orbitals.
+
+   The per-point math is the FP64 evaluation of the on-the-fly tiles
+   (orbs_otf_hip.cu, a transcription of the inlined Get_Orbitals of the
+   host loops below without trigonometry or bisection), so the tables
+   equal the FP64 tiles bit for bit; it covers uncontracted bases with
+   L0 <= SOG_L0MAX (the explicit real-harmonic formulas).  Anything else
+   (orbital optimization, L0 >= 4 via ComplexSH) keeps the untouched host
+   path.  The species' tables are those of the tiles; the per-atom
+   staging is one hipMalloc arena, and any device failure falls back to
+   the host loops instead of aborting the run.
+   Disable with OPENMX_ORBS_GRID_GPU=0.
+***********************************************************************/
+
+#define SOG_L0MAX  OTF_L0MAX
+#define SOG_MULMAX OTF_MULMAX
+
+int Set_Orbitals_Grid_OTF_Prepare(OpenMXOrbitalGpuState *orbital_state, const OpenMXAtomicViews *atomic);
+
+/* The primitive orbital rows this file evaluates outside the host loops
+   (on the device or with the Core's host SIMD kernel): uncontracted bases
+   with L0 <= SOG_L0MAX, float tables; the same on every rank. */
+#else
+#include "openmx_gpu_views.h"
 #include <openacc.h>
 #include "set_cuda_default_device_from_local_rank.h"
 #include "orbs_grid_gpu.h"
 #include "openmx_native_resources.h"
-#include "openmx_precision.h"
 
 /***********************************************************************
    GPU evaluation of the primitive (Cnt_kind==0) basis orbitals.
@@ -50,7 +79,7 @@
 #define SOG_MULMAX 8
 
 /* SOG_GpuPair: orbs_grid_gpu.h */
-
+#endif /* OPENMX_GPU_HIP */
 static int SOG_rows_requested(int Cnt_kind)
 {
   int w, L0;
@@ -72,9 +101,20 @@ static int SOG_rows_requested(int Cnt_kind)
   return 1;
 }
 
+#if OPENMX_GPU_HIP
+static int SOG_gpu_requested(int Cnt_kind)
+{
+  if (scf_eigen_lib_flag!=GPUSOLVER || (!openmx_env_flag_at(OPENMX_ENV_GPU, 1))) return 0;
+  return SOG_rows_requested(Cnt_kind);
+}
+#endif
 static int SOG_gpu_eligible(int Cnt_kind)
 {
+#if OPENMX_GPU_HIP
+    return SOG_gpu_requested(Cnt_kind) && gpu_rank_device_usable();
+#else
   return SOG_rows_requested(Cnt_kind) && gpu_rank_device_usable();
+#endif
 }
 
 static size_t SOG_arena_off(size_t *pos, size_t bytes)
@@ -88,6 +128,25 @@ static size_t SOG_arena_off(size_t *pos, size_t bytes)
 /* one shot; the caller has a host fallback */
 static void *SOG_arena_try(size_t bytes)
 {
+#if OPENMX_GPU_HIP
+  void *arena = NULL;
+
+  if (hipMalloc(&arena, bytes) != hipSuccess) arena = NULL;
+  if (arena == NULL) {
+    /* once more after the frees still in flight */
+    (void)hipGetLastError();
+    if (hipDeviceSynchronize() == hipSuccess) (void)0;
+    if (hipMalloc(&arena, bytes) != hipSuccess) arena = NULL;
+    /* the failure is this caller's: a later launch check must not see it */
+    if (arena == NULL) (void)hipGetLastError();
+  }
+  return arena;
+}
+
+#include "openmx_orbital_tables_hip.h"
+
+#pragma omp declare target
+#else
   void *arena = acc_malloc(bytes);
 
   if (arena == NULL) {
@@ -104,6 +163,7 @@ static void *SOG_arena_try(size_t bytes)
    sync).  Shared by the table construction and the on-the-fly tiles of
    the grid integrals (SOG_Device_* below). */
 #pragma acc routine seq
+#endif /* OPENMX_GPU_HIP */
 static void SOG_point_eval(int wan, int no, double gx, double gy, double gz,
                            double ax, double ay, double az, int GNc, int GRc,
                            const double *atvf, const double *rv_all, const double *rwf_all,
@@ -340,7 +400,12 @@ static void SOG_point_eval(int wan, int no, double gx, double gy, double gz,
       for (i1 = 0; i1 < no; i1++) out[i1] = 0.0f;
     }
 }
+#if OPENMX_GPU_HIP
+#pragma omp end declare target
 
+typedef struct {int wan,no,grid,cell;double xyz[3],shift[3];} SOG_CapacityPoint;
+typedef struct {int ng23,ng3,max_no;double frame[9],origin[3];} SOG_CapacityParameters;
+#else
 /* ---------------------------------------------------------------------
    Double-float evaluation of the on-the-fly tiles (the default; the
    FP64 transcription above stays for the tables and for
@@ -467,588 +532,7 @@ static inline SOG_df SOG_radial_df(const float *rw2, int m, int mesh, SOG_df h2,
   return SOG_df_add(SOG_df_mul(y22, t), SOG_df_mul(y12, u));
 }
 
-#pragma acc routine seq
-static void SOG_point_eval_df(int wan, int no, double gx, double gy, double gz,
-                              double ax, double ay, double az, int GNc, int GRc,
-                              const double *atvf, const double *rv_all, const double *rwf_all,
-                              const float *rwd_all, const float *mcd_all, const float *spl,
-                              const size_t *rv_off, const size_t *rwf_base,
-                              const int *sp_mesh, const int *sp_maxl, const int *sp_nb,
-                              int ng23, int ng3,
-                              double g11, double g12, double g13,
-                              double g21, double g22, double g23,
-                              double g31, double g32, double g33,
-                              double org1, double org2, double org3,
-                              float *out)
-{
-    /* Get_Grid_XYZ in FP64: the small difference of large coordinates */
-    const int n1 = GNc / ng23;
-    const int n2 = (GNc - n1 * ng23) / ng3;
-    const int n3 = GNc - n1 * ng23 - n2 * ng3;
-
-    const double x = ((double)n1 * g11 + (double)n2 * g21 + (double)n3 * g31 + org1)
-                     + atvf[3 * (size_t)GRc + 0] - gx - ax;
-    const double y = ((double)n1 * g12 + (double)n2 * g22 + (double)n3 * g32 + org2)
-                     + atvf[3 * (size_t)GRc + 1] - gy - ay;
-    const double z = ((double)n1 * g13 + (double)n2 * g23 + (double)n3 * g33 + org3)
-                     + atvf[3 * (size_t)GRc + 2] - gz - az;
-
-    const int mesh = sp_mesh[wan];
-    const int maxl = sp_maxl[wan];
-    const double *rv = rv_all + rv_off[wan];
-    const float *mcd = mcd_all + SOG_MCD_STRIDE * rv_off[wan];
-    const SOG_df one = SOG_df_mk(1.0f, 0.0f), zero = SOG_df_mk(0.0f, 0.0f);
-    const SOG_df xd = SOG_df_dbl(x), yd = SOG_df_dbl(y), zd = SOG_df_dbl(z);
-    const SOG_df dum = SOG_df_add(SOG_df_mul(xd, xd), SOG_df_mul(yd, yd));
-    const SOG_df r = SOG_df_sqrt(SOG_df_add(dum, SOG_df_mul(zd, zd)));
-    const SOG_df r1 = SOG_df_sqrt(dum);
-    const double R = (double)r.hi + (double)r.lo;
-    const double R1 = (double)r1.hi + (double)r1.lo;
-    SOG_df siQ, coQ, siP, coP;
-    SOG_df h2, dum1, dum2, dum3, dum4, y1, y2, y12, y22;
-    size_t rrow;
-    int m, Mul0, i1;
-
-    if (rv[mesh - 1] < R) {
-      /* outside the PAO mesh: every orbital is zero */
-      for (i1 = 0; i1 < no; i1++) out[i1] = 0.0f;
-      return;
-    }
-    if (R < rv[0]) {
-      /* inside the first mesh point: the cubic extrapolation, in FP64 */
-      SOG_point_eval(wan, no, gx, gy, gz, ax, ay, az, GNc, GRc, atvf, rv_all, rwf_all, rv_off, rwf_base,
-                     sp_mesh, sp_maxl, sp_nb, ng23, ng3, g11, g12, g13, g21, g22, g23, g31, g32, g33,
-                     org1, org2, org3, out);
-      return;
-    }
-
-    /* xyz2spherical without the angles (see SOG_point_eval) */
-    {
-      const double Min_r = 10e-15;
-
-      if (Min_r <= R) {
-        if (R < fabs(z)) { coQ = SOG_df_mk(z < 0.0 ? -1.0f : 1.0f, 0.0f); siQ = zero; }
-        else {
-          const SOG_df ir = SOG_df_div(one, r);
-          coQ = SOG_df_mul(zd, ir);
-          siQ = SOG_df_mul(r1, ir);
-        }
-        if (Min_r <= R1) {
-          if (R1 < fabs(y)) { siP = SOG_df_mk(y < 0.0 ? -1.0f : 1.0f, 0.0f); coP = zero; }
-          else {
-            const SOG_df ir1 = SOG_df_div(one, r1);
-            siP = SOG_df_mul(yd, ir1);
-            coP = SOG_df_mul(xd, ir1);
-          }
-        }
-        else {
-          siP = zero;
-          coP = one;
-        }
-      }
-      else {
-        coQ = zero;
-        siQ = one;
-        siP = zero;
-        coP = one;
-      }
-    }
-
-    /* the first mesh index with rv[m] >= R: an FP32 estimate from the
-       logarithmic mesh, then the exact neighbours (FP64 compares) */
-    {
-      const float x0 = spl[2 * wan], dx = spl[2 * wan + 1];
-
-      m = (int)((logf(r.hi) - x0) / dx) + 1;
-      if (m < 1) m = 1;
-      if (mesh - 1 < m) m = mesh - 1;
-      while (1 < m && R <= rv[m - 1]) m--;
-      while (m < mesh - 1 && rv[m] < R) m++;
-    }
-    {
-      const float *mc = mcd + SOG_MCD_STRIDE * m;
-      const SOG_df rvm1 = SOG_df_mk(mc[-SOG_MCD_STRIDE], mc[-SOG_MCD_STRIDE + 1]);
-
-      h2 = SOG_df_mk(mc[2], mc[3]);
-      dum1 = SOG_df_mk(mc[4], mc[5]);
-      dum2 = SOG_df_mk(mc[6], mc[7]);
-      dum3 = SOG_df_mk(mc[8], mc[9]);
-      dum4 = SOG_df_mk(mc[10], mc[11]);
-      y1 = SOG_df_div(SOG_df_sub(r, rvm1), h2);
-      y2 = SOG_df_sub(y1, one);
-      y12 = SOG_df_mul(y1, y1);
-      y22 = SOG_df_mul(y2, y2);
-    }
-
-    /* Chi = RF * AF per (L0, Mul0, M0), in the order of SOG_point_eval */
-    rrow = rwf_base[wan];
-    i1 = 0;
-    {
-      const int nb = sp_nb[wan * (SOG_L0MAX + 1) + 0];
-      const SOG_df c00 = SOG_df_mk(0.282094806432724f, -1.4658845692849809e-08f);
-
-      for (Mul0 = 0; Mul0 < nb; Mul0++) {
-        const SOG_df RF = SOG_radial_df(rwd_all + 2 * rrow, m, mesh, h2, dum1, dum2, dum3, dum4, y1, y2, y12, y22);
-        rrow += (size_t)mesh;
-        out[i1++] = SOG_df_mul(RF, c00).hi;
-      }
-    }
-    if (1 <= maxl) {
-      const int nb = sp_nb[wan * (SOG_L0MAX + 1) + 1];
-      const SOG_df c1 = SOG_df_mk(0.48860251903533936f, -7.1324195438648985e-09f);
-      const SOG_df d = SOG_df_mul(c1, siQ);
-      const SOG_df A0 = SOG_df_mul(d, coP);
-      const SOG_df A1 = SOG_df_mul(d, siP);
-      const SOG_df A2 = SOG_df_mul(c1, coQ);
-
-      for (Mul0 = 0; Mul0 < nb; Mul0++) {
-        const SOG_df RF = SOG_radial_df(rwd_all + 2 * rrow, m, mesh, h2, dum1, dum2, dum3, dum4, y1, y2, y12, y22);
-        rrow += (size_t)mesh;
-        out[i1 + 0] = SOG_df_mul(RF, A0).hi;
-        out[i1 + 1] = SOG_df_mul(RF, A1).hi;
-        out[i1 + 2] = SOG_df_mul(RF, A2).hi;
-        i1 += 3;
-      }
-    }
-    if (2 <= maxl) {
-      const int nb = sp_nb[wan * (SOG_L0MAX + 1) + 2];
-      const SOG_df c20 = SOG_df_mk(0.946174681186676f, 1.4570884054876387e-08f);
-      const SOG_df c21 = SOG_df_mk(0.31539157032966614f, -5.077146258969378e-09f);
-      const SOG_df c22 = SOG_df_mk(0.5462742447853088f, -2.948926791646045e-08f);
-      const SOG_df c23 = SOG_df_mk(1.0925484895706177f, -5.89785358329209e-08f);
-      const SOG_df s2 = SOG_df_mul(siQ, siQ);
-      const SOG_df d2 = SOG_df_mul(c23, SOG_df_mul(siQ, coQ));
-      const SOG_df A0 = SOG_df_sub(SOG_df_mul(c20, SOG_df_mul(coQ, coQ)), c21);
-      const SOG_df A1 = SOG_df_mul(SOG_df_mul(c22, s2), SOG_df_sub(one, SOG_df_mulf(SOG_df_mul(siP, siP), 2.0f)));
-      const SOG_df A2 = SOG_df_mul(SOG_df_mul(c23, s2), SOG_df_mul(siP, coP));
-      const SOG_df A3 = SOG_df_mul(d2, coP);
-      const SOG_df A4 = SOG_df_mul(d2, siP);
-
-      for (Mul0 = 0; Mul0 < nb; Mul0++) {
-        const SOG_df RF = SOG_radial_df(rwd_all + 2 * rrow, m, mesh, h2, dum1, dum2, dum3, dum4, y1, y2, y12, y22);
-        rrow += (size_t)mesh;
-        out[i1 + 0] = SOG_df_mul(RF, A0).hi;
-        out[i1 + 1] = SOG_df_mul(RF, A1).hi;
-        out[i1 + 2] = SOG_df_mul(RF, A2).hi;
-        out[i1 + 3] = SOG_df_mul(RF, A3).hi;
-        out[i1 + 4] = SOG_df_mul(RF, A4).hi;
-        i1 += 5;
-      }
-    }
-    if (3 <= maxl) {
-      const int nb = sp_nb[wan * (SOG_L0MAX + 1) + 3];
-      const SOG_df c30 = SOG_df_mk(0.37317633628845215f, -3.6983360818254596e-09f);
-      const SOG_df c31 = SOG_df_mk(0.4570457935333252f, 5.931140911741295e-09f);
-      const SOG_df c33 = SOG_df_mk(1.4453057050704956f, 1.6249783740818202e-08f);
-      const SOG_df c34 = SOG_df_mk(2.890611410140991f, 3.249955682349537e-08f);
-      const SOG_df c35 = SOG_df_mk(0.5900436043739319f, -1.4447287810526177e-08f);
-      const SOG_df cQ2 = SOG_df_mul(coQ, coQ);
-      const SOG_df sQ2 = SOG_df_mul(siQ, siQ);
-      const SOG_df sQ3 = SOG_df_mul(sQ2, siQ);
-      const SOG_df cP2 = SOG_df_mul(coP, coP);
-      const SOG_df sP2 = SOG_df_mul(siP, siP);
-      const SOG_df five_cQ2_m1 = SOG_df_sub(SOG_df_mulf(cQ2, 5.0f), one);
-      const SOG_df A0 = SOG_df_mul(c30, SOG_df_mul(coQ, SOG_df_sub(SOG_df_mulf(cQ2, 5.0f), SOG_df_mk(3.0f, 0.0f))));
-      const SOG_df A1 = SOG_df_mul(c31, SOG_df_mul(SOG_df_mul(coP, siQ), five_cQ2_m1));
-      const SOG_df A2 = SOG_df_mul(c31, SOG_df_mul(SOG_df_mul(siP, siQ), five_cQ2_m1));
-      const SOG_df A3 = SOG_df_mul(c33, SOG_df_mul(SOG_df_mul(sQ2, coQ), SOG_df_sub(cP2, sP2)));
-      const SOG_df A4 = SOG_df_mul(c34, SOG_df_mul(SOG_df_mul(sQ2, coQ), SOG_df_mul(siP, coP)));
-      const SOG_df A5 = SOG_df_mul(c35, SOG_df_mul(sQ3, SOG_df_mul(coP, SOG_df_sub(SOG_df_mulf(cP2, 4.0f), SOG_df_mk(3.0f, 0.0f)))));
-      const SOG_df A6 = SOG_df_mul(c35, SOG_df_mul(sQ3, SOG_df_mul(siP, SOG_df_sub(SOG_df_mk(3.0f, 0.0f), SOG_df_mulf(sP2, 4.0f)))));
-
-      for (Mul0 = 0; Mul0 < nb; Mul0++) {
-        const SOG_df RF = SOG_radial_df(rwd_all + 2 * rrow, m, mesh, h2, dum1, dum2, dum3, dum4, y1, y2, y12, y22);
-        rrow += (size_t)mesh;
-        out[i1 + 0] = SOG_df_mul(RF, A0).hi;
-        out[i1 + 1] = SOG_df_mul(RF, A1).hi;
-        out[i1 + 2] = SOG_df_mul(RF, A2).hi;
-        out[i1 + 3] = SOG_df_mul(RF, A3).hi;
-        out[i1 + 4] = SOG_df_mul(RF, A4).hi;
-        out[i1 + 5] = SOG_df_mul(RF, A5).hi;
-        out[i1 + 6] = SOG_df_mul(RF, A6).hi;
-        i1 += 7;
-      }
-    }
-}
-
-/* One launch evaluates every grid point of one atom (part 1:
-   single_pair && identity_idx, pairs[0] describes the atom itself) or
-   every overlap point of all remote neighbours of one atom (part 2). */
-static void SOG_gpu_eval(int npts, int identity_idx, int single_pair,
-                         const int *nog, const int *ppr, const SOG_GpuPair *pairs,
-                         const int *gla, const int *cla, const double *atvf,
-                         const double *rv_all, const double *rwf_all,
-                         const size_t *rv_off, const size_t *rwf_base,
-                         const int *sp_mesh, const int *sp_maxl, const int *sp_nb,
-                         int ng23, int ng3,
-                         double g11, double g12, double g13,
-                         double g21, double g22, double g23,
-                         double g31, double g32, double g33,
-                         double org1, double org2, double org3,
-                         float *chi)
-{
-  int ip;
-#pragma acc parallel loop gang vector vector_length(128) \
-  deviceptr(nog, ppr, pairs, gla, cla, atvf, rv_all, rwf_all, rv_off, rwf_base, \
-            sp_mesh, sp_maxl, sp_nb, chi)
-  for (ip = 0; ip < npts; ip++) {
-    const int pair = (single_pair ? 0 : ppr[ip]);
-    const SOG_GpuPair pr = pairs[pair];
-    const int Nc = (identity_idx ? ip : nog[ip]);
-    float *out = chi + pr.out + (size_t)(ip - pr.pt0) * (size_t)pr.no;
-    SOG_point_eval(pr.wan, pr.no, pr.gx, pr.gy, pr.gz, pr.ax, pr.ay, pr.az, gla[Nc], cla[Nc],
-                   atvf, rv_all, rwf_all, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb,
-                   ng23, ng3, g11, g12, g13, g21, g22, g23, g31, g32, g33, org1, org2, org3, out);
-  }
-}
-/* returns 1 when the whole update ran on the device; 0 keeps the host path */
-static int Set_Orbitals_Grid_GPU_Part(const OpenMXAtomicViews *atomic, int first, int last, int myid)
-{
-  static _Thread_local int fail_notice_done = 0, active_notice_done = 0;
-  int Mc_AN, Gc_AN, Cwan, h_AN, Gh_AN, Hwan, Rnh, NO0, NO1;
-  int w, L0, Mul0, i, npair_cap;
-  size_t max_pts = 0, max_chi = 0, max_fpts = 0, max_fchi = 0;
-  size_t rv_cnt = 0, rwf_cnt = 0, atv_rows, r, cnt;
-  size_t *rv_off_h = NULL, *rwf_base_h = NULL;
-  int *sp_mesh_h = NULL, *sp_maxl_h = NULL, *sp_nb_h = NULL;
-  double *pao_rv = NULL, *pao_rwf = NULL, *atv_flat = NULL;
-  float *chi_host = NULL;
-  int *ppr_host = NULL, *pair_hAN = NULL;
-  SOG_GpuPair *pair_host = NULL;
-  unsigned char *arena = NULL;
-  size_t pos = 0, arena_bytes;
-  size_t o_rv, o_rwf, o_rvo, o_rwb, o_spm, o_spx, o_spb, o_atv;
-  size_t o_gla, o_cla, o_nog, o_ppr, o_prs, o_chi;
-  double Stime_atom, Etime_atom;
-
-  const int ng23 = Ngrid2 * Ngrid3;
-  const int ng3 = Ngrid3;
-  const double g11 = gtv[1][1], g12 = gtv[1][2], g13 = gtv[1][3];
-  const double g21 = gtv[2][1], g22 = gtv[2][2], g23 = gtv[2][3];
-  const double g31 = gtv[3][1], g32 = gtv[3][2], g33 = gtv[3][3];
-  const double org1 = Grid_Origin[1], org2 = Grid_Origin[2], org3 = Grid_Origin[3];
-
-
-  /* ---- per-atom staging maxima ---- */
-
-  npair_cap = 0;
-  for (Mc_AN = first; Mc_AN < last; Mc_AN++) {
-    size_t fpts = 0, fchi = 0;
-    int npair = 0;
-
-    Gc_AN = M2G[Mc_AN];
-    Cwan = WhatSpecies[Gc_AN];
-    NO0 = atomic->species.orbitals[Cwan];
-
-    if (max_pts < (size_t)GridN_Atom[Gc_AN]) max_pts = (size_t)GridN_Atom[Gc_AN];
-    cnt = (size_t)GridN_Atom[Gc_AN] * (size_t)NO0;
-    if (max_chi < cnt) max_chi = cnt;
-
-    for (h_AN = 0; h_AN <= FNAN[Gc_AN]; h_AN++) {
-      Gh_AN = natn[Gc_AN][h_AN];
-      if (G2ID[Gh_AN] != myid && 0 < NumOLG[Mc_AN][h_AN]) {
-        NO1 = atomic->species.orbitals[WhatSpecies[Gh_AN]];
-        fpts += (size_t)NumOLG[Mc_AN][h_AN];
-        fchi += (size_t)NumOLG[Mc_AN][h_AN] * (size_t)NO1;
-        npair++;
-      }
-    }
-    if (max_fpts < fpts) max_fpts = fpts;
-    if (max_fchi < fchi) max_fchi = fchi;
-    if (npair_cap < npair) npair_cap = npair;
-  }
-  if (npair_cap < 1) npair_cap = 1;
-
-  /* ---- flatten the PAO radial tables and atv ---- */
-
-  rv_off_h = (size_t*)malloc(sizeof(size_t) * (size_t)(SpeciesNum + 1));
-  rwf_base_h = (size_t*)malloc(sizeof(size_t) * (size_t)(SpeciesNum + 1));
-  sp_mesh_h = (int*)malloc(sizeof(int) * (size_t)SpeciesNum);
-  sp_maxl_h = (int*)malloc(sizeof(int) * (size_t)SpeciesNum);
-  sp_nb_h = (int*)malloc(sizeof(int) * (size_t)SpeciesNum * (SOG_L0MAX + 1));
-
-  if (rv_off_h == NULL || rwf_base_h == NULL || sp_mesh_h == NULL ||
-      sp_maxl_h == NULL || sp_nb_h == NULL) goto host_fallback;
-
-  for (w = 0; w < SpeciesNum; w++) {
-    rv_off_h[w] = rv_cnt;
-    rwf_base_h[w] = rwf_cnt;
-    sp_mesh_h[w] = atomic->species.pao_mesh[w];
-    sp_maxl_h[w] = atomic->species.basis_lmax[w];
-    for (L0 = 0; L0 <= SOG_L0MAX; L0++) {
-      int nb = (L0 <= atomic->species.basis_lmax[w] ? atomic->species.basis[(size_t)(w)*atomic->species.angular_channels+(L0)] : 0);
-
-      sp_nb_h[w * (SOG_L0MAX + 1) + L0] = nb;
-      rwf_cnt += (size_t)nb * (size_t)atomic->species.pao_mesh[w];
-    }
-    rv_cnt += (size_t)atomic->species.pao_mesh[w];
-  }
-  rv_off_h[SpeciesNum] = rv_cnt;
-  rwf_base_h[SpeciesNum] = rwf_cnt;
-
-  pao_rv = (double*)malloc(sizeof(double) * (rv_cnt == 0 ? 1 : rv_cnt));
-  pao_rwf = (double*)malloc(sizeof(double) * (rwf_cnt == 0 ? 1 : rwf_cnt));
-  atv_rows = (size_t)TCpyCell + 1;
-  atv_flat = (double*)malloc(sizeof(double) * atv_rows * 3);
-  chi_host = (float*)malloc(sizeof(float) * ((max_chi < max_fchi ? max_fchi : max_chi) == 0 ? 1 :
-                                             (max_chi < max_fchi ? max_fchi : max_chi)));
-  ppr_host = (int*)malloc(sizeof(int) * (max_fpts == 0 ? 1 : max_fpts));
-  pair_hAN = (int*)malloc(sizeof(int) * (size_t)npair_cap);
-  pair_host = (SOG_GpuPair*)malloc(sizeof(SOG_GpuPair) * (size_t)npair_cap);
-
-  if (pao_rv == NULL || pao_rwf == NULL || atv_flat == NULL || chi_host == NULL ||
-      ppr_host == NULL || pair_hAN == NULL || pair_host == NULL) goto host_fallback;
-
-  for (w = 0; w < SpeciesNum; w++) {
-    size_t rpos = rwf_base_h[w];
-
-    for (i = 0; i < atomic->species.pao_mesh[w]; i++) {
-      pao_rv[rv_off_h[w] + (size_t)i] = openmx_radial_row2(&atomic->pao_radii,w)[i];
-    }
-    for (L0 = 0; L0 <= atomic->species.basis_lmax[w]; L0++) {
-      for (Mul0 = 0; Mul0 < atomic->species.basis[(size_t)(w)*atomic->species.angular_channels+(L0)]; Mul0++) {
-        for (i = 0; i < atomic->species.pao_mesh[w]; i++) {
-          pao_rwf[rpos++] = openmx_radial_row4(&atomic->orbitals,w,L0,Mul0)[i];
-        }
-      }
-    }
-  }
-
-  for (r = 0; r < atv_rows; r++) {
-    atv_flat[3 * r + 0] = atv[r][1];
-    atv_flat[3 * r + 1] = atv[r][2];
-    atv_flat[3 * r + 2] = atv[r][3];
-  }
-
-  /* ---- one arena claim covers the whole footprint ---- */
-
-  o_rv = SOG_arena_off(&pos, sizeof(double) * (rv_cnt == 0 ? 1 : rv_cnt));
-  o_rwf = SOG_arena_off(&pos, sizeof(double) * (rwf_cnt == 0 ? 1 : rwf_cnt));
-  o_rvo = SOG_arena_off(&pos, sizeof(size_t) * (size_t)(SpeciesNum + 1));
-  o_rwb = SOG_arena_off(&pos, sizeof(size_t) * (size_t)(SpeciesNum + 1));
-  o_spm = SOG_arena_off(&pos, sizeof(int) * (size_t)SpeciesNum);
-  o_spx = SOG_arena_off(&pos, sizeof(int) * (size_t)SpeciesNum);
-  o_spb = SOG_arena_off(&pos, sizeof(int) * (size_t)SpeciesNum * (SOG_L0MAX + 1));
-  o_atv = SOG_arena_off(&pos, sizeof(double) * atv_rows * 3);
-  o_gla = SOG_arena_off(&pos, sizeof(int) * (max_pts == 0 ? 1 : max_pts));
-  o_cla = SOG_arena_off(&pos, sizeof(int) * (max_pts == 0 ? 1 : max_pts));
-  o_nog = SOG_arena_off(&pos, sizeof(int) * (max_fpts == 0 ? 1 : max_fpts));
-  o_ppr = SOG_arena_off(&pos, sizeof(int) * (max_fpts == 0 ? 1 : max_fpts));
-  o_prs = SOG_arena_off(&pos, sizeof(SOG_GpuPair) * (size_t)npair_cap);
-  cnt = (max_chi < max_fchi ? max_fchi : max_chi);
-  o_chi = SOG_arena_off(&pos, sizeof(float) * (cnt == 0 ? 1 : cnt));
-  arena_bytes = pos;
-
-  arena = (unsigned char*)SOG_arena_try(arena_bytes);
-  if (arena == NULL) {
-    if (!fail_notice_done && 2 <= level_stdout) {
-      fail_notice_done = 1;
-      fprintf(stderr,
-              "Set_Orbitals_Grid: %.1f MiB of device staging unavailable; trying distributed capacity recovery.\n",
-              (double)arena_bytes / (1024.0 * 1024.0));
-      fflush(stderr);
-    }
-    goto host_fallback;
-  }
-
-  acc_memcpy_to_device(arena + o_rv, pao_rv, sizeof(double) * (rv_cnt == 0 ? 1 : rv_cnt));
-  acc_memcpy_to_device(arena + o_rwf, pao_rwf, sizeof(double) * (rwf_cnt == 0 ? 1 : rwf_cnt));
-  acc_memcpy_to_device(arena + o_rvo, rv_off_h, sizeof(size_t) * (size_t)(SpeciesNum + 1));
-  acc_memcpy_to_device(arena + o_rwb, rwf_base_h, sizeof(size_t) * (size_t)(SpeciesNum + 1));
-  acc_memcpy_to_device(arena + o_spm, sp_mesh_h, sizeof(int) * (size_t)SpeciesNum);
-  acc_memcpy_to_device(arena + o_spx, sp_maxl_h, sizeof(int) * (size_t)SpeciesNum);
-  acc_memcpy_to_device(arena + o_spb, sp_nb_h, sizeof(int) * (size_t)SpeciesNum * (SOG_L0MAX + 1));
-  acc_memcpy_to_device(arena + o_atv, atv_flat, sizeof(double) * atv_rows * 3);
-
-  {
-    const int *d_gla = (const int*)(const void*)(arena + o_gla);
-    const int *d_cla = (const int*)(const void*)(arena + o_cla);
-    const int *d_nog = (const int*)(const void*)(arena + o_nog);
-    const int *d_ppr = (const int*)(const void*)(arena + o_ppr);
-    const SOG_GpuPair *d_prs = (const SOG_GpuPair*)(const void*)(arena + o_prs);
-    const double *d_atv = (const double*)(const void*)(arena + o_atv);
-    const double *d_rv = (const double*)(const void*)(arena + o_rv);
-    const double *d_rwf = (const double*)(const void*)(arena + o_rwf);
-    const size_t *d_rvo = (const size_t*)(const void*)(arena + o_rvo);
-    const size_t *d_rwb = (const size_t*)(const void*)(arena + o_rwb);
-    const int *d_spm = (const int*)(const void*)(arena + o_spm);
-    const int *d_spx = (const int*)(const void*)(arena + o_spx);
-    const int *d_spb = (const int*)(const void*)(arena + o_spb);
-    float *d_chi = (float*)(void*)(arena + o_chi);
-
-    for (Mc_AN = first; Mc_AN < last; Mc_AN++) {
-
-      int npts, npair;
-      size_t fpts, fchi;
-
-      dtime(&Stime_atom);
-
-      Gc_AN = M2G[Mc_AN];
-      Cwan = WhatSpecies[Gc_AN];
-      NO0 = atomic->species.orbitals[Cwan];
-      npts = GridN_Atom[Gc_AN];
-
-      /* ---- part 1: the atom's own orbitals on its grid ---- */
-
-      if (0 < npts) {
-
-        int Nc;
-
-        acc_memcpy_to_device((void*)d_gla, GridListAtom[Mc_AN], sizeof(int) * (size_t)npts);
-        acc_memcpy_to_device((void*)d_cla, CellListAtom[Mc_AN], sizeof(int) * (size_t)npts);
-
-        pair_host[0].wan = Cwan;
-        pair_host[0].no = NO0;
-        pair_host[0].pt0 = 0;
-        pair_host[0].pad = 0;
-        pair_host[0].out = 0;
-        pair_host[0].gx = Gxyz[Gc_AN][1];
-        pair_host[0].gy = Gxyz[Gc_AN][2];
-        pair_host[0].gz = Gxyz[Gc_AN][3];
-        pair_host[0].ax = 0.0;
-        pair_host[0].ay = 0.0;
-        pair_host[0].az = 0.0;
-        acc_memcpy_to_device((void*)d_prs, pair_host, sizeof(SOG_GpuPair));
-
-        SOG_gpu_eval(npts, 1, 1, d_nog, d_ppr, d_prs, d_gla, d_cla, d_atv,
-                     d_rv, d_rwf, d_rvo, d_rwb, d_spm, d_spx, d_spb,
-                     ng23, ng3, g11, g12, g13, g21, g22, g23, g31, g32, g33,
-                     org1, org2, org3, d_chi);
-
-        acc_memcpy_from_device(chi_host, d_chi, sizeof(float) * (size_t)npts * (size_t)NO0);
-
-#pragma omp parallel for if(!omp_in_parallel()) private(i)
-        for (Nc = 0; Nc < npts; Nc++) {
-          const float *src = chi_host + (size_t)Nc * (size_t)NO0;
-          Type_Orbs_Grid *dst = Orbs_Grid[Mc_AN][Nc];
-
-          for (i = 0; i < NO0; i++) dst[i] = src[i];
-        }
-      }
-
-      /* ---- part 2: remote neighbours on the shared grid points ---- */
-
-      npair = 0;
-      fpts = 0;
-      fchi = 0;
-      for (h_AN = 0; h_AN <= FNAN[Gc_AN]; h_AN++) {
-
-        Gh_AN = natn[Gc_AN][h_AN];
-
-        if (G2ID[Gh_AN] != myid && 0 < NumOLG[Mc_AN][h_AN]) {
-
-          const int nolg = NumOLG[Mc_AN][h_AN];
-          size_t k;
-
-          Rnh = ncn[Gc_AN][h_AN];
-          Hwan = WhatSpecies[Gh_AN];
-          NO1 = atomic->species.orbitals[Hwan];
-
-          pair_host[npair].wan = Hwan;
-          pair_host[npair].no = NO1;
-          pair_host[npair].pt0 = (int)fpts;
-          pair_host[npair].pad = 0;
-          pair_host[npair].out = fchi;
-          pair_host[npair].gx = Gxyz[Gh_AN][1];
-          pair_host[npair].gy = Gxyz[Gh_AN][2];
-          pair_host[npair].gz = Gxyz[Gh_AN][3];
-          pair_host[npair].ax = atv[Rnh][1];
-          pair_host[npair].ay = atv[Rnh][2];
-          pair_host[npair].az = atv[Rnh][3];
-          pair_hAN[npair] = h_AN;
-
-          acc_memcpy_to_device((void*)(d_nog + fpts), GListTAtoms1[Mc_AN][h_AN],
-                               sizeof(int) * (size_t)nolg);
-          for (k = 0; k < (size_t)nolg; k++) ppr_host[fpts + k] = npair;
-
-          fpts += (size_t)nolg;
-          fchi += (size_t)nolg * (size_t)NO1;
-          npair++;
-        }
-      }
-
-      if (0 < npair) {
-
-        int p;
-
-        acc_memcpy_to_device((void*)d_ppr, ppr_host, sizeof(int) * fpts);
-        acc_memcpy_to_device((void*)d_prs, pair_host, sizeof(SOG_GpuPair) * (size_t)npair);
-
-        SOG_gpu_eval((int)fpts, 0, 0, d_nog, d_ppr, d_prs, d_gla, d_cla, d_atv,
-                     d_rv, d_rwf, d_rvo, d_rwb, d_spm, d_spx, d_spb,
-                     ng23, ng3, g11, g12, g13, g21, g22, g23, g31, g32, g33,
-                     org1, org2, org3, d_chi);
-
-        acc_memcpy_from_device(chi_host, d_chi, sizeof(float) * fchi);
-
-        for (p = 0; p < npair; p++) {
-
-          const int nolg = NumOLG[Mc_AN][pair_hAN[p]];
-          const float *base = chi_host + pair_host[p].out;
-          Type_Orbs_Grid **dst_rows = Orbs_Grid_FNAN[Mc_AN][pair_hAN[p]];
-          int Nog, j;
-
-          NO1 = pair_host[p].no;
-
-#pragma omp parallel for if(!omp_in_parallel()) private(j)
-          for (Nog = 0; Nog < nolg; Nog++) {
-            const float *src = base + (size_t)Nog * (size_t)NO1;
-            Type_Orbs_Grid *dst = dst_rows[Nog];
-
-            for (j = 0; j < NO1; j++) dst[j] = src[j];
-          }
-        }
-      }
-
-      dtime(&Etime_atom);
-      time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
-    }
-  }
-
-  acc_free(arena);
-  /* return the arena to CUDA instead of the process-local freelist, so
-     the other ranks sharing this device can actually use the memory */
-  if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
-  free(rv_off_h); free(rwf_base_h); free(sp_mesh_h); free(sp_maxl_h); free(sp_nb_h);
-  free(pao_rv); free(pao_rwf); free(atv_flat); free(chi_host);
-  free(ppr_host); free(pair_hAN); free(pair_host);
-
-  if (!active_notice_done) {
-    active_notice_done = 1;
-    if (openmx_env_flag_at(OPENMX_ENV_ORBS_GRID_GPU_VERBOSE, 0) && myid == Host_ID) {
-      fprintf(stderr, "Set_Orbitals_Grid: GPU path active\n");
-      fflush(stderr);
-    }
-  }
-  return 1;
-
-host_fallback:
-  free(rv_off_h); free(rwf_base_h); free(sp_mesh_h); free(sp_maxl_h); free(sp_nb_h);
-  free(pao_rv); free(pao_rwf); free(atv_flat); free(chi_host);
-  free(ppr_host); free(pair_hAN); free(pair_host);
-  return 0;
-}
-
-
-
-
-
-typedef struct {
-  OpenMXGpuWorkers workers;
-  const OpenMXAtomicViews *atomic;
-  int myid;
-} SOG_TableWork;
-
-static int SOG_table_worker(void *opaque, int worker, int phase)
-{
-  SOG_TableWork *work=(SOG_TableWork*)opaque;
-  if (phase!=OPENMX_GPU_WORKER_EXECUTE) return 1;
-  const int first=1+(int)openmx_gpu_worker_cut(work->workers.items,worker,work->workers.count);
-  const int last=1+(int)openmx_gpu_worker_cut(work->workers.items,worker+1,work->workers.count);
-  /* Disjoint atoms, with overwrite semantics. A failed staging claim
-     leaves the original whole-table CPU overwrite as a valid fallback. */
-  return Set_Orbitals_Grid_GPU_Part(work->atomic, first,last,work->myid);
-}
+#include "openmx_orbital_tables_cuda.h"
 
 /* the Core's host kernel reads the same point and frame records */
 typedef OpenMXOrbitalsPoint SOG_CapacityPoint;
@@ -1075,6 +559,7 @@ static int SOG_host_points(const SOG_CapacityParameters *p,const SOG_CapacityPoi
   }
   return ok;
 }
+#endif /* OPENMX_GPU_HIP */
 static void SOG_capacity_kernel(size_t first,size_t n,const void *parameters,void *const v[],int gpu)
 {
   (void)first;const SOG_CapacityParameters *p=parameters;
@@ -1087,8 +572,12 @@ static void SOG_capacity_kernel(size_t first,size_t n,const void *parameters,voi
   const double *rv=v[1],*rwf=v[2],*translations=v[3];
   const size_t *rvo=v[4],*rwbo=v[5];const int *mesh=v[6],*maxl=v[7],*nb=v[8];
   float *out=v[9];
+#if OPENMX_GPU_HIP
+#pragma omp target teams distribute parallel for thread_limit(128) is_device_ptr(points,rv,rwf,translations,rvo,rwbo,mesh,maxl,nb,out) if(gpu)
+#else
   if(!gpu && SOG_host_points(p,points,n,rv,rwf,translations,rvo,rwbo,mesh,maxl,nb,out))return;
 #pragma acc parallel loop gang vector vector_length(128) deviceptr(points,rv,rwf,translations,rvo,rwbo,mesh,maxl,nb,out) if(gpu)
+#endif
   for (size_t i=0;i<n;i++) {
     SOG_CapacityPoint q=points[i];
     for (int j=q.no;j<max_no;j++) out[i*max_no+j]=0;
@@ -1098,6 +587,16 @@ static void SOG_capacity_kernel(size_t first,size_t n,const void *parameters,voi
   }
 }
 
+#if OPENMX_GPU_HIP
+/* Every orbital row of this rank straight from the Core's segment kernel
+   (Kokkos::simd, bitwise SOG_point_eval), for a rank whose rows are pending
+   (the preflight voted for the host, the device is unusable, or the device
+   part failed): one segment per atom grid and per overlap with an atom of
+   another rank, cut into pieces for the threads, written into Orbs_Grid and
+   Orbs_Grid_FNAN without point records, an output tile or collectives. 0
+   (the legacy loops selected or the kernel refused) leaves every row to the
+   tiled capacity path, which overwrites them all. */
+#else
 /* Failed owner staging is retried as independent point tiles. The radial
    tables are small, immutable lookups; no complete rank orbital table is
    replicated on a helper GPU or sent to another node. */
@@ -1109,6 +608,7 @@ static void SOG_capacity_kernel(size_t first,size_t n,const void *parameters,voi
    without point records, an output tile or collectives. 0 (the legacy
    loops selected or the kernel refused) leaves every row to the tiled
    capacity path, which overwrites them all. */
+#endif
 #define SOG_HOST_PIECE 16384
 static int SOG_host_rows(const OpenMXAtomicViews *atomic,const SOG_CapacityParameters *p,const double *rv,const double *rwf,
     const double *translations,const size_t *rvo,const size_t *rwbo,const int *mesh,const int *maxl,const int *nb,int rank)
@@ -1116,6 +616,12 @@ static int SOG_host_rows(const OpenMXAtomicViews *atomic,const SOG_CapacityParam
   const int mode=OpenMX_HostSimdMode();
   if(mode==OPENMX_HOST_SIMD_LEGACY)return 0;
   const OpenMXOrbitalsTables tables={rv,rwf,translations,rvo,rwbo,mesh,maxl,nb,SpeciesNum,SOG_L0MAX,SOG_MULMAX,TCpyCell+1};
+#if OPENMX_GPU_HIP
+  OpenMXOrbitalsFrame frame;
+  frame.ng23=p->ng23;frame.ng3=p->ng3;frame.max_no=p->max_no;
+  for(int i=0;i<9;i++)frame.frame[i]=p->frame[i];
+  for(int i=0;i<3;i++)frame.origin[i]=p->origin[i];
+#endif
   size_t pieces=0,total=0;
   for(int mc=1;mc<=Matomnum;mc++) {
     const int gc=M2G[mc];
@@ -1148,11 +654,19 @@ static int SOG_host_rows(const OpenMXAtomicViews *atomic,const SOG_CapacityParam
   double begin,end;
   dtime(&begin);
   int ok=1;
+#if OPENMX_GPU_HIP
+  if(omp_in_parallel() || omp_get_max_threads()<=1 || pieces<2) ok=openmx_core_orbitals_segments(&tables,&frame,seg,pieces,mode);
+#else
   if(omp_in_parallel() || omp_get_max_threads()<=1 || pieces<2) ok=openmx_core_orbitals_segments(&tables,p,seg,pieces,mode);
+#endif
   else {
     long i;
 #pragma omp parallel for schedule(dynamic) reduction(&&:ok)
+#if OPENMX_GPU_HIP
+    for(i=0;i<(long)pieces;i++) if(ok) ok=openmx_core_orbitals_segments(&tables,&frame,seg+i,1,mode);
+#else
     for(i=0;i<(long)pieces;i++) if(ok) ok=openmx_core_orbitals_segments(&tables,p,seg+i,1,mode);
+#endif
   }
   dtime(&end);
   free(seg);
@@ -1163,11 +677,25 @@ static int SOG_host_rows(const OpenMXAtomicViews *atomic,const SOG_CapacityParam
   return ok;
 }
 
+#if OPENMX_GPU_HIP
+/* Failed owner staging is retried as independent point tiles. The radial
+   tables are small, immutable lookups; no complete rank orbital table is
+   replicated on a helper GPU or sent to another node. A pending rank first
+   writes its rows on the host SIMD path (SOG_host_rows, no collectives);
+   the tiles remain for the legacy policy, a kernel refusal, the capacity
+   fault injection and the requested GPU-worker distribution, unless the
+   preflight voted for the host (host). */
+static int SOG_capacity_recover(const OpenMXAtomicViews *atomic, int done,int rank,int requested,int host)
+{
+  int pending=requested && !done,any=0;MPI_Allreduce(&pending,&any,1,MPI_INT,MPI_MAX,mpi_comm_level1);
+  if (!any) return done;
+#else
 static int SOG_capacity_recover(const OpenMXAtomicViews *atomic, int done,int rank)
 {
   int pending=!done,any=0;MPI_Allreduce(&pending,&any,1,MPI_INT,MPI_MAX,mpi_comm_level1);
   if (!any) return done;
   if (pending && !gpu_rank_device_usable()) OpenMX_HostSimdReport("<Set_Orbitals_Grid> capacity points:");
+#endif
   SOG_CapacityParameters p={0};p.ng23=Ngrid2*Ngrid3;p.ng3=Ngrid3;
   for (int i=0;i<3;i++) {p.origin[i]=Grid_Origin[i+1];for(int j=0;j<3;j++)p.frame[3*i+j]=gtv[i+1][j+1];}
   size_t rows=0,rvn=0,rwfn=0,tile=262144;
@@ -1196,10 +724,14 @@ static int SOG_capacity_recover(const OpenMXAtomicViews *atomic, int done,int ra
       }
     }
     if(ready)for(int r=0;r<=TCpyCell;r++)for(int i=0;i<3;i++)translations[3*(size_t)r+i]=atv[r][i+1];
+#if OPENMX_GPU_HIP
+    const int direct=ready && (host || !(openmx_gpu_capacity_test_recovery() || openmx_gpu_workers_requested())) &&
+#else
     /* a pending rank evaluates its rows on the host SIMD path; this has no
        collectives, so the other ranks only meet it in the step count below.
        The capacity fault injection keeps exercising the tiled device path. */
     const int direct=ready && !openmx_gpu_capacity_test_recovery() &&
+#endif
         SOG_host_rows(atomic,&p,rv,rwf,translations,rvo,rwbo,mesh,maxl,nb,rank);
     for(int mc=1;ready && !direct && mc<=Matomnum;mc++) {
       int gc=M2G[mc];rows+=(size_t)GridN_Atom[gc];
@@ -1244,6 +776,14 @@ static int SOG_capacity_recover(const OpenMXAtomicViews *atomic, int done,int ra
     t.view[7]=(OpenMXGpuTaskView){maxl,maxl?(size_t)SpeciesNum*sizeof(int):0,0};
     t.view[8]=(OpenMXGpuTaskView){nb,nb?(size_t)SpeciesNum*(SOG_L0MAX+1)*sizeof(int):0,0};
     t.view[9]=(OpenMXGpuTaskView){out,0,(size_t)p.max_no*sizeof(float)};
+#if OPENMX_GPU_HIP
+    openmx_gpu_task_execute(mpi_comm_level1,&t,1,"orbital-capacity");
+    for(size_t i=0;i<t.count;i++)for(int j=0;j<points[i].no;j++)destination[i][j]=out[i*(size_t)p.max_no+j];
+  }
+  free(rvo);free(rwbo);free(mesh);free(maxl);free(nb);free(rv);free(rwf);free(translations);free(points);free(destination);free(out);
+  return done || (pending && ready);
+}
+#else
     openmx_gpu_task_execute(mpi_comm_level1,&t,openmx_gpu_run_enabled(),"orbital-capacity");
     for(size_t i=0;i<t.count;i++)for(int j=0;j<points[i].no;j++)destination[i][j]=out[i*(size_t)p.max_no+j];
   }
@@ -1325,630 +865,14 @@ static int Set_Orbitals_Grid_GPU(const OpenMXAtomicViews *atomic)
   return SOG_capacity_recover(atomic, done,work.myid);
 }
 
-/* ---------------------------------------------------------------------
-   On-the-fly orbital tiles for the grid integrals (orbs_grid_gpu.h): the
-   species' PAO tables, the cell translations and the grid frame stay on
-   the device; Set_Hamiltonian evaluates the orbitals of each batch of
-   atom pairs from them instead of holding the multi-GiB tables.
-   --------------------------------------------------------------------- */
-struct OpenMXOrbitalGpuState {
-  OpenMXNativeResources *resources;
-  int initialized;
-  SOG_DeviceTables devices[OPENMX_GPU_WORKERS_MAX];
-  int fp32_modes[OPENMX_GPU_WORKERS_MAX];
-};
-static int SOG_cache_device(void)
-{
-  int device=-1;
-  if (cudaGetDevice(&device)!=cudaSuccess || device<0 || device>=OPENMX_GPU_WORKERS_MAX) {
-    fprintf(stderr,"SOG: invalid CUDA device for orbital-table cache.\n");
-    exit(EXIT_FAILURE);
-  }
-  return device;
-}
-#define SOG_dev orbital_state->devices[SOG_cache_device()]
-#define SOG_dev_fp32_enabled orbital_state->fp32_modes[SOG_cache_device()]
-
-
-/* OPENMX_ORBS_EVAL_PRECISION: "df" or "fp64" for the on-the-fly
-   tiles.  Native FP64 avoids the error-free FP32 transformations on A100
-   and other devices with a fast FP64 pipeline.  Match the grid-integral
-   policy: use DF only when FP64 throughput is at least eight times lower.
-   scf.fp32.enable off overrides this policy.  Otherwise an explicit
-   environment setting wins; failed probes conservatively use FP64. */
-static int SOG_eval_double_float(void)
-{
-  const char *value;
-
-  if (!openmx_fp32_enabled()) return 0;
-  value = openmx_env_at(OPENMX_ENV_ORBS_EVAL_PRECISION);
-  if (value != NULL && value[0] != '\0') {
-    if (strcmp(value, "fp64") == 0 || strcmp(value, "FP64") == 0 || strcmp(value, "64") == 0 ||
-        strcmp(value, "double") == 0) return 0;
-    return 1;
-  }
-  {
-    int device = 0, perf_ratio = 0;
-    return cudaGetDevice(&device) == cudaSuccess &&
-           cudaDeviceGetAttribute(&perf_ratio, cudaDevAttrSingleToDoublePrecisionPerfRatio, device) == cudaSuccess &&
-           perf_ratio >= 8;
-  }
-}
-
-void SOG_Device_Release(OpenMXOrbitalGpuState *orbital_state)
-{
-  if (SOG_dev.arena != NULL) {
-    OpenMX_Resource_AccFree(orbital_state->resources, SOG_dev.arena);
-    if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
-  }
-  memset(&SOG_dev, 0, sizeof(SOG_dev));
-  SOG_dev_fp32_enabled = -1;
-}
-
-/* Release every cache without initializing a GPU on a CPU-only run. */
-void SOG_Device_ReleaseAll(OpenMXOrbitalGpuState *orbital_state)
-{
-  int saved_cuda=-1,saved_acc=-1,have_saved=0;
-  acc_device_t saved_type=acc_device_none;
-  for (int device=0;device<OPENMX_GPU_WORKERS_MAX;device++) {
-    if (orbital_state->devices[device].arena!=NULL) {
-      if (!have_saved) {
-        (void)cudaGetDevice(&saved_cuda);
-        saved_type=acc_get_device_type();saved_acc=acc_get_device_num(saved_type);
-        have_saved=1;
-      }
-      if (cudaSetDevice(device)!=cudaSuccess) {
-        fprintf(stderr,"SOG: cannot bind device %d to release its orbital cache.\n",device);
-        exit(EXIT_FAILURE);
-      }
-      acc_set_device_num(device,acc_device_nvidia);
-      SOG_Device_Release(orbital_state);
-    } else {
-      memset(orbital_state->devices+device,0,sizeof(orbital_state->devices[device]));
-      orbital_state->fp32_modes[device]=-1;
-    }
-  }
-  if (have_saved) {
-    acc_set_device_num(saved_acc,saved_type);
-    if (saved_cuda>=0) (void)cudaSetDevice(saved_cuda);
-  }
-}
-
-int SOG_Device_Prepare(OpenMXOrbitalGpuState *orbital_state, const OpenMXAtomicViews *atomic)
-{
-  int w, L0, Mul0, i;
-  size_t rv_cnt = 0, rwf_cnt = 0, atv_rows, r, pos = 0;
-  size_t *rv_off_h = NULL, *rwf_base_h = NULL;
-  int *sp_mesh_h = NULL, *sp_maxl_h = NULL, *sp_nb_h = NULL;
-  double *pao_rv = NULL, *pao_rwf = NULL, *atv_flat = NULL;
-  float *rwd_h = NULL, *mcd_h = NULL, *spl_h = NULL;
-  size_t o_rv, o_rwf, o_rvo, o_rwb, o_spm, o_spx, o_spb, o_atv, o_rwd, o_mcd, o_spl;
-  unsigned char *arena;
-
-  if (SOG_dev.ready) {
-    if (SOG_dev_fp32_enabled == openmx_fp32_enabled()) return 1;
-    SOG_Device_Release(orbital_state);
-  }
-  if (SOG_dev.unavailable) return 0;
-  if (!SOG_gpu_eligible(0)) { SOG_dev.unavailable = 1; return 0; }
-  SOG_dev.eval_df = SOG_eval_double_float();
-
-  rv_off_h = (size_t*)malloc(sizeof(size_t) * (size_t)(SpeciesNum + 1));
-  rwf_base_h = (size_t*)malloc(sizeof(size_t) * (size_t)(SpeciesNum + 1));
-  sp_mesh_h = (int*)malloc(sizeof(int) * (size_t)SpeciesNum);
-  sp_maxl_h = (int*)malloc(sizeof(int) * (size_t)SpeciesNum);
-  sp_nb_h = (int*)malloc(sizeof(int) * (size_t)SpeciesNum * (SOG_L0MAX + 1));
-  if (!rv_off_h || !rwf_base_h || !sp_mesh_h || !sp_maxl_h || !sp_nb_h) goto host_fallback;
-  for (w = 0; w < SpeciesNum; w++) {
-    rv_off_h[w] = rv_cnt;
-    rwf_base_h[w] = rwf_cnt;
-    sp_mesh_h[w] = atomic->species.pao_mesh[w];
-    sp_maxl_h[w] = atomic->species.basis_lmax[w];
-    for (L0 = 0; L0 <= SOG_L0MAX; L0++) {
-      int nb = (L0 <= atomic->species.basis_lmax[w] ? atomic->species.basis[(size_t)(w)*atomic->species.angular_channels+(L0)] : 0);
-      sp_nb_h[w * (SOG_L0MAX + 1) + L0] = nb;
-      rwf_cnt += (size_t)nb * (size_t)atomic->species.pao_mesh[w];
-    }
-    rv_cnt += (size_t)atomic->species.pao_mesh[w];
-  }
-  rv_off_h[SpeciesNum] = rv_cnt;
-  rwf_base_h[SpeciesNum] = rwf_cnt;
-  pao_rv = (double*)malloc(sizeof(double) * (rv_cnt == 0 ? 1 : rv_cnt));
-  pao_rwf = (double*)malloc(sizeof(double) * (rwf_cnt == 0 ? 1 : rwf_cnt));
-  atv_rows = (size_t)TCpyCell + 1;
-  atv_flat = (double*)malloc(sizeof(double) * atv_rows * 3);
-  if (!pao_rv || !pao_rwf || !atv_flat) goto host_fallback;
-  for (w = 0; w < SpeciesNum; w++) {
-    size_t rpos = rwf_base_h[w];
-    for (i = 0; i < atomic->species.pao_mesh[w]; i++) pao_rv[rv_off_h[w] + (size_t)i] = openmx_radial_row2(&atomic->pao_radii,w)[i];
-    for (L0 = 0; L0 <= atomic->species.basis_lmax[w]; L0++)
-      for (Mul0 = 0; Mul0 < atomic->species.basis[(size_t)(w)*atomic->species.angular_channels+(L0)]; Mul0++)
-        for (i = 0; i < atomic->species.pao_mesh[w]; i++) pao_rwf[rpos++] = openmx_radial_row4(&atomic->orbitals,w,L0,Mul0)[i];
-  }
-  for (r = 0; r < atv_rows; r++) {
-    atv_flat[3 * r + 0] = atv[r][1];
-    atv_flat[3 * r + 1] = atv[r][2];
-    atv_flat[3 * r + 2] = atv[r][3];
-  }
-  /* Native FP64 never reads the DF mesh/spline representation.  Avoid
-     constructing, transferring and retaining that duplicate on A100. */
-  if (SOG_dev.eval_df) {
-    /* the double-float tables: every radial value as (hi, lo), and per
-       mesh point rv, h2 and the spline weights dum1..dum4 of SOG_point_eval
-       as (hi, lo); the ends m = 1 and m = mesh - 1 (unreachable while the
-       atom's cutoff lies inside the mesh) take the host's corrected h1 / h3 */
-    rwd_h = (float*)malloc(sizeof(float) * 2 * (rwf_cnt == 0 ? 1 : rwf_cnt));
-    mcd_h = (float*)malloc(sizeof(float) * SOG_MCD_STRIDE * (rv_cnt == 0 ? 1 : rv_cnt));
-    spl_h = (float*)malloc(sizeof(float) * 2 * (size_t)SpeciesNum);
-    if (!rwd_h || !mcd_h || !spl_h) goto host_fallback;
-    for (r = 0; r < rwf_cnt; r++) {
-      const float hi = (float)pao_rwf[r];
-      rwd_h[2 * r] = hi;
-      rwd_h[2 * r + 1] = (float)(pao_rwf[r] - (double)hi);
-    }
-    for (w = 0; w < SpeciesNum; w++) {
-      const int mesh = atomic->species.pao_mesh[w];
-      const double *rvw = pao_rv + rv_off_h[w];
-      float *mc = mcd_h + SOG_MCD_STRIDE * rv_off_h[w];
-      int m;
-
-      spl_h[2 * w] = (float)log(rvw[0]);
-      spl_h[2 * w + 1] = (float)((log(rvw[mesh - 1]) - log(rvw[0])) / (double)(mesh - 1));
-      for (m = 0; m < mesh; m++, mc += SOG_MCD_STRIDE) {
-        double v[6], h1, h2, h3, dum;
-        int q;
-
-        for (q = 0; q < SOG_MCD_STRIDE; q++) mc[q] = 0.0f;
-        v[0] = rvw[m];
-        if (m < 1) {
-          mc[0] = (float)v[0];
-          mc[1] = (float)(v[0] - (double)mc[0]);
-          continue;
-        }
-        h2 = rvw[m] - rvw[m - 1];
-        h1 = (2 <= m) ? rvw[m - 1] - rvw[m - 2] : 0.0;
-        h3 = (m <= mesh - 2) ? rvw[m + 1] - rvw[m] : 0.0;
-        if (m == 1) h1 = -(h2 + h3);
-        if (m == mesh - 1) h3 = -(h1 + h2);
-        v[1] = h2;
-        dum = h1 + h2;
-        v[2] = h1 / h2 / dum;
-        v[3] = h2 / h1 / dum;
-        dum = h2 + h3;
-        v[4] = h2 / h3 / dum;
-        v[5] = h3 / h2 / dum;
-        for (q = 0; q < 6; q++) {
-          const float hi = (float)v[q];
-          mc[2 * q] = hi;
-          mc[2 * q + 1] = (float)(v[q] - (double)hi);
-        }
-      }
-    }
-  }
-  o_rv = SOG_arena_off(&pos, sizeof(double) * (rv_cnt == 0 ? 1 : rv_cnt));
-  o_rwf = SOG_arena_off(&pos, sizeof(double) * (rwf_cnt == 0 ? 1 : rwf_cnt));
-  o_rvo = SOG_arena_off(&pos, sizeof(size_t) * (size_t)(SpeciesNum + 1));
-  o_rwb = SOG_arena_off(&pos, sizeof(size_t) * (size_t)(SpeciesNum + 1));
-  o_spm = SOG_arena_off(&pos, sizeof(int) * (size_t)SpeciesNum);
-  o_spx = SOG_arena_off(&pos, sizeof(int) * (size_t)SpeciesNum);
-  o_spb = SOG_arena_off(&pos, sizeof(int) * (size_t)SpeciesNum * (SOG_L0MAX + 1));
-  o_atv = SOG_arena_off(&pos, sizeof(double) * atv_rows * 3);
-  o_rwd = o_mcd = o_spl = 0;
-  if (SOG_dev.eval_df) {
-    o_rwd = SOG_arena_off(&pos, sizeof(float) * 2 * (rwf_cnt == 0 ? 1 : rwf_cnt));
-    o_mcd = SOG_arena_off(&pos, sizeof(float) * SOG_MCD_STRIDE * (rv_cnt == 0 ? 1 : rv_cnt));
-    o_spl = SOG_arena_off(&pos, sizeof(float) * 2 * (size_t)SpeciesNum);
-  }
-  arena = (unsigned char*)SOG_arena_try(pos);
-  if (arena == NULL) goto host_fallback;
-  if (!OpenMX_Resource_Adopt(orbital_state->resources, OPENMX_RESOURCE_ACC, arena,
-      OpenMX_Resource_AccFreeCallback, NULL)) {
-    acc_free(arena);
-    goto host_fallback;
-  }
-  acc_memcpy_to_device(arena + o_rv, pao_rv, sizeof(double) * (rv_cnt == 0 ? 1 : rv_cnt));
-  acc_memcpy_to_device(arena + o_rwf, pao_rwf, sizeof(double) * (rwf_cnt == 0 ? 1 : rwf_cnt));
-  acc_memcpy_to_device(arena + o_rvo, rv_off_h, sizeof(size_t) * (size_t)(SpeciesNum + 1));
-  acc_memcpy_to_device(arena + o_rwb, rwf_base_h, sizeof(size_t) * (size_t)(SpeciesNum + 1));
-  acc_memcpy_to_device(arena + o_spm, sp_mesh_h, sizeof(int) * (size_t)SpeciesNum);
-  acc_memcpy_to_device(arena + o_spx, sp_maxl_h, sizeof(int) * (size_t)SpeciesNum);
-  acc_memcpy_to_device(arena + o_spb, sp_nb_h, sizeof(int) * (size_t)SpeciesNum * (SOG_L0MAX + 1));
-  acc_memcpy_to_device(arena + o_atv, atv_flat, sizeof(double) * atv_rows * 3);
-  if (SOG_dev.eval_df) {
-    acc_memcpy_to_device(arena + o_rwd, rwd_h, sizeof(float) * 2 * (rwf_cnt == 0 ? 1 : rwf_cnt));
-    acc_memcpy_to_device(arena + o_mcd, mcd_h, sizeof(float) * SOG_MCD_STRIDE * (rv_cnt == 0 ? 1 : rv_cnt));
-    acc_memcpy_to_device(arena + o_spl, spl_h, sizeof(float) * 2 * (size_t)SpeciesNum);
-  }
-  SOG_dev.arena = arena;
-  SOG_dev.bytes = pos;
-  SOG_dev.rv = (const double*)(const void*)(arena + o_rv);
-  SOG_dev.rwf = (const double*)(const void*)(arena + o_rwf);
-  SOG_dev.rvo = (const size_t*)(const void*)(arena + o_rvo);
-  SOG_dev.rwb = (const size_t*)(const void*)(arena + o_rwb);
-  SOG_dev.spm = (const int*)(const void*)(arena + o_spm);
-  SOG_dev.spx = (const int*)(const void*)(arena + o_spx);
-  SOG_dev.spb = (const int*)(const void*)(arena + o_spb);
-  SOG_dev.atv = (const double*)(const void*)(arena + o_atv);
-  SOG_dev.rwd = SOG_dev.eval_df ? (const float*)(const void*)(arena + o_rwd) : NULL;
-  SOG_dev.mcd = SOG_dev.eval_df ? (const float*)(const void*)(arena + o_mcd) : NULL;
-  SOG_dev.spl = SOG_dev.eval_df ? (const float*)(const void*)(arena + o_spl) : NULL;
-  SOG_dev.ng23 = Ngrid2 * Ngrid3;
-  SOG_dev.ng3 = Ngrid3;
-  for (i = 0; i < 3; i++) {
-    SOG_dev.g[i][0] = gtv[i + 1][1];
-    SOG_dev.g[i][1] = gtv[i + 1][2];
-    SOG_dev.g[i][2] = gtv[i + 1][3];
-    SOG_dev.org[i] = Grid_Origin[i + 1];
-  }
-  SOG_dev_fp32_enabled = openmx_fp32_enabled();
-  SOG_dev.ready = 1;
-  free(rv_off_h); free(rwf_base_h); free(sp_mesh_h); free(sp_maxl_h); free(sp_nb_h);
-  free(pao_rv); free(pao_rwf); free(atv_flat); free(rwd_h); free(mcd_h); free(spl_h);
-  return 1;
-
-host_fallback:
-  free(rv_off_h); free(rwf_base_h); free(sp_mesh_h); free(sp_maxl_h); free(sp_nb_h);
-  free(pao_rv); free(pao_rwf); free(atv_flat); free(rwd_h); free(mcd_h); free(spl_h);
-  return 0;
-}
-
-const char *SOG_Device_EvalPrecisionName(OpenMXOrbitalGpuState *orbital_state)
-{
-  return SOG_dev.eval_df && openmx_fp32_enabled() ? "double-float" : "FP64";
-}
-
-const SOG_DeviceTables *SOG_Device_Tables(OpenMXOrbitalGpuState *orbital_state)
-{
-  return SOG_dev.ready ? &SOG_dev : NULL;
-}
-
-size_t SOG_Device_Bytes(OpenMXOrbitalGpuState *orbital_state)
-{
-  return SOG_dev.ready ? SOG_dev.bytes : 0;
-}
-
-/* The orbitals of the neighbour of every pair at the pair's overlap points:
-   pair p has NOLG[p] points, the k-th at the central atom's sphere index
-   nolg_Nc[nolg_off[p] + k] (its global grid index and cell in gla / cla at
-   gla_off[p] + that index), and writes no[p] values per point from
-   out[out_off[p] + k * no[p]]. */
-static void SOG_Device_EvalPairTiles_Part(const SOG_DeviceTables *t,int pair_count, int max_points, const SOG_GpuPair *pairs, const int *pair_NOLG,
-                              const size_t *nolg_off, const size_t *out_off, const size_t *gla_off,
-                              const int *nolg_Nc, const int *gla, const int *cla, float *out,
-                              const int *mgla, int *MN)
-{
-  const double *atvf = t->atv, *rv_all = t->rv, *rwf_all = t->rwf;
-  const size_t *rv_off = t->rvo, *rwf_base = t->rwb;
-  const int *sp_mesh = t->spm, *sp_maxl = t->spx, *sp_nb = t->spb;
-  const int ng23 = t->ng23, ng3 = t->ng3;
-  const double g11 = t->g[0][0], g12 = t->g[0][1], g13 = t->g[0][2];
-  const double g21 = t->g[1][0], g22 = t->g[1][1], g23 = t->g[1][2];
-  const double g31 = t->g[2][0], g32 = t->g[2][1], g33 = t->g[2][2];
-  const double org1 = t->org[0], org2 = t->org[1], org3 = t->org[2];
-
-  if (!t->ready || pair_count <= 0) return;
-  /* Use more gangs for long overlaps when there are few pairs in the batch.
-     Each slice owns a contiguous span of point rows and writes it once. */
-  const int point_slices = max_points > 0 ? 1 + (max_points - 1) / 1024 : 1;
-  const int pair_slices = 1 + 255 / pair_count;
-  int slices = point_slices < pair_slices ? point_slices : pair_slices;
-  if (slices > 8) slices = 8;
-  const int gather = MN != NULL;
-  int p, slice;
-  if (t->eval_df && openmx_fp32_enabled()) {
-    openmx_fp32_note_use(OPENMX_FP32_ORBITAL_TILES);
-    const float *rwd_all = t->rwd, *mcd_all = t->mcd, *spl = t->spl;
-#pragma acc parallel loop gang collapse(2) vector_length(128) \
-  deviceptr(pairs, pair_NOLG, nolg_off, out_off, gla_off, nolg_Nc, gla, cla, out, mgla, MN, \
-            atvf, rv_all, rwf_all, rwd_all, mcd_all, spl, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb)
-    for (p = 0; p < pair_count; p++)
-      for (slice = 0; slice < slices; slice++) {
-        const SOG_GpuPair pr = pairs[p];
-        const int nolg = pair_NOLG[p];
-        const size_t noff = nolg_off[p], ooff = out_off[p], goff = gla_off[p];
-        const size_t first = (size_t)nolg * slice / slices;
-        const size_t last = (size_t)nolg * (slice + 1) / slices;
-#pragma acc loop vector
-        for (size_t k = first; k < last; k++) {
-          const size_t point = noff + k;
-          const size_t grid = goff + (size_t)nolg_Nc[point];
-          if (gather) MN[point] = mgla[grid];
-          SOG_point_eval_df(pr.wan, pr.no, pr.gx, pr.gy, pr.gz, pr.ax, pr.ay, pr.az,
-                            gla[grid], cla[grid],
-                            atvf, rv_all, rwf_all, rwd_all, mcd_all, spl, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb,
-                            ng23, ng3, g11, g12, g13, g21, g22, g23, g31, g32, g33, org1, org2, org3,
-                            out + ooff + k * (size_t)pr.no);
-        }
-      }
-    return;
-  }
-#pragma acc parallel loop gang collapse(2) vector_length(128) \
-  deviceptr(pairs, pair_NOLG, nolg_off, out_off, gla_off, nolg_Nc, gla, cla, out, mgla, MN, \
-            atvf, rv_all, rwf_all, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb)
-  for (p = 0; p < pair_count; p++)
-    for (slice = 0; slice < slices; slice++) {
-      const SOG_GpuPair pr = pairs[p];
-      const int nolg = pair_NOLG[p];
-      const size_t noff = nolg_off[p], ooff = out_off[p], goff = gla_off[p];
-      const size_t first = (size_t)nolg * slice / slices;
-      const size_t last = (size_t)nolg * (slice + 1) / slices;
-#pragma acc loop vector
-      for (size_t k = first; k < last; k++) {
-        const size_t point = noff + k;
-        const size_t grid = goff + (size_t)nolg_Nc[point];
-        if (gather) MN[point] = mgla[grid];
-        SOG_point_eval(pr.wan, pr.no, pr.gx, pr.gy, pr.gz, pr.ax, pr.ay, pr.az,
-                       gla[grid], cla[grid],
-                       atvf, rv_all, rwf_all, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb,
-                       ng23, ng3, g11, g12, g13, g21, g22, g23, g31, g32, g33, org1, org2, org3,
-                       out + ooff + k * (size_t)pr.no);
-      }
-    }
-}
-
-/* The orbitals of one atom (pair: its species, orbital count and position,
-   no shift) at all npts points of its sphere (gla / cla), no values per
-   point from out */
-static void SOG_Device_EvalAtomTile_Part(const SOG_DeviceTables *t,const SOG_GpuPair *pair, int npts, const int *gla, const int *cla, float *out)
-{
-  const double *atvf = t->atv, *rv_all = t->rv, *rwf_all = t->rwf;
-  const size_t *rv_off = t->rvo, *rwf_base = t->rwb;
-  const int *sp_mesh = t->spm, *sp_maxl = t->spx, *sp_nb = t->spb;
-  const int ng23 = t->ng23, ng3 = t->ng3;
-  const double g11 = t->g[0][0], g12 = t->g[0][1], g13 = t->g[0][2];
-  const double g21 = t->g[1][0], g22 = t->g[1][1], g23 = t->g[1][2];
-  const double g31 = t->g[2][0], g32 = t->g[2][1], g33 = t->g[2][2];
-  const double org1 = t->org[0], org2 = t->org[1], org3 = t->org[2];
-  const SOG_GpuPair pr = *pair;
-  int ip;
-
-  if (!t->ready || npts <= 0) return;
-  if (t->eval_df && openmx_fp32_enabled()) {
-    openmx_fp32_note_use(OPENMX_FP32_ORBITAL_TILES);
-    const float *rwd_all = t->rwd, *mcd_all = t->mcd, *spl = t->spl;
-#pragma acc parallel loop gang vector vector_length(128) \
-  deviceptr(gla, cla, out, atvf, rv_all, rwf_all, rwd_all, mcd_all, spl, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb)
-    for (ip = 0; ip < npts; ip++) {
-      SOG_point_eval_df(pr.wan, pr.no, pr.gx, pr.gy, pr.gz, 0.0, 0.0, 0.0, gla[ip], cla[ip],
-                        atvf, rv_all, rwf_all, rwd_all, mcd_all, spl, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb,
-                        ng23, ng3, g11, g12, g13, g21, g22, g23, g31, g32, g33, org1, org2, org3,
-                        out + (size_t)ip * (size_t)pr.no);
-    }
-    return;
-  }
-#pragma acc parallel loop gang vector vector_length(128) \
-  deviceptr(gla, cla, out, atvf, rv_all, rwf_all, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb)
-  for (ip = 0; ip < npts; ip++) {
-    SOG_point_eval(pr.wan, pr.no, pr.gx, pr.gy, pr.gz, 0.0, 0.0, 0.0, gla[ip], cla[ip],
-                   atvf, rv_all, rwf_all, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb,
-                   ng23, ng3, g11, g12, g13, g21, g22, g23, g31, g32, g33, org1, org2, org3,
-                   out + (size_t)ip * (size_t)pr.no);
-  }
-}
-
-/* One compact pair chunk, distributed across the device by grid point.
-   The descriptor is on the host, all arrays on the device; nolg_Nc maps
-   chunk rows back to the central atom's sphere.  PairTiles assigns a gang
-   per pair and would leave nearly the whole GPU idle for a single chunk. */
-static void SOG_Device_EvalPairChunk_Part(const SOG_DeviceTables *t,const SOG_GpuPair *pair, int npts, const int *nolg_Nc,
-                              const int *gla, const int *cla, float *out)
-{
-  const double *atvf = t->atv, *rv_all = t->rv, *rwf_all = t->rwf;
-  const size_t *rv_off = t->rvo, *rwf_base = t->rwb;
-  const int *sp_mesh = t->spm, *sp_maxl = t->spx, *sp_nb = t->spb;
-  const int ng23 = t->ng23, ng3 = t->ng3;
-  const double g11 = t->g[0][0], g12 = t->g[0][1], g13 = t->g[0][2];
-  const double g21 = t->g[1][0], g22 = t->g[1][1], g23 = t->g[1][2];
-  const double g31 = t->g[2][0], g32 = t->g[2][1], g33 = t->g[2][2];
-  const double org1 = t->org[0], org2 = t->org[1], org3 = t->org[2];
-  const SOG_GpuPair pr = *pair;
-  int ip;
-
-  if (!t->ready || npts <= 0) return;
-  if (t->eval_df && openmx_fp32_enabled()) {
-    openmx_fp32_note_use(OPENMX_FP32_ORBITAL_TILES);
-    const float *rwd_all = t->rwd, *mcd_all = t->mcd, *spl = t->spl;
-#pragma acc parallel loop gang vector vector_length(128) \
-  deviceptr(nolg_Nc, gla, cla, out, atvf, rv_all, rwf_all, rwd_all, mcd_all, spl, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb)
-    for (ip = 0; ip < npts; ip++) {
-      SOG_point_eval_df(pr.wan, pr.no, pr.gx, pr.gy, pr.gz, pr.ax, pr.ay, pr.az, gla[nolg_Nc[ip]], cla[nolg_Nc[ip]],
-                        atvf, rv_all, rwf_all, rwd_all, mcd_all, spl, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb,
-                        ng23, ng3, g11, g12, g13, g21, g22, g23, g31, g32, g33, org1, org2, org3,
-                        out + (size_t)ip * (size_t)pr.no);
-    }
-    return;
-  }
-#pragma acc parallel loop gang vector vector_length(128) \
-  deviceptr(nolg_Nc, gla, cla, out, atvf, rv_all, rwf_all, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb)
-  for (ip = 0; ip < npts; ip++) {
-    SOG_point_eval(pr.wan, pr.no, pr.gx, pr.gy, pr.gz, pr.ax, pr.ay, pr.az, gla[nolg_Nc[ip]], cla[nolg_Nc[ip]],
-                   atvf, rv_all, rwf_all, rv_off, rwf_base, sp_mesh, sp_maxl, sp_nb,
-                   ng23, ng3, g11, g12, g13, g21, g22, g23, g31, g32, g33, org1, org2, org3,
-                   out + (size_t)ip * (size_t)pr.no);
-  }
-}
-
-typedef struct {
-  OpenMXGpuWorkers workers;
-  SOG_DeviceTables table;
-  int kind,n,max_points;
-  const SOG_GpuPair *pairs;
-  SOG_GpuPair pair,*host_pairs;
-  const int *count,*nc,*gla,*cla;
-  const size_t *noff,*ooff,*goff;
-  int *host_count,*host_nc;
-  size_t *host_noff,*host_ooff,*host_goff,nc_extent;
-  float *out;
-  struct {
-    OpenMXGpuReadView view[10];
-    SOG_DeviceTables table;
-    size_t first,last,gfirst,glast,obase,oend;
-    size_t *ooff,*goff;
-    float *out;
-  } device[OPENMX_GPU_WORKERS_MAX];
-} SOG_TileWork;
-
-static int SOG_tile_worker(void *opaque,int worker,int phase)
-{
-  SOG_TileWork *w=(SOG_TileWork*)opaque;
-  const size_t first=openmx_gpu_worker_cut(w->workers.items,worker,w->workers.count);
-  const size_t last=openmx_gpu_worker_cut(w->workers.items,worker+1,w->workers.count),n=last-first;
-  if (phase==OPENMX_GPU_WORKER_PREPARE) {
-    w->device[worker].first=first;w->device[worker].last=last;
-    if (!openmx_gpu_read_view(&w->device[worker].view[0],w->table.arena,w->table.bytes)) return 0;
-    SOG_DeviceTables *t=&w->device[worker].table;
-    *t=w->table;t->arena=(unsigned char*)w->device[worker].view[0].pointer;
-#define SOG_TILE_FIELD(field,type) t->field=w->table.field?(const type*)(t->arena+((const unsigned char*)w->table.field-w->table.arena)):NULL
-    SOG_TILE_FIELD(rv,double);SOG_TILE_FIELD(rwf,double);SOG_TILE_FIELD(atv,double);
-    SOG_TILE_FIELD(rvo,size_t);SOG_TILE_FIELD(rwb,size_t);
-    SOG_TILE_FIELD(spm,int);SOG_TILE_FIELD(spx,int);SOG_TILE_FIELD(spb,int);
-    SOG_TILE_FIELD(rwd,float);SOG_TILE_FIELD(mcd,float);SOG_TILE_FIELD(spl,float);
-#undef SOG_TILE_FIELD
-    size_t gfirst=0,glast=0,obase=0,oend=0;
-    if (w->kind==0) {
-      gfirst=(size_t)-1;obase=(size_t)-1;
-      size_t *offsets=(size_t*)malloc(2*n*sizeof(size_t));
-      if (!offsets) return 0;
-      for (size_t p=first;p<last;p++) {
-        if (w->host_goff[p]<gfirst) gfirst=w->host_goff[p];
-        if (w->host_ooff[p]<obase) obase=w->host_ooff[p];
-        size_t end=w->host_ooff[p]+(size_t)w->host_count[p]*w->host_pairs[p].no;
-        if (end>oend) oend=end;
-        for (int q=0;q<w->host_count[p];q++) {
-          size_t gend=w->host_goff[p]+(size_t)w->host_nc[w->host_noff[p]+q]+1;
-          if (gend>glast) glast=gend;
-        }
-      }
-      if (glast<gfirst) glast=gfirst;
-      for (size_t p=first;p<last;p++) {
-        offsets[p-first]=w->host_ooff[p]-obase;
-        offsets[n+p-first]=w->host_goff[p]-gfirst;
-      }
-      int ok=cudaMalloc((void**)&w->device[worker].ooff,2*n*sizeof(size_t))==cudaSuccess;
-      if (ok) {
-        w->device[worker].goff=w->device[worker].ooff+n;
-        ok=cudaMemcpy(w->device[worker].ooff,offsets,2*n*sizeof(size_t),cudaMemcpyHostToDevice)==cudaSuccess;
-      }
-      free(offsets);
-      if (!ok ||
-          !openmx_gpu_read_view(&w->device[worker].view[1],w->pairs+first,n*sizeof(SOG_GpuPair)) ||
-          !openmx_gpu_read_view(&w->device[worker].view[2],w->count+first,n*sizeof(int)) ||
-          !openmx_gpu_read_view(&w->device[worker].view[3],w->noff+first,n*sizeof(size_t)) ||
-          !openmx_gpu_read_view(&w->device[worker].view[4],w->nc,w->nc_extent*sizeof(int))) return 0;
-    } else {
-      obase=first*(size_t)w->pair.no;oend=last*(size_t)w->pair.no;
-      if (w->kind==1) {gfirst=first;glast=last;}
-      else {
-        for (size_t p=first;p<last;p++) if ((size_t)w->host_nc[p]+1>glast) glast=(size_t)w->host_nc[p]+1;
-        if (!openmx_gpu_read_view(&w->device[worker].view[4],w->nc+first,n*sizeof(int))) return 0;
-      }
-    }
-    w->device[worker].obase=obase;w->device[worker].oend=oend;
-    w->device[worker].gfirst=gfirst;w->device[worker].glast=glast;
-    if (!openmx_gpu_read_view(&w->device[worker].view[5],w->gla+gfirst,(glast-gfirst)*sizeof(int)) ||
-        !openmx_gpu_read_view(&w->device[worker].view[6],w->cla+gfirst,(glast-gfirst)*sizeof(int))) return 0;
-    return cudaMalloc((void**)&w->device[worker].out,((oend>obase)?oend-obase:1)*sizeof(float))==cudaSuccess;
-  }
-  if (phase==OPENMX_GPU_WORKER_EXECUTE) {
-    const SOG_DeviceTables *t=&w->device[worker].table;
-    OpenMXGpuReadView *v=w->device[worker].view;
-    if (w->kind==0) SOG_Device_EvalPairTiles_Part(t,(int)n,w->max_points,
-      (const SOG_GpuPair*)v[1].pointer,(const int*)v[2].pointer,(const size_t*)v[3].pointer,
-      w->device[worker].ooff,w->device[worker].goff,(const int*)v[4].pointer,
-      (const int*)v[5].pointer,(const int*)v[6].pointer,w->device[worker].out,NULL,NULL);
-    else if (w->kind==1) SOG_Device_EvalAtomTile_Part(t,&w->pair,(int)n,
-      (const int*)v[5].pointer,(const int*)v[6].pointer,w->device[worker].out);
-    else SOG_Device_EvalPairChunk_Part(t,&w->pair,(int)n,(const int*)v[4].pointer,
-      (const int*)v[5].pointer,(const int*)v[6].pointer,w->device[worker].out);
-  } else if (phase==OPENMX_GPU_WORKER_COMMIT) {
-    if (w->kind==0) {
-      for (size_t p=first;p<last;p++)
-        if (!openmx_gpu_copy_device(w->out+w->host_ooff[p],
-            w->device[worker].out+(w->host_ooff[p]-w->device[worker].obase),
-            (size_t)w->host_count[p]*w->host_pairs[p].no*sizeof(float))) return 0;
-    } else return openmx_gpu_copy_device(w->out+w->device[worker].obase,w->device[worker].out,
-      (w->device[worker].oend-w->device[worker].obase)*sizeof(float));
-  } else if (phase==OPENMX_GPU_WORKER_RELEASE) {
-    for (int i=0;i<10;i++) openmx_gpu_read_view_release(&w->device[worker].view[i]);
-    if (w->device[worker].out) (void)cudaFree(w->device[worker].out);
-    if (w->device[worker].ooff) (void)cudaFree(w->device[worker].ooff);
-  }
-  return 1;
-}
-
-static int SOG_tiles_distribute(OpenMXOrbitalGpuState *orbital_state, SOG_TileWork *w)
-{
-  if (w->n<=0 || !SOG_dev.ready) return 0;
-  openmx_gpu_workers_local(&w->workers,(size_t)w->n);
-  if (w->workers.count<=1) return 0;
-  w->table=SOG_dev;
-  int ok=cudaDeviceSynchronize()==cudaSuccess;
-  if (w->kind==0 && ok) {
-    size_t n=(size_t)w->n;
-    w->host_pairs=(SOG_GpuPair*)malloc(n*sizeof(SOG_GpuPair));
-    w->host_count=(int*)malloc(n*sizeof(int));
-    w->host_noff=(size_t*)malloc(3*n*sizeof(size_t));
-    ok=w->host_pairs && w->host_count && w->host_noff;
-    if (ok) {
-      w->host_ooff=w->host_noff+n;w->host_goff=w->host_noff+2*n;
-      ok=cudaMemcpy(w->host_pairs,w->pairs,n*sizeof(SOG_GpuPair),cudaMemcpyDeviceToHost)==cudaSuccess &&
-         cudaMemcpy(w->host_count,w->count,n*sizeof(int),cudaMemcpyDeviceToHost)==cudaSuccess &&
-         cudaMemcpy(w->host_noff,w->noff,n*sizeof(size_t),cudaMemcpyDeviceToHost)==cudaSuccess &&
-         cudaMemcpy(w->host_ooff,w->ooff,n*sizeof(size_t),cudaMemcpyDeviceToHost)==cudaSuccess &&
-         cudaMemcpy(w->host_goff,w->goff,n*sizeof(size_t),cudaMemcpyDeviceToHost)==cudaSuccess;
-      for (size_t p=0;ok && p<n;p++) {
-        if (w->host_count[p]<0 || w->host_pairs[p].no<0) {ok=0;break;}
-        size_t end=w->host_noff[p]+(size_t)w->host_count[p];
-        if (end>w->nc_extent) w->nc_extent=end;
-      }
-    }
-  } else if (w->kind==2) w->nc_extent=(size_t)w->n;
-  if (ok && w->nc_extent) {
-    w->host_nc=(int*)malloc(w->nc_extent*sizeof(int));
-    ok=w->host_nc && cudaMemcpy(w->host_nc,w->nc,w->nc_extent*sizeof(int),cudaMemcpyDeviceToHost)==cudaSuccess;
-    /* Compact pair layouts may leave padding between valid Nc slices.
-       Inspect only entries referenced by a pair, never unused padding. */
-    if (w->kind==0) {
-      for (int p=0;ok && p<w->n;p++)
-        for (int k=0;k<w->host_count[p];k++)
-          if (w->host_nc[w->host_noff[p]+(size_t)k]<0) {ok=0;break;}
-    } else {
-      for (size_t p=0;ok && p<w->nc_extent;p++) if (w->host_nc[p]<0) ok=0;
-    }
-  }
-  if (ok) ok=openmx_gpu_workers_run(&w->workers,SOG_tile_worker,w,
-    w->kind==0?"orbital-pair-tiles":w->kind==1?"orbital-atom-tile":"orbital-pair-chunk");
-  free(w->host_nc);free(w->host_noff);free(w->host_count);free(w->host_pairs);
-  return ok;
-}
-
-int SOG_Device_EvalPairTiles(OpenMXOrbitalGpuState *orbital_state, int n,int max_points,const SOG_GpuPair *pairs,const int *count,
-    const size_t *noff,const size_t *ooff,const size_t *goff,const int *nc,
-    const int *gla,const int *cla,float *out,const int *mgla,int *MN)
-{
-  SOG_TileWork w={0};w.n=n;w.max_points=max_points;w.pairs=pairs;w.count=count;w.noff=noff;w.ooff=ooff;w.goff=goff;
-  w.nc=nc;w.gla=gla;w.cla=cla;w.out=out;
-  if (SOG_tiles_distribute(orbital_state, &w)) return 0;
-  SOG_Device_EvalPairTiles_Part(&SOG_dev,n,max_points,pairs,count,noff,ooff,goff,nc,gla,cla,out,mgla,MN);
-  return n>0 && SOG_dev.ready && MN!=NULL;
-}
-
-void SOG_Device_EvalAtomTile(OpenMXOrbitalGpuState *orbital_state, const SOG_GpuPair *pair,int n,const int *gla,const int *cla,float *out)
-{
-  SOG_TileWork w={0};w.kind=1;w.n=n;w.pair=*pair;w.gla=gla;w.cla=cla;w.out=out;
-  if (!SOG_tiles_distribute(orbital_state, &w)) SOG_Device_EvalAtomTile_Part(&SOG_dev,pair,n,gla,cla,out);
-}
-
-void SOG_Device_EvalPairChunk(OpenMXOrbitalGpuState *orbital_state, const SOG_GpuPair *pair,int n,const int *nc,
-    const int *gla,const int *cla,float *out)
-{
-  SOG_TileWork w={0};w.kind=2;w.n=n;w.pair=*pair;w.nc=nc;w.gla=gla;w.cla=cla;w.out=out;
-  if (!SOG_tiles_distribute(orbital_state, &w)) SOG_Device_EvalPairChunk_Part(&SOG_dev,pair,n,nc,gla,cla,out);
-}
+#include "openmx_orbital_tiles_cuda.h"
+#endif /* OPENMX_GPU_HIP */
 
 double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrbitalGpuState *orbital_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, int Cnt_kind, const OpenMXLocalBasisViews *local_basis)
 {
+#if !OPENMX_GPU_HIP
   SOG_Device_ReleaseAll(orbital_state);   /* the grid frame may have changed */
+#endif
   int i,j,n,Mc_AN,Gc_AN,Cwan,NO0,GNc,GRc;
   int Gh_AN,Mh_AN,Rnh,Hwan,NO1,Nog,h_AN;
   long int k,Nc;
@@ -1968,20 +892,50 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
   /* Orbital values and their grid topology back the density GPU service
      cache.  Drop the previous epoch before any values are regenerated. */
   Set_Density_Grid_GPU_Invalidate(density_state);
+#if OPENMX_GPU_HIP
+  Set_Hamiltonian_Invalidate_OpenMP_MatrixElements_Cache(hamiltonian_state);
+  Set_Orbitals_Grid_OTF_Release(orbital_state);
+  {
+    extern void Set_Hamiltonian_OTF_Release(OpenMXHamiltonianGpuState *hamiltonian_state);
+    Set_Hamiltonian_OTF_Release(hamiltonian_state);
+  }
+#else
   Set_Hamiltonian_Invalidate_OpenACC_MatrixElements_Cache(hamiltonian_state);
+#endif
 
   /* MPI */
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
-  
+
   dtime(&TStime);
 
+#if OPENMX_GPU_HIP
+  /* Device preflight vote, collective over mpi_comm_level1 (the rows gate is
+     the same on every rank): when some rank's device is unusable or cannot
+     hold the stage, every rank skips the device part and SOG_capacity_recover
+     writes its rows on the host SIMD path; a device failure ends there too.
+     A device that holds the stage keeps the device fast path. Under the
+     legacy policy the old routes stay: a usable device runs its fast path,
+     and without a requested device part the host loops below. Anything
+     else: the untouched host loops. */
+  const int rows_requested=SOG_rows_requested(Cnt_kind);
+  const int legacy=OpenMX_HostSimdMode()==OPENMX_HOST_SIMD_LEGACY;
+  int orbital_done=0,host=0;
+  if (rows_requested) {
+    host=OpenMX_HostSimdStageOnHost("Set_Orbitals_Grid",SOG_device_need(atomic,myid),OpenMX_HostSimdDeviceBudget(0));
+    if (!host || legacy) orbital_done=!(openmx_gpu_capacity_test_recovery() || openmx_gpu_workers_requested()) && SOG_gpu_eligible(Cnt_kind) && Set_Orbitals_Grid_GPU(orbital_state, atomic);
+  }
+  if (orbital_done && OTF_Orbitals_DoubleFloat(orbital_state))
+    openmx_fp32_note_use(OPENMX_FP32_CACHED_ORBITALS);
+  if (SOG_capacity_recover(atomic, orbital_done,myid,legacy?SOG_gpu_requested(Cnt_kind):rows_requested,host)) {
+#else
   /* device fast path; on any ineligibility or allocation failure the
      untouched host loops below produce the same values */
   int rows_requested=SOG_rows_requested(Cnt_kind);
   MPI_Allreduce(MPI_IN_PLACE,&rows_requested,1,MPI_INT,MPI_MIN,mpi_comm_level1);
   if (rows_requested && (openmx_gpu_run_enabled() ? Set_Orbitals_Grid_GPU(atomic)
                                                   : SOG_capacity_recover(atomic,0,myid))) {
+#endif /* OPENMX_GPU_HIP */
     dtime(&TEtime);
     return TEtime - TStime;
   }
@@ -1994,7 +948,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 
     dtime(&Stime_atom);
 
-    Gc_AN = M2G[Mc_AN];    
+    Gc_AN = M2G[Mc_AN];
     Cwan = WhatSpecies[Gc_AN];
 
     if (Cnt_kind==0)  NO0 = atomic->species.orbitals[Cwan];
@@ -2003,7 +957,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 #pragma omp parallel shared(List_YOUSO,Orbs_Grid,Cnt_kind,Gxyz,atv,CellListAtom,GridListAtom,GridN_Atom,Gc_AN,Cwan,Mc_AN,NO0,atomic) private(OMPID,Nthrds,Nprocs,Nc,GNc,GRc,Cxyz,x,y,z,dx,dy,dz,i,j)
     {
       double *Chi0;
-      double Cxyz0[4]; 
+      double Cxyz0[4];
       double *RF;
       double *AF;
       int i,L0,Mul0,M0,i1;
@@ -2031,7 +985,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
       RF=orbital_buffers.RF;
       AF=orbital_buffers.AF;
 
-      /* get info. on OpenMP */ 
+      /* get info. on OpenMP */
 
       OMPID = omp_get_thread_num();
       Nthrds = omp_get_num_threads();
@@ -2039,12 +993,12 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 
       for (Nc=OMPID*GridN_Atom[Gc_AN]/Nthrds; Nc<(OMPID+1)*GridN_Atom[Gc_AN]/Nthrds; Nc++){
 
-	GNc = GridListAtom[Mc_AN][Nc]; 
+	GNc = GridListAtom[Mc_AN][Nc];
 	GRc = CellListAtom[Mc_AN][Nc];
 
 	Get_Grid_XYZ(GNc,Cxyz);
-	x = Cxyz[1] + atv[GRc][1] - Gxyz[Gc_AN][1]; 
-	y = Cxyz[2] + atv[GRc][2] - Gxyz[Gc_AN][2]; 
+	x = Cxyz[1] + atv[GRc][1] - Gxyz[Gc_AN][1];
+	y = Cxyz[2] + atv[GRc][2] - Gxyz[Gc_AN][2];
 	z = Cxyz[3] + atv[GRc][3] - Gxyz[Gc_AN][3];
 
 	if (Cnt_kind==0){
@@ -2058,7 +1012,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
           /* start of inlining of xyz2spherical */
 
 	  Min_r = 10e-15;
-	  dum = x*x + y*y; 
+	  dum = x*x + y*y;
 	  r = sqrt(dum + z*z);
 	  r1 = sqrt(dum);
 
@@ -2077,8 +1031,8 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 		if (r1<fabs(y))
 		  dum1 = sgn(y)*1.0;
 		else
-		  dum1 = y/r1;        
-  
+		  dum1 = y/r1;
+
 		phi = asin(dum1);
 	      }
 	      else{
@@ -2086,7 +1040,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 		if (r1<fabs(y))
 		  dum1 = sgn(y)*1.0;
 		else
-		  dum1 = y/r1;        
+		  dum1 = y/r1;
 
 		phi = PI - asin(dum1);
 	      }
@@ -2152,7 +1106,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 	      else if (4<=L0){
 
 		/* calculation of complex spherical harmonics functions */
-		for(m=-L0; m<=L0; m++){ 
+		for(m=-L0; m<=L0; m++){
 		  openmx_orbital_complex_sh(L0, m, siQ, coQ, P,SH[L0+m],dSHt[L0+m],dSHp[L0+m]);
 		}
 
@@ -2160,19 +1114,19 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 		for (i=0; i<(L0*2+1); i++){
 
 		  sum0 = 0.0;
-		  sum1 = 0.0; 
+		  sum1 = 0.0;
 		  for (j=0; j<(L0*2+1); j++){
 		    sum0 += openmx_real_harmonic_coefficient(&atomic->real_harmonics,L0,i,j).r*SH[j][0] - openmx_real_harmonic_coefficient(&atomic->real_harmonics,L0,i,j).i*SH[j][1];
 		    sum1 += openmx_real_harmonic_coefficient(&atomic->real_harmonics,L0,i,j).r*SH[j][1] + openmx_real_harmonic_coefficient(&atomic->real_harmonics,L0,i,j).i*SH[j][0];
 		  }
 		  AF[(size_t)(L0)*orbital_buffers.magnetic_capacity+(i)] = sum0 + sum1;
-		}              
+		}
 
 	      }
 	    }
 	  }
 
-	  /* Chi0 */  
+	  /* Chi0 */
 	  i1 = -1;
 	  for (L0=0; L0<=atomic->species.basis_lmax[wan]; L0++){
 	    for (Mul0=0; Mul0<atomic->species.basis[(size_t)(wan)*atomic->species.angular_channels+(L0)]; Mul0++){
@@ -2213,7 +1167,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 
   for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
 
-    Gc_AN = M2G[Mc_AN];    
+    Gc_AN = M2G[Mc_AN];
 
     for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
 
@@ -2232,7 +1186,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
         {
 
           double *Chi0;
-	  double Cxyz0[4]; 
+	  double Cxyz0[4];
           double *RF;
           double *AF;
 	  int i,L0,Mul0,M0,i1;
@@ -2260,7 +1214,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
       RF=orbital_buffers.RF;
       AF=orbital_buffers.AF;
 
-	  /* get info. on OpenMP */ 
+	  /* get info. on OpenMP */
 
 	  OMPID = omp_get_thread_num();
 	  Nthrds = omp_get_num_threads();
@@ -2270,7 +1224,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 
 	    Nc = GListTAtoms1[Mc_AN][h_AN][Nog];
 	    GNc = GridListAtom[Mc_AN][Nc];
-	    GRc = CellListAtom[Mc_AN][Nc]; 
+	    GRc = CellListAtom[Mc_AN][Nc];
 
 	    Get_Grid_XYZ(GNc,Cxyz0);
 
@@ -2283,13 +1237,13 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
               /* Get_Orbitals(Hwan,x,y,z,Chi0); */
               /* start of inlining of Get_Orbitals */
 
-              wan = Hwan; 
+              wan = Hwan;
 
 	      /* xyz2spherical(x,y,z,0.0,0.0,0.0,S_coordinate); */
               /* start of inlining of xyz2spherical */
 
 	      Min_r = 10e-15;
-	      dum = x*x + y*y; 
+	      dum = x*x + y*y;
 	      r = sqrt(dum + z*z);
 	      r1 = sqrt(dum);
 
@@ -2308,8 +1262,8 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 		    if (r1<fabs(y))
 		      dum1 = sgn(y)*1.0;
 		    else
-		      dum1 = y/r1;        
-  
+		      dum1 = y/r1;
+
 		    phi = asin(dum1);
 		  }
 		  else{
@@ -2317,7 +1271,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 		    if (r1<fabs(y))
 		      dum1 = sgn(y)*1.0;
 		    else
-		      dum1 = y/r1;        
+		      dum1 = y/r1;
 
 		    phi = PI - asin(dum1);
 		  }
@@ -2383,7 +1337,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 		  else if (4<=L0){
 
 		    /* calculation of complex spherical harmonics functions */
-		    for(m=-L0; m<=L0; m++){ 
+		    for(m=-L0; m<=L0; m++){
 		      openmx_orbital_complex_sh(L0, m, siQ, coQ, P,SH[L0+m],dSHt[L0+m],dSHp[L0+m]);
 		    }
 
@@ -2391,19 +1345,19 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 		    for (i=0; i<(L0*2+1); i++){
 
 		      sum0 = 0.0;
-		      sum1 = 0.0; 
+		      sum1 = 0.0;
 		      for (j=0; j<(L0*2+1); j++){
 			sum0 += openmx_real_harmonic_coefficient(&atomic->real_harmonics,L0,i,j).r*SH[j][0] - openmx_real_harmonic_coefficient(&atomic->real_harmonics,L0,i,j).i*SH[j][1];
 			sum1 += openmx_real_harmonic_coefficient(&atomic->real_harmonics,L0,i,j).r*SH[j][1] + openmx_real_harmonic_coefficient(&atomic->real_harmonics,L0,i,j).i*SH[j][0];
 		      }
 		      AF[(size_t)(L0)*orbital_buffers.magnetic_capacity+(i)] = sum0 + sum1;
-		    }              
+		    }
 
 		  }
 		}
 	      }
 
-	      /* Chi0 */  
+	      /* Chi0 */
 	      i1 = -1;
 	      for (L0=0; L0<=atomic->species.basis_lmax[wan]; L0++){
 		for (Mul0=0; Mul0<atomic->species.basis[(size_t)(wan)*atomic->species.angular_channels+(L0)]; Mul0++){
@@ -2434,7 +1388,7 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
 
 	  openmx_core_orbital_destroy(orbital_workspace);
 
-        } 
+        }
       }
     }
   }
@@ -2446,10 +1400,13 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
   return time0;
 }
 
-
 void Set_Orbitals_Grid_GPU_Release(OpenMXOrbitalGpuState *orbital_state)
 {
+#if OPENMX_GPU_HIP
+  Set_Orbitals_Grid_OTF_Release(orbital_state);
+#else
   SOG_Device_ReleaseAll(orbital_state);
+#endif
 }
 
 static void SOG_Reset(OpenMXNativeResources *owner, void *metadata)
@@ -2471,7 +1428,11 @@ OpenMXOrbitalGpuState *Set_Orbitals_Grid_GPU_Bind_Resources(OpenMXCoreContext *c
   OpenMXOrbitalGpuState *orbital_state=(OpenMXOrbitalGpuState *)metadata;
   if (!orbital_state->initialized) {
     orbital_state->resources=owner;
+#if OPENMX_GPU_HIP
+    orbital_state->fp32_enabled=-1;
+#else
     for (int d=0;d<OPENMX_GPU_WORKERS_MAX;d++) orbital_state->fp32_modes[d]=-1;
+#endif
     orbital_state->initialized=1;
   }
   return orbital_state;

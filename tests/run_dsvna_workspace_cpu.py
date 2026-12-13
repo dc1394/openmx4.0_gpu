@@ -5,6 +5,7 @@ Exercise ragged s/p/d bases, asymmetric/empty projector spaces, zero wavevector,
 polar/on-site pairs, 1/2/8 threads and both DS_VNA storage precisions. An s-wave
 closed form additionally checks the integral and Cartesian derivatives.
 """
+from native_source import native_source
 import os
 from pathlib import Path
 import shlex
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE = Path(os.environ.get("OPENMX_CORE_LIBRARY", ROOT / "build/core-serial/libopenmx_core.so")).resolve()
 if not CORE.is_file():
     raise SystemExit("Build the C++ core and set OPENMX_CORE_LIBRARY")
-source = Path(os.environ.get("OPENMX_VNA_SOURCE", ROOT / "source/Set_ProExpn_VNA.c")).read_text()
+source = native_source(Path(os.environ.get("OPENMX_VNA_SOURCE", ROOT / "source/Set_ProExpn_VNA.c")))
 declaration = "static inline void Spherical_Bessel2(" if "static inline void Spherical_Bessel2(" in source else "inline void Spherical_Bessel2("
 a = source.rindex(declaration)
 b = source.index("{", a)

@@ -8,6 +8,7 @@ The input FP32 veto also covers environment overrides and the four solvers'
 cached settings across off/on/off input sequences in a single process.
 Actual numerical accuracy is covered by run_cusolver_smoke.sh on a GPU.
 """
+from native_source import native_source
 import os
 from pathlib import Path
 import re
@@ -252,7 +253,7 @@ def main():
                              ("Cluster_DFT_NonCol.c", "ClusterNonCol"),
                              ("Band_DFT_Col.c", "BandCol"),
                              ("Band_DFT_NonCol.c", "BandNonCol")):
-        solver_source = (root / "source" / filename).read_text()
+        solver_source = native_source(root / "source" / filename)
         cached += function(solver_source, prefix + "_RefineConfigure")
         cached += function(solver_source, prefix + "_RefineIterations")
     source = (PREFIX + function(solver, "openmx_solver_verbose")

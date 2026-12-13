@@ -48,6 +48,7 @@ static double openmx_eigen_refine_until(){return 1e-5;}
 static void refine_check(int status,const char* message){check(status==0,message);}
 #define wait_cudafunc(status) refine_check(status,"CUDA operation")
 #define wait_hipfunc(status) refine_check(status,"HIP operation")
+#define OpenMXGpuWait(status) refine_check(status,"GPU operation")
 #define OpenMXBlasWait(status) refine_check(status,"BLAS operation")
 #define OpenMXSolverWait(status) refine_check(status,"solver operation")
 // The refinement library's private SDK handle cleanup is modeled; its state

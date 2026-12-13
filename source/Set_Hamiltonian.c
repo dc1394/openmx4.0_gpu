@@ -12,33 +12,61 @@
 ***********************************************************************/
 
 #include "mpi.h"
-#include "grid_precision.h"
-#include "orbs_grid_gpu.h"
 #include "openmx_common.h"
 #include "openmx_env.h"
 #include "openmx_core_native_resources.h"
 #include "openmx_grid_device_scope.h"
 #include "openmx_host_simd.h"
 #include "openmx_grid_assembly.h"
+#if OPENMX_GPU_HIP
+extern int openmx_gpu_is_apu(void);
+#else
+#include "grid_precision.h"
+#include "orbs_grid_gpu.h"
+#endif
 #include "openmx_core_vna_matrix.h"
+#if OPENMX_GPU_HIP
+#include "openmx_gpu_task.h"
+#endif
 #include "openmx_gpu_workers.h"
+#include "openmx_gpu_error.h"
+#if !OPENMX_GPU_HIP
 #include "openmx_gpu_views.h"
 #include "openmx_gpu_task.h"
+#endif
 #include "openmx_host_memory.h"
+#if !OPENMX_GPU_HIP
 #include "openmx_precision.h"
+#endif
 #include "lapack_prototypes.h"
+#if OPENMX_GPU_HIP
+#include "set_hip_default_device_from_local_rank.h"
+#else
 #include "set_cuda_default_device_from_local_rank.h"
 #include <accel.h>
+#endif
 #include <limits.h>
 #include <math.h>
 #include <omp.h>
+#if !OPENMX_GPU_HIP
 #include <openacc.h>
 #include <stdint.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if OPENMX_GPU_HIP
+#include <strings.h>
+#else
 #include <sys/mman.h>
+#endif
 #include <time.h>
+#if OPENMX_GPU_HIP
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 
 typedef struct
 {
@@ -50,6 +78,15 @@ typedef struct
 } SetHamiltonianProfileCounters;
 
 typedef struct {
+#if OPENMX_GPU_HIP
+    int ready, cnt_kind;
+    SetHamiltonianMETables t;
+    int *pair_Mc_AN, *pair_h_AN, *pair_NO0, *pair_NO1, *pair_NOLG;
+    int *nolg_MN, *nolg_Nc;
+    size_t *pair_h_offset, *pair_nolg_offset, *pair_orbs0_offset, *pair_orbs1_offset;
+    Type_Orbs_Grid *orbs0buf, *orbs1buf;
+} SetHamiltonianMETableCache;
+#else
     int ready;
     int resident_mask;
     int resident_blocked;
@@ -83,8 +120,19 @@ typedef struct {
     Type_Orbs_Grid *orbs0buf;
     Type_Orbs_Grid *orbs1buf;
 } SetHamiltonianMatrixElementsCache;
+#endif /* OPENMX_GPU_HIP */
 
 typedef struct {
+#if OPENMX_GPU_HIP
+    int ready, matomnum, double_float;
+    int *d_gla, *d_cla, *d_mgla;   /* every local atom's sphere: grid index, cell, grid-C index */
+    size_t *atom_sph;              /* host: first sphere entry of each local atom (Matomnum + 2) */
+    size_t sph_total;
+    float *central_orbitals;
+    size_t central_bytes;
+    int central_ready, central_blocked;
+} SetHamOTFState;
+#else
     int ready;
     int cnt_kind, fp32_enabled;
     int matomnum;
@@ -96,8 +144,26 @@ typedef struct {
     int central_blocked;
     int nonresident_ranks;    /* of the last Set_Hamiltonian plan, for the density's share */
 } SetHamiltonianOnTheFlyCache;
+#endif
 
 typedef struct {
+#if OPENMX_GPU_HIP
+    int a0, a1, na, np;
+    int max_nolg, max_sphere, max_output, max_no;
+    size_t bh, bn, bo0, bo1, sph;      /* H/DM entries, overlap points, orbital values, sphere points */
+    size_t dyn_first;                  /* the batch's first H/DM entry in the rank's packing */
+    size_t nc_first;                   /* the batch's first overlap point in the rank's point lists */
+    size_t sph_first;                  /* the batch's first sphere point (Set_Hamiltonian_OTF_State.atom_sph) */
+    size_t central_first;              /* first orbital value in the rank's central spheres */
+    /* the arena: the descriptors [0, o_nc), the point lists, the H or DM
+       blocks, then the device-only sections */
+    size_t o_a_items, o_a_npts, o_a_ioff, o_a_ooff, o_a_soff;
+    size_t o_p_items, o_p_npts, o_p_ioff, o_p_ooff, o_p_soff;
+    size_t o_no0, o_no1, o_hoff, o_o0off, o_denoff;
+    size_t o_nc, o_dyn, o_vb, o_den, o_o0, o_o1, end;
+    unsigned char *desc;               /* host image of [0, o_nc) */
+    int desc_pinned;
+#else
     int first, last;          /* [first, last) of the full pair order; last == first: a pair beyond the workspace */
     int pair_count;
     int compact_orbs0;        /* one large pair, central orbitals only at its overlap points */
@@ -110,9 +176,23 @@ typedef struct {
     size_t off_gla_off, off_out_base, off_pairs, off_Nc, off_central_pairs, off_h_data;
     int *pair_Mc_AN, *pair_h_AN;
     int image_pageable;       /* cudaMallocHost failed: a pageable image */
+#endif /* OPENMX_GPU_HIP */
 } SetHOTFBatch;
 
 typedef struct {
+#if OPENMX_GPU_HIP
+    int valid, kind, matomnum, spin_count;
+    size_t budget;
+    int batch_count;
+    SetHOTFBatch *batch;
+    size_t arena_bytes, arena_without_central, central_values;
+    double *dyn;                       /* the H (kind 0) or DM (kind 1) blocks of the whole rank */
+    size_t dyn_count;
+    int dyn_pinned;
+    double *bounce;                    /* kind 1: the density of one batch, all spins */
+    size_t bounce_count;
+    int bounce_pinned;
+#else
     int ready;
     int kind;                 /* 0 = matrix elements, 1 = density */
     int cnt_kind, matomnum, spin_count;
@@ -121,9 +201,21 @@ typedef struct {
     int pair_count, batch_count;
     int *mc_table, *h_table;
     SetHOTFBatch *batch;
+#endif
 } SetHOTFPlan;
 
 typedef struct {
+#if OPENMX_GPU_HIP
+    int ready, matomnum;
+    int *nc;
+    size_t nc_count;
+    int nc_pinned;
+    size_t *atom_nc;                   /* Matomnum + 2 */
+    double *vstage;                    /* the potential grid on its way to the device */
+    size_t vstage_count;
+    int vstage_pinned;
+} SetHOTFStatic;
+#else
     int valid;                /* planned for the coming Set_Hamiltonian_OnTheFly_Density */
     int matomnum, spin_count;
     int explicit_limit;
@@ -135,6 +227,7 @@ typedef struct {
     size_t default_workspace; /* the bound's workspace at the preparation */
     size_t grown;             /* 0, or the workspace that replaces the bound's */
 } SetHOTFDensityPlan;
+#endif
 
 /* Retained matrix-element/OTF storage belongs to one calculation. The
    borrowed orbital view is never dereferenced by the owner's reset. */
@@ -143,6 +236,25 @@ struct OpenMXHamiltonianGpuState {
   int initialized;
   OpenMXGridDeviceAffinity affinity;
   SetHamiltonianProfileCounters profile;
+#if OPENMX_GPU_HIP
+  SetHamiltonianMETableCache cache;
+  SetHamOTFState otf;
+  SetHOTFPlan plans[2];
+  SetHOTFStatic static_plan;
+  size_t pinned_bytes;
+  int residency_demoted, demote_checked, demote_enabled;
+  int matrix_elements_gpu_used;
+  size_t me_workspace, density_workspace;
+  int me_batches, density_batches, density_noted, density_warned;
+};
+
+#define measure_time 0
+
+/* Runtime phase profiling gated by OPENMX_BAND_PROFILE=1, in the NVIDIA
+   version's format: one SETHPROF line per rank per call, and SETHOTFPROF /
+   SETHOTFDENPROF lines of the on-the-fly paths, on stderr (no overhead when
+   the variable is unset). */
+#else
   SetHamiltonianMatrixElementsCache cache;
   SetHamiltonianOnTheFlyCache otf;
   SetHOTFPlan plans[2];
@@ -159,7 +271,7 @@ struct OpenMXHamiltonianGpuState {
 
 /* Runtime phase profiling gated by OPENMX_BAND_PROFILE=1 (one SETHPROF line
    per rank per call on stderr; zero overhead when the variable is unset). */
-
+#endif /* OPENMX_GPU_HIP */
 
 static int SetH_ProfileEnabled(void)
 {
@@ -182,132 +294,17 @@ static int SetH_ProfileEnabled(void)
     } while (0)
 
 void Calc_MatrixElements_dVH_Vxc_VNA(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridWorkspace *grid, const OpenMXAtomicViews *atomic, int Cnt_kind, const OpenMXElectronicViews *electronic);
-static void Set_Hamiltonian_Base_OpenACC(const OpenMXVnaMatrixViews *vna, int SCF_iter, double *****H0, double *****HNL, double *****H, const OpenMXElectronicViews *electronic);
-static size_t Set_Hamiltonian_Base_OpenACC_DeviceBytes(int SCF_iter, int myid);
-static size_t Set_Hamiltonian_MatrixElements_OpenACC_DeviceBytes(int Cnt_kind, int myid);
-static void *Set_Hamiltonian_malloc(size_t bytes, const char *name, int myid);
-
-int Set_Hamiltonian_Cuda_Density(int pair_count, int spin_count, int max_no, int max_nolg,
-                                 const int *pair_NO0, const int *pair_NO1, const int *pair_NOLG,
-                                 const size_t *pair_h_offset, const size_t *pair_nolg_offset,
-                                 const size_t *pair_orbs0_offset, const size_t *pair_orbs1_offset,
-                                 const size_t *pair_out_base, const int *nolg_Nc, const float *orbs0buf,
-                                 const float *orbs1buf, const float *dmf, const float *dml, double *tmpden,
-                                 size_t output_count, int compact_orbs0);
-int Set_Hamiltonian_Cuda_Density_FP64(int pair_count, int spin_count, int max_no, int max_nolg,
-                                      const int *pair_NO0, const int *pair_NO1, const int *pair_NOLG,
-                                      const size_t *pair_h_offset, const size_t *pair_nolg_offset,
-                                      const size_t *pair_orbs0_offset, const size_t *pair_orbs1_offset,
-                                      const size_t *pair_out_base, const int *nolg_Nc, const float *orbs0buf,
-                                      const float *orbs1buf, const double *dm, double *tmpden,
-                                      size_t output_count, int compact_orbs0);
-int Set_Hamiltonian_Cuda_Density_Range(int pair_count, int spin_count, int max_no, int max_nolg,
-                                 const int *pair_NO0, const int *pair_NO1, const int *pair_NOLG,
-                                 const size_t *pair_h_offset, const size_t *pair_nolg_offset,
-                                 const size_t *pair_orbs0_offset, const size_t *pair_orbs1_offset,
-                                 const size_t *pair_out_base, const int *nolg_Nc, const float *orbs0buf,
-                                 const float *orbs1buf, const float *dmf, const float *dml, double *tmpden,
-                                 size_t output_count, int compact_orbs0, size_t output_first, size_t output_last);
-int Set_Hamiltonian_Cuda_Density_FP64_Range(int pair_count, int spin_count, int max_no, int max_nolg,
-                                      const int *pair_NO0, const int *pair_NO1, const int *pair_NOLG,
-                                      const size_t *pair_h_offset, const size_t *pair_nolg_offset,
-                                      const size_t *pair_orbs0_offset, const size_t *pair_orbs1_offset,
-                                      const size_t *pair_out_base, const int *nolg_Nc, const float *orbs0buf,
-                                      const float *orbs1buf, const double *dm, double *tmpden,
-                                      size_t output_count, int compact_orbs0, size_t output_first, size_t output_last);
-int Set_Hamiltonian_Cuda_MatrixElements(int pair_count, int spin_count, size_t vpot_len,
-                                        double grid_vol, int max_no, int max_output_count,
-                                        const int *pair_NO0, const int *pair_NO1, const int *pair_NOLG,
-                                        const int *nolg_MN, const int *nolg_Nc,
-                                        const size_t *pair_h_offset, const size_t *pair_nolg_offset,
-                                        const size_t *pair_orbs0_offset, const size_t *pair_orbs1_offset,
-                                        const Type_Orbs_Grid *orbs0buf, const Type_Orbs_Grid *orbs1buf,
-                                        const double *vpotgrid, double *hbuf, int mode);
-void *Set_Hamiltonian_Cuda_StreamCreate(size_t workspace_bytes, size_t vpot_count, const double *vpotgrid);
-void Set_Hamiltonian_Cuda_StreamDestroy(void *stream);
-int Set_Hamiltonian_Cuda_StreamRun(void *stream, int pair_count, int spin_count, size_t vpot_len,
-                                   double grid_vol, int max_no, int max_output_count,
-                                   size_t total_h, size_t total_nolg, size_t total_orbs0, size_t total_orbs1,
-                                   const int *pair_NO0, const int *pair_NO1, const int *pair_NOLG,
-                                   const int *nolg_MN, const int *nolg_Nc,
-                                   const size_t *pair_h_offset, const size_t *pair_nolg_offset,
-                                   const size_t *pair_orbs0_offset, const size_t *pair_orbs1_offset,
-                                   const Type_Orbs_Grid *orbs0buf, const Type_Orbs_Grid *orbs1buf, double *hbuf,
-                                   int mode);
-
-static int Set_Hamiltonian_OpenACC_Rank_Selected = 1;
-static int Set_Hamiltonian_OpenACC_Work_Rank_Selected = 1;
-
-void Set_Hamiltonian_Set_OpenACC_Rank_Selected(int selected)
-{
-    Set_Hamiltonian_OpenACC_Rank_Selected = selected ? 1 : 0;
-}
-
-int Set_Hamiltonian_OpenACC_Rank_Is_Selected(void)
-{
-    return Set_Hamiltonian_OpenACC_Rank_Selected;
-}
-
-void Set_Hamiltonian_Set_OpenACC_Work_Rank_Selected(int selected)
-{
-    Set_Hamiltonian_OpenACC_Work_Rank_Selected = selected ? 1 : 0;
-}
-
-int Set_Hamiltonian_OpenACC_Work_Rank_Is_Selected(void)
-{
-    return Set_Hamiltonian_OpenACC_Work_Rank_Selected;
-}
-
-
-/* Classes of SCF-invariant arrays that can live on the device, in
-   descending order of typical size (= per-iteration transfer savings).
-   Partial residency admits a subset in this priority order when the whole
-   set does not fit beside the registered GPU-phase needs. */
-enum {
-    SETH_RES_ORBS1 = 0,
-    SETH_RES_ORBS0 = 1,
-    SETH_RES_NOLG = 2,
-    SETH_RES_META = 3,
-    SETH_RES_NCLASS = 4
-};
-
-
-typedef struct {
-    SetHamiltonianMatrixElementsCache *cache;
-    double *hbuf;
-    double *vpotgrid;
-    int cnt_kind;
-    int myid;
-    int max_no;
-    int max_output_count;
-    int cuda_kernel_supported;
-    int quiet_profile;
-    double pack_seconds;
-    double device_seconds;
-} SetHamiltonianMatrixElementsWork;
-
-static int Set_Hamiltonian_ME_CacheMatches(const SetHamiltonianMatrixElementsCache *cache, int Cnt_kind);
-static void Set_Hamiltonian_MatrixElements_ResidentClassBytes(OpenMXHamiltonianGpuState *hamiltonian_state, int Cnt_kind, int myid,
-                                                              size_t class_bytes[SETH_RES_NCLASS]);
-static size_t Set_Hamiltonian_MatrixElements_TransientBytes(const SetHamiltonianMatrixElementsCache *cache,
-                                                            int myid);
-static SetHamiltonianMatrixElementsCache *Set_Hamiltonian_Ensure_OpenACC_MatrixElements_Cache(OpenMXHamiltonianGpuState *hamiltonian_state, int Cnt_kind,
-                                                                                              int myid,
-                                                                                              int direct_mask);
-static void Set_Hamiltonian_Prepare_OpenACC_MatrixElements(OpenMXHamiltonianGpuState *hamiltonian_state, SetHamiltonianMatrixElementsWork *work,
-                                                            int Cnt_kind, int myid, const OpenMXElectronicViews *electronic);
-static int Set_Hamiltonian_Run_OpenACC_MatrixElements(OpenMXHamiltonianGpuState *hamiltonian_state, SetHamiltonianMatrixElementsWork *work);
-static void Set_Hamiltonian_Finish_OpenACC_MatrixElements(SetHamiltonianMatrixElementsWork *work, const OpenMXElectronicViews *electronic);
+#if OPENMX_GPU_HIP
+#include "openmx_seth_residency_hip.h"
+#else
+#include "openmx_seth_residency_cuda.h"
+#endif
 
 static void Set_Hamiltonian_abort(const char *where, const char *message, int myid)
 {
-    if (openmx_gpu_worker_device()>=0) { fprintf(stderr,"GPU Hamiltonian worker failed.\n"); exit(EXIT_FAILURE); }
-    if (myid == Host_ID) {
-        fprintf(stderr, "Set_Hamiltonian: %s: %s\n", where, message);
-        fflush(stderr);
-    }
-    MPI_Abort(mpi_comm_level1, 1);
-    exit(1);
+    char error[768];
+    snprintf(error, sizeof(error), "Set_Hamiltonian (rank %d): %s: %s", myid, where, message);
+    openmx_gpu_fatal(error, __FILE__, __LINE__);
 }
 
 static size_t Set_Hamiltonian_checked_add(size_t a, size_t b, const char *label, int myid)
@@ -315,7 +312,11 @@ static size_t Set_Hamiltonian_checked_add(size_t a, size_t b, const char *label,
     if (b > ((size_t)-1) - a) {
         char message[256];
         snprintf(message, sizeof(message), "size overflow while estimating %s", label);
+#if OPENMX_GPU_HIP
+        Set_Hamiltonian_abort("OpenMP memory check", message, myid);
+#else
         Set_Hamiltonian_abort("OpenACC memory check", message, myid);
+#endif
     }
 
     return a + b;
@@ -326,7 +327,11 @@ static size_t Set_Hamiltonian_checked_mul(size_t a, size_t b, const char *label,
     if (a != 0 && b > ((size_t)-1) / a) {
         char message[256];
         snprintf(message, sizeof(message), "size overflow while estimating %s", label);
+#if OPENMX_GPU_HIP
+        Set_Hamiltonian_abort("OpenMP memory check", message, myid);
+#else
         Set_Hamiltonian_abort("OpenACC memory check", message, myid);
+#endif
     }
 
     return a * b;
@@ -343,866 +348,11 @@ static void Set_Hamiltonian_add_array_bytes(size_t *total, size_t count, size_t 
     *total = Set_Hamiltonian_checked_add(*total, bytes, label, myid);
 }
 
-static int Set_Hamiltonian_OpenACC_Enabled(void)
-{
-    return (scf_eigen_lib_flag == GPUSOLVER && gpu_rank_device_usable());
-}
-
-static int Set_Hamiltonian_MatrixElements_OpenACC_Enabled(void)
-{
-    /* This is the expensive part of Set_Hamiltonian.  It is enabled for
-       GPUSOLVER by default and can be disabled for comparison/debugging. */
-    return openmx_env_flag_at(OPENMX_ENV_SETHAM_MATRIX_GPU, 1);
-}
-
-static int Set_Hamiltonian_MatrixElements_CudaKernel_Enabled(void)
-{
-    return openmx_env_flag_at(OPENMX_ENV_SETHAM_CUDA_KERNEL, 1);
-}
-
-typedef struct {
-    MPI_Comm device_comm;
-    int selected;
-    int use_gpu;
-    int cuda_device;
-    int device_rank;
-    int device_ranks;
-    int concurrent_ranks;
-    int turn;
-    int turns;
-    int resident_admit_mask;
-    int release_resident;
-    size_t resident_group_bytes;
-    size_t registered_need_bytes;
-    size_t required_bytes;
-    size_t peak_bytes;
-    size_t free_bytes;
-    size_t total_bytes;
-    size_t reserve_bytes;
-} SetHamiltonianGpuTurnPlan;
-
-static int Set_Hamiltonian_Stream_MatrixElements(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridWorkspace *grid, const SetHamiltonianGpuTurnPlan *plan,
-                                                  int Cnt_kind, int myid, const OpenMXElectronicViews *electronic);
-static int Set_Hamiltonian_OnTheFly_MatrixElements(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridWorkspace *grid, const OpenMXAtomicViews *atomic,
-                                                    const SetHamiltonianGpuTurnPlan *plan,
-                                                    int Cnt_kind, int myid, const OpenMXElectronicViews *electronic);
-
-typedef struct {
-    int valid;
-    unsigned char uuid[16];
-} SetHamiltonianGpuUuidRecord;
-
-static int Set_Hamiltonian_compare_ull_desc(const void *a, const void *b)
-{
-    const unsigned long long va = *(const unsigned long long *)a;
-    const unsigned long long vb = *(const unsigned long long *)b;
-    return (va < vb) ? 1 : ((vb < va) ? -1 : 0);
-}
-
-static size_t Set_Hamiltonian_GpuReserveBytes(size_t total_bytes)
-{
-    size_t reserve = total_bytes / 10U;
-    const size_t gemmul8_reserve = 1536ULL * 1024ULL * 1024ULL;
-    const size_t requested = openmx_env_mib_bytes_at(OPENMX_ENV_SETHAM_GPU_RESERVE_MB, 0);
-
-    if (reserve < gemmul8_reserve) reserve = gemmul8_reserve;
-    if (reserve < requested) reserve = requested;
-    return reserve;
-}
-
-static int Set_Hamiltonian_GpuRequestedMaxRanks(void)
-{
-    /* By default every MPI rank that shares the device may join the first
-       wave (the plan clamps to the actual device-group size); the variable
-       only imposes an explicit upper cap. */
-    long requested = openmx_env_long_at(OPENMX_ENV_SETHAM_GPU_MAX_RANKS_PER_DEVICE, (long)INT_MAX);
-
-    if (requested < 1L) requested = 1L;
-    if ((long)INT_MAX < requested) requested = (long)INT_MAX;
-    return (int)requested;
-}
-
-static int Set_Hamiltonian_GpuSerialWaves(void)
-{
-    /* Prefer the hybrid policy on smaller GPUs: the first fitting wave uses
-       the GPU while the remaining ranks compute on the CPU concurrently.  A
-       large-memory GPU naturally admits every rank into that first wave.
-       Set the variable to one to force every later wave through the GPU. */
-    return openmx_env_flag_at(OPENMX_ENV_SETHAM_GPU_SERIAL_WAVES, 0);
-}
-
-static int Set_Hamiltonian_GpuResidentEnabled(void)
-{
-    /* Keep the SCF-invariant tables (orbitals, grid indices, pair metadata)
-       resident on the device across SCF iterations.  Residency is attempted
-       only when every rank sharing the GPU runs in the single wave and the
-       resident total leaves the configured floor free for the eigensolver
-       and the grid routines.  Set to zero to force per-iteration staging. */
-    return openmx_env_flag_at(OPENMX_ENV_SETHAM_GPU_RESIDENT, 1);
-}
-
-static size_t Set_Hamiltonian_GpuResidentFloorBytes(int have_registered_need)
-{
-    /* Device memory that must remain free after the resident tables are
-       uploaded.  When a GPU phase has published its full-concurrency need
-       that need is charged separately, so only a small base margin is
-       kept; without any registration the legacy conservative default
-       protects the (non-publishing) cluster solvers.  The environment
-       variable overrides both defaults. */
-    return openmx_env_mib_bytes_at(OPENMX_ENV_SETHAM_GPU_RESIDENT_FLOOR_MB,
-                                   have_registered_need ? 4096ULL : 16384ULL);
-}
-
-
-static size_t Set_Hamiltonian_GpuTestNeedBytes(int call_index)
-{
-    /* Testing hook: pretend a GPU phase registered this need (MiB) from the
-       given matrix-elements call on (1-based, default 1), so the defer,
-       partial-residency and backoff paths can be exercised on any GPU. */
-    const unsigned long long mib = openmx_env_ulong_at(OPENMX_ENV_SETHAM_GPU_TEST_NEED_MB, 0ULL);
-    const long from_call = openmx_env_long_at(OPENMX_ENV_SETHAM_GPU_TEST_NEED_FROM_CALL, 1L);
-
-    if (mib == 0ULL || call_index < from_call) return 0;
-    return openmx_env_mib_bytes_at(OPENMX_ENV_SETHAM_GPU_TEST_NEED_MB, 0ULL);
-}
-
-/* the on-the-fly share (bytes per non-resident rank) the matrix-elements
-   plan keeps free beside the staged wave; defined with the on-the-fly code */
-static size_t Set_Hamiltonian_OTF_ShareTarget(int Cnt_kind, int myid);
-static void Set_Hamiltonian_OTF_Release(OpenMXHamiltonianGpuState *hamiltonian_state);
-static int SETH_OTF_ReleaseCentral(OpenMXHamiltonianGpuState *hamiltonian_state);
-static size_t Set_Hamiltonian_OTF_MarginBytes(void);
-
-static SetHamiltonianGpuTurnPlan Set_Hamiltonian_CreateGpuTurnPlan(OpenMXHamiltonianGpuState *hamiltonian_state, size_t required_bytes,
-                                                                   const size_t *resident_request_class,
-                                                                   int resident_active,
-                                                                   size_t otf_share_bytes,
-                                                                   const char *where, int myid)
-{
-    SetHamiltonianGpuTurnPlan plan;
-    unsigned long long phase_need = 0ULL;
-    unsigned long long diag_need = 0ULL;
-    unsigned long long group_cls[SETH_RES_NCLASS] = {0ULL, 0ULL, 0ULL, 0ULL};
-    SetHamiltonianGpuUuidRecord local_uuid;
-    SetHamiltonianGpuUuidRecord *node_uuids = NULL;
-    MPI_Comm node_comm = MPI_COMM_NULL;
-    int node_rank = 0, node_ranks = 0;
-    int cuda_ok = 0, color = MPI_UNDEFINED;
-    int local_memory_ok = 0, group_memory_ok = 0;
-    unsigned long long local_free = 0, group_free = 0;
-    unsigned long long local_total = 0, group_total = 0;
-    unsigned long long local_required = 0;
-    unsigned long long *requirements = NULL;
-    cudaError_t cuda_status = cudaSuccess;
-
-    memset(&plan, 0, sizeof(plan));
-    memset(&local_uuid, 0, sizeof(local_uuid));
-    plan.device_comm = MPI_COMM_NULL;
-    plan.cuda_device = -1;
-    plan.required_bytes = required_bytes;
-    plan.selected = (Set_Hamiltonian_OpenACC_Work_Rank_Selected && 0 < required_bytes);
-
-    MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm);
-    MPI_Comm_rank(node_comm, &node_rank);
-    MPI_Comm_size(node_comm, &node_ranks);
-
-    if (plan.selected) {
-        int cuda_devices = 0;
-        int acc_devices = acc_get_num_devices(acc_device_nvidia);
-        struct cudaDeviceProp prop;
-
-        cuda_status = cudaGetDeviceCount(&cuda_devices);
-        if (cuda_status == cudaSuccess && 0 < cuda_devices && 0 < acc_devices) {
-            cuda_status = cudaGetDevice(&plan.cuda_device);
-        }
-        if (cuda_status == cudaSuccess && 0 <= plan.cuda_device &&
-            plan.cuda_device < cuda_devices && plan.cuda_device < acc_devices) {
-            cuda_status = cudaGetDeviceProperties(&prop, plan.cuda_device);
-        }
-        if (cuda_status == cudaSuccess && 0 <= plan.cuda_device &&
-            plan.cuda_device < cuda_devices && plan.cuda_device < acc_devices) {
-            acc_set_device_num(plan.cuda_device, acc_device_nvidia);
-            local_uuid.valid = 1;
-            memcpy(local_uuid.uuid, prop.uuid.bytes, sizeof(local_uuid.uuid));
-            cuda_ok = 1;
-        }
-    }
-
-    node_uuids = (SetHamiltonianGpuUuidRecord *)Set_Hamiltonian_malloc(
-        sizeof(SetHamiltonianGpuUuidRecord) * (size_t)node_ranks, "GPU UUID table", myid);
-    MPI_Allgather(&local_uuid, (int)sizeof(local_uuid), MPI_BYTE,
-                  node_uuids, (int)sizeof(local_uuid), MPI_BYTE, node_comm);
-
-    if (cuda_ok) {
-        for (int rank = 0; rank < node_ranks; rank++) {
-            if (node_uuids[rank].valid &&
-                memcmp(node_uuids[rank].uuid, local_uuid.uuid, sizeof(local_uuid.uuid)) == 0) {
-                color = rank + 1;
-                break;
-            }
-        }
-    }
-    free(node_uuids);
-
-    MPI_Comm_split(node_comm, color, node_rank, &plan.device_comm);
-    MPI_Comm_free(&node_comm);
-
-    if (!plan.selected) return plan;
-    if (!cuda_ok || plan.device_comm == MPI_COMM_NULL) {
-        fprintf(stderr, "Set_Hamiltonian: rank %d %s cannot initialize CUDA/OpenACC; using CPU.\n", myid, where);
-        fflush(stderr);
-        return plan;
-    }
-
-    MPI_Comm_rank(plan.device_comm, &plan.device_rank);
-    MPI_Comm_size(plan.device_comm, &plan.device_ranks);
-
-    /* Deleted OpenACC allocations are private to each MPI process.  Return
-       all of them before the physical-GPU group measures its common free
-       memory, otherwise the cap can be reduced by stale freelist storage. */
-    acc_wait_all();
-    cuda_status = cudaDeviceSynchronize();
-    if (cuda_status == cudaSuccess) acc_clear_freelists();
-    MPI_Barrier(plan.device_comm);
-
-    if (cuda_status == cudaSuccess) {
-        size_t free_bytes = 0, total_bytes = 0;
-        cuda_status = OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes);
-        if (cuda_status == cudaSuccess && required_bytes <= (size_t)ULLONG_MAX &&
-            free_bytes <= (size_t)ULLONG_MAX && total_bytes <= (size_t)ULLONG_MAX) {
-            local_memory_ok = 1;
-            local_free = (unsigned long long)free_bytes;
-            local_total = (unsigned long long)total_bytes;
-            local_required = (unsigned long long)required_bytes;
-        }
-    }
-
-    MPI_Allreduce(&local_memory_ok, &group_memory_ok, 1, MPI_INT, MPI_MIN, plan.device_comm);
-    if (!group_memory_ok) {
-        if (plan.device_rank == 0) {
-            fprintf(stderr, "Set_Hamiltonian: %s failed to query common GPU memory; using CPU.\n", where);
-            fflush(stderr);
-        }
-        return plan;
-    }
-
-    MPI_Allreduce(&local_free, &group_free, 1, MPI_UNSIGNED_LONG_LONG, MPI_MIN, plan.device_comm);
-    MPI_Allreduce(&local_total, &group_total, 1, MPI_UNSIGNED_LONG_LONG, MPI_MIN, plan.device_comm);
-    requirements = (unsigned long long *)Set_Hamiltonian_malloc(
-        sizeof(unsigned long long) * (size_t)plan.device_ranks, "GPU turn requirements", myid);
-    MPI_Allgather(&local_required, 1, MPI_UNSIGNED_LONG_LONG,
-                  requirements, 1, MPI_UNSIGNED_LONG_LONG, plan.device_comm);
-    qsort(requirements, (size_t)plan.device_ranks, sizeof(unsigned long long), Set_Hamiltonian_compare_ull_desc);
-
-    plan.free_bytes = (size_t)group_free;
-    plan.total_bytes = (size_t)group_total;
-    plan.reserve_bytes = Set_Hamiltonian_GpuReserveBytes(plan.total_bytes);
-
-    {
-        /* Collect the group-wide resident-class requests and the largest
-           need any GPU phase has published for this device.  Both are
-           gathered before the admission scan so a resident cache under
-           pressure can release even when no rank is admitted this call. */
-        unsigned long long local_cls[SETH_RES_NCLASS];
-        unsigned long long local_needs[2], group_needs[2] = {0ULL, 0ULL};
-        unsigned long long test_need = (unsigned long long)hamiltonian_state->test_need_now;
-
-        for (int c = 0; c < SETH_RES_NCLASS; c++) {
-            local_cls[c] = (resident_request_class != NULL) ?
-                (unsigned long long)resident_request_class[c] : 0ULL;
-        }
-
-        /* [0]: the largest need of any registered GPU phase; [1]: the same
-           restricted to the diagonalization planners.  The test hook counts
-           as a diagonalization need so it exercises the same branches. */
-        local_needs[0] = (unsigned long long)OpenMX_GpuPhaseNeed_Max();
-        local_needs[1] = (unsigned long long)OpenMX_GpuPhaseNeed_MaxPrefixed("band_");
-        if (local_needs[0] < test_need) local_needs[0] = test_need;
-        if (local_needs[1] < test_need) local_needs[1] = test_need;
-
-        MPI_Allreduce(local_cls, group_cls, SETH_RES_NCLASS,
-                      MPI_UNSIGNED_LONG_LONG, MPI_SUM, plan.device_comm);
-        MPI_Allreduce(local_needs, group_needs, 2,
-                      MPI_UNSIGNED_LONG_LONG, MPI_MAX, plan.device_comm);
-        phase_need = group_needs[0];
-        diag_need = group_needs[1];
-        plan.registered_need_bytes = (size_t)phase_need;
-
-        if (resident_active && 0ULL < phase_need) {
-            unsigned long long floor_bytes =
-                (unsigned long long)Set_Hamiltonian_GpuResidentFloorBytes(1);
-
-            if (group_free < phase_need || floor_bytes > group_free - phase_need) {
-                plan.release_resident = 1;
-            }
-        }
-    }
-
-    {
-        /* Start from every MPI rank that shares this GPU and step down until
-           the wave fits.  The requirements are sorted in descending order,
-           so the peak of the top-c ranks grows monotonically with c and one
-           prefix scan yields the largest fitting concurrency. */
-        const int requested_max = Set_Hamiltonian_GpuRequestedMaxRanks();
-        const int cmax = (plan.device_ranks < requested_max) ? plan.device_ranks : requested_max;
-        unsigned long long peak = 0;
-
-        for (int c = 1; c <= cmax; c++) {
-            if (ULLONG_MAX - peak < requirements[c - 1]) break;
-            peak += requirements[c - 1];
-
-            if (peak <= group_free && (unsigned long long)plan.reserve_bytes <= group_free - peak) {
-                plan.concurrent_ranks = c;
-                plan.peak_bytes = (size_t)peak;
-            }
-            else {
-                break;
-            }
-        }
-
-        /* The hybrid wave: the ranks left out of it evaluate their orbitals
-           on the fly, and they, not the staged ranks, set the time of the
-           phase (RTX 5080, 2026-10-08: staged ranks 0.65 s per step and
-           0.8 s waiting at the barrier, on-the-fly ranks 1.4 s with their
-           full workspace, 2.1 s with half of it).  Extra staged ranks
-           therefore buy nothing, while each one takes a table's worth of
-           memory from the on-the-fly budget.  Shrink the wave until every
-           rank outside it gets its target workspace; a wave of one is
-           always kept. */
-        if (0 < otf_share_bytes && 0 < plan.concurrent_ranks && plan.concurrent_ranks < plan.device_ranks) {
-            const unsigned long long margin = (unsigned long long)Set_Hamiltonian_OTF_MarginBytes();
-            int c = plan.concurrent_ranks;
-
-            peak = (unsigned long long)plan.peak_bytes;
-            while (1 < c) {
-                const unsigned long long outside = (unsigned long long)(plan.device_ranks - c);
-                unsigned long long left = (peak + margin <= group_free) ? group_free - peak - margin : 0ULL;
-
-                if ((unsigned long long)otf_share_bytes <= left / outside) break;
-                peak -= requirements[c - 1];
-                c--;
-            }
-            if (c < plan.concurrent_ranks) {
-                plan.concurrent_ranks = c;
-                plan.peak_bytes = (size_t)peak;
-            }
-        }
-    }
-    free(requirements);
-
-    if (plan.concurrent_ranks == 0) {
-        if (plan.device_rank == 0 && 2 <= level_stdout) {
-            fprintf(stderr,
-                    "Set_Hamiltonian: %s does not fit even one whole GPU rank: free %.3f GiB, reserve %.3f GiB.\n",
-                    where, (double)plan.free_bytes / (1024.0 * 1024.0 * 1024.0),
-                    (double)plan.reserve_bytes / (1024.0 * 1024.0 * 1024.0));
-            fflush(stderr);
-        }
-        return plan;
-    }
-
-    plan.use_gpu = 1;
-    plan.turn = plan.device_rank / plan.concurrent_ranks;
-    plan.turns = (plan.device_ranks + plan.concurrent_ranks - 1) / plan.concurrent_ranks;
-
-    if (!plan.release_resident && plan.concurrent_ranks == plan.device_ranks) {
-        /* Residency is a group affair: it is attempted only when every rank
-           sharing this GPU runs in the single wave.  The budget respects the
-           largest published GPU-phase need (band diagonalization) plus a
-           small base margin; without any publication the band solvers defer
-           until their first diagonalization has published, while the
-           non-publishing solvers keep the legacy conservative floor.  The
-           classes are admitted greedily in descending size order, so a
-           partial set is kept when the whole set does not fit. */
-        unsigned long long budget = 0ULL;
-        unsigned long long total_request = 0ULL;
-        int have_budget = 0;
-
-        for (int c = 0; c < SETH_RES_NCLASS; c++) total_request += group_cls[c];
-
-        if (0ULL < total_request) {
-            if (0ULL < diag_need) {
-                unsigned long long floor_bytes =
-                    (unsigned long long)Set_Hamiltonian_GpuResidentFloorBytes(1);
-
-                if (phase_need <= group_free && floor_bytes <= group_free - phase_need) {
-                    budget = group_free - phase_need - floor_bytes;
-                    have_budget = 1;
-                }
-            }
-            else if (Solver == 3) {
-                /* Band solvers publish their full k-concurrency need only
-                   from the first diagonalization on.  Deferring admission
-                   until then used to force the SCF-1 build through the
-                   full host pack -- the multi-GiB transient that OOMs
-                   reduced-node runs -- so admit provisionally against half
-                   of what is left above the legacy floor.  When the real
-                   need arrives next iteration, the release_resident path
-                   claws the memory back if it does not fit. */
-                unsigned long long floor_bytes =
-                    (unsigned long long)Set_Hamiltonian_GpuResidentFloorBytes(0);
-
-                if (floor_bytes <= group_free) {
-                    budget = (group_free - floor_bytes) / 2ULL;
-                    have_budget = 1;
-                }
-            }
-            else {
-                /* The cluster diagonalization does not publish its need, so
-                   keep the conservative legacy floor even when other phases
-                   (density-grid staging) have registered theirs. */
-                unsigned long long floor_bytes =
-                    (unsigned long long)Set_Hamiltonian_GpuResidentFloorBytes(0);
-
-                if (floor_bytes <= group_free) {
-                    budget = group_free - floor_bytes;
-                    have_budget = 1;
-                }
-            }
-        }
-
-        if (have_budget) {
-            for (int c = 0; c < SETH_RES_NCLASS; c++) {
-                if (0ULL < group_cls[c] && group_cls[c] <= budget) {
-                    plan.resident_admit_mask |= (1 << c);
-                    plan.resident_group_bytes += (size_t)group_cls[c];
-                    budget -= group_cls[c];
-                }
-            }
-        }
-    }
-
-    if (plan.device_rank == 0 && 2 <= level_stdout) {
-
-
-        if (hamiltonian_state->last_device_ranks != plan.device_ranks || hamiltonian_state->last_concurrent != plan.concurrent_ranks) {
-            printf("<Set_Hamiltonian> GPU device %d: %d Hamiltonian rank(s), GPU concurrency=%d, %s=%d, "
-                   "peak=%.3f GiB, free=%.3f GiB, reserve=%.3f GiB\n",
-                   plan.cuda_device, plan.device_ranks, plan.concurrent_ranks,
-                   Set_Hamiltonian_GpuSerialWaves() ? "serialized waves" : "CPU fallback ranks",
-                   Set_Hamiltonian_GpuSerialWaves() ? plan.turns : plan.device_ranks - plan.concurrent_ranks,
-                   (double)plan.peak_bytes / (1024.0 * 1024.0 * 1024.0),
-                   (double)plan.free_bytes / (1024.0 * 1024.0 * 1024.0),
-                   (double)plan.reserve_bytes / (1024.0 * 1024.0 * 1024.0));
-            fflush(stdout);
-            hamiltonian_state->last_device_ranks = plan.device_ranks;
-            hamiltonian_state->last_concurrent = plan.concurrent_ranks;
-        }
-    }
-
-    return plan;
-}
-
-static void Set_Hamiltonian_DestroyGpuTurnPlan(SetHamiltonianGpuTurnPlan *plan)
-{
-    if (plan->device_comm != MPI_COMM_NULL) MPI_Comm_free(&plan->device_comm);
-}
-
-static int Set_Hamiltonian_Base_OpenACC_Enabled(void)
-{
-    /* The packed base add costs more in packing and transfers than the
-       trivial CPU loop (measured 10 ms vs 2 ms per iteration), so the GPU
-       path remains opt-in.  The quadrature below is the performance-critical
-       GPU path and is enabled independently. */
-    if (Zeeman_NCS_switch == 1 || Zeeman_NCO_switch == 1 || xmcd_calc == 1) return 0;
-    return openmx_env_flag_at(OPENMX_ENV_SETHAM_BASE_GPU, 0);
-}
-
-static void *Set_Hamiltonian_malloc(size_t bytes, const char *name, int myid)
-{
-    void *p;
-
-    if (bytes == 0) {
-        bytes = 1;
-    }
-
-    p = malloc(bytes);
-    if (p == NULL) {
-        char message[256];
-        snprintf(message, sizeof(message), "failed to allocate %s", name);
-        Set_Hamiltonian_abort("OpenACC", message, myid);
-    }
-
-    return p;
-}
-
-static void Set_Hamiltonian_ResidentMaskLabel(int mask, char *buf, size_t buf_len)
-{
-    static const char *names[SETH_RES_NCLASS] = {"orbs1", "orbs0", "nolg", "meta"};
-    size_t off = 0;
-    int c;
-
-    buf[0] = '\0';
-    for (c = 0; c < SETH_RES_NCLASS; c++) {
-        if ((mask & (1 << c)) && off + 8 < buf_len) {
-            off += (size_t)snprintf(buf + off, buf_len - off, "%s%s", (0 < off) ? "+" : "", names[c]);
-        }
-    }
-    if (buf[0] == '\0') snprintf(buf, buf_len, "none");
-}
-
-/* Streaming writer used by the pack-direct path of the Ensure cache build:
-   values are staged through a small slab and flushed with
-   acc_memcpy_to_device into the enter-data-created device buffer, so the
-   multi-GiB host array is never written (its pages stay uncommitted).  This
-   is what keeps the SCF-1 table build off the host: the packed tables are
-   the node's whole-system orbital data, ~16 GiB/node for the 650-atom case
-   and ~47 GiB on a 512-atom single node, which is exactly what used to OOM
-   the reduced-node runs. */
-typedef struct {
-    char  *slab;
-    size_t cap;
-    size_t fill;
-    char  *dev_base;
-    size_t dev_off;
-} SetHamiltonianDirectWriter;
-
-static void Set_Hamiltonian_DW_Flush(SetHamiltonianDirectWriter *w)
-{
-    if (w->fill != 0) {
-        acc_memcpy_to_device(w->dev_base + w->dev_off, w->slab, w->fill);
-        w->dev_off += w->fill;
-        w->fill = 0;
-    }
-}
-
-static void Set_Hamiltonian_DW_Push(SetHamiltonianDirectWriter *w, const void *src, size_t bytes)
-{
-    const char *s = (const char *)src;
-
-    while (bytes != 0) {
-        size_t room = w->cap - w->fill;
-        size_t take = (bytes < room) ? bytes : room;
-
-        memcpy(w->slab + w->fill, s, take);
-        w->fill += take;
-        s += take;
-        bytes -= take;
-        if (w->fill == w->cap) Set_Hamiltonian_DW_Flush(w);
-    }
-}
-
-/* Return the physical pages of a staging buffer to the kernel while keeping
-   its virtual range (the OpenACC present table stays keyed on it).  Used for
-   buffers whose only reader is the device once their copy is resident: the
-   host mirror would otherwise hold the same hundreds of MB per rank for the
-   whole SCF loop purely as re-upload insurance. */
-static void Set_Hamiltonian_ME_DiscardHostPages(void *ptr, size_t bytes)
-{
-    const size_t page = 4096;
-    uintptr_t lo = ((uintptr_t)ptr + page - 1) & ~(uintptr_t)(page - 1);
-    uintptr_t hi = ((uintptr_t)ptr + bytes) & ~(uintptr_t)(page - 1);
-
-    if (ptr == NULL || hi <= lo) return;
-    /* failure just means the pages stay resident, which is the status quo */
-    (void)madvise((void *)lo, (size_t)(hi - lo), MADV_DONTNEED);
-}
-
-/* Refill the orbital/grid-index tables whose host pages were discarded after
-   device residency.  Only orbs0buf/orbs1buf/nolg_MN are ever discarded;
-   nolg_Nc is rewritten too because it shares this loop, which is harmless. */
-static void Set_Hamiltonian_ME_RepackOrbTables(SetHamiltonianMatrixElementsCache *cache, int myid)
-{
-    if (cache->host_discarded == 0 || !cache->ready) {
-        cache->host_discarded = 0;
-        return;
-    }
-
-    for (int pair = 0; pair < cache->pair_count; pair++) {
-        int Mc_AN = cache->pair_Mc_AN[pair];
-        int h_AN = cache->pair_h_AN[pair];
-        int NO0 = cache->pair_NO0[pair];
-        int NO1 = cache->pair_NO1[pair];
-        int NOLG = cache->pair_NOLG[pair];
-        int Gc_AN = M2G[Mc_AN];
-        int Gh_AN = natn[Gc_AN][h_AN];
-        int Mh_AN = F_G2M[Gh_AN];
-        size_t nolg_off = cache->pair_nolg_offset[pair];
-        size_t orbs1_off = cache->pair_orbs1_offset[pair];
-
-        if (h_AN == 0) {
-            size_t orbs0_off = cache->pair_orbs0_offset[pair];
-
-            for (int Nc = 0; Nc < GridN_Atom[Gc_AN]; Nc++) {
-                for (int i = 0; i < NO0; i++) {
-                    cache->orbs0buf[orbs0_off + (size_t)Nc * (size_t)NO0 + (size_t)i] = Orbs_Grid[Mc_AN][Nc][i];
-                }
-            }
-        }
-
-        for (int Nog = 0; Nog < NOLG; Nog++) {
-            int Nc = GListTAtoms1[Mc_AN][h_AN][Nog];
-            int MN = MGridListAtom[Mc_AN][Nc];
-            int Nh = GListTAtoms2[Mc_AN][h_AN][Nog];
-            Type_Orbs_Grid *orbs1 = (G2ID[Gh_AN] == myid) ? Orbs_Grid[Mh_AN][Nh] : Orbs_Grid_FNAN[Mc_AN][h_AN][Nog];
-
-            cache->nolg_MN[nolg_off + (size_t)Nog] = MN;
-            cache->nolg_Nc[nolg_off + (size_t)Nog] = Nc;
-            for (int j = 0; j < NO1; j++) {
-                cache->orbs1buf[orbs1_off + (size_t)Nog * (size_t)NO1 + (size_t)j] = orbs1[j];
-            }
-        }
-    }
-
-    cache->host_discarded = 0;
-}
-
-/* Explicit CUDA allocations make a late capacity failure recoverable.  The
-   OpenACC present table only borrows these private buffers; it never owns or
-   implicitly allocates them.  Roll back new mappings without touching an
-   existing resident class. */
-typedef struct { void *host; size_t bytes; int created; } SetHGpuMapping;
-
-static void SetH_Unmap(void *host)
-{
-    void *device = host ? acc_deviceptr(host) : NULL;
-    if (!device) return;
-    acc_unmap_data(host);
-    if (cudaFree(device) != cudaSuccess)
-        Set_Hamiltonian_abort("SetH_Unmap", "CUDA buffer release failed", Host_ID);
-}
-
-static void SetH_UnmapBatch(SetHGpuMapping *maps, int count)
-{
-    for (int i = count - 1; i >= 0; i--) {
-        if (maps[i].created) SetH_Unmap(maps[i].host);
-        maps[i].created = 0;
-    }
-}
-
-static int SetH_MapBatch(SetHGpuMapping *maps, int count, int copy)
-{
-    for (int i = 0; i < count; i++) {
-        void *device = NULL;
-        maps[i].created = 0;
-        if (!maps[i].bytes || acc_deviceptr(maps[i].host)) continue;
-        if (cudaMalloc(&device, maps[i].bytes) != cudaSuccess) {
-            cudaGetLastError();
-            SetH_UnmapBatch(maps, i);
-            return 0;
-        }
-        acc_map_data(maps[i].host, device, maps[i].bytes);
-        maps[i].created = 1;
-        if (copy && cudaMemcpy(device, maps[i].host, maps[i].bytes,
-                               cudaMemcpyHostToDevice) != cudaSuccess)
-            Set_Hamiltonian_abort("SetH_MapBatch", "CUDA upload failed", Host_ID);
-    }
-    return 1;
-}
-
-static void Set_Hamiltonian_ME_EnterDeviceCache(OpenMXHamiltonianGpuState *hamiltonian_state, const SetHamiltonianGpuTurnPlan *plan)
-{
-    OpenMX_GridDeviceCapture(&hamiltonian_state->affinity);
-
-    SetHamiltonianMatrixElementsCache *cache = &hamiltonian_state->cache;
-    int *pair_NO0 = cache->pair_NO0;
-    int *pair_NO1 = cache->pair_NO1;
-    int *pair_NOLG = cache->pair_NOLG;
-    int *nolg_MN = cache->nolg_MN;
-    int *nolg_Nc = cache->nolg_Nc;
-    size_t *pair_h_offset = cache->pair_h_offset;
-    size_t *pair_nolg_offset = cache->pair_nolg_offset;
-    size_t *pair_orbs0_offset = cache->pair_orbs0_offset;
-    size_t *pair_orbs1_offset = cache->pair_orbs1_offset;
-    Type_Orbs_Grid *orbs0buf = cache->orbs0buf;
-    Type_Orbs_Grid *orbs1buf = cache->orbs1buf;
-    const int pair_count = cache->pair_count;
-    const size_t total_nolg = cache->total_nolg;
-    const size_t total_orbs0 = cache->total_orbs0;
-    const size_t total_orbs1 = cache->total_orbs1;
-    const int add_mask = plan->resident_admit_mask & ~cache->resident_mask;
-
-    if (add_mask == 0 || pair_count <= 0) return;
-
-    SetHGpuMapping maps[] = {
-        {orbs1buf, sizeof(*orbs1buf) * total_orbs1, 0},
-        {orbs0buf, sizeof(*orbs0buf) * total_orbs0, 0},
-        {nolg_MN, sizeof(*nolg_MN) * total_nolg, 0},
-        {nolg_Nc, sizeof(*nolg_Nc) * total_nolg, 0},
-        {pair_NO0, sizeof(*pair_NO0) * pair_count, 0},
-        {pair_NO1, sizeof(*pair_NO1) * pair_count, 0},
-        {pair_NOLG, sizeof(*pair_NOLG) * pair_count, 0},
-        {pair_h_offset, sizeof(*pair_h_offset) * pair_count, 0},
-        {pair_nolg_offset, sizeof(*pair_nolg_offset) * pair_count, 0},
-        {pair_orbs0_offset, sizeof(*pair_orbs0_offset) * pair_count, 0},
-        {pair_orbs1_offset, sizeof(*pair_orbs1_offset) * pair_count, 0}
-    };
-    const int first[] = {0, 1, 2, 4}, count[] = {1, 1, 2, 7};
-    for (int c = 0; c < SETH_RES_NCLASS; c++) {
-        if (!(add_mask & (1 << c))) continue;
-        if (!SetH_MapBatch(maps + first[c], count[c], 1)) continue;
-        cache->resident_mask |= 1 << c;
-        if (c != SETH_RES_META && !(cache->device_filled & (1 << c))) {
-            /* nolg_Nc remains available to host density-grid consumers. */
-            Set_Hamiltonian_ME_DiscardHostPages(maps[first[c]].host, maps[first[c]].bytes);
-            cache->host_discarded |= 1 << c;
-        }
-    }
-
-    if (plan->device_rank == 0 && 2 <= level_stdout) {
-        char label[64];
-
-        Set_Hamiltonian_ResidentMaskLabel(cache->resident_mask, label, sizeof(label));
-        printf("<Set_Hamiltonian> GPU resident cache: %d rank(s) hold %.3f GiB (%s) on device %d across SCF iterations\n",
-               plan->device_ranks,
-               (double)plan->resident_group_bytes / (1024.0 * 1024.0 * 1024.0),
-               label, plan->cuda_device);
-        fflush(stdout);
-    }
-}
-
-/* repack_host = 1 when the host tables will be uploaded again within this MD
-   step (mid-step eviction): the discarded pages must be refilled right away.
-   0 when no further upload can happen before a rebuild or free; the
-   host_discarded flag then keeps Set_Hamiltonian_ME_CacheMatches false so
-   any unexpected consumer triggers a full rebuild instead of reading the
-   zero-filled pages. */
-static void Set_Hamiltonian_ME_ReleaseDeviceCache(OpenMXHamiltonianGpuState *hamiltonian_state, int repack_host)
-{
-    SetHamiltonianMatrixElementsCache *cache = &hamiltonian_state->cache;
-    const int mask = cache->resident_mask | cache->device_filled;
-    if (mask == 0) return;
-    OpenMXGridDeviceScope previous = OpenMX_GridDeviceEnter(&hamiltonian_state->affinity);
-    acc_wait_all();
-    if (mask & (1 << SETH_RES_ORBS1)) SetH_Unmap(cache->orbs1buf);
-    if (mask & (1 << SETH_RES_ORBS0)) SetH_Unmap(cache->orbs0buf);
-    if (mask & (1 << SETH_RES_NOLG)) {
-        SetH_Unmap(cache->nolg_MN);
-        SetH_Unmap(cache->nolg_Nc);
-    }
-    if (mask & (1 << SETH_RES_META)) {
-        SetH_Unmap(cache->pair_NO0);
-        SetH_Unmap(cache->pair_NO1);
-        SetH_Unmap(cache->pair_NOLG);
-        SetH_Unmap(cache->pair_h_offset);
-        SetH_Unmap(cache->pair_nolg_offset);
-        SetH_Unmap(cache->pair_orbs0_offset);
-        SetH_Unmap(cache->pair_orbs1_offset);
-    }
-
-    /* return the pooled storage to CUDA so the next consumer (eigensolver,
-       force batches) measures the true free device memory */
-    acc_wait_all();
-    if (cudaDeviceSynchronize() == cudaSuccess) {
-        acc_clear_freelists();
-    }
-    cache->resident_mask = 0;
-    /* the device copies are gone; whether they were filled by copyin or by
-       the direct pack no longer matters (the repack below rebuilds any
-       missing host content from the jagged sources) */
-    cache->device_filled = 0;
-
-    OpenMX_GridDeviceLeave(previous);
-    if (repack_host && cache->host_discarded != 0) {
-        int myid;
-
-        MPI_Comm_rank(mpi_comm_level1, &myid);
-        Set_Hamiltonian_ME_RepackOrbTables(cache, myid);
-    }
-}
-
-void Set_Hamiltonian_Release_OpenACC_DeviceCache(OpenMXHamiltonianGpuState *hamiltonian_state)
-{
-    Set_Hamiltonian_ME_ReleaseDeviceCache(hamiltonian_state, 0);
-}
-
-/* A GPU phase that cannot start beside the resident tables (the capacity
-   fallback of the cluster solvers admitting its distributed solve) takes
-   their memory back, as the release_resident path does for a registered
-   phase: release them and stay transient for the rest of this MD step.
-   Local to this rank; returns 1 when tables were resident. */
-int Set_Hamiltonian_Yield_Resident_DeviceCache(OpenMXHamiltonianGpuState *hamiltonian_state)
-{
-    SetHamiltonianMatrixElementsCache *cache = &hamiltonian_state->cache;
-    const int resident = (cache->resident_mask != 0);
-    const int central = SETH_OTF_ReleaseCentral(hamiltonian_state);
-
-    if (resident) Set_Hamiltonian_ME_ReleaseDeviceCache(hamiltonian_state, 1);
-    cache->resident_blocked = 1;
-    if (hamiltonian_state->otf.ready) hamiltonian_state->otf.central_blocked = 1;
-    return resident || central;
-}
-
-/* Non-building probe: report whether the shared matrix-elements tables for
-   this Cnt_kind already exist.  Set_Hamiltonian_GetMatrixElementsTables
-   builds the multi-GiB host tables on first use, which consumers that only
-   want to ride on existing tables (Set_Density_Grid's distributed mode)
-   must not trigger — on a crowded device most ranks run Set_Hamiltonian on
-   the CPU and never build them, and forcing the build on every such rank
-   at once can exhaust the host memory. */
-int Set_Hamiltonian_MatrixElementsTables_Ready(OpenMXHamiltonianGpuState *hamiltonian_state, int Cnt_kind)
-{
-    return Set_Hamiltonian_ME_CacheMatches(&hamiltonian_state->cache, Cnt_kind);
-}
-
-int Set_Hamiltonian_GetMatrixElementsTables(OpenMXHamiltonianGpuState *hamiltonian_state, int Cnt_kind, SetHamiltonianMETables *tables)
-{
-    SetHamiltonianMatrixElementsCache *cache;
-    int myid;
-
-    memset(tables, 0, sizeof(*tables));
-    if (Cnt_kind != 0 && Cnt_kind != 1) return 0;
-    if (SpinP_switch != 0 && SpinP_switch != 1 && SpinP_switch != 3) return 0;
-    if (Matomnum <= 0) return 0;
-
-    MPI_Comm_rank(mpi_comm_level1, &myid);
-    cache = Set_Hamiltonian_Ensure_OpenACC_MatrixElements_Cache(hamiltonian_state, Cnt_kind, myid, 0);
-    if (!cache->ready || cache->pair_count <= 0) return 0;
-
-    tables->pair_count = cache->pair_count;
-    tables->total_h = cache->total_h;
-    tables->total_nolg = cache->total_nolg;
-    tables->total_orbs0 = cache->total_orbs0;
-    tables->total_orbs1 = cache->total_orbs1;
-    tables->pair_Mc_AN = cache->pair_Mc_AN;
-    tables->pair_h_AN = cache->pair_h_AN;
-    tables->pair_NO0 = cache->pair_NO0;
-    tables->pair_NO1 = cache->pair_NO1;
-    tables->pair_NOLG = cache->pair_NOLG;
-    tables->nolg_MN = cache->nolg_MN;
-    tables->nolg_Nc = cache->nolg_Nc;
-    tables->pair_h_offset = cache->pair_h_offset;
-    tables->pair_nolg_offset = cache->pair_nolg_offset;
-    tables->pair_orbs0_offset = cache->pair_orbs0_offset;
-    tables->pair_orbs1_offset = cache->pair_orbs1_offset;
-    tables->orbs0buf = cache->orbs0buf;
-    tables->orbs1buf = cache->orbs1buf;
-    tables->orbs0_resident = (cache->resident_mask >> SETH_RES_ORBS0) & 1;
-    tables->orbs1_resident = (cache->resident_mask >> SETH_RES_ORBS1) & 1;
-    tables->nolg_resident = (cache->resident_mask >> SETH_RES_NOLG) & 1;
-    tables->meta_resident = (cache->resident_mask >> SETH_RES_META) & 1;
-    return 1;
-}
-
-static void Set_Hamiltonian_Free_OpenACC_MatrixElements_Cache(OpenMXHamiltonianGpuState *hamiltonian_state)
-{
-    SetHamiltonianMatrixElementsCache *cache = &hamiltonian_state->cache;
-
-    Set_Hamiltonian_ME_ReleaseDeviceCache(hamiltonian_state, 0);
-    free(cache->pair_Mc_AN);
-    free(cache->pair_h_AN);
-    free(cache->pair_NO0);
-    free(cache->pair_NO1);
-    free(cache->pair_NOLG);
-    free(cache->nolg_MN);
-    free(cache->nolg_Nc);
-    free(cache->pair_h_offset);
-    free(cache->pair_nolg_offset);
-    free(cache->pair_orbs0_offset);
-    free(cache->pair_orbs1_offset);
-    free(cache->orbs0buf);
-    free(cache->orbs1buf);
-    memset(cache, 0, sizeof(*cache));
-}
-
-void Set_Hamiltonian_Invalidate_OpenACC_MatrixElements_Cache(OpenMXHamiltonianGpuState *hamiltonian_state)
-{
-    Set_Hamiltonian_Free_OpenACC_MatrixElements_Cache(hamiltonian_state);
-    /* The OTF indices and cached pair descriptors use the same geometry.
-       SOG tables may already have been recreated before the next ensure. */
-    Set_Hamiltonian_OTF_Release(hamiltonian_state);
-}
-
+#if OPENMX_GPU_HIP
+#include "openmx_seth_dispatch_hip.h"
+#else
+#include "openmx_seth_dispatch_cuda.h"
+#endif
 
 void Set_Hamiltonian_GpuSolver_SetMP(int *MP)
 {
@@ -1219,7 +369,6 @@ void Set_Hamiltonian_GpuSolver_SetMP(int *MP)
     }
 }
 
-
 double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridWorkspace *grid, OpenMXMixingVState *mixing_v, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, char * mode, int MD_iter, int SCF_iter, int SCF_iter0, int TRAN_Poisson_flag2,
                        int SucceedReadingDMfile, int Cnt_kind, double ***** H0, double ***** HNL, double ***** CDM,
                        double ***** H, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis,
@@ -1229,7 +378,9 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
   double *****CntOLP=electronic->CntOLP;
   double *****HCH=electronic->HCH;
   double *****H_Hub=electronic->H_Hub;
+#if !OPENMX_GPU_HIP
   double *****H_XMCD=electronic->H_XMCD;
+#endif
   double *****OLP=electronic->OLP;
   double *****iCntHNL=electronic->iCntHNL;
   double *****iHNL=electronic->iHNL;
@@ -1244,18 +395,30 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
     int    i, j, k, Cwan, Hwan, NO0, NO1, spin, N, NOLG;
     int    Nc, Ncs, GNc, GRc, Nog, Nh, MN, XC_P_switch;
     double TStime, TEtime;
+#if OPENMX_GPU_HIP
+    double trace_base_end = 0.0, trace_vpot_end = 0.0, trace_matrix_end = 0.0;
+#endif
     int    numprocs, myid;
     double time0, time1, time2, mflops;
     long   Num_C0, Num_C1;
+#if OPENMX_GPU_HIP
+    int    use_base_openmp, base_requested;
+
+    int trace_timing;
+#else
     int    use_base_openacc;
     int    matrix_openacc_enabled;
     SetHamiltonianGpuTurnPlan base_plan;
+#endif
     double prof_t0 = 0.0;
 
     MPI_Comm_size(mpi_comm_level1, &numprocs);
     MPI_Comm_rank(mpi_comm_level1, &myid);
     MPI_Barrier(mpi_comm_level1);
     dtime(&TStime);
+#if OPENMX_GPU_HIP
+    trace_timing = openmx_env_flag_at(OPENMX_ENV_SETHAM_TIMING, 0);
+#endif
 
     if (Cnt_kind != 0 && Cnt_kind != 1) {
         Set_Hamiltonian_abort("Set_Hamiltonian", "Cnt_kind must be 0 or 1", myid);
@@ -1265,6 +428,12 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
         Set_Hamiltonian_abort("Set_Hamiltonian", "SpinP_switch must be 0, 1, or 3", myid);
     }
 
+#if OPENMX_GPU_HIP
+    SETH_PROF_T0(prof_t0);
+    base_requested = Set_Hamiltonian_OpenMP_Enabled();
+    MPI_Allreduce(&base_requested,&use_base_openmp,1,MPI_INT,MPI_MAX,mpi_comm_level1);
+    SETH_PROF_ADD(memok, prof_t0);
+#else
     memset(&base_plan, 0, sizeof(base_plan));
     base_plan.device_comm = MPI_COMM_NULL;
     matrix_openacc_enabled =
@@ -1280,6 +449,7 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
                (use_base_openacc || matrix_openacc_enabled) ? " (GPU-accelerated)" : "");
         fflush(stdout);
     }
+#endif
 
     /*****************************************************
                 adding H0+HNL+(HCH) to H
@@ -1289,7 +459,18 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
         dtime(&time1);
 
     SETH_PROF_T0(prof_t0);
-
+#if OPENMX_GPU_HIP
+    if (use_base_openmp) {
+        /* The stage vote (every rank: use_base_openmp is reduced): the base
+           sum's device bytes against the free memory. After a host decision
+           every rank takes the host loops below. */
+        const size_t need = base_requested ? Set_Hamiltonian_Base_OpenMP_DeviceBytes(SCF_iter, myid) : 0;
+        if (OpenMX_HostSimdStageOnHost("Set_Hamiltonian base", need, OpenMX_HostSimdDeviceBudget(0)))
+            use_base_openmp = 0;
+    }
+    if (use_base_openmp) {
+        Set_Hamiltonian_Base_OpenMP(vna, SCF_iter, H0, HNL, H, electronic);
+#else
     if (use_base_openacc) {
         /* The stage vote (every rank: use_base_openacc is reduced): the base
            sum's device bytes against the free memory. After a host decision
@@ -1301,6 +482,7 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
 
     if (use_base_openacc) {
         Set_Hamiltonian_Base_OpenACC(vna, SCF_iter,H0,HNL,H, electronic);
+#endif
     }
 
     /* spin non-collinear */
@@ -1337,9 +519,13 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
 
                         /* Effective Hubbard Hamiltonain --- added by MJ */
 
+#if OPENMX_GPU_HIP
+                        if ((Hub_U_switch == 1 || 1 <= Constraint_NCS_switch) && F_U_flag == 1 && 2 <= SCF_iter) {
+#else
                         if ((Hub_U_switch == 1 || 1 <= Constraint_NCS_switch ||
                              Zeeman_NCS_switch == 1 || Zeeman_NCO_switch == 1) &&
                             F_U_flag == 1 && 2 <= SCF_iter) {
+#endif
                             H[0][Mc_AN][h_AN][i][j] += H_Hub[0][Mc_AN][h_AN][i][j];
                             H[1][Mc_AN][h_AN][i][j] += H_Hub[1][Mc_AN][h_AN][i][j];
                             H[2][Mc_AN][h_AN][i][j] += H_Hub[2][Mc_AN][h_AN][i][j];
@@ -1352,13 +538,14 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
                             H[1][Mc_AN][h_AN][i][j] += HCH[1][Mc_AN][h_AN][i][j];
                             H[2][Mc_AN][h_AN][i][j] += HCH[2][Mc_AN][h_AN][i][j];
                         }
-
+#if !OPENMX_GPU_HIP
                         if (xmcd_calc == 1) {
                             H[0][Mc_AN][h_AN][i][j] += H_XMCD[0][Mc_AN][h_AN][i][j];
                             H[1][Mc_AN][h_AN][i][j] += H_XMCD[1][Mc_AN][h_AN][i][j];
                             H[2][Mc_AN][h_AN][i][j] += H_XMCD[2][Mc_AN][h_AN][i][j];
                             H[3][Mc_AN][h_AN][i][j] += H_XMCD[3][Mc_AN][h_AN][i][j];
                         }
+#endif
                     }
                 }
             }
@@ -1405,20 +592,27 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
         }
     }
 
+#if !OPENMX_GPU_HIP
     Set_Hamiltonian_DestroyGpuTurnPlan(&base_plan);
     SETH_PROF_ADD(base, prof_t0);
-
+#endif
     if (measure_time) {
         dtime(&time2);
         printf("myid=%4d Time1=%18.10f\n", myid, time2 - time1);
         fflush(stdout);
     }
+#if OPENMX_GPU_HIP
+    if (trace_timing) dtime(&trace_base_end);
+#endif
 
     if (Cnt_kind == 1) {
         Contract_Hamiltonian(H, CntH, OLP, CntOLP, local_basis);
         if (SO_switch == 1)
             Contract_iHNL(iHNL, iCntHNL, local_basis);
     }
+#if OPENMX_GPU_HIP
+    SETH_PROF_ADD(base, prof_t0);
+#endif
 
     /*****************************************************
    calculation of Vpot;
@@ -1431,6 +625,9 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
     SETH_PROF_T0(prof_t0);
     Set_Vpot(mixing_v, atomic, MD_iter, SCF_iter, SCF_iter0, TRAN_Poisson_flag2, XC_P_switch, exx_alpha, exx_omega);
     SETH_PROF_ADD(vpot, prof_t0);
+#if OPENMX_GPU_HIP
+    if (trace_timing) dtime(&trace_vpot_end);
+#endif
 
     if (measure_time) {
         dtime(&time2);
@@ -1445,6 +642,9 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
     SETH_PROF_T0(prof_t0);
     Calc_MatrixElements_dVH_Vxc_VNA(hamiltonian_state, grid, atomic, Cnt_kind, electronic);
     SETH_PROF_ADD(matel, prof_t0);
+#if OPENMX_GPU_HIP
+    if (trace_timing) dtime(&trace_matrix_end);
+#endif
 
     /* for time */
     if (measure_time)
@@ -1452,6 +652,19 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
     SETH_PROF_T0(prof_t0);
     MPI_Barrier(mpi_comm_level1);
     SETH_PROF_ADD(barrier, prof_t0);
+#if OPENMX_GPU_HIP
+    {
+        int local_gpu = hamiltonian_state->matrix_elements_gpu_used;
+        int any_gpu = 0;
+        if (scf_eigen_lib_flag == GPUSOLVER)
+            MPI_Allreduce(&local_gpu, &any_gpu, 1, MPI_INT, MPI_MAX, mpi_comm_level1);
+        if (myid == Host_ID && mode != NULL && strcasecmp(mode, "stdout") == 0 && 0 < level_stdout) {
+            printf("<Set_Hamiltonian>  Hamiltonian matrix for VNA+dVH+Vxc%s...\n",
+                   any_gpu ? " (GPU-accelerated)" : "");
+            fflush(stdout);
+        }
+    }
+#endif
     if (measure_time) {
         dtime(&time2);
         printf("myid=%4d Time Barrier=%18.10f\n", myid, time2 - time1);
@@ -1466,11 +679,57 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
 
     dtime(&TEtime);
     time0 = TEtime - TStime;
+#if OPENMX_GPU_HIP
+    if (trace_timing) {
+        double local_phase[5], max_phase[5];
+
+        local_phase[0] = trace_base_end - TStime;
+        local_phase[1] = trace_vpot_end - trace_base_end;
+        local_phase[2] = trace_matrix_end - trace_vpot_end;
+        local_phase[3] = TEtime - trace_matrix_end;
+        local_phase[4] = time0;
+        MPI_Reduce(local_phase, max_phase, 5, MPI_DOUBLE, MPI_MAX,
+                   Host_ID, mpi_comm_level1);
+        if (myid == Host_ID) {
+            printf("<Set_Hamiltonian> timing SCF=%d max: base=%.6f Vpot/XC=%.6f matrix=%.6f barrier=%.6f total=%.6f s\n",
+                   SCF_iter, max_phase[0], max_phase[1], max_phase[2],
+                   max_phase[3], max_phase[4]);
+            fflush(stdout);
+        }
+    }
+    return time0;
+}
+
+#include "openmx_seth_otf_hip.h"
+
+#include "openmx_seth_density_hip.h"
+
+static void Set_Hamiltonian_Stream_PairCPU(int cnt_kind,int mc,int h,int rank, const OpenMXElectronicViews *electronic)
+{
+  double *****CntH=electronic->CntH;
+  double *****H=electronic->H;
+
+    const int gc=M2G[mc],gh=natn[gc][h],mh=F_G2M[gh];
+    const int n0=cnt_kind?Spe_Total_CNO[WhatSpecies[gc]]:Spe_Total_NO[WhatSpecies[gc]];
+    const int n1=cnt_kind?Spe_Total_CNO[WhatSpecies[gh]]:Spe_Total_NO[WhatSpecies[gh]];
+    double *****target=cnt_kind?CntH:H;
+    for(int spin=0;spin<=SpinP_switch;spin++)for(int i=0;i<n0;i++)for(int j=0;j<n1;j++) {
+        double sum=0;
+        for(int k=0;k<NumOLG[mc][h];k++) {
+            int nc=GListTAtoms1[mc][h][k],nh=GListTAtoms2[mc][h][k],mn=MGridListAtom[mc][nc];
+            const Type_Orbs_Grid *right=G2ID[gh]==rank?Orbs_Grid[mh][nh]:Orbs_Grid_FNAN[mc][h][k];
+            sum+=((GridVol*Vpot_Grid[spin][mn])*(double)Orbs_Grid[mc][nc][i])*(double)right[j];
+        }
+        target[spin][mc][h][i][j]+=sum;
+    }
+}
+#else
     return time0;
 }
 
 static void Set_Hamiltonian_Stream_PairCPU(int,int,int,int, const OpenMXElectronicViews *electronic);
 static void Set_Hamiltonian_Stream_PairRangeCPU(int,int,int,int,int,int, const OpenMXElectronicViews *electronic);
+#endif /* OPENMX_GPU_HIP */
 static size_t SetH_capacity_bytes(int cnt_kind);
 typedef struct {int n0,n1,points;} SetHCapacityPair;
 typedef struct {int spins,max_no;double volume;} SetHCapacityParameters;
@@ -1485,7 +744,11 @@ static void SetH_capacity_kernel(size_t first,size_t n,const void *parameters,vo
        packed task's zero-seeded sum and padding contract in the host SIMD
        library; a GPU compiler never sees a Kokkos vector type. */
     if (!gpu) {
+#if OPENMX_GPU_HIP
+        const int mode=openmx_core_grid_simd(openmx_env_at(OPENMX_ENV_SETHAM_SIMD));
+#else
         const int mode=OpenMX_HostSimdGridMode(OPENMX_ENV_SETHAM_SIMD);
+#endif
         int done=1;
         for(size_t pair=0;pair<n && done;pair++) {
             OpenMXGridPackedHamiltonian host={pairs[pair].n0,pairs[pair].n1,
@@ -1495,6 +758,27 @@ static void SetH_capacity_kernel(size_t first,size_t n,const void *parameters,vo
         }
         if(done)return;
     }
+#if OPENMX_GPU_HIP
+    const size_t plane=(size_t)max_no*max_no,stride=(size_t)spins*plane;
+    /* The task arena already bounds n*stride. A small molecule can have
+       only a few pairs but hundreds of independent matrix elements. Give
+       each element a lane while retaining its ascending quadrature sum. */
+#pragma omp target teams distribute parallel for is_device_ptr(pairs,pa,pb,pw,a,b,w,out) if(gpu)
+    for(size_t element=0;element<n*stride;element++) {
+        const size_t pair=element/stride,local=element%stride;
+        const int n0=pairs[pair].n0,n1=pairs[pair].n1,points=pairs[pair].points;
+        const int spin=(int)(local/plane),i=(int)((local%plane)/max_no),j=(int)(local%max_no);
+        double sum=0;
+
+        if(i<n0 && j<n1) {
+
+            for(int k=0;k<points;k++) {
+                double weight=volume*w[pw[pair]+(size_t)k*spins+spin];
+                sum+=(weight*a[pa[pair]+(size_t)k*n0+i])*b[pb[pair]+(size_t)k*n1+j];
+            }
+        }
+        out[element]=sum;
+#else
 #pragma acc parallel loop gang deviceptr(pairs,pa,pb,pw,a,b,w,out) if(gpu)
     for(size_t pair=0;pair<n;pair++) {
         const int n0=pairs[pair].n0,n1=pairs[pair].n1,points=pairs[pair].points;
@@ -1510,6 +794,7 @@ static void SetH_capacity_kernel(size_t first,size_t n,const void *parameters,vo
             }
             out[pair*(size_t)spins*max_no*max_no+e]=sum;
         }
+#endif /* OPENMX_GPU_HIP */
     }
 }
 
@@ -1522,16 +807,29 @@ static int SetH_capacity_recover(int cnt_kind,int local_done,int rank, const Ope
   double *****CntH=electronic->CntH;
   double *****H=electronic->H;
 
+#if OPENMX_GPU_HIP
+    int enabled=scf_eigen_lib_flag==GPUSOLVER && openmx_env_flag_at(OPENMX_ENV_GPU, 1) && Set_Hamiltonian_MatrixElements_OpenMP_Enabled();
+#else
     int enabled=scf_eigen_lib_flag==GPUSOLVER && Set_Hamiltonian_MatrixElements_OpenACC_Enabled();
+#endif
     int pending=enabled && !local_done,any=0;
     MPI_Allreduce(&pending,&any,1,MPI_INT,MPI_MAX,mpi_comm_level1);
     if(!any)return local_done;
+#if OPENMX_GPU_HIP
+    /* vote: no preflight voted in this call (the capacity test or the GPU
+       workers skip the fast paths), so the recovery is the stage's device
+       route and takes the stage vote (every rank: any is reduced). This
+       rank's packed tiles against its free memory less the capacity
+       workers' reserve; after a host decision no rank packs, and the
+       pending ranks take the host SIMD quadrature (the caller). */
+#else
     /* vote: no turn plan voted in this call (no rank requested the device
        matrix elements, e.g. the DC and Krylov solvers), so the recovery is
        the stage's device route and takes the stage vote (every rank: any is
        reduced). This rank's packed tiles against its free memory less the
        capacity workers' reserve; after a host decision no rank packs, and
        the pending ranks take the host SIMD quadrature (the caller). */
+#endif
     if(vote && OpenMX_HostSimdStageOnHost("Set_Hamiltonian",pending?SetH_capacity_bytes(cnt_kind):0,
                                           OpenMX_HostSimdDeviceBudget((size_t)256*1024*1024)))
         return local_done;
@@ -1626,6 +924,60 @@ static size_t SetH_capacity_bytes(int cnt_kind)
     return bytes;
 }
 
+#if OPENMX_GPU_HIP
+/* The arena of this rank's on-the-fly matrix elements as SetH_OTF_GetPlan
+   lays out its batches (consecutive atoms while a batch fits the budget, at
+   least one atom), from the host accounting alone, with the potential grid
+   that Calc_MatrixElements_dVH_Vxc_VNA_OnTheFly allocates behind it. */
+static size_t SetH_OTF_StageBytes(int spin_count)
+{
+    const size_t budget = Set_Hamiltonian_OTF_Budget(0);
+    size_t arena = 0;
+    int Mc_AN = 1;
+
+    while (Mc_AN <= Matomnum) {
+        int a1 = Mc_AN + 1;
+        size_t bytes;
+
+        while (a1 <= Matomnum && SetH_OTF_KindBatchBytes(0, Mc_AN, a1 + 1, spin_count) <= budget) a1++;
+        bytes = SetH_OTF_KindBatchBytes(0, Mc_AN, a1, spin_count);
+        if (arena < bytes) arena = bytes;
+        Mc_AN = a1;
+    }
+    return arena + SETH_OTF_ALIGN(sizeof(double) * (size_t)spin_count * (size_t)(My_NumGridC ? My_NumGridC : 1));
+}
+
+/* This rank's figures for the stage vote of Calc_MatrixElements_dVH_Vxc_VNA,
+   after its preflight: the device path that needs the fewer pieces. The
+   tables: the device group's whole requirement against its free memory,
+   the admission figures of Set_Hamiltonian_DeviceMemoryOK. The on-the-fly
+   tiles: the arena this rank allocates against its free memory less the
+   allocation's reserve (SetH_OTF_LockedAlloc). Zero need: no device path
+   of its own. */
+static void SetH_stage_figures(size_t table_need, size_t table_budget, int Cnt_kind,
+                               size_t *need_bytes, size_t *budget_bytes)
+{
+    const int spin_count = (SpinP_switch == 3) ? 4 : (SpinP_switch + 1);
+    const size_t reserve = (size_t)256 * 1024 * 1024;
+    size_t free_bytes = 0, total_bytes = 0;
+
+    *need_bytes = table_need;
+    *budget_bytes = table_budget;
+    if (Cnt_kind != 0 || Matomnum <= 0 || !Set_Hamiltonian_OTF_Enabled() ||
+        !Set_Hamiltonian_MatrixElements_OpenMP_Enabled() || !Set_Hamiltonian_OTF_Rank_Selected()) return;
+    if (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
+        (void)hipGetLastError();
+        return;
+    }
+    {
+        const size_t otf_need = SetH_OTF_StageBytes(spin_count);
+        const size_t otf_budget = reserve < free_bytes ? free_bytes - reserve : 0;
+
+        if (*need_bytes == 0 || *budget_bytes == 0 ||
+            (0 < otf_budget && (double)otf_need / (double)otf_budget < (double)*need_bytes / (double)*budget_bytes)) {
+            *need_bytes = otf_need;
+            *budget_bytes = otf_budget;
+#else
 /* A pair (or a point range of one) that a streamed device batch could not
    take, on this rank alone: the host SIMD quadrature, or the scalar loop of
    the earlier code under OPENMX_HOST_SIMD=legacy. first/points NULL: whole
@@ -1668,12 +1020,56 @@ static void SetH_stage_figures(const SetHamiltonianGpuTurnPlan *plan, size_t req
         if (0 < share && (double)otf_need / (double)share < (double)*need_bytes / (double)*budget_bytes) {
             *need_bytes = otf_need;
             *budget_bytes = share;
+#endif /* OPENMX_GPU_HIP */
         }
     }
 }
 
 void Calc_MatrixElements_dVH_Vxc_VNA(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridWorkspace *grid, const OpenMXAtomicViews *atomic, int Cnt_kind, const OpenMXElectronicViews *electronic)
 {
+#if OPENMX_GPU_HIP
+    int myid,use_tables=0,local_done=0,stage_on_host=0,stage_voted=0;
+    hamiltonian_state->matrix_elements_gpu_used=0;
+    MPI_Comm_rank(mpi_comm_level1,&myid);
+    if(!(openmx_gpu_capacity_test_recovery() || openmx_gpu_workers_requested())) {
+        int any_device=0;
+        size_t table_need=0,table_budget=0;
+        use_tables=Set_Hamiltonian_MatrixElements_Use_OpenMP(hamiltonian_state, Cnt_kind,myid,&any_device,&table_need,&table_budget);
+        if(any_device) {
+            /* The stage vote (every rank: any_device is reduced), with the
+               figures of the device path this rank can take in the fewer
+               pieces (SetH_stage_figures). After a host decision every rank
+               takes the host SIMD quadrature below, without the tables, the
+               tiles or the recovery. */
+            size_t need=0,budget=0;
+            SetH_stage_figures(table_need,table_budget,Cnt_kind,&need,&budget);
+            stage_on_host=OpenMX_HostSimdStageOnHost("Set_Hamiltonian",need,budget);
+            stage_voted=1;
+        }
+        if(stage_on_host) {
+            /* tables left resident by an earlier call cannot serve the host
+               path and would only pin memory the other stages need */
+            if(0<Set_Hamiltonian_ME_ResidentBytes(hamiltonian_state))Set_Hamiltonian_Invalidate_OpenMP_MatrixElements_Cache(hamiltonian_state);
+        }
+        else if(use_tables && (Set_Hamiltonian_ME_CacheReusable(hamiltonian_state, Cnt_kind) || Set_Hamiltonian_ME_KeepDeviceResident(hamiltonian_state))) {
+            Calc_MatrixElements_dVH_Vxc_VNA_OpenMP(hamiltonian_state, grid, atomic, Cnt_kind, electronic);local_done=1;
+        } else if(Calc_MatrixElements_dVH_Vxc_VNA_OnTheFly(hamiltonian_state, atomic, Cnt_kind,myid, electronic)) {
+            if(Matomnum>0)hamiltonian_state->matrix_elements_gpu_used=1;
+            local_done=1;
+        } else if(use_tables) {
+            Calc_MatrixElements_dVH_Vxc_VNA_OpenMP(hamiltonian_state, grid, atomic, Cnt_kind, electronic);local_done=1;
+        }
+    }
+    /* All ranks rendezvous after the existing MI300A/Radeon fast paths.
+       Completed ranks can lend capacity without adding their matrix twice.
+       After a host vote no rank recovers on a device; the recovery votes
+       itself when no preflight voted in this call. */
+    if(stage_on_host || !SetH_capacity_recover(Cnt_kind,local_done,myid, electronic, !stage_voted))
+        OpenMX_Grid_Hamiltonian_CPU(grid, Cnt_kind, electronic);
+}
+
+static size_t Set_Hamiltonian_Base_OpenMP_DeviceBytes(int SCF_iter, int myid)
+#else
     int myid;
     int prefer_streaming = 0,local_done=0,stage_on_host=0,stage_voted=0;
     SetHamiltonianGpuTurnPlan plan;
@@ -1702,7 +1098,6 @@ void Calc_MatrixElements_dVH_Vxc_VNA(OpenMXHamiltonianGpuState *hamiltonian_stat
             int resident_mask = cache_ok ? cache->resident_mask : 0;
             int blocked = cache_ok ? cache->resident_blocked : 0;
             int want_more = Set_Hamiltonian_GpuResidentEnabled() && !blocked;
-
 
             hamiltonian_state->test_call_index++;
             hamiltonian_state->test_need_now = Set_Hamiltonian_GpuTestNeedBytes(hamiltonian_state->test_call_index);
@@ -1856,6 +1251,7 @@ capacity_recovery:
 }
 
 static size_t Set_Hamiltonian_Base_OpenACC_DeviceBytes(int SCF_iter, int myid)
+#endif /* OPENMX_GPU_HIP */
 {
     int Mc_AN, h_AN;
     int spin_count, pair_count;
@@ -1904,6 +1300,33 @@ static size_t Set_Hamiltonian_Base_OpenACC_DeviceBytes(int SCF_iter, int myid)
     return bytes;
 }
 
+#if OPENMX_GPU_HIP
+static size_t Set_Hamiltonian_MatrixElements_OpenMP_DeviceBytes(OpenMXHamiltonianGpuState *hamiltonian_state, int Cnt_kind, int myid)
+{
+    int Mc_AN, h_AN;
+    int spin_count, pair_count;
+    size_t total_h, total_nolg, total_orbs0, total_orbs1, bytes;
+
+    if (Cnt_kind != 0 && Cnt_kind != 1) {
+        Set_Hamiltonian_abort("Calc_MatrixElements_dVH_Vxc_VNA_OpenMP", "Cnt_kind must be 0 or 1", myid);
+    }
+
+    spin_count = (SpinP_switch == 3) ? 4 : (SpinP_switch + 1);
+
+    /* with the previous call's tables still resident only the potential and
+       the output are uploaded */
+    if (Set_Hamiltonian_ME_CacheReusable(hamiltonian_state, Cnt_kind)) {
+        const SetHamiltonianMETables *t = &hamiltonian_state->cache.t;
+
+        bytes = 0;
+        Set_Hamiltonian_add_array_bytes(&bytes, t->total_h, sizeof(double), "matrix-elements hbuf", myid);
+        Set_Hamiltonian_add_array_bytes(&bytes,
+                                        Set_Hamiltonian_checked_mul((size_t)spin_count, t->total_nolg,
+                                                                    "matrix-elements vpotbuf", myid),
+                                        sizeof(double), "matrix-elements vpotbuf", myid);
+        return bytes;
+    }
+#else
 static void Set_Hamiltonian_MatrixElements_CountTotals(int Cnt_kind, int myid, int *pair_count_out,
                                                        size_t *total_h_out, size_t *total_nolg_out,
                                                        size_t *total_orbs0_out, size_t *total_orbs1_out)
@@ -1917,6 +1340,7 @@ static void Set_Hamiltonian_MatrixElements_CountTotals(int Cnt_kind, int myid, i
     }
 
     spin_count = (SpinP_switch == 3) ? 4 : (SpinP_switch + 1);
+#endif /* OPENMX_GPU_HIP */
 
     pair_count = 0;
     total_h = 0;
@@ -1926,6 +1350,7 @@ static void Set_Hamiltonian_MatrixElements_CountTotals(int Cnt_kind, int myid, i
     for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
         int Gc_AN = M2G[Mc_AN];
         int Cwan = WhatSpecies[Gc_AN];
+#if !OPENMX_GPU_HIP
         int central_NO0 = (Cnt_kind == 0) ? Spe_Total_NO[Cwan] : Spe_Total_CNO[Cwan];
 
         total_orbs0 = Set_Hamiltonian_checked_add(
@@ -1933,13 +1358,18 @@ static void Set_Hamiltonian_MatrixElements_CountTotals(int Cnt_kind, int myid, i
             Set_Hamiltonian_checked_mul((size_t)GridN_Atom[Gc_AN], (size_t)central_NO0,
                                         "matrix-elements unique orbs0 size", myid),
             "matrix-elements total unique orbs0", myid);
+#endif
 
         for (h_AN = 0; h_AN <= FNAN[Gc_AN]; h_AN++) {
             int Gh_AN = natn[Gc_AN][h_AN];
             int Hwan = WhatSpecies[Gh_AN];
             int NOLG = NumOLG[Mc_AN][h_AN];
             int NO0, NO1;
+#if OPENMX_GPU_HIP
+            size_t mat_size, h_size, orbs0_size, orbs1_size;
+#else
             size_t mat_size, h_size, orbs1_size;
+#endif
 
             if (Cnt_kind == 0) {
                 NO0 = Spe_Total_NO[Cwan];
@@ -1953,6 +1383,10 @@ static void Set_Hamiltonian_MatrixElements_CountTotals(int Cnt_kind, int myid, i
                                                    "matrix-elements matrix size", myid);
             h_size = Set_Hamiltonian_checked_mul((size_t)spin_count, mat_size,
                                                  "matrix-elements Hamiltonian size", myid);
+#if OPENMX_GPU_HIP
+            orbs0_size = Set_Hamiltonian_checked_mul((size_t)NOLG, (size_t)NO0,
+                                                     "matrix-elements orbs0 size", myid);
+#endif
             orbs1_size = Set_Hamiltonian_checked_mul((size_t)NOLG, (size_t)NO1,
                                                      "matrix-elements orbs1 size", myid);
 
@@ -1961,6 +1395,19 @@ static void Set_Hamiltonian_MatrixElements_CountTotals(int Cnt_kind, int myid, i
                                                      "matrix-elements total NOLG", myid);
             total_orbs1 = Set_Hamiltonian_checked_add(total_orbs1, orbs1_size,
                                                       "matrix-elements total orbs1", myid);
+#if OPENMX_GPU_HIP
+            (void)orbs0_size;
+            pair_count++;
+        }
+        /* orbs0: the central atom's sphere once */
+        total_orbs0 = Set_Hamiltonian_checked_add(
+            total_orbs0,
+            Set_Hamiltonian_checked_mul((size_t)GridN_Atom[Gc_AN],
+                                        (size_t)((Cnt_kind == 0) ? Spe_Total_NO[Cwan] : Spe_Total_CNO[Cwan]),
+                                        "matrix-elements orbs0 size", myid),
+            "matrix-elements total orbs0", myid);
+    }
+#else
             pair_count++;
         }
     }
@@ -2060,6 +1507,7 @@ static size_t Set_Hamiltonian_MatrixElements_OpenACC_DeviceBytes(int Cnt_kind, i
 
     Set_Hamiltonian_MatrixElements_CountTotals(Cnt_kind, myid, &pair_count, &total_h, &total_nolg,
                                                &total_orbs0, &total_orbs1);
+#endif /* OPENMX_GPU_HIP */
 
     bytes = 0;
     Set_Hamiltonian_add_array_bytes(&bytes, (size_t)pair_count, sizeof(int), "matrix-elements pair_NO0", myid);
@@ -2073,6 +1521,18 @@ static size_t Set_Hamiltonian_MatrixElements_OpenACC_DeviceBytes(int Cnt_kind, i
                                     "matrix-elements pair_orbs0_offset", myid);
     Set_Hamiltonian_add_array_bytes(&bytes, (size_t)pair_count, sizeof(size_t),
                                     "matrix-elements pair_orbs1_offset", myid);
+#if OPENMX_GPU_HIP
+    Set_Hamiltonian_add_array_bytes(&bytes, total_h, sizeof(double), "matrix-elements hbuf", myid);
+    Set_Hamiltonian_add_array_bytes(&bytes,
+                                    Set_Hamiltonian_checked_mul((size_t)spin_count, total_nolg,
+                                                                "matrix-elements vpotbuf", myid),
+                                    sizeof(double), "matrix-elements vpotbuf", myid);
+    Set_Hamiltonian_add_array_bytes(&bytes, total_nolg, sizeof(int), "matrix-elements nolg_Nc", myid);
+    Set_Hamiltonian_add_array_bytes(&bytes, total_orbs0, sizeof(Type_Orbs_Grid), "matrix-elements orbs0buf", myid);
+    Set_Hamiltonian_add_array_bytes(&bytes, total_orbs1, sizeof(Type_Orbs_Grid), "matrix-elements orbs1buf", myid);
+
+    return bytes;
+#else
     Set_Hamiltonian_add_array_bytes(&bytes, total_nolg, sizeof(int), "matrix-elements nolg_MN", myid);
     Set_Hamiltonian_add_array_bytes(&bytes, total_nolg, sizeof(int), "matrix-elements nolg_Nc", myid);
     Set_Hamiltonian_add_array_bytes(&bytes, total_h, sizeof(double), "matrix-elements hbuf", myid);
@@ -2094,7 +1554,6 @@ static size_t Set_Hamiltonian_MatrixElements_OpenACC_DeviceBytes(int Cnt_kind, i
 
     return bytes;
 }
-
 
 typedef struct {
     OpenMXGpuWorkers workers;
@@ -2247,6 +1706,7 @@ static int SetH_Base_Distributed(int pair_count, int spin_count, int add_hub, in
     w.hchbuf=(const double*)acc_deviceptr((void*)hchbuf);
     w.target=(double*)acc_deviceptr(hbuf);
     return openmx_gpu_workers_run(&w.workers,SetH_Base_worker,&w,"Hamiltonian-base");
+#endif /* OPENMX_GPU_HIP */
 }
 
 typedef struct {int spins,nc,hub,hch,vna;double fkin,fnl,fvna;} SetHBaseCapacityParameters;
@@ -2256,7 +1716,11 @@ static void SetH_base_capacity_kernel(size_t first,size_t n,const void *paramete
     const int spins=p.spins,nc=p.nc,hub=p.hub,hch=p.hch,vna=p.vna;
     const double fkin=p.fkin,fnl=p.fnl,fvna=p.fvna;
     const double *h0=v[0],*hnl=v[1],*hvna=v[2],*hhub=v[3],*hchv=v[4];double *out=v[5];
+#if OPENMX_GPU_HIP
+#pragma omp target teams distribute parallel for is_device_ptr(h0,hnl,hvna,hhub,hchv,out) if(gpu)
+#else
 #pragma acc parallel loop deviceptr(h0,hnl,hvna,hhub,hchv,out) if(gpu)
+#endif
     for(size_t i=0;i<n;i++)for(int spin=0;spin<spins;spin++) {
         size_t at=i*spins+spin;double value=0;
         if(!nc || spin<2)value=fkin*h0[i]+(vna?fvna*hvna[i]:0)+fnl*hnl[at];
@@ -2266,7 +1730,11 @@ static void SetH_base_capacity_kernel(size_t first,size_t n,const void *paramete
     }
 }
 
+#if OPENMX_GPU_HIP
+static void Set_Hamiltonian_Base_OpenMP(const OpenMXVnaMatrixViews *vna, int SCF_iter, double *****H0, double *****HNL, double *****H, const OpenMXElectronicViews *electronic)
+#else
 static void Set_Hamiltonian_Base_OpenACC(const OpenMXVnaMatrixViews *vna, int SCF_iter, double *****H0, double *****HNL, double *****H, const OpenMXElectronicViews *electronic)
+#endif
 {
   double *****HCH=electronic->HCH;
   double *****H_Hub=electronic->H_Hub;
@@ -2312,6 +1780,23 @@ static void Set_Hamiltonian_Base_OpenACC(const OpenMXVnaMatrixViews *vna, int SC
         }
     }
 
+#if OPENMX_GPU_HIP
+    pair_Mc_AN = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)pair_count, "openmp pair_Mc_AN", myid);
+    pair_h_AN = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)pair_count, "openmp pair_h_AN", myid);
+    pair_NO0 = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)pair_count, "openmp pair_NO0", myid);
+    pair_NO1 = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)pair_count, "openmp pair_NO1", myid);
+    pair_mat_offset =
+        (size_t *)Set_Hamiltonian_malloc(sizeof(size_t) * (size_t)pair_count, "openmp pair_mat_offset", myid);
+    pair_h_offset =
+        (size_t *)Set_Hamiltonian_malloc(sizeof(size_t) * (size_t)pair_count, "openmp pair_h_offset", myid);
+    hbuf = (double *)Set_Hamiltonian_malloc(sizeof(double) * total_h, "openmp base hbuf", myid);
+    h0buf = (double *)Set_Hamiltonian_malloc(sizeof(double) * total_mat, "openmp base h0buf", myid);
+    hnlbuf = (double *)Set_Hamiltonian_malloc(sizeof(double) * total_h, "openmp base hnlbuf", myid);
+    hvnabuf =
+        (double *)Set_Hamiltonian_malloc(sizeof(double) * (use_vna ? total_mat : 1), "openmp base hvnabuf", myid);
+    hhubbuf = (double *)Set_Hamiltonian_malloc(sizeof(double) * (add_hub ? total_h : 1), "openmp base hhubbuf", myid);
+    hchbuf = (double *)Set_Hamiltonian_malloc(sizeof(double) * (add_hch ? total_h : 1), "openmp base hchbuf", myid);
+#else
     pair_Mc_AN = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)pair_count, "openacc pair_Mc_AN", myid);
     pair_h_AN = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)pair_count, "openacc pair_h_AN", myid);
     pair_NO0 = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)pair_count, "openacc pair_NO0", myid);
@@ -2327,6 +1812,7 @@ static void Set_Hamiltonian_Base_OpenACC(const OpenMXVnaMatrixViews *vna, int SC
         (double *)Set_Hamiltonian_malloc(sizeof(double) * (use_vna ? total_mat : 1), "openacc base hvnabuf", myid);
     hhubbuf = (double *)Set_Hamiltonian_malloc(sizeof(double) * (add_hub ? total_h : 1), "openacc base hhubbuf", myid);
     hchbuf = (double *)Set_Hamiltonian_malloc(sizeof(double) * (add_hch ? total_h : 1), "openacc base hchbuf", myid);
+#endif /* OPENMX_GPU_HIP */
 
     if (!use_vna) hvnabuf[0]=0;
     if (!add_hub) hhubbuf[0]=0;
@@ -2391,7 +1877,11 @@ static void Set_Hamiltonian_Base_OpenACC(const OpenMXVnaMatrixViews *vna, int SC
     task.view[3]=(OpenMXGpuTaskView){hhubbuf,sizeof(double),add_hub?(size_t)spin_count*sizeof(double):0};
     task.view[4]=(OpenMXGpuTaskView){hchbuf,sizeof(double),add_hch?(size_t)spin_count*sizeof(double):0};
     task.view[5]=(OpenMXGpuTaskView){hbuf,0,(size_t)spin_count*sizeof(double)};
+#if OPENMX_GPU_HIP
+    int enabled=scf_eigen_lib_flag==GPUSOLVER && Set_Hamiltonian_OpenMP_Enabled();
+#else
     int enabled=scf_eigen_lib_flag==GPUSOLVER && Set_Hamiltonian_Base_OpenACC_Enabled();
+#endif
     openmx_gpu_task_execute(mpi_comm_level1,&task,enabled,"Hamiltonian-base");
 
     for (pair = 0; pair < pair_count; pair++) {
@@ -2427,6 +1917,9 @@ static void Set_Hamiltonian_Base_OpenACC(const OpenMXVnaMatrixViews *vna, int SC
     free(pair_Mc_AN);
 }
 
+#if OPENMX_GPU_HIP
+#include "openmx_seth_matrix_hip.h"
+#else
 /* direct_mask: SETH_RES_* classes the caller's turn plan is about to admit
    as device-resident.  For those, the orbital/grid-index payload is packed
    straight into enter-data-created device buffers through a bounce slab and
@@ -2683,406 +2176,7 @@ static SetHamiltonianMatrixElementsCache *Set_Hamiltonian_Ensure_OpenACC_MatrixE
     return cache;
 }
 
-static void Set_Hamiltonian_Prepare_OpenACC_MatrixElements(OpenMXHamiltonianGpuState *hamiltonian_state, SetHamiltonianMatrixElementsWork *work,
-                                                            int Cnt_kind, int myid, const OpenMXElectronicViews *electronic)
-{
-  double *****CntH=electronic->CntH;
-  double *****H=electronic->H;
-
-    double start = 0.0, finish = 0.0;
-    if (SetH_ProfileEnabled()) dtime(&start);
-
-    SetHamiltonianMatrixElementsCache *cache =
-        Set_Hamiltonian_Ensure_OpenACC_MatrixElements_Cache(hamiltonian_state, Cnt_kind, myid, 0);
-    const int spin_count = cache->spin_count;
-    const int pair_count = cache->pair_count;
-    const size_t total_h = cache->total_h;
-    const size_t vpot_len = (size_t)My_NumGridC;
-    const size_t vpot_count = Set_Hamiltonian_checked_mul((size_t)spin_count, vpot_len,
-                                                          "matrix-elements vpotgrid", myid);
-
-    memset(work, 0, sizeof(*work));
-    work->cache = cache;
-    work->cnt_kind = Cnt_kind;
-    work->myid = myid;
-    work->cuda_kernel_supported = 1;
-    if (pair_count == 0) return;
-
-    work->hbuf = (double *)Set_Hamiltonian_malloc(sizeof(double) * total_h, "openacc hbuf", myid);
-    work->vpotgrid = (double *)Set_Hamiltonian_malloc(sizeof(double) * vpot_count, "openacc vpotgrid", myid);
-
-    for (int pair = 0; pair < pair_count; pair++) {
-        int Mc_AN = cache->pair_Mc_AN[pair];
-        int h_AN = cache->pair_h_AN[pair];
-        int NO0 = cache->pair_NO0[pair];
-        int NO1 = cache->pair_NO1[pair];
-        size_t mat_size = (size_t)NO0 * (size_t)NO1;
-        size_t h_off = cache->pair_h_offset[pair];
-
-        if (work->max_no < NO0) work->max_no = NO0;
-        if (work->max_no < NO1) work->max_no = NO1;
-        if ((size_t)INT_MAX < (size_t)spin_count * mat_size) {
-            work->cuda_kernel_supported = 0;
-        }
-        else if (work->max_output_count < (int)((size_t)spin_count * mat_size)) {
-            work->max_output_count = (int)((size_t)spin_count * mat_size);
-        }
-
-        for (int spin = 0; spin < spin_count; spin++) {
-            for (int i = 0; i < NO0; i++) {
-                for (int j = 0; j < NO1; j++) {
-                    size_t idx = h_off + (size_t)spin * mat_size + (size_t)i * (size_t)NO1 + (size_t)j;
-                    work->hbuf[idx] =
-                        (Cnt_kind == 0) ? H[spin][Mc_AN][h_AN][i][j] : CntH[spin][Mc_AN][h_AN][i][j];
-                }
-            }
-        }
-    }
-
-    /* The device kernel gathers the potential directly through nolg_MN, so
-       only the rank-local grid slice is staged: one contiguous row per spin.
-       GridVol is applied inside the kernel with the same rounding order as
-       the old host-side expansion. */
-    for (int spin = 0; spin < spin_count; spin++) {
-        memcpy(work->vpotgrid + (size_t)spin * vpot_len, Vpot_Grid[spin], sizeof(double) * vpot_len);
-    }
-
-    if (SetH_ProfileEnabled()) {
-        dtime(&finish);
-        work->pack_seconds = finish - start;
-    }
-}
-
-
-typedef struct {
-    OpenMXGpuWorkers workers;
-    int pair_count;
-    int spin_count;
-    size_t total_h;
-    size_t total_nolg;
-    size_t total_orbs0;
-    size_t total_orbs1;
-    size_t vpot_len;
-    size_t vpot_count;
-    double grid_vol;
-    int spin_switch;
-    const int *pair_NO0;
-    const int *pair_NO1;
-    const int *pair_NOLG;
-    const int *nolg_MN;
-    const int *nolg_Nc;
-    const size_t *pair_h_offset;
-    const size_t *pair_nolg_offset;
-    const size_t *pair_orbs0_offset;
-    const size_t *pair_orbs1_offset;
-    const Type_Orbs_Grid *orbs0buf;
-    const Type_Orbs_Grid *orbs1buf;
-    const double *vpotgrid;
-    double *target,*output[OPENMX_GPU_WORKERS_MAX];
-    OpenMXGpuReadView input[OPENMX_GPU_WORKERS_MAX][12];
-} SetH_FallbackWork;
-
-static int SetH_Fallback_worker(void *opaque,int worker,int phase)
-{
-    SetH_FallbackWork *w=(SetH_FallbackWork*)opaque;
-    size_t first=openmx_gpu_worker_cut(w->total_h,worker,w->workers.count);
-    size_t last=openmx_gpu_worker_cut(w->total_h,worker+1,w->workers.count);
-    if (phase==OPENMX_GPU_WORKER_PREPARE) {
-        if (!openmx_gpu_read_view(&w->input[worker][0],w->pair_NO0,(w->pair_count)*sizeof(int))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][1],w->pair_NO1,(w->pair_count)*sizeof(int))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][2],w->pair_NOLG,(w->pair_count)*sizeof(int))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][3],w->nolg_MN,(w->total_nolg)*sizeof(int))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][4],w->nolg_Nc,(w->total_nolg)*sizeof(int))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][5],w->pair_h_offset,(w->pair_count)*sizeof(size_t))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][6],w->pair_nolg_offset,(w->pair_count)*sizeof(size_t))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][7],w->pair_orbs0_offset,(w->pair_count)*sizeof(size_t))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][8],w->pair_orbs1_offset,(w->pair_count)*sizeof(size_t))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][9],w->orbs0buf,(w->total_orbs0)*sizeof(Type_Orbs_Grid))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][10],w->orbs1buf,(w->total_orbs1)*sizeof(Type_Orbs_Grid))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][11],w->vpotgrid,(w->vpot_count)*sizeof(double))) return 0;
-        if (cudaMalloc((void**)&w->output[worker],(last-first)*sizeof(double))!=cudaSuccess) return 0;
-        return openmx_gpu_copy_device(w->output[worker],w->target+first,(last-first)*sizeof(double));
-    } else if (phase==OPENMX_GPU_WORKER_EXECUTE) {
-    const int pair_count=w->pair_count;
-    const int spin_count=w->spin_count;
-    const size_t total_h=w->total_h;
-    const size_t total_nolg=w->total_nolg;
-    const size_t total_orbs0=w->total_orbs0;
-    const size_t total_orbs1=w->total_orbs1;
-    const size_t vpot_len=w->vpot_len;
-    const size_t vpot_count=w->vpot_count;
-    const double grid_vol=w->grid_vol;
-    const int spin_switch=w->spin_switch;
-    const int *pair_NO0=(const int*)w->input[worker][0].pointer;
-    const int *pair_NO1=(const int*)w->input[worker][1].pointer;
-    const int *pair_NOLG=(const int*)w->input[worker][2].pointer;
-    const int *nolg_MN=(const int*)w->input[worker][3].pointer;
-    const int *nolg_Nc=(const int*)w->input[worker][4].pointer;
-    const size_t *pair_h_offset=(const size_t*)w->input[worker][5].pointer;
-    const size_t *pair_nolg_offset=(const size_t*)w->input[worker][6].pointer;
-    const size_t *pair_orbs0_offset=(const size_t*)w->input[worker][7].pointer;
-    const size_t *pair_orbs1_offset=(const size_t*)w->input[worker][8].pointer;
-    const Type_Orbs_Grid *orbs0buf=(const Type_Orbs_Grid*)w->input[worker][9].pointer;
-    const Type_Orbs_Grid *orbs1buf=(const Type_Orbs_Grid*)w->input[worker][10].pointer;
-    const double *vpotgrid=(const double*)w->input[worker][11].pointer;
-    double *hbuf=w->output[worker];
-#pragma acc parallel loop gang deviceptr(pair_NO0,pair_NO1,pair_NOLG,nolg_MN,nolg_Nc,pair_h_offset,pair_nolg_offset,pair_orbs0_offset,pair_orbs1_offset,orbs0buf,orbs1buf,vpotgrid,hbuf)
-            for (int pair = 0; pair < pair_count; pair++) {
-                int NO0 = pair_NO0[pair];
-                int NO1 = pair_NO1[pair];
-                int NOLG = pair_NOLG[pair];
-                size_t mat_size = (size_t)NO0 * (size_t)NO1;
-                size_t h_off = pair_h_offset[pair];
-                size_t nolg_off = pair_nolg_offset[pair];
-                size_t orbs0_off = pair_orbs0_offset[pair];
-                size_t orbs1_off = pair_orbs1_offset[pair];
-
-                if (h_off >= last || h_off+(size_t)spin_count*mat_size <= first) continue;
-                const size_t begin = first > h_off ? first - h_off : 0;
-                const size_t end = last - h_off < (size_t)spin_count * mat_size ?
-                                   last - h_off : (size_t)spin_count * mat_size;
-#pragma acc loop vector
-                for (size_t e = begin; e < end; e++) {
-                    int spin = (int)(e / mat_size);
-                    size_t ij = e - (size_t)spin * mat_size;
-                    int i = (int)(ij / (size_t)NO1);
-                    int j = (int)(ij - (size_t)i * (size_t)NO1);
-                    size_t hidx = h_off + e;
-                    double sum = hbuf[hidx-first];
-
-#pragma acc loop seq
-                    for (int Nog = 0; Nog < NOLG; Nog++) {
-                        sum += (grid_vol * vpotgrid[(size_t)spin * vpot_len +
-                                                    (size_t)nolg_MN[nolg_off + (size_t)Nog]]) *
-                               orbs0buf[orbs0_off + (size_t)nolg_Nc[nolg_off + (size_t)Nog] * (size_t)NO0 + (size_t)i] *
-                               orbs1buf[orbs1_off + (size_t)Nog * (size_t)NO1 + (size_t)j];
-                    }
-                    hbuf[hidx-first] = sum;
-                }
-            }
-    } else if (phase==OPENMX_GPU_WORKER_COMMIT) {
-        return openmx_gpu_copy_device(w->target+first,w->output[worker],(last-first)*sizeof(double));
-    } else if (phase==OPENMX_GPU_WORKER_RELEASE) {
-        if (w->output[worker]) cudaFree(w->output[worker]);
-        for (int i=0;i<12;i++) openmx_gpu_read_view_release(&w->input[worker][i]);
-    }
-    return 1;
-}
-
-static int SetH_Fallback_Distributed(int pair_count, int spin_count, size_t total_h, size_t total_nolg, size_t total_orbs0, size_t total_orbs1, size_t vpot_len, size_t vpot_count, double grid_vol, const int *pair_NO0, const int *pair_NO1, const int *pair_NOLG, const int *nolg_MN, const int *nolg_Nc, const size_t *pair_h_offset, const size_t *pair_nolg_offset, const size_t *pair_orbs0_offset, const size_t *pair_orbs1_offset, const Type_Orbs_Grid *orbs0buf, const Type_Orbs_Grid *orbs1buf, const double *vpotgrid, double *hbuf)
-{
-    SetH_FallbackWork w={0};
-    openmx_gpu_workers_local(&w.workers,total_h);
-    if (w.workers.count<2) return 0;
-    w.pair_count=pair_count;
-    w.spin_count=spin_count;
-    w.total_h=total_h;
-    w.total_nolg=total_nolg;
-    w.total_orbs0=total_orbs0;
-    w.total_orbs1=total_orbs1;
-    w.vpot_len=vpot_len;
-    w.vpot_count=vpot_count;
-    w.grid_vol=grid_vol;
-    w.spin_switch=SpinP_switch;
-    w.pair_NO0=(const int*)acc_deviceptr((void*)pair_NO0);
-    w.pair_NO1=(const int*)acc_deviceptr((void*)pair_NO1);
-    w.pair_NOLG=(const int*)acc_deviceptr((void*)pair_NOLG);
-    w.nolg_MN=(const int*)acc_deviceptr((void*)nolg_MN);
-    w.nolg_Nc=(const int*)acc_deviceptr((void*)nolg_Nc);
-    w.pair_h_offset=(const size_t*)acc_deviceptr((void*)pair_h_offset);
-    w.pair_nolg_offset=(const size_t*)acc_deviceptr((void*)pair_nolg_offset);
-    w.pair_orbs0_offset=(const size_t*)acc_deviceptr((void*)pair_orbs0_offset);
-    w.pair_orbs1_offset=(const size_t*)acc_deviceptr((void*)pair_orbs1_offset);
-    w.orbs0buf=(const Type_Orbs_Grid*)acc_deviceptr((void*)orbs0buf);
-    w.orbs1buf=(const Type_Orbs_Grid*)acc_deviceptr((void*)orbs1buf);
-    w.vpotgrid=(const double*)acc_deviceptr((void*)vpotgrid);
-    w.target=(double*)acc_deviceptr(hbuf);
-    return openmx_gpu_workers_run(&w.workers,SetH_Fallback_worker,&w,"Hamiltonian-fallback");
-}
-
-static int Set_Hamiltonian_Run_OpenACC_MatrixElements(OpenMXHamiltonianGpuState *hamiltonian_state, SetHamiltonianMatrixElementsWork *work)
-{
-    SetHamiltonianMatrixElementsCache *cache = work->cache;
-    const int spin_count = cache->spin_count;
-    const int pair_count = cache->pair_count;
-    const size_t total_h = cache->total_h;
-    const size_t total_nolg = cache->total_nolg;
-    const size_t total_orbs0 = cache->total_orbs0;
-    const size_t total_orbs1 = cache->total_orbs1;
-    const size_t vpot_len = (size_t)My_NumGridC;
-    const size_t vpot_count = (size_t)spin_count * vpot_len;
-    const double grid_vol = GridVol;
-    int *pair_NO0 = cache->pair_NO0;
-    int *pair_NO1 = cache->pair_NO1;
-    int *pair_NOLG = cache->pair_NOLG;
-    int *nolg_MN = cache->nolg_MN;
-    int *nolg_Nc = cache->nolg_Nc;
-    size_t *pair_h_offset = cache->pair_h_offset;
-    size_t *pair_nolg_offset = cache->pair_nolg_offset;
-    size_t *pair_orbs0_offset = cache->pair_orbs0_offset;
-    size_t *pair_orbs1_offset = cache->pair_orbs1_offset;
-    Type_Orbs_Grid *orbs0buf = cache->orbs0buf;
-    Type_Orbs_Grid *orbs1buf = cache->orbs1buf;
-    double *hbuf = work->hbuf;
-    double *vpotgrid = work->vpotgrid;
-    double start = 0.0, finish = 0.0;
-
-    if (pair_count == 0) return 1;
-    if (SetH_ProfileEnabled()) dtime(&start);
-
-    SetHGpuMapping maps[] = {
-        {hbuf, sizeof(*hbuf) * total_h, 0},
-        {pair_NO0, sizeof(*pair_NO0) * pair_count, 0},
-        {pair_NO1, sizeof(*pair_NO1) * pair_count, 0},
-        {pair_NOLG, sizeof(*pair_NOLG) * pair_count, 0},
-        {nolg_MN, sizeof(*nolg_MN) * total_nolg, 0},
-        {nolg_Nc, sizeof(*nolg_Nc) * total_nolg, 0},
-        {pair_h_offset, sizeof(*pair_h_offset) * pair_count, 0},
-        {pair_nolg_offset, sizeof(*pair_nolg_offset) * pair_count, 0},
-        {pair_orbs0_offset, sizeof(*pair_orbs0_offset) * pair_count, 0},
-        {pair_orbs1_offset, sizeof(*pair_orbs1_offset) * pair_count, 0},
-        {orbs0buf, sizeof(*orbs0buf) * total_orbs0, 0},
-        {orbs1buf, sizeof(*orbs1buf) * total_orbs1, 0},
-        {vpotgrid, sizeof(*vpotgrid) * vpot_count, 0}
-    };
-    if (!SetH_MapBatch(maps, 13, 1)) return 0;
-
-#pragma acc data copy(hbuf[0:total_h])                                                                                      \
-    copyin(pair_NO0[0:pair_count], pair_NO1[0:pair_count], pair_NOLG[0:pair_count],                                       \
-           nolg_MN[0:total_nolg], nolg_Nc[0:total_nolg],                                                                   \
-           pair_h_offset[0:pair_count], pair_nolg_offset[0:pair_count],                                                    \
-           pair_orbs0_offset[0:pair_count], pair_orbs1_offset[0:pair_count],                                               \
-           orbs0buf[0:total_orbs0], orbs1buf[0:total_orbs1], vpotgrid[0:vpot_count])
-    {
-        int cuda_status = 1;
-
-        if (work->cuda_kernel_supported && Set_Hamiltonian_MatrixElements_CudaKernel_Enabled()) {
-            const int precision_mode = Grid_Precision_Kernel();
-#pragma acc host_data use_device(hbuf, pair_NO0, pair_NO1, pair_NOLG, nolg_MN, nolg_Nc, pair_h_offset,                    \
-                                 pair_nolg_offset, pair_orbs0_offset, pair_orbs1_offset, orbs0buf, orbs1buf, vpotgrid)
-            cuda_status = Set_Hamiltonian_Cuda_MatrixElements(
-                pair_count, spin_count, vpot_len, grid_vol, work->max_no, work->max_output_count,
-                pair_NO0, pair_NO1, pair_NOLG, nolg_MN, nolg_Nc, pair_h_offset, pair_nolg_offset,
-                pair_orbs0_offset, pair_orbs1_offset, orbs0buf, orbs1buf, vpotgrid, hbuf, precision_mode);
-            if (cuda_status == 0) Grid_Precision_NoteKernel(precision_mode);
-            if (cuda_status < 0) {
-                char message[160];
-                snprintf(message, sizeof(message), "CUDA matrix-elements kernel failed with unrecoverable status %d", cuda_status);
-                Set_Hamiltonian_abort("Set_Hamiltonian_Run_OpenACC_MatrixElements", message, work->myid);
-            }
-            if (cuda_status == 2) {
-                /* Transient failure (typically device memory pressure).  The
-                   kernel may have partially updated the device H blocks, so
-                   restore them from the untouched host copy before redoing
-                   this batch with the OpenACC kernel below. */
-
-                if (hamiltonian_state->retry_reports < 3 && 2 <= level_stdout) {
-                    hamiltonian_state->retry_reports++;
-                    fprintf(stderr,
-                            "<Set_Hamiltonian> rank %d: CUDA matrix-elements kernel failed transiently; redoing this batch with the OpenACC kernel.\n",
-                            work->myid);
-                    fflush(stderr);
-                }
-                acc_update_device(hbuf, sizeof(double) * total_h);
-            }
-        }
-
-        if (cuda_status != 0) {
-            if (!SetH_Fallback_Distributed(pair_count, spin_count, total_h, total_nolg, total_orbs0, total_orbs1, vpot_len, vpot_count, grid_vol, pair_NO0, pair_NO1, pair_NOLG, nolg_MN, nolg_Nc, pair_h_offset, pair_nolg_offset, pair_orbs0_offset, pair_orbs1_offset, orbs0buf, orbs1buf, vpotgrid, hbuf)) {
-#pragma acc parallel loop gang present(hbuf[0:total_h], pair_NO0[0:pair_count], pair_NO1[0:pair_count],                    \
-                                           nolg_MN[0:total_nolg], nolg_Nc[0:total_nolg],                                   \
-                                           pair_NOLG[0:pair_count], pair_h_offset[0:pair_count],                            \
-                                           pair_nolg_offset[0:pair_count], pair_orbs0_offset[0:pair_count],                 \
-                                           pair_orbs1_offset[0:pair_count], orbs0buf[0:total_orbs0],                        \
-                                           orbs1buf[0:total_orbs1], vpotgrid[0:vpot_count])
-            for (int pair = 0; pair < pair_count; pair++) {
-                int NO0 = pair_NO0[pair];
-                int NO1 = pair_NO1[pair];
-                int NOLG = pair_NOLG[pair];
-                size_t mat_size = (size_t)NO0 * (size_t)NO1;
-                size_t h_off = pair_h_offset[pair];
-                size_t nolg_off = pair_nolg_offset[pair];
-                size_t orbs0_off = pair_orbs0_offset[pair];
-                size_t orbs1_off = pair_orbs1_offset[pair];
-
-#pragma acc loop vector
-                for (size_t e = 0; e < (size_t)spin_count * mat_size; e++) {
-                    int spin = (int)(e / mat_size);
-                    size_t ij = e - (size_t)spin * mat_size;
-                    int i = (int)(ij / (size_t)NO1);
-                    int j = (int)(ij - (size_t)i * (size_t)NO1);
-                    size_t hidx = h_off + e;
-                    double sum = hbuf[hidx];
-
-#pragma acc loop seq
-                    for (int Nog = 0; Nog < NOLG; Nog++) {
-                        sum += (grid_vol * vpotgrid[(size_t)spin * vpot_len +
-                                                    (size_t)nolg_MN[nolg_off + (size_t)Nog]]) *
-                               orbs0buf[orbs0_off + (size_t)nolg_Nc[nolg_off + (size_t)Nog] * (size_t)NO0 + (size_t)i] *
-                               orbs1buf[orbs1_off + (size_t)Nog * (size_t)NO1 + (size_t)j];
-                    }
-                    hbuf[hidx] = sum;
-                }
-            }
-            }
-        }
-    }
-
-    if (cudaMemcpy(hbuf, acc_deviceptr(hbuf), sizeof(*hbuf) * total_h,
-                   cudaMemcpyDeviceToHost) != cudaSuccess)
-        Set_Hamiltonian_abort("Run_OpenACC_MatrixElements", "CUDA download failed", work->myid);
-    SetH_UnmapBatch(maps, 13);
-
-    if (SetH_ProfileEnabled()) {
-        dtime(&finish);
-        work->device_seconds += finish - start;
-    }
-    return 1;
-}
-
-static void Set_Hamiltonian_Finish_OpenACC_MatrixElements(SetHamiltonianMatrixElementsWork *work, const OpenMXElectronicViews *electronic)
-{
-  double *****CntH=electronic->CntH;
-  double *****H=electronic->H;
-
-    SetHamiltonianMatrixElementsCache *cache = work->cache;
-    const int spin_count = cache->spin_count;
-    const int pair_count = cache->pair_count;
-    const int profile = SetH_ProfileEnabled() && !work->quiet_profile;
-    double start = 0.0, finish = 0.0;
-
-    if (profile) dtime(&start);
-    for (int pair = 0; pair < pair_count; pair++) {
-        int NO0 = cache->pair_NO0[pair];
-        int NO1 = cache->pair_NO1[pair];
-        size_t mat_size = (size_t)NO0 * (size_t)NO1;
-        size_t h_off = cache->pair_h_offset[pair];
-        int Mc_AN = cache->pair_Mc_AN[pair];
-        int h_AN = cache->pair_h_AN[pair];
-
-        for (int spin = 0; spin < spin_count; spin++) {
-            for (int i = 0; i < NO0; i++) {
-                for (int j = 0; j < NO1; j++) {
-                    size_t idx = h_off + (size_t)spin * mat_size + (size_t)i * (size_t)NO1 + (size_t)j;
-                    if (work->cnt_kind == 0) H[spin][Mc_AN][h_AN][i][j] = work->hbuf[idx];
-                    else CntH[spin][Mc_AN][h_AN][i][j] = work->hbuf[idx];
-                }
-            }
-        }
-    }
-
-    free(work->vpotgrid);
-    free(work->hbuf);
-    work->vpotgrid = NULL;
-    work->hbuf = NULL;
-
-    if (profile) {
-        dtime(&finish);
-        fprintf(stderr, "SETHMEPROF id=%d cache_pack=%.3f device=%.3f unpack=%.3f\n",
-                work->myid, work->pack_seconds, work->device_seconds, finish - start);
-        fflush(stderr);
-    }
-}
+#include "openmx_seth_matrix_cuda.h"
 
 /* Fallback for a single pair larger than the streaming budget, or for a
    recoverable CUDA failure.  The initial H and the grid accumulation order
@@ -3140,1936 +2234,23 @@ static void Set_Hamiltonian_Stream_FreeBatch(SetHamiltonianMatrixElementsCache *
     free(cache->orbs1buf);
 }
 
+#include "openmx_seth_otf_cuda.h"
 
-/* ---------------------------------------------------------------------
-   On-the-fly matrix elements for a rank whose orbital tables do not fit
-   on the device: the orbitals of every batch of pairs are evaluated on
-   the device from the species' PAO tables (orbs_grid_gpu.h, the same
-   device code that fills the tables), so the rank holds neither the
-   multi-GiB tables nor streams them; only its atoms' sphere indices (a
-   few MiB) stay on the device beside a bounded batch workspace.  The
-   values of the orbitals equal the tables' for the neighbours of other
-   ranks (the same evaluation), and agree to the last bits for the local
-   ones (a different but equivalent grid frame).  OPENMX_SETHAM_ONTHEFLY=0
-   turns it off (the CPU or the streamed path follow),
-   OPENMX_SETHAM_ONTHEFLY_MB bounds the workspace (default 128 MiB).
-   --------------------------------------------------------------------- */
+#include "openmx_seth_density_cuda.h"
 
-
-/* the ranks of this node that integrate the density on the fly at the same
-   time (Set_Density_Grid_GPU_Local_Prepare counts them each step) */
-
-
-void Set_Hamiltonian_OnTheFly_SetDensityRanks(OpenMXHamiltonianGpuState *hamiltonian_state, int otf_ranks)
-{
-    hamiltonian_state->density_ranks = otf_ranks;
-}
-
-/* OPENMX_SETHAM_ONTHEFLY_MB: the upper bound of a rank's batch workspace
-   (default 128 MiB, at least 32) */
-static size_t Set_Hamiltonian_OTF_LimitBytes(void)
-{
-    const unsigned long long mib = openmx_env_ulong_at(OPENMX_ENV_SETHAM_ONTHEFLY_MB, 128);
-
-    return openmx_env_mib_bytes_at(OPENMX_ENV_SETHAM_ONTHEFLY_MB, mib >= 32 ? mib : 128);
-}
-
-/* OPENMX_SETHAM_ONTHEFLY_MARGIN_MB: device memory kept out of the
-   on-the-fly budget (default 0: the workspaces are transient and go
-   before the solvers run) */
-static size_t Set_Hamiltonian_OTF_MarginBytes(void)
-{
-    return openmx_env_mib_bytes_at(OPENMX_ENV_SETHAM_ONTHEFLY_MARGIN_MB, 0);
-}
-
-/* what an on-the-fly rank needs on the device for a step: the workspace
-   bound plus the potential and the slack the batches take beside it; zero
-   when the on-the-fly path is not available, so the plan does not shrink
-   its wave for ranks that would compute on the CPU anyway */
-static size_t Set_Hamiltonian_OTF_ShareTarget(int Cnt_kind, int myid)
-{
-    const int spin_count = SpinP_switch == 3 ? 4 : SpinP_switch + 1;
-    const size_t runtime_slack = 32ULL * 1024ULL * 1024ULL;
-    const size_t alignment_slack = 16 * 512;
-    size_t vpot_count, vpot_bytes;
-
-    if (!openmx_env_flag_at(OPENMX_ENV_SETHAM_ONTHEFLY, 1) || !Set_Hamiltonian_MatrixElements_CudaKernel_Enabled() ||
-        Cnt_kind != 0 || Matomnum <= 0) return 0;
-    vpot_count = Set_Hamiltonian_checked_mul((size_t)spin_count, (size_t)My_NumGridC, "on-the-fly potential", myid);
-    vpot_bytes = Set_Hamiltonian_array_bytes(vpot_count, sizeof(double), "on-the-fly potential", myid);
-    return Set_Hamiltonian_OTF_LimitBytes() + runtime_slack + vpot_bytes + alignment_slack;
-}
-
-/* ---- cached batch plans of the on-the-fly paths ------------------------
-   The batches (which pairs in which order, their offsets), the pair
-   descriptors and the per-point index lists (Nc, and the potential's grid
-   index MN for the matrix elements) depend on the geometry, the species
-   and the workspace, not on the SCF step.  They used to be rebuilt every
-   step and uploaded in many small synchronous copies. A batch keeps
-   geometry and space for the H blocks in the arena's layout to upload
-   them together. The plans live until the on-the-fly state is released (the end
-   of the SCF cycle) or until the workspace, the spin count or the atom
-   partition change; OPENMX_SETHAM_ONTHEFLY_PLAN_CACHE=0 rebuilds them on
-   every call (the host memory of a plan is about 8 bytes per overlap
-   point of the rank's pairs). */
-
-
-/* the potential rows Vpot_Grid[spin] are uploaded every step: through a
-   pinned staging buffer of this file's own (cudaHostRegister on the
-   OpenMX-owned rows was tried first; a registration that outlives or
-   partly overlaps a later allocation makes the driver refuse an unrelated
-   copy with CUDA_ERROR_INVALID_VALUE -- nsV4Bz5's Force reduction on
-   2026-10-09 -- so no foreign memory is pinned).  Returns the staging
-   buffer, or NULL when pinned memory is not available (the rows are then
-   copied as they are). */
-static double *SETH_OTF_StagePotential(OpenMXHamiltonianGpuState *hamiltonian_state, int spin_count, size_t vpot_len)
-{
-
-
-    const size_t count = (size_t)spin_count * vpot_len;
-    if (count == 0) return NULL;
-    if (hamiltonian_state->potential_capacity < count) {
-        OpenMX_GridDeviceCapture(&hamiltonian_state->affinity);
-        if (hamiltonian_state->potential_stage != NULL) (void)cudaFreeHost(hamiltonian_state->potential_stage);
-        hamiltonian_state->potential_stage = NULL;
-        hamiltonian_state->potential_capacity = 0;
-        if (cudaMallocHost((void **)&hamiltonian_state->potential_stage, sizeof(double) * count) != cudaSuccess) {
-            (void)cudaGetLastError();
-            hamiltonian_state->potential_stage = NULL;
-            return NULL;
-        }
-        hamiltonian_state->potential_capacity = count;
-    }
-    for (int spin = 0; spin < spin_count; spin++)
-        memcpy(hamiltonian_state->potential_stage + (size_t)spin * vpot_len, Vpot_Grid[spin], sizeof(double) * vpot_len);
-    return hamiltonian_state->potential_stage;
-}
-
-static int SETH_OTF_PlanCacheEnabled(void)
-{
-    return openmx_env_flag_at(OPENMX_ENV_SETHAM_ONTHEFLY_PLAN_CACHE, 1);
-}
-
-static void SETH_OTF_FreePlan(SetHOTFPlan *plan)
-{
-    if (plan->batch != NULL) {
-        for (int b = 0; b < plan->batch_count; b++) {
-            if (plan->batch[b].image != NULL) {
-                if (plan->batch[b].image_pageable) free(plan->batch[b].image);
-                else (void)cudaFreeHost(plan->batch[b].image);
-            }
-            free(plan->batch[b].pair_Mc_AN);
-            free(plan->batch[b].pair_h_AN);
-        }
-        free(plan->batch);
-    }
-    free(plan->mc_table);
-    free(plan->h_table);
-    memset(plan, 0, sizeof(*plan));
-}
-
-static void SETH_OTF_FreePlans(OpenMXHamiltonianGpuState *hamiltonian_state)
-{
-    SETH_OTF_FreePlan(&hamiltonian_state->plans[0]);
-    SETH_OTF_FreePlan(&hamiltonian_state->plans[1]);
-}
-
-/* what one pair adds to a batch of kind (0 = matrix elements, 1 = density):
-   its bytes in the workspace and the counts the batch totals carry;
-   opens_atom when the pair brings its atom's orbital tile into the batch
-   (the first pair of an atom in the batch) */
-typedef struct {
-    size_t bytes, hcount, nolg, orbs0, orbs1;
-} SetHOTFPairCost;
-
-static void SETH_OTF_PairCost(int kind, int spin_count, int Mc_AN, int h_AN, int opens_atom, int myid,
-                              SetHOTFPairCost *cost)
-{
-    const int Gc_AN = M2G[Mc_AN], Gh_AN = natn[Gc_AN][h_AN];
-    const int NO0 = Spe_Total_NO[WhatSpecies[Gc_AN]];
-    const int NO1 = Spe_Total_NO[WhatSpecies[Gh_AN]];
-    size_t increment = 3 * sizeof(int) + (kind == 0 ? 5 : 6) * sizeof(size_t) + sizeof(SOG_GpuPair) + 16 * 512;
-
-    cost->nolg = (size_t)NumOLG[Mc_AN][h_AN];
-    cost->hcount = Set_Hamiltonian_checked_mul((size_t)spin_count,
-        Set_Hamiltonian_checked_mul((size_t)NO0, (size_t)NO1, "on-the-fly matrix", myid), "on-the-fly H", myid);
-    cost->orbs0 = opens_atom ? Set_Hamiltonian_checked_mul(
-        (size_t)GridN_Atom[Gc_AN], (size_t)NO0, "on-the-fly orbitals 0", myid) : 0;
-    cost->orbs1 = Set_Hamiltonian_checked_mul(cost->nolg, (size_t)NO1, "on-the-fly orbitals 1", myid);
-    if (kind == 0) Set_Hamiltonian_add_array_bytes(&increment, cost->hcount, sizeof(double), "on-the-fly H", myid);
-    Set_Hamiltonian_add_array_bytes(&increment, cost->nolg, (kind == 0 ? 2 : 1) * sizeof(int), "on-the-fly grid indices", myid);
-    Set_Hamiltonian_add_array_bytes(&increment, cost->orbs0, sizeof(float), "on-the-fly orbitals 0", myid);
-    Set_Hamiltonian_add_array_bytes(&increment, cost->orbs1, sizeof(float), "on-the-fly orbitals 1", myid);
-    cost->bytes = increment;
-}
-
-/* An oversized atom must not force its entire sphere into a batch.  A
-   compact pair chunk evaluates both atoms only at the requested overlap
-   points, in the original order.  The extra central descriptor and (for
-   H) compact orbital indices are covered here, including alignment. */
-static void SETH_OTF_CompactCost(int kind, int spin_count, int Mc_AN, int h_AN, size_t nolg, int myid,
-                                SetHOTFPairCost *cost)
-{
-    const int Gc_AN = M2G[Mc_AN], Gh_AN = natn[Gc_AN][h_AN];
-    const int NO0 = Spe_Total_NO[WhatSpecies[Gc_AN]];
-    const int NO1 = Spe_Total_NO[WhatSpecies[Gh_AN]];
-    size_t bytes = 3 * sizeof(int) + (kind == 0 ? 5 : 6) * sizeof(size_t) + 2 * sizeof(SOG_GpuPair) + 16 * 512;
-
-    cost->nolg = nolg;
-    cost->hcount = Set_Hamiltonian_checked_mul((size_t)spin_count,
-        Set_Hamiltonian_checked_mul((size_t)NO0, (size_t)NO1, "compact on-the-fly matrix", myid), "compact on-the-fly H", myid);
-    cost->orbs0 = Set_Hamiltonian_checked_mul(nolg, (size_t)NO0, "compact on-the-fly orbitals 0", myid);
-    cost->orbs1 = Set_Hamiltonian_checked_mul(nolg, (size_t)NO1, "compact on-the-fly orbitals 1", myid);
-    if (kind == 0) Set_Hamiltonian_add_array_bytes(&bytes, cost->hcount, sizeof(double), "compact on-the-fly H", myid);
-    Set_Hamiltonian_add_array_bytes(&bytes, nolg, (kind == 0 ? 3 : 1) * sizeof(int), "compact on-the-fly indices", myid);
-    Set_Hamiltonian_add_array_bytes(&bytes, cost->orbs0, sizeof(float), "compact on-the-fly orbitals 0", myid);
-    Set_Hamiltonian_add_array_bytes(&bytes, cost->orbs1, sizeof(float), "compact on-the-fly orbitals 1", myid);
-    cost->bytes = bytes;
-}
-
-/* The plan of kind for the current partition, workspace and spin count.
-   Retain full central spheres when they fit, otherwise use compact chunks
-   in overlap order.  NULL means even one compact density point cannot fit. */
-static SetHOTFPlan *SETH_OTF_GetPlan(OpenMXHamiltonianGpuState *hamiltonian_state, int kind, int Cnt_kind, int spin_count, size_t payload_bytes,
-                                     const unsigned int *atom_out_base, int myid)
-{
-    OpenMX_GridDeviceCapture(&hamiltonian_state->affinity);
-
-    SetHOTFPlan *plan = &hamiltonian_state->plans[kind];
-    const int resident_central = hamiltonian_state->otf.d_orbs0 != NULL;
-    int pair_count = 0, batch_cap = 16, first_nolg = 0;
-    size_t density_h_base = 0;
-    size_t unused_h, unused_nolg, unused_orbs0, unused_orbs1;
-
-    if (plan->ready && plan->cnt_kind == Cnt_kind && plan->matomnum == Matomnum &&
-        plan->spin_count == spin_count && plan->payload_bytes == payload_bytes &&
-        plan->resident_central == resident_central) return plan;
-    SETH_OTF_FreePlan(plan);
-    Set_Hamiltonian_MatrixElements_CountTotals(Cnt_kind, myid, &pair_count, &unused_h, &unused_nolg,
-                                               &unused_orbs0, &unused_orbs1);
-    if (pair_count <= 0) return NULL;
-    plan->kind = kind;
-    plan->cnt_kind = Cnt_kind;
-    plan->matomnum = Matomnum;
-    plan->spin_count = spin_count;
-    plan->resident_central = resident_central;
-    plan->payload_bytes = payload_bytes;
-    plan->pair_count = pair_count;
-    plan->mc_table = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)pair_count, "on-the-fly atom table", myid);
-    plan->h_table = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)pair_count, "on-the-fly neighbor table", myid);
-    {
-        int q = 0;
-        for (int Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-            for (int h_AN = 0; h_AN <= FNAN[M2G[Mc_AN]]; h_AN++) {
-                plan->mc_table[q] = Mc_AN;
-                plan->h_table[q++] = h_AN;
-            }
-        }
-    }
-    plan->batch = (SetHOTFBatch *)Set_Hamiltonian_malloc(sizeof(SetHOTFBatch) * (size_t)batch_cap, "on-the-fly batches", myid);
-    for (int first = 0; first < pair_count;) {
-        SetHOTFBatch *bt;
-        size_t bytes = 0, h_total = 0, nolg_total = 0, orbs0_total = 0, orbs1_total = 0;
-        int last = first, previous_mc = -1, compact = 0, chunk_nolg = 0;
-        /* the batch: pairs in atom order while the tiles fit the workspace
-           (the same accounting as the per-step path had) */
-        while (first_nolg == 0 && last < pair_count) {
-            const int Mc_AN = plan->mc_table[last], h_AN = plan->h_table[last];
-            SetHOTFPairCost cost;
-            SETH_OTF_PairCost(kind, spin_count, Mc_AN, h_AN, Mc_AN != previous_mc, myid, &cost);
-            if (resident_central) {
-                cost.bytes -= cost.orbs0 * sizeof(float);
-                cost.orbs0 = 0;
-            }
-            if (payload_bytes - bytes < cost.bytes) break;
-            bytes += cost.bytes;
-            h_total += cost.hcount;
-            nolg_total += cost.nolg;
-            orbs0_total += cost.orbs0;
-            orbs1_total += cost.orbs1;
-            previous_mc = Mc_AN;
-            last++;
-        }
-        if (last == first) {
-            const int Mc_AN = plan->mc_table[first], h_AN = plan->h_table[first];
-            const size_t remaining = (size_t)(NumOLG[Mc_AN][h_AN] - first_nolg);
-            SetHOTFPairCost empty, point, chunk;
-            size_t capacity = 0;
-            SETH_OTF_CompactCost(kind, spin_count, Mc_AN, h_AN, 0, myid, &empty);
-            SETH_OTF_CompactCost(kind, spin_count, Mc_AN, h_AN, 1, myid, &point);
-            if (empty.bytes <= payload_bytes) capacity = (payload_bytes - empty.bytes) / (point.bytes - empty.bytes);
-            if (remaining < capacity) capacity = remaining;
-            if (capacity > 0 || (remaining == 0 && empty.bytes <= payload_bytes)) {
-                compact = 1;
-                chunk_nolg = (int)capacity;
-                SETH_OTF_CompactCost(kind, spin_count, Mc_AN, h_AN, capacity, myid, &chunk);
-                h_total = chunk.hcount;
-                nolg_total = chunk.nolg;
-                orbs0_total = chunk.orbs0;
-                orbs1_total = chunk.orbs1;
-                last = first + 1;
-            }
-        }
-        if (plan->batch_count == batch_cap) {
-            if (batch_cap == INT_MAX)
-                Set_Hamiltonian_abort("on-the-fly plan", "too many batches", myid);
-            batch_cap = batch_cap <= INT_MAX / 2 ? batch_cap * 2 : INT_MAX;
-            plan->batch = (SetHOTFBatch *)realloc(plan->batch, sizeof(SetHOTFBatch) * (size_t)batch_cap);
-            if (plan->batch == NULL) Set_Hamiltonian_abort("on-the-fly plan", "out of host memory", myid);
-        }
-        bt = &plan->batch[plan->batch_count];
-        memset(bt, 0, sizeof(*bt));
-        bt->first = first;
-        bt->last = last;
-        bt->compact_orbs0 = compact;
-        bt->first_nolg = first_nolg;
-        if (last == first) {
-            /* a single pair beyond the workspace */
-            if (kind == 1) {
-                SETH_OTF_FreePlan(plan);
-                return NULL;
-            }
-            plan->batch_count++;
-            first++;
-            continue;
-        }
-        bt->pair_count = last - first;
-        bt->total_h = h_total;
-        bt->total_nolg = nolg_total;
-        bt->total_orbs0_tiles = orbs0_total;
-        bt->total_orbs1 = orbs1_total;
-        /* The image is a prefix of the device arena. */
-        {
-            size_t pos = 0;
-#define SETH_OTF_IMG(off, type, count) \
-            do { \
-                pos = (pos + 511) & ~(size_t)511; \
-                off = pos; \
-                pos += sizeof(type) * (size_t)(count); \
-            } while (0)
-            SETH_OTF_IMG(bt->off_NO0, int, bt->pair_count);
-            SETH_OTF_IMG(bt->off_NO1, int, bt->pair_count);
-            SETH_OTF_IMG(bt->off_NOLG, int, bt->pair_count);
-            SETH_OTF_IMG(bt->off_h_off, size_t, bt->pair_count);
-            SETH_OTF_IMG(bt->off_nolg_off, size_t, bt->pair_count);
-            SETH_OTF_IMG(bt->off_orbs0_off, size_t, bt->pair_count);
-            SETH_OTF_IMG(bt->off_orbs1_off, size_t, bt->pair_count);
-            SETH_OTF_IMG(bt->off_gla_off, size_t, bt->pair_count);
-            if (kind == 1) SETH_OTF_IMG(bt->off_out_base, size_t, bt->pair_count);
-            SETH_OTF_IMG(bt->off_pairs, SOG_GpuPair, bt->pair_count);
-            if (compact) SETH_OTF_IMG(bt->off_central_pairs, SOG_GpuPair, bt->pair_count);
-            SETH_OTF_IMG(bt->off_Nc, int, bt->total_nolg);
-            if (kind == 0) SETH_OTF_IMG(bt->off_h_data, double, bt->total_h);
-#undef SETH_OTF_IMG
-            bt->image_bytes = pos;
-            /* pinned: the image goes up every step, and a pageable copy of
-               these tens of MiB runs at a fraction of the PCIe rate */
-            if (cudaMallocHost((void **)&bt->image, pos) != cudaSuccess) {
-                (void)cudaGetLastError();
-                bt->image = (unsigned char *)Set_Hamiltonian_malloc(pos, "on-the-fly batch image", myid);
-                bt->image_pageable = 1;
-            }
-            memset(bt->image, 0, pos);
-        }
-        bt->pair_Mc_AN = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)bt->pair_count, "on-the-fly pair atoms", myid);
-        bt->pair_h_AN = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)bt->pair_count, "on-the-fly pair neighbours", myid);
-        {
-            int *pair_NO0 = (int *)(bt->image + bt->off_NO0);
-            int *pair_NO1 = (int *)(bt->image + bt->off_NO1);
-            int *pair_NOLG = (int *)(bt->image + bt->off_NOLG);
-            size_t *pair_h_offset = (size_t *)(bt->image + bt->off_h_off);
-            size_t *pair_nolg_offset = (size_t *)(bt->image + bt->off_nolg_off);
-            size_t *pair_orbs0_offset = (size_t *)(bt->image + bt->off_orbs0_off);
-            size_t *pair_orbs1_offset = (size_t *)(bt->image + bt->off_orbs1_off);
-            size_t *gla_off = (size_t *)(bt->image + bt->off_gla_off);
-            size_t *out_base = (kind == 1) ? (size_t *)(bt->image + bt->off_out_base) : NULL;
-            SOG_GpuPair *pairs = (SOG_GpuPair *)(bt->image + bt->off_pairs);
-            int *Nc_all = (int *)(bt->image + bt->off_Nc);
-            size_t h_off = 0, nolg_off = 0, orbs0_off = 0, orbs1_off = 0, atom_off = 0;
-            /* Density blocks use the full pair order; carry its prefix
-               forward instead of rescanning all previous batches. */
-            if (kind == 1) h_off = density_h_base;
-            previous_mc = -1;
-            for (int q = 0; q < bt->pair_count; q++) {
-                const int Mc_AN = plan->mc_table[first + q], h_AN = plan->h_table[first + q];
-                const int Gc_AN = M2G[Mc_AN], Gh_AN = natn[Gc_AN][h_AN], Rnh = ncn[Gc_AN][h_AN];
-                const int NO0 = Spe_Total_NO[WhatSpecies[Gc_AN]];
-                const int NO1 = Spe_Total_NO[WhatSpecies[Gh_AN]];
-                const int NOLG = compact ? chunk_nolg : NumOLG[Mc_AN][h_AN];
-                const size_t mat_size = (size_t)NO0 * (size_t)NO1;
-                if (Mc_AN != previous_mc) {
-                    if (resident_central && !compact) {
-                        atom_off = hamiltonian_state->otf.atom_orbs0_off[Mc_AN];
-                    }
-                    else {
-                        atom_off = orbs0_off;
-                        orbs0_off += (size_t)(compact ? NOLG : GridN_Atom[Gc_AN]) * (size_t)NO0;
-                    }
-                    previous_mc = Mc_AN;
-                }
-                bt->pair_Mc_AN[q] = Mc_AN;
-                bt->pair_h_AN[q] = h_AN;
-                pair_NO0[q] = NO0;
-                pair_NO1[q] = NO1;
-                pair_NOLG[q] = NOLG;
-                pair_h_offset[q] = h_off;
-                pair_nolg_offset[q] = nolg_off;
-                pair_orbs0_offset[q] = atom_off;
-                pair_orbs1_offset[q] = orbs1_off;
-                gla_off[q] = hamiltonian_state->otf.atom_gla_off[Mc_AN];
-                if (out_base != NULL) out_base[q] = (size_t)atom_out_base[Mc_AN];
-                pairs[q].wan = WhatSpecies[Gh_AN];
-                pairs[q].no = NO1;
-                pairs[q].pt0 = 0;
-                pairs[q].pad = 0;
-                pairs[q].out = 0;
-                pairs[q].gx = Gxyz[Gh_AN][1];
-                pairs[q].gy = Gxyz[Gh_AN][2];
-                pairs[q].gz = Gxyz[Gh_AN][3];
-                pairs[q].ax = atv[Rnh][1];
-                pairs[q].ay = atv[Rnh][2];
-                pairs[q].az = atv[Rnh][3];
-                if (compact) {
-                    SOG_GpuPair *central = (SOG_GpuPair *)(bt->image + bt->off_central_pairs);
-                    central[q] = pairs[q];
-                    central[q].wan = WhatSpecies[Gc_AN];
-                    central[q].no = NO0;
-                    central[q].gx = Gxyz[Gc_AN][1];
-                    central[q].gy = Gxyz[Gc_AN][2];
-                    central[q].gz = Gxyz[Gc_AN][3];
-                    central[q].ax = central[q].ay = central[q].az = 0.0;
-                }
-                if (NOLG > 0) {
-                    const int *Nc_list = GListTAtoms1[Mc_AN][h_AN] + (compact ? first_nolg : 0);
-                    memcpy(Nc_all + nolg_off, Nc_list, sizeof(int) * (size_t)NOLG);
-                }
-                if (bt->max_no < NO0) bt->max_no = NO0;
-                if (bt->max_no < NO1) bt->max_no = NO1;
-                if (bt->max_nolg < NOLG) bt->max_nolg = NOLG;
-                if ((size_t)INT_MAX < (size_t)spin_count * mat_size)
-                    Set_Hamiltonian_abort("on-the-fly plan", "pair output exceeds INT_MAX", myid);
-                if (bt->max_output_count < (int)((size_t)spin_count * mat_size))
-                    bt->max_output_count = (int)((size_t)spin_count * mat_size);
-                h_off += (size_t)spin_count * mat_size;
-                nolg_off += (size_t)NOLG;
-                orbs1_off += (size_t)NOLG * (size_t)NO1;
-            }
-        }
-        plan->batch_count++;
-        if (compact && first_nolg + chunk_nolg < NumOLG[plan->mc_table[first]][plan->h_table[first]]) {
-            first_nolg += chunk_nolg;
-        }
-        else {
-            density_h_base += bt->total_h;
-            first = last;
-            first_nolg = 0;
-        }
-    }
-    plan->ready = 1;
-    return plan;
-}
-
-static int SETH_OTF_ReleaseCentral(OpenMXHamiltonianGpuState *hamiltonian_state)
-{
-    SetHamiltonianOnTheFlyCache *c = &hamiltonian_state->otf;
-    if (!c->d_orbs0) return 0;
-    OpenMXGridDeviceScope previous = OpenMX_GridDeviceEnter(&hamiltonian_state->affinity);
-    (void)cudaFree(c->d_orbs0);
-    c->d_orbs0 = NULL;
-    free(c->atom_orbs0_off);
-    c->atom_orbs0_off = NULL;
-    OpenMX_GridDeviceLeave(previous);
-    return 1;
-}
-
-static void Set_Hamiltonian_OTF_Release(OpenMXHamiltonianGpuState *hamiltonian_state)
-{
-    SETH_OTF_ReleaseCentral(hamiltonian_state);
-    OpenMXGridDeviceScope previous = OpenMX_GridDeviceEnter(&hamiltonian_state->affinity);
-
-    SetHamiltonianOnTheFlyCache *c = &hamiltonian_state->otf;
-    if (c->d_gla || c->d_mgla || c->d_cla) acc_wait_all();
-    SETH_OTF_FreePlans(hamiltonian_state);
-    if (c->d_gla != NULL) acc_free(c->d_gla);
-    if (c->d_mgla != NULL) acc_free(c->d_mgla);
-    if (c->d_cla != NULL) acc_free(c->d_cla);
-    free(c->atom_gla_off);
-    memset(c, 0, sizeof(*c));
-    OpenMX_GridDeviceLeave(previous);
-}
-
-static int Set_Hamiltonian_OTF_Ensure(OpenMXHamiltonianGpuState *hamiltonian_state, const OpenMXAtomicViews *atomic, int Cnt_kind, int myid)
-{
-    OpenMX_GridDeviceCapture(&hamiltonian_state->affinity);
-
-    SetHamiltonianOnTheFlyCache *c = &hamiltonian_state->otf;
-    size_t count = 0, off = 0;
-    const int fp32_enabled = openmx_fp32_enabled();
-
-    if (c->ready && c->cnt_kind == Cnt_kind && c->matomnum == Matomnum &&
-        c->fp32_enabled == fp32_enabled && SOG_Device_Tables(hamiltonian_state->orbital_state) != NULL) return 1;
-    Set_Hamiltonian_OTF_Release(hamiltonian_state);
-    if (Cnt_kind != 0) return 0;
-    if (!SOG_Device_Prepare(hamiltonian_state->orbital_state, atomic)) return 0;
-    for (int Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) count += (size_t)GridN_Atom[M2G[Mc_AN]];
-    if (count == 0) return 0;
-    c->atom_gla_off = (size_t *)Set_Hamiltonian_malloc(sizeof(size_t) * (size_t)(Matomnum + 1), "on-the-fly offsets", myid);
-    c->d_gla = (int *)acc_malloc(sizeof(int) * count);
-    c->d_mgla = (int *)acc_malloc(sizeof(int) * count);
-    c->d_cla = (int *)acc_malloc(sizeof(int) * count);
-    if (c->d_gla == NULL || c->d_mgla == NULL || c->d_cla == NULL) {
-        Set_Hamiltonian_OTF_Release(hamiltonian_state);
-        return 0;
-    }
-    for (int Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-        const size_t npts = (size_t)GridN_Atom[M2G[Mc_AN]];
-        c->atom_gla_off[Mc_AN] = off;
-        if (npts) {
-            acc_memcpy_to_device(c->d_gla + off, GridListAtom[Mc_AN], sizeof(int) * npts);
-            acc_memcpy_to_device(c->d_mgla + off, MGridListAtom[Mc_AN], sizeof(int) * npts);
-            acc_memcpy_to_device(c->d_cla + off, CellListAtom[Mc_AN], sizeof(int) * npts);
-        }
-        off += npts;
-    }
-    c->gla_count = count;
-    c->cnt_kind = Cnt_kind;
-    c->fp32_enabled = fp32_enabled;
-    c->matomnum = Matomnum;
-    c->ready = 1;
-    return 1;
-}
-
-/* Central spheres are small compared with the overlap tiles for all
-   neighbours. Use spare room beyond the admitted workspaces and keep the
-   tiles only for this grid frame. Both quadratures use the same floats. */
-static void SETH_OTF_CacheCentral(OpenMXOrbitalGpuState *orbital_state, SetHamiltonianOnTheFlyCache *c,
-        size_t orbital_count, size_t spare_bytes, const int *local_to_global, const int *species,
-        const int *orbital_counts, const int *grid_counts, double *const *positions)
-{
-    const size_t cap = 128ULL * 1024ULL * 1024ULL;
-    if (c->d_orbs0 || c->central_blocked || orbital_count == 0 || !SETH_OTF_PlanCacheEnabled() ||
-        orbital_count > cap / sizeof(float) || orbital_count > spare_bytes / sizeof(float)) return;
-
-    size_t *offsets = (size_t *)malloc(sizeof(*offsets) * (size_t)(c->matomnum + 1));
-    if (!offsets) return;
-    float *orbs = NULL;
-    if (cudaMalloc((void **)&orbs, orbital_count * sizeof(float)) != cudaSuccess) {
-        (void)cudaGetLastError();
-        free(offsets);
-        return;
-    }
-    size_t off = 0;
-    for (int mc = 1; mc <= c->matomnum; ++mc) {
-        const int atom = local_to_global[mc], wan = species[atom], n = grid_counts[atom];
-        const SOG_GpuPair center = {.wan = wan, .no = orbital_counts[wan],
-            .gx = positions[atom][1], .gy = positions[atom][2], .gz = positions[atom][3]};
-        const size_t grid = c->atom_gla_off[mc];
-        offsets[mc] = off;
-        SOG_Device_EvalAtomTile(orbital_state, &center, n, c->d_gla + grid, c->d_cla + grid, orbs + off);
-        off += (size_t)n * (size_t)center.no;
-    }
-    c->atom_orbs0_off = offsets;
-    c->d_orbs0 = orbs;
-}
-
-/* the batch's local grid indices for the potential: MN = mgla[Nc] */
-static void Set_Hamiltonian_OTF_GridIndices(int pair_count, const int *d_NOLG, const size_t *d_nolg_off,
-                                            const size_t *d_gla_off, const int *d_Nc, const int *d_mgla,
-                                            int *d_MN, int *d_compact_Nc)
-{
-    int p;
-#pragma acc parallel loop gang deviceptr(d_NOLG, d_nolg_off, d_gla_off, d_Nc, d_mgla, d_MN, d_compact_Nc)
-    for (p = 0; p < pair_count; p++) {
-        const int nolg = d_NOLG[p];
-        const size_t noff = d_nolg_off[p], goff = d_gla_off[p];
-        int k;
-#pragma acc loop vector
-        for (k = 0; k < nolg; k++) {
-            const size_t point = noff + (size_t)k;
-            d_MN[point] = d_mgla[goff + (size_t)d_Nc[point]];
-            if (d_compact_Nc != NULL) d_compact_Nc[point] = k;
-        }
-    }
-}
-
-static int Set_Hamiltonian_OnTheFly_MatrixElements(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridWorkspace *grid, const OpenMXAtomicViews *atomic,
-                                                    const SetHamiltonianGpuTurnPlan *plan,
-                                                    int Cnt_kind, int myid, const OpenMXElectronicViews *electronic)
-{
-  double *****H=electronic->H;
-
-    const int spin_count = SpinP_switch == 3 ? 4 : SpinP_switch + 1;
-    const size_t vpot_len = (size_t)My_NumGridC;
-    const size_t vpot_count = Set_Hamiltonian_checked_mul((size_t)spin_count, vpot_len, "on-the-fly potential", myid);
-    const size_t vpot_bytes = Set_Hamiltonian_array_bytes(vpot_count, sizeof(double), "on-the-fly potential", myid);
-    const size_t runtime_slack = 32ULL * 1024ULL * 1024ULL;
-    const size_t alignment_slack = 16 * 512;
-    const int profile = SetH_ProfileEnabled();
-    const size_t limit = Set_Hamiltonian_OTF_LimitBytes();
-    size_t fair_bytes, workspace_bytes, payload_bytes, arena_bytes;
-    int nonresident_ranks;
-    int pair_count = 0, batch_count = 0, cpu_pairs = 0;
-    unsigned char *arena;
-    double *d_vpot;
-    double start = 0.0, finish = 0.0, stamp = 0.0;
-    double pack_seconds = 0.0, eval_seconds = 0.0, device_seconds = 0.0, unpack_seconds = 0.0, cpu_seconds = 0.0;
-    size_t unused_h, unused_nolg, unused_orbs0, unused_orbs1;
-
-#define SETH_OTF_PROFILE_ADD(counter) \
-    do { \
-        if (profile) { \
-            dtime(&finish); \
-            (counter) += finish - stamp; \
-            stamp = finish; \
-        } \
-    } while (0)
-
-    if (!openmx_env_flag_at(OPENMX_ENV_SETHAM_ONTHEFLY, 1) || !Set_Hamiltonian_MatrixElements_CudaKernel_Enabled() ||
-        !plan->selected || plan->device_comm == MPI_COMM_NULL || plan->device_ranks <= 0 ||
-        plan->free_bytes <= plan->reserve_bytes || Matomnum <= 0 || Cnt_kind != 0) return 0;
-    nonresident_ranks = plan->device_ranks - plan->concurrent_ranks;
-    if (nonresident_ranks <= 0) nonresident_ranks = plan->device_ranks;
-    hamiltonian_state->otf.nonresident_ranks = nonresident_ranks;
-    /* the share of the plan's free memory left beside the staged wave */
-    {
-        /* The budget is taken from the plan, not from cudaMemGetInfo() at
-           this moment: the ranks of the first wave stage their tables while
-           the on-the-fly ranks size their workspaces, so a live reading
-           differs from rank to rank and from step to step (RTX 5080,
-           2026-10-08: the workspace changed on 21 of 23 steps and 3 of 14
-           ranks ended on the CPU).  The plan's free memory minus the wave's
-           peak is what every rank sees the same way.  The workspace is
-           transient (freed before the solvers run), so only a margin
-           (OPENMX_SETHAM_ONTHEFLY_MARGIN_MB, default 0) is kept, not the
-           plan's reserve.  This physical share is a hard bound; when it
-           cannot hold even one compact overlap point the CPU takes over. */
-        const size_t margin = Set_Hamiltonian_OTF_MarginBytes();
-        size_t base;
-
-        base = (plan->peak_bytes < plan->free_bytes) ? plan->free_bytes - plan->peak_bytes : 0;
-        fair_bytes = (margin < base) ? (base - margin) / (size_t)nonresident_ranks : 0;
-    }
-    workspace_bytes = (runtime_slack + vpot_bytes < fair_bytes) ? fair_bytes - runtime_slack - vpot_bytes : 0;
-    if (limit < workspace_bytes) workspace_bytes = limit;
-    /* The physical free-memory share is a hard bound: a preferred floor
-       must not manufacture memory when other GPU processes occupy it. */
-    if (workspace_bytes <= alignment_slack) return 0;
-    payload_bytes = workspace_bytes - alignment_slack;
-    if (!Set_Hamiltonian_OTF_Ensure(hamiltonian_state, atomic, Cnt_kind, myid)) return 0;
-    Set_Hamiltonian_MatrixElements_CountTotals(Cnt_kind, myid, &pair_count, &unused_h, &unused_nolg,
-                                               &unused_orbs0, &unused_orbs1);
-    if (pair_count <= 0) return 0;
-    SetHamiltonianOnTheFlyCache *otf = &hamiltonian_state->otf;
-    size_t central_budget = fair_bytes - runtime_slack - vpot_bytes - workspace_bytes;
-    const size_t device_share = plan->total_bytes / 8 / (size_t)plan->device_ranks;
-    if (device_share < central_budget) central_budget = device_share;
-    SETH_OTF_CacheCentral(hamiltonian_state->orbital_state, otf, unused_orbs0, central_budget,
-        M2G, WhatSpecies, atomic->species.orbitals, GridN_Atom, Gxyz);
-    if (profile) {
-        dtime(&start);
-        stamp = start;
-    }
-    arena_bytes = workspace_bytes + vpot_bytes + 512;
-    arena = (unsigned char *)acc_malloc(arena_bytes);
-    if (arena == NULL) {
-        if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
-        arena = (unsigned char *)acc_malloc(arena_bytes);
-    }
-    if (arena == NULL) return 0;
-    d_vpot = (double *)(void *)arena;
-    {
-        double *stage = SETH_OTF_StagePotential(hamiltonian_state, spin_count, vpot_len);
-        if (stage != NULL) {
-            acc_memcpy_to_device(d_vpot, stage, sizeof(double) * vpot_count);
-        }
-        else {
-            for (int spin = 0; spin < spin_count; spin++) {
-                acc_memcpy_to_device(d_vpot + (size_t)spin * vpot_len, Vpot_Grid[spin], sizeof(double) * vpot_len);
-            }
-        }
-    }
-    SETH_OTF_PROFILE_ADD(pack_seconds);
-    if (2 <= level_stdout && (plan->device_rank == 0 || plan->concurrent_ranks == plan->device_rank)) {
-        /* announced once, and again only when the workspace moves by more
-           than a sixteenth (the plan's free memory drifts by a few MiB
-           from step to step) or the wave changes; level.of.stdout 3
-           announces every change */
-
-
-        const size_t drift = (hamiltonian_state->me_workspace < workspace_bytes) ? workspace_bytes - hamiltonian_state->me_workspace
-                                                                 : hamiltonian_state->me_workspace - workspace_bytes;
-        if (hamiltonian_state->me_nonresident != nonresident_ranks || hamiltonian_state->me_workspace / 16 < drift ||
-            (3 <= level_stdout && drift != 0)) {
-            printf("<Set_Hamiltonian> GPU on-the-fly orbital tiles: %d rank(s) without resident tables, "
-                   "%.1f MiB workspace/rank on device %d, %s evaluation\n",
-                   nonresident_ranks, (double)workspace_bytes / (1024.0 * 1024.0), plan->cuda_device,
-                   SOG_Device_EvalPrecisionName(hamiltonian_state->orbital_state));
-            fflush(stdout);
-            hamiltonian_state->me_workspace = workspace_bytes;
-            hamiltonian_state->me_nonresident = nonresident_ranks;
-        }
-    }
-    {
-        SetHOTFPlan *otf_plan = SETH_OTF_GetPlan(hamiltonian_state, 0, Cnt_kind, spin_count, payload_bytes, NULL, myid);
-#define SETH_OTF_SUB(ptr, type, count) \
-        do { \
-            pos = (pos + 511) & ~(size_t)511; \
-            ptr = (type *)(void *)(arena + pos); \
-            pos += sizeof(type) * (size_t)(count); \
-        } while (0)
-        if (otf_plan == NULL) {
-            acc_free(arena);
-            if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
-            return 0;
-        }
-        for (int b = 0; b < otf_plan->batch_count; b++) {
-            const SetHOTFBatch *bt = &otf_plan->batch[b];
-            const unsigned char *img = bt->image;
-            const int *pair_NO0, *pair_NO1;
-            const size_t *pair_h_offset, *pair_orbs0_offset;
-            unsigned char *dev;
-            size_t pos;
-            int *d_NO0, *d_NO1, *d_NOLG, *d_Nc, *d_MN, *d_compact_Nc = NULL;
-            size_t *d_h_off, *d_nolg_off, *d_orbs0_off, *d_orbs1_off, *d_gla_off;
-            SOG_GpuPair *d_pairs, atom_desc;
-            float *d_orbs0, *d_orbs1;
-            double *d_h;
-            int previous_mc = -1;
-
-            if (bt->pair_count == 0) {
-                /* a single pair beyond the workspace: the host quadrature */
-                SETH_OTF_PROFILE_ADD(pack_seconds);
-                SetH_host_ranges(grid, Cnt_kind, electronic, 1, otf_plan->mc_table + bt->first,
-                                 otf_plan->h_table + bt->first, NULL, NULL, myid);
-                SETH_OTF_PROFILE_ADD(cpu_seconds);
-                cpu_pairs++;
-                continue;
-            }
-            pair_NO0 = (const int *)(const void *)(img + bt->off_NO0);
-            pair_NO1 = (const int *)(const void *)(img + bt->off_NO1);
-            pair_h_offset = (const size_t *)(const void *)(img + bt->off_h_off);
-            pair_orbs0_offset = (const size_t *)(const void *)(img + bt->off_orbs0_off);
-            /* The batch image is followed by the grid indices and orbital tiles. */
-            pos = (vpot_bytes + 512 + 511) & ~(size_t)511;
-            dev = arena + pos;
-            d_NO0 = (int *)(void *)(dev + bt->off_NO0);
-            d_NO1 = (int *)(void *)(dev + bt->off_NO1);
-            d_NOLG = (int *)(void *)(dev + bt->off_NOLG);
-            d_h_off = (size_t *)(void *)(dev + bt->off_h_off);
-            d_nolg_off = (size_t *)(void *)(dev + bt->off_nolg_off);
-            d_orbs0_off = (size_t *)(void *)(dev + bt->off_orbs0_off);
-            d_orbs1_off = (size_t *)(void *)(dev + bt->off_orbs1_off);
-            d_gla_off = (size_t *)(void *)(dev + bt->off_gla_off);
-            d_pairs = (SOG_GpuPair *)(void *)(dev + bt->off_pairs);
-            d_Nc = (int *)(void *)(dev + bt->off_Nc);
-            pos += bt->image_bytes;
-            SETH_OTF_SUB(d_MN, int, bt->total_nolg);
-            if (bt->compact_orbs0) SETH_OTF_SUB(d_compact_Nc, int, bt->total_nolg);
-            const int use_resident_central = otf_plan->resident_central && !bt->compact_orbs0;
-            if (use_resident_central) d_orbs0 = otf->d_orbs0;
-            else SETH_OTF_SUB(d_orbs0, float, bt->total_orbs0_tiles);
-            SETH_OTF_SUB(d_orbs1, float, bt->total_orbs1);
-            d_h = (double *)(void *)(dev + bt->off_h_data);
-            double *host_h = (double *)(void *)(bt->image + bt->off_h_data);
-            if (arena_bytes < pos) Set_Hamiltonian_abort("on-the-fly matrix elements", "batch exceeds its workspace", myid);
-            /* The kernel accumulates onto the current H blocks. */
-            for (int q = 0; q < bt->pair_count; q++) {
-                const int Mc_AN = bt->pair_Mc_AN[q], h_AN = bt->pair_h_AN[q];
-                const int NO0 = pair_NO0[q], NO1 = pair_NO1[q];
-                const size_t mat_size = (size_t)NO0 * (size_t)NO1, h_off = pair_h_offset[q];
-                for (int spin = 0; spin < spin_count; spin++)
-                    for (int i = 0; i < NO0; i++)
-                        memcpy(host_h + h_off + (size_t)spin * mat_size + (size_t)i * (size_t)NO1,
-                               H[spin][Mc_AN][h_AN][i], sizeof(double) * (size_t)NO1);
-            }
-            acc_memcpy_to_device(dev, bt->image, bt->image_bytes);
-            SETH_OTF_PROFILE_ADD(pack_seconds);
-            /* the orbital tiles: the central atoms' spheres, the neighbours at the overlap points */
-            if (bt->compact_orbs0) {
-                const size_t goff = hamiltonian_state->otf.atom_gla_off[bt->pair_Mc_AN[0]];
-                SOG_Device_EvalPairChunk(hamiltonian_state->orbital_state, (const SOG_GpuPair *)(const void *)(img + bt->off_central_pairs),
-                                         (int)bt->total_nolg, d_Nc, hamiltonian_state->otf.d_gla + goff,
-                                         hamiltonian_state->otf.d_cla + goff, d_orbs0);
-                SOG_Device_EvalPairChunk(hamiltonian_state->orbital_state, (const SOG_GpuPair *)(const void *)(img + bt->off_pairs),
-                                         (int)bt->total_nolg, d_Nc, hamiltonian_state->otf.d_gla + goff,
-                                         hamiltonian_state->otf.d_cla + goff, d_orbs1);
-            }
-            for (int q = 0; !use_resident_central && !bt->compact_orbs0 && q < bt->pair_count; q++) {
-                const int Mc_AN = bt->pair_Mc_AN[q];
-                if (Mc_AN != previous_mc) {
-                    const int Gc_AN = M2G[Mc_AN];
-                    const size_t goff = hamiltonian_state->otf.atom_gla_off[Mc_AN];
-                    atom_desc.wan = WhatSpecies[Gc_AN];
-                    atom_desc.no = pair_NO0[q];
-                    atom_desc.pt0 = 0;
-                    atom_desc.pad = 0;
-                    atom_desc.out = 0;
-                    atom_desc.gx = Gxyz[Gc_AN][1];
-                    atom_desc.gy = Gxyz[Gc_AN][2];
-                    atom_desc.gz = Gxyz[Gc_AN][3];
-                    atom_desc.ax = atom_desc.ay = atom_desc.az = 0.0;
-                    SOG_Device_EvalAtomTile(hamiltonian_state->orbital_state, &atom_desc, GridN_Atom[Gc_AN], hamiltonian_state->otf.d_gla + goff,
-                                            hamiltonian_state->otf.d_cla + goff, d_orbs0 + pair_orbs0_offset[q]);
-                    previous_mc = Mc_AN;
-                }
-            }
-            const int gathered_indices = !bt->compact_orbs0 &&
-                SOG_Device_EvalPairTiles(hamiltonian_state->orbital_state, bt->pair_count, bt->max_nolg,
-                                         d_pairs, d_NOLG, d_nolg_off, d_orbs1_off, d_gla_off, d_Nc,
-                                         otf->d_gla, otf->d_cla, d_orbs1, otf->d_mgla, d_MN);
-            acc_wait_all();
-            SETH_OTF_PROFILE_ADD(eval_seconds);
-            {
-                if (!gathered_indices)
-                    Set_Hamiltonian_OTF_GridIndices(bt->pair_count, d_NOLG, d_nolg_off, d_gla_off,
-                                                   d_Nc, otf->d_mgla, d_MN, d_compact_Nc);
-                const int precision_mode = Grid_Precision_Kernel();
-                const int status = Set_Hamiltonian_Cuda_MatrixElements(bt->pair_count, spin_count, vpot_len, GridVol,
-                    bt->max_no, bt->max_output_count, d_NO0, d_NO1, d_NOLG, d_MN,
-                    bt->compact_orbs0 ? d_compact_Nc : d_Nc, d_h_off, d_nolg_off,
-                    d_orbs0_off, d_orbs1_off, d_orbs0, d_orbs1, d_vpot, d_h, precision_mode);
-                SETH_OTF_PROFILE_ADD(device_seconds);
-                if (status < 0) Set_Hamiltonian_abort("on-the-fly matrix elements", "unrecoverable CUDA failure", myid);
-                if (status == 0) {
-                    Grid_Precision_NoteKernel(precision_mode);
-                    acc_memcpy_from_device(host_h, d_h, sizeof(double) * bt->total_h);
-                    for (int q = 0; q < bt->pair_count; q++) {
-                        const int Mc_AN = bt->pair_Mc_AN[q], h_AN = bt->pair_h_AN[q];
-                        const int NO0 = pair_NO0[q], NO1 = pair_NO1[q];
-                        const size_t mat_size = (size_t)NO0 * (size_t)NO1, h_off = pair_h_offset[q];
-                        for (int spin = 0; spin < spin_count; spin++)
-                            for (int i = 0; i < NO0; i++)
-                                memcpy(H[spin][Mc_AN][h_AN][i],
-                                       host_h + h_off + (size_t)spin * mat_size + (size_t)i * (size_t)NO1,
-                                       sizeof(double) * (size_t)NO1);
-                    }
-                }
-                else {
-                    /* the batch failed on the device and committed nothing:
-                       its pairs (or the point chunk of its pair) on the host */
-                    const int n = bt->last - bt->first;
-                    int *range = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)(2 * (n > 0 ? n : 1)),
-                                                               "on-the-fly host ranges", myid);
-                    for (int q = 0; q < n; q++) {
-                        const int Mc_AN = otf_plan->mc_table[bt->first + q], h_AN = otf_plan->h_table[bt->first + q];
-                        range[q] = bt->first_nolg;
-                        range[n + q] = bt->compact_orbs0 ? (int)bt->total_nolg : NumOLG[Mc_AN][h_AN];
-                    }
-                    SetH_host_ranges(grid, Cnt_kind, electronic, n, otf_plan->mc_table + bt->first,
-                                     otf_plan->h_table + bt->first, range, range + n, myid);
-                    free(range);
-                    cpu_pairs += bt->pair_count;
-                    SETH_OTF_PROFILE_ADD(cpu_seconds);
-                }
-            }
-            SETH_OTF_PROFILE_ADD(unpack_seconds);
-            batch_count++;
-        }
-#undef SETH_OTF_SUB
-        if (!SETH_OTF_PlanCacheEnabled()) SETH_OTF_FreePlan(otf_plan);
-    }
-    acc_free(arena);
-    if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
-    SETH_OTF_PROFILE_ADD(device_seconds);
-    if (profile) {
-        dtime(&finish);
-        fprintf(stderr, "SETHOTFPROF id=%d batches=%d cpu_pairs=%d workspace_mib=%.1f central_mib=%.1f "
-                        "pack=%.3f eval=%.3f device=%.3f unpack=%.3f cpu=%.3f total=%.3f\n",
-                myid, batch_count, cpu_pairs, (double)workspace_bytes / (1024.0 * 1024.0),
-                otf->d_orbs0 ? (double)unused_orbs0 * sizeof(float) / (1024.0 * 1024.0) : 0.0,
-                pack_seconds, eval_seconds, device_seconds, unpack_seconds, cpu_seconds, finish - start);
-    }
-#undef SETH_OTF_PROFILE_ADD
-    return 1;
-}
-
-
-/* the end of an SCF cycle: the on-the-fly state (the atoms' sphere indices,
-   the species' tables) goes, so the forces find the device memory free
-   (RTX 5080, 2026-10-08: Force3's kernel launch had 207 MB left) */
-void Set_Hamiltonian_OnTheFly_EndCycle(OpenMXHamiltonianGpuState *hamiltonian_state)
-{
-    Set_Hamiltonian_OTF_Release(hamiltonian_state);
-    SOG_Device_ReleaseAll(hamiltonian_state->orbital_state);
-}
-
-/* ---- the density on the grid from the same on-the-fly tiles ---------- */
-
-int Set_Hamiltonian_OnTheFly_DensityPossible(OpenMXHamiltonianGpuState *hamiltonian_state, const OpenMXAtomicViews *atomic, int Cnt_kind, int myid)
-{
-    if (!openmx_env_flag_at(OPENMX_ENV_SETHAM_ONTHEFLY, 1) || Cnt_kind != 0 || Matomnum <= 0) return 0;
-    return Set_Hamiltonian_OTF_Ensure(hamiltonian_state, atomic, Cnt_kind, myid);
-}
-
-size_t Set_Hamiltonian_MatrixElements_TotalH(int Cnt_kind, int myid)
-{
-    int pair_count = 0;
-    size_t total_h = 0, total_nolg, total_orbs0, total_orbs1;
-
-    Set_Hamiltonian_MatrixElements_CountTotals(Cnt_kind, myid, &pair_count, &total_h, &total_nolg,
-                                               &total_orbs0, &total_orbs1);
-    return total_h;
-}
-
-/* ---- the batch workspace of the on-the-fly density ------------------------
-   A rank takes the smaller of OPENMX_SETDEN_ONTHEFLY_MB (default 128 MiB) and
-   its share of free device memory, less a 512 MiB reserve.  A large atom
-   no longer has to fit its whole orbital sphere: compact overlap chunks
-   bound both orbital tiles, even with an explicit workspace cap.  Keep
-   the preparation's budget for the coming quadrature so ranks allocating
-   later do not divide the remaining memory a second time. */
-
-#define SETH_OTF_DEN_RESERVE_BYTES (512ULL * 1024ULL * 1024ULL)
-#define SETH_OTF_DEN_RUNTIME_SLACK (64ULL * 1024ULL * 1024ULL)
-#define SETH_OTF_DEN_ALIGNMENT_SLACK ((size_t)(16 * 512))
-/* a grown workspace that the share limits is rounded down to this, so the
-   drift of the free memory between steps keeps the cached batch plan */
-#define SETH_OTF_DEN_GROW_QUANTUM (64ULL * 1024ULL * 1024ULL)
-
-
-/* OPENMX_SETDEN_ONTHEFLY_MB: the bound of the density's batch workspace
-   (default 128 MiB, at least 32); *explicit_limit when it was given */
-static size_t SETH_OTF_DensityLimitBytes(int *explicit_limit)
-{
-    const unsigned long long mib = openmx_env_ulong_at(OPENMX_ENV_SETDEN_ONTHEFLY_MB, 0);
-
-    *explicit_limit = (mib >= 32);
-    return openmx_env_mib_bytes_at(OPENMX_ENV_SETDEN_ONTHEFLY_MB, mib >= 32 ? mib : 128);
-}
-
-/* the device storage beside the batches: the density matrix in the form
-   the kernel reads (FP64, float, or hi and lo floats) and the output */
-static size_t SETH_OTF_DensityFixedBytes(int spin_count, size_t dm_count, size_t output_count)
-{
-    const int mode = Grid_Precision_Kernel();
-    const size_t dm_bytes = (mode == 0) ? sizeof(double) * dm_count : 0;
-    const size_t dmf_bytes = (mode == 1) ? sizeof(float) * dm_count : (mode == 2) ? 2 * sizeof(float) * dm_count : 0;
-    const size_t den_bytes = sizeof(double) * (size_t)spin_count * output_count;
-
-    return dm_bytes + dmf_bytes + den_bytes + 3 * 512;
-}
-
-/* The bound's workspace: the rank's share of physical free memory less
-   the reserve and fixed storage, capped by the configured limit. */
-static size_t SETH_OTF_DensityBoundWorkspace(size_t limit, size_t fixed_bytes, int otf_ranks, size_t free_bytes)
-{
-    const size_t fair_bytes = (SETH_OTF_DEN_RESERVE_BYTES < free_bytes)
-                              ? (free_bytes - SETH_OTF_DEN_RESERVE_BYTES) / (size_t)(otf_ranks > 0 ? otf_ranks : 1) : 0;
-    size_t workspace_bytes = SETH_OTF_DEN_RUNTIME_SLACK < fair_bytes ? fair_bytes - SETH_OTF_DEN_RUNTIME_SLACK : 0;
-    workspace_bytes = fixed_bytes < workspace_bytes ? workspace_bytes - fixed_bytes : 0;
-    if (limit < workspace_bytes) workspace_bytes = limit;
-    /* A preferred floor cannot exceed the physical free-memory share. */
-    return workspace_bytes;
-}
-
-/* Preferred full-tile workspace, and the minimum workspace required by any
-   pair (one compact overlap point suffices).  Preserve beneficial growth
-   for large atoms when memory permits, without requiring it for admission. */
-static void SETH_OTF_DensityPairBytes(int spin_count, int myid, size_t *largest, size_t *all, size_t *minimum)
-{
-    *largest = 0;
-    *all = 0;
-    *minimum = 0;
-    for (int Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-        for (int h_AN = 0; h_AN <= FNAN[M2G[Mc_AN]]; h_AN++) {
-            SetHOTFPairCost opening, cost;
-
-            SETH_OTF_PairCost(1, spin_count, Mc_AN, h_AN, 1, myid, &opening);
-            SETH_OTF_CompactCost(1, spin_count, Mc_AN, h_AN, NumOLG[Mc_AN][h_AN] > 0 ? 1 : 0, myid, &cost);
-            if (opening.bytes < cost.bytes) cost.bytes = opening.bytes;
-            if (*minimum < cost.bytes) *minimum = cost.bytes;
-            if (*largest < opening.bytes) *largest = opening.bytes;
-            if (h_AN == 0) {
-                *all += opening.bytes;
-            }
-            else {
-                SETH_OTF_PairCost(1, spin_count, Mc_AN, h_AN, 0, myid, &cost);
-                *all += cost.bytes;
-            }
-        }
-    }
-}
-
-/* Plan one density call before ranks allocate their workspaces.  Return
-   the rank's bytes with grow=0 if the preferred pair fits, or an explicit
-   cap permits compact chunks.  Otherwise grow=1 requests optional growth
-   once other ranks' needs are known.  grow=-1 means even a compact point
-   cannot fit, or the physical memory query failed.  need_bytes is that
-   minimum feasible chunk, avail_bytes the current payload. */
-size_t Set_Hamiltonian_OnTheFly_DensityBudget(OpenMXHamiltonianGpuState *hamiltonian_state, int spin_count, size_t dm_count, size_t output_count, int otf_ranks,
-                                              int *grow, size_t *need_bytes, size_t *avail_bytes, int myid)
-{
-    SetHOTFDensityPlan *p = &hamiltonian_state->density_plan;
-    size_t limit, free_now = 0, total_now = 0;
-
-    memset(p, 0, sizeof(*p));
-    *grow = -1;
-    *avail_bytes = 0;
-    limit = SETH_OTF_DensityLimitBytes(&p->explicit_limit);
-    p->fixed = SETH_OTF_DensityFixedBytes(spin_count, dm_count, output_count);
-    SETH_OTF_DensityPairBytes(spin_count, myid, &p->largest, &p->all, &p->minimum);
-    *need_bytes = p->minimum;
-    if (OpenMX_GpuMemGetInfo(&free_now, &total_now) != cudaSuccess) return 0;
-    p->free_bytes = free_now;
-    p->default_workspace = SETH_OTF_DensityBoundWorkspace(limit, p->fixed, otf_ranks, free_now);
-    p->matomnum = Matomnum;
-    p->spin_count = spin_count;
-    p->valid = 1;
-    *avail_bytes = SETH_OTF_DEN_ALIGNMENT_SLACK < p->default_workspace ?
-                   p->default_workspace - SETH_OTF_DEN_ALIGNMENT_SLACK : 0;
-    if (p->minimum > *avail_bytes) return 0;
-    if (p->largest <= *avail_bytes || p->explicit_limit) {
-        *grow = 0;
-        return p->default_workspace + p->fixed + SETH_OTF_DEN_RUNTIME_SLACK;
-    }
-    *grow = 1;
-    return 0;
-}
-
-/* The planned on-the-fly density call of this rank for the stage vote of
-   Set_Density_Grid. need = what the call takes on a device with room to
-   spare: the fixed buffers, the runtime slack and one workspace of the
-   configured bound (of the largest pair's full tiles when they exceed a
-   default bound; never more than one batch of every pair). The bound is a
-   batch size, not a shortage. budget = the rank's share of free memory less
-   the reserve, the figure the bound and the growth divide among the node's
-   otf_ranks. Returns 0 without a valid plan (the memory query failed). */
-int Set_Hamiltonian_OnTheFly_DensityStage(OpenMXHamiltonianGpuState *hamiltonian_state, int otf_ranks, size_t *need_bytes, size_t *budget_bytes)
-{
-    const SetHOTFDensityPlan *p = &hamiltonian_state->density_plan;
-    const size_t slack = SETH_OTF_DEN_ALIGNMENT_SLACK;
-    int explicit_limit = 0;
-    size_t workspace = SETH_OTF_DensityLimitBytes(&explicit_limit);
-
-    *need_bytes = 0;
-    *budget_bytes = 0;
-    if (!p->valid) return 0;
-    if (!p->explicit_limit && workspace - slack < p->largest)
-        workspace = p->largest < SIZE_MAX - slack ? p->largest + slack : SIZE_MAX;
-    if (p->all < SIZE_MAX - slack && p->all + slack < workspace) workspace = p->all + slack;
-    *need_bytes = (SIZE_MAX - workspace < p->fixed + SETH_OTF_DEN_RUNTIME_SLACK) ? SIZE_MAX
-                  : p->fixed + workspace + SETH_OTF_DEN_RUNTIME_SLACK;
-    *budget_bytes = SETH_OTF_DEN_RESERVE_BYTES < p->free_bytes ?
-                    (p->free_bytes - SETH_OTF_DEN_RESERVE_BYTES) / (size_t)(otf_ranks > 0 ? otf_ranks : 1) : 0;
-    return 1;
-}
-
-/* Share the remaining physical memory among ranks requesting growth.
-   Prefer a whole batch, then whole pairs; otherwise retain bounded compact
-   chunks.  Return 1 whenever at least one compact point fits. */
-int Set_Hamiltonian_OnTheFly_DensityGrow(OpenMXHamiltonianGpuState *hamiltonian_state, size_t others_bytes, int grow_ranks, size_t *avail_bytes)
-{
-    SetHOTFDensityPlan *p = &hamiltonian_state->density_plan;
-    const size_t slack = SETH_OTF_DEN_ALIGNMENT_SLACK;
-    size_t left, share, room, grown;
-
-    *avail_bytes = 0;
-    if (!p->valid || grow_ranks <= 0) return 0;
-    left = SETH_OTF_DEN_RESERVE_BYTES < p->free_bytes ? p->free_bytes - SETH_OTF_DEN_RESERVE_BYTES : 0;
-    left = others_bytes < left ? left - others_bytes : 0;
-    share = left / (size_t)grow_ranks;
-    room = SETH_OTF_DEN_RUNTIME_SLACK < share ? share - SETH_OTF_DEN_RUNTIME_SLACK : 0;
-    room = p->fixed < room ? room - p->fixed : 0;
-    if (p->all <= room && slack <= room - p->all) {
-        /* One full batch: retain the fast path when spare memory allows it. */
-        grown = p->all + slack;
-    }
-    else if (p->largest <= room && slack <= room - p->largest) {
-        grown = room - room % SETH_OTF_DEN_GROW_QUANTUM;
-        if (grown < p->largest + slack) grown = p->largest + slack;
-    }
-    else {
-        /* All large-atom ranks may need compact chunks simultaneously.
-           Keep their bounded workspaces rather than making all decline. */
-        grown = p->default_workspace < room ? p->default_workspace : room;
-        if (grown <= slack || grown - slack < p->minimum) grown = 0;
-    }
-    p->grown = grown;
-    *avail_bytes = grown ? grown - slack : (slack < room ? room - slack : 0);
-    return grown != 0;
-}
-
-/* rho(r) += sum_ij DM_ij phi_i(r) phi_j(r) over the pairs of a batch, into
-   tmpden[spin * output_count + out_base + Nc] (atomic: the pairs of one
-   atom share its points) */
-static void Set_Hamiltonian_OTF_DensityPart(int pair_count, int spin_count, int max_no, int max_nolg, const int *d_NO0, const int *d_NO1,
-                                              const int *d_NOLG, const size_t *d_h_off, const size_t *d_nolg_off,
-                                              const size_t *d_orbs0_off, const size_t *d_orbs1_off,
-                                              const size_t *d_out_base, const int *d_Nc, const float *d_orbs0,
-                                              const float *d_orbs1, const double *d_dm, const float *d_dmf,
-                                              const float *d_dml, double *d_tmpden, size_t output_count, int mode,
-                                              int compact_orbs0, size_t output_first, size_t output_last, int myid)
-{
-    /* A compact batch has one pair but may contain millions of points.
-       Distribute those points across gangs instead of serializing every
-       vector-sized row on one gang.  Full batches retain their pair gangs. */
-    const int points_per_gang = 256;
-    const int gang_count = compact_orbs0 ?
-        (max_nolg > 0 ? 1 + (max_nolg - 1) / points_per_gang : 0) : pair_count;
-    int gang;
-
-    if (mode == 0 || mode == 2) {
-        /* CUDA quadrature uses a shared density matrix and register-resident
-           orbitals in native FP64 as well as DF.  A return of 1 leaves the
-           output untouched and selects the OpenACC fallback below. */
-        const int status = mode == 0 ?
-            Set_Hamiltonian_Cuda_Density_FP64_Range(pair_count, spin_count, max_no, max_nolg, d_NO0, d_NO1, d_NOLG,
-                d_h_off, d_nolg_off, d_orbs0_off, d_orbs1_off, d_out_base, d_Nc,
-                d_orbs0, d_orbs1, d_dm, d_tmpden, output_count, compact_orbs0, output_first, output_last) :
-            Set_Hamiltonian_Cuda_Density_Range(pair_count, spin_count, max_no, max_nolg, d_NO0, d_NO1, d_NOLG,
-                d_h_off, d_nolg_off, d_orbs0_off, d_orbs1_off, d_out_base, d_Nc,
-                d_orbs0, d_orbs1, d_dmf, d_dml, d_tmpden, output_count, compact_orbs0, output_first, output_last);
-        if (status == 0) return;
-        if (status < 0) {
-            Set_Hamiltonian_abort("on-the-fly density", "unrecoverable CUDA failure in the density kernel", myid);
-        }
-    }
-    if (mode == 2) {
-        /* double-float: the density matrix as hi (d_dmf) + lo (d_dml) floats,
-           every product exact through an FMA, the hi products of a row
-           summed with Neumaier's compensation and the lo products plainly
-           (they are 2^-24 smaller), the rows accumulated over i as a
-           float pair (hi + lo, TwoSum); the only FP64 operation per point
-           and spin is the atomic add of the pair (a GeForce runs FP64 at
-           1/64 of the FP32 rate: the former FP64 row accumulation cost as
-           much as the FP32 products) */
-#pragma acc parallel loop gang deviceptr(d_NO0, d_NO1, d_NOLG, d_h_off, d_nolg_off, d_orbs0_off, d_orbs1_off, \
-                                        d_out_base, d_Nc, d_orbs0, d_orbs1, d_dmf, d_dml, d_tmpden)
-        for (gang = 0; gang < gang_count; gang++) {
-            const int p = compact_orbs0 ? 0 : gang;
-            const int NO0 = d_NO0[p], NO1 = d_NO1[p], nolg = d_NOLG[p];
-            const int first_k = compact_orbs0 ? gang * points_per_gang : 0;
-            const int last_k = compact_orbs0 && points_per_gang < nolg - first_k ?
-                               first_k + points_per_gang : nolg;
-            const size_t mat = (size_t)NO0 * (size_t)NO1;
-            const size_t hoff = d_h_off[p], noff = d_nolg_off[p], o0 = d_orbs0_off[p], o1 = d_orbs1_off[p];
-            const size_t obase = d_out_base[p];
-            int k;
-#pragma acc loop vector
-            for (k = first_k; k < last_k; k++) {
-                const int Nc = d_Nc[noff + (size_t)k];
-                const size_t output = obase + (size_t)Nc;
-                if (output < output_first || output >= output_last) continue;
-                const float *phi1 = d_orbs1 + o1 + (size_t)k * (size_t)NO1;
-                const float *phi0 = d_orbs0 + o0 + (size_t)(compact_orbs0 ? k : Nc) * (size_t)NO0;
-                float e0h = 0.0f, e0l = 0.0f, e1h = 0.0f, e1l = 0.0f, e2h = 0.0f, e2l = 0.0f, e3h = 0.0f, e3l = 0.0f;
-                int ii, jj, sp;
-
-                for (ii = 0; ii < NO0; ii++) {
-                    const float f0 = phi0[ii];
-                    for (sp = 0; sp < spin_count; sp++) {
-                        const float *hi = d_dmf + hoff + (size_t)sp * mat + (size_t)ii * (size_t)NO1;
-                        const float *lo = d_dml + hoff + (size_t)sp * mat + (size_t)ii * (size_t)NO1;
-                        float ts = 0.0f, tc = 0.0f, qs = 0.0f;
-                        float ph, pl, eh, el, su, v;
-
-                        for (jj = 0; jj < NO1; jj++) {
-                            const float f = phi1[jj];
-                            const float pr = f * hi[jj];
-                            const float er = fmaf(f, hi[jj], -pr);
-                            const float q = fmaf(f, lo[jj], er);
-                            const float u = ts + pr;
-                            if (fabsf(ts) >= fabsf(pr)) tc += (ts - u) + pr; else tc += (pr - u) + ts;
-                            ts = u;
-                            qs += q;
-                        }
-                        /* f0 * (ts + tc + qs) as (ph, pl), added to the spin's pair by TwoSum */
-                        ph = f0 * ts;
-                        pl = fmaf(f0, ts, -ph) + f0 * (tc + qs);
-                        if (sp == 0) { eh = e0h; el = e0l; }
-                        else if (sp == 1) { eh = e1h; el = e1l; }
-                        else if (sp == 2) { eh = e2h; el = e2l; }
-                        else { eh = e3h; el = e3l; }
-                        su = eh + ph;
-                        v = su - eh;
-                        el += ((eh - (su - v)) + (ph - v)) + pl;
-                        eh = su;
-                        if (sp == 0) { e0h = eh; e0l = el; }
-                        else if (sp == 1) { e1h = eh; e1l = el; }
-                        else if (sp == 2) { e2h = eh; e2l = el; }
-                        else { e3h = eh; e3l = el; }
-                    }
-                }
-#pragma acc atomic update
-                d_tmpden[output-output_first] += (double)e0h + (double)e0l;
-                if (spin_count >= 2) {
-#pragma acc atomic update
-                    d_tmpden[(output_last-output_first) + output-output_first] += (double)e1h + (double)e1l;
-                }
-                if (spin_count == 4) {
-#pragma acc atomic update
-                    d_tmpden[2 * (output_last-output_first) + output-output_first] += (double)e2h + (double)e2l;
-#pragma acc atomic update
-                    d_tmpden[3 * (output_last-output_first) + output-output_first] += (double)e3h + (double)e3l;
-                }
-            }
-        }
-    }
-    else if (mode == 1) {
-#pragma acc parallel loop gang deviceptr(d_NO0, d_NO1, d_NOLG, d_h_off, d_nolg_off, d_orbs0_off, d_orbs1_off, \
-                                        d_out_base, d_Nc, d_orbs0, d_orbs1, d_dmf, d_tmpden)
-        for (gang = 0; gang < gang_count; gang++) {
-            const int p = compact_orbs0 ? 0 : gang;
-            const int NO0 = d_NO0[p], NO1 = d_NO1[p], nolg = d_NOLG[p];
-            const int first_k = compact_orbs0 ? gang * points_per_gang : 0;
-            const int last_k = compact_orbs0 && points_per_gang < nolg - first_k ?
-                               first_k + points_per_gang : nolg;
-            const size_t mat = (size_t)NO0 * (size_t)NO1;
-            const size_t hoff = d_h_off[p], noff = d_nolg_off[p], o0 = d_orbs0_off[p], o1 = d_orbs1_off[p];
-            const size_t obase = d_out_base[p];
-            int k;
-#pragma acc loop vector
-            for (k = first_k; k < last_k; k++) {
-                const int Nc = d_Nc[noff + (size_t)k];
-                const size_t output = obase + (size_t)Nc;
-                if (output < output_first || output >= output_last) continue;
-                const float *phi1 = d_orbs1 + o1 + (size_t)k * (size_t)NO1;
-                const float *phi0 = d_orbs0 + o0 + (size_t)(compact_orbs0 ? k : Nc) * (size_t)NO0;
-                float e0 = 0.0f, e1 = 0.0f, e2 = 0.0f, e3 = 0.0f;
-                int ii, jj;
-
-                for (ii = 0; ii < NO0; ii++) {
-                    const float *row = d_dmf + hoff + (size_t)ii * (size_t)NO1;
-                    float t0 = 0.0f, t1 = 0.0f, t2 = 0.0f, t3 = 0.0f;
-
-                    for (jj = 0; jj < NO1; jj++) {
-                        const float f = phi1[jj];
-                        t0 += f * row[jj];
-                        if (spin_count >= 2) t1 += f * row[mat + (size_t)jj];
-                        if (spin_count == 4) {
-                            t2 += f * row[2 * mat + (size_t)jj];
-                            t3 += f * row[3 * mat + (size_t)jj];
-                        }
-                    }
-                    e0 += phi0[ii] * t0;
-                    if (spin_count >= 2) e1 += phi0[ii] * t1;
-                    if (spin_count == 4) {
-                        e2 += phi0[ii] * t2;
-                        e3 += phi0[ii] * t3;
-                    }
-                }
-#pragma acc atomic update
-                d_tmpden[output-output_first] += (double)e0;
-                if (spin_count >= 2) {
-#pragma acc atomic update
-                    d_tmpden[(output_last-output_first) + output-output_first] += (double)e1;
-                }
-                if (spin_count == 4) {
-#pragma acc atomic update
-                    d_tmpden[2 * (output_last-output_first) + output-output_first] += (double)e2;
-#pragma acc atomic update
-                    d_tmpden[3 * (output_last-output_first) + output-output_first] += (double)e3;
-                }
-            }
-        }
-    }
-    else {
-#pragma acc parallel loop gang deviceptr(d_NO0, d_NO1, d_NOLG, d_h_off, d_nolg_off, d_orbs0_off, d_orbs1_off, \
-                                        d_out_base, d_Nc, d_orbs0, d_orbs1, d_dm, d_tmpden)
-        for (gang = 0; gang < gang_count; gang++) {
-            const int p = compact_orbs0 ? 0 : gang;
-            const int NO0 = d_NO0[p], NO1 = d_NO1[p], nolg = d_NOLG[p];
-            const int first_k = compact_orbs0 ? gang * points_per_gang : 0;
-            const int last_k = compact_orbs0 && points_per_gang < nolg - first_k ?
-                               first_k + points_per_gang : nolg;
-            const size_t mat = (size_t)NO0 * (size_t)NO1;
-            const size_t hoff = d_h_off[p], noff = d_nolg_off[p], o0 = d_orbs0_off[p], o1 = d_orbs1_off[p];
-            const size_t obase = d_out_base[p];
-            int k;
-#pragma acc loop vector
-            for (k = first_k; k < last_k; k++) {
-                const int Nc = d_Nc[noff + (size_t)k];
-                const size_t output = obase + (size_t)Nc;
-                if (output < output_first || output >= output_last) continue;
-                const float *phi1 = d_orbs1 + o1 + (size_t)k * (size_t)NO1;
-                const float *phi0 = d_orbs0 + o0 + (size_t)(compact_orbs0 ? k : Nc) * (size_t)NO0;
-                double e0 = 0.0, e1 = 0.0, e2 = 0.0, e3 = 0.0;
-                int ii, jj;
-
-                for (ii = 0; ii < NO0; ii++) {
-                    const double *row = d_dm + hoff + (size_t)ii * (size_t)NO1;
-                    double t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
-
-                    for (jj = 0; jj < NO1; jj++) {
-                        const double f = (double)phi1[jj];
-                        t0 += f * row[jj];
-                        if (spin_count >= 2) t1 += f * row[mat + (size_t)jj];
-                        if (spin_count == 4) {
-                            t2 += f * row[2 * mat + (size_t)jj];
-                            t3 += f * row[3 * mat + (size_t)jj];
-                        }
-                    }
-                    e0 += (double)phi0[ii] * t0;
-                    if (spin_count >= 2) e1 += (double)phi0[ii] * t1;
-                    if (spin_count == 4) {
-                        e2 += (double)phi0[ii] * t2;
-                        e3 += (double)phi0[ii] * t3;
-                    }
-                }
-#pragma acc atomic update
-                d_tmpden[output-output_first] += e0;
-                if (spin_count >= 2) {
-#pragma acc atomic update
-                    d_tmpden[(output_last-output_first) + output-output_first] += e1;
-                }
-                if (spin_count == 4) {
-#pragma acc atomic update
-                    d_tmpden[2 * (output_last-output_first) + output-output_first] += e2;
-#pragma acc atomic update
-                    d_tmpden[3 * (output_last-output_first) + output-output_first] += e3;
-                }
-            }
-        }
-    }
-}
-
-
-typedef struct {
-    OpenMXGpuWorkers workers;
-    int pair_count,spin_count,max_no,max_nolg,mode,compact_orbs0,myid;
-    size_t output_count,first,last,nc_count,orb0_count,orb1_count,dm_count,float_dm_count,low_dm_count;
-    const int *NO0;
-    const int *NO1;
-    const int *NOLG;
-    const size_t *h_off;
-    const size_t *nolg_off;
-    const size_t *orbs0_off;
-    const size_t *orbs1_off;
-    const size_t *out_base;
-    const int *Nc;
-    const float *orbs0;
-    const float *orbs1;
-    const double *dm;
-    const float *dmf;
-    const float *dml;
-    double *tmpden;
-    double *output[OPENMX_GPU_WORKERS_MAX];
-    OpenMXGpuReadView input[OPENMX_GPU_WORKERS_MAX][14];
-} SetHDensityWork;
-
-static int SetH_density_worker(void *opaque,int worker,int phase)
-{
-    SetHDensityWork *w=(SetHDensityWork*)opaque;
-    size_t first=w->first+openmx_gpu_worker_cut(w->workers.items,worker,w->workers.count);
-    size_t last=w->first+openmx_gpu_worker_cut(w->workers.items,worker+1,w->workers.count);
-    if (phase==OPENMX_GPU_WORKER_PREPARE) {
-        if (!openmx_gpu_read_view(&w->input[worker][0],w->NO0,w->pair_count*sizeof(int))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][1],w->NO1,w->pair_count*sizeof(int))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][2],w->NOLG,w->pair_count*sizeof(int))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][3],w->h_off,w->pair_count*sizeof(size_t))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][4],w->nolg_off,w->pair_count*sizeof(size_t))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][5],w->orbs0_off,w->pair_count*sizeof(size_t))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][6],w->orbs1_off,w->pair_count*sizeof(size_t))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][7],w->out_base,w->pair_count*sizeof(size_t))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][8],w->Nc,w->nc_count*sizeof(int))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][9],w->orbs0,w->orb0_count*sizeof(float))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][10],w->orbs1,w->orb1_count*sizeof(float))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][11],w->dm,w->dm_count*sizeof(double))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][12],w->dmf,w->float_dm_count*sizeof(float))) return 0;
-        if (!openmx_gpu_read_view(&w->input[worker][13],w->dml,w->low_dm_count*sizeof(float))) return 0;
-        if (cudaMalloc((void**)&w->output[worker],(last-first)*(size_t)w->spin_count*sizeof(double))!=cudaSuccess) return 0;
-        for (int spin=0;spin<w->spin_count;spin++)
-            if (!openmx_gpu_copy_device(w->output[worker]+(size_t)spin*(last-first),
-                w->tmpden+(size_t)spin*w->output_count+first,(last-first)*sizeof(double))) return 0;
-    } else if (phase==OPENMX_GPU_WORKER_EXECUTE) {
-        Set_Hamiltonian_OTF_DensityPart(w->pair_count,w->spin_count,w->max_no,w->max_nolg,
-            (const int*)w->input[worker][0].pointer,
-            (const int*)w->input[worker][1].pointer,
-            (const int*)w->input[worker][2].pointer,
-            (const size_t*)w->input[worker][3].pointer,
-            (const size_t*)w->input[worker][4].pointer,
-            (const size_t*)w->input[worker][5].pointer,
-            (const size_t*)w->input[worker][6].pointer,
-            (const size_t*)w->input[worker][7].pointer,
-            (const int*)w->input[worker][8].pointer,
-            (const float*)w->input[worker][9].pointer,
-            (const float*)w->input[worker][10].pointer,
-            (const double*)w->input[worker][11].pointer,
-            (const float*)w->input[worker][12].pointer,
-            (const float*)w->input[worker][13].pointer,
-            w->output[worker],w->output_count,w->mode,w->compact_orbs0,first,last,w->myid);
-    } else if (phase==OPENMX_GPU_WORKER_COMMIT) {
-        for (int spin=0;spin<w->spin_count;spin++)
-            if (!openmx_gpu_copy_device(w->tmpden+(size_t)spin*w->output_count+first,
-                w->output[worker]+(size_t)spin*(last-first),(last-first)*sizeof(double))) return 0;
-    } else if (phase==OPENMX_GPU_WORKER_RELEASE) {
-        if (w->output[worker]) cudaFree(w->output[worker]);
-        for (int i=0;i<14;i++) openmx_gpu_read_view_release(&w->input[worker][i]);
-    }
-    return 1;
-}
-
-static void Set_Hamiltonian_OTF_DensityKernel(int pair_count, int spin_count, int max_no, int max_nolg, const int *d_NO0, const int *d_NO1,
-                                              const int *d_NOLG, const size_t *d_h_off, const size_t *d_nolg_off,
-                                              const size_t *d_orbs0_off, const size_t *d_orbs1_off,
-                                              const size_t *d_out_base, const int *d_Nc, const float *d_orbs0,
-                                              const float *d_orbs1, const double *d_dm, const float *d_dmf,
-                                              const float *d_dml, double *d_tmpden, size_t output_count, int mode,
-                                              int compact_orbs0)
-{
-    SetHDensityWork w={0};
-    int *metadata=NULL,*nc=NULL,used=0,myid=0;
-    size_t *offsets=NULL;
-    MPI_Comm_rank(mpi_comm_level1,&myid);
-    w.pair_count=pair_count;w.spin_count=spin_count;w.max_no=max_no;w.max_nolg=max_nolg;
-    w.mode=mode;w.compact_orbs0=compact_orbs0;w.myid=myid;w.output_count=output_count;w.tmpden=d_tmpden;
-    w.NO0=d_NO0;
-    w.NO1=d_NO1;
-    w.NOLG=d_NOLG;
-    w.h_off=d_h_off;
-    w.nolg_off=d_nolg_off;
-    w.orbs0_off=d_orbs0_off;
-    w.orbs1_off=d_orbs1_off;
-    w.out_base=d_out_base;
-    w.Nc=d_Nc;
-    w.orbs0=d_orbs0;
-    w.orbs1=d_orbs1;
-    w.dm=d_dm;
-    w.dmf=d_dmf;
-    w.dml=d_dml;
-    openmx_gpu_workers_local(&w.workers,output_count);
-    if (pair_count>0 && w.workers.count>1) {
-        /* Find the touched point span, so compact batches keep bounded output
-           buffers. Ownership is by output point, including duplicate Nc values. */
-        metadata=(int*)malloc((size_t)3*pair_count*sizeof(int));
-        offsets=(size_t*)malloc((size_t)5*pair_count*sizeof(size_t));
-        if (!metadata || !offsets) goto done;
-        if (cudaDeviceSynchronize()!=cudaSuccess) goto done;
-        if (cudaMemcpy(metadata+0*pair_count,d_NO0,(size_t)pair_count*sizeof(int),cudaMemcpyDeviceToHost)!=cudaSuccess) goto done;
-        if (cudaMemcpy(metadata+1*pair_count,d_NO1,(size_t)pair_count*sizeof(int),cudaMemcpyDeviceToHost)!=cudaSuccess) goto done;
-        if (cudaMemcpy(metadata+2*pair_count,d_NOLG,(size_t)pair_count*sizeof(int),cudaMemcpyDeviceToHost)!=cudaSuccess) goto done;
-        if (cudaMemcpy(offsets+0*pair_count,d_h_off,(size_t)pair_count*sizeof(size_t),cudaMemcpyDeviceToHost)!=cudaSuccess) goto done;
-        if (cudaMemcpy(offsets+1*pair_count,d_nolg_off,(size_t)pair_count*sizeof(size_t),cudaMemcpyDeviceToHost)!=cudaSuccess) goto done;
-        if (cudaMemcpy(offsets+2*pair_count,d_orbs0_off,(size_t)pair_count*sizeof(size_t),cudaMemcpyDeviceToHost)!=cudaSuccess) goto done;
-        if (cudaMemcpy(offsets+3*pair_count,d_orbs1_off,(size_t)pair_count*sizeof(size_t),cudaMemcpyDeviceToHost)!=cudaSuccess) goto done;
-        if (cudaMemcpy(offsets+4*pair_count,d_out_base,(size_t)pair_count*sizeof(size_t),cudaMemcpyDeviceToHost)!=cudaSuccess) goto done;
-        w.first=output_count;
-        for (int p=0;p<pair_count;p++) {
-            size_t end=offsets[pair_count+p]+(size_t)metadata[2*pair_count+p];
-            if (end>w.nc_count) w.nc_count=end;
-            end=offsets[p]+(size_t)spin_count*metadata[p]*metadata[pair_count+p];
-            if (end>w.dm_count) w.dm_count=end;
-            end=offsets[3*pair_count+p]+(size_t)metadata[2*pair_count+p]*metadata[pair_count+p];
-            if (end>w.orb1_count) w.orb1_count=end;
-        }
-        nc=(int*)malloc((w.nc_count?w.nc_count:1)*sizeof(int));
-        if (!nc || cudaMemcpy(nc,d_Nc,w.nc_count*sizeof(int),cudaMemcpyDeviceToHost)!=cudaSuccess) goto done;
-        for (int p=0;p<pair_count;p++) for (int k=0;k<metadata[2*pair_count+p];k++) {
-            int point=nc[offsets[pair_count+p]+(size_t)k];
-            if (point<0) goto done;
-            size_t output=offsets[4*pair_count+p]+(size_t)point;
-            if (output>=output_count) goto done;
-            if (output<w.first) w.first=output;
-            if (output>=w.last) w.last=output+1;
-            size_t end=offsets[2*pair_count+p]+((size_t)(compact_orbs0?k:point)+1)*metadata[p];
-            if (end>w.orb0_count) w.orb0_count=end;
-        }
-        if (mode) w.float_dm_count=w.dm_count;
-        if (mode==2) w.low_dm_count=w.dm_count;
-        if (mode) w.dm_count=0;
-        if (w.last>w.first) {
-            openmx_gpu_workers_local(&w.workers,w.last-w.first);
-            used=openmx_gpu_workers_run(&w.workers,SetH_density_worker,&w,"density-OTF-points");
-        } else used=1;
-    }
- done:
-    free(metadata);free(offsets);free(nc);
-    if (!used) Set_Hamiltonian_OTF_DensityPart(pair_count,spin_count,max_no,max_nolg,
-        d_NO0,d_NO1,d_NOLG,d_h_off,d_nolg_off,d_orbs0_off,d_orbs1_off,d_out_base,d_Nc,
-        d_orbs0,d_orbs1,d_dm,d_dmf,d_dml,d_tmpden,output_count,mode,compact_orbs0,0,output_count,myid);
-}
-
-/* The density of the rank's atoms from the on-the-fly tiles: dm is the
-   packed density matrix of the rank's pairs (pair order, spin-major blocks
-   of NO0 x NO1, as the H blocks), tmpden receives spin_count x output_count
-   values (atom_out_base[Mc_AN] + Nc).  1 when done on the device. */
-int Set_Hamiltonian_OnTheFly_Density(OpenMXHamiltonianGpuState *hamiltonian_state, const OpenMXAtomicViews *atomic, int Cnt_kind, int spin_count, const double *dm, size_t dm_count,
-                                     double *tmpden, size_t output_count, const unsigned int *atom_out_base,
-                                     int myid)
-{
-    const size_t alignment_slack = SETH_OTF_DEN_ALIGNMENT_SLACK;
-    const int profile = SetH_ProfileEnabled();
-    const int mode = Grid_Precision_Kernel();
-    const int fp32 = (mode == 1);
-    SetHOTFDensityPlan *den_plan = &hamiltonian_state->density_plan;
-    int explicit_limit = 0, planned;
-    const size_t limit = SETH_OTF_DensityLimitBytes(&explicit_limit);
-    size_t workspace_bytes, payload_bytes, arena_bytes, fixed_bytes, largest = 0, all_pairs = 0, minimum = 0;
-    /* DF/FP32 kernels consume the split/float DM only, including their
-       OpenACC fallback.  Do not allocate/upload an unused FP64 duplicate. */
-    size_t dm_bytes = (mode == 0) ? sizeof(double) * dm_count : 0;
-    size_t dmf_bytes = (mode == 1) ? sizeof(float) * dm_count : (mode == 2) ? 2 * sizeof(float) * dm_count : 0;
-    size_t den_bytes = sizeof(double) * (size_t)spin_count * output_count;
-    int nonresident_ranks;
-    int pair_count = 0, batch_count = 0;
-    unsigned char *arena;
-    double *d_dm, *d_tmpden;
-    float *d_dmf = NULL, *dmf = NULL, *d_dml = NULL;
-    double start = 0.0, finish = 0.0, stamp = 0.0;
-    double pack_seconds = 0.0, eval_seconds = 0.0, device_seconds = 0.0;
-    size_t unused_h, unused_nolg, unused_orbs0, unused_orbs1;
-
-#define SETH_OTF_PROFILE_ADD(counter) \
-    do { \
-        if (profile) { \
-            dtime(&finish); \
-            (counter) += finish - stamp; \
-            stamp = finish; \
-        } \
-    } while (0)
-
-    /* the workspace plan of Set_Density_Grid_GPU_Local_Prepare serves one call */
-    planned = den_plan->valid && den_plan->matomnum == Matomnum && den_plan->spin_count == spin_count;
-    den_plan->valid = 0;
-    if (Cnt_kind != 0 || Matomnum <= 0 || output_count == 0) return 0;
-    if (!Set_Hamiltonian_OTF_Ensure(hamiltonian_state, atomic, Cnt_kind, myid)) return 0;
-    /* the ranks that take this path at the same time: every rank without
-       resident tables (Set_Density_Grid_GPU_Local_Prepare counts them), not
-       the last Set_Hamiltonian plan's non-resident count -- in the hybrid
-       mode the staged ranks have no resident tables either, so all of them
-       integrate on the fly (RTX 5080, 2026-10-08: 18 ranks shared a budget
-       meant for 14 and one or two lost the device every step) */
-    nonresident_ranks = hamiltonian_state->density_ranks > 0 ? hamiltonian_state->density_ranks :
-                        hamiltonian_state->otf.nonresident_ranks > 0 ? hamiltonian_state->otf.nonresident_ranks : 1;
-    fixed_bytes = dm_bytes + dmf_bytes + den_bytes + 3 * 512;
-    if (planned) {
-        /* All ranks admitted the prepared budget before allocations began.
-           Re-reading free memory here makes later ranks shrink their share
-           after earlier ranks have already allocated theirs. */
-        workspace_bytes = den_plan->grown ? den_plan->grown : den_plan->default_workspace;
-    }
-    else {
-        size_t free_now = 0, total_now = 0;
-        if (OpenMX_GpuMemGetInfo(&free_now, &total_now) != cudaSuccess) return 0;
-        workspace_bytes = SETH_OTF_DensityBoundWorkspace(limit, fixed_bytes, nonresident_ranks, free_now);
-    }
-    if (workspace_bytes <= alignment_slack) return 0;
-    payload_bytes = workspace_bytes - alignment_slack;
-    /* A compact point is sufficient; large overlaps are split by the plan. */
-    if (planned) minimum = den_plan->minimum;
-    else SETH_OTF_DensityPairBytes(spin_count, myid, &largest, &all_pairs, &minimum);
-    if (payload_bytes < minimum) return 0;
-    Set_Hamiltonian_MatrixElements_CountTotals(Cnt_kind, myid, &pair_count, &unused_h, &unused_nolg,
-                                               &unused_orbs0, &unused_orbs1);
-    if (pair_count <= 0 || unused_h != dm_count) return 0;
-    SetHamiltonianOnTheFlyCache *otf = &hamiltonian_state->otf;
-    if (profile) {
-        dtime(&start);
-        stamp = start;
-    }
-    arena_bytes = workspace_bytes + fixed_bytes;
-    arena = (unsigned char *)acc_malloc(arena_bytes);
-    if (arena == NULL) {
-        if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
-        arena = (unsigned char *)acc_malloc(arena_bytes);
-    }
-    if (arena == NULL) {
-        if (3 <= level_stdout) {
-            fprintf(stderr, "<Set_Density_Grid> rank %d: %.1f MiB of on-the-fly workspace could not be allocated "
-                    "on the device; CPU loop\n", myid, (double)arena_bytes / (1024.0 * 1024.0));
-            fflush(stderr);
-        }
-        return 0;
-    }
-    d_dm = (mode == 0) ? (double *)(void *)arena : NULL;
-    d_tmpden = (double *)(void *)(arena + ((dm_bytes + 511) & ~(size_t)511));
-    if (dm_bytes != 0) acc_memcpy_to_device(d_dm, (void *)dm, dm_bytes);
-    if (mode == 1 || mode == 2) {
-        size_t q;
-        dmf = (float *)Set_Hamiltonian_malloc(dmf_bytes, "on-the-fly float density matrix", myid);
-        for (q = 0; q < dm_count; q++) dmf[q] = (float)dm[q];
-        if (mode == 2) {
-            /* the lo parts follow the hi parts */
-            for (q = 0; q < dm_count; q++) dmf[dm_count + q] = (float)(dm[q] - (double)dmf[q]);
-        }
-        d_dmf = (float *)(void *)(arena + ((dm_bytes + 511) & ~(size_t)511) + ((den_bytes + 511) & ~(size_t)511));
-        acc_memcpy_to_device(d_dmf, dmf, dmf_bytes);
-        if (mode == 2) d_dml = d_dmf + dm_count;
-    }
-    /* the accumulator is zeroed on the device (uploading the zeros cost a
-       transfer of the whole output every step) */
-    if (cudaMemset(d_tmpden, 0, den_bytes) != cudaSuccess) {
-        (void)cudaGetLastError();
-        memset(tmpden, 0, den_bytes);
-        acc_memcpy_to_device(d_tmpden, tmpden, den_bytes);
-    }
-    SETH_OTF_PROFILE_ADD(pack_seconds);
-    {
-        SetHOTFPlan *otf_plan = SETH_OTF_GetPlan(hamiltonian_state, 1, Cnt_kind, spin_count, payload_bytes, atom_out_base, myid);
-#define SETH_OTF_SUB(ptr, type, count) \
-        do { \
-            pos = (pos + 511) & ~(size_t)511; \
-            ptr = (type *)(void *)(arena + pos); \
-            pos += sizeof(type) * (size_t)(count); \
-        } while (0)
-        if (otf_plan == NULL) {
-            /* a single pair beyond the workspace: give up on the device */
-            free(dmf);
-            acc_free(arena);
-            if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
-            return 0;
-        }
-        for (int b = 0; b < otf_plan->batch_count; b++) {
-            const SetHOTFBatch *bt = &otf_plan->batch[b];
-            const unsigned char *img = bt->image;
-            const int *pair_NO0 = (const int *)(const void *)(img + bt->off_NO0);
-            const size_t *pair_orbs0_offset = (const size_t *)(const void *)(img + bt->off_orbs0_off);
-            unsigned char *dev;
-            size_t pos;
-            int *d_NO0, *d_NO1, *d_NOLG, *d_Nc;
-            size_t *d_h_off, *d_nolg_off, *d_orbs0_off, *d_orbs1_off, *d_gla_off, *d_out_base;
-            SOG_GpuPair *d_pairs, atom_desc;
-            float *d_orbs0, *d_orbs1;
-            int previous_mc = -1;
-
-            if (bt->pair_count == 0) continue;
-            pos = (fixed_bytes + 511) & ~(size_t)511;
-            dev = arena + pos;
-            d_NO0 = (int *)(void *)(dev + bt->off_NO0);
-            d_NO1 = (int *)(void *)(dev + bt->off_NO1);
-            d_NOLG = (int *)(void *)(dev + bt->off_NOLG);
-            d_h_off = (size_t *)(void *)(dev + bt->off_h_off);
-            d_nolg_off = (size_t *)(void *)(dev + bt->off_nolg_off);
-            d_orbs0_off = (size_t *)(void *)(dev + bt->off_orbs0_off);
-            d_orbs1_off = (size_t *)(void *)(dev + bt->off_orbs1_off);
-            d_gla_off = (size_t *)(void *)(dev + bt->off_gla_off);
-            d_out_base = (size_t *)(void *)(dev + bt->off_out_base);
-            d_pairs = (SOG_GpuPair *)(void *)(dev + bt->off_pairs);
-            d_Nc = (int *)(void *)(dev + bt->off_Nc);
-            pos += bt->image_bytes;
-            const int use_resident_central = otf_plan->resident_central && !bt->compact_orbs0;
-            if (use_resident_central) d_orbs0 = otf->d_orbs0;
-            else SETH_OTF_SUB(d_orbs0, float, bt->total_orbs0_tiles);
-            SETH_OTF_SUB(d_orbs1, float, bt->total_orbs1);
-            if (arena_bytes < pos) Set_Hamiltonian_abort("on-the-fly density", "batch exceeds its workspace", myid);
-            acc_memcpy_to_device(dev, (void *)img, bt->image_bytes);
-            SETH_OTF_PROFILE_ADD(pack_seconds);
-            if (bt->compact_orbs0) {
-                const size_t goff = hamiltonian_state->otf.atom_gla_off[bt->pair_Mc_AN[0]];
-                SOG_Device_EvalPairChunk(hamiltonian_state->orbital_state, (const SOG_GpuPair *)(const void *)(img + bt->off_central_pairs),
-                                         (int)bt->total_nolg, d_Nc, hamiltonian_state->otf.d_gla + goff,
-                                         hamiltonian_state->otf.d_cla + goff, d_orbs0);
-                SOG_Device_EvalPairChunk(hamiltonian_state->orbital_state, (const SOG_GpuPair *)(const void *)(img + bt->off_pairs),
-                                         (int)bt->total_nolg, d_Nc, hamiltonian_state->otf.d_gla + goff,
-                                         hamiltonian_state->otf.d_cla + goff, d_orbs1);
-            }
-            for (int q = 0; !use_resident_central && !bt->compact_orbs0 && q < bt->pair_count; q++) {
-                const int Mc_AN = bt->pair_Mc_AN[q];
-                if (Mc_AN != previous_mc) {
-                    const int Gc_AN = M2G[Mc_AN];
-                    const size_t goff = hamiltonian_state->otf.atom_gla_off[Mc_AN];
-                    atom_desc.wan = WhatSpecies[Gc_AN];
-                    atom_desc.no = pair_NO0[q];
-                    atom_desc.pt0 = 0;
-                    atom_desc.pad = 0;
-                    atom_desc.out = 0;
-                    atom_desc.gx = Gxyz[Gc_AN][1];
-                    atom_desc.gy = Gxyz[Gc_AN][2];
-                    atom_desc.gz = Gxyz[Gc_AN][3];
-                    atom_desc.ax = atom_desc.ay = atom_desc.az = 0.0;
-                    SOG_Device_EvalAtomTile(hamiltonian_state->orbital_state, &atom_desc, GridN_Atom[Gc_AN], hamiltonian_state->otf.d_gla + goff,
-                                            hamiltonian_state->otf.d_cla + goff, d_orbs0 + pair_orbs0_offset[q]);
-                    previous_mc = Mc_AN;
-                }
-            }
-            if (!bt->compact_orbs0)
-                SOG_Device_EvalPairTiles(hamiltonian_state->orbital_state, bt->pair_count, bt->max_nolg,
-                                         d_pairs, d_NOLG, d_nolg_off, d_orbs1_off, d_gla_off, d_Nc,
-                                         otf->d_gla, otf->d_cla, d_orbs1, NULL, NULL);
-            acc_wait_all();
-            SETH_OTF_PROFILE_ADD(eval_seconds);
-            Set_Hamiltonian_OTF_DensityKernel(bt->pair_count, spin_count, bt->max_no, bt->max_nolg, d_NO0, d_NO1, d_NOLG,
-                                              d_h_off, d_nolg_off, d_orbs0_off, d_orbs1_off, d_out_base, d_Nc, d_orbs0,
-                                              d_orbs1, d_dm, d_dmf, d_dml, d_tmpden, output_count, mode, bt->compact_orbs0);
-            acc_wait_all();
-            SETH_OTF_PROFILE_ADD(device_seconds);
-            batch_count++;
-        }
-#undef SETH_OTF_SUB
-        if (!SETH_OTF_PlanCacheEnabled()) SETH_OTF_FreePlan(otf_plan);
-    }
-    acc_memcpy_from_device(tmpden, d_tmpden, den_bytes);
-    free(dmf);
-    acc_free(arena);
-    if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
-    SETH_OTF_PROFILE_ADD(device_seconds);
-    if (profile) {
-        dtime(&finish);
-        fprintf(stderr, "SETHOTFDENPROF id=%d batches=%d workspace_mib=%.1f central_mib=%.1f mode=%d pack=%.3f eval=%.3f device=%.3f total=%.3f\n",
-                myid, batch_count, (double)workspace_bytes / (1024.0 * 1024.0),
-                otf->d_orbs0 ? (double)unused_orbs0 * sizeof(float) / (1024.0 * 1024.0) : 0.0, mode,
-                pack_seconds, eval_seconds, device_seconds, finish - start);
-    }
-#undef SETH_OTF_PROFILE_ADD
-    if (batch_count) Grid_Precision_NoteKernel(mode);
-    return 1;
-}
-
-static int Set_Hamiltonian_Stream_MatrixElements(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridWorkspace *grid, const SetHamiltonianGpuTurnPlan *plan,
-                                                  int Cnt_kind, int myid, const OpenMXElectronicViews *electronic)
-{
-  double *****CntH=electronic->CntH;
-  double *****H=electronic->H;
-
-    const int spin_count = SpinP_switch == 3 ? 4 : SpinP_switch + 1;
-    const size_t vpot_len = (size_t)My_NumGridC;
-    const size_t vpot_count = Set_Hamiltonian_checked_mul((size_t)spin_count, vpot_len, "stream potential", myid);
-    const size_t vpot_bytes = Set_Hamiltonian_array_bytes(vpot_count, sizeof(double), "stream potential", myid);
-    const size_t runtime_slack = 64ULL * 1024ULL * 1024ULL;
-    /* The CUDA arena aligns each of twelve arrays to 256 bytes. */
-    const size_t alignment_slack = 4096;
-    size_t limit = 256ULL * 1024ULL * 1024ULL;
-    size_t fair_bytes, workspace_bytes, payload_bytes;
-    size_t unused_h, unused_nolg, unused_orbs0, unused_orbs1;
-    int pair_count = 0, batch_count = 0, cpu_pairs = 0;
-    int *mc_table, *h_table;
-    double *vpotgrid;
-    const int profile = SetH_ProfileEnabled();
-    double start = 0.0, finish = 0.0, stamp = 0.0;
-    double pack_seconds = 0.0, device_seconds = 0.0, unpack_seconds = 0.0, cpu_seconds = 0.0;
-    void *stream;
-
-    /* One summary per streamed phase, including arena/potential setup and
-       teardown in device time.  Batch Finish calls suppress the full-cache
-       profile, whose pack/device counters do not describe this path. */
-#define SETH_STREAM_PROFILE_ADD(counter) \
-    do { \
-        if (profile) { \
-            dtime(&finish); \
-            (counter) += finish - stamp; \
-            stamp = finish; \
-        } \
-    } while (0)
-
-    if (!openmx_env_flag_at(OPENMX_ENV_SETHAM_STREAMING, 1) || !Set_Hamiltonian_MatrixElements_CudaKernel_Enabled() ||
-        plan->device_ranks <= 0 || plan->free_bytes <= plan->reserve_bytes || Matomnum <= 0) return 0;
-    {
-        unsigned long long mib = openmx_env_ulong_at(OPENMX_ENV_SETHAM_STREAM_MB, 0);
-
-        if (mib >= 8 && mib <= (size_t)-1 / (1024ULL * 1024ULL)) {
-            limit = (size_t)mib * 1024ULL * 1024ULL;
-        }
-    }
-    fair_bytes = (plan->free_bytes - plan->reserve_bytes) / (size_t)plan->device_ranks;
-    if (fair_bytes <= runtime_slack || fair_bytes - runtime_slack <= vpot_bytes) return 0;
-    workspace_bytes = fair_bytes - runtime_slack - vpot_bytes;
-    if (limit < workspace_bytes) workspace_bytes = limit;
-    if (workspace_bytes <= alignment_slack) return 0;
-    payload_bytes = workspace_bytes - alignment_slack;
-
-    Set_Hamiltonian_MatrixElements_CountTotals(Cnt_kind, myid, &pair_count, &unused_h, &unused_nolg,
-                                               &unused_orbs0, &unused_orbs1);
-    if (pair_count <= 0) return 0;
-    if (profile) {
-        dtime(&start);
-        stamp = start;
-    }
-    vpotgrid = (double *)Set_Hamiltonian_malloc(vpot_bytes, "stream potential", myid);
-    for (int spin = 0; spin < spin_count; spin++) {
-        memcpy(vpotgrid + (size_t)spin * vpot_len, Vpot_Grid[spin], sizeof(double) * vpot_len);
-    }
-    /* CUDA allocation failure is recoverable and occurs before any H block
-       changes.  Other ranks can stream or use the CPU independently: there
-       are no per-batch MPI collectives. */
-    SETH_STREAM_PROFILE_ADD(pack_seconds);
-    stream = Set_Hamiltonian_Cuda_StreamCreate(workspace_bytes, vpot_count, vpotgrid);
-    SETH_STREAM_PROFILE_ADD(device_seconds);
-    free(vpotgrid);
-    if (!stream) return 0;
-
-    if (plan->device_rank == 0 && 2 <= level_stdout) {
-
-        if (hamiltonian_state->stream_workspace != workspace_bytes) {
-            printf("<Set_Hamiltonian> GPU streamed pair batches: %d rank(s), %.1f MiB workspace/rank on device %d\n",
-                   plan->device_ranks, (double)workspace_bytes / (1024.0 * 1024.0), plan->cuda_device);
-            fflush(stdout);
-            hamiltonian_state->stream_workspace = workspace_bytes;
-        }
-    }
-    mc_table = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)pair_count, "stream atom table", myid);
-    h_table = (int *)Set_Hamiltonian_malloc(sizeof(int) * (size_t)pair_count, "stream neighbor table", myid);
-    {
-        int p = 0;
-        for (int Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-            for (int h_AN = 0; h_AN <= FNAN[M2G[Mc_AN]]; h_AN++) {
-                mc_table[p] = Mc_AN;
-                h_table[p++] = h_AN;
-            }
-        }
-    }
-
-    for (int first = 0; first < pair_count;) {
-        SetHamiltonianMatrixElementsCache cache;
-        SetHamiltonianMatrixElementsWork work;
-        size_t bytes = 0;
-        int last = first, previous_mc = -1;
-        memset(&cache, 0, sizeof(cache));
-        memset(&work, 0, sizeof(work));
-        work.quiet_profile = 1;
-        cache.cnt_kind = Cnt_kind;
-        cache.spin_count = spin_count;
-        while (last < pair_count) {
-            const int Mc_AN = mc_table[last], h_AN = h_table[last];
-            const int Gc_AN = M2G[Mc_AN], Gh_AN = natn[Gc_AN][h_AN];
-            const int NO0 = Cnt_kind == 0 ? Spe_Total_NO[WhatSpecies[Gc_AN]] : Spe_Total_CNO[WhatSpecies[Gc_AN]];
-            const int NO1 = Cnt_kind == 0 ? Spe_Total_NO[WhatSpecies[Gh_AN]] : Spe_Total_CNO[WhatSpecies[Gh_AN]];
-            const size_t nolg = (size_t)NumOLG[Mc_AN][h_AN];
-            const size_t hcount = Set_Hamiltonian_checked_mul((size_t)spin_count,
-                Set_Hamiltonian_checked_mul((size_t)NO0, (size_t)NO1, "stream matrix", myid), "stream H", myid);
-            const size_t orbs0 = Mc_AN == previous_mc ? 0 : Set_Hamiltonian_checked_mul(
-                (size_t)GridN_Atom[Gc_AN], (size_t)NO0, "stream orbitals 0", myid);
-            const size_t orbs1 = Set_Hamiltonian_checked_mul(nolg, (size_t)NO1, "stream orbitals 1", myid);
-            size_t increment = 3 * sizeof(int) + 4 * sizeof(size_t);
-            Set_Hamiltonian_add_array_bytes(&increment, hcount, sizeof(double), "stream H", myid);
-            Set_Hamiltonian_add_array_bytes(&increment, nolg, 2 * sizeof(int), "stream grid indices", myid);
-            Set_Hamiltonian_add_array_bytes(&increment, orbs0, sizeof(Type_Orbs_Grid), "stream orbitals 0", myid);
-            Set_Hamiltonian_add_array_bytes(&increment, orbs1, sizeof(Type_Orbs_Grid), "stream orbitals 1", myid);
-            if (payload_bytes - bytes < increment) break;
-            bytes += increment;
-            cache.total_h += hcount;
-            cache.total_nolg += nolg;
-            cache.total_orbs0 += orbs0;
-            cache.total_orbs1 += orbs1;
-            previous_mc = Mc_AN;
-            last++;
-        }
-        if (last == first) {
-            /* a single pair beyond the workspace: the host quadrature */
-            SETH_STREAM_PROFILE_ADD(pack_seconds);
-            SetH_host_ranges(grid, Cnt_kind, electronic, 1, mc_table + first, h_table + first, NULL, NULL, myid);
-            SETH_STREAM_PROFILE_ADD(cpu_seconds);
-            cpu_pairs++;
-            first++;
-            continue;
-        }
-        cache.pair_count = last - first;
-#define SETH_STREAM_ALLOC(field, type, count) \
-        cache.field = (type *)Set_Hamiltonian_malloc(sizeof(type) * (size_t)(count), "stream " #field, myid)
-        SETH_STREAM_ALLOC(pair_Mc_AN, int, cache.pair_count);
-        SETH_STREAM_ALLOC(pair_h_AN, int, cache.pair_count);
-        SETH_STREAM_ALLOC(pair_NO0, int, cache.pair_count);
-        SETH_STREAM_ALLOC(pair_NO1, int, cache.pair_count);
-        SETH_STREAM_ALLOC(pair_NOLG, int, cache.pair_count);
-        SETH_STREAM_ALLOC(pair_h_offset, size_t, cache.pair_count);
-        SETH_STREAM_ALLOC(pair_nolg_offset, size_t, cache.pair_count);
-        SETH_STREAM_ALLOC(pair_orbs0_offset, size_t, cache.pair_count);
-        SETH_STREAM_ALLOC(pair_orbs1_offset, size_t, cache.pair_count);
-        SETH_STREAM_ALLOC(nolg_MN, int, cache.total_nolg);
-        SETH_STREAM_ALLOC(nolg_Nc, int, cache.total_nolg);
-        SETH_STREAM_ALLOC(orbs0buf, Type_Orbs_Grid, cache.total_orbs0);
-        SETH_STREAM_ALLOC(orbs1buf, Type_Orbs_Grid, cache.total_orbs1);
-#undef SETH_STREAM_ALLOC
-        work.cache = &cache;
-        work.cnt_kind = Cnt_kind;
-        work.myid = myid;
-        work.hbuf = (double *)Set_Hamiltonian_malloc(sizeof(double) * cache.total_h, "stream H", myid);
-        {
-            size_t h_off = 0, nolg_off = 0, orbs0_off = 0, orbs1_off = 0, atom_off = 0;
-            previous_mc = -1;
-            for (int p = 0; p < cache.pair_count; p++) {
-                const int Mc_AN = mc_table[first + p], h_AN = h_table[first + p];
-                const int Gc_AN = M2G[Mc_AN], Gh_AN = natn[Gc_AN][h_AN], Mh_AN = F_G2M[Gh_AN];
-                const int NO0 = Cnt_kind == 0 ? Spe_Total_NO[WhatSpecies[Gc_AN]] : Spe_Total_CNO[WhatSpecies[Gc_AN]];
-                const int NO1 = Cnt_kind == 0 ? Spe_Total_NO[WhatSpecies[Gh_AN]] : Spe_Total_CNO[WhatSpecies[Gh_AN]];
-                const int NOLG = NumOLG[Mc_AN][h_AN];
-                const size_t mat_size = (size_t)NO0 * (size_t)NO1;
-                if (Mc_AN != previous_mc) {
-                    atom_off = orbs0_off;
-                    for (int Nc = 0; Nc < GridN_Atom[Gc_AN]; Nc++) {
-                        memcpy(cache.orbs0buf + orbs0_off, Orbs_Grid[Mc_AN][Nc], sizeof(Type_Orbs_Grid) * (size_t)NO0);
-                        orbs0_off += (size_t)NO0;
-                    }
-                    previous_mc = Mc_AN;
-                }
-                cache.pair_Mc_AN[p] = Mc_AN;
-                cache.pair_h_AN[p] = h_AN;
-                cache.pair_NO0[p] = NO0;
-                cache.pair_NO1[p] = NO1;
-                cache.pair_NOLG[p] = NOLG;
-                cache.pair_h_offset[p] = h_off;
-                cache.pair_nolg_offset[p] = nolg_off;
-                cache.pair_orbs0_offset[p] = atom_off;
-                cache.pair_orbs1_offset[p] = orbs1_off;
-                if (work.max_no < NO0) work.max_no = NO0;
-                if (work.max_no < NO1) work.max_no = NO1;
-                if ((size_t)INT_MAX < (size_t)spin_count * mat_size)
-                    Set_Hamiltonian_abort("stream matrix elements", "pair output exceeds INT_MAX", myid);
-                if (work.max_output_count < (int)((size_t)spin_count * mat_size))
-                    work.max_output_count = (int)((size_t)spin_count * mat_size);
-                for (int Nog = 0; Nog < NOLG; Nog++) {
-                    const int Nc = GListTAtoms1[Mc_AN][h_AN][Nog];
-                    const int Nh = GListTAtoms2[Mc_AN][h_AN][Nog];
-                    const Type_Orbs_Grid *orb1 = G2ID[Gh_AN] == myid ?
-                        Orbs_Grid[Mh_AN][Nh] : Orbs_Grid_FNAN[Mc_AN][h_AN][Nog];
-                    cache.nolg_MN[nolg_off + (size_t)Nog] = MGridListAtom[Mc_AN][Nc];
-                    cache.nolg_Nc[nolg_off + (size_t)Nog] = Nc;
-                    memcpy(cache.orbs1buf + orbs1_off + (size_t)Nog * (size_t)NO1,
-                           orb1, sizeof(Type_Orbs_Grid) * (size_t)NO1);
-                }
-                for (int spin = 0; spin < spin_count; spin++) {
-                    for (int i = 0; i < NO0; i++) {
-                        const double *row = Cnt_kind == 0 ? H[spin][Mc_AN][h_AN][i] : CntH[spin][Mc_AN][h_AN][i];
-                        memcpy(work.hbuf + h_off + (size_t)spin * mat_size + (size_t)i * (size_t)NO1,
-                               row, sizeof(double) * (size_t)NO1);
-                    }
-                }
-                h_off += (size_t)spin_count * mat_size;
-                nolg_off += (size_t)NOLG;
-                orbs1_off += (size_t)NOLG * (size_t)NO1;
-            }
-        }
-        {
-            SETH_STREAM_PROFILE_ADD(pack_seconds);
-            const int precision_mode = Grid_Precision_Kernel();
-            const int status = Set_Hamiltonian_Cuda_StreamRun(stream, cache.pair_count, spin_count, vpot_len,
-                GridVol, work.max_no, work.max_output_count, cache.total_h, cache.total_nolg,
-                cache.total_orbs0, cache.total_orbs1, cache.pair_NO0, cache.pair_NO1, cache.pair_NOLG,
-                cache.nolg_MN, cache.nolg_Nc, cache.pair_h_offset, cache.pair_nolg_offset,
-                cache.pair_orbs0_offset, cache.pair_orbs1_offset, cache.orbs0buf, cache.orbs1buf, work.hbuf,
-                precision_mode);
-            SETH_STREAM_PROFILE_ADD(device_seconds);
-            if (status < 0) Set_Hamiltonian_abort("stream matrix elements", "unrecoverable CUDA failure", myid);
-            if (status == 0) {
-                Grid_Precision_NoteKernel(precision_mode);
-                Set_Hamiltonian_Finish_OpenACC_MatrixElements(&work, electronic);
-            }
-            else {
-                /* H is only committed after a successful device result: the
-                   failed batch's whole pairs on the host */
-                free(work.hbuf);
-                SetH_host_ranges(grid, Cnt_kind, electronic, last - first, mc_table + first, h_table + first,
-                                 NULL, NULL, myid);
-                cpu_pairs += last - first;
-                SETH_STREAM_PROFILE_ADD(cpu_seconds);
-            }
-        }
-        Set_Hamiltonian_Stream_FreeBatch(&cache);
-        SETH_STREAM_PROFILE_ADD(unpack_seconds);
-        batch_count++;
-        first = last;
-    }
-    free(h_table);
-    free(mc_table);
-    SETH_STREAM_PROFILE_ADD(unpack_seconds);
-    Set_Hamiltonian_Cuda_StreamDestroy(stream);
-    SETH_STREAM_PROFILE_ADD(device_seconds);
-    if (profile) {
-        dtime(&finish);
-        fprintf(stderr, "SETHSTREAMPROF id=%d batches=%d cpu_pairs=%d workspace_mib=%.1f "
-                        "pack=%.3f device=%.3f unpack=%.3f cpu=%.3f total=%.3f\n",
-                myid, batch_count, cpu_pairs, (double)workspace_bytes / (1024.0 * 1024.0),
-                pack_seconds, device_seconds, unpack_seconds, cpu_seconds, finish - start);
-    }
-#undef SETH_STREAM_PROFILE_ADD
-    return 1;
-}
+#include "openmx_seth_stream_cuda.h"
+#endif /* OPENMX_GPU_HIP */
 
 /* Host quadrature and reusable worker storage live in the shared C++ core. */
-
 
 static void SetH_Reset(OpenMXNativeResources *owner, void *metadata)
 {
   OpenMXHamiltonianGpuState *hamiltonian_state=(OpenMXHamiltonianGpuState *)metadata;
+#if OPENMX_GPU_HIP
+  (void)owner;
+  Set_Hamiltonian_Invalidate_OpenMP_MatrixElements_Cache(hamiltonian_state);
+  Set_Hamiltonian_OTF_Release(hamiltonian_state);
+#else
   OpenMXGridDeviceScope previous = OpenMX_GridDeviceEnter(&hamiltonian_state->affinity);
   (void)owner;
   Set_Hamiltonian_Invalidate_OpenACC_MatrixElements_Cache(hamiltonian_state);
@@ -5077,6 +2258,7 @@ static void SetH_Reset(OpenMXNativeResources *owner, void *metadata)
   hamiltonian_state->potential_stage = NULL;
   hamiltonian_state->potential_capacity = 0;
   OpenMX_GridDeviceLeave(previous);
+#endif
 }
 
 OpenMXHamiltonianGpuState *Set_Hamiltonian_GPU_Bind_Resources(OpenMXCoreContext *core)
@@ -5092,7 +2274,12 @@ OpenMXHamiltonianGpuState *Set_Hamiltonian_GPU_Bind_Resources(OpenMXCoreContext 
   OpenMXHamiltonianGpuState *hamiltonian_state=(OpenMXHamiltonianGpuState *)metadata;
   if (!hamiltonian_state->initialized) {
     hamiltonian_state->orbital_state=Set_Orbitals_Grid_GPU_Bind_Resources(core);
+#if OPENMX_GPU_HIP
+    hamiltonian_state->demote_enabled = 1;
+    hamiltonian_state->me_batches = hamiltonian_state->density_batches = -1;
+#else
     hamiltonian_state->last_device_ranks = hamiltonian_state->last_concurrent = hamiltonian_state->me_nonresident = -1;
+#endif
     hamiltonian_state->initialized=1;
   }
   return hamiltonian_state;

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check physical GPU sharing and GeForce VNA batch budgets without a GPU."""
+from native_source import native_source
 import os
 from pathlib import Path
 import resource
@@ -8,7 +9,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "source/Set_ProExpn_VNA.c").read_text()
+source = native_source(root / "source/Set_ProExpn_VNA.c")
 
 
 def function(name):

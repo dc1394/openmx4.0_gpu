@@ -50,6 +50,7 @@ the three source files.  The device build itself (gfx1200 code, FMA) is
 checked on a GPU by tools/check_orbs_otf_hip.cu.
 """
 
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -1592,8 +1593,12 @@ def main():
         name = "clang++" if "clang" in cc.name else "g++"
         cxx = str(cc.with_name(name)) if cc.parent != Path(".") and cc.with_name(name).exists() else name
     cxx_command=compiler_command('c++',cxx)
-    sources = {name: ((source_dir if name.endswith((".cu",".c")) else headers) / name).read_text()
-               for name in ("orbs_otf_hip.cu", "orbs_otf_hip.h", "Set_Orbitals_Grid.c")}
+    grid = source_dir / "Set_Orbitals_Grid.c"
+    if not grid.is_file():
+        grid = root / "source/Set_Orbitals_Grid.c"
+    sources = {"orbs_otf_hip.cu": (source_dir / "orbs_otf_hip.cu").read_text(),
+               "orbs_otf_hip.h": (headers / "orbs_otf_hip.h").read_text(),
+               grid.name: native_source(grid, "HIP")}
     makefile = (source_dir / "makefile") if (source_dir / "makefile").exists() else root / "source/backends/hip/Makefile"
     static_checks(sources, makefile.read_text())
 

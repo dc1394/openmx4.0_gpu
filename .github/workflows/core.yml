@@ -175,6 +175,12 @@ jobs:
           cmake --build build/cpu --target openmx openmx_cpu_numerics openmx_grid_assembly_tests openmx_host_simd_boundary_tests --parallel 2
       - name: Check CPU kernels and accelerator boundaries
         run: ctest --test-dir build/cpu -R '^(core-(grid-assembly|host-simd-boundary)|build-backend-isolation|cpu-build-accelerator-boundary|cpu-numerical-toolchain|environment-registry)' --output-on-failure
+      - name: Compare two converged H2O steps and the final atomic forces
+        run: python3 tests/run_scf_water.py build/cpu/openmx --ranks 2 --check-invalid
+      - name: Check large DC-LNO broadcast counts
+        run: |
+          mpicc -std=gnu11 -Isource tests/mpi_byte_chunks.c -o build/cpu/mpi-byte-chunks
+          build/cpu/mpi-byte-chunks
       - name: Check the MPI exchange of MD atom records
         run: ctest --test-dir build/cpu -R '^md-atom-exchange-mpi$' --no-tests=error --output-on-failure
       - name: Reject GPU runtime dependencies

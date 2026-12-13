@@ -15,22 +15,44 @@
 #include "openmx_solver_workspace.h"
 #include "openmx_dc_collinear.h"
 #include "openmx_native_resources.h"
-#include "set_cuda_default_device_from_local_rank.h"
-#include "set_openacc_device_from_local_rank.h"
 #include <assert.h>
 #include <math.h>
 #include <mpi.h>
 #include <omp.h>
-#include <openacc.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if OPENMX_GPU_HIP
+#include <limits.h>
+#include "set_hip_default_device_from_local_rank.h"
+#include "set_openmp_device_from_local_rank.h"
 
 #define measure_time 0
 // #define _BENCHMARK   1
+
+extern int openmx_magma_dsyevdx_gpu(int n, int maxn, double *d_A, double *w, int *mout);
+/* complex Hermitian solves of magma_openmx.cu: device matrix (lower
+   triangle, vectors in place), host eigenvalues; the hipSOLVER one guards
+   rocSOLVER's zheevd against its NaN eigenvectors */
+extern int openmx_magma_zheevdx_gpu(int n, int maxn, void *d_A, double *w, int *mout);
+extern int openmx_hipsolver_zheevd_gpu(int n, int maxn, void *d_A, double *w, int *mout);
+extern int openmx_gpu_eigensolver_use_hipsolver(void);
+extern void openmx_magma_ozaki2_release(void);
+extern int openmx_hipsolver_release_workspace(void);
+/* MAGMA's allocation failures (magma_types.h) */
+#define DC_MAGMA_ERR_HOST_ALLOC   (-112)
+#define DC_MAGMA_ERR_DEVICE_ALLOC (-113)
+#else
+#include "set_cuda_default_device_from_local_rank.h"
+#include "set_openacc_device_from_local_rank.h"
+#include <openacc.h>
+
+#define measure_time 0
+// #define _BENCHMARK   1
+#endif /* OPENMX_GPU_HIP */
 
 /* Persistent metadata belongs to the explicit calculation owner. */
 typedef struct {
@@ -38,37 +60,67 @@ typedef struct {
     int                device_id;
     int                matrix_dim;
     int                loaded_s_dim;
+#if OPENMX_GPU_HIP
+    hipStream_t       stream;
+    hipblasHandle_t     hipblas;
+#else
     size_t             d_work_bytes;
     size_t             h_work_bytes;
     cudaStream_t       stream;
     cublasHandle_t     cublas;
     cusolverDnHandle_t gpusolver;
+#endif
     double *           d_S;
     double *           d_H;
     double *           d_tmp;
     double *           d_A;
     double *           d_C;
+#if !OPENMX_GPU_HIP
     double *           d_W;
     int32_t *          d_info;
     void *             d_work;
     void *             h_work;
+#endif
     double *           h_matrix;
 } DCGpuSolverCtx;
 
 typedef struct {
+#if OPENMX_GPU_HIP
+    int state;
+    int matomnum;
+    int *dim;
+    int *valid;
+    size_t *off;
+#else
     int     state; /* 0 = not built, 1 = active, -1 = disabled */
     int     matomnum;
     int    *dim;   /* [matomnum+1] cached cluster size, 0 = not admitted */
     int    *valid; /* [matomnum+1] slot holds this geometry's overlap */
     size_t *off;   /* [matomnum+1] element offset into the arena */
+#endif
     double *d_arena;
     size_t  arena_elems;
 } DCColSCacheCtx;
 
+#if OPENMX_GPU_HIP
+typedef struct {
+    int               num;     /* capacity, as the NUM of a cluster */
+    int               off;     /* no device memory: the rest of this call runs on the CPU */
+    int               reports; /* per-atom fallback messages printed in this run */
+    hipDoubleComplex *d_A;     /* 2NUM x 2NUM */
+    hipDoubleComplex *d_Y;     /* 2NUM x 2NUM */
+    double *          d_T;     /* NUM x NUM */
+    void *            h_stage; /* rows of T, then the 2NUM x 2NUM complex rows of H and C */
+    size_t            h_stage_bytes;
+} DCNonColGpuCtx;
+#endif
 struct OpenMXDCState {
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
   int initialized;
+#if OPENMX_GPU_HIP
+  DCNonColGpuCtx noncol_gpu;
+#endif
   DCColSCacheCtx scache;
   int gpusolver_native_approved;
   int gpusolver_approved_gemm_num1;
@@ -79,7 +131,18 @@ struct OpenMXDCState {
   DCGpuSolverCtx gpusolver_ctx;
   int NonCol_owned_firsttime;
   int Col_owned_firsttime;
+#if OPENMX_GPU_HIP
+  int DCNonCol_GpuAdmit_warned;
+  int GpuSolver_RankAllowed_allowed;
+  int GpuSolver_RankAllowed_initialized;
   int NodeRanks_ranks;
+  int NonCol_GPU_Threshold_threshold;
+  int NonCol_GPU_Threshold_initialized;
+  int GPU_Threshold_threshold;
+  int GPU_Threshold_initialized;
+#else
+  int NodeRanks_ranks;
+#endif
 };
 typedef OpenMXDCState DCState;
 
@@ -97,6 +160,20 @@ static void Save_DOS_NonCol(const OpenMXChemicalPotentials *chemical, OpenMXSolv
 #define DC_GPU_CPU_SWITCH_NUM         400
 #define DC_NONCOL_GPU_CPU_SWITCH_NUM  300
 
+#if OPENMX_GPU_HIP
+static int DC_GPU_Threshold(DCState *state)
+{
+    (void)state;
+    long value = openmx_env_long_at(OPENMX_ENV_DC_GPU_THRESHOLD, DC_GPU_CPU_SWITCH_NUM);
+    return value <= 0 ? DC_GPU_CPU_SWITCH_NUM : value > INT_MAX ? INT_MAX : (int)value;
+}
+
+static int DC_NonCol_GPU_Threshold(DCState *state)
+{
+    (void)state;
+    long value = openmx_env_long_at(OPENMX_ENV_DC_NONCOL_GPU_THRESHOLD, DC_NONCOL_GPU_CPU_SWITCH_NUM);
+    return value <= 0 ? DC_NONCOL_GPU_CPU_SWITCH_NUM : value > INT_MAX ? INT_MAX : (int)value;
+#else
 static int DC_GPU_Threshold(void)
 {
     long parsed = openmx_env_long_at(OPENMX_ENV_DC_GPU_THRESHOLD, DC_GPU_CPU_SWITCH_NUM);
@@ -109,6 +186,7 @@ static int DC_NonCol_GPU_Threshold(void)
     long parsed = openmx_env_long_at(OPENMX_ENV_DC_NONCOL_GPU_THRESHOLD, DC_NONCOL_GPU_CPU_SWITCH_NUM);
 
     return 0 < parsed && parsed <= INT_MAX ? (int)parsed : DC_NONCOL_GPU_CPU_SWITCH_NUM;
+#endif /* OPENMX_GPU_HIP */
 }
 
 static inline double DC_FermiWeight(double eval, double chemP, double beta, double max_x)
@@ -268,31 +346,230 @@ static void *DC_MallocArray(DCState *state, size_t count, size_t elem_size, cons
     return ptr;
 }
 
+#if OPENMX_GPU_HIP
+/* the GEMMul8 products of DC are off by default on AMD GPUs; the run
+   boundary resets the flag to this value, not to 0 */
+#ifdef __HIP_PLATFORM_AMD__
+#define DC_GPUSOLVER_GEMMUL8_DISABLED_DEFAULT 1
+#else
+#define DC_GPUSOLVER_GEMMUL8_DISABLED_DEFAULT 0
+#endif
 
+/* Once these monotonically growing workspaces have passed a memory
+   preflight, equal or smaller per-atom solves need no further query. */
 
+/* A slot starts on a 512-byte boundary like a hipMalloc'd matrix, so a
+   solve that reads it in place sees the operand alignment it had before. */
+#define DC_SCACHE_SLOT_ALIGN 64
 
+static int DC_GpuSolver_RankAllowed(DCState *state);
+static int DC_GpuSolver_GemmDisabled(DCState *state);
+static int DC_GpuSolver_EigenDisabled(DCState *state);
 
+void Divide_Conquer_Release_GPU_SCache(DCState *state)
+{
+    if (state->scache.d_arena != NULL) wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,state->scache.d_arena));
+    openmx_core_native_free(state->resources,state->scache.dim);
+    openmx_core_native_free(state->resources,state->scache.valid);
+    openmx_core_native_free(state->resources,state->scache.off);
+    memset(&state->scache, 0, sizeof(state->scache));
+}
+#endif /* OPENMX_GPU_HIP */
+/* Ranks sharing this node's device(s); conservative on multi-GPU nodes.
+   The split is collective, so the first call must be reached by every rank. */
+static int DC_NodeRanks(DCState *state)
+{
 
+    if (state->NodeRanks_ranks == 0) {
+        MPI_Comm node_comm = MPI_COMM_NULL;
 
+        MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm);
+        MPI_Comm_size(node_comm, &state->NodeRanks_ranks);
+        MPI_Comm_free(&node_comm);
+        if (state->NodeRanks_ranks < 1)
+            state->NodeRanks_ranks = 1;
+    }
 
+    return state->NodeRanks_ranks;
+}
+
+#if OPENMX_GPU_HIP
+static void DCCol_SCache_Prepare(DCState *state, int matomnum, const int *Msize, int scf_iter)
+{
+
+    size_t free_bytes = 0, total_bytes = 0, reserve = (size_t)4096 * 1024 * 1024;
+    size_t used = 0, budget;
+    int threshold = DC_GPU_Threshold(state);
+    /* collective on the first call, so it precedes every rank-local return */
+    int node_ranks = DC_NodeRanks(state);
+    int admitted = 0;
+
+    if (!openmx_env_flag_at(OPENMX_ENV_DC_GPU_S_CACHE, 1)) return;
+    reserve = openmx_env_mib_bytes_at(OPENMX_ENV_DC_GPU_S_CACHE_RESERVE_MB, reserve / (1024ULL * 1024ULL));
+    /* a rank that never runs the GPU solve (rank limit, or the path is off
+       for the rest of the run) holds no arena */
+    if (!DC_GpuSolver_RankAllowed(state) || DC_GpuSolver_GemmDisabled(state) || DC_GpuSolver_EigenDisabled(state)) {
+        Divide_Conquer_Release_GPU_SCache(state);
+        return;
+    }
+    if (state->scache.state == 1 && state->scache.matomnum == matomnum) {
+        int same = 1;
+        for (int a=1; a<=matomnum; a++)
+            if (state->scache.dim[a] != 0 && state->scache.dim[a] != Msize[a]) same = 0;
+        if (same) {
+            if (scf_iter <= 2) memset(state->scache.valid, 0, sizeof(int)*(size_t)(matomnum+1));
+            return;
+        }
+        Divide_Conquer_Release_GPU_SCache(state);
+    }
+    if (state->scache.state == -1) return;
+
+    state->scache.dim = (int*)openmx_core_native_malloc(state->resources,(size_t)matomnum+1,sizeof(int),1);
+    state->scache.valid = (int*)openmx_core_native_malloc(state->resources,(size_t)matomnum+1,sizeof(int),1);
+    state->scache.off = (size_t*)openmx_core_native_malloc(state->resources,(size_t)matomnum+1,sizeof(size_t),1);
+    if (state->scache.dim == NULL || state->scache.valid == NULL || state->scache.off == NULL)
+        DC_AbortWithMessage("Could not allocate DC GPU S-cache tables.");
+
+    if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
+        (void)hipGetLastError();
+        Divide_Conquer_Release_GPU_SCache(state);
+        state->scache.state = -1;
+        return;
+    }
+    budget = free_bytes > reserve ? (free_bytes-reserve)/(size_t)node_ranks : 0;
+    for (int a=1; a<=matomnum; a++) {
+        size_t elems = DC_CheckedMulCount((size_t)Msize[a], (size_t)Msize[a], "DC S-cache slot");
+        size_t bytes = DC_CheckedArrayBytes(elems, sizeof(double), "DC S-cache slot");
+        if (Msize[a] < threshold || bytes > budget || used*sizeof(double) > budget-bytes) continue;
+        state->scache.dim[a] = Msize[a];
+        state->scache.off[a] = used;
+        used += (elems + DC_SCACHE_SLOT_ALIGN - 1) / DC_SCACHE_SLOT_ALIGN * DC_SCACHE_SLOT_ALIGN;
+        admitted++;
+    }
+    if (used != 0 && OpenMX_Resource_GpuMalloc(state->resources,(void**)&state->scache.d_arena,used*sizeof(double)) != hipSuccess) {
+        /* the run goes on without the cache: no latched error may remain
+           for the next hipGetLastError() caller */
+        state->scache.d_arena = NULL;
+        (void)hipGetLastError();
+        Divide_Conquer_Release_GPU_SCache(state);
+        state->scache.state = -1;
+        return;
+    }
+    state->scache.matomnum = matomnum;
+    state->scache.arena_elems = used;
+    state->scache.state = 1;
+
+    if (0 < level_stdout && 0 < admitted) {
+        int myid = -1;
+
+        MPI_Comm_rank(mpi_comm_level1, &myid);
+        if (myid == Host_ID && 2 <= level_stdout) {
+            printf("<DC> GPU S-cache: rank %d keeps %d of %d cluster overlaps on the device (%.1f MiB)\n",
+                   myid, admitted, matomnum, (double)(used * sizeof(double)) / (1024.0 * 1024.0));
+            fflush(stdout);
+        }
+    }
+}
+
+static double *DCCol_SCache_Ptr(DCState *state, int Mc_AN, int n)
+{
+    if (state->scache.state != 1 || Mc_AN < 1 || state->scache.matomnum < Mc_AN ||
+        state->scache.dim[Mc_AN] != n) return NULL;
+    return state->scache.d_arena + state->scache.off[Mc_AN];
+}
+
+/* the slot of Mc_AN when it holds this geometry's transformed overlap */
+static const double *DCCol_SCache_ValidPtr(DCState *state, int Mc_AN, int n)
+{
+    double *slot = DCCol_SCache_Ptr(state, Mc_AN, n);
+
+    return (slot != NULL && state->scache.valid[Mc_AN]) ? slot : NULL;
+}
+#else
 /* Largest GEMM shape whose device-memory preflight already succeeded.  The
    GEMMul8/cuBLAS workspaces only grow when a larger shape arrives, so any
    solve within the approved shape cannot trigger a new allocation and may
    skip the cudaMemGetInfo query. */
 
-
-
-
 /* Device-resident cache of the per-atom transformed overlap U*lambda^-1/2
    (the S12 panels).  They are SCF-invariant after SCF_iter==2, so keeping
    them on the device removes one host repack and one full-matrix PCIe
    upload per atom per SCF iteration. */
-
-
-
+#endif /* OPENMX_GPU_HIP */
 
 static unsigned DC_EnvU32(int id, unsigned fallback)
 {
+#if OPENMX_GPU_HIP
+    const unsigned long long value = openmx_env_ulong_at(id, fallback);
+    return value > UINT_MAX ? UINT_MAX : (unsigned)value;
+}
+
+static int DC_EnvI32Any(int id1, int id2, int id3, int fallback)
+{
+    long value = openmx_env_long_at(id3, fallback);
+    value = openmx_env_long_at(id2, value);
+    value = openmx_env_long_at(id1, value);
+    return value < INT_MIN ? INT_MIN : value > INT_MAX ? INT_MAX : (int)value;
+}
+
+static int DC_GpuSolver_RankAllowed(DCState *state)
+{
+
+    if (!state->GpuSolver_RankAllowed_initialized) {
+        int      local_rank;
+        int      device_count = 1;
+        unsigned max_ranks;
+
+#ifdef __HIP_PLATFORM_AMD__
+        max_ranks = DC_EnvU32(OPENMX_ENV_EXT_DC_GPU_MAX_RANKS_PER_DEVICE, 4u);
+#else
+        max_ranks = DC_EnvU32(OPENMX_ENV_EXT_DC_GPU_MAX_RANKS_PER_DEVICE, 1024u);
+#endif
+        max_ranks = DC_EnvU32(OPENMX_ENV_DC_GPU_MAX_RANKS_PER_DEVICE, max_ranks);
+
+        local_rank = DC_EnvI32Any(OPENMX_ENV_EXT_OMPI_COMM_WORLD_LOCAL_RANK, OPENMX_ENV_EXT_MPI_LOCALRANKID, OPENMX_ENV_EXT_SLURM_LOCALID, -1);
+        if (local_rank < 0) {
+            MPI_Comm_rank(mpi_comm_level1, &local_rank);
+        }
+
+        if (hipGetDeviceCount(&device_count) != hipSuccess || device_count <= 0) {
+            device_count = 1;
+        }
+
+        state->GpuSolver_RankAllowed_allowed = (0 < max_ranks && (unsigned)(local_rank / device_count) < max_ranks);
+        state->GpuSolver_RankAllowed_initialized = 1;
+    }
+
+    return state->GpuSolver_RankAllowed_allowed;
+}
+
+static const char *DC_GpuSolver_HipblasStatusName(hipblasStatus_t status)
+{
+    if (status == HIPBLAS_STATUS_SUCCESS)
+        return "HIPBLAS_STATUS_SUCCESS";
+    if (status == HIPBLAS_STATUS_NOT_INITIALIZED)
+        return "HIPBLAS_STATUS_NOT_INITIALIZED";
+    if (status == HIPBLAS_STATUS_ALLOC_FAILED)
+        return "HIPBLAS_STATUS_ALLOC_FAILED";
+    if (status == HIPBLAS_STATUS_INVALID_VALUE)
+        return "HIPBLAS_STATUS_INVALID_VALUE";
+    if (status == HIPBLAS_STATUS_ARCH_MISMATCH)
+        return "HIPBLAS_STATUS_ARCH_MISMATCH";
+    if (status == HIPBLAS_STATUS_MAPPING_ERROR)
+        return "HIPBLAS_STATUS_MAPPING_ERROR";
+    if (status == HIPBLAS_STATUS_EXECUTION_FAILED)
+        return "HIPBLAS_STATUS_EXECUTION_FAILED";
+    if (status == HIPBLAS_STATUS_INTERNAL_ERROR)
+        return "HIPBLAS_STATUS_INTERNAL_ERROR";
+    if (status == HIPBLAS_STATUS_NOT_SUPPORTED)
+        return "HIPBLAS_STATUS_NOT_SUPPORTED";
+    if (status == HIPBLAS_STATUS_INTERNAL_ERROR)
+        return "HIPBLAS_STATUS_LICENSE_ERROR";
+    return "HIPBLAS_STATUS_ERROR";
+}
+
+static void DC_GpuSolver_DisableGemmPathHip(DCState *state, const char *where, hipError_t status);
+#else
     unsigned long long parsed = openmx_env_ulong_at(id, fallback);
 
     return parsed <= UINT_MAX ? (unsigned)parsed : fallback;
@@ -355,6 +632,7 @@ static const char *DC_GpuSolver_StatusName(cusolverStatus_t status)
 }
 
 static void DC_GpuSolver_DisableGemmPathCuda(DCState *state, const char *where, cudaError_t status);
+#endif /* OPENMX_GPU_HIP */
 
 static int DC_GpuSolver_GemmDisabled(DCState *state)
 {
@@ -370,6 +648,103 @@ static size_t DC_GpuSolver_Gemmul8ReserveBytes(void)
 {
     unsigned reserve_mib;
 
+#if OPENMX_GPU_HIP
+#ifdef __HIP_PLATFORM_AMD__
+    reserve_mib = DC_EnvU32(OPENMX_ENV_EXT_GEMMUL8_MIN_FREE_AFTER_MB, 64u);
+#else
+    reserve_mib = DC_EnvU32(OPENMX_ENV_EXT_GEMMUL8_MIN_FREE_AFTER_MB, 1536u);
+#endif
+    reserve_mib = DC_EnvU32(OPENMX_ENV_GEMMUL8_MIN_FREE_AFTER_MB, reserve_mib);
+
+    return (size_t)reserve_mib * (size_t)1024 * (size_t)1024;
+}
+
+static size_t DC_GpuSolver_HipblasReserveBytes(void)
+{
+    unsigned reserve_mib;
+
+#ifdef __HIP_PLATFORM_AMD__
+    reserve_mib = DC_EnvU32(OPENMX_ENV_EXT_CUBLAS_MIN_FREE_AFTER_MB, 64u);
+#else
+    reserve_mib = DC_EnvU32(OPENMX_ENV_EXT_CUBLAS_MIN_FREE_AFTER_MB, 3072u);
+#endif
+    reserve_mib = DC_EnvU32(OPENMX_ENV_CUBLAS_MIN_FREE_AFTER_MB, reserve_mib);
+
+    return (size_t)reserve_mib * (size_t)1024 * (size_t)1024;
+}
+
+static void DC_GpuSolver_ReleaseGemmScratch(DCState *state)
+{
+    DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
+
+    if (ctx->d_H != NULL) {
+        wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
+        ctx->d_H = NULL;
+    }
+    if (ctx->d_tmp != NULL) {
+        wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
+        ctx->d_tmp = NULL;
+    }
+    if (ctx->d_A != NULL) {
+        wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_A));
+        ctx->d_A = NULL;
+    }
+    if (ctx->d_C != NULL) {
+        wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_C));
+        ctx->d_C = NULL;
+    }
+}
+
+static void DC_GpuSolver_ReleaseTransformScratch(DCState *state)
+{
+    DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
+
+    if (ctx->d_H != NULL) {
+        wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
+        ctx->d_H = NULL;
+    }
+    if (ctx->d_tmp != NULL) {
+        wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
+        ctx->d_tmp = NULL;
+    }
+}
+
+static void DC_GpuSolver_ReleaseOverlapBuffer(DCState *state)
+{
+    DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
+
+    if (ctx->d_S != NULL) {
+        wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
+        ctx->d_S = NULL;
+    }
+    ctx->loaded_s_dim = 0;
+}
+
+static void DC_GpuSolver_Destroy(DCState *state);
+static void DCNonCol_GpuRelease(DCState *state, int keep_stage);
+
+/* Run-boundary reset (between -runtest/-runtestL inputs): drop every scratch
+   buffer and the overlap cache, all sized and indexed by the previous
+   system, and return the stream, the hipBLAS handle and the pinned staging
+   buffers too; the next GPU solve re-creates them on demand
+   (DC_GpuSolver_Init).  The S-cache is not part of the context and is
+   dropped on its own.  Idempotent. */
+static void Divide_Conquer_Release_GPU_Caches(DCState *state)
+{
+    DCNonCol_GpuRelease(state, 0);
+    DC_GpuSolver_Destroy(state);
+    Divide_Conquer_Release_GPU_SCache(state);
+
+    /* A memory admission failure belongs to the finished system: the next
+       input starts with the GPU paths enabled again (and the GEMMul8
+       products at their build default). */
+    state->gpusolver_gemm_disabled = 0;
+    state->gpusolver_gemmul8_disabled = DC_GPUSOLVER_GEMMUL8_DISABLED_DEFAULT;
+    state->gpusolver_eigen_disabled = 0;
+    state->gpusolver_approved_gemm_n = 0;
+    state->gpusolver_approved_gemm_num1 = 0;
+    state->gpusolver_native_approved = 0;
+#else
     reserve_mib = DC_EnvU32(OPENMX_ENV_EXT_GEMMUL8_MIN_FREE_AFTER_MB, 1536u);
     reserve_mib = DC_EnvU32(OPENMX_ENV_GEMMUL8_MIN_FREE_AFTER_MB, reserve_mib);
 
@@ -445,6 +820,7 @@ static void DC_GpuSolver_DisableEigenPathHost(DCState *state, const char *where,
             "needed %.3f MiB. Falling back to the CPU divide-conquer solve.\n",
             rank, where, (double)need_bytes / (1024.0 * 1024.0));
     fflush(stderr);
+#endif /* OPENMX_GPU_HIP */
 }
 
 static void DC_GpuSolver_DisableEigenPathInfo(DCState *state, const char *where, int32_t info)
@@ -454,10 +830,18 @@ static void DC_GpuSolver_DisableEigenPathInfo(DCState *state, const char *where,
     state->gpusolver_eigen_disabled = 1;
     state->gpusolver_gemm_disabled  = 1;
     openmx_gemmul8ReleaseWorkspaces();
+#if OPENMX_GPU_HIP
+    /* a failed MAGMA allocation can leave a latched HIP error behind */
+    (void)hipGetLastError();
 
     MPI_Comm_rank(mpi_comm_level1, &rank);
     fprintf(stderr,
+            "<DC> rank %d: MAGMA eigensolver failed in %s: magma_dsyevdx_gpu info=%d. "
+#else
+    MPI_Comm_rank(mpi_comm_level1, &rank);
+    fprintf(stderr,
             "<DC> rank %d: gpuSOLVER failed in %s: cusolverDnXsyevdx info=%d. "
+#endif
             "Falling back to the CPU divide-conquer solve.\n",
             rank, where, (int)info);
     fflush(stderr);
@@ -473,7 +857,11 @@ static void DC_GpuSolver_DisableEigenPathEigenpairs(DCState *state, const char *
 
     MPI_Comm_rank(mpi_comm_level1, &rank);
     fprintf(stderr,
+#if OPENMX_GPU_HIP
+            "<DC> rank %d: GPU solver returned %lld eigenpairs in %s, expected %d. "
+#else
             "<DC> rank %d: gpuSOLVER returned %lld eigenpairs in %s, expected %d. "
+#endif
             "Falling back to the CPU divide-conquer solve.\n",
             rank, (long long)h_meig, where, maxn);
     fflush(stderr);
@@ -495,11 +883,44 @@ static size_t DC_GpuSolver_EstimateGemmul8WorkspaceBytes(int m, int n, int k)
     return DC_CheckedArrayBytes(max_elems, sizeof(double) * (size_t)20, "GEMMul8 workspace estimate");
 }
 
+#if OPENMX_GPU_HIP
+static int DC_GpuSolver_HasHipblasMemoryForSolve(DCState *state, const char *where)
+{
+    size_t      reserve_bytes;
+    size_t      free_bytes = 0, total_bytes = 0;
+    OpenMXGpuError status;
+    int         rank = -1;
+
+    if (DC_GpuSolver_GemmDisabled(state)) {
+        return 0;
+    }
+
+    if (state->gpusolver_native_approved) {
+        return 1;
+    }
+
+    reserve_bytes = DC_GpuSolver_HipblasReserveBytes();
+    status        = OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes);
+    if (status != hipSuccess) {
+        DC_GpuSolver_DisableGemmPathHip(state, "hipMemGetInfo(native hipBLAS preflight)", status);
+        return 0;
+    }
+
+    if (free_bytes < reserve_bytes) {
+        state->gpusolver_gemm_disabled = 1;
+        state->gpusolver_eigen_disabled = 1;
+        openmx_gemmul8ReleaseWorkspaces();
+
+        MPI_Comm_rank(mpi_comm_level1, &rank);
+        fprintf(stderr,
+                "<DC> rank %d: native hipBLAS is also unsafe before %s; "
+                "GPU free %.3f MiB / total %.3f MiB, reserve %.3f MiB. "
+#else
 static int DC_GpuSolver_HasCublasMemoryForSolve(DCState *state, const char *where)
 {
     size_t      reserve_bytes;
     size_t      free_bytes = 0, total_bytes = 0;
-    cudaError_t status;
+    OpenMXGpuError status;
     int         rank = -1;
 
     if (DC_GpuSolver_GemmDisabled(state)) {
@@ -526,6 +947,7 @@ static int DC_GpuSolver_HasCublasMemoryForSolve(DCState *state, const char *wher
         fprintf(stderr,
                 "<DC> rank %d: native cuBLAS is also unsafe before %s; "
                 "CUDA free %.3f MiB / total %.3f MiB, reserve %.3f MiB. "
+#endif /* OPENMX_GPU_HIP */
                 "Falling back to the CPU divide-conquer Hamiltonian solve.\n",
                 rank, where, (double)free_bytes / (1024.0 * 1024.0),
                 (double)total_bytes / (1024.0 * 1024.0), (double)reserve_bytes / (1024.0 * 1024.0));
@@ -541,7 +963,7 @@ static int DC_GpuSolver_PrepareGemmBackendForSolve(DCState *state, int n, int nu
 {
     size_t      reserve_bytes, estimate_bytes, estimate2;
     size_t      free_bytes = 0, total_bytes = 0;
-    cudaError_t status;
+    OpenMXGpuError status;
     int         rank = -1;
 
     if (DC_GpuSolver_GemmDisabled(state)) {
@@ -549,10 +971,18 @@ static int DC_GpuSolver_PrepareGemmBackendForSolve(DCState *state, int n, int nu
     }
 
     if (state->gpusolver_gemmul8_disabled) {
+#if OPENMX_GPU_HIP
+        return DC_GpuSolver_HasHipblasMemoryForSolve(state, "DC Hamiltonian GEMM");
+    }
+
+    if (n <= state->gpusolver_approved_gemm_n &&
+        num1 <= state->gpusolver_approved_gemm_num1) {
+#else
         return DC_GpuSolver_HasCublasMemoryForSolve(state, "DC Hamiltonian GEMM");
     }
 
     if (n <= state->gpusolver_approved_gemm_n && num1 <= state->gpusolver_approved_gemm_num1) {
+#endif
         return 1;
     }
 
@@ -564,8 +994,12 @@ static int DC_GpuSolver_PrepareGemmBackendForSolve(DCState *state, int n, int nu
     }
 
     status = OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes);
-    if (status != cudaSuccess) {
+    if (status != OPENMX_GPU_SUCCESS) {
+#if OPENMX_GPU_HIP
+        DC_GpuSolver_DisableGemmPathHip(state, "hipMemGetInfo(GEMM preflight)", status);
+#else
         DC_GpuSolver_DisableGemmPathCuda(state, "cudaMemGetInfo(GEMM preflight)", status);
+#endif
         return 0;
     }
 
@@ -574,6 +1008,17 @@ static int DC_GpuSolver_PrepareGemmBackendForSolve(DCState *state, int n, int nu
         openmx_gemmul8ReleaseWorkspaces();
 
         MPI_Comm_rank(mpi_comm_level1, &rank);
+#if OPENMX_GPU_HIP
+        fprintf(stderr,
+                "<DC> rank %d: GEMMul8 is unsafe before DC Hamiltonian GEMM; "
+                "estimated GEMMul8 workspace %.3f MiB, "
+                "GPU free %.3f MiB / total %.3f MiB, reserve %.3f MiB. "
+                "Trying native hipBLAS instead.\n",
+                rank, (double)estimate_bytes / (1024.0 * 1024.0), (double)free_bytes / (1024.0 * 1024.0),
+                (double)total_bytes / (1024.0 * 1024.0), (double)reserve_bytes / (1024.0 * 1024.0));
+        fflush(stderr);
+        return DC_GpuSolver_HasHipblasMemoryForSolve(state, "DC Hamiltonian GEMM");
+#else
         if (2 <= level_stdout) {
             fprintf(stderr,
                     "<DC> rank %d: GEMMul8 is unsafe before DC Hamiltonian GEMM; "
@@ -585,6 +1030,7 @@ static int DC_GpuSolver_PrepareGemmBackendForSolve(DCState *state, int n, int nu
             fflush(stderr);
         }
         return DC_GpuSolver_HasCublasMemoryForSolve(state, "DC Hamiltonian GEMM");
+#endif
     }
 
     if (state->gpusolver_approved_gemm_n < n)
@@ -594,7 +1040,7 @@ static int DC_GpuSolver_PrepareGemmBackendForSolve(DCState *state, int n, int nu
     return 1;
 }
 
-static void DC_GpuSolver_DisableGemmPath(DCState *state, const char *where, const char *backend, cublasStatus_t status, int m, int n,
+static void DC_GpuSolver_DisableGemmPath(DCState *state, const char *where, const char *backend, OpenMXBlasStatus status, int m, int n,
                                         int k)
 {
     int rank = -1;
@@ -603,14 +1049,35 @@ static void DC_GpuSolver_DisableGemmPath(DCState *state, const char *where, cons
     state->gpusolver_eigen_disabled = 1;
     openmx_gemmul8ReleaseWorkspaces();
 
+#if OPENMX_GPU_HIP
+    /* pop any latched HIP error: this path recovers by falling back to the
+       CPU, so the error must not linger for the next hipGetLastError() caller */
+#else
     /* pop any latched CUDA error: this path recovers by falling back to the
        CPU, so the error must not linger for the next cudaGetLastError() caller */
-    (void)cudaGetLastError();
+#endif
+    (void)OpenMXGpuGetLastError();
 
     MPI_Comm_rank(mpi_comm_level1, &rank);
     fprintf(stderr,
             "<DC> rank %d: %s failed in %s for GEMM(m=%d,n=%d,k=%d): %s (%d). "
             "Falling back to the CPU divide-conquer Hamiltonian solve.\n",
+#if OPENMX_GPU_HIP
+            rank, backend, where, m, n, k, DC_GpuSolver_HipblasStatusName(status), (int)status);
+    fflush(stderr);
+}
+
+static void DC_GpuSolver_DisableGemmPathHip(DCState *state, const char *where, hipError_t status)
+{
+    int rank = -1;
+
+    state->gpusolver_gemm_disabled = 1;
+    state->gpusolver_eigen_disabled = 1;
+    openmx_gemmul8ReleaseWorkspaces();
+
+    /* pop any latched HIP error: this path recovers by falling back to the
+       CPU, so the error must not linger for the next hipGetLastError() caller */
+#else
             rank, backend, where, m, n, k, DC_GpuSolver_CublasStatusName(status), (int)status);
     fflush(stderr);
 }
@@ -625,21 +1092,22 @@ static void DC_GpuSolver_DisableGemmPathCuda(DCState *state, const char *where, 
 
     /* pop any latched CUDA error: this path recovers by falling back to the
        CPU, so the error must not linger for the next cudaGetLastError() caller */
-    (void)cudaGetLastError();
+#endif /* OPENMX_GPU_HIP */
+    (void)OpenMXGpuGetLastError();
 
     MPI_Comm_rank(mpi_comm_level1, &rank);
     fprintf(stderr,
             "<DC> rank %d: %s failed in the GPU divide-conquer solve: %s (%d). "
             "Falling back to the CPU path.\n",
-            rank, where, cudaGetErrorString(status), (int)status);
+            rank, where, OpenMXGpuGetErrorString(status), (int)status);
     fflush(stderr);
 }
 
-static int DC_GpuSolver_TryGpuDgemm(DCState *state, cublasHandle_t handle, cublasOperation_t transa, cublasOperation_t transb, int m,
+static int DC_GpuSolver_TryGpuDgemm(DCState *state, OpenMXBlasHandle handle, OpenMXBlasOperation transa, OpenMXBlasOperation transb, int m,
                                    int n, int k, const double *alpha, const double *A, int lda, const double *B,
                                    int ldb, const double *beta, double *C, int ldc, const char *where)
 {
-    cublasStatus_t status;
+    OpenMXBlasStatus status;
     int            rank = -1;
 
     if (DC_GpuSolver_GemmDisabled(state)) {
@@ -648,7 +1116,7 @@ static int DC_GpuSolver_TryGpuDgemm(DCState *state, cublasHandle_t handle, cubla
 
     if (!state->gpusolver_gemmul8_disabled) {
         status = openmx_gemmul8Dgemm(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-        if (status == CUBLAS_STATUS_SUCCESS) {
+        if (status == OPENMX_BLAS_SUCCESS) {
             return 1;
         }
 
@@ -656,6 +1124,15 @@ static int DC_GpuSolver_TryGpuDgemm(DCState *state, cublasHandle_t handle, cubla
         openmx_gemmul8ReleaseWorkspaces();
 
         MPI_Comm_rank(mpi_comm_level1, &rank);
+#if OPENMX_GPU_HIP
+        fprintf(stderr,
+                "<DC> rank %d: GEMMul8 failed in %s for GEMM(m=%d,n=%d,k=%d): %s (%d). "
+                "Retrying this DC Hamiltonian solve with native hipBLAS.\n",
+                rank, where, m, n, k, DC_GpuSolver_HipblasStatusName(status), (int)status);
+        fflush(stderr);
+
+        if (!DC_GpuSolver_HasHipblasMemoryForSolve(state, where)) {
+#else
         if (2 <= level_stdout) {
             fprintf(stderr,
                     "<DC> rank %d: GEMMul8 failed in %s for GEMM(m=%d,n=%d,k=%d): %s (%d). "
@@ -665,15 +1142,20 @@ static int DC_GpuSolver_TryGpuDgemm(DCState *state, cublasHandle_t handle, cubla
         }
 
         if (!DC_GpuSolver_HasCublasMemoryForSolve(state, where)) {
+#endif
             return 0;
         }
     }
 
-    status = cublasDgemm(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-    if (status == CUBLAS_STATUS_SUCCESS) {
+    status = OpenMXBlasDgemm(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+    if (status == OPENMX_BLAS_SUCCESS) {
         return 1;
     }
 
+#if OPENMX_GPU_HIP
+    DC_GpuSolver_DisableGemmPath(state, where, "native hipBLAS", status, m, n, k);
+    return 0;
+#else
     DC_GpuSolver_DisableGemmPath(state, where, "native cuBLAS", status, m, n, k);
     return 0;
 }
@@ -686,25 +1168,6 @@ static int DCCol_SCache_Enabled(void)
 static size_t DCCol_SCache_ReserveBytes(void)
 {
     return (size_t)DC_EnvU32(OPENMX_ENV_DC_GPU_S_CACHE_RESERVE_MB, 4096u) * (size_t)1024 * (size_t)1024;
-}
-
-/* Ranks sharing this node's device(s); conservative on multi-GPU nodes.
-   The split is collective, so the first call must be reached by every rank. */
-static int DC_NodeRanks(DCState *state)
-{
-
-
-    if (state->NodeRanks_ranks == 0) {
-        MPI_Comm node_comm = MPI_COMM_NULL;
-
-        MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm);
-        MPI_Comm_size(node_comm, &state->NodeRanks_ranks);
-        MPI_Comm_free(&node_comm);
-        if (state->NodeRanks_ranks < 1)
-            state->NodeRanks_ranks = 1;
-    }
-
-    return state->NodeRanks_ranks;
 }
 
 static void DCCol_SCache_FreeHostTables(DCState *state)
@@ -839,6 +1302,7 @@ static void DCCol_SCache_Prepare(DCState *state, int matomnum, const int *Msize,
             fflush(stdout);
         }
     }
+#endif /* OPENMX_GPU_HIP */
 }
 
 static void DC_GpuSolver_Destroy(DCState *state)
@@ -846,15 +1310,23 @@ static void DC_GpuSolver_Destroy(DCState *state)
     DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
 
     if (ctx->d_S != NULL)
-        wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
+        OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
     if (ctx->d_H != NULL)
-        wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
+        OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
     if (ctx->d_tmp != NULL)
-        wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
+        OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
     if (ctx->d_A != NULL)
-        wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_A));
+        OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_A));
     if (ctx->d_C != NULL)
-        wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_C));
+        OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_C));
+#if OPENMX_GPU_HIP
+    if (ctx->h_matrix != NULL)
+        wait_hipfunc(OpenMX_Resource_HostFree(state->resources,ctx->h_matrix));
+    if (ctx->hipblas != NULL)
+        OpenMXBlasWait(OpenMX_Resource_BlasDestroy(state->resources,ctx->hipblas));
+    if (ctx->stream != NULL)
+        wait_hipfunc(OpenMX_Resource_StreamDestroy(state->resources,ctx->stream));
+#else
     if (ctx->d_W != NULL)
         wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_W));
     if (ctx->d_info != NULL)
@@ -873,12 +1345,32 @@ static void DC_GpuSolver_Destroy(DCState *state)
         wait_cudafunc(OpenMX_Resource_StreamDestroy(state->resources,ctx->stream));
 
     Divide_Conquer_Release_GPU_SCache(state);
+#endif /* OPENMX_GPU_HIP */
 
     memset(ctx, 0, sizeof(*ctx));
     ctx->device_id    = -1;
     ctx->loaded_s_dim = 0;
 }
 
+#if OPENMX_GPU_HIP
+/* Stream and hipBLAS handle, created on demand (also after the run-boundary
+   release); a failure turns the GPU solve off, the caller falls back. */
+static int DC_GpuSolver_Init(DCState *state)
+{
+    DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
+    int            current_device;
+    hipError_t     hip_status;
+    hipblasStatus_t blas_status;
+
+    hip_status = hipGetDevice(&current_device);
+    if (hip_status != hipSuccess) {
+        DC_GpuSolver_DisableGemmPathHip(state, "hipGetDevice", hip_status);
+        return 0;
+    }
+
+    if (ctx->initialized && ctx->device_id == current_device) {
+        return 1;
+#else
 static void DC_GpuSolver_Init(DCState *state)
 {
     DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
@@ -888,27 +1380,77 @@ static void DC_GpuSolver_Init(DCState *state)
 
     if (ctx->initialized && ctx->device_id == current_device) {
         return;
+#endif /* OPENMX_GPU_HIP */
     }
 
     if (ctx->initialized) {
         DC_GpuSolver_Destroy(state);
     }
 
+#if OPENMX_GPU_HIP
+    hip_status = OpenMX_Resource_StreamCreate(state->resources,&ctx->stream,hipStreamNonBlocking);
+    if (hip_status != hipSuccess) {
+        ctx->stream = NULL;
+        DC_GpuSolver_DisableGemmPathHip(state, "hipStreamCreateWithFlags", hip_status);
+        DC_GpuSolver_Destroy(state);
+        return 0;
+    }
+    blas_status = OpenMX_Resource_BlasCreate(state->resources,&ctx->hipblas);
+    if (blas_status != HIPBLAS_STATUS_SUCCESS) {
+        ctx->hipblas = NULL;
+    } else {
+        blas_status = hipblasSetStream(ctx->hipblas, ctx->stream);
+    }
+    if (blas_status != HIPBLAS_STATUS_SUCCESS) {
+        DC_GpuSolver_DisableGemmPath(state, "the solver setup", "hipblasCreate/hipblasSetStream", blas_status, 0, 0, 0);
+        DC_GpuSolver_Destroy(state);
+        return 0;
+    }
+#else
     wait_cudafunc(OpenMX_Resource_StreamCreate(state->resources,&ctx->stream,cudaStreamNonBlocking));
     OpenMXBlasWait(OpenMX_Resource_BlasCreate(state->resources,&ctx->cublas));
     OpenMXSolverWait(OpenMX_Resource_SolverCreate(state->resources,&ctx->gpusolver));
     OpenMXBlasWait(cublasSetStream(ctx->cublas, ctx->stream));
     OpenMXSolverWait(cusolverDnSetStream(ctx->gpusolver, ctx->stream));
+#endif
 
     ctx->initialized  = 1;
     ctx->device_id    = current_device;
     ctx->loaded_s_dim = 0;
+#if OPENMX_GPU_HIP
+    return 1;
 }
 
+/* The pinned staging buffer and the capacity of the device matrices.
+   Growing frees every device matrix, and DC_GpuSolver_AllocMatrix always
+   allocates matrix_dim x matrix_dim, so a buffer that exists fits any
+   atom up to matrix_dim (an overlap reloaded for a smaller atom must not
+   be taken as large enough for the next one). */
+#else
+}
+#endif
 static int DC_GpuSolver_EnsureMatrixCapacity(DCState *state, int num)
 {
     DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
     size_t         matrix_bytes;
+#if OPENMX_GPU_HIP
+    hipError_t    hip_status;
+
+    if (num <= 0) {
+        DC_AbortWithMessage("Invalid matrix size in DC_GpuSolver_EnsureMatrixCapacity.");
+    }
+
+    if (!DC_GpuSolver_Init(state)) {
+        return 0;
+    }
+
+    if (num <= ctx->matrix_dim && ctx->h_matrix != NULL) {
+        return 1;
+    }
+
+    DC_GpuSolver_ReleaseOverlapBuffer(state);
+    DC_GpuSolver_ReleaseGemmScratch(state);
+#else
     cudaError_t    cuda_status;
 
     if (num <= 0) {
@@ -959,14 +1501,24 @@ static int DC_GpuSolver_EnsureMatrixCapacity(DCState *state, int num)
         ctx->h_work       = NULL;
         ctx->h_work_bytes = 0;
     }
+#endif /* OPENMX_GPU_HIP */
     if (ctx->h_matrix != NULL) {
-        wait_cudafunc(OpenMX_Resource_HostFree(state->resources,ctx->h_matrix));
+        OpenMXGpuWait(OpenMX_Resource_HostFree(state->resources,ctx->h_matrix));
         ctx->h_matrix = NULL;
     }
 
     ctx->matrix_dim   = 0;
     ctx->loaded_s_dim = 0;
 
+#if OPENMX_GPU_HIP
+    matrix_bytes = DC_CheckedArrayBytes(DC_CheckedMulCount((size_t)num, (size_t)num, "GPU solver dense matrix"),
+                                        sizeof(double), "GPU solver dense matrix");
+
+    hip_status = OpenMX_Resource_HostAlloc(state->resources,(void **)&ctx->h_matrix,matrix_bytes,0);
+    if (hip_status != hipSuccess) {
+        ctx->h_matrix = NULL;
+        DC_GpuSolver_DisableGemmPathHip(state, "hipHostMalloc(h_matrix)", hip_status);
+#else
     matrix_bytes = DC_CheckedArrayBytes(DC_CheckedMulCount((size_t)num, (size_t)num, "GPUSOLVER dense matrix"),
                                         sizeof(double), "GPUSOLVER dense matrix");
 
@@ -1015,6 +1567,7 @@ static int DC_GpuSolver_EnsureMatrixCapacity(DCState *state, int num)
     cuda_status = OpenMX_Resource_HostAlloc(state->resources,(void **)&ctx->h_matrix,matrix_bytes,0);
     if (cuda_status != cudaSuccess) {
         DC_GpuSolver_DisableGemmPathCuda(state, "cudaMallocHost(h_matrix)", cuda_status);
+#endif /* OPENMX_GPU_HIP */
         DC_GpuSolver_Destroy(state);
         return 0;
     }
@@ -1024,6 +1577,44 @@ static int DC_GpuSolver_EnsureMatrixCapacity(DCState *state, int num)
     return 1;
 }
 
+#if OPENMX_GPU_HIP
+/* *d_matrix becomes a matrix_dim x matrix_dim device matrix (kept if it
+   exists); on failure the GPU path is off and the context is gone. */
+static int DC_GpuSolver_AllocMatrix(DCState *state, double **d_matrix, const char *where)
+{
+    DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
+    size_t         matrix_bytes;
+    hipError_t    hip_status;
+
+    if (*d_matrix != NULL) {
+        return 1;
+    }
+    if (ctx->matrix_dim <= 0) {
+        DC_AbortWithMessage("DC_GpuSolver_AllocMatrix called before DC_GpuSolver_EnsureMatrixCapacity.");
+    }
+
+    matrix_bytes = DC_CheckedArrayBytes(DC_CheckedMulCount((size_t)ctx->matrix_dim, (size_t)ctx->matrix_dim,
+                                                           "GPU solver dense matrix"),
+                                        sizeof(double), "GPU solver dense matrix");
+
+    hip_status = OpenMX_Resource_GpuMalloc(state->resources,(void **)d_matrix,matrix_bytes);
+    if (hip_status != hipSuccess) {
+        *d_matrix = NULL;
+        DC_GpuSolver_DisableGemmPathHip(state, where, hip_status);
+        DC_GpuSolver_Destroy(state);
+        return 0;
+    }
+    return 1;
+}
+
+static int DC_GpuSolver_EnsureGemmCapacity(DCState *state, int num)
+{
+    DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
+
+    return DC_GpuSolver_EnsureMatrixCapacity(state, num) && DC_GpuSolver_AllocMatrix(state, &ctx->d_H, "hipMalloc(d_H)") &&
+           DC_GpuSolver_AllocMatrix(state, &ctx->d_tmp, "hipMalloc(d_tmp)") &&
+           DC_GpuSolver_AllocMatrix(state, &ctx->d_A, "hipMalloc(d_A)");
+#else
 static int DC_GpuSolver_EnsureWorkspace(DCState *state, int m, int maxn, double *d_A, const char *where)
 {
     DCGpuSolverCtx *    ctx   = &state->gpusolver_ctx;
@@ -1109,10 +1700,33 @@ static int DC_GpuSolver_EnsureWorkspace(DCState *state, int m, int maxn, double 
     }
 
     return 1;
+#endif /* OPENMX_GPU_HIP */
 }
 
 static int DC_GpuSolver_Eigen(DCState *state, double *d_A, int m, int maxn, double *W, const char *where)
 {
+#if OPENMX_GPU_HIP
+    DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
+    int             info;
+    int             mout = 0;
+    hipError_t     hip_status;
+
+    if (m <= 0 || maxn <= 0 || maxn > m || d_A == NULL || W == NULL) {
+        DC_AbortWithMessage("Invalid eigensolver arguments in DC_GpuSolver_Eigen.");
+    }
+
+    if (DC_GpuSolver_EigenDisabled(state) || !DC_GpuSolver_Init(state)) {
+        return 0;
+    }
+
+    hip_status = hipStreamSynchronize(ctx->stream);
+    if (hip_status != hipSuccess) {
+        DC_GpuSolver_DisableGemmPathHip(state, "hipStreamSynchronize(MAGMA eigensolver input)", hip_status);
+        return 0;
+    }
+
+    info = openmx_magma_dsyevdx_gpu(m, maxn, d_A, W, &mout);
+#else
     DCGpuSolverCtx *    ctx   = &state->gpusolver_ctx;
     cusolverEigMode_t  jobz  = CUSOLVER_EIG_MODE_VECTOR;
     cublasFillMode_t   uplo  = CUBLAS_FILL_MODE_LOWER;
@@ -1151,23 +1765,35 @@ static int DC_GpuSolver_Eigen(DCState *state, double *d_A, int m, int maxn, doub
         DC_GpuSolver_DisableGemmPathCuda(state, "cudaStreamSynchronize(gpuSOLVER)", cuda_status);
         return 0;
     }
-
+#endif /* OPENMX_GPU_HIP */
     if (info != 0) {
         DC_GpuSolver_DisableEigenPathInfo(state, where, info);
         return 0;
     }
+#if OPENMX_GPU_HIP
+    if (mout != maxn) {
+        DC_GpuSolver_DisableEigenPathEigenpairs(state, where, (int64_t)mout, maxn);
+#else
     if (h_meig != (int64_t)maxn) {
         DC_GpuSolver_DisableEigenPathEigenpairs(state, where, h_meig, maxn);
+#endif
         return 0;
     }
 
     return 1;
 }
 
+#if OPENMX_GPU_HIP
+/* The host matrices are row-contiguous, so staging them row by row into
+   the pinned buffer is a plain streaming copy; the transpose that
+   column-major hipBLAS and MAGMA need is done on the device instead
+   (DC_GpuSolver_DeviceTranspose), which is bitwise-exact data movement. */
+#else
 /* The host matrices are row-contiguous, so staging them row by row is a
    plain streaming copy; the strided transpose that column-major cuBLAS needs
    is done on the device instead (DC_GpuSolver_DeviceTranspose), which is
    bitwise-exact data movement. */
+#endif
 static void DCCol_GpuSolver_PackRows(int n, double **src, double *dst)
 {
     int j;
@@ -1186,30 +1812,79 @@ static void DCCol_GpuSolver_UnpackRows(int n_rows, int n_cols, const double *src
     }
 }
 
+#if OPENMX_GPU_HIP
+/* d_out (rows_out x cols_out, column-major, ld_out) = transpose of d_in
+   (cols_out x rows_out, column-major, ld_in).  geam in its in-place-B mode
+   (B == C, transb == N) with beta == 0 never reads the old contents of
+   d_out (checked on gfx1200 with d_out filled with NaN). */
+#else
 /* d_out (rows_out x cols_out, column-major, ld_out) = transpose of d_in
    (cols_out x rows_out, column-major, ld_in).  Uses the documented cuBLAS
    geam in-place-B mode (B == C, transb == N) with beta == 0 so no second
    input buffer is referenced. */
+#endif
 static int DC_GpuSolver_DeviceTranspose(DCState *state, int rows_out, int cols_out, const double *d_in, int ld_in, double *d_out,
                                         int ld_out, const char *where)
 {
     double         alpha = 1.0;
     double         beta  = 0.0;
-    cublasStatus_t status;
+    OpenMXBlasStatus status;
 
+#if OPENMX_GPU_HIP
+    status = hipblasDgeam(state->gpusolver_ctx.hipblas, HIPBLAS_OP_T, HIPBLAS_OP_N, rows_out, cols_out, &alpha, d_in,
+                          ld_in, &beta, d_out, ld_out, d_out, ld_out);
+    if (status != HIPBLAS_STATUS_SUCCESS) {
+        DC_GpuSolver_DisableGemmPath(state, where, "hipblasDgeam", status, rows_out, cols_out, 0);
+#else
     status = cublasDgeam(state->gpusolver_ctx.cublas, CUBLAS_OP_T, CUBLAS_OP_N, rows_out, cols_out, &alpha, d_in, ld_in,
                          &beta, d_out, ld_out, d_out, ld_out);
     if (status != CUBLAS_STATUS_SUCCESS) {
         DC_GpuSolver_DisableGemmPath(state, where, "cublasDgeam", status, rows_out, cols_out, 0);
+#endif
         return 0;
     }
 
     return 1;
 }
 
+#if OPENMX_GPU_HIP
+/* rows of a host matrix -> column-major device matrix d_out, through the
+   pinned buffer and the device scratch d_scratch */
+static int DCCol_GpuSolver_UploadMatrix(DCState *state, int n, double **src, double *d_scratch, double *d_out, const char *where)
+{
+    DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
+    hipError_t      hip_status;
+
+    DCCol_GpuSolver_PackRows(n, src, ctx->h_matrix);
+    hip_status = hipMemcpyAsync(d_scratch, ctx->h_matrix, sizeof(double) * (size_t)n * (size_t)n,
+                                hipMemcpyHostToDevice, ctx->stream);
+    if (hip_status != hipSuccess) {
+        DC_GpuSolver_DisableGemmPathHip(state, where, hip_status);
+        return 0;
+    }
+
+    return DC_GpuSolver_DeviceTranspose(state, n, n, d_scratch, n, d_out, n, where);
+}
+#endif
 static int DCCol_GpuSolver_LoadTransformedOverlap(DCState *state, int n, double **S_DC)
 {
     DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
+#if OPENMX_GPU_HIP
+    hipError_t      hip_status;
+
+    if (!DC_GpuSolver_EnsureMatrixCapacity(state, n) || !DC_GpuSolver_AllocMatrix(state, &ctx->d_S, "hipMalloc(d_S)") ||
+        !DC_GpuSolver_AllocMatrix(state, &ctx->d_tmp, "hipMalloc(d_tmp)")) {
+        return 0;
+    }
+
+    if (!DCCol_GpuSolver_UploadMatrix(state, n, S_DC, ctx->d_tmp, ctx->d_S, "transformed overlap staging")) {
+        return 0;
+    }
+    /* h_matrix is restaged by the Hamiltonian solve */
+    hip_status = hipStreamSynchronize(ctx->stream);
+    if (hip_status != hipSuccess) {
+        DC_GpuSolver_DisableGemmPathHip(state, "hipStreamSynchronize(transformed overlap)", hip_status);
+#else
     size_t         matrix_bytes;
     cudaError_t    cuda_status;
 
@@ -1232,6 +1907,7 @@ static int DCCol_GpuSolver_LoadTransformedOverlap(DCState *state, int n, double 
     cuda_status = cudaStreamSynchronize(ctx->stream);
     if (cuda_status != cudaSuccess) {
         DC_GpuSolver_DisableGemmPathCuda(state, "cudaStreamSynchronize(transformed overlap)", cuda_status);
+#endif /* OPENMX_GPU_HIP */
         return 0;
     }
 
@@ -1239,9 +1915,88 @@ static int DCCol_GpuSolver_LoadTransformedOverlap(DCState *state, int n, double 
     return 1;
 }
 
+#if OPENMX_GPU_HIP
+/* Refresh Mc_AN's S-cache slot from the overlap just staged in ctx->d_S.
+   *d_S_use is the slot for the solve to read in place, or NULL when the
+   atom has no slot (the solve then uses, and reloads, ctx->d_S). */
+static int DCCol_SCache_Store(DCState *state, int Mc_AN, int n, const double **d_S_use)
+{
+    DCGpuSolverCtx *ctx  = &state->gpusolver_ctx;
+    double *        slot = DCCol_SCache_Ptr(state, Mc_AN, n);
+    hipError_t      hip_status;
+
+    *d_S_use = NULL;
+    if (slot == NULL) {
+        return 1;
+    }
+
+    hip_status = hipMemcpyAsync(slot, ctx->d_S, sizeof(double) * (size_t)n * (size_t)n, hipMemcpyDeviceToDevice,
+                                ctx->stream);
+    if (hip_status != hipSuccess) {
+        state->scache.valid[Mc_AN] = 0;
+        DC_GpuSolver_DisableGemmPathHip(state, "hipMemcpyAsync(S-cache refresh)", hip_status);
+        return 0;
+    }
+
+    state->scache.valid[Mc_AN] = 1;
+    *d_S_use = slot;
+    return 1;
+}
+#endif /* OPENMX_GPU_HIP */
 static int DCCol_GpuSolver_DiagonalizeOverlap(DCState *state, int n, double **S_DC, double *ko)
 {
     DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
+#if OPENMX_GPU_HIP
+    hipError_t      hip_status;
+
+    if (!DC_GpuSolver_EnsureMatrixCapacity(state, n) || !DC_GpuSolver_AllocMatrix(state, &ctx->d_S, "hipMalloc(d_S)") ||
+        !DC_GpuSolver_AllocMatrix(state, &ctx->d_tmp, "hipMalloc(d_tmp)")) {
+        return 0;
+    }
+    ctx->loaded_s_dim = 0;
+
+    if (!DCCol_GpuSolver_UploadMatrix(state, n, S_DC, ctx->d_tmp, ctx->d_S, "overlap staging")) {
+        return 0;
+    }
+    /* MAGMA gets the room of the staging scratch */
+    hip_status = hipStreamSynchronize(ctx->stream);
+    if (hip_status != hipSuccess) {
+        DC_GpuSolver_DisableGemmPathHip(state, "hipStreamSynchronize(overlap staging)", hip_status);
+        return 0;
+    }
+    DC_GpuSolver_ReleaseTransformScratch(state);
+
+    if (!DC_GpuSolver_Eigen(state, ctx->d_S, n, n, ko + 1, "overlap diagonalization")) {
+        return 0;
+    }
+
+    if (!DC_GpuSolver_AllocMatrix(state, &ctx->d_tmp, "hipMalloc(d_tmp)") ||
+        !DC_GpuSolver_DeviceTranspose(state, n, n, ctx->d_S, n, ctx->d_tmp, n, "overlap eigenvector readback")) {
+        return 0;
+    }
+    hip_status = hipMemcpyAsync(ctx->h_matrix, ctx->d_tmp, sizeof(double) * (size_t)n * (size_t)n,
+                                hipMemcpyDeviceToHost, ctx->stream);
+    if (hip_status != hipSuccess) {
+        DC_GpuSolver_DisableGemmPathHip(state, "hipMemcpyAsync(overlap eigenvectors)", hip_status);
+        return 0;
+    }
+    hip_status = hipStreamSynchronize(ctx->stream);
+    if (hip_status != hipSuccess) {
+        DC_GpuSolver_DisableGemmPathHip(state, "hipStreamSynchronize(overlap diagonalization)", hip_status);
+        return 0;
+    }
+
+    DCCol_GpuSolver_UnpackRows(n, n, ctx->h_matrix, S_DC);
+    return 1;
+}
+
+/* d_S_use == NULL means "use the overlap staged in ctx->d_S by
+   LoadTransformedOverlap"; that copy makes room for MAGMA and is reloaded
+   from the host S_DC afterwards.  Otherwise d_S_use is the resident copy in
+   the S-cache arena, read in place, and S_DC is not used. */
+static int DCCol_GpuSolver_SolveHamiltonian(DCState *state, int n, int p_min, const double *d_S_use, double **S_DC,
+                                           double **H_DC_spin, double *ko, double **C)
+#else
     size_t         matrix_bytes;
     cudaError_t    cuda_status;
 
@@ -1289,11 +2044,110 @@ static int DCCol_GpuSolver_DiagonalizeOverlap(DCState *state, int n, double **S_
    otherwise it points at a device-resident copy (the S-cache arena). */
 static int DCCol_GpuSolver_SolveHamiltonian(DCState *state, int n, int p_min, const double *d_S_use, double **H_DC_spin, double *ko,
                                             double **C)
+#endif /* OPENMX_GPU_HIP */
 {
     DCGpuSolverCtx *ctx = &state->gpusolver_ctx;
     double         alpha = 1.0;
     double         beta  = 0.0;
     int            num1  = n - (p_min - 1);
+#if OPENMX_GPU_HIP
+    int            reload_s = (d_S_use == NULL);
+    hipError_t    hip_status;
+
+    if (reload_s && (ctx->loaded_s_dim != n || ctx->d_S == NULL)) {
+        DC_AbortWithMessage("Transformed overlap is not loaded in DCCol_GpuSolver_SolveHamiltonian.");
+    }
+    if (num1 <= 0 || num1 > n) {
+        DC_AbortWithMessage("Invalid active subspace size in DCCol_GpuSolver_SolveHamiltonian.");
+    }
+
+    if (!DC_GpuSolver_EnsureGemmCapacity(state, n)) {
+        return 0;
+    }
+    if (reload_s) {
+        d_S_use = ctx->d_S;
+    }
+
+    if (!DCCol_GpuSolver_UploadMatrix(state, n, H_DC_spin, ctx->d_tmp, ctx->d_H, "Hamiltonian staging")) {
+        DC_GpuSolver_ReleaseGemmScratch(state);
+        return 0;
+    }
+
+    const double *s_active = d_S_use + (size_t)(p_min - 1) * (size_t)n;
+    if (!DC_GpuSolver_TryGpuDgemm(state, ctx->hipblas, HIPBLAS_OP_N, HIPBLAS_OP_N, n, num1, n, &alpha,
+                                 ctx->d_H, n, s_active, n, &beta, ctx->d_tmp, n, "H*S")) {
+        DC_GpuSolver_ReleaseGemmScratch(state);
+        return 0;
+    }
+    if (!DC_GpuSolver_TryGpuDgemm(state, ctx->hipblas, HIPBLAS_OP_T, HIPBLAS_OP_N, num1, num1, n, &alpha,
+                                 s_active, n, ctx->d_tmp, n, &beta, ctx->d_A, num1, "S^T*H*S")) {
+        DC_GpuSolver_ReleaseGemmScratch(state);
+        return 0;
+    }
+
+    hip_status = hipStreamSynchronize(ctx->stream);
+    if (hip_status != hipSuccess) {
+        DC_GpuSolver_DisableGemmPathHip(state, "hipStreamSynchronize(active Hamiltonian)", hip_status);
+        DC_GpuSolver_ReleaseGemmScratch(state);
+        return 0;
+    }
+    /* MAGMA gets the room of the transform scratch and of the staged
+       overlap (a resident S-cache copy stays) */
+    DC_GpuSolver_ReleaseTransformScratch(state);
+    DC_GpuSolver_ReleaseOverlapBuffer(state);
+
+    if (!DC_GpuSolver_Eigen(state, ctx->d_A, num1, num1, ko + 1, "Hamiltonian diagonalization")) {
+        DC_GpuSolver_ReleaseGemmScratch(state);
+        return 0;
+    }
+
+    if (!DC_GpuSolver_AllocMatrix(state, &ctx->d_C, "hipMalloc(d_C)")) {
+        return 0;
+    }
+    if (reload_s) {
+        /* d_C is the staging scratch until the back-transform writes it */
+        if (!DC_GpuSolver_AllocMatrix(state, &ctx->d_S, "hipMalloc(d_S reload)")) {
+            return 0;
+        }
+        if (!DCCol_GpuSolver_UploadMatrix(state, n, S_DC, ctx->d_C, ctx->d_S, "overlap reload")) {
+            DC_GpuSolver_ReleaseGemmScratch(state);
+            return 0;
+        }
+        ctx->loaded_s_dim = n;
+        d_S_use           = ctx->d_S;
+    }
+
+    if (!DC_GpuSolver_TryGpuDgemm(state, ctx->hipblas, HIPBLAS_OP_N, HIPBLAS_OP_N, n, num1, num1, &alpha,
+                                 d_S_use + (size_t)(p_min - 1) * (size_t)n, n, ctx->d_A, num1, &beta,
+                                 ctx->d_C, n, "S*C")) {
+        DC_GpuSolver_ReleaseGemmScratch(state);
+        return 0;
+    }
+
+    /* row-major C (n x num1) for the host rows; d_A is free again */
+    if (!DC_GpuSolver_DeviceTranspose(state, num1, n, ctx->d_C, n, ctx->d_A, num1, "eigenvector readback")) {
+        DC_GpuSolver_ReleaseGemmScratch(state);
+        return 0;
+    }
+    hip_status = hipMemcpyAsync(ctx->h_matrix, ctx->d_A, sizeof(double) * (size_t)n * (size_t)num1,
+                                  hipMemcpyDeviceToHost, ctx->stream);
+    if (hip_status != hipSuccess) {
+        DC_GpuSolver_DisableGemmPathHip(state, "hipMemcpyAsync(C)", hip_status);
+        DC_GpuSolver_ReleaseGemmScratch(state);
+        return 0;
+    }
+
+    hip_status = hipStreamSynchronize(ctx->stream);
+    if (hip_status != hipSuccess) {
+        DC_GpuSolver_DisableGemmPathHip(state, "hipStreamSynchronize(C)", hip_status);
+        DC_GpuSolver_ReleaseGemmScratch(state);
+        return 0;
+    }
+
+    DCCol_GpuSolver_UnpackRows(n, num1, ctx->h_matrix, C);
+
+    DC_GpuSolver_ReleaseGemmScratch(state);
+#else
     size_t         matrix_bytes;
     cudaError_t    cuda_status;
 
@@ -1359,7 +2213,7 @@ static int DCCol_GpuSolver_SolveHamiltonian(DCState *state, int n, int p_min, co
     }
 
     DCCol_GpuSolver_UnpackRows(n, num1, ctx->h_matrix, C);
-
+#endif /* OPENMX_GPU_HIP */
     return 1;
 }
 
@@ -1377,6 +2231,9 @@ static void DCCol_FillSDCFromS12(int Mc_AN, int n, double **S_DC, const OpenMXLo
     }
 }
 
+#if OPENMX_GPU_HIP
+#include "openmx_dc_noncol_hip.h"
+#endif
 double Divide_Conquer(DCState *state, char * mode, int SCF_iter, double ***** Hks, double ***** ImNL, double **** OLP0,
                       double ***** CDM, double ***** EDM, double Eele0[2], double Eele1[2], const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis)
 {
@@ -1434,8 +2291,6 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
                      double Eele0[2], double Eele1[2], const OpenMXLocalBasisViews *local_basis, OpenMXSolverInvocation *solver_owner)
 {
 
-
-
     int           Mc_AN, Gc_AN, i, Gi, wan, wanA, wanB, Anum;
     int           size1, size2, num, NUM, NUM1, n2, Cwan, Hwan;
     int           ih, ig, ian, j, kl, jg, jan, Bnum, m, n, spin;
@@ -1479,6 +2334,15 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
     MPI_Comm_rank(mpi_comm_level1, &myid);
     int is_scf_mode = (strcasecmp(mode, "scf") == 0);
 
+#if OPENMX_GPU_HIP
+    // Set the device to be used by CUDA and OpenMP
+    if (scf_eigen_lib_flag == GPUSOLVER) {
+        // CUDA
+        set_hip_default_device_from_local_rank();
+
+        // OpenMP
+        set_openmp_nvidia_device_from_local_rank();
+#else
     // Set the device to be used by CUDA and OpenACC
     if (scf_eigen_lib_flag == GPUSOLVER) {
         // CUDA
@@ -1486,6 +2350,7 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
 
         // OpenACC
         set_openacc_nvidia_device_from_local_rank();
+#endif
     }
 
     dtime(&TStime);
@@ -1548,8 +2413,14 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
     if (state->Col_owned_firsttime)
         PrintMemory("Divide_Conquer: EVal", sizeof(double) * m_size, NULL);
 
+#if OPENMX_GPU_HIP
+    /* needs the cluster sizes Msize[] of this call */
+    if (scf_eigen_lib_flag == GPUSOLVER) {
+        DCCol_SCache_Prepare(state, Matomnum, Msize, SCF_iter);
+#else
     if (scf_eigen_lib_flag == GPUSOLVER) {
         DCCol_SCache_Prepare(state, Matomnum, Msize, SCF_iter, DC_GPU_Threshold());
+#endif
     }
 
     if (2 <= level_stdout) {
@@ -1942,10 +2813,17 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
 
     if (scf_eigen_lib_flag == GPUSOLVER) {
         // CUDA
+#if OPENMX_GPU_HIP
+        set_hip_default_device_from_local_rank();
+
+        // OpenMP
+        set_openmp_nvidia_device_from_local_rank();
+#else
         set_cuda_default_device_from_local_rank();
 
         // OpenACC
         set_openacc_nvidia_device_from_local_rank();
+#endif
     }
 
     /****************************************************
@@ -2023,8 +2901,15 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
 
             int use_dc_gpu =
                 (scf_eigen_lib_flag == GPUSOLVER && !DC_GpuSolver_GemmDisabled(state) && !DC_GpuSolver_EigenDisabled(state) &&
+#if OPENMX_GPU_HIP
+                 DC_GpuSolver_RankAllowed(state) && DC_GPU_Threshold(state) <= NUM);
+            /* the overlap the GPU solve reads: a resident S-cache copy, or
+               NULL for the one staged in the solver context */
+            const double *d_S_use          = NULL;
+#else
                  DC_GPU_Threshold() <= NUM);
             int scache_hit       = 0;
+#endif
             int s_dc_host_filled = 1;
             if (SCF_iter <= 2) {
                 memset(S_DC_store, 0, sizeof(double) * (size_t)n2 * (size_t)n2);
@@ -2132,6 +3017,12 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
 
                 P_min = (int)openmx_local_inverse_overlap_row(local_basis, Mc_AN, 0)[0];
 
+#if OPENMX_GPU_HIP
+                if (use_dc_gpu && (d_S_use = DCCol_SCache_ValidPtr(state, Mc_AN, NUM)) != NULL) {
+                    s_dc_host_filled = 0; /* filled lazily, only if the GPU solve falls back */
+                } else {
+                    DCCol_FillSDCFromS12(Mc_AN, NUM, S_DC, local_basis);
+#else
                 if (use_dc_gpu && state->scache.state == 1 && state->scache.dim[Mc_AN] == NUM && state->scache.valid[Mc_AN]) {
                     scache_hit       = 1;
                     s_dc_host_filled = 0; /* filled lazily only if the GPU path falls back */
@@ -2141,6 +3032,7 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
                             S_DC[i1][j1] = openmx_local_inverse_overlap_row(local_basis, Mc_AN, i1)[j1];
                         }
                     }
+#endif
                 }
             }
 
@@ -2158,6 +3050,12 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
             }
             NUM = Anum - 1;
 
+#if OPENMX_GPU_HIP
+            if (use_dc_gpu && d_S_use == NULL) {
+                if (!DCCol_GpuSolver_LoadTransformedOverlap(state, NUM, S_DC) ||
+                    !DCCol_SCache_Store(state, Mc_AN, NUM, &d_S_use)) {
+                    use_dc_gpu = 0;
+#else
             if (use_dc_gpu && !scache_hit) {
                 if (!DCCol_GpuSolver_LoadTransformedOverlap(state, NUM, S_DC)) {
                     use_dc_gpu = 0;
@@ -2174,11 +3072,9 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
                         DC_GpuSolver_DisableGemmPathCuda(state, "cudaMemcpyAsync(S-cache refresh)", cache_status);
                         use_dc_gpu = 0;
                     }
+#endif
                 }
             }
-
-
-
 
             for (spin = 0; spin <= SpinP_switch; spin++) {
 
@@ -2187,6 +3083,10 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
 
                 if (use_dc_gpu) {
                     NUM1 = NUM - (P_min - 1);
+#if OPENMX_GPU_HIP
+                    if (!DC_GpuSolver_PrepareGemmBackendForSolve(state, NUM, NUM1) ||
+                        !DCCol_GpuSolver_SolveHamiltonian(state, NUM, P_min, d_S_use, S_DC, H_DC[spin], ko, C)) {
+#else
                     if (!DC_GpuSolver_PrepareGemmBackendForSolve(state, NUM, NUM1)) {
                         use_dc_gpu = 0;
                         if (!s_dc_host_filled) {
@@ -2197,6 +3097,7 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
                     } else if (!DCCol_GpuSolver_SolveHamiltonian(state,
                                    NUM, P_min, scache_hit ? state->scache.d_arena + state->scache.off[Mc_AN] : NULL,
                                    H_DC[spin], ko, C)) {
+#endif
                         use_dc_gpu = 0;
                         if (!s_dc_host_filled) {
                             DCCol_FillSDCFromS12(Mc_AN, NUM, S_DC, local_basis);
@@ -2564,6 +3465,7 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
     return time0;
 }
 
+#if !OPENMX_GPU_HIP
 /* Flat-store analogue of Eigen_gpusolver_x_complex_openacc: C_store (leading
    dimension ld) is already present on the device; the eigen driver reuses a
    cached cusolver context instead of recreating one per atom. */
@@ -2611,7 +3513,7 @@ static void DCNonCol_EigenGpuFlat(DCState *state, dcomplex *C_store, int ld, dou
 
     openmx_core_native_free(state->resources,A);
 }
-
+#endif /* OPENMX_GPU_HIP */
 #pragma optimization_level 2
 typedef struct {
   DCState *state;
@@ -2655,9 +3557,7 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
                         double ***** CDM, double ***** EDM, double Eele0[2], double Eele1[2], const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis, OpenMXSolverInvocation *solver_owner)
 {
 
-
   double ******iDM=electronic->iDM;
-
 
     int             Mc_AN, Gc_AN, i, Gi, wan, wanA, wanB, Anum;
     int             size1, size2, num, NUM, NUM1, n2, Cwan, Hwan;
@@ -2701,6 +3601,15 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
     MPI_Comm_rank(mpi_comm_level1, &myid);
     int is_scf_mode = (strcasecmp(mode, "scf") == 0);
 
+#if OPENMX_GPU_HIP
+    // Set the device to be used by CUDA and OpenMP
+    if (scf_eigen_lib_flag == GPUSOLVER) {
+        // CUDA
+        set_hip_default_device_from_local_rank();
+
+        // OpenMP
+        set_openmp_nvidia_device_from_local_rank();
+#else
     // Set the device to be used by CUDA and OpenACC
     if (scf_eigen_lib_flag == GPUSOLVER) {
         // CUDA
@@ -2708,6 +3617,7 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
 
         // OpenACC
         set_openacc_nvidia_device_from_local_rank();
+#endif
     }
 
     dtime(&TStime);
@@ -3330,6 +4240,14 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
 
     // static double timeA = 0.0, timeB = 0.0, timeC = 0.0, timeD = 0.0, timeE = 0.0, timeF = 0.0, timeG = 0.0, timeH = 0.0;
 
+#if OPENMX_GPU_HIP
+    /* the GPU solves of this call (the largest admitted NUM, 0 for none);
+       collective, so every rank asks */
+    int dc_gpu_capacity = 0;
+    if (scf_eigen_lib_flag == GPUSOLVER) {
+        dc_gpu_capacity = DCNonCol_GpuAdmit(state, Matomnum, Msize);
+    }
+#endif
     /****************************************************
         Setting of Hamiltonian and overlap matrices
 
@@ -3389,16 +4307,26 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
              dcomplex C[n2][n2];
             ***********************************************/
 
+#if OPENMX_GPU_HIP
+            /* contiguous stores: one allocation per matrix, and the GPU
+               solve stages each one with a single transfer */
+#else
             /* contiguous stores so the OpenACC data regions move each matrix
                as ONE transfer instead of one transfer per row */
+#endif
             double *S_DC_store=OpenMX_Solver_Real(solver_owner,"S_DC_store",(size_t)(NUM + 2) * (size_t)(NUM + 2));
             S_DC = OpenMX_Solver_RealAlias(solver_owner,"S_DC",S_DC_store,NUM+2,NUM+2);
 
             dcomplex *H_DC_store=OpenMX_Solver_Complex(solver_owner,"H_DC_store",(size_t)n2 * (size_t)n2);
             H_DC = OpenMX_Solver_ComplexAlias(solver_owner,"H_DC",H_DC_store,n2,n2);
 
+#if OPENMX_GPU_HIP
+            ko=OpenMX_Solver_Real(solver_owner,"ko",(size_t)n2);
+            M1=OpenMX_Solver_Real(solver_owner,"M1",(size_t)n2);
+#else
             ko=OpenMX_Solver_Real(solver_owner,"ko",((size_t)1) * n2);
             M1=OpenMX_Solver_Real(solver_owner,"M1",((size_t)1) * n2);
+#endif
 
             dcomplex *C_store=OpenMX_Solver_Complex(solver_owner,"C_store",(size_t)n2 * (size_t)n2);
             C = OpenMX_Solver_ComplexAlias(solver_owner,"C",C_store,n2,n2);
@@ -3568,7 +4496,6 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
 
           printf("S_DC\n");
 
-
           for (i=1; i<=NUM; i++){
             for (j=1; j<=NUM; j++){
               printf("S_DC i=%2d j=%2d %7.4f\n",i,j,S_DC[i][j]);
@@ -3582,6 +4509,17 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
                    transform Hamiltonian matrix
             ************************************************/
 
+#if OPENMX_GPU_HIP
+            /* GPU solve for the larger clusters.  It needs P_min == 1: for
+               P_min > 1 the index arithmetic of the CPU path below solves
+               NUM1 = 2*NUM-(P_min-1) states although its transform fills
+               only 2*(NUM-P_min+1), so such clusters keep that path as it is. */
+            int use_dc_gpu = (0 < dc_gpu_capacity && DC_NonCol_GPU_Threshold(state) <= 2 * NUM && P_min == 1 &&
+                              !DC_GpuSolver_GemmDisabled(state) && !DC_GpuSolver_EigenDisabled(state));
+
+            if (use_dc_gpu && DCNonCol_GpuSolve(state, NUM, dc_gpu_capacity, S_DC, H_DC, C, ko)) {
+                NUM1 = 2 * NUM;
+#else
             int use_dc_openacc = (scf_eigen_lib_flag == GPUSOLVER && DC_NonCol_GPU_Threshold() <= 2*NUM);
 
 /* flat views of the contiguous stores for the device kernels; the host code
@@ -3821,6 +4759,7 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
                         }
                     }
                 }
+#endif /* OPENMX_GPU_HIP */
             } else {
                 /* transpose S */
 
@@ -3960,7 +4899,11 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
                 // printf("timeC = %.3f\n", timeD - timeC);
 
                 NUM1 = 2 * NUM - (P_min - 1);
+#if OPENMX_GPU_HIP
+                DC_EigenBand_lapack_cpu(C, ko, NUM1);
+#else
                 EigenBand_lapack(C, ko, NUM1, NUM1, 1);
+#endif
 
                 // dtime(&timeE);
                 // printf("timeD = %.3f\n", timeE - timeD);
@@ -4017,10 +4960,11 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
                 }
             }
 
+#if !OPENMX_GPU_HIP
 #undef DCNC_S
 #undef DCNC_H
 #undef DCNC_C
-
+#endif
             // dtime(&timeF);
             // printf("timeE = %.3f\n", timeF - timeE);
 
@@ -4131,6 +5075,17 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
 
     } /* //#pragma omp parallel */
 
+#if OPENMX_GPU_HIP
+    /* the device matrices of the non-collinear GPU solve go back to the
+       shared GPU for the grid and force phases, and so do the device
+       workspaces the eigensolvers keep (MAGMA's GEMMul8 cache, rocSOLVER's
+       zheevd scratch); the next call re-admits */
+    DCNonCol_GpuRelease(state, 1);
+    if (0 < dc_gpu_capacity) {
+        openmx_magma_ozaki2_release();
+        (void)openmx_hipsolver_release_workspace();
+    }
+#endif
     if (is_scf_mode) {
 
         /****************************************************
@@ -4693,6 +5648,7 @@ void Save_DOS_NonCol(const OpenMXChemicalPotentials *chemical, OpenMXSolverResid
         fclose(fp_ev);
 }
 
+#if !OPENMX_GPU_HIP
 /* Run-boundary reset: geometry and device state must not survive into the
    next -runtest input, whose host allocations can reuse the same addresses.
    Called on every rank before Free_Arrays(0) frees the current system. */
@@ -4708,7 +5664,7 @@ static void Divide_Conquer_Release_GPU_Caches(DCState *state)
     state->gpusolver_approved_gemm_num1 = 0;
     state->gpusolver_native_approved = 0;
 }
-
+#endif
 static void DC_Reset(OpenMXNativeResources *owner, void *metadata)
 {
   DCState *state = (DCState *)metadata;
@@ -4729,8 +5685,17 @@ OpenMXDCState *Divide_Conquer_Bind_Resources(OpenMXCoreContext *core)
   DCState *state = (DCState *)metadata;
   if (!state->initialized) {
     state->resources = owner;
+#if OPENMX_GPU_HIP
+    state->gpusolver_gemmul8_disabled = DC_GPUSOLVER_GEMMUL8_DISABLED_DEFAULT;
     state->NonCol_owned_firsttime = 1;
     state->Col_owned_firsttime = 1;
+    state->GpuSolver_RankAllowed_allowed = 1;
+    state->NonCol_GPU_Threshold_threshold = DC_NONCOL_GPU_CPU_SWITCH_NUM;
+    state->GPU_Threshold_threshold = DC_GPU_CPU_SWITCH_NUM;
+#else
+    state->NonCol_owned_firsttime = 1;
+    state->Col_owned_firsttime = 1;
+#endif
     if(!openmx_core_chemical_potentials(core,&state->chemical,error,sizeof(error))) {
       fprintf(stderr,"OpenMX chemical potentials: %s\n",error);
       abort();

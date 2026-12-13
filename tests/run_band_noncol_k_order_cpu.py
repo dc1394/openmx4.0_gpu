@@ -7,6 +7,7 @@ Distinct-owner counts describe scheduling opportunities, not measured speedups.
 Run from any directory; CC and CFLAGS select the portable C compiler/options.
 """
 
+from native_source import native_source
 import os
 from pathlib import Path
 import re
@@ -98,14 +99,16 @@ static void BandNonCol_AbortWithMessage(const char* message)
     exit(77);
 }
 
-#define malloc schedule_malloc
-#define free schedule_free
+typedef struct {void *resources;} BandNonColState;
+static BandNonColState fixture;
+#define openmx_core_native_malloc(owner,count,size,zero) schedule_malloc((count)*(size))
+#define openmx_core_native_free(owner,ptr) schedule_free(ptr)
 '''
 
 
 HARNESS = r'''
-#undef malloc
-#undef free
+#undef openmx_core_native_malloc
+#undef openmx_core_native_free
 
 static unsigned long cases;
 
@@ -119,7 +122,7 @@ static void check_layout(int points, int ranks, const int* owner, int* order)
     for (int rank = 0; rank < ranks; rank++) last[rank] = -1;
     for (int point = 0; point < points; point++) order[point] = -1;
     allocation_calls = 0;
-    BandNonCol_InterleaveKOrder(points, ranks, owner, order);
+    BandNonCol_InterleaveKOrder(&fixture, points, ranks, owner, order);
     CHECK(tracked[0] == NULL && tracked[1] == NULL);
     for (int position = 0; position < points; position++) {
         const int point = order[position];
@@ -163,7 +166,7 @@ int main(int argc, char** argv)
         else if (strcmp(argv[1], "oom-head") == 0) fail_allocation = 1;
         else if (strcmp(argv[1], "oom-next") == 0) fail_allocation = 2;
         else return 2;
-        BandNonCol_InterleaveKOrder(4, 3, owner, order);
+        BandNonCol_InterleaveKOrder(&fixture, 4, 3, owner, order);
         return 3; /* Every mode above must reach the abort stub. */
     }
 
@@ -230,7 +233,7 @@ int main(int argc, char** argv)
 
 def main() -> int:
     try:
-        helper = extract_helper((ROOT / "source" / "Band_DFT_NonCol.c").read_text())
+        helper = extract_helper(native_source(ROOT / "source" / "Band_DFT_NonCol.c"))
         compiler = shlex.split(os.environ.get("CC", "cc"))
         if not compiler:
             raise ValueError("CC must name a C compiler")

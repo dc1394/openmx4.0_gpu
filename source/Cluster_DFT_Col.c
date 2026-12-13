@@ -20,23 +20,50 @@
 #include "openmx_gpu_workers.h"
 #include "openmx_host_simd.h"
 #include "openmx_exact_exchange.h"
-
 #include "lapack_prototypes.h"
-#include "set_cuda_default_device_from_local_rank.h"
-#include "set_openacc_device_from_local_rank.h"
 #include "elpa_cosma_bridge.h"
 #include "openmx_cluster_capacity.h"
 #include "eigen_refine_gpu.h"
 #include "openmx_precision.h"
+#if OPENMX_GPU_HIP
+#include "openmx_exact_exchange_hip.h"
+#include "set_hip_default_device_from_local_rank.h"
+#include "eigen_refine_hooks.h"
+extern void openmx_gemmul8TrimWorkspaces(void);
+extern size_t openmx_gemmul8WorkspaceBytes(void);
+extern hipblasStatus_t openmx_gemmul8DgemmUnblocked(hipblasHandle_t handle, hipblasOperation_t transa,
+                                                    hipblasOperation_t transb, int m, int n, int k,
+                                                    const double *alpha, const double *A, int lda,
+                                                    const double *B, int ldb, const double *beta, double *C,
+                                                    int ldc);
+extern int openmx_gpu_is_apu(void);
+extern int openmx_gpu_is_mi300a(void);
+/* eigen_refine_gpu.cu: device bytes of the product blocks of a refined solve
+   of maxn wanted states of an n x n problem */
+extern size_t openmx_eigen_refine_product_bytes(int cplx, int n, int maxn);
+#else
+#include "set_cuda_default_device_from_local_rank.h"
+#include "set_openacc_device_from_local_rank.h"
+#endif
 #include <fftw3.h>
 #include <math.h>
 #include <omp.h>
+#if !OPENMX_GPU_HIP
 #include <openacc.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
+#if !OPENMX_GPU_HIP
 #include <stdint.h>
+#endif
 #include <limits.h>
+#if OPENMX_GPU_HIP
+#include <stdint.h>
+#endif
 #include <string.h>
+#if OPENMX_GPU_HIP
+#include <strings.h>
+#endif
 #include <time.h>
 
 /* Persistent metadata has exactly the explicit calculation lifetime. Native
@@ -55,6 +82,12 @@ typedef struct {
     int                initialized;
     int                device_id;
     int                matrix_dim;
+#if OPENMX_GPU_HIP
+    int                transformed_s_valid;
+    int                transformed_s_dim;
+    hipStream_t       stream;
+    hipblasHandle_t     hipblas;
+#else
     int                scratch_released;
     int                transformed_s_valid;
     int                transformed_s_dim;
@@ -66,10 +99,16 @@ typedef struct {
     cudaStream_t       stream;
     cublasHandle_t     cublas;
     cusolverDnHandle_t gpusolver;
+#endif
     double *           d_S;
     double *           d_H;
     double *           d_tmp;
     double *           d_W;
+#if OPENMX_GPU_HIP
+    void *             d_work;        /* the refined eigensolver's FP32 solve and device Rayleigh-Ritz */
+    size_t             d_work_bytes;
+    int32_t *          d_info;
+#else
     int32_t *          d_info;
     void *             d_work;
     void *             h_work;
@@ -81,6 +120,7 @@ typedef struct {
     int                evec_stash_valid[2];
     int                evec_stash_n;
     int                evec_stash_maxn;
+#endif
 } ClusterColGpuSolverCtx;
 
 typedef struct {
@@ -92,6 +132,32 @@ typedef struct {
     int *basis1;
 } ClusterColDMEntryCache;
 
+#if OPENMX_GPU_HIP
+typedef struct {
+    int max_state_capacity;
+    size_t dm_buffer_elems;
+    double *occ;
+    double *occ_e;
+    double *pocc;
+    double *dm_buffer;
+} ClusterColRootDMWorkspace;
+
+typedef struct {
+    int active;
+    int scf_iter;
+    int n;
+    int maxn;
+    int dense_build_count;
+    double dense_build;
+    double overlap_eig;
+    double overlap_scale;
+    double h_transform_gemm;
+    double syevdx;
+    double backtransform;
+    double evec_copyout;
+    double dm_total;
+} ClusterColDetailTimers;
+#endif /* OPENMX_GPU_HIP */
 typedef struct
 {
     int     iterations;    /* -1 until the environment is read */
@@ -107,6 +173,10 @@ typedef struct
     int     peer;          /* the other spin's owner in mpi_comm_level1 (spin_mode 1) */
     int     solved[2];     /* this step's solves: refined (1) or not (0), per spin */
     int     persistent;    /* the strongest persistent failure of this step */
+#if OPENMX_GPU_HIP
+    int     first_all;     /* OPENMX_EIGEN_REFINE_FIRST_ALL of the global root: the first SCF step refines all n */
+} ClusterColRefineStage;
+#else
     int     basis_blocked; /* the reservation probe left no room for the basis: FP64 eigensolver this cycle */
 } ClusterColRefineState;
 
@@ -117,6 +187,7 @@ typedef struct {
     unsigned long long fingerprint;
     int *dense_index;
 } ClusterColDenseIndexCache;
+#endif
 
 struct OpenMXClusterColState {
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
@@ -124,7 +195,12 @@ struct OpenMXClusterColState {
   OpenMXNativeResources *resources; /* borrowed from this calculation */
   OpenMXHamiltonianGpuState *hamiltonian_state; /* borrowed from this calculation */
   OpenMXHamiltonianCache *hamiltonian_cache; /* borrowed from this calculation */
+#if OPENMX_GPU_HIP
+  OpenMXDensityGpuState *density_state; /* borrowed from the same calculation */
+  OpenMXExactExchangeState *exact_exchange; /* borrowed from this calculation */
+#else
   struct OpenMXExactExchangeState *exact_exchange; /* borrowed from this calculation; NULL without a hybrid functional */
+#endif
   int initialized;
   int mgpu_host_dense;
   int gs2_fallback_n;
@@ -132,12 +208,38 @@ struct OpenMXClusterColState {
   double *Hex0;
   double *Hex;
   ClusterColGpuSolverCtx gpusolver_ctx;
+#if OPENMX_GPU_HIP
+  ClusterColRefineStage refine;
+#else
   ClusterColRefineState refine;
+#endif
   EigenRefineState      refine_state[2];
   double               *refine_x[2];
   int                   refine_x_n;
   ClusterColDMEntryCache dm_entry_cache;
   int sample_geometry;
+#if OPENMX_GPU_HIP
+  ClusterColRootDMWorkspace root_dm_workspace;
+  double *CachedGpuSolverDenseEVec[2];
+  int CachedGpuSolverDenseValid[2];
+  int CachedGpuSolverDenseN;
+  int CachedGpuSolverDenseMaxN;
+  int DeviceEvecSpin;
+  double *SerialOverlap;
+  int SerialOverlapN;
+  int DistributedOverlapN;
+  ClusterColDetailTimers detail_timers;
+  int owners_on_device;
+  double               *refine_h[2];
+  int                   refine_h_valid[2];
+  int firsttime;
+  int logged_root_dense;
+  int logged_dm_gpu;
+  double profile_seconds[4];
+  long profile_solves;
+  int forward_unblocked;
+  int measure_time_enabled;
+#else
   EigenRefineDevice     refine_dev;
   unsigned long long transformed_s_serial;
   int cpu_overlap_n;
@@ -147,6 +249,7 @@ struct OpenMXClusterColState {
   int diag_verdict_n;
   double profile_seconds[4];
   long profile_solves;
+#endif /* OPENMX_GPU_HIP */
 };
 typedef OpenMXClusterColState ClusterColState;
 
@@ -156,7 +259,9 @@ static void ClusterCol_Reset(OpenMXNativeResources *owner, void *metadata)
   ClusterColState *state = (ClusterColState *)metadata;
   (void)owner;
   if (state->initialized) ClusterCol_ReleaseCaches(state);
+#if !OPENMX_GPU_HIP
   openmx_gemmul8ReleasePreparedOwner(state);
+#endif
 }
 
 OpenMXClusterColState *Cluster_DFT_Col_Bind_Resources(OpenMXCoreContext *core)
@@ -174,10 +279,21 @@ OpenMXClusterColState *Cluster_DFT_Col_Bind_Resources(OpenMXCoreContext *core)
     state->resources = owner;
     state->hamiltonian_state = Set_Hamiltonian_GPU_Bind_Resources(core);
     state->hamiltonian_cache = Set_Hamiltonian_Cache_Bind_Resources(core);
+#if OPENMX_GPU_HIP
+    state->density_state = Set_Density_Grid_GPU_Bind_Resources(core);
+    const ClusterColRefineStage initial = {-1, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, -1, {0, 0}, 0, 0};
+    state->refine = initial;
+    state->DeviceEvecSpin = -1;
+    state->owners_on_device = 1;
+    state->firsttime = 1;
+    state->forward_unblocked = -1;
+    state->measure_time_enabled = -1;
+#else
     const ClusterColRefineState initial = {-1, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, -1, {0, 0}, 0, 0};
     state->refine = initial;
     state->firsttime = 1;
     state->diag_verdict = -1;
+#endif
     if(!openmx_core_thermodynamic_energies(core,&state->thermo,error,sizeof(error))) {
       fprintf(stderr,"OpenMX thermodynamic energies: %s\n",error);
       abort();
@@ -315,200 +431,56 @@ static void ClusterCol_LeaveUnionGridGlobals(ClusterColGridGlobals saved)
 
 #define  measure_time   0
 
-/* GPU GpuSolver context (added by H.Kawai, ported from 3.9.9 GPU) */
+#if OPENMX_GPU_HIP
+extern int ClusterCol_CalcDMRootDense_HIP(int entry_count, int size_H1, int n, int maxn, int nk_occ, int calc_pdm,
+                                          const int *basis0, const int *basis1,
+                                          const double *occ, const double *occ_e, const double *pocc,
+                                          const double *dense_evec, const double *device_evec, double *dm_buffer);
+extern int ClusterCol_BuildDeviceDenseFromPacked_HIP(const double *H1, const int *dense_index,
+                                                     int tnum, int n, double *d_H);
+extern void ClusterCol_HIPDetailTimer_Reset(void);
+extern void ClusterCol_HIPDetailTimer_Get(double *dense_build_kernel, double *dm_kernel);
+extern int ClusterCol_SymmetrizeLower_HIP(int n, double *a, hipStream_t stream);
+extern int openmx_magma_dsyevdx_gpu(int n, int maxn, double *d_A, double *w, int *mout);
+extern int openmx_magma_release_z_workspace(void);
+extern int openmx_magma_release_d_workspace(void);
+extern int openmx_hipsolver_release_workspace(void);
 
-/* The refined FP32 eigensolver (eigen_refine_gpu.c) in the root dense path
-   of the SCF solves, per spin.  OPENMX_EIGEN_REFINE=K (0: off), unset: on
-   by default on GPUs whose FP64 throughput is a small fraction of their
-   FP32 one when the real GEMMul8 products are on (see
-   openmx_eigen_refine_configure); the global root's device decides for all
-   ranks.  The occupations that define the clusters need the chemical
-   potential of both spins: with spin polarization, the two spin worlds'
-   owners exchange the estimates of their FP32 solves (the serialized mode,
-   where one owner solves both spins, and a single rank solving both keep
-   the FP64 eigensolver).  An SCF that ends on a refined step has the step
-   solved once more in FP64 (mode "scf" with Cluster_DFT_Col_RefineForceFP64
-   on, which recomputes the density matrix as well), and the last step
-   scf.maxIter allows is FP64 in any case. */
+/* d_tmp retains the most recently backtransformed spin until the next
+   solve. The other spin of a single-rank run still uses its host copy. */
 
-   /* the bases, n x n each */
+/* Serial spin roots cannot retain both overlaps on the device. Keep a
+   bounded host copy instead, valid only within the current SCF sequence. */
 
-static void ClusterCol_RefineRelease(ClusterColState *state)
+/* The root GPU path does not populate the distributed Ss matrix. Track
+   its initialization separately so a later ELPA fallback can build it. */
+
+static void ClusterCol_SerialOverlapReset(ClusterColState *state)
 {
-    for (int spin = 0; spin < 2; spin++) {
-        openmx_eigen_refine_state_release(&state->refine_state[spin]);
-        if (state->refine_x[spin] != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,state->refine_x[spin]));
-        state->refine_x[spin] = NULL;
-    }
-    state->refine_x_n = 0;
-    openmx_eigen_refine_device_release(&state->refine_dev);
+    openmx_core_native_free(state->resources,state->SerialOverlap);
+    state->SerialOverlap = NULL;
+    state->SerialOverlapN = 0;
 }
 
-/* every rank, once: OPENMX_EIGEN_REFINE, or the default the global root's
-   device implies, for all ranks alike */
-static void ClusterCol_RefineConfigure(ClusterColState *state)
-{
-    ClusterColRefineState *st = &state->refine;
-    int myid, config[2] = {0, 0};
+/* Dense GPU context (added by H.Kawai, ported from 3.9.9 GPU) */
 
-    /* Input files in -runtest share a process; do not cache an input veto. */
-    if (!openmx_fp32_enabled()) return;
-    if (0 <= st->iterations) return;
-    MPI_Comm_rank(mpi_comm_level1, &myid);
-    if (myid == Host_ID) config[0] = openmx_eigen_refine_configure(0, 2 <= level_stdout, &config[1]);
-    MPI_Bcast(config, 2, MPI_INT, Host_ID, mpi_comm_level1);
-    st->iterations = config[0];
-    st->defaulted = (0 < config[1]);
-    st->until = openmx_eigen_refine_until();
-}
-
-static int ClusterCol_RefineIterations(ClusterColState *state)
-{
-    return (openmx_fp32_enabled() && 0 < state->refine.iterations) ? state->refine.iterations : 0;
-}
-
-/* what the refined solve adds to the dense owner's device memory: the basis */
-static size_t ClusterCol_RefineBasisBytes(ClusterColState *state, int n)
-{
-    return (0 < ClusterCol_RefineIterations(state)) ? sizeof(double) * (size_t)n * (size_t)n : 0;
-}
-
-/* every rank, at the start of the root dense path of a solve */
-static void ClusterCol_RefineBeginSolve(ClusterColState *state, int SCF_iter, int spin_mode, int peer)
-{
-    ClusterColRefineState *st = &state->refine;
-
-    ClusterCol_RefineConfigure(state);
-    if (st->scf_mode && SCF_iter == 1) {
-        st->final_stage = 0;
-        st->cycle_refined = 0;
-        state->refine_state[0].basis_valid = 0;   /* a new cycle may come with a new geometry */
-        state->refine_state[1].basis_valid = 0;
-    }
-    st->transient = (SCF_iter == 1);
-    st->spin_mode = spin_mode;
-    st->peer = peer;
-    st->solved[0] = st->solved[1] = 0;
-    st->persistent = 0;
-    /* the occupations of the refinement are the plain Fermi function of
-       one chemical potential: XANES and emptied orbitals or states keep
-       the FP64 eigensolver. So does a hybrid functional: the vectors that
-       build its exchange matrix come from an FP64 solve. */
-    st->last_refined = (st->scf_mode && 0 < ClusterCol_RefineIterations(state) && !st->final_stage && !st->force_fp64 &&
-                        Cnt_switch == 0 && SCF_iter < DFTSCF_loop && spin_mode != 2 && xanes_calc == 0 &&
-                        empty_occupation_flag == 0 && empty_states_flag == 0 && state->exact_exchange == NULL);
-}
-
-/* every rank, at the end of the root dense path: the solves of the owners
-   decide the stage for all ranks alike */
-static void ClusterCol_RefineEndSolve(ClusterColState *state)
-{
-    ClusterColRefineState *st = &state->refine;
-    int mine[2], all[2];
-
-    mine[0] = (st->solved[0] || st->solved[1]) ? 1 : 0;
-    mine[1] = st->persistent;
-    MPI_Allreduce(mine, all, 2, MPI_INT, MPI_MAX, mpi_comm_level1);
-    st->last_refined = all[0];
-    if (all[0]) st->cycle_refined = 1;
-    if (1 <= all[1]) st->final_stage = 1;
-    if (2 <= all[1]) {
-        st->iterations = 0;
-        st->defaulted = 0;
-    }
-}
-
-int Cluster_DFT_Col_RefineLastRefined(ClusterColState *state)
-{
-    return state->refine.last_refined;
-}
-
-void Cluster_DFT_Col_RefineForceFP64(ClusterColState *state, int on)
-{
-    state->refine.force_fp64 = on;
-}
-
-/* DFT.c, before the solves of an SCF cycle: the exact exchange of a hybrid
-   functional, or NULL (openmx_cluster_col_state.h) */
-void Cluster_DFT_Col_ExactExchange(ClusterColState *state, struct OpenMXExactExchangeState *exact_exchange)
-{
-    state->exact_exchange = exact_exchange;
-}
-
-/* DFT.c, after the mixing of an SCF step that goes on: normrd is the printed
-   NormRD */
-void Cluster_DFT_Col_RefineAfterMixing(ClusterColState *state, double normrd)
-{
-    ClusterColRefineState *st = &state->refine;
-    int myid;
-
-    if (!st->cycle_refined || st->final_stage || st->until <= 0.0 || st->until <= normrd) return;
-    st->final_stage = 1;
-    MPI_Comm_rank(mpi_comm_level1, &myid);
-    if (myid == Host_ID && 2 <= level_stdout) {
-        printf("<DFT>  eigensolver: NormRD %.3e < %.3e, FP64 eigensolver from the next SCF step\n", normrd,
-               st->until);
-        fflush(stdout);
-    }
-}
-
-/* Fermi occupation of the collinear solver at the chemical potential mu */
-typedef struct
-{
-    double mu;
-} ClusterColOccupationCtx;
-
-static double ClusterCol_RefineFermi(double e, int index, void *ctx)
-{
-    double x = (e - ((ClusterColOccupationCtx *)ctx)->mu) * Beta;
-
-    (void)index;
-    if (x <= -60.0) x = -60.0;
-    if (60.0 <= x) x = 60.0;
-    return 1.0 / (1.0 + exp(x));
-}
-
-/* The chemical potential for TZ - system_charge electrons over the lowest
-   maxn states of each spin (e_other NULL: one spin of occupancy 2), as the
-   solver's search sets it, and the occupations f[0..n) of the states of e */
-static void ClusterCol_RefineOccupations(const double *e, const double *e_other, int n, int maxn, double *f,
-                                         double *mu_out)
-{
-    double const occupancy = (e_other == NULL) ? 2.0 : 1.0;
-    double TZ = 0.0, lo = e[0] - 1.0, hi = e[maxn - 1] + 1.0, mu = 0.0;
-    ClusterColOccupationCtx ctx;
-
-    for (int i = 1; i <= atomnum; i++) TZ += Spe_Core_Charge[WhatSpecies[i]];
-    if (e_other != NULL) {
-        lo = fmin(lo, e_other[0] - 1.0);
-        hi = fmax(hi, e_other[maxn - 1] + 1.0);
-    }
-    for (int it = 0; it < 200; it++) {
-        double count = 0.0;
-
-        mu = 0.5 * (lo + hi);
-        ctx.mu = mu;
-        for (int i = 0; i < maxn; i++) count += occupancy * ClusterCol_RefineFermi(e[i], i + 1, &ctx);
-        if (e_other != NULL)
-            for (int i = 0; i < maxn; i++) count += ClusterCol_RefineFermi(e_other[i], i + 1, &ctx);
-        if (0.0 <= (TZ - count) - system_charge) lo = mu;
-        else hi = mu;
-    }
-    ctx.mu = mu;
-    for (int i = 0; i < n; i++) f[i] = ClusterCol_RefineFermi(e[i], i + 1, &ctx);
-    *mu_out = mu;
-}
-
+static void Patch2Full_Cluster_Owner(ClusterColState *state, double ****RH, double *H, int *MP, int owns_dense);
+#else
 static int ClusterCol_RefinedEigenDevice(ClusterColState *state, int spin, int n, int maxn, double *ko_spin);
+static void ClusterCol_RefineRelease(ClusterColState *state);
 /* The generation is monotonic within this calculation, including cache resets. */
 
 /* The CPU overlap is not constructed when the first SCF solve uses the
    GPU. A later memory-admission fallback must build it before using Ss. */
-
+#endif /* OPENMX_GPU_HIP */
 static void Patch2Device_Cluster_Owner(ClusterColState *state, double ****RH, int *MP, int owns_dense, int n, double *d_H);
 static void Patch2Host_Cluster_Owner(ClusterColState *state, double ****RH, int *MP, int owns_dense, int n, double *d_H);
 static void ClusterCol_BuildDenseIndex(const int *order_GA, int *MP, int n, int tnum, int *dense_index);
+#if OPENMX_GPU_HIP
+static void ClusterCol_BuildDeviceDenseFromPacked(ClusterColState *state, const double *H1, const int *dense_index,
+#else
 static void ClusterCol_BuildDeviceDenseFromPacked(const double *H1, const int *dense_index,
+#endif
                                                   int tnum, int n, double *d_H);
 
 static void ClusterCol_AbortWithMessage(const char *message)
@@ -518,6 +490,29 @@ static void ClusterCol_AbortWithMessage(const char *message)
     MPI_Abort(mpi_comm_level1, 1);
 }
 
+#if OPENMX_GPU_HIP
+static int ClusterCol_GpuVerbose(void)
+{
+    return openmx_env_flag_at(OPENMX_ENV_GPU_VERBOSE, 0);
+}
+
+/* GPU/CPU crossover of the collinear cluster dense eigensolver path.  The
+   cluster diagonalization runs once per SCF step and the root-dense GPU
+   solve of one rank beats the multi-rank ELPA fallback at every measured
+   size (on one RTX 5080 shared by 8 ranks: total 1.27x at n=780 down to
+   1.06x at n=240), so the default sits far below the global
+   GPU_CPU_SWITCH_NUM; below it the remaining gain is within noise of the
+   grid-dominated runtime.  OPENMX_CLUSTER_GPU_SWITCH_NUM=<dim> overrides
+   it.  Also consulted by DFT.c so the startup fallback notice reports the
+   effective value. */
+#define CLUSTER_GPU_CPU_SWITCH_NUM 400
+
+int Cluster_DFT_Col_GpuSwitchNum(void)
+{
+    long value = openmx_env_long_at(OPENMX_ENV_CLUSTER_GPU_SWITCH_NUM, CLUSTER_GPU_CPU_SWITCH_NUM);
+    return value <= 0 ? CLUSTER_GPU_CPU_SWITCH_NUM : value > INT_MAX ? INT_MAX : (int)value;
+}
+#endif
 static size_t ClusterCol_CheckedMulCount(size_t a, size_t b, const char *label)
 {
     if (a != 0 && b > ((size_t)-1) / a) {
@@ -542,6 +537,341 @@ static void *ClusterCol_MallocArray(ClusterColState *state, size_t count, size_t
 
     return ptr;
 }
+
+#if OPENMX_GPU_HIP
+static void ClusterCol_DetailTimer_Begin(ClusterColState *state, int myid1, int SCF_iter, int n, int MaxN)
+{
+    if (myid1 != 0) {
+        return;
+    }
+
+    memset(&state->detail_timers, 0, sizeof(state->detail_timers));
+
+    state->detail_timers.active = (openmx_env_flag_at(OPENMX_ENV_CLUSTER_PROFILE, 0))
+                                   || (openmx_env_flag_at(OPENMX_ENV_CLUSTER_MEASURE_TIME, 0));
+    state->detail_timers.scf_iter = SCF_iter;
+    state->detail_timers.n = n;
+    state->detail_timers.maxn = MaxN;
+    ClusterCol_HIPDetailTimer_Reset();
+}
+
+static void ClusterCol_DetailTimer_Add(ClusterColState *state, double *slot, double stime)
+{
+    double etime;
+
+    if (!state->detail_timers.active) {
+        return;
+    }
+
+    dtime(&etime);
+    *slot += etime - stime;
+}
+
+static void ClusterCol_DetailTimer_Report(ClusterColState *state, int myid0, int myid1)
+{
+    if (myid1 != 0 || !state->detail_timers.active) {
+        return;
+    }
+
+    const ClusterColDetailTimers *t = &state->detail_timers;
+    printf("CLUSTER_PROFILE rank=%d SCF=%d n=%d maxn=%d build=%.6f overlap=%.6f transform=%.6f eig=%.6f back=%.6f copy=%.6f dm=%.6f\n",
+           myid0, t->scf_iter, t->n, t->maxn, t->dense_build,
+           t->overlap_eig + t->overlap_scale, t->h_transform_gemm,
+           t->syevdx, t->backtransform, t->evec_copyout, t->dm_total);
+    fflush(stdout);
+    /* Per-call stage breakdown of the owning rank's dense GPU solve:
+       set OPENMX_CLUSTER_MEASURE_TIME=1.  Diagnostic, default off. */
+    {
+
+        if (state->measure_time_enabled < 0) {
+
+            state->measure_time_enabled = (openmx_env_flag_at(OPENMX_ENV_CLUSTER_MEASURE_TIME, 0));
+        }
+        if (state->measure_time_enabled) {
+            double build_kernel = 0.0, dm_kernel = 0.0;
+
+            ClusterCol_HIPDetailTimer_Get(&build_kernel, &dm_kernel);
+            printf("ClusterCol detail myid0=%2d SCF=%2d n=%d maxn=%d "
+                   "dense_build=%.3f (builds=%d kernel=%.3f) overlap_eig=%.3f "
+                   "overlap_scale=%.3f h_transform=%.3f syevdx=%.3f "
+                   "backtransform=%.3f evec_copyout=%.3f dm_total=%.3f (kernel=%.3f)\n",
+                   myid0, state->detail_timers.scf_iter,
+                   state->detail_timers.n, state->detail_timers.maxn,
+                   state->detail_timers.dense_build,
+                   state->detail_timers.dense_build_count, build_kernel,
+                   state->detail_timers.overlap_eig,
+                   state->detail_timers.overlap_scale,
+                   state->detail_timers.h_transform_gemm,
+                   state->detail_timers.syevdx,
+                   state->detail_timers.backtransform,
+                   state->detail_timers.evec_copyout,
+                   state->detail_timers.dm_total, dm_kernel);
+            fflush(stdout);
+        }
+    }
+
+    state->detail_timers.active = 0;
+}
+
+static unsigned long long ClusterCol_DMEntryFingerprint(int *MP, int n)
+{
+    unsigned long long fp = 1469598103934665603ULL;
+
+#define CLUSTER_COL_DM_MIX(value) \
+    do { \
+        fp ^= (unsigned long long)(uint64_t)(value); \
+        fp *= 1099511628211ULL; \
+    } while (0)
+
+    CLUSTER_COL_DM_MIX(n);
+    CLUSTER_COL_DM_MIX(atomnum);
+
+    for (int GA_AN = 1; GA_AN <= atomnum; GA_AN++) {
+        int wanA = WhatSpecies[GA_AN];
+
+        CLUSTER_COL_DM_MIX(GA_AN);
+        CLUSTER_COL_DM_MIX(wanA);
+        CLUSTER_COL_DM_MIX(Spe_Total_CNO[wanA]);
+        CLUSTER_COL_DM_MIX(FNAN[GA_AN]);
+        CLUSTER_COL_DM_MIX(MP[GA_AN]);
+
+        for (int LB_AN = 0; LB_AN <= FNAN[GA_AN]; LB_AN++) {
+            int GB_AN = natn[GA_AN][LB_AN];
+
+            CLUSTER_COL_DM_MIX(GB_AN);
+            CLUSTER_COL_DM_MIX(WhatSpecies[GB_AN]);
+            CLUSTER_COL_DM_MIX(MP[GB_AN]);
+        }
+    }
+
+#undef CLUSTER_COL_DM_MIX
+
+    return fp;
+}
+
+static void ClusterCol_DMEntryCache_Reset(ClusterColState *state)
+{
+    openmx_core_native_free(state->resources,state->dm_entry_cache.basis0);
+    openmx_core_native_free(state->resources,state->dm_entry_cache.basis1);
+    memset(&state->dm_entry_cache, 0, sizeof(state->dm_entry_cache));
+}
+
+static void ClusterCol_DMEntryCache_Ensure(ClusterColState *state, int *MP, int n)
+{
+    ClusterColDMEntryCache *cache = &state->dm_entry_cache;
+    unsigned long long fingerprint = ClusterCol_DMEntryFingerprint(MP, n);
+    int entry_count = 0;
+
+    if (cache->valid && cache->n == n && cache->fingerprint == fingerprint) {
+        return;
+    }
+
+    ClusterCol_DMEntryCache_Reset(state);
+
+    for (int GA_AN = 1; GA_AN <= atomnum; GA_AN++) {
+        int tnoA = Spe_Total_CNO[WhatSpecies[GA_AN]];
+
+        for (int LB_AN = 0; LB_AN <= FNAN[GA_AN]; LB_AN++) {
+            int GB_AN = natn[GA_AN][LB_AN];
+            int tnoB = Spe_Total_CNO[WhatSpecies[GB_AN]];
+
+            entry_count += tnoA * tnoB;
+        }
+    }
+
+    cache->basis0 = (int *)ClusterCol_MallocArray(state, (size_t)entry_count, sizeof(int), "collinear DM basis0 cache");
+    cache->basis1 = (int *)ClusterCol_MallocArray(state, (size_t)entry_count, sizeof(int), "collinear DM basis1 cache");
+
+    entry_count = 0;
+    for (int GA_AN = 1; GA_AN <= atomnum; GA_AN++) {
+        int tnoA = Spe_Total_CNO[WhatSpecies[GA_AN]];
+        int Anum = MP[GA_AN];
+
+        for (int LB_AN = 0; LB_AN <= FNAN[GA_AN]; LB_AN++) {
+            int GB_AN = natn[GA_AN][LB_AN];
+            int tnoB = Spe_Total_CNO[WhatSpecies[GB_AN]];
+            int Bnum = MP[GB_AN];
+
+            for (int i = 0; i < tnoA; i++) {
+                int ibasis = Anum + i - 1;
+
+                for (int j = 0; j < tnoB; j++) {
+                    cache->basis0[entry_count] = ibasis;
+                    cache->basis1[entry_count] = Bnum + j - 1;
+                    entry_count++;
+                }
+            }
+        }
+    }
+
+    cache->valid = 1;
+    cache->n = n;
+    cache->entry_count = entry_count;
+    cache->fingerprint = fingerprint;
+}
+
+static void ClusterCol_RootDMWorkspace_Reset(ClusterColState *state)
+{
+    openmx_core_native_free(state->resources,state->root_dm_workspace.occ);
+    openmx_core_native_free(state->resources,state->root_dm_workspace.occ_e);
+    openmx_core_native_free(state->resources,state->root_dm_workspace.pocc);
+    openmx_core_native_free(state->resources,state->root_dm_workspace.dm_buffer);
+    memset(&state->root_dm_workspace, 0, sizeof(state->root_dm_workspace));
+}
+
+static void ClusterCol_RootDMWorkspace_Ensure(ClusterColState *state, int max_state, size_t dm_buffer_elems)
+{
+    ClusterColRootDMWorkspace *ws = &state->root_dm_workspace;
+
+    if (max_state <= ws->max_state_capacity && dm_buffer_elems <= ws->dm_buffer_elems) {
+        return;
+    }
+
+    ClusterCol_RootDMWorkspace_Reset(state);
+
+    ws->occ = (double *)ClusterCol_MallocArray(state, (size_t)max_state, sizeof(double), "collinear root DM occupations");
+    ws->occ_e = (double *)ClusterCol_MallocArray(state, (size_t)max_state, sizeof(double), "collinear root DM energy occupations");
+    ws->pocc = (double *)ClusterCol_MallocArray(state, (size_t)max_state, sizeof(double), "collinear root DM partial occupations");
+    ws->dm_buffer = (double *)ClusterCol_MallocArray(state, dm_buffer_elems, sizeof(double), "collinear root DM buffer");
+
+    ws->max_state_capacity = max_state;
+    ws->dm_buffer_elems = dm_buffer_elems;
+}
+
+static int ClusterCol_PrecomputeOccupations(const OpenMXChemicalPotentials *chemical, int spin, int kmin, int kmax, const double *ko_spin,
+                                            double *occ, double *occ_e, double *pocc, int calc_pdm)
+{
+    int nk = 0;
+    int po = 0;
+    const double max_x = 60.0;
+
+    for (int local_k = 0, global_k = kmin; global_k <= kmax; local_k++, global_k++) {
+        double x;
+        double x_for_fermi;
+        double weight;
+        double partial_weight = 0.0;
+
+        if (xanes_calc == 1) {
+            x = (ko_spin[global_k] - chemical->xanes[spin]) * Beta;
+        }
+        else {
+            x = (ko_spin[global_k] - chemical->chemical_potential) * Beta;
+        }
+
+        if (x <= -max_x) x = -max_x;
+        if (max_x <= x)  x =  max_x;
+
+        x_for_fermi = x;
+        weight = FermiFunc(x, spin, global_k, &po, &x_for_fermi);
+
+        occ[local_k] = weight;
+        occ_e[local_k] = weight * ko_spin[global_k];
+
+        if (calc_pdm) {
+            double x2;
+
+            if (xanes_calc == 1) {
+                x2 = (ko_spin[global_k] - (chemical->xanes[spin] + ene_win_partial_charge)) * Beta;
+            }
+            else {
+                x2 = (ko_spin[global_k] - (chemical->chemical_potential + ene_win_partial_charge)) * Beta;
+            }
+
+            if (x2 <= -max_x) x2 = -max_x;
+            if (max_x <= x2)  x2 =  max_x;
+
+            x_for_fermi = x;
+            partial_weight = fabs(weight - FermiFunc(x2, spin, global_k, &po, &x_for_fermi));
+            pocc[local_k] = partial_weight;
+        }
+        else {
+            pocc[local_k] = 0.0;
+        }
+
+        if (1.0e-13 < fabs(weight) || 1.0e-13 < fabs(partial_weight)) {
+            nk = local_k + 1;
+        }
+    }
+
+    return nk;
+}
+
+static void ClusterCol_StoreDMComponents(int myid0, int spin, int *MP, double *****CDM, double *****EDM,
+                                         const double *DM1, const double *EDM1, const double *PDM1, const OpenMXElectronicViews *electronic)
+{
+  double *****Partial_DM=electronic->Partial_DM;
+
+    int p = 0;
+
+    for (int GA_AN = 1; GA_AN <= atomnum; GA_AN++) {
+        int MA_AN = F_G2M[GA_AN];
+        int tnoA = Spe_Total_CNO[WhatSpecies[GA_AN]];
+        int ID = G2ID[GA_AN];
+
+        for (int LB_AN = 0; LB_AN <= FNAN[GA_AN]; LB_AN++) {
+            int GB_AN = natn[GA_AN][LB_AN];
+            int tnoB = Spe_Total_CNO[WhatSpecies[GB_AN]];
+
+            if (myid0 == ID) {
+                for (int i = 0; i < tnoA; i++) {
+                    for (int j = 0; j < tnoB; j++, p++) {
+                        CDM[spin][MA_AN][LB_AN][i][j] = DM1[p];
+                        EDM[spin][MA_AN][LB_AN][i][j] = EDM1[p];
+                        if (cal_partial_charge) {
+                            Partial_DM[spin][MA_AN][LB_AN][i][j] = PDM1[p];
+                        }
+                    }
+                }
+            }
+            else {
+                p += tnoA * tnoB;
+            }
+        }
+    }
+}
+
+static void ClusterCol_ReleaseGpuSolverCachedSpinEVec(ClusterColState *state, int myid1, int spin)
+{
+    if (spin < 0 || 1 < spin) {
+        return;
+    }
+
+    if (myid1 == 0) {
+        openmx_core_native_free(state->resources,state->CachedGpuSolverDenseEVec[spin]);
+    }
+
+    state->CachedGpuSolverDenseEVec[spin] = NULL;
+    state->CachedGpuSolverDenseValid[spin] = 0;
+}
+
+static void ClusterCol_ReleaseGpuSolverCachedEVec(ClusterColState *state, int myid1)
+{
+    state->DeviceEvecSpin = -1;
+    ClusterCol_ReleaseGpuSolverCachedSpinEVec(state, myid1, 0);
+    ClusterCol_ReleaseGpuSolverCachedSpinEVec(state, myid1, 1);
+    state->CachedGpuSolverDenseN = 0;
+    state->CachedGpuSolverDenseMaxN = 0;
+}
+
+static void ClusterCol_StashGpuSolverDenseEVec(ClusterColState *state, int myid1, int spin, int n, int maxn, double **dense_evec)
+{
+    ClusterCol_ReleaseGpuSolverCachedSpinEVec(state, myid1, spin);
+
+    if (myid1 == 0) {
+        state->CachedGpuSolverDenseEVec[spin] = *dense_evec;
+        state->CachedGpuSolverDenseValid[spin] = (*dense_evec != NULL);
+        state->CachedGpuSolverDenseN = n;
+        state->CachedGpuSolverDenseMaxN = maxn;
+        state->DeviceEvecSpin = spin;
+    }
+
+    *dense_evec = NULL;
+}
+
+static void ClusterCol_RefineRelease(ClusterColState *state);
+static void ClusterCol_RefineResetStage(ClusterColState *state);
+#else
+/* GPU GpuSolver context (added by H.Kawai, ported from 3.9.9 GPU) */
 
 /* Bounded device allocation for the cluster dense path.  wait_cudafunc()
    retries forever, which suits the transient pressure the band-path turn
@@ -597,10 +927,18 @@ static void ClusterCol_DeviceOutOfMemoryAbort(const char *what, size_t bytes)
              (double)total_bytes/(1024.0*1024.0));
     ClusterCol_AbortWithMessage(msg);
 }
+#endif /* OPENMX_GPU_HIP */
 
 static void ClusterCol_GpuSolver_Destroy(ClusterColState *state)
 {
     ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
+#if OPENMX_GPU_HIP
+    state->DeviceEvecSpin = -1;
+
+    ClusterCol_RefineRelease(state);
+    if (ctx->d_work != NULL)     wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_work));
+    if (ctx->d_info != NULL)     wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_info));
+#else
     int current_device = -1;
     int restore_device = 0;
 
@@ -625,21 +963,293 @@ static void ClusterCol_GpuSolver_Destroy(ClusterColState *state)
     for (int spin=0; spin<2; spin++){
         if (ctx->d_evec_stash[spin] != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_evec_stash[spin]));
     }
-    if (ctx->d_S != NULL)        wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
-    if (ctx->d_H != NULL)        wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
-    if (ctx->d_tmp != NULL)      wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
-    if (ctx->d_W != NULL)        wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_W));
+#endif /* OPENMX_GPU_HIP */
+    if (ctx->d_S != NULL)        OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
+    if (ctx->d_H != NULL)        OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
+    if (ctx->d_tmp != NULL)      OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
+    if (ctx->d_W != NULL)        OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_W));
+#if OPENMX_GPU_HIP
+    if (ctx->hipblas != NULL)     OpenMXBlasWait(OpenMX_Resource_BlasDestroy(state->resources,ctx->hipblas));
+#else
     if (ctx->d_info != NULL)     wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_info));
     if (ctx->d_work != NULL)     wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_work));
     if (ctx->h_work != NULL)     openmx_core_native_free(state->resources,ctx->h_work);
     if (ctx->gpusolver != NULL)   OpenMXSolverWait(OpenMX_Resource_SolverDestroy(state->resources,ctx->gpusolver));
     if (ctx->cublas != NULL)     OpenMXBlasWait(OpenMX_Resource_BlasDestroy(state->resources,ctx->cublas));
-    if (ctx->stream != NULL)     wait_cudafunc(OpenMX_Resource_StreamDestroy(state->resources,ctx->stream));
+#endif
+    if (ctx->stream != NULL)     OpenMXGpuWait(OpenMX_Resource_StreamDestroy(state->resources,ctx->stream));
 
     memset(ctx, 0, sizeof(*ctx));
     ctx->device_id = -1;
+#if OPENMX_GPU_HIP
+}
 
+void Cluster_DFT_Col_Release_GPU_Solver(ClusterColState *state)
+{
+    ClusterCol_GpuSolver_Destroy(state);
+}
+
+/* Run-boundary reset (between -runtest/-runtestL inputs): additionally drop
+   the geometry-derived DM entry cache, the root DM workspace and the cached
+   dense eigenvectors, none of which may survive into a different system,
+   and return the refined eigensolver's stage to its initial state (every
+   rank calls this, so the next input configures it collectively again).
+   Idempotent; only the root rank ever owns the cached eigenvectors, and on
+   the other ranks the pointers are NULL. */
+static void ClusterCol_ReleaseCaches(ClusterColState *state)
+{
+    state->mgpu_host_dense=0;
+    ClusterCol_ResetGs2Fallback(state);
+    ClusterCol_UnionGrid_Free(state);
+    state->DistributedOverlapN = 0;
+    ClusterCol_SerialOverlapReset(state);
+    ClusterCol_DMEntryCache_Reset(state);
+    ClusterCol_RootDMWorkspace_Reset(state);
+    ClusterCol_ReleaseGpuSolverCachedEVec(state, 0);
+    ClusterCol_GpuSolver_Destroy(state);
+    ClusterCol_RefineResetStage(state);
+}
+
+/* Budget the three retained OpenMX panels, MAGMA's ~1.5-panel device
+   work array (rounded up to two), and BLAS workspaces per simultaneous
+   owner. Group roots by node and PCI identity, so separate devices and
+   sequential spins do not get charged twice. Already resident OpenMX
+   buffers count toward the budget on later SCF iterations. Return 2 when
+   one spin at a time fits, so a shared GPU need not fall back to ELPA.
+   When the concurrent mode fits the budget, the owners reserve their
+   matrices right here (ClusterCol_TryEnsureMatrixCapacity), so that a
+   failed allocation is part of the collective verdict instead of an abort
+   on one rank; *allocated (owners) accumulates what that allocated.
+   maxn: the states a refined solve of this step would refine (its product
+   blocks are budgeted, see ClusterCol_RefineBytes).
+   OPENMX_CLUSTER_GPU_SERIAL (or the NVIDIA name OPENMX_CLUSTER_GPU_DIAG_
+   SERIAL) =0 disables the serialized tier, =2 skips the concurrent one. */
+static size_t ClusterCol_RefineBytes(ClusterColState *state, int n, int maxn);
+static int ClusterCol_TryEnsureMatrixCapacity(ClusterColState *state, int n, int *allocated);
+static void ClusterCol_GpuSolver_FreeMatrices(ClusterColState *state);
+
+/* dense owners of the current solve on this rank's device (owners only;
+   GpuDiagFitsOnce): with two spin worlds on one device both forward
+   transforms run at the same time */
+
+static int ClusterCol_GpuDiagFitsOnce(ClusterColState *state, int n, int maxn, int myworld1, int myid1, int *retryable, int *allocated)
+{
+
+    long serial_mode = openmx_env_long_at(OPENMX_ENV_CLUSTER_GPU_SERIAL, openmx_env_long_at(OPENMX_ENV_CLUSTER_GPU_DIAG_SERIAL, 1));
+    const double mib = 1024.0 * 1024.0;
+    double reserve = 256.0 * mib;
+    int local_fit = 1, fit = 1;
+    int local_serial_fit = 1, serial_fit = 1;
+    int local_retryable = 1;
+    MPI_Comm node_comm, roots_comm;
+
+    if (!openmx_env_flag_at(OPENMX_ENV_CLUSTER_GPU_DIAG, 1))
+        local_fit = local_serial_fit = local_retryable = 0;
+    if (serial_mode == 0) local_serial_fit = 0;
+    double requested_reserve = openmx_env_double_at(OPENMX_ENV_CLUSTER_GPU_DIAG_RESERVE_MB, 256.0);
+    if (requested_reserve >= 0) reserve = requested_reserve * mib;
+
+    MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0,
+                        MPI_INFO_NULL, &node_comm);
+    MPI_Comm_split(node_comm, myid1 == 0 ? 0 : MPI_UNDEFINED, 0, &roots_comm);
+    if (myid1 == 0) {
+        ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
+        char bus[32] = {0}, *buses;
+        double info[3] = {0.0, 0.0, 0.0}, *all_info;
+        size_t free_bytes = 0, total_bytes = 0;
+        int device = -1, roots, r;
+        double required = 0.0, single_required = 0.0, resident = 0.0, available;
+
+        MPI_Comm_size(roots_comm, &roots);
+        buses = (char *)openmx_core_native_malloc(state->resources,(size_t)roots,sizeof(bus),1);
+        all_info = (double *)openmx_core_native_malloc(state->resources,(size_t)roots * 3U,sizeof(double),1);
+        if (buses == NULL || all_info == NULL)
+            ClusterCol_AbortWithMessage("Cannot allocate GPU memory preflight metadata.");
+        if (hipGetDevice(&device) != hipSuccess ||
+            hipDeviceGetPCIBusId(bus, sizeof(bus), device) != hipSuccess ||
+            OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess)
+            local_fit = local_serial_fit = local_retryable = 0;
+        if (local_fit) {
+            int capacity = n;
+
+            if (ctx->initialized && ctx->device_id == device) {
+                double panel = (double)ctx->matrix_dim * ctx->matrix_dim * sizeof(double);
+                if (ctx->matrix_dim > capacity) capacity = ctx->matrix_dim;
+                info[1] = panel * ((ctx->d_S != NULL) + (ctx->d_H != NULL) +
+                                   (ctx->d_tmp != NULL));
+                if (ctx->d_W != NULL) info[1] += (double)ctx->matrix_dim * sizeof(double);
+            }
+            /* the GEMMul8 workspace of the forward transform is the capped
+               one: its full workspace (openmx_gemmul8DgemmUnblocked) is taken
+               only when the device has room beyond the solve reserve, and
+               returned right after the transform */
+            info[0] = (3.0 * capacity * capacity + 2.0 * n * n + capacity) * sizeof(double)
+                    + reserve + (double)ClusterCol_RefineBytes(state, n, maxn);
+            if (n >= 2048 && (openmx_env_flag_at(OPENMX_ENV_CLUSTER_GPU_GEMM, 1)))
+                info[0] += (double)openmx_gemmul8DWorkspaceSize(n, n, n);
+            if (openmx_env_flag_at(OPENMX_ENV_MAGMA_OZAKI2, 1)) {
+                /* Defaults match magma_openmx.cu; honor user caps too. */
+
+                double cap = openmx_env_double_at(OPENMX_ENV_EXT_MAGMA_OZAKI2_MAX_WS_MB, 512.0) * mib;
+                double pct = openmx_env_double_at(OPENMX_ENV_EXT_MAGMA_OZAKI2_MAX_WS_PERCENT, -1.0);
+                long local_ranks = openmx_env_long_at(OPENMX_ENV_EXT_MAGMA_OZAKI2_LOCAL_RANKS, 4);
+                double percent_cap;
+                if (local_ranks < 1) {
+
+                    local_ranks = openmx_env_long_at(OPENMX_ENV_EXT_OMPI_COMM_WORLD_LOCAL_SIZE, 0);
+                    if (local_ranks < 1) local_ranks = openmx_env_long_at(OPENMX_ENV_EXT_SLURM_NTASKS_PER_NODE, 0);
+                    if (local_ranks < 1) local_ranks = 1;
+                }
+                if (pct > 100.0) pct = 100.0;
+                if (cap <= 0.0 && pct < 0.0) pct = 30.0;
+                percent_cap = (double)total_bytes * pct / (100.0 * local_ranks);
+                if (cap <= 0.0 || (pct >= 0.0 && percent_cap < cap)) cap = percent_cap;
+                info[0] += cap;
+            }
+            info[2] = (double)free_bytes;
+        }
+        MPI_Allgather(bus, sizeof(bus), MPI_CHAR, buses, sizeof(bus), MPI_CHAR, roots_comm);
+        MPI_Allgather(info, 3, MPI_DOUBLE, all_info, 3, MPI_DOUBLE, roots_comm);
+        available = (double)free_bytes;
+        state->owners_on_device = 0;
+        for (r = 0; r < roots; ++r) {
+            if (strcmp(bus, buses + r * sizeof(bus)) == 0) {
+                required += all_info[3*r];
+                if (single_required < all_info[3*r]) single_required = all_info[3*r];
+                resident += all_info[3*r+1];
+                if (all_info[3*r+2] < available) available = all_info[3*r+2];
+                state->owners_on_device++;
+            }
+        }
+        if (available + resident < required) local_fit = 0;
+        if (available + resident < single_required) local_serial_fit = 0;
+        if (!local_fit && ClusterCol_GpuVerbose())
+            printf("<Cluster_DFT_Col> spin group %d GPU %s: budget %.0f MiB, free+retained %.0f MiB.\n",
+                   myworld1, bus, required / mib, (available + resident) / mib);
+        openmx_core_native_free(state->resources,buses);
+        openmx_core_native_free(state->resources,all_info);
+        MPI_Comm_free(&roots_comm);
+    }
+    MPI_Comm_free(&node_comm);
+    /* =2: the serialized tier without trying the concurrent one (a testing
+       aid of the NVIDIA version), within the collective verdict */
+    if (serial_mode == 2 && SpinP_switch == 1) local_fit = 0;
+    MPI_Allreduce(&local_fit, &fit, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
+    MPI_Allreduce(&local_serial_fit, &serial_fit, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
+    MPI_Allreduce(&local_retryable, retryable, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
+    if (fit) {
+        /* the owners reserve their matrices; any failure is everyone's
+           verdict (the serialized tier, or a retry, or ELPA) */
+        int reserved = 1, all_reserved = 1, now = 0;
+
+        if (myid1 == 0) {
+            reserved = ClusterCol_TryEnsureMatrixCapacity(state, n, &now);
+            *allocated |= now;
+        }
+        MPI_Allreduce(&reserved, &all_reserved, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
+        if (!reserved) {
+            size_t free_bytes = 0, total_bytes = 0;
+
+            (void)OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes);
+            printf("<Cluster_DFT_Col> The dense owner of spin group %d could not allocate its GPU matrices "
+                   "(n=%d; %.0f MiB free of %.0f MiB).\n", myworld1, n, free_bytes / mib, total_bytes / mib);
+            fflush(stdout);
+        }
+        fit = all_reserved;
+    }
+    if (!fit && serial_fit && SpinP_switch == 1) {
+        if (myid1 == 0 && myworld1 == 0) {
+            if (2 <= level_stdout) {
+                printf("<Cluster_DFT_Col> Serializing spin roots to fit the shared GPU.\n");
+                fflush(stdout);
+            }
+        }
+        return 2;
+    }
+    return fit;
+}
+
+static void ClusterCol_RefineConfigure(ClusterColState *state);
+
+static int ClusterCol_NativeGpuDiagFits(ClusterColState *state, int n, int maxn, int myworld1, int myid1)
+{
+    int retryable = 0;
+    int allocated = 0;
+    int fit;
+
+    ClusterCol_RefineConfigure(state);
+    fit = ClusterCol_GpuDiagFitsOnce(state, n, maxn, myworld1, myid1, &retryable, &allocated);
+
+    if (fit == 0 && retryable) {
+        /* Completed SCF stages may leave library scratch behind. Reclaim
+           only reproducible device buffers, preserving the transformed
+           overlap and the original admission budget on every rank. */
+        if (myid1 == 0 && myworld1 == 0 && ClusterCol_GpuVerbose()) {
+            printf("<Cluster_DFT_Col> Reclaiming GPU workspaces before retrying the dense memory budget.\n");
+            fflush(stdout);
+        }
+        Set_Density_Grid_GPU_Release_Device_Caches(state->density_state);
+        openmx_gemmul8ReleaseWorkspaces();
+        (void)openmx_magma_release_z_workspace();
+        (void)openmx_hipsolver_release_workspace();
+        MPI_Barrier(mpi_comm_level1);
+        fit = ClusterCol_GpuDiagFitsOnce(state, n, maxn, myworld1, myid1, &retryable, &allocated);
+    }
+    if (fit == 0 && myid1 == 0) {
+        /* what the reservation allocated for this step goes again: a new
+           context entirely (its overlap was never transformed), else the
+           scratch it gave back to a trimmed one */
+        if (allocated & 2) ClusterCol_GpuSolver_FreeMatrices(state);
+        else if (allocated & 1) {
+            ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
+
+            if (ctx->d_H != NULL) wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
+            if (ctx->d_tmp != NULL) wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
+            ctx->d_H = ctx->d_tmp = NULL;
+            state->DeviceEvecSpin = -1;
+        }
+    }
+    if (fit == 0 && myid1 == 0 && myworld1 == 0) {
+        printf("<Cluster_DFT_Col> GPU dense buffers do not fit; checking capacity recovery.\n");
+        fflush(stdout);
+    }
+    return fit;
+}
+
+static int ClusterCol_GpuDiagFits(ClusterColState *state, int n, int maxn, int myworld1, int myid1)
+{
+    int numprocs0, myid0, fit;
+    MPI_Comm_size(mpi_comm_level1,&numprocs0);
+    MPI_Comm_rank(mpi_comm_level1,&myid0);
+    state->mgpu_host_dense=0;
+    ClusterCol_ResetGs2Fallback(state);
+
+    if (!openmx_env_flag_at(OPENMX_ENV_CLUSTER_GPU_DIAG, 1) && !openmx_mgpu_host_required()) return 0;
+    fit=openmx_mgpu_host_required()?0:ClusterCol_NativeGpuDiagFits(state, n,maxn,myworld1,myid1);
+    if (!fit) {
+        ClusterCol_GpuSolver_Destroy(state);
+        openmx_gemmul8ReleaseWorkspaces();
+        MPI_Barrier(mpi_comm_level1);
+        int capacity=openmx_cluster_capacity_select(mpi_comm_level1,n,0,"Cluster collinear");
+        if (capacity==OPENMX_CLUSTER_CAPACITY_MAGMA) {
+            state->mgpu_host_dense=1;
+            fit=1;
+        }
+        else if (capacity==OPENMX_CLUSTER_CAPACITY_GS2) {
+            int admitted;
+            if (SpinP_switch==1 && numprocs0>1) {
+                ClusterCol_UnionGrid_Ensure(state, n);
+                admitted=openmx_cluster_gs2_admit(state->hamiltonian_state,mpi_comm_level1,state->ugrid.ictxt,n,state->ugrid.nblk,0,"Cluster collinear");
+            }
+            else admitted=openmx_cluster_gs2_admit(state->hamiltonian_state,mpi_comm_level1,ictxt1,n,nblk,0,"Cluster collinear");
+            if (admitted) state->gs2_fallback_n=n;
+        }
+    }
+    if (fit || state->gs2_fallback_n!=n) ClusterCol_UnionGrid_Free(state);
+    return fit;
+#else
     if (restore_device)          wait_cudafunc(cudaSetDevice(current_device));
+#endif /* OPENMX_GPU_HIP */
 }
 
 static void ClusterCol_GpuSolver_Init(ClusterColState *state)
@@ -647,12 +1257,47 @@ static void ClusterCol_GpuSolver_Init(ClusterColState *state)
     ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
     int                    current_device;
 
-    wait_cudafunc(cudaGetDevice(&current_device));
+    OpenMXGpuWait(OpenMXGpuGetDevice(&current_device));
 
     if (ctx->initialized && ctx->device_id == current_device) return;
     if (ctx->initialized) ClusterCol_GpuSolver_Destroy(state);
 
-    wait_cudafunc(OpenMX_Resource_StreamCreate(state->resources,&ctx->stream,cudaStreamNonBlocking));
+    OpenMXGpuWait(OpenMX_Resource_StreamCreate(state->resources,&ctx->stream,OPENMX_GPU_STREAM_NONBLOCKING));
+#if OPENMX_GPU_HIP
+    OpenMXBlasWait(OpenMX_Resource_BlasCreate(state->resources,&ctx->hipblas));
+    OpenMXBlasWait(hipblasSetStream(ctx->hipblas, ctx->stream));
+
+    ctx->initialized = 1;
+    ctx->device_id   = current_device;
+}
+
+static hipError_t ClusterCol_TryDeviceMalloc(ClusterColState *state, void **ptr, size_t bytes);
+
+/* the dense solver's matrices go, the stream and handle stay */
+static void ClusterCol_GpuSolver_FreeMatrices(ClusterColState *state)
+{
+    ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
+
+    if (ctx->d_S != NULL)    wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
+    if (ctx->d_H != NULL)    wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
+    if (ctx->d_tmp != NULL)  wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
+    if (ctx->d_W != NULL)    wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_W));
+    ctx->d_S = ctx->d_H = ctx->d_tmp = ctx->d_W = NULL;
+    ctx->matrix_dim = 0;
+    ctx->transformed_s_valid = 0;
+    ctx->transformed_s_dim = 0;
+    state->DeviceEvecSpin = -1;   /* d_tmp held the latest eigenvectors */
+}
+
+/* The dense solver's matrices for dimension n: 1 when they are there, 0 when
+   the device has no room for them, with nothing of a partial allocation kept
+   (the caller falls back instead of waiting in wait_hipfunc, ported from the
+   NVIDIA version).  A context whose scratch (d_H, d_tmp) went at an SCF
+   boundary (ClusterCol_TrimScratch) gets it back without losing the
+   transformed overlap.  *allocated (may be NULL) receives 2 when the whole
+   context was allocated anew, 1 when only the scratch was, else 0. */
+static int ClusterCol_TryEnsureMatrixCapacity(ClusterColState *state, int n, int *allocated)
+#else
     OpenMXBlasWait(OpenMX_Resource_BlasCreate(state->resources,&ctx->cublas));
     OpenMXSolverWait(OpenMX_Resource_SolverCreate(state->resources,&ctx->gpusolver));
     OpenMXBlasWait(cublasSetStream(ctx->cublas, ctx->stream));
@@ -663,12 +1308,26 @@ static void ClusterCol_GpuSolver_Init(ClusterColState *state)
 }
 
 static int ClusterCol_TryEnsureMatrixCapacity(ClusterColState *state, int n)
+#endif /* OPENMX_GPU_HIP */
 {
     ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
     size_t dense_count;
     size_t matrix_bytes;
     size_t vector_bytes;
 
+#if OPENMX_GPU_HIP
+    if (allocated != NULL) *allocated = 0;
+    if (n<=0){
+        ClusterCol_AbortWithMessage("Invalid matrix size in Cluster_DFT_Col.c GPU solver workspace.");
+    }
+
+    ClusterCol_GpuSolver_Init(state);
+
+    if (n<=ctx->matrix_dim){
+        if (ctx->d_H!=NULL && ctx->d_tmp!=NULL) return 1;
+        dense_count = ClusterCol_CheckedMulCount((size_t)ctx->matrix_dim,(size_t)ctx->matrix_dim,"dense GPU scratch");
+        matrix_bytes = ClusterCol_CheckedMulCount(dense_count,sizeof(double),"dense GPU scratch bytes");
+#else
     if (n<=0){
         ClusterCol_AbortWithMessage("Invalid matrix size in Cluster_DFT_Col.c GpuSolver workspace.");
     }
@@ -682,11 +1341,26 @@ static int ClusterCol_TryEnsureMatrixCapacity(ClusterColState *state, int n)
             ClusterCol_CheckedMulCount((size_t)ctx->matrix_dim,(size_t)ctx->matrix_dim,
                                        "retained overlap dimensions"),
             sizeof(double),"dense scratch bytes");
-        if ((ctx->d_H==NULL && ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_H,matrix_bytes)!=cudaSuccess) ||
-            (ctx->d_tmp==NULL && ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_tmp,matrix_bytes)!=cudaSuccess)){
-            if (ctx->d_H!=NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
-            if (ctx->d_tmp!=NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
+#endif /* OPENMX_GPU_HIP */
+        if ((ctx->d_H==NULL && ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_H,matrix_bytes)!=OPENMX_GPU_SUCCESS) ||
+            (ctx->d_tmp==NULL && ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_tmp,matrix_bytes)!=OPENMX_GPU_SUCCESS)){
+            if (ctx->d_H!=NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
+            if (ctx->d_tmp!=NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
             ctx->d_H = ctx->d_tmp = NULL;
+#if OPENMX_GPU_HIP
+            state->DeviceEvecSpin = -1;
+            return 0;
+        }
+        if (allocated != NULL) *allocated = 1;
+        return 1;
+    }
+
+    ClusterCol_GpuSolver_FreeMatrices(state);
+
+    dense_count = ClusterCol_CheckedMulCount((size_t)n,(size_t)n,"dense GPU matrix");
+    matrix_bytes = ClusterCol_CheckedMulCount(dense_count,sizeof(double),"dense GPU matrix bytes");
+    vector_bytes = ClusterCol_CheckedMulCount((size_t)n,sizeof(double),"dense GPU eigenvalue bytes");
+#else
             return 0;
         }
         ctx->scratch_released = 0;
@@ -709,10 +1383,28 @@ static int ClusterCol_TryEnsureMatrixCapacity(ClusterColState *state, int n)
     ctx->d_W = NULL;
     ctx->d_info = NULL;
     ctx->matrix_dim = 0;
+#endif /* OPENMX_GPU_HIP */
 
-    if (ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_S,matrix_bytes)      != cudaSuccess ||
-        ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_H,matrix_bytes)      != cudaSuccess ||
-        ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_tmp,matrix_bytes)    != cudaSuccess ||
+    if (ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_S,matrix_bytes)      != OPENMX_GPU_SUCCESS ||
+        ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_H,matrix_bytes)      != OPENMX_GPU_SUCCESS ||
+        ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_tmp,matrix_bytes)    != OPENMX_GPU_SUCCESS ||
+#if OPENMX_GPU_HIP
+        ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_W,vector_bytes)   != hipSuccess){
+        /* the partial reservation goes, so that the fallback path and the
+           other ranks see the memory again */
+        ClusterCol_GpuSolver_FreeMatrices(state);
+        return 0;
+    }
+
+    ctx->matrix_dim = n;
+    if (allocated != NULL) *allocated = 2;
+    return 1;
+}
+
+/* the same where no fallback is left (the admission of the step reserved
+   the matrices already, or the serialized spin mode allocates them for its
+   turn): a failure ends the run with the reason */
+#else
         ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_W,vector_bytes)      != cudaSuccess ||
         ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_info,sizeof(int32_t)) != cudaSuccess){
         /* release the partial reservation so a peer rank (or the CPU
@@ -736,9 +1428,57 @@ static int ClusterCol_TryEnsureMatrixCapacity(ClusterColState *state, int n)
     ctx->transformed_s_dim = 0;
     return 1;
 }
-
+#endif /* OPENMX_GPU_HIP */
 static void ClusterCol_GpuSolver_EnsureMatrixCapacity(ClusterColState *state, int n)
 {
+#if OPENMX_GPU_HIP
+    if (!ClusterCol_TryEnsureMatrixCapacity(state, n,NULL)){
+        size_t free_bytes = 0;
+        size_t total_bytes = 0;
+        char msg[512];
+
+        (void)OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes);
+        snprintf(msg,sizeof(msg),
+                 "Cluster_DFT_Col.c: out of GPU memory for the dense solver matrices of n=%d "
+                 "(%.1f MiB each; %.1f MiB free of %.1f MiB). Reduce the MPI ranks sharing the device "
+                 "or set OPENMX_CLUSTER_GPU_DIAG=0 for the ELPA diagonalization.",
+                 n,(double)n*(double)n*sizeof(double)/(1024.0*1024.0),
+                 (double)free_bytes/(1024.0*1024.0),(double)total_bytes/(1024.0*1024.0));
+        ClusterCol_AbortWithMessage(msg);
+    }
+}
+
+static void ClusterCol_GpuSolver_EigenDevice(ClusterColState *state, double *d_A, int n, int maxn, double *ko, double *detail_slot)
+{
+    int info = 0;
+    int mout = 0;
+    char msg[256];
+    double stime = 0.0;
+
+    if (n<=0 || maxn<=0 || n<maxn){
+        ClusterCol_AbortWithMessage("Invalid MAGMA eigensolver dimensions in Cluster_DFT_Col.c.");
+    }
+
+    ClusterCol_GpuSolver_EnsureMatrixCapacity(state, n);
+
+    if (detail_slot != NULL && state->detail_timers.active) {
+        dtime(&stime);
+    }
+
+    wait_hipfunc(hipStreamSynchronize(state->gpusolver_ctx.stream));
+    info = openmx_magma_dsyevdx_gpu(n,maxn,d_A,ko,&mout);
+
+    if (detail_slot != NULL && state->detail_timers.active) {
+        ClusterCol_DetailTimer_Add(state, detail_slot, stime);
+    }
+
+    if (info!=0){
+        snprintf(msg,sizeof(msg),"magma_dsyevdx_gpu failed in Cluster_DFT_Col.c: info=%d",(int)info);
+        ClusterCol_AbortWithMessage(msg);
+    }
+    if (mout!=maxn){
+        snprintf(msg,sizeof(msg),"magma_dsyevdx_gpu returned %d eigenpairs in Cluster_DFT_Col.c, expected %d.",mout,maxn);
+#else
     if (!ClusterCol_TryEnsureMatrixCapacity(state, n)){
         size_t dense_count = ClusterCol_CheckedMulCount((size_t)n,(size_t)n,"GpuSolver dense matrix");
         size_t matrix_bytes = ClusterCol_CheckedMulCount(dense_count,sizeof(double),"GpuSolver dense matrix bytes");
@@ -851,6 +1591,7 @@ static void ClusterCol_GpuSolver_EigenDevice(ClusterColState *state, double *d_A
 
     if (info!=0){
         snprintf(msg,sizeof(msg),"cusolverDnXsyevdx failed in Cluster_DFT_Col.c: info=%d",(int)info);
+#endif /* OPENMX_GPU_HIP */
         ClusterCol_AbortWithMessage(msg);
     }
 }
@@ -864,27 +1605,52 @@ static void ClusterCol_GpuSolver_PrepareTransformedSDevice(ClusterColState *stat
     ClusterCol_GpuSolver_EnsureMatrixCapacity(state, n);
 
     if (rebuild || !(ctx->transformed_s_valid && ctx->transformed_s_dim==n)){
+#if OPENMX_GPU_HIP
+        double stime = 0.0;
+
+        ClusterCol_GpuSolver_EigenDevice(state, ctx->d_S,n,n,ko0+1,&state->detail_timers.overlap_eig);
+#else
         ClusterCol_GpuSolver_EigenDevice(state, ctx->d_S,n,n,ko0+1);
+#endif
 
         for (int l=1; l<=n; l++){
             if (ko0[l]<1.0e-10) ko0[l] = 1.0e-10;
             ko0[l] = 1.0/sqrt(ko0[l]);
         }
 
-        wait_cudafunc(cudaMemcpyAsync(ctx->d_W,ko0+1,sizeof(double)*(size_t)n,cudaMemcpyHostToDevice,ctx->stream));
+#if OPENMX_GPU_HIP
+        if (state->detail_timers.active) {
+            dtime(&stime);
+        }
+#endif
+        OpenMXGpuWait(OpenMXGpuMemcpyAsync(ctx->d_W,ko0+1,sizeof(double)*(size_t)n,OPENMX_GPU_COPY_HOST_TO_DEVICE,ctx->stream));
 
         old_s = ctx->d_S;
         new_s = ctx->d_tmp;
+#if OPENMX_GPU_HIP
+        if (!openmx_gpu_transform ||
+            !openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,0,n,n,old_s,n,ctx->d_W,0,new_s,n,0,0.0))
+        OpenMXBlasWait(hipblasDdgmm(ctx->hipblas,HIPBLAS_SIDE_RIGHT,n,n,
+#else
         if (!openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,0,n,n,old_s,n,ctx->d_W,0,new_s,n,0,0.0))
         OpenMXBlasWait(cublasDdgmm(ctx->cublas,CUBLAS_SIDE_RIGHT,n,n,
+#endif
                                   old_s,n,ctx->d_W,1,new_s,n));
 
         ctx->d_S = new_s;
         ctx->d_tmp = old_s;
         ctx->transformed_s_valid = 1;
         ctx->transformed_s_dim = n;
+#if OPENMX_GPU_HIP
+        wait_hipfunc(hipStreamSynchronize(ctx->stream));
+
+        if (state->detail_timers.active) {
+            ClusterCol_DetailTimer_Add(state, &state->detail_timers.overlap_scale, stime);
+        }
+#else
         ctx->transformed_s_version = ++state->transformed_s_serial;
         wait_cudafunc(cudaStreamSynchronize(ctx->stream));
+#endif
     }
 }
 
@@ -896,11 +1662,369 @@ static void ClusterCol_GpuSolver_PrepareTransformedS(ClusterColState *state, int
 
     ClusterCol_GpuSolver_EnsureMatrixCapacity(state, n);
     if (rebuild || !(ctx->transformed_s_valid && ctx->transformed_s_dim==n)){
-        wait_cudafunc(cudaMemcpyAsync(ctx->d_S,S,matrix_bytes,cudaMemcpyHostToDevice,ctx->stream));
+        OpenMXGpuWait(OpenMXGpuMemcpyAsync(ctx->d_S,S,matrix_bytes,OPENMX_GPU_COPY_HOST_TO_DEVICE,ctx->stream));
     }
     ClusterCol_GpuSolver_PrepareTransformedSDevice(state, rebuild,n,ko0);
 }
 
+#if OPENMX_GPU_HIP
+/* ------------------------------------------------------------------
+   The refined FP32 eigensolver (eigen_refine_gpu.h) in the root dense path.
+
+   OPENMX_EIGEN_REFINE=K (0: off), unset K = 2 on GPUs whose FP32:FP64
+   throughput ratio is at least 8 when the real GEMMul8 products are on: the
+   transformed Hamiltonian of each spin is solved for all n pairs in FP32
+   (or starts from the previous step's vectors) and the MaxN wanted ones are
+   refined by K Ogita-Aishima steps.  With two spin worlds the two owners
+   exchange their FP32 estimates for a common chemical potential (the
+   occupations decide which pairs the refinement rotates); a single rank
+   solving both spins and the serialized spin mode keep the FP64 solver, as
+   do XANES and emptied orbitals or states (the refinement's occupations are
+   the plain Fermi function).  An SCF that ends on a refined step has that
+   step's Hamiltonian solved once more in FP64 (Cluster_DFT_Col_RefineForceFP64
+   around a repeated "scf" call, which recomputes the density matrix as
+   well), and the last step scf.maxIter allows is FP64 in any case.  Ported
+   from the NVIDIA version (openmx4.0_gpu, Cluster_DFT_Col.c). */
+
+   /* the bases, n x n each */
+
+/* the bases parked on the host while the scratch is given back between the
+   SCF steps (ClusterCol_TrimScratch), n x n each; valid while the state's
+   basis is and its device copy is gone */
+
+static void ClusterCol_RefineDropParkedBases(ClusterColState *state)
+{
+    for (int spin = 0; spin < 2; spin++) {
+        openmx_core_native_free(state->resources,state->refine_h[spin]);
+        state->refine_h[spin] = NULL;
+        state->refine_h_valid[spin] = 0;
+    }
+}
+#else
+/* The refined FP32 eigensolver (eigen_refine_gpu.c) in the root dense path
+   of the SCF solves, per spin.  OPENMX_EIGEN_REFINE=K (0: off), unset: on
+   by default on GPUs whose FP64 throughput is a small fraction of their
+   FP32 one when the real GEMMul8 products are on (see
+   openmx_eigen_refine_configure); the global root's device decides for all
+   ranks.  The occupations that define the clusters need the chemical
+   potential of both spins: with spin polarization, the two spin worlds'
+   owners exchange the estimates of their FP32 solves (the serialized mode,
+   where one owner solves both spins, and a single rank solving both keep
+   the FP64 eigensolver).  An SCF that ends on a refined step has the step
+   solved once more in FP64 (mode "scf" with Cluster_DFT_Col_RefineForceFP64
+   on, which recomputes the density matrix as well), and the last step
+   scf.maxIter allows is FP64 in any case. */
+
+   /* the bases, n x n each */
+#endif /* OPENMX_GPU_HIP */
+
+static void ClusterCol_RefineRelease(ClusterColState *state)
+{
+#if OPENMX_GPU_HIP
+    EigenRefineDevice none;
+#endif
+    for (int spin = 0; spin < 2; spin++) {
+        openmx_eigen_refine_state_release(&state->refine_state[spin]);
+        if (state->refine_x[spin] != NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,state->refine_x[spin]));
+        state->refine_x[spin] = NULL;
+    }
+    state->refine_x_n = 0;
+#if OPENMX_GPU_HIP
+    ClusterCol_RefineDropParkedBases(state);
+    /* and the refinement module's hipSOLVER handle, as the band solvers and
+       the NVIDIA version do (created again on demand) */
+    memset(&none, 0, sizeof(none));
+    openmx_eigen_refine_device_release(&none);
+}
+
+/* The run boundary (Cluster_DFT_Col_Release_GPU_Caches, every rank): the
+   stage goes back to its initial state, so that the next -runtest/-runtestL
+   input reads OPENMX_EIGEN_REFINE and the device default again instead of
+   inheriting what a native fallback of the products (iterations 0 for the
+   rest of the run) or a stage of this run left. */
+static void ClusterCol_RefineResetStage(ClusterColState *state)
+{
+    static const ClusterColRefineStage initial = {-1, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, -1, {0, 0}, 0, 0};
+
+    state->refine = initial;
+}
+
+/* the warm-start bases leave the device with the scratch: those still
+   valid wait on the host for the next refined solve of their spin */
+static void ClusterCol_RefineParkBases(ClusterColState *state)
+{
+    size_t const count = (size_t)state->refine_x_n * (size_t)state->refine_x_n;
+
+    for (int spin = 0; spin < 2; spin++) {
+        if (state->refine_x[spin] == NULL) continue;
+        if (state->refine_state[spin].basis_valid && state->refine_state[spin].basis_n == state->refine_x_n) {
+            if (state->refine_h[spin] == NULL)
+                state->refine_h[spin] = (double *)ClusterCol_MallocArray(state, count, sizeof(double),
+                                                                             "refined basis host copy");
+            wait_hipfunc(hipMemcpy(state->refine_h[spin], state->refine_x[spin], count * sizeof(double),
+                                   hipMemcpyDeviceToHost));
+            state->refine_h_valid[spin] = 1;
+        }
+        wait_hipfunc(OpenMX_Resource_GpuFree(state->resources,state->refine_x[spin]));
+        state->refine_x[spin] = NULL;
+    }
+}
+
+static hipError_t ClusterCol_TryDeviceMalloc(ClusterColState *state, void **ptr, size_t bytes)
+{
+    hipError_t status = OpenMX_Resource_GpuMalloc(state->resources,ptr,(bytes == 0) ? 1 : bytes);
+
+    if (status != hipSuccess) {
+        *ptr = NULL;
+        (void)hipGetLastError();
+    }
+    return status;
+}
+
+static void *ClusterCol_RefineHostMalloc(ClusterColState *state, size_t count, size_t elem, const char *label)
+{
+    void *ptr = ClusterCol_MallocArray(state, count, elem, label);
+
+    memset(ptr, 0, (count * elem == 0) ? 1 : count * elem);
+    return ptr;
+#else
+    openmx_eigen_refine_device_release(&state->refine_dev);
+#endif /* OPENMX_GPU_HIP */
+}
+
+/* every rank, once: OPENMX_EIGEN_REFINE, or the default the global root's
+   device implies, for all ranks alike */
+static void ClusterCol_RefineConfigure(ClusterColState *state)
+{
+#if OPENMX_GPU_HIP
+    ClusterColRefineStage *st = &state->refine;
+    int myid, config[3] = {0, 0, 0};
+#else
+    ClusterColRefineState *st = &state->refine;
+    int myid, config[2] = {0, 0};
+#endif
+
+    /* Input files in -runtest share a process; do not cache an input veto. */
+    if (!openmx_fp32_enabled()) return;
+    if (0 <= st->iterations) return;
+    MPI_Comm_rank(mpi_comm_level1, &myid);
+#if OPENMX_GPU_HIP
+    if (myid == Host_ID) {
+
+        config[0] = openmx_eigen_refine_configure(0, 2 <= level_stdout, &config[1]);
+        /* the states of the first SCF step: the same MaxN on every rank */
+        config[2] = (openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_FIRST_ALL, 0));
+    }
+    MPI_Bcast(config, 3, MPI_INT, Host_ID, mpi_comm_level1);
+    st->iterations = config[0];
+    st->defaulted = (0 < config[1]);
+    st->first_all = config[2];
+#else
+    if (myid == Host_ID) config[0] = openmx_eigen_refine_configure(0, 2 <= level_stdout, &config[1]);
+    MPI_Bcast(config, 2, MPI_INT, Host_ID, mpi_comm_level1);
+    st->iterations = config[0];
+    st->defaulted = (0 < config[1]);
+#endif
+    st->until = openmx_eigen_refine_until();
+}
+
+static int ClusterCol_RefineIterations(ClusterColState *state)
+{
+    return (openmx_fp32_enabled() && 0 < state->refine.iterations) ? state->refine.iterations : 0;
+}
+
+#if OPENMX_GPU_HIP
+/* what the refined solve of maxn wanted states adds to the dense owner's
+   device memory: the basis, the FP32 solver's workspace, and its product
+   blocks where they exceed the room the budget gives the FP64 eigensolver's
+   device work array (two panels, idle while the refined solve replaces the
+   FP64 one; blocks that fit the FP32 scratch d_tmp take no room at all).
+   Nothing when the refinement is off or the problem too small for it. */
+static size_t ClusterCol_RefineBytes(ClusterColState *state, int n, int maxn)
+{
+    size_t bytes, blocks, fp64_work;
+
+    if (ClusterCol_RefineIterations(state) <= 0 || !openmx_eigen_refine_size_ok(n)) return 0;
+    bytes = sizeof(double) * (size_t)n * (size_t)n + openmx_eigen_refine_fp32_work_bytes(0, n);
+    blocks = openmx_eigen_refine_product_bytes(0, n, maxn);
+    fp64_work = 2 * sizeof(double) * (size_t)n * (size_t)n;
+    if (fp64_work < blocks) bytes += blocks - fp64_work;
+    return bytes;
+#else
+/* what the refined solve adds to the dense owner's device memory: the basis */
+static size_t ClusterCol_RefineBasisBytes(ClusterColState *state, int n)
+{
+    return (0 < ClusterCol_RefineIterations(state) && openmx_eigen_refine_size_ok(n)) ? sizeof(double) * (size_t)n * (size_t)n : 0;
+#endif
+}
+
+/* every rank, at the start of the root dense path of a solve */
+static void ClusterCol_RefineBeginSolve(ClusterColState *state, int SCF_iter, int spin_mode, int peer)
+{
+#if OPENMX_GPU_HIP
+    ClusterColRefineStage *st = &state->refine;
+#else
+    ClusterColRefineState *st = &state->refine;
+#endif
+
+    ClusterCol_RefineConfigure(state);
+    if (st->scf_mode && SCF_iter == 1) {
+        st->final_stage = 0;
+        st->cycle_refined = 0;
+        state->refine_state[0].basis_valid = 0;   /* a new cycle may come with a new geometry */
+        state->refine_state[1].basis_valid = 0;
+    }
+    st->transient = (SCF_iter == 1);
+    st->spin_mode = spin_mode;
+    st->peer = peer;
+    st->solved[0] = st->solved[1] = 0;
+    st->persistent = 0;
+#if OPENMX_GPU_HIP
+    /* the occupations of the refinement are the plain Fermi function of
+       one chemical potential: XANES and emptied orbitals or states keep
+       the FP64 eigensolver */
+    /* only the SCF loop of the cluster solver itself: the post-SCF PAO
+       diagonalization of the Cluster-LNO solver (Solver 12, DFT.c) is a
+       final solve with no FP64 re-solve after it */
+    st->last_refined = (st->scf_mode && Solver == 2 && 0 < ClusterCol_RefineIterations(state) && !st->final_stage &&
+                        !st->force_fp64 && Cnt_switch == 0 && SCF_iter < DFTSCF_loop && spin_mode != 2 &&
+                        xanes_calc == 0 && empty_occupation_flag == 0 && empty_states_flag == 0 &&
+                        state->exact_exchange == NULL);
+#else
+    /* the occupations of the refinement are the plain Fermi function of
+       one chemical potential: XANES and emptied orbitals or states keep
+       the FP64 eigensolver. So does a hybrid functional: the vectors that
+       build its exchange matrix come from an FP64 solve. */
+    st->last_refined = (st->scf_mode && 0 < ClusterCol_RefineIterations(state) && !st->final_stage && !st->force_fp64 &&
+                        Cnt_switch == 0 && SCF_iter < DFTSCF_loop && spin_mode != 2 && xanes_calc == 0 &&
+                        empty_occupation_flag == 0 && empty_states_flag == 0 && state->exact_exchange == NULL);
+#endif
+}
+
+/* every rank, at the end of the root dense path: the solves of the owners
+   decide the stage for all ranks alike */
+static void ClusterCol_RefineEndSolve(ClusterColState *state)
+{
+#if OPENMX_GPU_HIP
+    ClusterColRefineStage *st = &state->refine;
+#else
+    ClusterColRefineState *st = &state->refine;
+#endif
+    int mine[2], all[2];
+
+    mine[0] = (st->solved[0] || st->solved[1]) ? 1 : 0;
+    mine[1] = st->persistent;
+    MPI_Allreduce(mine, all, 2, MPI_INT, MPI_MAX, mpi_comm_level1);
+    st->last_refined = all[0];
+    if (all[0]) st->cycle_refined = 1;
+    if (1 <= all[1]) st->final_stage = 1;
+    if (2 <= all[1]) {
+        st->iterations = 0;
+        st->defaulted = 0;
+    }
+}
+
+int Cluster_DFT_Col_RefineLastRefined(ClusterColState *state)
+{
+    return state->refine.last_refined;
+}
+
+#if OPENMX_GPU_HIP
+void Cluster_DFT_Col_ExactExchange(ClusterColState *state, OpenMXExactExchangeState *exact_exchange)
+{
+    state->exact_exchange = exact_exchange;
+}
+#endif
+void Cluster_DFT_Col_RefineForceFP64(ClusterColState *state, int on)
+{
+    state->refine.force_fp64 = on;
+}
+
+#if !OPENMX_GPU_HIP
+/* DFT.c, before the solves of an SCF cycle: the exact exchange of a hybrid
+   functional, or NULL (openmx_cluster_col_state.h) */
+void Cluster_DFT_Col_ExactExchange(ClusterColState *state, struct OpenMXExactExchangeState *exact_exchange)
+{
+    state->exact_exchange = exact_exchange;
+}
+#endif
+/* DFT.c, after the mixing of an SCF step that goes on: normrd is the printed
+   NormRD */
+void Cluster_DFT_Col_RefineAfterMixing(ClusterColState *state, double normrd)
+{
+#if OPENMX_GPU_HIP
+    ClusterColRefineStage *st = &state->refine;
+#else
+    ClusterColRefineState *st = &state->refine;
+#endif
+    int myid;
+
+    if (!st->cycle_refined || st->final_stage || st->until <= 0.0 || st->until <= normrd) return;
+    st->final_stage = 1;
+    MPI_Comm_rank(mpi_comm_level1, &myid);
+    if (myid == Host_ID && 2 <= level_stdout) {
+        printf("<DFT>  eigensolver: NormRD %.3e < %.3e, FP64 eigensolver from the next SCF step\n", normrd,
+               st->until);
+        fflush(stdout);
+    }
+}
+
+/* Fermi occupation of the collinear solver at the chemical potential mu */
+typedef struct
+{
+    double mu;
+} ClusterColOccupationCtx;
+
+static double ClusterCol_RefineFermi(double e, int index, void *ctx)
+{
+    double x = (e - ((ClusterColOccupationCtx *)ctx)->mu) * Beta;
+
+    (void)index;
+    if (x <= -60.0) x = -60.0;
+    if (60.0 <= x) x = 60.0;
+    return 1.0 / (1.0 + exp(x));
+}
+
+/* The chemical potential for TZ - system_charge electrons over the lowest
+   maxn states of each spin (e_other NULL: one spin of occupancy 2), as the
+   solver's search sets it, and the occupations f[0..n) of the states of e */
+static void ClusterCol_RefineOccupations(const double *e, const double *e_other, int n, int maxn, double *f,
+                                         double *mu_out)
+{
+    double const occupancy = (e_other == NULL) ? 2.0 : 1.0;
+    double TZ = 0.0, lo = e[0] - 1.0, hi = e[maxn - 1] + 1.0, mu = 0.0;
+    ClusterColOccupationCtx ctx;
+
+    for (int i = 1; i <= atomnum; i++) TZ += Spe_Core_Charge[WhatSpecies[i]];
+    if (e_other != NULL) {
+        lo = fmin(lo, e_other[0] - 1.0);
+        hi = fmax(hi, e_other[maxn - 1] + 1.0);
+    }
+    for (int it = 0; it < 200; it++) {
+        double count = 0.0;
+
+        mu = 0.5 * (lo + hi);
+        ctx.mu = mu;
+        for (int i = 0; i < maxn; i++) count += occupancy * ClusterCol_RefineFermi(e[i], i + 1, &ctx);
+        if (e_other != NULL)
+            for (int i = 0; i < maxn; i++) count += ClusterCol_RefineFermi(e_other[i], i + 1, &ctx);
+        if (0.0 <= (TZ - count) - system_charge) lo = mu;
+        else hi = mu;
+    }
+    ctx.mu = mu;
+    for (int i = 0; i < n; i++) f[i] = ClusterCol_RefineFermi(e[i], i + 1, &ctx);
+    *mu_out = mu;
+}
+
+#if OPENMX_GPU_HIP
+/* The refined solve of spin's transformed Hamiltonian d_H (n x n, symmetric
+   in its lower triangle) on its owner.  Two spin worlds exchange whether
+   their prepares succeeded and their FP32 estimates for the chemical
+   potential; a failure on either side makes both solve in FP64 this step.
+   Returns 1 when the refined vectors are in the first maxn columns of d_H
+   and ko_spin[1..maxn] holds their eigenvalues, else 0 with d_H still the
+   symmetric matrix. */
+#else
 static void ClusterCol_GEMMul8Dgemm_Device(ClusterColState *state, cublasOperation_t transa, cublasOperation_t transb,
                                            int m, int n, int k,
                                            const double *A, int lda,
@@ -953,20 +2077,30 @@ static int ClusterCol_GemmWorkspaceTurnRelease(void);
    both solve in FP64 this step.  Returns 1 when the refined vectors are in
    the first maxn columns of d_H and ko_spin[1..maxn] holds their
    eigenvalues, else 0 with d_H still the symmetric matrix. */
-static cudaError_t ClusterCol_RefineDeviceMalloc(void *context, void **ptr, size_t bytes)
+#endif /* OPENMX_GPU_HIP */
+static OpenMXGpuError ClusterCol_RefineDeviceMalloc(void *context, void **ptr, size_t bytes)
 {
     return ClusterCol_TryDeviceMalloc((ClusterColState *)context, ptr, bytes);
 }
 static void *ClusterCol_RefineHostAllocate(void *context, size_t count, size_t bytes, const char *label)
 {
+#if OPENMX_GPU_HIP
+    return ClusterCol_RefineHostMalloc((ClusterColState *)context, count, bytes, label);
+#else
     return ClusterCol_MallocArray((ClusterColState *)context, count, bytes, label);
+#endif
 }
 
 static int ClusterCol_RefinedEigenDevice(ClusterColState *state, int spin, int n, int maxn, double *ko_spin)
 {
     ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
+#if OPENMX_GPU_HIP
+    ClusterColRefineStage *st = &state->refine;
+    EigenRefineDevice dev;
+#else
     ClusterColRefineState *st = &state->refine;
     EigenRefineDevice *dev = &state->refine_dev;
+#endif
     EigenRefineProblem pb;
     EigenRefineReport rep;
     ClusterColOccupationCtx occ = {0.0};
@@ -976,10 +2110,51 @@ static int ClusterCol_RefinedEigenDevice(ClusterColState *state, int spin, int n
 
     if (state->refine_x_n != n) {
         for (int sp = 0; sp < 2; sp++) {
-            if (state->refine_x[sp] != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,state->refine_x[sp]));
+            if (state->refine_x[sp] != NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,state->refine_x[sp]));
             state->refine_x[sp] = NULL;
             state->refine_state[sp].basis_valid = 0;
         }
+#if OPENMX_GPU_HIP
+        ClusterCol_RefineDropParkedBases(state);
+        state->refine_x_n = n;
+    }
+    rc = 1;
+    if (ctx->d_info == NULL && ClusterCol_TryDeviceMalloc(state, (void **)&ctx->d_info, sizeof(int32_t)) != hipSuccess) rc = 0;
+    if (rc && state->refine_x[spin] == NULL) {
+        if (ClusterCol_TryDeviceMalloc(state, (void **)&state->refine_x[spin], nn * sizeof(double)) != hipSuccess) rc = 0;
+        else if (state->refine_h_valid[spin] && state->refine_state[spin].basis_valid &&
+                 state->refine_state[spin].basis_n == n) {
+            /* the basis the scratch trim parked on the host */
+            wait_hipfunc(hipMemcpy(state->refine_x[spin], state->refine_h[spin], nn * sizeof(double),
+                                   hipMemcpyHostToDevice));
+            state->refine_h_valid[spin] = 0;
+        }
+        else {
+            state->refine_state[spin].basis_valid = 0;
+        }
+    }
+    if (!rc) {
+        if (2 <= level_stdout) {
+            printf("<Cluster_DFT_Col> no room for the %.1f MiB basis of the refined eigensolver; FP64 eigensolver%s\n",
+                   (double)(nn * sizeof(double)) / (1024.0 * 1024.0), st->transient ? "" : " for the rest of the SCF cycle");
+            fflush(stdout);
+        }
+        if (!st->transient && st->persistent < 1) st->persistent = 1;
+    }
+
+    memset(&dev, 0, sizeof(dev));
+    dev.hipblas = ctx->hipblas;
+    dev.d_work = &ctx->d_work;
+    dev.d_work_bytes = &ctx->d_work_bytes;
+    dev.d_info = ctx->d_info;
+    dev.allocation_context = state;
+    dev.try_malloc_owned = ClusterCol_RefineDeviceMalloc;
+    dev.resources = state->resources;
+    dev.host_malloc_owned = ClusterCol_RefineHostAllocate;
+    /* the two spin worlds' owners refine at the same time on a shared GPU:
+       the products keep to the capped GEMMul8 workspace */
+    dev.shared = (st->spin_mode == 1);
+#else
         state->refine_x_n = n;
     }
     /* the reservation probe may have found the device too full for the
@@ -1015,6 +2190,7 @@ static int ClusterCol_RefinedEigenDevice(ClusterColState *state, int spin, int n
     dev->try_malloc_owned = ClusterCol_RefineDeviceMalloc;
     dev->resources = state->resources;
     dev->host_malloc_owned = ClusterCol_RefineHostAllocate;
+#endif /* OPENMX_GPU_HIP */
 
     memset(&pb, 0, sizeof(pb));
     memset(&rep, 0, sizeof(rep));
@@ -1042,10 +2218,17 @@ static int ClusterCol_RefinedEigenDevice(ClusterColState *state, int spin, int n
                    pb.warm ? "warm start from the previous vectors" : "FP32 eigensolver", pb.iterations);
             fflush(stdout);
         }
+#if OPENMX_GPU_HIP
+        rc = openmx_eigen_refine_prepare(&state->refine_state[spin], &dev, &pb, e0, &rep);
+        if (rc < 0) {
+            pb.warm = 0;
+            rc = openmx_eigen_refine_prepare(&state->refine_state[spin], &dev, &pb, e0, &rep);
+#else
         rc = openmx_eigen_refine_prepare(&state->refine_state[spin], dev, &pb, e0, &rep);
         if (rc < 0) {
             pb.warm = 0;
             rc = openmx_eigen_refine_prepare(&state->refine_state[spin], dev, &pb, e0, &rep);
+#endif
         }
         if (rc != 1 && st->persistent < rep.persistent) st->persistent = rep.persistent;
     }
@@ -1075,14 +2258,18 @@ static int ClusterCol_RefinedEigenDevice(ClusterColState *state, int spin, int n
     }
     if (rc == 1) {
         ClusterCol_RefineOccupations(e0, st->spin_mode == 1 ? e_peer : NULL, n, maxn, f0, &occ.mu);
+#if OPENMX_GPU_HIP
+        rc = openmx_eigen_refine_finish(&state->refine_state[spin], &dev, &pb, f0, &rep);
+#else
         rc = openmx_eigen_refine_finish(&state->refine_state[spin], dev, &pb, f0, &rep);
+#endif
         if (rc != 1 && st->persistent < rep.persistent) st->persistent = rep.persistent;
     }
     openmx_core_native_free(state->resources,e0);
     openmx_core_native_free(state->resources,f0);
     openmx_core_native_free(state->resources,e_peer);
     if (rc == 1) {
-        wait_cudafunc(cudaMemcpy(ko_spin + 1, ctx->d_W, sizeof(double) * (size_t)maxn, cudaMemcpyDeviceToHost));
+        OpenMXGpuWait(OpenMXGpuMemcpy(ko_spin + 1, ctx->d_W, sizeof(double) * (size_t)maxn, OPENMX_GPU_COPY_DEVICE_TO_HOST));
         if (3 <= level_stdout) {
             printf("<Cluster_DFT_Col> spin %d: refinement step %d of %d columns: max |r| %.1e, max |s| %.1e, delta "
                    "%.1e; Rayleigh-Ritz in %d partially occupied clusters (largest %d, chained within %.1e)\n",
@@ -1097,714 +2284,14 @@ static int ClusterCol_RefinedEigenDevice(ClusterColState *state, int spin, int n
     return 0;
 }
 
-static void ClusterCol_GpuSolver_SolveHamiltonianDevice(ClusterColState *state, int n, int maxn, double *ko_spin, double *C, int spin)
-{
-
-    const int profile = ClusterCol_ProfileEnabled();
-    const int trim_scratch = ClusterCol_GemmWorkspaceTurnRelease();
-    double t0 = 0.0;
-    ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
-    size_t evec_count = ClusterCol_CheckedMulCount((size_t)n,(size_t)maxn,"eigenvectors");
-    size_t evec_bytes = ClusterCol_CheckedMulCount(evec_count,sizeof(double),"eigenvector bytes");
-
-    if (!(ctx->transformed_s_valid && ctx->transformed_s_dim==n)){
-        ClusterCol_AbortWithMessage("Transformed overlap is not ready in Cluster_DFT_Col.c.");
-    }
-
-    if (profile) (void)ClusterCol_ProfileLap(state, &t0);
-
-    /* forward transform X^T (H X): X = d_S stays fixed during the SCF.  The
-       two products take a full GEMMul8 workspace when the device has room,
-       several times the capped one of the other products.  It is returned
-       before the eigensolver and the eigenvector stash allocate, so they
-       find the memory they found before; when the GEMMul8 workspaces are
-       kept across the SCF step (OPENMX_CLUSTER_GEMMUL8_TURN_RELEASE=0) the
-       eigensolver workspace is secured first instead. */
-    if (!trim_scratch) ClusterCol_GpuSolver_EnsureWorkspace(state, n,maxn,ctx->d_H);
-    OpenMXBlasWait(openmx_gemmul8DgemmFixedOwned(state, ctx->cublas,0,CUBLAS_OP_N,n,n,n,
-                                           ctx->d_S,n,ctx->d_H,n,ctx->d_tmp,n,
-                                           0,ctx->transformed_s_version));
-    OpenMXBlasWait(openmx_gemmul8DgemmFixedOwned(state, ctx->cublas,1,CUBLAS_OP_T,n,n,n,
-                                           ctx->d_S,n,ctx->d_tmp,n,ctx->d_H,n,
-                                           0,ctx->transformed_s_version));
-    if (trim_scratch){
-        wait_cudafunc(cudaStreamSynchronize(ctx->stream));
-        openmx_gemmul8TrimWorkspaces();
-    }
-    if (profile) state->profile_seconds[0] += ClusterCol_ProfileLap(state, &t0);
-
-    if (!(0 <= spin && state->refine.last_refined && ClusterCol_RefinedEigenDevice(state, spin,n,maxn,ko_spin))){
-        ClusterCol_GpuSolver_EigenDevice(state, ctx->d_H,n,maxn,ko_spin+1);
-    }
-    if (profile) state->profile_seconds[1] += ClusterCol_ProfileLap(state, &t0);
-
-    ClusterCol_GEMMul8Dgemm_Device(state, CUBLAS_OP_T,CUBLAS_OP_T,maxn,n,n,
-                                   ctx->d_H,n,ctx->d_S,n,ctx->d_tmp,maxn);
-    if (profile) state->profile_seconds[2] += ClusterCol_ProfileLap(state, &t0);
-    wait_cudafunc(cudaMemcpyAsync(C,ctx->d_tmp,evec_bytes,cudaMemcpyDeviceToHost,ctx->stream));
-    wait_cudafunc(cudaStreamSynchronize(ctx->stream));
-
-    if (profile){
-        int rank;
-
-        state->profile_seconds[3] += ClusterCol_ProfileLap(state, &t0);
-        state->profile_solves++;
-        MPI_Comm_rank(mpi_comm_level1,&rank);
-        printf("CLUSTERPROF rank=%d solves=%ld n=%d forward=%.6f eigen=%.6f back=%.6f evec_d2h=%.6f "
-               "(s, cumulative)\n",
-               rank,state->profile_solves,n,state->profile_seconds[0],state->profile_seconds[1],state->profile_seconds[2],state->profile_seconds[3]);
-        fflush(stdout);
-    }
-}
-
-static void ClusterCol_GpuSolver_SolveHamiltonian(ClusterColState *state, int n, int maxn, const double *H, double *ko_spin, double *C)
-{
-    ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
-    size_t dense_count = ClusterCol_CheckedMulCount((size_t)n,(size_t)n,"Hamiltonian");
-    size_t matrix_bytes = ClusterCol_CheckedMulCount(dense_count,sizeof(double),"Hamiltonian bytes");
-
-    ClusterCol_GpuSolver_EnsureMatrixCapacity(state, n);
-    wait_cudafunc(cudaMemcpyAsync(ctx->d_H,H,matrix_bytes,cudaMemcpyHostToDevice,ctx->stream));
-    ClusterCol_GpuSolver_SolveHamiltonianDevice(state, n,maxn,ko_spin,C,-1);
-}
-
-static void ClusterCol_InvalidateDeviceEvecStash(ClusterColState *state)
-{
-    state->gpusolver_ctx.evec_stash_valid[0] = 0;
-    state->gpusolver_ctx.evec_stash_valid[1] = 0;
-}
-
-/* Large dense scratch can displace the following density-grid/Hamiltonian
-   phases from the GPU. Once the density matrix and output are complete,
-   retain S (which is reused across SCF steps) but return disposable storage
-   when less than half of the device remains free. Small contexts stay hot. */
-static void ClusterCol_TrimScratch(ClusterColState *state)
-{
-    ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
-    const int retain = openmx_env_flag_at(OPENMX_ENV_CLUSTER_GPU_RETAIN_SCRATCH, -1);
-    const int release_always = retain==0;
-    size_t free_bytes, total_bytes, bytes;
-    int device;
-
-    if (!ctx->initialized || ctx->matrix_dim<=0 || ctx->scratch_released ||
-        retain==1) return;
-    if (cudaGetDevice(&device)!=cudaSuccess || device!=ctx->device_id) return;
-    bytes = sizeof(double)*(size_t)ctx->matrix_dim*(size_t)ctx->matrix_dim;
-    bytes = (ctx->d_H!=NULL ? bytes : 0) + (ctx->d_tmp!=NULL ? bytes : 0)
-          + ctx->d_work_bytes;
-    for (int spin=0; spin<2; ++spin)
-        bytes += sizeof(double)*ctx->evec_stash_count[spin];
-    for (int spin=0; spin<2; ++spin)
-        if (state->refine_x[spin]!=NULL)
-            bytes += sizeof(double)*(size_t)state->refine_x_n*(size_t)state->refine_x_n;
-    if (!release_always && bytes<512ULL*1024ULL*1024ULL) return;
-    if (OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)!=cudaSuccess ||
-        (!release_always && free_bytes>=total_bytes/2)) return;
-
-    wait_cudafunc(cudaStreamSynchronize(ctx->stream));
-    if (ctx->d_H!=NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
-    if (ctx->d_tmp!=NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
-    if (ctx->d_work!=NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_work));
-    ctx->d_H = ctx->d_tmp = NULL;
-    ctx->d_work = NULL;
-    ctx->d_work_bytes = 0;
-    /* the bases of the refined eigensolver go with the scratch; the next
-       refined solve starts from an FP32 solve */
-    for (int spin=0; spin<2; ++spin){
-        if (state->refine_x[spin]!=NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,state->refine_x[spin]));
-        state->refine_x[spin] = NULL;
-        state->refine_state[spin].basis_valid = 0;
-    }
-    state->refine_x_n = 0;
-    for (int spin=0; spin<2; ++spin){
-        if (ctx->d_evec_stash[spin]!=NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_evec_stash[spin]));
-        ctx->d_evec_stash[spin] = NULL;
-        ctx->evec_stash_count[spin] = 0;
-        ctx->evec_stash_valid[spin] = 0;
-    }
-    ctx->scratch_released = 1;
-    {
-        if (openmx_env_flag_at(OPENMX_ENV_CUSOLVER_VERBOSE, 0))
-            fprintf(stderr,"<Cluster_DFT_Col> Released %.3f GiB of SCF scratch; retained transformed overlap (n=%d).\n",
-                    (double)bytes/1073741824.0,ctx->matrix_dim);
-    }
-}
-
-/* Keep the freshly solved eigenvector panel (still in ctx->d_tmp) on the
-   device so the DM accumulation of the same SCF step can consume it without
-   the D2H/repack/H2D round trip through EVec1. */
-static void ClusterCol_StashDeviceEvec(ClusterColState *state, int spin, int n, int maxn)
-{
-    ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
-    size_t count = ClusterCol_CheckedMulCount((size_t)n,(size_t)maxn,"device eigenvector stash");
-    size_t bytes = ClusterCol_CheckedMulCount(count,sizeof(double),"device eigenvector stash bytes");
-
-    if (spin<0 || 2<=spin){
-        ClusterCol_AbortWithMessage("Invalid spin for the device eigenvector stash in Cluster_DFT_Col.c.");
-    }
-
-    if (ctx->d_evec_stash[spin]==NULL || ctx->evec_stash_count[spin]<count){
-        if (ctx->d_evec_stash[spin]!=NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_evec_stash[spin]));
-        ctx->d_evec_stash[spin] = NULL;
-        ctx->evec_stash_count[spin] = 0;
-        /* the stash only short-circuits the host round trip of the DM
-           accumulation; when the shared device has no room left the solve
-           is already complete, so skip stashing instead of waiting */
-        if (ClusterCol_TryDeviceMalloc(state, (void**)&ctx->d_evec_stash[spin],bytes) != cudaSuccess){
-            ctx->d_evec_stash[spin] = NULL;
-            ctx->evec_stash_valid[spin] = 0;
-            return;
-        }
-        ctx->evec_stash_count[spin] = count;
-    }
-
-    wait_cudafunc(cudaMemcpyAsync(ctx->d_evec_stash[spin],ctx->d_tmp,bytes,
-                                  cudaMemcpyDeviceToDevice,ctx->stream));
-    wait_cudafunc(cudaStreamSynchronize(ctx->stream));
-
-    ctx->evec_stash_n = n;
-    ctx->evec_stash_maxn = maxn;
-    ctx->evec_stash_valid[spin] = 1;
-}
-
-/* Returns the stashed device panel when it covers this rank's state slice
-   (only the dense-owning rank, whose slice starts at state 1), else NULL. */
-static const double *ClusterCol_DeviceEvecStash(ClusterColState *state, int spin, int n, int kmin, int kmax, int *lds)
-{
-    ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
-
-    if (spin<0 || 2<=spin) return NULL;
-    if (!ctx->evec_stash_valid[spin]) return NULL;
-    if (ctx->evec_stash_n!=n) return NULL;
-    if (kmin!=1 || kmax<kmin || ctx->evec_stash_maxn<kmax) return NULL;
-
-    *lds = ctx->evec_stash_maxn;
-    return ctx->d_evec_stash[spin];
-}
-
-static void ClusterCol_GEMMul8Dgemm_OpenACC(ClusterColState *state, cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
-                                            double const * A, double const * B, double * C)
-{
-    const int lda = (transa==CUBLAS_OP_N) ? m : k;
-    const int ldb = (transb==CUBLAS_OP_N) ? k : n;
-
-    ClusterCol_GpuSolver_Init(state);
-#pragma acc data      present(A[0 : lda * ((transa==CUBLAS_OP_N) ? k : m)], \
-                              B[0 : ldb * ((transb==CUBLAS_OP_N) ? n : k)], C[0 : m * n])
-#pragma acc host_data use_device(A, B, C)
-    {
-        ClusterCol_GEMMul8Dgemm_Device(state, transa,transb,m,n,k,A,lda,B,ldb,C,m);
-    }
-}
-
-static int ClusterCol_GemmWorkspaceTurnRelease(void)
-{
-    /* Releasing the GEMMul8 workspace once the cluster diagonalization is done
-       keeps it from occupying the shared device through the grid/force phases
-       of the SCF step; opt out with OPENMX_CLUSTER_GEMMUL8_TURN_RELEASE=0
-       (falls back to the band-path knob for a single switch). */
-    return openmx_env_flag_at(OPENMX_ENV_CLUSTER_GEMMUL8_TURN_RELEASE, openmx_env_flag_at(OPENMX_ENV_BAND_GEMMUL8_TURN_RELEASE, 1));
-}
-
-/* GPU/CPU crossover of the collinear cluster dense eigensolver path.  The
-   cluster diagonalization runs once per SCF step and the root-dense GPU
-   solve of one rank beats the multi-rank ELPA fallback at every measured
-   size (on one RTX 5080 shared by 8 ranks: total 1.27x at n=780 down to
-   1.06x at n=240), so the default sits far below the global
-   GPU_CPU_SWITCH_NUM; below it the remaining gain is within noise of the
-   grid-dominated runtime.  OPENMX_CLUSTER_GPU_SWITCH_NUM=<dim> overrides
-   it.  Also consulted by DFT.c so the startup fallback notice reports the
-   effective value. */
-#define CLUSTER_GPU_CPU_SWITCH_NUM 400
-
-int Cluster_DFT_Col_GpuSwitchNum(void)
-{
-    long parsed = openmx_env_long_at(OPENMX_ENV_CLUSTER_GPU_SWITCH_NUM, CLUSTER_GPU_CPU_SWITCH_NUM);
-
-    return 0 < parsed && parsed <= INT_MAX ? (int)parsed : CLUSTER_GPU_CPU_SWITCH_NUM;
-}
-
-static int ClusterCol_UseGpuAccel(int n)
-{
-    return (scf_eigen_lib_flag==GPUSOLVER && Cluster_DFT_Col_GpuSwitchNum()<=n &&
-            Set_Hamiltonian_OpenACC_Rank_Is_Selected());
-}
-
-/* Device-or-host decision of the cluster DM accumulation
-   (OpenMX_HostSimdStageOnHost, collective over mpi_comm_level1; called by
-   every rank behind the Allreduce'd request). need = the working set of the
-   direct device attempt (the capacity_cost of openmx_gpu_dm_try_entries):
-   two indices and twelve doubles per entry, three weights per state and,
-   for host eigenvectors, the rows of all n orbitals over the states; budget
-   = free device memory minus the 256 MiB reserve of the worker capacity
-   check. 1 = every rank accumulates with ClusterCol_AccumulateDM_CPU. */
-static int ClusterCol_DMOnHost(int entries, int states, size_t panel_bytes)
-{
-  size_t need = 0;
-  if (0<entries && 0<states)
-    need = (size_t)entries*(2*sizeof(int)+12*sizeof(double)) + 3*(size_t)states*sizeof(double) + panel_bytes;
-  return OpenMX_HostSimdStageOnHost("Cluster_DFT_Col density matrix", need,
-                                    OpenMX_HostSimdDeviceBudget((size_t)256<<20));
-}
-
-static int ClusterCol_UseGpuDM(int n)
-{
-    /* OpenACC accumulation of the cluster density matrix; opt out with
-       OPENMX_CLUSTER_GPU_DM=0 (falls back to the original CPU loop).
-       The rank that owns the dense solve reads the eigenvector panel still
-       on the device; every other rank stages its own slice of states (a
-       bounded-retry allocation that halves the block, the CPU loop when
-       even the smallest block does not fit), so the accumulation no longer
-       leaves those ranks on one core each: C1000 at 6 ranks spent 37 s of
-       3 SCF steps there on one thread (RTX 5080).  OPENMX_CLUSTER_GPU_DM_ALL=0
-       keeps the device accumulation to the owner rank. */
-    if (!openmx_env_flag_at(OPENMX_ENV_CLUSTER_GPU_DM, 1)){
-        return 0;
-    }
-    if (ClusterCol_UseGpuAccel(n)) return 1;
-    if (!openmx_env_flag_at(OPENMX_ENV_CLUSTER_GPU_DM_ALL, 1)) return 0;
-    return (scf_eigen_lib_flag==GPUSOLVER && Cluster_DFT_Col_GpuSwitchNum()<=n);
-}
-
-static unsigned long long ClusterCol_LayoutFingerprint(const int *order_GA, int *MP, int n)
-{
-    unsigned long long h = 1469598103934665603ULL;
-
-#define CLUSTERCOL_HASH_INT(v)                                                                                         \
-    do {                                                                                                               \
-        h ^= (unsigned long long)(unsigned int)(v);                                                                    \
-        h *= 1099511628211ULL;                                                                                        \
-    } while (0)
-
-    CLUSTERCOL_HASH_INT(n);
-    CLUSTERCOL_HASH_INT(atomnum);
-    for (int AN=1; AN<=atomnum; AN++){
-        int GA_AN = (order_GA!=NULL) ? order_GA[AN] : AN;
-        CLUSTERCOL_HASH_INT(GA_AN);
-        CLUSTERCOL_HASH_INT(MP[GA_AN]);
-        CLUSTERCOL_HASH_INT(WhatSpecies[GA_AN]);
-        CLUSTERCOL_HASH_INT(Spe_Total_CNO[WhatSpecies[GA_AN]]);
-        CLUSTERCOL_HASH_INT(FNAN[GA_AN]);
-        for (int LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-            CLUSTERCOL_HASH_INT(natn[GA_AN][LB_AN]);
-        }
-    }
-
-#undef CLUSTERCOL_HASH_INT
-
-    return h;
-}
-
-static const int *ClusterCol_DenseIndexCache_Get(ClusterColState *state, const int *order_GA, int *MP, int n, int tnum)
-{
-    ClusterColDenseIndexCache *cache = &state->dense_index_cache;
-    unsigned long long fingerprint = ClusterCol_LayoutFingerprint(order_GA,MP,n);
-
-    if (cache->valid && cache->n==n && cache->tnum==tnum && cache->fingerprint==fingerprint){
-        return cache->dense_index;
-    }
-
-    if (cache->dense_index!=NULL){
-        int *old_index = cache->dense_index;
-        int old_tnum = cache->tnum;
-#pragma acc exit data delete(old_index[0 : old_tnum])
-        openmx_core_native_free(state->resources,old_index);
-    }
-    memset(cache,0,sizeof(*cache));
-
-    cache->dense_index = (int*)ClusterCol_MallocArray(state, (size_t)tnum,sizeof(int),"dense index cache");
-    ClusterCol_BuildDenseIndex(order_GA,MP,n,tnum,cache->dense_index);
-
-    /* the scatter pattern is geometry-fixed, so keep it resident on the
-       device instead of re-uploading it with every dense build */
-    {
-        int *new_index = cache->dense_index;
-#pragma acc enter data copyin(new_index[0 : tnum])
-    }
-
-    cache->valid = 1;
-    cache->n = n;
-    cache->tnum = tnum;
-    cache->fingerprint = fingerprint;
-    return cache->dense_index;
-}
-
-/* Pre-Force release: the dense solver context (matrices, eigensolver
-   workspace, eigenvector stash) and the device-resident scatter index keep
-   several GiB of the shared device between SCF cycles.  The force batches
-   size themselves from the free device memory, so return everything before
-   Force() runs; the next SCF cycle rebuilds on demand. */
-void Cluster_DFT_Col_Release_GPU_Solver(ClusterColState *state)
-{
-    ClusterColDenseIndexCache *cache = &state->dense_index_cache;
-
-    if (cache->dense_index != NULL) {
-        int *old_index = cache->dense_index;
-        int old_tnum = cache->tnum;
-#pragma acc exit data delete(old_index[0 : old_tnum])
-        openmx_core_native_free(state->resources,old_index);
-    }
-    memset(cache, 0, sizeof(*cache));
-
-    ClusterCol_GpuSolver_Destroy(state);
-}
-
-static void ClusterCol_DMEntryCache_Ensure(ClusterColState *state, int *MP, int n)
-{
-    ClusterColDMEntryCache *cache = &state->dm_entry_cache;
-    unsigned long long fingerprint = ClusterCol_LayoutFingerprint(NULL,MP,n);
-    int entry_count = 0;
-
-    if (cache->valid && cache->n==n && cache->fingerprint==fingerprint) return;
-
-    openmx_core_native_free(state->resources,cache->basis0);
-    openmx_core_native_free(state->resources,cache->basis1);
-    memset(cache,0,sizeof(*cache));
-
-    for (int GA_AN=1; GA_AN<=atomnum; GA_AN++){
-        int tnoA = Spe_Total_CNO[WhatSpecies[GA_AN]];
-
-        for (int LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-            int GB_AN = natn[GA_AN][LB_AN];
-            entry_count += tnoA*Spe_Total_CNO[WhatSpecies[GB_AN]];
-        }
-    }
-
-    cache->basis0 = (int*)ClusterCol_MallocArray(state, (size_t)(entry_count+1),sizeof(int),"DM entry basis0");
-    cache->basis1 = (int*)ClusterCol_MallocArray(state, (size_t)(entry_count+1),sizeof(int),"DM entry basis1");
-
-    entry_count = 0;
-    for (int GA_AN=1; GA_AN<=atomnum; GA_AN++){
-        int wanA = WhatSpecies[GA_AN];
-        int tnoA = Spe_Total_CNO[wanA];
-        int Anum = MP[GA_AN];
-
-        for (int LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-            int GB_AN = natn[GA_AN][LB_AN];
-            int wanB = WhatSpecies[GB_AN];
-            int tnoB = Spe_Total_CNO[wanB];
-            int Bnum = MP[GB_AN];
-
-            for (int i=0; i<tnoA; i++){
-                int ibasis = Anum + i - 1;
-
-                for (int j=0; j<tnoB; j++){
-                    cache->basis0[entry_count] = ibasis;
-                    cache->basis1[entry_count] = Bnum + j - 1;
-                    entry_count++;
-                }
-            }
-        }
-    }
-
-    cache->valid = 1;
-    cache->n = n;
-    cache->fingerprint = fingerprint;
-    cache->entry_count = entry_count;
-}
-
-static void ClusterCol_GpuSolver_CheckInfo(const char *where, int info)
-{
-    if (info != 0) {
-        char msg[256];
-        snprintf(msg, sizeof(msg), "%s failed in Cluster_DFT_Col.c: info=%d", where, info);
-        ClusterCol_AbortWithMessage(msg);
-    }
-}
-
-static size_t ClusterCol_GpuDiagReserveBytes(void)
-{
-    return openmx_env_mib_bytes_at(OPENMX_ENV_CLUSTER_GPU_DIAG_RESERVE_MB, 1024);
-}
-
-/* Collectively decide whether the root-dense GPU diagonalization fits on
-   the device.  When many ranks share one small GPU the dense matrices may
-   never fit, and committing to the GPU path used to spin forever inside
-   wait_cudafunc(cudaMalloc(...)) while every other rank sat in MPI_Bcast.
-   The dense-owning rank of each spin world RESERVES what the dense path
-   will allocate — the three n x n matrices plus the eigensolver workspace
-   at the size cusolver actually asks for — instead of estimating it: with
-   spin polarization two dense owners share one device, and per-owner
-   free-memory estimates let both commit when only one fits.  The verdict
-   is agreed on over mpi_comm_level1 because the ScaLAPACK/ELPA fallback
-   below uses level1 collectives, so both spin worlds must take the same
-   branch; when any owner falls short every owner releases its reservation
-   again.  It is cached until the next SCF restart or a change of the
-   matrix size.
-
-   Returns 0 for the ELPA/ScaLAPACK fallback, 1 for the concurrent GPU
-   path (each spin world's owner reserves and solves its own spin), and 2
-   for the serialized GPU path: when the device cannot hold two owner
-   reservations but can hold one, spin world 0's owner keeps the only
-   reservation and solves both spins back to back from the packed
-   Set_Hamiltonian cache (every selected rank owns all spins of it),
-   shipping the second spin's eigenpairs to spin world 1's owner.
-   OPENMX_CLUSTER_GPU_DIAG=1 forces the concurrent GPU path, =0 forces the
-   fallback.  OPENMX_CLUSTER_GPU_DIAG_SERIAL=0 disables the serialized
-   tier, =2 skips the concurrent probe and forces the serialized tier. */
-static int ClusterCol_OwnerReserveProbe(ClusterColState *state, int n, int myworld1, const char *when)
-{
-    int my_fit = (ClusterCol_TryEnsureMatrixCapacity(state, n) &&
-                  ClusterCol_TryEnsureEigenWorkspace(state, n));
-
-    if (my_fit){
-        size_t free_bytes = 0;
-        size_t total_bytes = 0;
-
-        /* the solve still makes smaller incidental allocations (the
-           cusolver internals, the optional GEMMul8 workspace and
-           eigenvector stash degrade gracefully) — keep a margin free */
-        if (OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)!=cudaSuccess){
-            (void)cudaGetLastError();
-            my_fit = 0;
-        }
-        else{
-            const size_t reserve = ClusterCol_GpuDiagReserveBytes();
-            const size_t basis = ClusterCol_RefineBasisBytes(state, n);
-
-            if (reserve+basis<=free_bytes){
-                state->refine.basis_blocked = 0;
-            }
-            else if (reserve<=free_bytes){
-                /* The dense solve fits, the basis of the refined eigensolver
-                   on top of it does not (many ranks sharing a small device):
-                   keep the GPU path and solve in FP64 for this cycle rather
-                   than fall back to ELPA.  Allocating the basis anyway would
-                   eat the margin the other ranks' transients rely on. */
-                state->refine.basis_blocked = 1;
-                printf("<Cluster_DFT_Col> The dense owner of spin world %d holds its GPU diagonalization"
-                       " buffers%s but not the %.1f MiB basis of the refined eigensolver"
-                       " (%.1f MiB of %.1f MiB free): FP64 eigensolver for this SCF cycle.\n",
-                       myworld1, when,
-                       (double)basis/(1024.0*1024.0),
-                       (double)free_bytes/(1024.0*1024.0),
-                       (double)total_bytes/(1024.0*1024.0));
-                fflush(stdout);
-            }
-            else{
-                my_fit = 0;
-            }
-        }
-    }
-
-    if (!my_fit){
-        size_t free_bytes = 0;
-        size_t total_bytes = 0;
-
-        if (OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)!=cudaSuccess){
-            (void)cudaGetLastError();
-        }
-        printf("<Cluster_DFT_Col> The dense owner of spin world %d could not reserve its GPU"
-               " diagonalization buffers%s (%.1f MiB of %.1f MiB free).\n",
-               myworld1, when,
-               (double)free_bytes/(1024.0*1024.0),
-               (double)total_bytes/(1024.0*1024.0));
-        fflush(stdout);
-    }
-
-    return my_fit;
-}
-
-static int ClusterCol_GpuDiagFits(ClusterColState *state, int SCF_iter, int n, int myworld1, int myid1, int numprocs0)
-{
-
-    int serial_knob = (int)openmx_env_long_at(OPENMX_ENV_CLUSTER_GPU_DIAG_SERIAL, 1);
-    int announce = (myworld1==0 && myid1==0);
-    int owner = (myid1==0);
-    int solver_owner = (myworld1==0 && myid1==0);
-    int serial_allowed;
-    int my_fit = 1;
-    int fit = 0;
-
-    /* the reservation probe counts the refined eigensolver's basis */
-    ClusterCol_RefineConfigure(state);
-
-    if (SCF_iter==1 || state->diag_verdict_n!=n){
-      state->mgpu_host_dense=0;
-      ClusterCol_ResetGs2Fallback(state);
-    }
-    if (openmx_env_flag_at(OPENMX_ENV_CLUSTER_GPU_DIAG, -1)==0 && !openmx_mgpu_host_required()) return 0;
-    if (openmx_mgpu_host_required()) goto host_capacity;
-
-    if (state->diag_verdict!=-1 && state->diag_verdict_n==n && 1<SCF_iter){
-        int any_released = 0;
-        if (state->diag_verdict==0) return state->diag_verdict;
-        MPI_Allreduce(&state->gpusolver_ctx.scratch_released,&any_released,
-                      1,MPI_INT,MPI_MAX,mpi_comm_level1);
-        if (!any_released) return state->diag_verdict;
-        /* Memory admission must be repeated after a trim. Preserve the
-           previous serialized spin layout rather than allocating both
-           owners merely to discover again that only one can fit. */
-        if (state->diag_verdict==2) serial_knob = 2;
-    }
-
-    /* the serialized tier only helps when two spin worlds share the device,
-       and it rebuilds the second spin's dense Hamiltonian from the packed
-       Set_Hamiltonian cache on spin world 0's owner */
-    serial_allowed = (serial_knob!=0 && SpinP_switch==1 && numprocs0!=1 &&
-                      Set_Hamiltonian_GpuSolver_Packed_CacheReady(state->hamiltonian_cache) &&
-                      Set_Hamiltonian_GpuSolver_Packed_OrderMode(state->hamiltonian_cache)==0);
-
-    if (serial_knob==2 && serial_allowed){
-        /* testing aid: skip the concurrent probe and go straight to the
-           serialized tier */
-    }
-    else{
-        if (owner){
-            my_fit = ClusterCol_OwnerReserveProbe(state, n,myworld1,
-                                                  serial_allowed ? " concurrently" : "");
-        }
-        MPI_Allreduce(&my_fit,&fit,1,MPI_INT,MPI_MIN,mpi_comm_level1);
-    }
-
-    if (fit==1){
-        state->diag_verdict = 1;
-    }
-    else if (serial_allowed){
-        int my_serial = 1;
-        int serial_fit = 0;
-
-        /* only spin world 0's owner keeps a reservation in the serialized
-           mode: release the other owner's buffers first so the probe below
-           sees that memory, and order the release before the probe */
-        if (owner && !solver_owner) ClusterCol_GpuSolver_Destroy(state);
-        MPI_Barrier(mpi_comm_level1);
-
-        if (solver_owner){
-            my_serial = ClusterCol_OwnerReserveProbe(state, n,myworld1," for the serialized mode");
-        }
-        MPI_Allreduce(&my_serial,&serial_fit,1,MPI_INT,MPI_MIN,mpi_comm_level1);
-
-        if (serial_fit==1){
-            state->diag_verdict = 2;
-            if (announce && 2<=level_stdout){
-                printf("<Cluster_DFT_Col> The device cannot hold both spin owners' GPU buffers at once;"
-                       " spin world 0's owner solves both spins serially on the GPU"
-                       " (disable with OPENMX_CLUSTER_GPU_DIAG_SERIAL=0).\n");
-                fflush(stdout);
-            }
-        }
-        else{
-            state->diag_verdict = 0;
-        }
-    }
-    else{
-        state->diag_verdict = 0;
-    }
-
-    if (state->diag_verdict==0){
-host_capacity:
-        ClusterCol_GpuSolver_Destroy(state);
-        openmx_gemmul8ReleaseWorkspaces();
-        acc_wait_all(); acc_clear_freelists();
-        MPI_Barrier(mpi_comm_level1);
-        /* rank 0 (the announce rank) plans node-local MAGMA and, in a
-           multi-node run, falls back to the distributed gpusolver2 path;
-           the choice is broadcast before any rank commits to a path */
-        int capacity;
-        if (state->exact_exchange!=NULL){
-            /* a hybrid functional: the exchange matrix is added on the dense
-               path of one device above and on the host path of the CPU
-               eigensolver, not on the MAGMA and gpusolver2 tiers. Every rank
-               takes this branch alike. */
-            capacity = OPENMX_CLUSTER_CAPACITY_CPU;
-            if (announce && (SCF_iter==1 || state->diag_verdict_n!=n || !openmx_mgpu_host_required())){
-                Exact_Exchange_Log(state->exact_exchange,2,
-                                   "<EXX>  Cluster collinear n=%d: %s; the hybrid functional uses the CPU eigensolver"
-                                   " within the existing MPI layout.\n",n,
-                                   openmx_mgpu_host_required() ? "MAGMA does not take the exchange matrix"
-                                                               : "the device cannot hold the dense matrices");
-            }
-        }
-        else{
-            capacity = openmx_cluster_capacity_select(mpi_comm_level1,n,0,"Cluster collinear");
-        }
-        state->mgpu_host_dense=0;
-        state->gs2_fallback_n=0;
-        state->diag_verdict=0;
-        if (capacity==OPENMX_CLUSTER_CAPACITY_GS2){
-            int admitted;
-            /* verdict 0 sends all ranks into the ScaLAPACK layout below,
-               whose gpusolver2 branches then run (ClusterCol_UseGs2).  A
-               spin-polarized run solves both spins in turn on a grid over
-               all ranks instead of each spin on its own world's grid (the
-               worlds are contiguous halves of the ranks, one node each). */
-            if (SpinP_switch==1 && numprocs0>1){
-                ClusterCol_UnionGrid_Ensure(state, n);
-                state->ugrid.overlap_n = 0;
-                admitted = openmx_cluster_gs2_admit(state->hamiltonian_state,mpi_comm_level1,state->ugrid.ictxt,n,state->ugrid.nblk,0,
-                                         "Cluster collinear");
-            }
-            else{
-                admitted = openmx_cluster_gs2_admit(state->hamiltonian_state,mpi_comm_level1,ictxt1,n,nblk,0,"Cluster collinear");
-            }
-            if (admitted) state->gs2_fallback_n = n;
-        }
-        else if (capacity==OPENMX_CLUSTER_CAPACITY_MAGMA){
-            if (announce) {
-                printf("<OpenMX_MGPU> Cluster collinear n=%d: %s MAGMA, host-backed dense matrices; scf.gpu.num upper bound respected.\n",
-                       n,openmx_mgpu_host_required()?"forced":"cuSOLVER memory limit ->");
-                fflush(stdout);
-            }
-            state->mgpu_host_dense=1; state->diag_verdict=1;
-        }
-    }
-
-    /* the union grid lives only while the fallback of a spin-polarized run
-       needs it (every rank reaches this point with the same verdict) */
-    if (!(state->diag_verdict==0 && state->gs2_fallback_n==n)) ClusterCol_UnionGrid_Free(state);
-
-    state->diag_verdict_n = n;
-    return state->diag_verdict;
-}
-
-static void ClusterCol_SetMaxNAndPartitions(int SCF_iter, const char *mode, double TZ, int n, int numprocs1,
-                                            int *MaxN, int *is2, int *ie2)
-{
-    int ID;
-    double av_num;
-    double lumos;
-
-    if (SCF_iter==1){
-        *MaxN = n;
-    }
-    else{
-        if      (strcasecmp(mode,"scf")==0)     lumos = (double)n*0.100;
-        else if (strcasecmp(mode,"dos")==0)     lumos = (double)n*0.200;
-        else if (strcasecmp(mode,"lcaoout")==0) lumos = (double)n*0.200;
-        else if (strcasecmp(mode,"xanes")==0)   lumos = (double)n*0.200;
-        else if (strcasecmp(mode,"diag")==0)    lumos = (double)n*0.200;
-        else                                    lumos = (double)n*0.200;
-
-        if (lumos<400.0) lumos = 400.0;
-        *MaxN = (int)((TZ-system_charge)/2.0) + (int)lumos;
-        if (n<*MaxN) *MaxN = n;
-        if (cal_partial_charge) *MaxN = n;
-    }
-
-    if (numprocs1<=*MaxN){
-        av_num = (double)(*MaxN)/(double)numprocs1;
-        for (ID=0; ID<numprocs1; ID++){
-            is2[ID] = (int)(av_num*(double)ID) + 1;
-            ie2[ID] = (int)(av_num*(double)(ID+1));
-        }
-        is2[0] = 1;
-        ie2[numprocs1-1] = *MaxN;
-    }
-    else{
-        for (ID=0; ID<*MaxN; ID++){
-            is2[ID] = ID + 1;
-            ie2[ID] = ID + 1;
-        }
-        for (ID=*MaxN; ID<numprocs1; ID++){
-            is2[ID] = 1;
-            ie2[ID] = 0;
-        }
-    }
-}
+#if OPENMX_GPU_HIP
+#include "openmx_cluster_col_dense_hip.h"
+#else
+#include "openmx_cluster_col_dense_cuda.h"
 
 /* the state partition of a world of nw ranks (as in
    ClusterCol_SetMaxNAndPartitions) */
+#endif
 static void ClusterCol_PartitionStates(int MaxN, int nw, int *is2, int *ie2)
 {
     int ID;
@@ -1824,10 +2311,12 @@ static void ClusterCol_PartitionStates(int MaxN, int nw, int *is2, int *ie2)
     }
 }
 
+#if !OPENMX_GPU_HIP
 /* Collective over mpi_comm_level1: the rows 1..MaxN (states) of the
    back-transformed matrix g->Hs = (X C)^T on the union grid go to the ranks
    of world `spin`, each receiving its states is2..ie2 for all basis
    functions in the layout of the ScaLAPACK path. */
+#endif
 static void ClusterCol_UnionSendEvec(ClusterColState *state, int spin, int n, int MaxN, int myworld1, int myid1,
                                      int *is2, int *ie2, int *NPROCS_WD1,
                                      int *Comm_World_StartID1, double **EVec1)
@@ -1937,11 +2426,13 @@ static void ClusterCol_UnionSendEvec(ClusterColState *state, int spin, int n, in
     openmx_core_native_free(state->resources,iscnt); openmx_core_native_free(state->resources,isdsp); openmx_core_native_free(state->resources,ircnt); openmx_core_native_free(state->resources,irdsp);
 }
 
+#if !OPENMX_GPU_HIP
 /* The distributed capacity fallback of a spin-polarized run: the overlap
    transform once per cycle and both spins in turn on the union grid (ELPA
    GPU kernels + COSMA through the gpusolver2 bridge, i.e. every rank and
    GPU of the run), with the same transforms as the ScaLAPACK path.  Every
    rank ends with ko[0] and ko[1]; the ranks of world s with EVec1[s]. */
+#endif
 static void ClusterCol_UnionGs2Path(ClusterColState *state, int n, int MaxN, double **ko, double *****nh, double ****CntOLP,
                                     int *MP, int myworld1, int myid1, int *is2, int *ie2,
                                     int *NPROCS_WD1, int *Comm_World_StartID1, double **EVec1)
@@ -1987,6 +2478,10 @@ static void ClusterCol_UnionGs2Path(ClusterColState *state, int n, int MaxN, dou
         saved = ClusterCol_EnterUnionGridGlobals(state);
         Hamiltonian_Cluster_Hs(nh[spin], g->Hs, MP, spin, spin);
         ClusterCol_LeaveUnionGridGlobals(saved);
+#if OPENMX_GPU_HIP
+        Exact_Exchange_Add_Cluster_Hs(state->exact_exchange, spin, n, g->Hs, g->na_rows, g->na_cols,
+                                      g->nblk, g->np_rows, g->np_cols, g->my_prow, g->my_pcol);
+#endif
 
         /* H X, then X^T (H X) */
         for (i=0; i<g->na_rows_max*g->na_cols_max; i++) g->Cs[i] = 0.0;
@@ -2016,6 +2511,21 @@ static void ClusterCol_UnionGs2Path(ClusterColState *state, int n, int MaxN, dou
     }
 }
 
+#if OPENMX_GPU_HIP
+/* Use the transform scratch for the exchange upload before the Hamiltonian solve. */
+static void ClusterCol_DenseAddExactExchange(ClusterColState *state, int spin, int n)
+{
+    if (!Exact_Exchange_Active(state->exact_exchange)) return;
+    ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
+    const size_t count = ClusterCol_CheckedMulCount((size_t)n, (size_t)n, "dense exchange matrix");
+    double *exchange = ClusterCol_MallocArray(state, count, sizeof(*exchange), "dense exchange matrix");
+    memset(exchange, 0, count * sizeof(*exchange));
+    Exact_Exchange_Add_Cluster_Hs(state->exact_exchange, spin, n, exchange, n,n,n,1,1,0,0);
+    const double start = MPI_Wtime();
+    wait_hipfunc(Exact_Exchange_HIP_Add(ctx->stream, n, n, ctx->d_H, ctx->d_tmp, exchange));
+    openmx_core_native_free(state->resources, exchange);
+    Exact_Exchange_Device_Addition(state->exact_exchange, MPI_Wtime() - start);
+#else
 static void ClusterCol_DistributeDenseEvec(ClusterColState *state, int n, int maxn, int myid1, int numprocs1, int *is2, int *ie2,
                                            MPI_Comm comm, const double *dense_evec, double *EVec1)
 {
@@ -2138,6 +2648,7 @@ static void ClusterCol_SampleHamiltonian(ClusterColState *state, int SCF_iter, i
 
     snprintf(name,sizeof(name),"H_g%d_scf%03d_s%d.bin",state->sample_geometry,SCF_iter,spin);
     ClusterCol_SampleDeviceMatrix(state, state->gpusolver_ctx.d_H,n,name);
+#endif /* OPENMX_GPU_HIP */
 }
 
 static void ClusterCol_MagmaRootDensePath(ClusterColState *state, int SpinP_switch,double **ko,double *****nh,double ****CntOLP,
@@ -2147,7 +2658,12 @@ static void ClusterCol_MagmaRootDensePath(ClusterColState *state, int SpinP_swit
     const int root=(myid0==Host_ID);
     const size_t nn=(size_t)n*n, panel=(size_t)n*MaxN;
     double *s=NULL,*h=NULL,*tmp=NULL,*c=NULL;
+#if OPENMX_GPU_HIP
+    state->DeviceEvecSpin = -1;
+    ClusterCol_ReleaseGpuSolverCachedEVec(state, myid1);
+#else
     ClusterCol_InvalidateDeviceEvecStash(state);
+#endif
     state->refine.last_refined=0;
     if (root) {
         s=ClusterCol_MallocArray(state, nn,sizeof(double),"MAGMA overlap");
@@ -2167,10 +2683,13 @@ static void ClusterCol_MagmaRootDensePath(ClusterColState *state, int SpinP_swit
     for (int spin=0;spin<=SpinP_switch;++spin) {
         Patch2Host_Cluster_Owner(state, nh[spin],MP,root,n,h);
         if (root) {
-            if (!openmx_mgpu_host_dgemm(CUBLAS_OP_N,CUBLAS_OP_N,n,n,n,h,n,s,n,tmp,n) ||
-                !openmx_mgpu_host_dgemm(CUBLAS_OP_T,CUBLAS_OP_N,n,n,n,s,n,tmp,n,h,n) ||
+#if OPENMX_GPU_HIP
+            Exact_Exchange_Add_Cluster_Hs(state->exact_exchange, spin, n, h, n,n,n,1,1,0,0);
+#endif
+            if (!openmx_mgpu_host_dgemm(OPENMX_BLAS_OP_N,OPENMX_BLAS_OP_N,n,n,n,h,n,s,n,tmp,n) ||
+                !openmx_mgpu_host_dgemm(OPENMX_BLAS_OP_T,OPENMX_BLAS_OP_N,n,n,n,s,n,tmp,n,h,n) ||
                 !openmx_mgpu_host_solve(n,MaxN,0,h,n,ko[spin]+1) ||
-                !openmx_mgpu_host_dgemm(CUBLAS_OP_T,CUBLAS_OP_T,MaxN,n,n,h,n,s,n,c,MaxN))
+                !openmx_mgpu_host_dgemm(OPENMX_BLAS_OP_T,OPENMX_BLAS_OP_T,MaxN,n,n,h,n,s,n,c,MaxN))
                 ClusterCol_AbortWithMessage(openmx_mgpu_host_error());
         }
         MPI_Bcast(ko[spin]+1,MaxN,MPI_DOUBLE,Host_ID,mpi_comm_level1);
@@ -2191,6 +2710,7 @@ static void ClusterCol_MagmaRootDensePath(ClusterColState *state, int SpinP_swit
     openmx_core_native_free(state->resources,s); openmx_core_native_free(state->resources,h); openmx_core_native_free(state->resources,tmp); openmx_core_native_free(state->resources,c);
 }
 
+#if !OPENMX_GPU_HIP
 /* The exchange matrix of a hybrid functional, added to the dense Hamiltonian
    of one spin channel that the dense owner has just built in d_H
    (docs/EXX_IMPLEMENTATION_GUIDE.md, section 6.5). The host fills its copy of
@@ -2231,12 +2751,16 @@ static void ClusterCol_DenseAddExactExchange(ClusterColState *state, int spin, i
 #pragma acc wait
     Exact_Exchange_Device_Addition(state->exact_exchange,MPI_Wtime()-start);
 }
-
+#endif /* OPENMX_GPU_HIP */
 static void ClusterCol_GpuSolverRootDensePath(ClusterColState *state, int SCF_iter, int SpinP_switch, double **ko,
                                              double *****nh, double ****CntOLP,
                                              int numprocs0, int myid0, int myworld1,
                                              int numprocs1, int myid1, MPI_Comm *MPI_CommWD1,
+#if OPENMX_GPU_HIP
+                                             int *Comm_World_StartID1,
+#else
                                              int *Comm_World_StartID1, int gpu_mode,
+#endif
                                              int *MP, int *is2, int *ie2,
                                              int n, int MaxN, double **EVec1)
 {
@@ -2246,16 +2770,38 @@ static void ClusterCol_GpuSolverRootDensePath(ClusterColState *state, int SCF_it
         return;
     }
     int owns_dense = (myid1==0);
+#if !OPENMX_GPU_HIP
     /* gpu_mode 2: spin world 0's owner holds the only device reservation
        and solves both spins back to back (see ClusterCol_GpuDiagFits) */
     int serialized = (gpu_mode==2 && SpinP_switch==1 && numprocs0!=1);
     int solves_dense = owns_dense && (!serialized || myworld1==0);
+#endif
     int spin_start = 0;
     int spin_end = SpinP_switch;
     int rebuild_s = (SCF_iter==1);
     int use_setham_packed_cache =
         (Set_Hamiltonian_GpuSolver_Packed_CacheReady(state->hamiltonian_cache) &&
          Set_Hamiltonian_GpuSolver_Packed_OrderMode(state->hamiltonian_cache) == 0);
+#if OPENMX_GPU_HIP
+    /* the two spin worlds' owners solve at the same time; on one device
+       (the admission counted them) neither forward transform takes the
+       full GEMMul8 workspace */
+    int shared = (SpinP_switch==1 && numprocs0!=1 && 1<state->owners_on_device);
+
+    if (SpinP_switch==1 && numprocs0!=1){
+        spin_start = myworld1;
+        spin_end = myworld1;
+    }
+
+    /* the refined eigensolver: one spin, or two spin worlds whose owners
+       exchange their estimates; a single rank solving both spins keeps
+       FP64 */
+    {
+        int spin_mode = 0, peer = -1;
+
+        if (SpinP_switch==1){
+            if (numprocs0==1) spin_mode = 2;
+#else
     double *C = NULL;
 
     /* the stash refers to the previous SCF step's eigenvectors until the
@@ -2270,11 +2816,46 @@ static void ClusterCol_GpuSolverRootDensePath(ClusterColState *state, int SCF_it
 
         if (SpinP_switch==1){
             if (serialized || numprocs0==1) spin_mode = 2;
+#endif /* OPENMX_GPU_HIP */
             else {
                 spin_mode = 1;
                 peer = Comm_World_StartID1[1-myworld1];
             }
         }
+#if OPENMX_GPU_HIP
+        /* a problem too small for the refinement to pay off keeps FP64
+           (OPENMX_EIGEN_REFINE_MIN_N), as a single rank of both spins does */
+        if (!openmx_eigen_refine_size_ok(n)) spin_mode = 2;
+        ClusterCol_RefineBeginSolve(state, SCF_iter,spin_mode,peer);
+    }
+
+    if (use_setham_packed_cache) {
+        Set_Hamiltonian_GpuSolver_SetMP(MP);
+    }
+
+    ClusterCol_ReleaseGpuSolverCachedEVec(state, myid1);
+    ClusterCol_DetailTimer_Begin(state, myid1, SCF_iter, n, MaxN);
+
+    if (ClusterCol_GpuVerbose() && myid1 == 0) {
+
+        if (!state->logged_root_dense) {
+            fprintf(stderr,
+                    "<Cluster> rank %d: MAGMA collinear dense GPU path uses one selected rank for dense matrix generation, "
+                    "GEMM, eigensolver, and density-matrix generation (n=%d, maxn=%d).\n",
+                    myid0, n, MaxN);
+            fflush(stderr);
+            state->logged_root_dense = 1;
+        }
+    }
+
+    if (owns_dense){
+        ClusterCol_GpuSolver_EnsureMatrixCapacity(state, n);
+
+        if (rebuild_s || !(state->gpusolver_ctx.transformed_s_valid &&
+                           state->gpusolver_ctx.transformed_s_dim==n)){
+            rebuild_s = 1;
+#else
+        if (!openmx_eigen_refine_size_ok(n)) spin_mode = 2;
         ClusterCol_RefineBeginSolve(state, SCF_iter,spin_mode,peer);
     }
 
@@ -2308,6 +2889,7 @@ static void ClusterCol_GpuSolverRootDensePath(ClusterColState *state, int SCF_it
             /* serialized mode: this spin world's owner only receives and
                distributes; it holds no solver context to rebuild */
             rebuild_s = 0;
+#endif /* OPENMX_GPU_HIP */
         }
     }
 
@@ -2319,6 +2901,17 @@ static void ClusterCol_GpuSolverRootDensePath(ClusterColState *state, int SCF_it
                 int tnum = Set_Hamiltonian_GpuSolver_Packed_Size(state->hamiltonian_cache);
                 int *cache_order_GA = Set_Hamiltonian_GpuSolver_Packed_OrderGA(state->hamiltonian_cache);
                 double *cache_S = Set_Hamiltonian_GpuSolver_Packed_Overlap(state->hamiltonian_cache);
+#if OPENMX_GPU_HIP
+                int *dense_index = NULL;
+
+                if (!Set_Hamiltonian_GpuSolver_Packed_OwnsCache(state->hamiltonian_cache) || cache_order_GA == NULL || cache_S == NULL) {
+                    ClusterCol_AbortWithMessage("Set_Hamiltonian packed overlap cache is missing in Cluster_DFT_Col.c.");
+                }
+                dense_index = (int*)ClusterCol_MallocArray(state, (size_t)tnum,sizeof(int),"packed overlap dense_index");
+                ClusterCol_BuildDenseIndex(cache_order_GA,MP,n,tnum,dense_index);
+                ClusterCol_BuildDeviceDenseFromPacked(state, cache_S,dense_index,tnum,n,state->gpusolver_ctx.d_S);
+                openmx_core_native_free(state->resources,dense_index);
+#else
                 const int *dense_index;
 
                 if (!Set_Hamiltonian_GpuSolver_Packed_OwnsCache(state->hamiltonian_cache) || cache_order_GA == NULL || cache_S == NULL) {
@@ -2326,6 +2919,7 @@ static void ClusterCol_GpuSolverRootDensePath(ClusterColState *state, int SCF_it
                 }
                 dense_index = ClusterCol_DenseIndexCache_Get(state, cache_order_GA,MP,n,tnum);
                 ClusterCol_BuildDeviceDenseFromPacked(cache_S,dense_index,tnum,n,state->gpusolver_ctx.d_S);
+#endif
             }
         }
         else {
@@ -2338,6 +2932,199 @@ static void ClusterCol_GpuSolverRootDensePath(ClusterColState *state, int SCF_it
         }
     }
 
+#if OPENMX_GPU_HIP
+    for (int spin=spin_start; spin<=spin_end; spin++){
+        if (use_setham_packed_cache) {
+            if (owns_dense){
+                int tnum = Set_Hamiltonian_GpuSolver_Packed_Size(state->hamiltonian_cache);
+                int *cache_order_GA = Set_Hamiltonian_GpuSolver_Packed_OrderGA(state->hamiltonian_cache);
+                double *cache_H = Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, spin);
+                int *dense_index = NULL;
+                size_t nmax = ClusterCol_CheckedMulCount((size_t)n,(size_t)MaxN,"root dense eigenvectors");
+                double *C = NULL;
+
+                if (!Set_Hamiltonian_GpuSolver_Packed_OwnsCache(state->hamiltonian_cache) || cache_order_GA == NULL || cache_H == NULL) {
+                    ClusterCol_AbortWithMessage("Set_Hamiltonian packed Hamiltonian cache is missing in Cluster_DFT_Col.c.");
+                }
+                dense_index = (int*)ClusterCol_MallocArray(state, (size_t)tnum,sizeof(int),"packed Hamiltonian dense_index");
+                ClusterCol_BuildDenseIndex(cache_order_GA,MP,n,tnum,dense_index);
+                ClusterCol_BuildDeviceDenseFromPacked(state, cache_H,dense_index,tnum,n,state->gpusolver_ctx.d_H);
+                openmx_core_native_free(state->resources,dense_index);
+
+                ClusterCol_DenseAddExactExchange(state, spin, n);
+                ClusterCol_SampleHamiltonian(state, SCF_iter,spin,n);
+                C = (double*)ClusterCol_MallocArray(state, nmax,sizeof(double),"root dense eigenvectors");
+                ClusterCol_GpuSolver_SolveHamiltonianDevice(state, n,MaxN,ko[spin],C,spin,shared);
+                ClusterCol_StashGpuSolverDenseEVec(state, myid1, spin, n, MaxN, &C);
+                openmx_core_native_free(state->resources,C);
+            }
+        }
+        else {
+            Patch2Device_Cluster_Owner(state, nh[spin],MP,owns_dense,n,
+                                       owns_dense ? state->gpusolver_ctx.d_H : NULL);
+            if (owns_dense){
+                size_t nmax = ClusterCol_CheckedMulCount((size_t)n,(size_t)MaxN,"root dense eigenvectors");
+                double *C = NULL;
+
+                ClusterCol_DenseAddExactExchange(state, spin, n);
+                ClusterCol_SampleHamiltonian(state, SCF_iter,spin,n);
+                C = (double*)ClusterCol_MallocArray(state, nmax,sizeof(double),"root dense eigenvectors");
+                ClusterCol_GpuSolver_SolveHamiltonianDevice(state, n,MaxN,ko[spin],C,spin,shared);
+                ClusterCol_StashGpuSolverDenseEVec(state, myid1, spin, n, MaxN, &C);
+                openmx_core_native_free(state->resources,C);
+            }
+        }
+    }
+
+    /* the GEMMul8 workspaces of the solves go before the grid stages of the
+       step; the transformed overlap stays on the device */
+    if (owns_dense) ClusterCol_GemmWorkspaceTurnEnd();
+
+    ClusterCol_RefineEndSolve(state);
+
+    (void)numprocs1;
+    (void)is2;
+    (void)ie2;
+    (void)EVec1;
+}
+
+static void ClusterCol_SerialOverlapSave(ClusterColState *state, int n)
+{
+
+    double cap_mib = openmx_env_double_at(OPENMX_ENV_CLUSTER_GPU_OVERLAP_CACHE_MB, 2048.0);
+    size_t bytes = ClusterCol_CheckedMulCount((size_t)n, (size_t)n,
+                                               "serial overlap elements");
+    unsigned long long available_kib = 0;
+    char line[256];
+    FILE *file;
+
+    bytes = ClusterCol_CheckedMulCount(bytes, sizeof(double), "serial overlap bytes");
+    if (!(cap_mib > 0.0) || (double)bytes > cap_mib * 1048576.0) return;
+    /* There are at most two spin roots. Limit each to 1/32 of currently
+       available node RAM rather than relying on malloc's overcommit. */
+    file = fopen("/proc/meminfo", "r");
+    if (file == NULL) return;
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (sscanf(line, "MemAvailable: %llu kB", &available_kib) == 1) break;
+    }
+    fclose(file);
+    if ((unsigned long long)bytes > available_kib / 32ULL * 1024ULL) return;
+
+    ClusterCol_SerialOverlapReset(state);
+    state->SerialOverlap = (double*)openmx_core_native_malloc(state->resources,1,bytes,0);
+    if (state->SerialOverlap == NULL) return;
+    wait_hipfunc(hipMemcpyAsync(state->SerialOverlap, state->gpusolver_ctx.d_S,
+                               bytes, hipMemcpyDeviceToHost, state->gpusolver_ctx.stream));
+    wait_hipfunc(hipStreamSynchronize(state->gpusolver_ctx.stream));
+    state->SerialOverlapN = n;
+}
+
+/* Serial spin turns must return the selected solver's scratch before the
+   next owner is admitted.  On MI300A the MAGMA-named real entry selects
+   rocSOLVER and may retry with real MAGMA, so either library can retain
+   memory.  Keep the existing release behavior on other devices. */
+static void ClusterCol_ReleaseSerialSolverWorkspaces(void)
+{
+    (void)openmx_magma_release_z_workspace();
+    if (openmx_gpu_is_mi300a()) {
+        (void)openmx_hipsolver_release_workspace();
+        (void)openmx_magma_release_d_workspace();
+    }
+}
+
+/* Memory-limited spin case: all ranks assemble the same spin in the same
+   order, but only its root allocates dense device matrices. Preserve the
+   compact host eigenvectors for DM construction and release device/library
+   workspaces before admitting the next root. A bounded host overlap cache
+   avoids repeating the unchanged S eigensolve on every SCF iteration. */
+static void ClusterCol_GpuSolverRootDenseSerialPath(ClusterColState *state,
+    int SCF_iter, double **ko, double *****nh, double ****CntOLP,
+    int numprocs0, int myworld1, int myid1, int *MP, int n, int MaxN)
+{
+    int packed = Set_Hamiltonian_GpuSolver_Packed_CacheReady(state->hamiltonian_cache) &&
+                 Set_Hamiltonian_GpuSolver_Packed_OrderMode(state->hamiltonian_cache) == 0;
+
+    if (packed) Set_Hamiltonian_GpuSolver_SetMP(MP);
+    ClusterCol_RefineBeginSolve(state, SCF_iter, 2, -1);   /* serialized spins keep the FP64 eigensolver */
+    ClusterCol_ReleaseGpuSolverCachedEVec(state, myid1);
+    ClusterCol_DetailTimer_Begin(state, myid1, SCF_iter, n, MaxN);
+    if (myid1 == 0) {
+        ClusterCol_GpuSolver_Destroy(state);
+        openmx_gemmul8ReleaseWorkspaces();
+        ClusterCol_ReleaseSerialSolverWorkspaces();
+    }
+    MPI_Barrier(mpi_comm_level1);
+
+    for (int spin = 0; spin <= SpinP_switch; ++spin) {
+        int owns_dense = myid1 == 0 && (numprocs0 == 1 || myworld1 == spin);
+        int local_cached = !owns_dense ||
+            (state->SerialOverlap != NULL && state->SerialOverlapN == n);
+        int cached = 0;
+        MPI_Allreduce(&local_cached, &cached, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
+        if (owns_dense) ClusterCol_GpuSolver_EnsureMatrixCapacity(state, n);
+        for (int hamiltonian = 0; hamiltonian <= 1; ++hamiltonian) {
+            double *device_matrix = owns_dense
+                ? (hamiltonian ? state->gpusolver_ctx.d_H : state->gpusolver_ctx.d_S)
+                : NULL;
+            if (!hamiltonian && cached) {
+                if (owns_dense) {
+                    size_t bytes = (size_t)n * (size_t)n * sizeof(double);
+                    wait_hipfunc(hipMemcpyAsync(device_matrix, state->SerialOverlap,
+                                               bytes, hipMemcpyHostToDevice,
+                                               state->gpusolver_ctx.stream));
+                    wait_hipfunc(hipStreamSynchronize(state->gpusolver_ctx.stream));
+                    state->gpusolver_ctx.transformed_s_valid = 1;
+                    state->gpusolver_ctx.transformed_s_dim = n;
+                    if (ClusterCol_GpuVerbose())
+                        printf("CLUSTER_OVERLAP_CACHE SCF=%d spin=%d n=%d reused %.1f MiB\n",
+                               SCF_iter, spin, n, bytes / 1048576.0);
+                }
+                continue;
+            }
+            if (packed) {
+                if (owns_dense) {
+                    int tnum = Set_Hamiltonian_GpuSolver_Packed_Size(state->hamiltonian_cache);
+                    int *order = Set_Hamiltonian_GpuSolver_Packed_OrderGA(state->hamiltonian_cache);
+                    double *matrix = hamiltonian ? Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, spin)
+                                                 : Set_Hamiltonian_GpuSolver_Packed_Overlap(state->hamiltonian_cache);
+                    int *index;
+                    if (!Set_Hamiltonian_GpuSolver_Packed_OwnsCache(state->hamiltonian_cache) || order == NULL || matrix == NULL)
+                        ClusterCol_AbortWithMessage("Missing packed matrix for serial GPU spin solve.");
+                    index = (int*)ClusterCol_MallocArray(state, (size_t)tnum, sizeof(int), "serial dense index");
+                    ClusterCol_BuildDenseIndex(order, MP, n, tnum, index);
+                    ClusterCol_BuildDeviceDenseFromPacked(state, matrix, index, tnum, n, device_matrix);
+                    openmx_core_native_free(state->resources,index);
+                }
+            }
+            else {
+                Patch2Device_Cluster_Owner(state, hamiltonian ? nh[spin] : CntOLP,
+                                           MP, owns_dense, n, device_matrix);
+            }
+            if (owns_dense) {
+                if (!hamiltonian) {
+                    ClusterCol_GpuSolver_PrepareTransformedSDevice(state, 1, n, ko[spin]);
+                    ClusterCol_SerialOverlapSave(state, n);
+                }
+                else {
+                    size_t count = ClusterCol_CheckedMulCount((size_t)n, (size_t)MaxN,
+                                                               "serial root eigenvectors");
+                    double *evec = (double*)ClusterCol_MallocArray(state, count, sizeof(double),
+                                                                  "serial root eigenvectors");
+                    ClusterCol_DenseAddExactExchange(state, spin, n);
+                    ClusterCol_GpuSolver_SolveHamiltonianDevice(state, n, MaxN, ko[spin], evec, -1, 0);
+                    ClusterCol_StashGpuSolverDenseEVec(state, myid1, spin, n, MaxN, &evec);
+                }
+            }
+        }
+        if (owns_dense) {
+            ClusterCol_GpuSolver_Destroy(state);
+            openmx_gemmul8ReleaseWorkspaces();
+            ClusterCol_ReleaseSerialSolverWorkspaces();
+        }
+        MPI_Barrier(mpi_comm_level1);
+    }
+    ClusterCol_RefineEndSolve(state);
+#else
     if (!serialized){
         for (int spin=spin_start; spin<=spin_end; spin++){
             if (use_setham_packed_cache) {
@@ -2459,6 +3246,7 @@ static void ClusterCol_GpuSolverRootDensePath(ClusterColState *state, int SCF_it
     openmx_core_native_free(state->resources,C);
 
     (void)myid0;
+#endif /* OPENMX_GPU_HIP */
 }
 
 void solve_evp_real_( int *n1, int *n2, double *Cs, int *na_rows1, double *a, double *Ss, int *na_rows2, int *nblk,
@@ -2469,15 +3257,15 @@ void elpa_solve_evp_real_2stage_double_impl_( int *n1, int *n2, double *Cs, int 
 
 static double Lapack_LU_Dinverse(ClusterColState *state, int n, double *A);
 static double Calc_Oscillator_Strength(ClusterColState *state,  int n, int UMOmax, int Nocc[2], int *MP,
-                                        int **ind2ind, 
-					double **Z0, double **A, double **Z, 
+                                        int **ind2ind,
+					double **Z0, double **A, double **Z,
 					double **Ax, double **Ay, double **Az,
 					double Utot1, double Utot2,
 					double XANES_Res[10] );
 
 static void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  int n, int MaxN, int myid1,
 			    double **ko,
-			    double *****nh, 
+			    double *****nh,
 			    double ****CntOLP,
 			    double *****CDM,
 			    double *****EDM,
@@ -2504,11 +3292,11 @@ static void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atom
 			    double *Work1, const OpenMXElectronicViews *electronic);
 
 static void Save_LCAO_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2, int *ie2,
-			   int *MP, double ****OLP0, double **EVec1, 
+			   int *MP, double ****OLP0, double **EVec1,
 			   double **ko, int *NPROCS_WD1, int *Comm_World_StartID1 );
 
 static void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2, int *ie2,
-			  int *MP, double *****nh, double ****OLP0, double **EVec1, 
+			  int *MP, double *****nh, double ****OLP0, double **EVec1,
 			  double **ko, int *NPROCS_WD1, int *Comm_World_StartID1 );
 
 static double Calc_DM_Cluster_collinear(ClusterColState *state, int myid0,
@@ -2530,7 +3318,7 @@ static double Calc_DM_Cluster_collinear(ClusterColState *state, int myid0,
 					double *EDM1,
 					double *PDM1,
 					double *Work1,
-					double **EVec1, 
+					double **EVec1,
 					int *SP_NZeros,
 					int *SP_Atoms , const OpenMXElectronicViews *electronic);
 
@@ -2551,7 +3339,7 @@ static double Calc_ParDM_Cluster_collinear(ClusterColState *state,
 					   double **ko,
 					   double *ParDM1,
 					   double *Work1,
-					   double **EVec1, 
+					   double **EVec1,
 					   int *SP_NZeros,
 					   int *SP_Atoms );
 
@@ -2575,7 +3363,7 @@ static double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
 					double *EDM1,
 					double *PDM1,
 					double *Work1,
-					double **EVec1, 
+					double **EVec1,
 					int *SP_NZeros,
 					int *SP_Atoms );
 
@@ -2599,7 +3387,7 @@ static double Calc_HF_Vx_single(ClusterColState *state,
     double *EDM1,
     double *PDM1,
     double *Work1,
-    double **EVec1, 
+    double **EVec1,
     int *SP_NZeros,
     int *SP_Atoms );
 
@@ -2681,7 +3469,7 @@ double Cluster_DFT_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,
                    int SCF_iter,
                    int SpinP_switch,
                    double **ko,
-                   double *****nh, 
+                   double *****nh,
                    double ****CntOLP,
                    double *****CDM,
                    double *****EDM,
@@ -2745,8 +3533,12 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
   double *****ParDM=electronic->ParDM;
 
+#if OPENMX_GPU_HIP
+  int mgpu_scope_previous=openmx_mgpu_scope_enter(scf_eigen_lib_flag==GPUSOLVER && !gpusolver2_flag);
+#else
   int mgpu_scope_previous = openmx_mgpu_scope_enter(
       scf_eigen_lib_flag == GPUSOLVER && !gpusolver2_flag);
+#endif
 
   int i,j,l,n,n2,n1,i1,i1s,j1,k1,l1;
   int wan,HOMO0,HOMO1;
@@ -2770,7 +3562,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
   double res;
   int numprocs0,myid0;
   int numprocs1,myid1;
-  int ID,p,world_Snd,world_Rcv; 
+  int ID,p,world_Snd,world_Rcv;
   char *Name_Angular[Supported_MaxL+1][2*(Supported_MaxL+1)+1];
   double OLP_eigen_cut=Threshold_OLP_Eigen;
   char file_EV[YOUSO10] = ".EV";
@@ -2778,6 +3570,12 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
   FILE *fp_EV;
   double stime, etime;
   double time1,time2,time3,time4,time5,time6,time7,time8;
+#if OPENMX_GPU_HIP
+  int use_gpusolver_direct_cluster_dm = 0;
+  int gpu_diag_mode = 0;
+  int rebuild_distributed_overlap = (SCF_iter == 1);
+  int gpusolver_direct_evec_scattered = 0;
+#endif
 
   /* for OpenMP */
   int OMPID,Nthrds,Nprocs;
@@ -2809,8 +3607,9 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
   MPI_Comm_size(MPI_CommWD1[myworld1],&numprocs1);
   MPI_Comm_rank(MPI_CommWD1[myworld1],&myid1);
 
+#if !OPENMX_GPU_HIP
   if (SCF_iter==1) state->cpu_overlap_n = 0;
-
+#endif
   /****************************************************
              calculation of the array size
   ****************************************************/
@@ -2822,11 +3621,18 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
   }
   n2 = n + 2;
 
+#if OPENMX_GPU_HIP
+  /* GPU dispatch (added by H.Kawai): assign HIP/OpenMP target device when GPUSOLVER is requested */
+  if (scf_eigen_lib_flag == GPUSOLVER && n >= Cluster_DFT_Col_GpuSwitchNum() &&
+      Set_Hamiltonian_OpenMP_Rank_Is_Selected()) {
+      set_hip_default_device_from_local_rank_noncollective();
+#else
   /* GPU dispatch (added by H.Kawai): assign CUDA/OpenACC device when GPUSOLVER is requested */
   if (scf_eigen_lib_flag == GPUSOLVER && n >= Cluster_DFT_Col_GpuSwitchNum() &&
       Set_Hamiltonian_OpenACC_Rank_Is_Selected()) {
       set_cuda_default_device_from_local_rank_noncollective();
       set_openacc_nvidia_device_from_local_rank_noncollective();
+#endif
   }
 
   /*
@@ -2839,7 +3645,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
     }
   }
   */
-  
+
   /****************************************************
                  Allocation of arrays
   ****************************************************/
@@ -2850,6 +3656,16 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
   Num_Snd_EV=OpenMX_Solver_Int(solver_owner,"Num_Snd_EV",((size_t)1)*numprocs1);
   Num_Rcv_EV=OpenMX_Solver_Int(solver_owner,"Num_Rcv_EV",((size_t)1)*numprocs1);
 
+#if OPENMX_GPU_HIP
+  time1 = 0.0;
+  time2 = 0.0;
+  time3 = 0.0;
+  time4 = 0.0;
+  time5 = 0.0;
+  time6 = 0.0;
+  time7 = 0.0;
+  time8 = 0.0;
+#else
   if (measure_time){
     time1 = 0.0;
     time2 = 0.0;
@@ -2860,6 +3676,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
     time7 = 0.0;
     time8 = 0.0;
   }
+#endif
 
   if      (SpinP_switch==0) spin_degeneracy = 2.0;
   else if (SpinP_switch==1) spin_degeneracy = 1.0;
@@ -2873,7 +3690,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
     wan = WhatSpecies[i];
     TZ = TZ + atomic->species.core_charge[wan];
   }
- 
+
   /****************************************************
          find the numbers of partions for MPI
   ****************************************************/
@@ -2883,19 +3700,19 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
     av_num = (double)n/(double)numprocs1;
 
     for (ID=0; ID<numprocs1; ID++){
-      is1[ID] = (int)(av_num*(double)ID) + 1; 
-      ie1[ID] = (int)(av_num*(double)(ID+1)); 
+      is1[ID] = (int)(av_num*(double)ID) + 1;
+      ie1[ID] = (int)(av_num*(double)(ID+1));
     }
 
     is1[0] = 1;
-    ie1[numprocs1-1] = n; 
+    ie1[numprocs1-1] = n;
 
   }
 
   else{
 
     for (ID=0; ID<n; ID++){
-      is1[ID] = ID + 1; 
+      is1[ID] = ID + 1;
       ie1[ID] = ID + 1;
     }
     for (ID=n; ID<numprocs1; ID++){
@@ -2904,6 +3721,50 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
     }
   }
 
+#if OPENMX_GPU_HIP
+  if (scf_eigen_lib_flag==GPUSOLVER && SCF_iter==1) {
+    ClusterCol_SerialOverlapReset(state);
+    state->ugrid.overlap_n=0;
+    if (!gpusolver2_flag) state->DistributedOverlapN = 0;
+  }
+  /* a solve outside the root dense path is an FP64 one; only SCF solves
+     are refined */
+  state->refine.last_refined = 0;
+  state->refine.scf_mode = (strcasecmp(mode,"scf")==0);
+  if (scf_eigen_lib_flag==GPUSOLVER && gpusolver2_flag==0 && (openmx_mgpu_host_required() || Cluster_DFT_Col_GpuSwitchNum()<=n)){
+    /* the states a refined solve of this step would refine: the memory
+       admission counts its product blocks */
+    int refine_maxn = ClusterCol_GpuPathMaxN(SCF_iter,mode,TZ,n,
+                                             ClusterCol_RefineFirstStepStates(state, mode,n,TZ,SpinP_switch,numprocs0,0));
+    gpu_diag_mode = ClusterCol_GpuDiagFits(state, n,refine_maxn,myworld1,myid1);
+  }
+  if (gpu_diag_mode){
+    ClusterCol_SetMaxNAndPartitions(SCF_iter,mode,TZ,n,numprocs1,
+                                    ClusterCol_RefineFirstStepStates(state, mode,n,TZ,SpinP_switch,numprocs0,
+                                                                     gpu_diag_mode==2),
+                                    &MaxN,is2,ie2);
+    use_gpusolver_direct_cluster_dm = !state->mgpu_host_dense;
+    state->firsttime = 0;
+    if (gpu_diag_mode == 2)
+      ClusterCol_GpuSolverRootDenseSerialPath(state, SCF_iter,ko,nh,CntOLP,
+                                             numprocs0,myworld1,myid1,MP,n,MaxN);
+    else
+      ClusterCol_GpuSolverRootDensePath(state, SCF_iter,SpinP_switch,ko,nh,CntOLP,
+                                       numprocs0,myid0,myworld1,numprocs1,myid1,
+                                       MPI_CommWD1,Comm_World_StartID1,MP,is2,ie2,n,MaxN,EVec1);
+    goto diagonalize_finished;
+  }
+
+  if (!gpusolver2_flag && SpinP_switch==1 && numprocs0>1 &&
+      state->gs2_fallback_n==n && state->ugrid.n==n) {
+    /* The distributed FP64 solve needs all states at the first SCF step;
+       the native refined path alone may request a reduced first panel. */
+    ClusterCol_SetMaxNAndPartitions(SCF_iter,mode,TZ,n,numprocs1,n,&MaxN,is2,ie2);
+    state->firsttime=0;
+    ClusterCol_UnionGs2Path(state, n,MaxN,ko,nh,CntOLP,MP,myworld1,myid1,is2,ie2,
+        NPROCS_WD1,Comm_World_StartID1,EVec1);
+    goto diagonalize_finished;
+#else
   {
     int gpu_diag_mode = 0;
 
@@ -2937,16 +3798,40 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
                               NPROCS_WD1,Comm_World_StartID1,EVec1);
       goto diagonalize_finished;
     }
+#endif /* OPENMX_GPU_HIP */
   }
 
   /****************************************************
-         1. diagonalize the overlap matrix     
+         1. diagonalize the overlap matrix
          2. search negative eigenvalues
   ****************************************************/
 
+#if OPENMX_GPU_HIP
+  /* A previous root GPU solve has not initialized distributed Ss. Agree
+     before entering the overlap collectives on the first ELPA fallback.
+     CPU-selected solvers retain their original SCF_iter == 1 behavior. */
+  if (scf_eigen_lib_flag==GPUSOLVER && !gpusolver2_flag) {
+    int local_ready = (state->DistributedOverlapN == n);
+    int all_ready = 0;
+    MPI_Allreduce(&local_ready, &all_ready, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
+    if (!all_ready) {
+      rebuild_distributed_overlap = 1;
+      if (SCF_iter > 1 && myid0 == Host_ID && ClusterCol_GpuVerbose()) {
+        printf("<Cluster_DFT_Col> Rebuilding distributed overlap for ELPA fallback at SCF=%d (n=%d).\n",
+               SCF_iter, n);
+        fflush(stdout);
+      }
+    }
+  }
+
+  MPI_Barrier(mpi_comm_level1);
+
+  if (rebuild_distributed_overlap){
+#else
   MPI_Barrier(mpi_comm_level1);
 
   if (state->cpu_overlap_n!=n){
+#endif
     Overlap_Cluster_Ss(CntOLP,Cs,MP,myworld1);
   }
 
@@ -2957,12 +3842,19 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
   else{
     for (spin=0; spin<=SpinP_switch; spin++){
       Hamiltonian_Cluster_Hs(nh[spin],Hs,MP,spin,myworld1);
-    } 
+    }
+#if OPENMX_GPU_HIP
+    Exact_Exchange_Add_Cluster_Hs(state->exact_exchange,myworld1,n,Hs,na_rows,na_cols,nblk,np_rows,np_cols,my_prow,my_pcol);
+  }
+
+  if (rebuild_distributed_overlap){
+#else
     /* Hs holds the spin channel of this process's world */
     Exact_Exchange_Add_Cluster_Hs(state->exact_exchange,myworld1,n,Hs,na_rows,na_cols,nblk,np_rows,np_cols,my_prow,my_pcol);
   }
 
   if (state->cpu_overlap_n!=n){
+#endif
 
     if (measure_time) dtime(&stime);
 
@@ -2974,7 +3866,11 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
     if (ClusterCol_UseGs2(state, n)){
 
+#if OPENMX_GPU_HIP
+      /* distributed multi-GPU eigensolver (ELPA, AMD GPU kernels) */
+#else
       /* distributed multi-GPU eigensolver (ELPA, NVIDIA GPU kernels) */
+#endif
       int gs2_info = openmx_gs2_eigen_real(n, n, Cs, descC, &ko[0][1], Ss, descS);
       if (gs2_info!=0){
         printf("Cluster_DFT_Col: the gpusolver2 overlap eigensolver failed (info=%d)\n",gs2_info);
@@ -2994,7 +3890,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
       int mpiworld;
       mpiworld = MPI_Comm_c2f(MPI_CommWD1[myworld1]);
 
-      F77_NAME(elpa_solve_evp_real_2stage_double_impl,ELPA_SOLVE_EVP_REAL_2STAGE_DOUBLE_IMPL)(&n, &n, Cs, &na_rows, &ko[0][1], 
+      F77_NAME(elpa_solve_evp_real_2stage_double_impl,ELPA_SOLVE_EVP_REAL_2STAGE_DOUBLE_IMPL)(&n, &n, Cs, &na_rows, &ko[0][1],
                                             Ss, &na_rows, &nblk, &na_cols, &mpi_comm_rows_int, &mpi_comm_cols_int, &mpiworld);
 
 #endif
@@ -3030,11 +3926,16 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 	Ss[j*na_rows+i] = Ss[j*na_rows+i]*ko[0][jg];
       }
     }
+#if OPENMX_GPU_HIP
+    if (scf_eigen_lib_flag==GPUSOLVER && !gpusolver2_flag)
+      state->DistributedOverlapN = n;
+#else
     state->cpu_overlap_n = n;
+#endif
 
     if (measure_time){
       dtime(&etime);
-      time1 += etime - stime; 
+      time1 += etime - stime;
     }
   }
 
@@ -3055,42 +3956,42 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
   }
   else{
 
-    if      ( strcasecmp(mode,"scf")==0 ) 
+    if      ( strcasecmp(mode,"scf")==0 )
       lumos = (double)n*0.100;
     else if ( strcasecmp(mode,"dos")==0 )
-      lumos = (double)n*0.200;      
+      lumos = (double)n*0.200;
     else if ( strcasecmp(mode,"lcaoout")==0 )
-      lumos = (double)n*0.200;      
+      lumos = (double)n*0.200;
     else if ( strcasecmp(mode,"xanes")==0 )
-      lumos = (double)n*0.200;      
+      lumos = (double)n*0.200;
     else if ( strcasecmp(mode,"diag")==0 )
-      lumos = (double)n*0.200;      
-    else 
-      lumos = (double)n*0.200;      
+      lumos = (double)n*0.200;
+    else
+      lumos = (double)n*0.200;
 
     if (lumos<400.0) lumos = 400.0;
     MaxN = (TZ-system_charge)/2 + (int)lumos;
     if (n<MaxN) MaxN = n;
-    
-    if (cal_partial_charge) MaxN = n; 
+
+    if (cal_partial_charge) MaxN = n;
   }
 
   if ( numprocs1<=MaxN ){
-    
+
     av_num = (double)MaxN/(double)numprocs1;
     for (ID=0; ID<numprocs1; ID++){
-      is2[ID] = (int)(av_num*(double)ID) + 1; 
-      ie2[ID] = (int)(av_num*(double)(ID+1)); 
+      is2[ID] = (int)(av_num*(double)ID) + 1;
+      ie2[ID] = (int)(av_num*(double)(ID+1));
     }
-    
+
     is2[0] = 1;
-    ie2[numprocs1-1] = MaxN; 
+    ie2[numprocs1-1] = MaxN;
   }
 
   else{
 
     for (ID=0; ID<MaxN; ID++){
-      is2[ID] = ID + 1; 
+      is2[ID] = ID + 1;
       ie2[ID] = ID + 1;
     }
 
@@ -3141,7 +4042,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
   for (ID=0; ID<numprocs1; ID++){
     if (Max_Num_Snd_EV<Num_Snd_EV[ID]) Max_Num_Snd_EV = Num_Snd_EV[ID];
     if (Max_Num_Rcv_EV<Num_Rcv_EV[ID]) Max_Num_Rcv_EV = Num_Rcv_EV[ID];
-  }  
+  }
 
   Max_Num_Snd_EV++;
   Max_Num_Rcv_EV++;
@@ -3223,8 +4124,13 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
   if (ClusterCol_UseGs2(state, n)){
 
+#if OPENMX_GPU_HIP
+    /* distributed multi-GPU eigensolver (ELPA, AMD GPU kernels); all n
+       eigenvalues are returned but only the lowest MaxN eigenvectors */
+#else
     /* distributed multi-GPU eigensolver (ELPA, NVIDIA GPU kernels); all n
        eigenvalues are returned but only the lowest MaxN eigenvectors */
+#endif
     int gs2_info = openmx_gs2_eigen_real(n, MaxN, Hs, descH, &ko[spin][1], Cs, descC);
     if (gs2_info!=0){
       printf("Cluster_DFT_Col: the gpusolver2 Hamiltonian eigensolver failed (info=%d)\n",gs2_info);
@@ -3241,8 +4147,8 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
     int mpiworld;
     mpiworld = MPI_Comm_c2f(MPI_CommWD1[myworld1]);
 
-    F77_NAME(elpa_solve_evp_real_2stage_double_impl,ELPA_SOLVE_EVP_REAL_2STAGE_DOUBLE_IMPL)(&n, &MaxN, Hs, &na_rows, &ko[spin][1], 
-									 		    Cs, &na_rows, &nblk, &na_cols, 
+    F77_NAME(elpa_solve_evp_real_2stage_double_impl,ELPA_SOLVE_EVP_REAL_2STAGE_DOUBLE_IMPL)(&n, &MaxN, Hs, &na_rows, &ko[spin][1],
+                                                                                            Cs, &na_rows, &nblk, &na_cols,
                                                                                             &mpi_comm_rows_int, &mpi_comm_cols_int, &mpiworld);
 #endif
 
@@ -3274,7 +4180,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
   /* MPI communications of Hs */
 
   for (ID=0; ID<numprocs1; ID++){
-    
+
     IDS = (myid1 + ID) % numprocs1;
     IDR = (myid1 - ID + numprocs1) % numprocs1;
 
@@ -3285,11 +4191,11 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
         for (j=0; j<na_cols; j++){
           jg = np_cols*nblk*((j)/nblk) + (j)%nblk + ((np_cols+my_pcol)%np_cols)*nblk + 1;
- 
+
           index_Snd_i[k] = ig;
           index_Snd_j[k] = jg;
           EVec_Snd[k] = Hs[j*na_rows+i];
-          k++; 
+          k++;
 	}
       }
     }
@@ -3331,13 +4237,13 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
         index_Rcv_i[k] = index_Snd_i[k];
         index_Rcv_j[k] = index_Snd_j[k];
         EVec_Rcv[k] = EVec_Snd[k];
-      } 
+      }
     }
 
     for(k=0; k<Num_Rcv_EV[IDR]; k++){
       ig = index_Rcv_i[k];
       jg = index_Rcv_j[k];
-      m = (jg-1)*(ie2[myid1]-is2[myid1]+1)+ig-is2[myid1]; 
+      m = (jg-1)*(ie2[myid1]-is2[myid1]+1)+ig-is2[myid1];
       EVec1[spin][m] = EVec_Rcv[k];
     }
   }
@@ -3351,7 +4257,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
     spin++;
     Hamiltonian_Cluster_Hs(nh[spin],Hs,MP,spin,spin);
     Exact_Exchange_Add_Cluster_Hs(state->exact_exchange,spin,n,Hs,na_rows,na_cols,nblk,np_rows,np_cols,my_prow,my_pcol);
-    goto diagonalize; 
+    goto diagonalize;
   }
 
  diagonalize_finished:
@@ -3361,12 +4267,12 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
   for (i=0; i<n; i++){
     for (j=0; j<8; j++){
       printf("%8.5f ",EVec1[0][i*MaxN+j]);
-    } 
+    }
     printf("\n");
-  } 
+  }
   */
 
-  /*********************************************** 
+  /***********************************************
     MPI: ko
   ***********************************************/
 
@@ -3378,17 +4284,21 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
   if ( strcasecmp(mode,"scf")==0 ){
 
+#if OPENMX_GPU_HIP
+    if (2<=level_stdout){
+#else
     if (myid0==Host_ID && 2<=level_stdout){
+#endif
       for (i1=1; i1<=MaxN; i1++){
 	if (SpinP_switch==0)
 	  printf("  Eigenvalues of Kohn-Sham %2d %15.12f %15.12f\n",
 		 i1,ko[0][i1],ko[0][i1]);
-	else 
+	else
 	  printf("  Eigenvalues of Kohn-Sham %2d %15.12f %15.12f\n",
 		 i1,ko[0][i1],ko[1][i1]);
       }
     }
-    
+
     /* for XANES */
     if (xanes_calc==1){
 
@@ -3401,7 +4311,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 	po = 0;
 	loopN = 0;
 
-	ChemP_MAX = 30.0;  
+	ChemP_MAX = 30.0;
 	ChemP_MIN =-30.0;
 
 	do {
@@ -3429,7 +4339,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
 	  loopN++;
 
-	} while (po==0 && loopN<1000); 
+	} while (po==0 && loopN<1000);
 
         state->chemical->xanes[spin] = state->chemical->chemical_potential;
         Cluster_HOMO[spin] = HOMO_XANES[spin];
@@ -3459,9 +4369,9 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
       po = 0;
       loopN = 0;
 
-      ChemP_MAX = 30.0;  
+      ChemP_MAX = 30.0;
       ChemP_MIN =-30.0;
-  
+
       do {
 
 	state->chemical->chemical_potential = 0.50*(ChemP_MAX + ChemP_MIN);
@@ -3489,16 +4399,16 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
 	loopN++;
 
-      } while (po==0 && loopN<1000); 
+      } while (po==0 && loopN<1000);
 
       /* second, find ChemP at the temperatue, starting from the previously found ChemP. */
 
       po = 0;
       loopN = 0;
 
-      ChemP_MAX = 30.0;  
+      ChemP_MAX = 30.0;
       ChemP_MIN =-30.0;
-  
+
       do {
 
 	if (loopN!=0){
@@ -3530,8 +4440,8 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
 	loopN++;
 
-      } 
-      while (po==0 && loopN<1000); 
+      }
+      while (po==0 && loopN<1000);
 
       if (2<=level_stdout){
 	printf("  ChemP=%15.12f\n",state->chemical->chemical_potential);
@@ -3554,9 +4464,9 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
     for (spin=0; spin<=SpinP_switch; spin++){
       for (i1=1; i1<=MaxN; i1++){
 
-	if (xanes_calc==1) 
+	if (xanes_calc==1)
           x = (ko[spin][i1] - state->chemical->xanes[spin])*Beta;
-        else 
+        else
           x = (ko[spin][i1] - state->chemical->chemical_potential)*Beta;
 
 	if (x<=-max_x) x = -max_x;
@@ -3603,6 +4513,14 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
       }
     }
 
+#if OPENMX_GPU_HIP
+    if (use_gpusolver_direct_cluster_dm && MO_fileout==1 && !PeriodicGamma_flag &&
+        !gpusolver_direct_evec_scattered){
+      time4 += ClusterCol_ScatterGpuSolverCachedEVec(state, SpinP_switch,numprocs0,myworld1,myid1,numprocs1,
+                                                    MPI_CommWD1,n,MaxN,is2,ie2,EVec1);
+      gpusolver_direct_evec_scattered = 1;
+    }
+#endif
     if (MO_fileout==1 && !PeriodicGamma_flag){
       /* EVec1 already contains the accepted SCF vectors, including the
          exchange matrix when using a hybrid. Each column has one owner. */
@@ -3649,9 +4567,23 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
                   for up and down spins
     ****************************************************/
 
+#if OPENMX_GPU_HIP
+    if (use_gpusolver_direct_cluster_dm){
+      time6 += ClusterCol_CalcDMRootDense_HIP_Path(state, myid0,numprocs0,myid1,numprocs1,myworld1,
+                                                   SpinP_switch,size_H1,MP,n,MaxN,
+                                                   MPI_CommWD1,Comm_World_StartID1,
+                                                   CDM,EDM,ko,CDM1,EDM1,PDM1,Work1, electronic);
+    }
+    else{
+      time6 += Calc_DM_Cluster_collinear(state,  myid0,numprocs0,myid1,numprocs1,myworld1,
+					  size_H1,is2,ie2,MP,n,MPI_CommWD1,Comm_World_StartID1,
+					  CDM,EDM,ko,CDM1,EDM1,PDM1,Work1,EVec1,SP_NZeros,SP_Atoms, electronic);
+    }
+#else
     time6 += Calc_DM_Cluster_collinear(state,  myid0,numprocs0,myid1,numprocs1,myworld1,
 					size_H1,is2,ie2,MP,n,MPI_CommWD1,Comm_World_StartID1,
 					CDM,EDM,ko,CDM1,EDM1,PDM1,Work1,EVec1,SP_NZeros,SP_Atoms, electronic);
+#endif
 
     /****************************************************
                    calculation of ParDM
@@ -3659,15 +4591,22 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
     if ( strcasecmp(mode,"ParDM")==0 ){
 
+#if OPENMX_GPU_HIP
+      if (use_gpusolver_direct_cluster_dm && !gpusolver_direct_evec_scattered){
+        time4 += ClusterCol_ScatterGpuSolverCachedEVec(state, SpinP_switch,numprocs0,myworld1,myid1,numprocs1,
+                                                      MPI_CommWD1,n,MaxN,is2,ie2,EVec1);
+        gpusolver_direct_evec_scattered = 1;
+      }
+#endif
       time6 += Calc_ParDM_Cluster_collinear(state,  myid0,numprocs0,myid1,numprocs1,myworld1,
-  			  		     size_H1,is2,ie2,MP,n,MPI_CommWD1,Comm_World_StartID1,
+                                             size_H1,is2,ie2,MP,n,MPI_CommWD1,Comm_World_StartID1,
 					     ParDM,ko,CDM1,Work1,EVec1,SP_NZeros,SP_Atoms);
     }
 
     /****************************************************
                         Bond Energies
     ****************************************************/
-  
+
     My_Eele1[0] = 0.0;
     My_Eele1[1] = 0.0;
 
@@ -3687,7 +4626,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 	}
       }
     }
-  
+
     /* MPI, My_Eele1 */
     for (spin=0; spin<=SpinP_switch; spin++){
       MPI_Allreduce(&My_Eele1[spin], &Eele1[spin], 1, MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
@@ -3712,15 +4651,15 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
     /*
     time7 += Calc_KS_orbitals_on_grid_single( myid0,numprocs0,myid1,numprocs1,myworld1,
 				              size_H1,is2,ie2,MP,n,MPI_CommWD1,Comm_World_StartID1,
-    				              CDM,EDM,ko,CDM1,EDM1,PDM1,Work1,EVec1,SP_NZeros,SP_Atoms);
+                                              CDM,EDM,ko,CDM1,EDM1,PDM1,Work1,EVec1,SP_NZeros,SP_Atoms);
     */
 
     /*
     time7 += Calc_HF_Vx_single( myid0,numprocs0,myid1,numprocs1,myworld1,
- 		                size_H1,is2,ie2,MP,n,MPI_CommWD1,Comm_World_StartID1,
+                                size_H1,is2,ie2,MP,n,MPI_CommWD1,Comm_World_StartID1,
 		                CDM,EDM,ko,CDM1,EDM1,PDM1,Work1,EVec1,SP_NZeros,SP_Atoms);
     */
-    
+
     /****************************************************
                            Output
     ****************************************************/
@@ -3766,6 +4705,13 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
       fclose(fp_EV);
     }
 
+#if OPENMX_GPU_HIP
+    if (use_gpusolver_direct_cluster_dm && 2<=level_fileout && !gpusolver_direct_evec_scattered){
+      time4 += ClusterCol_ScatterGpuSolverCachedEVec(state, SpinP_switch,numprocs0,myworld1,myid1,numprocs1,
+                                                    MPI_CommWD1,n,MaxN,is2,ie2,EVec1);
+      gpusolver_direct_evec_scattered = 1;
+    }
+#endif
     if (2<=level_fileout){
 
       if (myid0==Host_ID){
@@ -3773,7 +4719,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
         sprintf(file_EV,"%s%s.EV",filepath,filename);
 
         if ((fp_EV = fopen(file_EV,"a")) != NULL){
-  	  setvbuf(fp_EV,buf,_IOFBF,fp_bsize);  /* setvbuf */
+          setvbuf(fp_EV,buf,_IOFBF,fp_bsize);  /* setvbuf */
         }
 	else{
 	  printf("Failure of saving the EV file.\n");
@@ -3804,7 +4750,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
       }
 
       /* allocation of arrays */
-      double *array0;    
+      double *array0;
       int *is3,*ie3;
       int numprocs3,ID1;
 
@@ -3827,17 +4773,17 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
 	  av_num = (double)MaxN/(double)numprocs3;
 	  for (ID=0; ID<numprocs3; ID++){
-	    is3[ID] = (int)(av_num*(double)ID) + 1; 
-	    ie3[ID] = (int)(av_num*(double)(ID+1)); 
+	    is3[ID] = (int)(av_num*(double)ID) + 1;
+	    ie3[ID] = (int)(av_num*(double)(ID+1));
 	  }
 
 	  is3[0] = 1;
-	  ie3[numprocs3-1] = MaxN; 
+	  ie3[numprocs3-1] = MaxN;
 	}
 
 	else{
 	  for (ID=0; ID<MaxN; ID++){
-	    is3[ID] = ID + 1; 
+	    is3[ID] = ID + 1;
 	    ie3[ID] = ID + 1;
 	  }
 	  for (ID=MaxN; ID<numprocs3; ID++){
@@ -3848,9 +4794,9 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
 	for (i=1; i<=num1; i++){
 
-	  if (myid0==Host_ID){ 
+	  if (myid0==Host_ID){
 
-	    /* header */ 
+	    /* header */
 	    fprintf(fp_EV,"\n");
 	    for (i1=-1; i1<=0; i1++){
 
@@ -3859,14 +4805,14 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
 	      for (j=1; j<=num0; j++){
 		j1 = num0*(i-1) + j;
-		if (j1<=MaxN){ 
+		if (j1<=MaxN){
 		  if (i1==-1){
 
-  		    if (spin==0)      fprintf(fp_EV," %5d (U)",j1);
+                    if (spin==0)      fprintf(fp_EV," %5d (U)",j1);
 		    else if (spin==1) fprintf(fp_EV," %5d (D)",j1);
 		  }
 		  else if (i1==0){
-  		    fprintf(fp_EV,"  %8.5f",ko[spin][j1]);
+                    fprintf(fp_EV,"  %8.5f",ko[spin][j1]);
 		  }
 		}
 	      }
@@ -3883,7 +4829,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
 	      j1 = num0*(i-1) + j;
 
-  	      if (j1<=MaxN){
+              if (j1<=MaxN){
 		for (k=0; k<n; k++){
 
 		  m = k*(ie2[myid1]-is2[myid1]+1) + j1-1;
@@ -3909,7 +4855,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
 	      ID1 = Comm_World_StartID1[spin] + ID0;
 
-  	      if (j1<=MaxN){
+              if (j1<=MaxN){
 
 		if (myid0==ID1){
 		  for (k=0; k<n; k++){
@@ -3926,7 +4872,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 	    } /* j */
 	  } /* else */
 
-	  /* LCAO coefficients */ 
+	  /* LCAO coefficients */
 
 	  Name_Angular[0][0] = "s          ";
 	  Name_Angular[1][0] = "px         ";
@@ -3954,13 +4900,13 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 	  Name_Angular[4][7] = "g8         ";
 	  Name_Angular[4][8] = "g9         ";
 
-	  if (myid0==Host_ID){ 
+	  if (myid0==Host_ID){
 
-	    i1 = 1; 
+	    i1 = 1;
 	    for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
 
 	      wan1 = WhatSpecies[Gc_AN];
-            
+
 	      for (l=0; l<=Supported_MaxL; l++){
 		for (mul=0; mul<atomic->species.contracted_basis[(size_t)(wan1)*atomic->species.angular_channels+(l)]; mul++){
 		  for (m=0; m<(2*l+1); m++){
@@ -3977,7 +4923,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 			fprintf(fp_EV,"  %8.5f",array0[(j-1)*n+(i1-1)]);
 		      }
 		    }
-		  
+
 		    fprintf(fp_EV,"\n");
 
 		    i1++;
@@ -4010,6 +4956,31 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
   } /* if ( strcasecmp(mode,"scf")==0 ) */
 
   else if ( strcasecmp(mode,"dos")==0 ){
+#if OPENMX_GPU_HIP
+    if (use_gpusolver_direct_cluster_dm && !gpusolver_direct_evec_scattered){
+      time4 += ClusterCol_ScatterGpuSolverCachedEVec(state, SpinP_switch,numprocs0,myworld1,myid1,numprocs1,
+                                                    MPI_CommWD1,n,MaxN,is2,ie2,EVec1);
+      gpusolver_direct_evec_scattered = 1;
+    }
+    Save_DOS_Col(state, n,MaxN,myid1,is2,ie2,MP,nh,CntOLP,EVec1,ko,NPROCS_WD1,Comm_World_StartID1);
+  }
+
+  else if ( strcasecmp(mode,"lcaoout")==0 ){
+    if (use_gpusolver_direct_cluster_dm && !gpusolver_direct_evec_scattered){
+      time4 += ClusterCol_ScatterGpuSolverCachedEVec(state, SpinP_switch,numprocs0,myworld1,myid1,numprocs1,
+                                                    MPI_CommWD1,n,MaxN,is2,ie2,EVec1);
+      gpusolver_direct_evec_scattered = 1;
+    }
+    Save_LCAO_Col(state, n,MaxN,myid1,is2,ie2,MP,CntOLP,EVec1,ko,NPROCS_WD1,Comm_World_StartID1);
+  }
+
+  else if ( strcasecmp(mode,"xanes")==0 ){
+    if (use_gpusolver_direct_cluster_dm && !gpusolver_direct_evec_scattered){
+      time4 += ClusterCol_ScatterGpuSolverCachedEVec(state, SpinP_switch,numprocs0,myworld1,myid1,numprocs1,
+                                                    MPI_CommWD1,n,MaxN,is2,ie2,EVec1);
+      gpusolver_direct_evec_scattered = 1;
+    }
+#else
     Save_DOS_Col(state, n,MaxN,myid1,is2,ie2,MP,nh,CntOLP,EVec1,ko,NPROCS_WD1,Comm_World_StartID1);
   }
 
@@ -4018,6 +4989,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
   }
 
   else if ( strcasecmp(mode,"xanes")==0 ){
+#endif /* OPENMX_GPU_HIP */
     Calc_XANES_Col(state, atomic,  n,MaxN,myid1,ko,nh,CntOLP,CDM,EDM,Eele0,Eele1,myworld1,NPROCS_ID1,
                     Comm_World1,NPROCS_WD1,Comm_World_StartID1,MPI_CommWD1,
                     MP,is2,ie2,Ss,Cs,Hs,CDM1,EDM1,PDM1,size_H1,SP_NZeros,SP_Atoms,EVec1,Work1, electronic);
@@ -4029,7 +5001,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
   if (measure_time){
     printf("Cluster_DFT myid=%2d time1=%7.3f time2=%7.3f time3=%7.3f time4=%7.3f time5=%7.3f time6=%7.3f time7=%7.3f time8=%7.3f\n",
-	   myid0,time1,time2,time3,time4,time5,time6,time7,time8);fflush(stdout); 
+	   myid0,time1,time2,time3,time4,time5,time6,time7,time8);fflush(stdout);
   }
 
   /****************************************************
@@ -4040,6 +5012,10 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
   ;
 
+#if OPENMX_GPU_HIP
+  /* the dense owner's scratch between the SCF steps (opt-in,
+     OPENMX_CLUSTER_GPU_RETAIN_SCRATCH) */
+#endif
   if (strcasecmp(mode,"scf")==0) ClusterCol_TrimScratch(state);
 
   /* for elapsed time */
@@ -4054,6 +5030,24 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 /* The local eigenvector panel already stores each basis row contiguously.
    Read it directly instead of duplicating both atoms' rows in every OpenMP
    thread.  size_t row offsets also cover panels larger than INT_MAX entries. */
+#if OPENMX_GPU_HIP
+/* Device-or-host decision of the cluster DM accumulation
+   (OpenMX_HostSimdStageOnHost, collective over mpi_comm_level1; called by
+   every rank behind the Allreduce'd request). need = the working set of the
+   direct device attempt with host eigenvectors (the capacity_cost of
+   openmx_gpu_dm_try_entries): two indices and twelve doubles per entry,
+   three weights per state and the rows of all n orbitals over the states;
+   budget = free device memory minus the 256 MiB reserve of the worker
+   capacity check. 1 = every rank accumulates with ClusterCol_AccumulateDM_CPU. */
+static int ClusterCol_DMOnHost(int entries, int states, size_t panel_bytes)
+{
+  size_t need = 0;
+  if (0<entries && 0<states)
+    need = (size_t)entries*(2*sizeof(int)+12*sizeof(double)) + 3*(size_t)states*sizeof(double) + panel_bytes;
+  return OpenMX_HostSimdStageOnHost("Cluster_DFT_Col density matrix", need,
+                                    OpenMX_HostSimdDeviceBudget((size_t)256<<20));
+}
+#endif
 static void ClusterCol_AccumulateDM_CPU(ClusterColState *state, int size_H1, int nk, int *MP,
                                         const double *occ, const double *eig, const double *docc,
                                         const double *evec, double *DM1, double *EDM1, double *PDM1)
@@ -4137,7 +5131,7 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
     double *EDM1,
     double *PDM1,
     double *Work1,
-    double **EVec1, 
+    double **EVec1,
     int *SP_NZeros,
     int *SP_Atoms , const OpenMXElectronicViews *electronic)
 {
@@ -4148,7 +5142,11 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
   double max_x=60.0,dum;
   double FermiF,FermiF2,x,x2,diffF,sum1,sum2;
   double FermiEps = 1.0e-13;
+#if OPENMX_GPU_HIP
+  double stime,etime,time,lumos;
+#else
   double stime,etime,time,lumos,dm_compute_end;
+#endif
   MPI_Status stat;
   MPI_Request request;
   double *FF,*dFF;
@@ -4179,15 +5177,15 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
     }
   }
 
-  /* pre-calculation of Fermi Function */ 
+  /* pre-calculation of Fermi Function */
 
   po = 0;
 
   for (k=is2[myid1]; k<=ie2[myid1]; k++){
 
-    if (xanes_calc==1) 
+    if (xanes_calc==1)
       x = (ko[spin][k] - state->chemical->xanes[spin])*Beta;
-    else 
+    else
       x = (ko[spin][k] - state->chemical->chemical_potential)*Beta;
 
     if (x<=-max_x) x = -max_x;
@@ -4198,9 +5196,9 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
 
     if (cal_partial_charge){
 
-      if (xanes_calc==1) 
+      if (xanes_calc==1)
         x2 = (ko[spin][k] - (state->chemical->xanes[spin]+ene_win_partial_charge))*Beta;
-      else 
+      else
         x2 = (ko[spin][k] - (state->chemical->chemical_potential+ene_win_partial_charge))*Beta;
 
       if (x2<=-max_x) x2 = -max_x;
@@ -4211,6 +5209,19 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
     }
   }
 
+#if OPENMX_GPU_HIP
+  if (kmin <= kmax)
+    Exact_Exchange_Collect_Gamma(state->exact_exchange, spin, n, kmax-kmin+1, FF+kmin, EVec1[spin]);
+
+  /* All spin worlds rendezvous; empty state partitions lend their GPUs.
+     Keep the optimized root HIP/DGEMM path above, and recover distributed
+     host panels without requiring another full device eigenvector copy. */
+
+  int dm_requested=scf_eigen_lib_flag==GPUSOLVER &&
+      (Cluster_DFT_Col_GpuSwitchNum()<=n || openmx_mgpu_host_required()) &&
+      openmx_env_flag_at(OPENMX_ENV_CLUSTER_GPU_DM, 1);
+  int dm_collective=dm_requested,gpu_dm_done=0;
+#else
   /* the vectors and occupations of this process for the exact exchange of
      a hybrid functional; nothing happens outside a collection */
   if (state->exact_exchange!=NULL && kmin<=kmax){
@@ -4224,9 +5235,23 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
   int dm_requested=ClusterCol_UseGpuDM(n),dm_collective=dm_requested;
   /* Both spin worlds reach this phase together. A world confined to one
      node must still be able to borrow capacity from the other nodes. */
+#endif /* OPENMX_GPU_HIP */
   MPI_Allreduce(MPI_IN_PLACE,&dm_collective,1,MPI_INT,MPI_MAX,mpi_comm_level1);
   if(dm_collective){
     int nk=dm_requested && kmin<=kmax?kmax-kmin+1:0;
+#if OPENMX_GPU_HIP
+    if(nk)ClusterCol_DMEntryCache_Ensure(state, MP,n);
+    ClusterColDMEntryCache *cache=&state->dm_entry_cache;
+    double *outputs[10]={DM1,EDM1,cal_partial_charge?PDM1:NULL};
+    /* The vote of every rank, then the direct device attempt; a rank whose
+       attempt declines accumulates with ClusterCol_AccumulateDM_CPU below,
+       without the collective capacity recovery. OPENMX_HOST_SIMD=legacy
+       keeps that recovery. */
+    if(!ClusterCol_DMOnHost(nk?cache->entry_count:0,nk,(size_t)n*(size_t)nk*sizeof(double))){
+      if(OpenMX_HostSimdMode()!=OPENMX_HOST_SIMD_LEGACY)
+        gpu_dm_done=nk>0 && !openmx_gpu_capacity_test_recovery() &&
+          openmx_gpu_dm_try_entries(OPENMX_GPU_DM_REAL,n,nk,nk,cache->entry_count,EVec1[spin],1,
+#else
     int stride=nk;const double *device=NULL;
     if(nk){ClusterCol_DMEntryCache_Ensure(state, MP,n);device=ClusterCol_DeviceEvecStash(state, spin,n,kmin,kmax,&stride);}
     ClusterColDMEntryCache *cache=&state->dm_entry_cache;
@@ -4241,9 +5266,23 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
         gpu_dm_done=nk>0 && !openmx_gpu_capacity_test_recovery() &&
           openmx_gpu_dm_try_entries(OPENMX_GPU_DM_REAL,n,nk,device?stride:nk,cache->entry_count,
             device?(const void*)device:(const void*)EVec1[spin],device==NULL,
+#endif /* OPENMX_GPU_HIP */
             cache->basis0,cache->basis1,NULL,0,NULL,NULL,FF+kmin,ko[spin]+kmin,
             cal_partial_charge?dFF+kmin:NULL,outputs,1);
       else{
+#if OPENMX_GPU_HIP
+        openmx_gpu_dm_collective(mpi_comm_level1,OPENMX_GPU_DM_REAL,n,nk,nk,
+            nk?cache->entry_count:0,EVec1[spin],1,cache->basis0,cache->basis1,NULL,0,NULL,NULL,
+            nk?FF+kmin:NULL,nk?ko[spin]+kmin:NULL,nk && cal_partial_charge?dFF+kmin:NULL,outputs,1);
+        gpu_dm_done=nk>0;
+      }
+    }
+  }
+  if(!gpu_dm_done && kmin<=kmax)
+    ClusterCol_AccumulateDM_CPU(state, size_H1,kmax-kmin+1,MP,FF+kmin,ko[spin]+kmin,
+                               cal_partial_charge ? dFF+kmin : NULL,EVec1[spin],
+                               DM1,EDM1,cal_partial_charge ? PDM1 : NULL);
+#else
         openmx_gpu_dm_collective(mpi_comm_level1,OPENMX_GPU_DM_REAL,n,nk,device?stride:nk,
           nk?cache->entry_count:0,device?(const void*)device:(const void*)EVec1[spin],device==NULL,
           cache->basis0,cache->basis1,NULL,0,NULL,NULL,nk?FF+kmin:NULL,nk?ko[spin]+kmin:NULL,
@@ -4260,6 +5299,7 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
   }
 
   dtime(&dm_compute_end);
+#endif /* OPENMX_GPU_HIP */
 
   /* MPI_Allreduce */
 
@@ -4292,7 +5332,7 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
       Bnum = MP[GB_AN];
 
       if (myid0==ID){
-         
+
 	for (i=0; i<tnoA; i++){
 	  for (j=0; j<tnoB; j++){
 
@@ -4303,7 +5343,7 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
 	    }
 
 	    /* increment of p */
-	    p++;  
+	    p++;
 	  }
 	}
       }
@@ -4311,7 +5351,7 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
 	for (i=0; i<tnoA; i++){
 	  for (j=0; j<tnoB; j++){
 	    /* increment of p */
-	    p++;  
+	    p++;
 	  }
 	}
       }
@@ -4320,10 +5360,10 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
   } /* GA_AN */
 
   if (SpinP_switch==1 && numprocs0==1 && spin==0){
-    spin++;  
+    spin++;
     goto calc_dm_collinear;
   }
- 
+
   else if (SpinP_switch==1 && numprocs0!=1){
 
     /* MPI communication of DM1 */
@@ -4343,7 +5383,7 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
       MPI_Wait(&request,&stat);
     }
 
-    MPI_Bcast(Work1, size_H1, MPI_DOUBLE, 0, MPI_CommWD1[myworld1]);  
+    MPI_Bcast(Work1, size_H1, MPI_DOUBLE, 0, MPI_CommWD1[myworld1]);
     for (i=0; i<size_H1; i++) DM1[i] = Work1[i];
 
     /* MPI communication of EDM1 */
@@ -4363,7 +5403,7 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
       MPI_Wait(&request,&stat);
     }
 
-    MPI_Bcast(Work1, size_H1, MPI_DOUBLE, 0, MPI_CommWD1[myworld1]);  
+    MPI_Bcast(Work1, size_H1, MPI_DOUBLE, 0, MPI_CommWD1[myworld1]);
     for (i=0; i<size_H1; i++) EDM1[i] = Work1[i];
 
     /* MPI communication of PDM1 */
@@ -4384,7 +5424,7 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
 	MPI_Wait(&request,&stat);
       }
 
-      MPI_Bcast(Work1, size_H1, MPI_DOUBLE, 0, MPI_CommWD1[myworld1]);  
+      MPI_Bcast(Work1, size_H1, MPI_DOUBLE, 0, MPI_CommWD1[myworld1]);
       for (i=0; i<size_H1; i++) PDM1[i] = Work1[i];
     }
 
@@ -4409,19 +5449,19 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
 	Bnum = MP[GB_AN];
 
 	if (myid0==ID){
-         
+
 	  for (i=0; i<tnoA; i++){
 	    for (j=0; j<tnoB; j++){
 
               CDM[spin][MA_AN][LB_AN][i][j] = DM1[p];
               EDM[spin][MA_AN][LB_AN][i][j] = EDM1[p];
-	      
+
               if (cal_partial_charge){
                 Partial_DM[spin][MA_AN][LB_AN][i][j] = PDM1[p];
 	      }
 
 	      /* increment of p */
-	      p++;  
+	      p++;
 	    }
 	  }
 	}
@@ -4429,7 +5469,7 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
 	  for (i=0; i<tnoA; i++){
 	    for (j=0; j<tnoB; j++){
 	      /* increment of p */
-	      p++;  
+	      p++;
 	    }
 	  }
 	}
@@ -4444,11 +5484,13 @@ double Calc_DM_Cluster_collinear(ClusterColState *state,
   openmx_core_native_free(state->resources,FF);
 
   dtime(&etime);
+#if !OPENMX_GPU_HIP
   if (ClusterCol_DMProfileEnabled()){
     fprintf(stderr, "CLUSTERDMPROF id=%d compute=%.3f total=%.3f gpu=%d threads=%d\n", myid0,
             dm_compute_end-stime, etime-stime, gpu_dm_done, omp_get_max_threads());
     fflush(stderr);
   }
+#endif
   return (etime-stime);
 
 }
@@ -4470,7 +5512,7 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
     double **ko,
     double *ParDM1,
     double *Work1,
-    double **EVec1, 
+    double **EVec1,
     int *SP_NZeros,
     int *SP_Atoms )
 {
@@ -4514,7 +5556,7 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
     ParDM1[i] = 0.0;
   }
 
-  /* pre-calculation of the window function */ 
+  /* pre-calculation of the window function */
 
   po = 0;
 
@@ -4522,7 +5564,7 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
 
     if (CWF_WindowF_switch==0){ // Poly
 
-      double in0,in1,out0,out1; 
+      double in0,in1,out0,out1;
 
       out0 = CWF_disentangling_Erange[0];
       in0 = CWF_disentangling_Erange[1];
@@ -4545,7 +5587,7 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
 
   }
 
-  /* calculation of ParDM1 */ 
+  /* calculation of ParDM1 */
 
   p = 0;
   for (GA_AN=1; GA_AN<=atomnum; GA_AN++){
@@ -4560,7 +5602,7 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
       i0 = (Anum + i - 1)*(ie2[myid1]-is2[myid1]+1) - is2[myid1];
       for (k=kmin; k<=kmax; k++){
         TmpEVec0[i][k-kmin] = EVec1[spin][i0+k];
-      }        
+      }
     }
 
     /* loop for LB_AN */
@@ -4578,7 +5620,7 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
         j0 = (Bnum + j - 1)*(ie2[myid1]-is2[myid1]+1) - is2[myid1];
 	for (k=kmin; k<=kmax; k++){
 	  TmpEVec1[j][k-kmin] = EVec1[spin][j0+k];
-	}        
+	}
       }
 
       /* loops for i and j */
@@ -4598,7 +5640,7 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
 	  ParDM1[p]  = sum1;
 
 	  /* increment of p */
-	  p++;  
+	  p++;
 
 	}
       }
@@ -4628,14 +5670,14 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
       Bnum = MP[GB_AN];
 
       if (myid0==ID){
-         
+
 	for (i=0; i<tnoA; i++){
 	  for (j=0; j<tnoB; j++){
 
             ParDM[spin][MA_AN][LB_AN][i][j] = ParDM1[p];
 
 	    /* increment of p */
-	    p++;  
+	    p++;
 	  }
 	}
       }
@@ -4643,7 +5685,7 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
 	for (i=0; i<tnoA; i++){
 	  for (j=0; j<tnoB; j++){
 	    /* increment of p */
-	    p++;  
+	    p++;
 	  }
 	}
       }
@@ -4652,10 +5694,10 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
   } /* GA_AN */
 
   if (SpinP_switch==1 && numprocs0==1 && spin==0){
-    spin++;  
+    spin++;
     goto calc_dm_collinear;
   }
- 
+
   else if (SpinP_switch==1 && numprocs0!=1){
 
     /* MPI communication of ParDM1 */
@@ -4675,7 +5717,7 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
       MPI_Wait(&request,&stat);
     }
 
-    MPI_Bcast(Work1, size_H1, MPI_DOUBLE, 0, MPI_CommWD1[myworld1]);  
+    MPI_Bcast(Work1, size_H1, MPI_DOUBLE, 0, MPI_CommWD1[myworld1]);
     for (i=0; i<size_H1; i++) ParDM1[i] = Work1[i];
 
     /* store ParDM1 to a proper place */
@@ -4699,14 +5741,14 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
 	Bnum = MP[GB_AN];
 
 	if (myid0==ID){
-         
+
 	  for (i=0; i<tnoA; i++){
 	    for (j=0; j<tnoB; j++){
 
               ParDM[spin][MA_AN][LB_AN][i][j] = ParDM1[p];
-	      
+
 	      /* increment of p */
-	      p++;  
+	      p++;
 	    }
 	  }
 	}
@@ -4714,7 +5756,7 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
 	  for (i=0; i<tnoA; i++){
 	    for (j=0; j<tnoB; j++){
 	      /* increment of p */
-	      p++;  
+	      p++;
 	    }
 	  }
 	}
@@ -4743,7 +5785,7 @@ double Calc_ParDM_Cluster_collinear(ClusterColState *state,
 }
 
 void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2, int *ie2,
-                   int *MP, double *****nh, double ****OLP0, double **EVec1, 
+                   int *MP, double *****nh, double ****OLP0, double **EVec1,
                    double **ko, int *NPROCS_WD1, int *Comm_World_StartID1 )
 {
   int spin,i,j,iemin,iemax,GA_AN,k,l;
@@ -4751,13 +5793,13 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
   int Anum,Bnum,tnoA,tnoB,wanA,wanB;
   int MA_AN,LB_AN,GB_AN,MaxL,num,m,p,po;
   int numprocs,myid,ID,tag,ID0;
-  int i_vec[10];  
+  int i_vec[10];
   double dum,tmp,av_num;
   char file_eig[YOUSO10],file_ev[YOUSO10],file_cohp[YOUSO10];
-  FILE *fp_eig, *fp_ev,*fp_cohp; 
+  FILE *fp_eig, *fp_ev,*fp_cohp;
   MPI_Status stat;
   MPI_Request request;
-  float *array0;    
+  float *array0;
   float *SD;
   double ***COHP,***COOP;
   int *is3,*ie3;
@@ -4774,14 +5816,14 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
   is3 = (int*)openmx_core_native_malloc(state->resources,1,sizeof(int)*numprocs,0);
   ie3 = (int*)openmx_core_native_malloc(state->resources,1,sizeof(int)*numprocs,0);
   SD = (float*)openmx_core_native_malloc(state->resources,1,sizeof(float)*(atomnum+1)*List_YOUSO[7],0);
-  
+
   if (COHP_calc_flag==1){
     COHP = (double***)openmx_core_native_malloc(state->resources,1,sizeof(double**)*COHP_num_pairs,0);
     for (i=0; i<COHP_num_pairs; i++){
       COHP[i] = (double**)openmx_core_native_malloc(state->resources,1,sizeof(double*)*List_YOUSO[7],0);
       for (j=0; j<List_YOUSO[7]; j++){
         COHP[i][j] = (double*)openmx_core_native_malloc(state->resources,1,sizeof(double)*List_YOUSO[7],0);
-      }    
+      }
     }
 
     COOP = (double***)openmx_core_native_malloc(state->resources,1,sizeof(double**)*COHP_num_pairs,0);
@@ -4789,7 +5831,7 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
       COOP[i] = (double**)openmx_core_native_malloc(state->resources,1,sizeof(double*)*List_YOUSO[7],0);
       for (j=0; j<List_YOUSO[7]; j++){
         COOP[i][j] = (double*)openmx_core_native_malloc(state->resources,1,sizeof(double)*List_YOUSO[7],0);
-      }    
+      }
     }
   }
 
@@ -4802,7 +5844,7 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
     if ( (fp_eig=fopen(file_eig,"w"))==NULL ) {
       printf("cannot open a file %s\n",file_eig);
     }
-  
+
     strcpy(file_ev,".Dos.vec");
     fnjoint(filepath,filename,file_ev);
     if ( (fp_ev=fopen(file_ev,"w"))==NULL ) {
@@ -4844,7 +5886,7 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
   if (iemax==1)   iemax = MaxN;
   if (MaxN<iemax) iemax = MaxN;
 
-  /* COHP */  
+  /* COHP */
 
   if (myid==Host_ID && COHP_calc_flag==1){
     fwrite(&Solver,sizeof(int),1,fp_cohp);
@@ -4873,17 +5915,17 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
 
       av_num = (double)MaxN/(double)numprocs3;
       for (ID=0; ID<numprocs3; ID++){
-	is3[ID] = (int)(av_num*(double)ID) + 1; 
-	ie3[ID] = (int)(av_num*(double)(ID+1)); 
+	is3[ID] = (int)(av_num*(double)ID) + 1;
+	ie3[ID] = (int)(av_num*(double)(ID+1));
       }
 
       is3[0] = 1;
-      ie3[numprocs3-1] = MaxN; 
+      ie3[numprocs3-1] = MaxN;
     }
 
     else{
       for (ID=0; ID<MaxN; ID++){
-	is3[ID] = ID + 1; 
+	is3[ID] = ID + 1;
 	ie3[ID] = ID + 1;
       }
       for (ID=MaxN; ID<numprocs3; ID++){
@@ -4942,7 +5984,7 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
 	      COHP[i][j][k] = 0.0;
 	      COOP[i][j][k] = 0.0;
 	    }
-	  }    
+	  }
 	}
       }
 
@@ -4951,7 +5993,7 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
 
       for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
 
-	GA_AN = M2G[MA_AN]; 
+	GA_AN = M2G[MA_AN];
 	wanA = WhatSpecies[GA_AN];
 	tnoA = Spe_Total_CNO[wanA];
 	Anum = MP[GA_AN];
@@ -4977,8 +6019,8 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
 
               for ( i3=0; i3<COHP_num_pairs; i3++ ){
 
-                if (  GA_AN==COHP_AtomA[i3] 
-                      && GB_AN==COHP_AtomB[i3] 
+                if (  GA_AN==COHP_AtomA[i3]
+                      && GB_AN==COHP_AtomB[i3]
                       && l1==COHP_CellB1[i3]
                       && l2==COHP_CellB2[i3]
 		      && l3==COHP_CellB3[i3] ){
@@ -5006,7 +6048,7 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
 	  for (j=0; j<List_YOUSO[7]; j++){
             MPI_Allreduce(MPI_IN_PLACE, &COHP[i][j][0], List_YOUSO[7], MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
             MPI_Allreduce(MPI_IN_PLACE, &COOP[i][j][0], List_YOUSO[7], MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
-	  }    
+	  }
 	}
       }
 
@@ -5031,7 +6073,7 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
           GB_AN = COHP_AtomB[i];
           wanA = WhatSpecies[GA_AN];
           wanB = WhatSpecies[GB_AN];
-  	  tnoA = Spe_Total_CNO[wanA];
+          tnoA = Spe_Total_CNO[wanA];
           tnoB = Spe_Total_CNO[wanB];
           l1 = COHP_CellB1[i];
           l2 = COHP_CellB2[i];
@@ -5049,7 +6091,7 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
 	  for (j=0; j<tnoA; j++){
             fwrite(&COHP[i][j][0],sizeof(double),tnoB,fp_cohp);
             fwrite(&COOP[i][j][0],sizeof(double),tnoB,fp_cohp);
-	  }    
+	  }
 	} /* i */
       }
 
@@ -5081,7 +6123,7 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
       fprintf(fp_eig,"%d ",Spe_Total_CNO[i]);
     }
     fprintf(fp_eig,"\nSpe_Total_CNO>\n");
-    MaxL=Supported_MaxL; 
+    MaxL=Supported_MaxL;
     fprintf(fp_eig,"MaxL           %d\n",Supported_MaxL);
     fprintf(fp_eig,"<Spe_Num_CBasis\n");
     for (i=0;i<SpeciesNum;i++) {
@@ -5126,7 +6168,7 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
     for (i=0; i<COHP_num_pairs; i++){
       for (j=0; j<List_YOUSO[7]; j++){
         openmx_core_native_free(state->resources,COHP[i][j]);
-      }    
+      }
       openmx_core_native_free(state->resources,COHP[i]);
     }
     openmx_core_native_free(state->resources,COHP);
@@ -5134,7 +6176,7 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
     for (i=0; i<COHP_num_pairs; i++){
       for (j=0; j<List_YOUSO[7]; j++){
         openmx_core_native_free(state->resources,COOP[i][j]);
-      }    
+      }
       openmx_core_native_free(state->resources,COOP[i]);
     }
     openmx_core_native_free(state->resources,COOP);
@@ -5147,21 +6189,21 @@ void Save_DOS_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2,
 }
 
 void Save_LCAO_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2, int *ie2,
-                    int *MP, double ****OLP0, double **EVec1, 
+                    int *MP, double ****OLP0, double **EVec1,
                     double **ko, int *NPROCS_WD1, int *Comm_World_StartID1 )
 {
   int spin,i,j,iemin,iemax,GA_AN,k,l;
   int Anum,Bnum,tnoA,tnoB,wanA,wanB;
   int MA_AN,LB_AN,GB_AN,MaxL,num,m,p,po;
   int numprocs,myid,ID,tag,ID0;
-  int i_vec[10],HOMO[2];  
+  int i_vec[10],HOMO[2];
   double dum,tmp,av_num,FermiF,x;
   double max_x=60.0;
   char operate[YOUSO10];
   FILE *fp1;
   MPI_Status stat;
   MPI_Request request;
-  double *array0;    
+  double *array0;
   int *is3,*ie3;
   int numprocs3,ID1;
 
@@ -5184,12 +6226,12 @@ void Save_LCAO_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2
     fp1 = fopen(operate,"ab");
 
     if (fp1!=NULL){
-      remove(operate); 
-      fclose(fp1); 
+      remove(operate);
+      fclose(fp1);
       fp1 = fopen(operate, "ab");
     }
   }
-  
+
   /* set iemin and iemax */
 
   iemin = 1;
@@ -5213,7 +6255,7 @@ void Save_LCAO_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2
                   save LCAO coefficients
   ****************************************************/
 
-  /* Save parameters */      
+  /* Save parameters */
 
   if (myid==Host_ID){
     fwrite(&n, sizeof(int), 1, fp1);
@@ -5236,17 +6278,17 @@ void Save_LCAO_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2
 
       av_num = (double)MaxN/(double)numprocs3;
       for (ID=0; ID<numprocs3; ID++){
-	is3[ID] = (int)(av_num*(double)ID) + 1; 
-	ie3[ID] = (int)(av_num*(double)(ID+1)); 
+	is3[ID] = (int)(av_num*(double)ID) + 1;
+	ie3[ID] = (int)(av_num*(double)(ID+1));
       }
 
       is3[0] = 1;
-      ie3[numprocs3-1] = MaxN; 
+      ie3[numprocs3-1] = MaxN;
     }
 
     else{
       for (ID=0; ID<MaxN; ID++){
-	is3[ID] = ID + 1; 
+	is3[ID] = ID + 1;
 	ie3[ID] = ID + 1;
       }
       for (ID=MaxN; ID<numprocs3; ID++){
@@ -5293,7 +6335,7 @@ void Save_LCAO_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2
 
       } /* else */
 
-      /* Save array0 */      
+      /* Save array0 */
 
       if (myid==Host_ID){
         fwrite(array0, sizeof(double), n, fp1);
@@ -5317,7 +6359,7 @@ void Save_LCAO_Col(ClusterColState *state,  int n, int MaxN, int myid1, int *is2
 
 void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  int n, int MaxN, int myid1,
 		     double **ko,
-		     double *****nh, 
+		     double *****nh,
 		     double ****CntOLP,
 		     double *****CDM,
 		     double *****EDM,
@@ -5360,7 +6402,7 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
   FILE *fp1;
   MPI_Status stat;
   MPI_Request request;
-  double *array0;    
+  double *array0;
   int *is3,*ie3,*MP2;
   int numprocs3,ID1;
 
@@ -5381,9 +6423,9 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
   /* standard output */
 
   if (myid==Host_ID){
-    printf("\n*******************************************************\n"); 
+    printf("\n*******************************************************\n");
     printf("             Calculation of XANES spectrum              \n");
-    printf("*******************************************************\n\n"); 
+    printf("*******************************************************\n\n");
   }
 
   /* allocation of arrays */
@@ -5418,17 +6460,17 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
 
       av_num = (double)MaxN/(double)numprocs3;
       for (ID=0; ID<numprocs3; ID++){
-	is3[ID] = (int)(av_num*(double)ID) + 1; 
-	ie3[ID] = (int)(av_num*(double)(ID+1)); 
+	is3[ID] = (int)(av_num*(double)ID) + 1;
+	ie3[ID] = (int)(av_num*(double)(ID+1));
       }
 
       is3[0] = 1;
-      ie3[numprocs3-1] = MaxN; 
+      ie3[numprocs3-1] = MaxN;
     }
 
     else{
       for (ID=0; ID<MaxN; ID++){
-	is3[ID] = ID + 1; 
+	is3[ID] = ID + 1;
 	ie3[ID] = ID + 1;
       }
       for (ID=MaxN; ID<numprocs3; ID++){
@@ -5474,7 +6516,7 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
 	MPI_Bcast(array0, n, MPI_DOUBLE, ID1, mpi_comm_level1);
       }
 
-      /* store array0 to C2 */      
+      /* store array0 to C2 */
 
       for (k=0; k<n; k++){
         C2[spin][(p-iemin)*n+k] = array0[k];
@@ -5493,7 +6535,7 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
 
   if ((fp1 = fopen(operate,"rb")) != NULL){
 
-    /* read parameters */      
+    /* read parameters */
 
     fread(&n1, sizeof(int), 1, fp1);
     fread(&MaxN1, sizeof(int), 1, fp1);
@@ -5525,7 +6567,7 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
   }
 
   /****************************************************
-          start of calculation XANES spectrum 
+          start of calculation XANES spectrum
   ****************************************************/
 
   /* OLPmo: matrix for momentum operator */
@@ -5575,10 +6617,10 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
 
   MP2 = (int*)openmx_core_native_malloc(state->resources,1,sizeof(int)*(atomnum+1),0);
 
-  p = 0; 
+  p = 0;
   for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
 
-    MP2[Gc_AN] = p; 
+    MP2[Gc_AN] = p;
     Cwan = WhatSpecies[Gc_AN];
     tno0 = atomic->species.contracted_orbitals[Cwan];
     p += tno0;
@@ -5608,7 +6650,7 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
   else          spin1 = 0;
 
   /****************************************************
-     determine the KS occupied and unoccupied states 
+     determine the KS occupied and unoccupied states
      to be included
   ****************************************************/
 
@@ -5618,22 +6660,22 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
   xanes_double0_flag = 0;
   xanes_double1_flag = 0;
 
-  p = HOMO_XANES[spin0]; 
+  p = HOMO_XANES[spin0];
   UMOmax = p;
 
   for (k=p+1; k<=MaxN; k++){
     if ( (ko[spin0][k]-ko[spin0][p])<xanes_energy_range ) UMOmax = k;
-  }  
+  }
 
-  OMOmin = p - 1; 
+  OMOmin = p - 1;
   for (k=p-1; 1<=k; k--){
     if ( (ko[spin0][p]-ko[spin0][k])<xanes_energy_range ) OMOmin = k;
-  }  
+  }
 
   /* allocation of XANES_Out */
 
-  p = HOMO_XANES[spin0]; 
-  p1 = HOMO_XANES[spin1]; 
+  p = HOMO_XANES[spin0];
+  p1 = HOMO_XANES[spin1];
 
   Num_Excited_States = UMOmax - p;
   Num_Occupied_States = p - OMOmin;
@@ -5675,7 +6717,7 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
   }
 
   /**************************************************************
-   calculations of the overlap, px, py, and pz matrices between 
+   calculations of the overlap, px, py, and pz matrices between
    Kohn-Sham orbitals
   **************************************************************/
 
@@ -5683,14 +6725,14 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
     for (ii=0; ii<UMOmax; ii++){
       for (jj=0; jj<UMOmax; jj++){
 
-	sum = 0.0; 
+	sum = 0.0;
 	sumx = 0.0;
 	sumy = 0.0;
 	sumz = 0.0;
- 
+
         for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
 
-  	  Gc_AN = M2G[Mc_AN];
+          Gc_AN = M2G[Mc_AN];
           Cwan = WhatSpecies[Gc_AN];
           TNO1 = atomic->species.contracted_orbitals[Cwan];
           Anum = MP2[Gc_AN];
@@ -5710,7 +6752,7 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
 
                 jb = Bnum + j;
 
-  	   	tmp = C1[spin][n*ii+ia]*C2[spin][n*jj+jb];
+                tmp = C1[spin][n*ii+ia]*C2[spin][n*jj+jb];
 
                 sum  += tmp*OLP[0][Mc_AN][h_AN][i][j];
                 sumx += tmp*OLPmo[0][Mc_AN][h_AN][i][j];
@@ -5721,7 +6763,7 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
 	    }
 	  }
 	} /* Mc_AN */
-  
+
         Z[spin][UMOmax*jj+ii]  = sum;
         Ax[spin][UMOmax*jj+ii] = sumx;
         Ay[spin][UMOmax*jj+ii] = sumy;
@@ -5737,7 +6779,7 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
     MPI_Allreduce(MPI_IN_PLACE, &Ay[spin][0], UMOmax*UMOmax, MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
     MPI_Allreduce(MPI_IN_PLACE, &Az[spin][0], UMOmax*UMOmax, MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
 
-  } /* spin */  
+  } /* spin */
 
   /****************************************************
            contribution of single excitations
@@ -5745,13 +6787,13 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
 
   if (xanes_single_flag==1){
 
-    /* set parameters */ 
- 
+    /* set parameters */
+
     for (i=0; i<UMOmax; i++){
       ind2ind[spin1][i] = i;
     }
 
-    p = HOMO_XANES[spin0]; 
+    p = HOMO_XANES[spin0];
     Num_Excited_States = UMOmax - p;
     Utot2 = state->thermo->total;
 
@@ -5760,13 +6802,13 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
     for (k=myid; k<Num_Excited_States; k+=numprocs){
 
       if (myid==Host_ID){
-        printf("Calc... myid=%2d %4d/%4d\n",myid,k+1,Num_Excited_States);fflush(stdout); 
+        printf("Calc... myid=%2d %4d/%4d\n",myid,k+1,Num_Excited_States);fflush(stdout);
       }
- 
-       /* set parameters */ 
- 
+
+       /* set parameters */
+
       for (i=0; i<(p-1); i++){
-         ind2ind[spin0][i] = i;    
+         ind2ind[spin0][i] = i;
       }
       ind2ind[spin0][p-1] = p - 1 + k;
 
@@ -5787,7 +6829,7 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
       XANES_Out[k][3] = XANES_Res[3];
     }
   }
-  
+
   /* MPI */
 
   for (k=0; k<Num_Excited_States; k++){
@@ -5796,15 +6838,15 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
   }
 
   /*******************************************************
-                       Output result 
+                       Output result
   *******************************************************/
 
   if (myid==Host_ID){
 
     sprintf(file1,"%s%s.xanes",filepath,filename);
-  
+
     if ((fp1 = fopen(file1,"w")) != NULL){
-  
+
       setvbuf(fp1,buf,_IOFBF,fp_bsize);  /* setvbuf */
 
       fprintf(fp1,"# core.hole.state: atom=%3d  orbial=%2s index=%2d\n",Core_Hole_Atom,Core_Hole_Orbital,Core_Hole_J);
@@ -5820,8 +6862,8 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
       /* fclose of fp1 */
       fclose(fp1);
     }
-  } 
-  
+  }
+
   /*******************************************************
                     freeing of array
   *******************************************************/
@@ -5912,7 +6954,7 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
 }
 
 double Calc_Oscillator_Strength(ClusterColState *state,  int n, int UMOmax, int Nocc[2], int *MP,
-                                 int **ind2ind, 
+                                 int **ind2ind,
                                  double **Z0, double **A, double **Z,
                                  double **Ax, double **Ay, double **Az,
                                  double Utot1, double Utot2,
@@ -5927,7 +6969,7 @@ double Calc_Oscillator_Strength(ClusterColState *state,  int n, int UMOmax, int 
   int numprocs,myid;
 
   dtime(&stime);
-  
+
   /* MPI */
 
   MPI_Comm_size(mpi_comm_level1,&numprocs);
@@ -5938,12 +6980,12 @@ double Calc_Oscillator_Strength(ClusterColState *state,  int n, int UMOmax, int 
   for (spin=0; spin<=SpinP_switch; spin++){
     for (jj=0; jj<Nocc[spin]; jj++){
 
-      j = ind2ind[spin][jj];        
+      j = ind2ind[spin][jj];
       for (ii=0; ii<Nocc[spin]; ii++){
         Z0[spin][Nocc[spin]*jj+ii] = Z[spin][UMOmax*j+ii];
       }
     }
-  }  
+  }
 
   /* calculation of the inverse Z0 */
 
@@ -5960,10 +7002,10 @@ double Calc_Oscillator_Strength(ClusterColState *state,  int n, int UMOmax, int 
     for (i=0; i<Nocc[spin]; i++){
       for (j=0; j<Nocc[spin]; j++){
 
-        tmp = Z0[spin][Nocc[spin]*j+i]; 
+        tmp = Z0[spin][Nocc[spin]*j+i];
         Z0[spin][Nocc[spin]*j+i] = tmp*alldet;
-      }  
-    } 
+      }
+    }
   }
 
   /* calculation of Ax*(Z^{-1*det)}, Ay*(Z^{-1}*det), and Az*(Z^{-1}*det) */
@@ -5977,21 +7019,21 @@ double Calc_Oscillator_Strength(ClusterColState *state,  int n, int UMOmax, int 
 
         if (k==0){
           for (jj=0; jj<Nocc[spin]; jj++){
-   	    j = ind2ind[spin][jj];
+            j = ind2ind[spin][jj];
 	    A[spin][Nocc[spin]*ii+jj] = Ax[spin][UMOmax*j+ii];
 	  }
 	}
 
         else if (k==1){
           for (jj=0; jj<Nocc[spin]; jj++){
-   	    j = ind2ind[spin][jj];
+            j = ind2ind[spin][jj];
 	    A[spin][Nocc[spin]*ii+jj] = Ay[spin][UMOmax*j+ii];
 	  }
 	}
 
         else if (k==2){
           for (jj=0; jj<Nocc[spin]; jj++){
-   	    j = ind2ind[spin][jj];
+            j = ind2ind[spin][jj];
 	    A[spin][Nocc[spin]*ii+jj] = Az[spin][UMOmax*j+ii];
 	  }
 	}
@@ -6013,7 +7055,7 @@ double Calc_Oscillator_Strength(ClusterColState *state,  int n, int UMOmax, int 
     if      (k==0){ px = fsum; px2 = fsum*fsum; }
     else if (k==1){ py = fsum; py2 = fsum*fsum; }
     else if (k==2){ pz = fsum; pz2 = fsum*fsum; }
-  
+
   } /* k */
 
   p2 = px2 + py2 + pz2;
@@ -6068,7 +7110,7 @@ double Lapack_LU_Dinverse(ClusterColState *state, int n, double *A)
 
   /* calculation of determinant */
 
-  det = 1.0; 
+  det = 1.0;
   for (i=0; i<n; i++){
     tmp = det;
     det = tmp*A[n*(i)+(i)];
@@ -6078,8 +7120,8 @@ double Lapack_LU_Dinverse(ClusterColState *state, int n, double *A)
     if (ipiv[i] != i+1) { det = -det; }
   }
 
-  /* 
-     printf("det %15.12f\n",det);   
+  /*
+     printf("det %15.12f\n",det);
 
      for (i=0; i<n; i++){
      printf("i=%2d ipiv=%2d\n",i,ipiv[i]);
@@ -6122,7 +7164,7 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
     double *EDM1,
     double *PDM1,
     double *Work1,
-    double **EVec1, 
+    double **EVec1,
     int *SP_NZeros,
     int *SP_Atoms )
 {
@@ -6142,14 +7184,14 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
   /* allocation of arrays */
 
   spin = 0;
-  
+
   for (i=0; i<n; i++){ Work1[i] = 0.0; }
 
   Nmax = Cluster_HOMO[0];
 
   work1_on_grid = (double*)openmx_core_native_malloc(state->resources,1,sizeof(double)*TNumGrid,0);
   work2_on_grid = (double*)openmx_core_native_malloc(state->resources,1,sizeof(double)*TNumGrid,0);
-  
+
   phi_on_grid = (double**)openmx_core_native_malloc(state->resources,1,sizeof(double*)*Nmax,0);
   for (i=0; i<Nmax; i++){
     phi_on_grid[i] = (double*)openmx_core_native_malloc(state->resources,1,sizeof(double)*TNumGrid,0);
@@ -6173,14 +7215,14 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
   proj_chi = (double*)openmx_core_native_malloc(state->resources,1,sizeof(double)*n,0);
 
   /* loop fof orb for the calculation of phi on grid */
-  
+
   for (orb=0; orb<Nmax; orb++){
 
     /* set LCAO coefficients of phi_k */
-      
+
     for (i=0; i<n; i++){
-      // EVec1[][]: the second index starts from 0. 
-      i0 = i*(kmax-kmin+1) + orb + 1 - kmin;  
+      // EVec1[][]: the second index starts from 0.
+      i0 = i*(kmax-kmin+1) + orb + 1 - kmin;
       Work1[i] = EVec1[spin][i0];
     }
 
@@ -6188,7 +7230,7 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
 
     for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
 
-      Gc_AN = M2G[Mc_AN];    
+      Gc_AN = M2G[Mc_AN];
       wanA = WhatSpecies[Gc_AN];
       tnoA = Spe_Total_CNO[wanA];
       Anum = MP[Gc_AN] - 1;
@@ -6196,36 +7238,36 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
       for (Nc=0; Nc<GridN_Atom[Gc_AN]; Nc++){
 
 	GN = GridListAtom[Mc_AN][Nc];
-	  
+
 	for (i=0; i<tnoA; i++){
 	  phi_on_grid[orb][GN] += Work1[Anum+i]*Orbs_Grid[Mc_AN][Nc][i];
 	}
       }
     }
-  } 
+  }
 
   /* calculation of b on grid */
 
   if (1){
-  
+
     for (orb1=0; orb1<Nmax; orb1++){
       for (orb2=0; orb2<Nmax; orb2++){
 
 	/* calculate the potential of phi_1 * phi_2 */
-      
+
 	for (GN=0; GN<TNumGrid; GN++){
 	  work1_on_grid[GN] = phi_on_grid[orb1][GN]*phi_on_grid[orb2][GN];
 	}
 
         if (measure_time) dtime(&stime1);
-	
+
 	Exchange_Poisson(state,  work1_on_grid, work2_on_grid );
 
 	if (measure_time){
 	  dtime(&etime1);
-	  printf("orb1=%2d orb2=%2d Exchange_Poisson time=%15.10f\n",orb1,orb2,etime1-stime1); 
+	  printf("orb1=%2d orb2=%2d Exchange_Poisson time=%15.10f\n",orb1,orb2,etime1-stime1);
 	}
-	
+
 	for (GN=0; GN<TNumGrid; GN++){
 	  b_on_grid[orb1][GN] -= work2_on_grid[GN]*phi_on_grid[orb2][GN];
 	}
@@ -6240,36 +7282,36 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
       for (GN=0; GN<TNumGrid; GN++){ work1_on_grid[GN] = 0.0; }
       for (orb2=0; orb2<Nmax; orb2++){
 	for (GN=0; GN<TNumGrid; GN++){
-	  work1_on_grid[GN] += phi_on_grid[orb2][GN];                       
+	  work1_on_grid[GN] += phi_on_grid[orb2][GN];
 	}
       }
 
       for (GN=0; GN<TNumGrid; GN++){ work1_on_grid[GN] *= phi_on_grid[orb1][GN]; }
-      
+
       Exchange_Poisson(state,  work1_on_grid, work2_on_grid );
 
       for (GN=0; GN<TNumGrid; GN++){ work1_on_grid[GN] = 0.0; }
       for (orb2=0; orb2<Nmax; orb2++){
 	for (GN=0; GN<TNumGrid; GN++){
-	  work1_on_grid[GN] += phi_on_grid[orb2][GN];                       
+	  work1_on_grid[GN] += phi_on_grid[orb2][GN];
 	}
       }
-      
+
       for (GN=0; GN<TNumGrid; GN++){
 	b_on_grid[orb1][GN] = -work2_on_grid[GN]*work1_on_grid[GN];
       }
-      
+
     }
   }
 
   else if (0){
 
     for (orb1=0; orb1<Nmax; orb1++){
-    
+
       for (GN=0; GN<TNumGrid; GN++){ work1_on_grid[GN] = 0.0; }
       for (orb2=0; orb2<Nmax; orb2++){
 	for (GN=0; GN<TNumGrid; GN++){
-	  work1_on_grid[GN] += 2.0*phi_on_grid[orb2][GN]*phi_on_grid[orb2][GN];                       
+	  work1_on_grid[GN] += 2.0*phi_on_grid[orb2][GN]*phi_on_grid[orb2][GN];
 	}
       }
 
@@ -6278,7 +7320,7 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
 	sum += fabs(work1_on_grid[GN]);
       }
       printf("ZZZ1 sum=%15.12f\n",sum);
-      
+
       Exchange_Poisson(state,  work1_on_grid, work2_on_grid );
 
       sum = 0.0;
@@ -6286,13 +7328,13 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
 	sum += fabs(work2_on_grid[GN]);
       }
       printf("ZZZ2 sum=%15.12f\n",sum);
-      
+
       for (GN=0; GN<TNumGrid; GN++){
 	b_on_grid[orb1][GN] -= work2_on_grid[GN]*phi_on_grid[orb1][GN];
       }
     }
   }
-  
+
   /* calculation of the matrix B */
 
   for (orb1=0; orb1<Nmax; orb1++){
@@ -6300,12 +7342,12 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
 
       sum = 0.0;
       for (GN=0; GN<TNumGrid; GN++){
-        sum += b_on_grid[orb1][GN]*phi_on_grid[orb2][GN];  
+        sum += b_on_grid[orb1][GN]*phi_on_grid[orb2][GN];
       }
 
       B[orb1*Nmax+orb2] = sum*GridVol;
 
-      //printf("%7.4f ",B[orb1*Nmax+orb2]); 
+      //printf("%7.4f ",B[orb1*Nmax+orb2]);
     }
     //printf("\n");
   }
@@ -6317,7 +7359,7 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
   for (orb=0; orb<Nmax; orb++){
     printf("VVV1 orb=%2d ev=%15.12f\n",orb,ev[orb]);
   }
-  
+
   for (orb=0; orb<Nmax; orb++){ ev[orb] = 1.0/ev[orb]; }
 
   /* calculate |a_p> by \sum_{q} |b_q> (U)_{qp} */
@@ -6329,29 +7371,29 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
     for (orb2=0; orb2<Nmax; orb2++){
 
       tmp = B[orb1*Nmax+orb2];
-      
+
       for (GN=0; GN<TNumGrid; GN++){
         phi_on_grid[orb1][GN] += b_on_grid[orb2][GN]*tmp;
       }
     }
   }
-  
+
   /* calculate <chi_i|Vx|chi_j> */
 
   /*
   for (i=0; i<(n*n); i++){ Hex[i] = 0.0; }
-  */  
+  */
 
   for (orb=0; orb<Nmax; orb++){
     for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
-      
-      Gc_AN = M2G[Mc_AN];    
+
+      Gc_AN = M2G[Mc_AN];
       wanA = WhatSpecies[Gc_AN];
       tnoA = Spe_Total_CNO[wanA];
       Anum = MP[Gc_AN] - 1;
 
       for (i=0; i<tnoA; i++){ asum[i] = 0.0; }
-      
+
       for (Nc=0; Nc<GridN_Atom[Gc_AN]; Nc++){
 	GN = GridListAtom[Mc_AN][Nc];
 
@@ -6389,7 +7431,7 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
   exit(0);
   */
 
-  /*  
+  /*
   for (i=0; i<(n*n); i++){
     Hex[i] = 0.90*Hex0[i] + 0.10*Hex[i];
     Hex0[i] = Hex[i];
@@ -6405,7 +7447,7 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
     printf("\n");
   }
   */
-  
+
   /*
   for (i=0; i<n; i++){
     printf("GGG i=%2d Hex=%10.5f\n",i,Hex[i*n+i]);
@@ -6416,12 +7458,12 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
   MPI_Finalize();
   exit(0);
   */
-  
+
   /* freeing of arrays */
 
   openmx_core_native_free(state->resources,work1_on_grid);
   openmx_core_native_free(state->resources,work2_on_grid);
-  
+
   for (i=0; i<Nmax; i++){
     openmx_core_native_free(state->resources,phi_on_grid[i]);
   }
@@ -6439,7 +7481,7 @@ double Calc_KS_orbitals_on_grid_single(ClusterColState *state,
   openmx_core_native_free(state->resources,proj_chi);
 
   //free(Hex);
-  
+
   dtime(&etime);
   return (etime-stime);
 
@@ -6462,18 +7504,18 @@ double Exchange_Poisson(ClusterColState *state,  double *work1_on_grid, double *
 
   ReTmp2 = (double*)openmx_core_native_malloc(state->resources,1,sizeof(double)*TNumGrid,0);
   ImTmp2 = (double*)openmx_core_native_malloc(state->resources,1,sizeof(double)*TNumGrid,0);
-  
-  in  = fftw_malloc(sizeof(fftw_complex)*List_YOUSO[17]); 
-  out = fftw_malloc(sizeof(fftw_complex)*List_YOUSO[17]); 
+
+  in  = fftw_malloc(sizeof(fftw_complex)*List_YOUSO[17]);
+  out = fftw_malloc(sizeof(fftw_complex)*List_YOUSO[17]);
 
   /***************************
           FFT of charge
   ***************************/
-  
+
   /* FFT along the c-axis */
 
   p = fftw_plan_dft_1d(Ngrid3,in,out,-1,FFTW_ESTIMATE);
-  
+
   for (i=0; i<Ngrid1; i++){
     for (j=0; j<Ngrid2; j++){
 
@@ -6485,7 +7527,7 @@ double Exchange_Poisson(ClusterColState *state,  double *work1_on_grid, double *
       }
 
       fftw_execute(p);
-      
+
       for (k=0; k<Ngrid3; k++){
 	GN_out = k*Ngrid1*Ngrid2 + i*Ngrid2 + j;
         ReTmp1[GN_out] = out[k][0];
@@ -6494,7 +7536,7 @@ double Exchange_Poisson(ClusterColState *state,  double *work1_on_grid, double *
     }
   }
 
-  fftw_destroy_plan(p);  
+  fftw_destroy_plan(p);
 
   /* FFT along the b-axis */
 
@@ -6520,12 +7562,12 @@ double Exchange_Poisson(ClusterColState *state,  double *work1_on_grid, double *
     }
   }
 
-  fftw_destroy_plan(p);  
+  fftw_destroy_plan(p);
 
   /* FFT along the a-axis */
 
   p = fftw_plan_dft_1d(Ngrid1,in,out,-1,FFTW_ESTIMATE);
-  
+
   for (j=0; j<Ngrid2; j++){
     for (k=0; k<Ngrid3; k++){
 
@@ -6553,7 +7595,7 @@ double Exchange_Poisson(ClusterColState *state,  double *work1_on_grid, double *
   *******************************/
 
   tmp0 = 4.0*PI/(double)(Ngrid1*Ngrid2*Ngrid3);
-  
+
   for (k1=0; k1<Ngrid1; k1++){
     for (k2=0; k2<Ngrid2; k2++){
       for (k3=0; k3<Ngrid3; k3++){
@@ -6570,9 +7612,9 @@ double Exchange_Poisson(ClusterColState *state,  double *work1_on_grid, double *
 	else             sk3 = (double)(k3 - Ngrid3);
 
 	Gx = sk1*rtv[1][1] + sk2*rtv[2][1] + sk3*rtv[3][1];
-	Gy = sk1*rtv[1][2] + sk2*rtv[2][2] + sk3*rtv[3][2]; 
+	Gy = sk1*rtv[1][2] + sk2*rtv[2][2] + sk3*rtv[3][2];
 	Gz = sk1*rtv[1][3] + sk2*rtv[2][3] + sk3*rtv[3][3];
-	
+
         fac_invG2 = tmp0/(Gx*Gx + Gy*Gy + Gz*Gz);
 
 	if (k1==0 && k2==0 && k3==0){
@@ -6595,7 +7637,7 @@ double Exchange_Poisson(ClusterColState *state,  double *work1_on_grid, double *
   /* FFT along the c-axis */
 
   p = fftw_plan_dft_1d(Ngrid3,in,out,1,FFTW_ESTIMATE);
-  
+
   for (i=0; i<Ngrid1; i++){
     for (j=0; j<Ngrid2; j++){
 
@@ -6607,7 +7649,7 @@ double Exchange_Poisson(ClusterColState *state,  double *work1_on_grid, double *
       }
 
       fftw_execute(p);
-      
+
       for (k=0; k<Ngrid3; k++){
 	GN_out = k*Ngrid1*Ngrid2 + i*Ngrid2 + j;
         ReTmp2[GN_out] = out[k][0];
@@ -6616,7 +7658,7 @@ double Exchange_Poisson(ClusterColState *state,  double *work1_on_grid, double *
     }
   }
 
-  fftw_destroy_plan(p);  
+  fftw_destroy_plan(p);
 
   /* FFT along the b-axis */
 
@@ -6642,12 +7684,12 @@ double Exchange_Poisson(ClusterColState *state,  double *work1_on_grid, double *
     }
   }
 
-  fftw_destroy_plan(p);  
+  fftw_destroy_plan(p);
 
   /* FFT along the a-axis */
 
   p = fftw_plan_dft_1d(Ngrid1,in,out,1,FFTW_ESTIMATE);
-  
+
   for (j=0; j<Ngrid2; j++){
     for (k=0; k<Ngrid3; k++){
 
@@ -6690,7 +7732,7 @@ double Exchange_Poisson(ClusterColState *state,  double *work1_on_grid, double *
 
   fftw_free(in);
   fftw_free(out);
-  
+
   dtime(&etime);
   return (etime-stime);
 
@@ -6716,7 +7758,7 @@ double Calc_HF_Vx_single(ClusterColState *state,
     double *EDM1,
     double *PDM1,
     double *Work1,
-    double **EVec1, 
+    double **EVec1,
     int *SP_NZeros,
     int *SP_Atoms )
 {
@@ -6736,14 +7778,14 @@ double Calc_HF_Vx_single(ClusterColState *state,
   /* allocation of arrays */
 
   spin = 0;
-  
+
   for (i=0; i<n; i++){ Work1[i] = 0.0; }
 
   Nmax = Cluster_HOMO[0];
 
   work1_on_grid = (double*)openmx_core_native_malloc(state->resources,1,sizeof(double)*TNumGrid,0);
   work2_on_grid = (double*)openmx_core_native_malloc(state->resources,1,sizeof(double)*TNumGrid,0);
-  
+
   phi_on_grid = (double**)openmx_core_native_malloc(state->resources,1,sizeof(double*)*Nmax,0);
   for (i=0; i<Nmax; i++){
     phi_on_grid[i] = (double*)openmx_core_native_malloc(state->resources,1,sizeof(double)*TNumGrid,0);
@@ -6767,14 +7809,14 @@ double Calc_HF_Vx_single(ClusterColState *state,
   proj_chi = (double*)openmx_core_native_malloc(state->resources,1,sizeof(double)*n,0);
 
   /* loop fof orb for the calculation of phi on grid */
-  
+
   for (orb=0; orb<Nmax; orb++){
 
     /* set LCAO coefficients of phi_k */
-      
+
     for (i=0; i<n; i++){
-      // EVec1[][]: the second index starts from 0. 
-      i0 = i*(kmax-kmin+1) + orb + 1 - kmin;  
+      // EVec1[][]: the second index starts from 0.
+      i0 = i*(kmax-kmin+1) + orb + 1 - kmin;
       Work1[i] = EVec1[spin][i0];
     }
 
@@ -6782,7 +7824,7 @@ double Calc_HF_Vx_single(ClusterColState *state,
 
     for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
 
-      Gc_AN = M2G[Mc_AN];    
+      Gc_AN = M2G[Mc_AN];
       wanA = WhatSpecies[Gc_AN];
       tnoA = Spe_Total_CNO[wanA];
       Anum = MP[Gc_AN] - 1;
@@ -6790,13 +7832,13 @@ double Calc_HF_Vx_single(ClusterColState *state,
       for (Nc=0; Nc<GridN_Atom[Gc_AN]; Nc++){
 
 	GN = GridListAtom[Mc_AN][Nc];
-	  
+
 	for (i=0; i<tnoA; i++){
 	  phi_on_grid[orb][GN] += Work1[Anum+i]*Orbs_Grid[Mc_AN][Nc][i];
 	}
       }
     }
-  } 
+  }
 
   /* calculation of b on grid */
 
@@ -6804,26 +7846,26 @@ double Calc_HF_Vx_single(ClusterColState *state,
     for (orb2=0; orb2<Nmax; orb2++){
 
       /* calculate the potential of phi_1 * phi_2 */
-      
+
       for (GN=0; GN<TNumGrid; GN++){
 	work1_on_grid[GN] = phi_on_grid[orb1][GN]*phi_on_grid[orb2][GN];
       }
 
       if (measure_time) dtime(&stime1);
-	
+
       Exchange_Poisson(state,  work1_on_grid, work2_on_grid );
 
       if (measure_time){
 	dtime(&etime1);
-	printf("orb1=%2d orb2=%2d Exchange_Poisson time=%15.10f\n",orb1,orb2,etime1-stime1); 
+	printf("orb1=%2d orb2=%2d Exchange_Poisson time=%15.10f\n",orb1,orb2,etime1-stime1);
       }
-	
+
       for (GN=0; GN<TNumGrid; GN++){
 	b_on_grid[orb1][GN] -= work2_on_grid[GN]*phi_on_grid[orb2][GN];
       }
     }
   }
-  
+
   /* calculation of the matrix B */
 
   for (orb1=0; orb1<Nmax; orb1++){
@@ -6831,12 +7873,12 @@ double Calc_HF_Vx_single(ClusterColState *state,
 
       sum = 0.0;
       for (GN=0; GN<TNumGrid; GN++){
-        sum += b_on_grid[orb1][GN]*phi_on_grid[orb2][GN];  
+        sum += b_on_grid[orb1][GN]*phi_on_grid[orb2][GN];
       }
 
       B[orb1*Nmax+orb2] = sum*GridVol;
 
-      //printf("%7.4f ",B[orb1*Nmax+orb2]); 
+      //printf("%7.4f ",B[orb1*Nmax+orb2]);
     }
     //printf("\n");
   }
@@ -6848,7 +7890,7 @@ double Calc_HF_Vx_single(ClusterColState *state,
   for (orb=0; orb<Nmax; orb++){
     printf("VVV1 orb=%2d ev=%15.12f\n",orb,ev[orb]);
   }
-  
+
   for (orb=0; orb<Nmax; orb++){ ev[orb] = 1.0/ev[orb]; }
 
   /* calculate |a_p> by \sum_{q} |b_q> (U)_{qp} */
@@ -6860,27 +7902,27 @@ double Calc_HF_Vx_single(ClusterColState *state,
     for (orb2=0; orb2<Nmax; orb2++){
 
       tmp = B[orb1*Nmax+orb2];
-      
+
       for (GN=0; GN<TNumGrid; GN++){
         phi_on_grid[orb1][GN] += b_on_grid[orb2][GN]*tmp;
       }
     }
   }
-  
+
   /* calculate <chi_i|Vx|chi_j> */
 
   for (i=0; i<(n*n); i++){ state->Hex[i] = 0.0; }
-  
+
   for (orb=0; orb<Nmax; orb++){
     for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
-      
-      Gc_AN = M2G[Mc_AN];    
+
+      Gc_AN = M2G[Mc_AN];
       wanA = WhatSpecies[Gc_AN];
       tnoA = Spe_Total_CNO[wanA];
       Anum = MP[Gc_AN] - 1;
 
       for (i=0; i<tnoA; i++){ asum[i] = 0.0; }
-      
+
       for (Nc=0; Nc<GridN_Atom[Gc_AN]; Nc++){
 	GN = GridListAtom[Mc_AN][Nc];
 
@@ -6930,7 +7972,7 @@ double Calc_HF_Vx_single(ClusterColState *state,
     printf("\n");
   }
   */
-  
+
   /*
   for (i=0; i<n; i++){
     printf("GGG i=%2d Hex=%10.5f\n",i,Hex[i*n+i]);
@@ -6941,12 +7983,12 @@ double Calc_HF_Vx_single(ClusterColState *state,
   MPI_Finalize();
   exit(0);
   */
-  
+
   /* freeing of arrays */
 
   openmx_core_native_free(state->resources,work1_on_grid);
   openmx_core_native_free(state->resources,work2_on_grid);
-  
+
   for (i=0; i<Nmax; i++){
     openmx_core_native_free(state->resources,phi_on_grid[i]);
   }
@@ -6964,12 +8006,153 @@ double Calc_HF_Vx_single(ClusterColState *state,
   openmx_core_native_free(state->resources,proj_chi);
 
   //free(Hex);
-  
+
   dtime(&etime);
   return (etime-stime);
 
 }
 
+#if OPENMX_GPU_HIP
+static void Patch2Full_Cluster_Owner(ClusterColState *state, double ****RH, double *H, int *MP, int owns_dense)
+{
+  int i,j,k;
+  int MA_AN,GA_AN,LB_AN,GB_AN,AN;
+  int wanA,wanB,tnoA,tnoB,Anum,Bnum,NUM;
+  int num,tnum;
+  int ID,myid,numprocs;
+  int *My_NZeros;
+  int *is1,*ie1,*is2;
+  int *My_Matomnum,*order_GA;
+  double *H1;
+
+  MPI_Comm_size(mpi_comm_level1,&numprocs);
+  MPI_Comm_rank(mpi_comm_level1,&myid);
+  MPI_Barrier(mpi_comm_level1);
+
+  My_NZeros = (int*)ClusterCol_MallocArray(state, (size_t)numprocs,sizeof(int),"Patch2Full My_NZeros");
+  My_Matomnum = (int*)ClusterCol_MallocArray(state, (size_t)numprocs,sizeof(int),"Patch2Full My_Matomnum");
+  is1 = (int*)ClusterCol_MallocArray(state, (size_t)numprocs,sizeof(int),"Patch2Full is1");
+  ie1 = (int*)ClusterCol_MallocArray(state, (size_t)numprocs,sizeof(int),"Patch2Full ie1");
+  is2 = (int*)ClusterCol_MallocArray(state, (size_t)numprocs,sizeof(int),"Patch2Full is2");
+  order_GA = (int*)ClusterCol_MallocArray(state, (size_t)(atomnum+2),sizeof(int),"Patch2Full order_GA");
+
+  My_NZeros[myid] = 0;
+  for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
+    GA_AN = M2G[MA_AN];
+    wanA = WhatSpecies[GA_AN];
+    tnoA = Spe_Total_CNO[wanA];
+
+    num = 0;
+    for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
+      GB_AN = natn[GA_AN][LB_AN];
+      wanB = WhatSpecies[GB_AN];
+      tnoB = Spe_Total_CNO[wanB];
+      num += tnoB;
+    }
+
+    My_NZeros[myid] += tnoA*num;
+  }
+
+  for (ID=0; ID<numprocs; ID++){
+    MPI_Bcast(&My_NZeros[ID],1,MPI_INT,ID,mpi_comm_level1);
+  }
+
+  tnum = 0;
+  for (ID=0; ID<numprocs; ID++) tnum += My_NZeros[ID];
+
+  is1[0] = 0;
+  ie1[0] = My_NZeros[0] - 1;
+  for (ID=1; ID<numprocs; ID++){
+    is1[ID] = ie1[ID-1] + 1;
+    ie1[ID] = is1[ID] + My_NZeros[ID] - 1;
+  }
+
+  My_Matomnum[myid] = Matomnum;
+  for (ID=0; ID<numprocs; ID++){
+    MPI_Bcast(&My_Matomnum[ID],1,MPI_INT,ID,mpi_comm_level1);
+  }
+
+  is2[0] = 1;
+  for (ID=1; ID<numprocs; ID++){
+    is2[ID] = is2[ID-1] + My_Matomnum[ID-1];
+  }
+
+  for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
+    order_GA[is2[myid]+MA_AN-1] = M2G[MA_AN];
+  }
+
+  for (ID=0; ID<numprocs; ID++){
+    MPI_Bcast(&order_GA[is2[ID]],My_Matomnum[ID],MPI_INT,ID,mpi_comm_level1);
+  }
+
+  Anum = 1;
+  for (i=1; i<=atomnum; i++){
+    MP[i] = Anum;
+    wanA = WhatSpecies[i];
+    Anum += Spe_Total_CNO[wanA];
+  }
+  NUM = Anum - 1;
+
+  H1 = (double*)ClusterCol_MallocArray(state, (size_t)(tnum+1),sizeof(double),"Patch2Full sparse buffer");
+
+  k = is1[myid];
+  for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
+    GA_AN = M2G[MA_AN];
+    wanA = WhatSpecies[GA_AN];
+    tnoA = Spe_Total_CNO[wanA];
+    for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
+        GB_AN = natn[GA_AN][LB_AN];
+        wanB = WhatSpecies[GB_AN];
+        tnoB = Spe_Total_CNO[wanB];
+      for (i=0; i<tnoA; i++){
+        for (j=0; j<tnoB; j++){
+          H1[k] = RH[MA_AN][LB_AN][i][j];
+          k++;
+        }
+      }
+    }
+  }
+
+  for (ID=0; ID<numprocs; ID++){
+    k = is1[ID];
+    MPI_Bcast(&H1[k], My_NZeros[ID], MPI_DOUBLE, ID, mpi_comm_level1);
+  }
+
+  if (owns_dense){
+    for (i=0; i<NUM*NUM; i++) H[i] = 0.0;
+
+    k = 0;
+    for (AN=1; AN<=atomnum; AN++){
+      GA_AN = order_GA[AN];
+      wanA = WhatSpecies[GA_AN];
+      tnoA = Spe_Total_CNO[wanA];
+      Anum = MP[GA_AN];
+
+      for (i=0; i<tnoA; i++){
+        for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
+          GB_AN = natn[GA_AN][LB_AN];
+          wanB = WhatSpecies[GB_AN];
+          tnoB = Spe_Total_CNO[wanB];
+          Bnum = MP[GB_AN];
+
+          for (j=0; j<tnoB; j++){
+            H[(size_t)NUM*(size_t)(Bnum+j-1) + (size_t)(Anum+i-1)] += H1[k];
+            k++;
+          }
+        }
+      }
+    }
+  }
+
+  openmx_core_native_free(state->resources,My_NZeros);
+  openmx_core_native_free(state->resources,My_Matomnum);
+  openmx_core_native_free(state->resources,is1);
+  openmx_core_native_free(state->resources,ie1);
+  openmx_core_native_free(state->resources,is2);
+  openmx_core_native_free(state->resources,order_GA);
+  openmx_core_native_free(state->resources,H1);
+}
+#endif /* OPENMX_GPU_HIP */
 static void ClusterCol_BuildDenseIndex(const int *order_GA, int *MP, int n, int tnum, int *dense_index)
 {
   int i,j,k;
@@ -7013,6 +8196,29 @@ static void ClusterCol_BuildDenseIndex(const int *order_GA, int *MP, int n, int 
   }
 }
 
+#if OPENMX_GPU_HIP
+static void ClusterCol_BuildDeviceDenseFromPacked(ClusterColState *state, const double *H1, const int *dense_index,
+                                                  int tnum, int n, double *d_H)
+{
+  double stime = 0.0;
+
+  if (d_H==NULL){
+    ClusterCol_AbortWithMessage("NULL device dense matrix in Cluster_DFT_Col.c.");
+  }
+
+  if (state->detail_timers.active) {
+    dtime(&stime);
+  }
+
+  if (ClusterCol_BuildDeviceDenseFromPacked_HIP(H1,dense_index,tnum,n,d_H) != 0){
+    ClusterCol_AbortWithMessage("Cluster_DFT_Col HIP dense matrix generation failed.");
+  }
+
+  if (state->detail_timers.active) {
+    ClusterCol_DetailTimer_Add(state, &state->detail_timers.dense_build, stime);
+    state->detail_timers.dense_build_count++;
+  }
+#else
 static void ClusterCol_BuildDeviceDenseFromPacked(const double *H1, const int *dense_index,
                                                   int tnum, int n, double *d_H)
 {
@@ -7039,6 +8245,7 @@ if (!openmx_gpu_scatter(n,tnum,0,acc_deviceptr((void*)(dense_index)),tnum,acc_de
   }
 }
 #pragma acc exit data delete(H1[0 : tnum])
+#endif /* OPENMX_GPU_HIP */
 }
 
 static void Patch2Device_Cluster_Owner(ClusterColState *state, double ****RH, int *MP, int owns_dense, int n, double *d_H)
@@ -7052,7 +8259,11 @@ static void Patch2Device_Cluster_Owner(ClusterColState *state, double ****RH, in
   int *is1,*ie1,*is2;
   int *My_Matomnum,*order_GA;
   double *H1;
+#if OPENMX_GPU_HIP
+  int *dense_index = NULL;
+#else
   const int *dense_index = NULL;
+#endif
 
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
@@ -7151,10 +8362,18 @@ static void Patch2Device_Cluster_Owner(ClusterColState *state, double ****RH, in
   }
 
   if (owns_dense){
+#if OPENMX_GPU_HIP
+    dense_index = (int*)ClusterCol_MallocArray(state, (size_t)tnum,sizeof(int),"Patch2Device dense_index");
+    ClusterCol_BuildDenseIndex(order_GA,MP,n,tnum,dense_index);
+    ClusterCol_BuildDeviceDenseFromPacked(state, H1,dense_index,tnum,n,d_H);
+  }
+
+  openmx_core_native_free(state->resources,dense_index);
+#else
     dense_index = ClusterCol_DenseIndexCache_Get(state, order_GA,MP,n,tnum);
     ClusterCol_BuildDeviceDenseFromPacked(H1,dense_index,tnum,n,d_H);
   }
-
+#endif
   openmx_core_native_free(state->resources,My_NZeros);
   openmx_core_native_free(state->resources,My_Matomnum);
   openmx_core_native_free(state->resources,is1);
@@ -7295,6 +8514,7 @@ static void Patch2Host_Cluster_Owner(ClusterColState *state, double ****RH, int 
   openmx_core_native_free(state->resources,H1);
 }
 
+#if !OPENMX_GPU_HIP
 /* Run-boundary reset: geometry and device state must not survive into the
    next -runtest input, whose host allocations can reuse the same addresses.
    Called on every rank before Free_Arrays(0) frees the current system. */
@@ -7312,3 +8532,4 @@ static void ClusterCol_ReleaseCaches(ClusterColState *state)
     const ClusterColRefineState initial = {-1, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, -1, {0, 0}, 0, 0};
     state->refine = initial;
 }
+#endif

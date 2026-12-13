@@ -1392,6 +1392,17 @@ From v4.0 on, use the full tag for your GPU vendor:
 | NVIDIA | `dc1394/openmx-4.0_gpu-ubuntu24.04:4.1-nvidia` | [4.1-nvidia](https://hub.docker.com/r/dc1394/openmx-4.0_gpu-ubuntu24.04/tags?name=4.1-nvidia) |
 | AMD | `dc1394/openmx-4.0_gpu-ubuntu24.04:4.1-amd` | [4.1-amd](https://hub.docker.com/r/dc1394/openmx-4.0_gpu-ubuntu24.04/tags?name=4.1-amd) |
 
+Both [NVIDIA](docker/nvidia/Dockerfile) and [AMD](docker/amd/Dockerfile)
+build recipes pin OpenMX to the v4.1 release commit. Run these commands
+from the repository root. The NVIDIA patches target the pinned source.
+The [AMD build notes](docker/amd/README.md) describe the reconstructed
+build stage and the GPU architecture setting.
+
+```sh
+docker build -t openmx:local-nvidia docker/nvidia
+docker build -t openmx:local-amd docker/amd
+```
+
 ### NVIDIA image
 
 The steps are as follows:
@@ -1559,8 +1570,8 @@ were not rerun for this fix. See [the publication and verification record](bench
 [DFT_DATA19/VPS](DFT_DATA19/VPS) and [DFT_DATA19/PAO](DFT_DATA19/PAO) contain
 this fork's additional and updated lanthanide datasets, versioned together
 with the code. The fork extends upstream coverage with explicit 4f valence
-and open-core datasets for Eu, Gd, Er, and Tm. It also supplies updated Tb
-and Yb data for both treatments, adds Ho open-core data, and updates the
+and open-core datasets for Eu, Gd, Ho, Er, and Tm. It also supplies updated
+Tb and Yb data for both treatments and updates the
 Dy and Sm open-core datasets. [Official OpenMX VPS/PAO database (2019)](https://www.openmx-square.org/vps_pao2019/).
 
 `CA26` and `PBE26` identify this fork's LDA and GGA-PBE VPS files,
@@ -1572,7 +1583,7 @@ respectively. `_OC` denotes open-core treatment of the 4f states.
 | Er, Tm | CA26/PBE26 VPS and PAO | CA26/PBE26_OC VPS and PAO |
 | Tb | Updated CA26/PBE26 VPS and PAO | Updated CA26/PBE26_OC VPS and PAO |
 | Yb | Updated CA26/PBE26 VPS and PAO | Updated CA26/PBE26_OC VPS and PAO |
-| Ho | Existing 2019 data | CA26/PBE26_OC VPS and PAO |
+| Ho | CA26/PBE26 VPS and updated PAO | CA26/PBE26_OC VPS and PAO |
 | Dy | Existing 2019 data | Updated CA26/PBE26_OC VPS and replaced PAO |
 | Sm | Existing 2019 data | Updated CA26/PBE26_OC VPS with the existing PAO |
 
@@ -1580,13 +1591,14 @@ The Ho open-core data are
 `Ho_CA26_OC.vps` / `Ho_PBE26_OC.vps` and `Ho8.0_OC.pao`, `Ho10.0_OC.pao`,
 `Ho12.0_OC.pao`.
 
-For Tb, Er, and Tm with 4f in valence, pair the element's `_CA26.vps` or
+For Tb, Ho, Er, and Tm with 4f in valence, pair the element's `_CA26.vps` or
 `_PBE26.vps` with its `8.0.pao`, `10.0.pao`, or `12.0.pao` basis. For
 example, pair `Er_PBE26.vps` with `Er10.0.pao`. The 4f-in-valence VPS files
-specify 19 valence electrons for Tb, 22 for Er, and 23 for Tm. For open
+specify 19 valence electrons for Tb, 21 for Ho, 22 for Er, and 23 for Tm. For open
 core, select the matching `_OC` files for both the VPS and the PAO.
 `cif2omx` writes the 4f-in-valence pair (for example `Tb8.0-s3p2d2f1` with
-`Tb_PBE26`) for these elements, as it does for Eu, Gd and Yb.
+`Tb_PBE26`) for Tb, Er, and Tm, as it does for Eu, Gd and Yb. For Ho,
+select the 2026 VPS explicitly, for example `Ho_PBE26` with `Ho8.0.pao`.
 
 PAO files use confinement radii of 8.0, 10.0 and 12.0 bohr. For example,
 `Yb8.0.pao` pairs with `Yb_PBE26.vps` for explicit 4f valence states, while
@@ -1608,7 +1620,7 @@ open-core occupations from the selected dataset. The supplied 4f-in-valence
 Yb VPS files specify 24 valence electrons; the separately named
 `Yb_PBE24.vps` is also retained under version control.
 
-The newly added/replaced PAOs contain s, p, d and f radial channels
+The updated lanthanide PAOs contain s, p, d and f radial channels
 (`maxL.pao = 3`, `num.pao = 15`). In particular, the updated `Dy8.0_OC.pao`,
 `Dy10.0_OC.pao` and `Dy12.0_OC.pao` replace the previous files at the same
 paths. Existing 2019 VPS filenames remain available; record the repository
@@ -3701,6 +3713,21 @@ CUDA/NVIDIA HPC SDK, ROCm libraries, MPI, and the selected numerical libraries
 Those installations, the external FFTW3 and the compiler's standard library
 have their own license and redistribution terms.
 
+### NVIDIA cuSOLVER sample references
+
+The [full-spectrum](source/gpusolver_Syevd.c) and
+[selected-spectrum](source/gpusolver_Syevdx.c) wrappers use the
+[NVIDIA/CUDALibrarySamples Xsyevd](https://github.com/NVIDIA/CUDALibrarySamples/blob/main/cuSOLVER/Xsyevd/cusolver_Xsyevd_example.cu)
+and [Xsyevdx](https://github.com/NVIDIA/CUDALibrarySamples/blob/main/cuSOLVER/Xsyevdx/cusolver_Xsyevdx_example.cu)
+examples as references for the CUDA API. The samples are copyright
+2020 NVIDIA CORPORATION & AFFILIATES and are distributed under the
+[Apache License 2.0](LICENSES/Apache-2.0.txt).
+
+OpenMX shares device selection, memory management and the solver interface
+across CUDA and HIP. The [CUDA adapter](source/openmx_syevdx_cuda.h)
+handles cuSOLVER workspace queries and calls. The [HIP adapter](source/backends/hip/include/openmx_syevdx_hip.h)
+handles hipSOLVER, phase corrections and MAGMA retries.
+
 ### License Summary
 
 | Component | License | Use in this project |
@@ -3713,6 +3740,7 @@ have their own license and redistribution terms.
 | GEMMul8 v3.5.7 | `MIT` | Selected GPU matrix products |
 | ELPA 2026.02.002 | `LGPL-3.0-only` | CPU and distributed GPU eigensolvers |
 | COSMA / COSTA / Tiled-MM | `BSD-3-Clause` | Distributed matrix products |
+| [NVIDIA/CUDALibrarySamples](#nvidia-cusolver-sample-references) | `Apache-2.0` | CUDA API references for real symmetric and complex Hermitian eigensolvers |
 | MAGMA 2.10.0 | `BSD-3-Clause` | Multi-GPU dense eigensolver |
 | CMake 3.31.12 | `BSD-3-Clause` | Build tool only |
 

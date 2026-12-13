@@ -6,6 +6,7 @@ on-site pairs run with 1/2/8 OpenMP threads and the real C++ workspace owner.
 The closed-form j0 integral and Cartesian derivative are independent of the
 angular assembly. No MPI, GPU runtime or PAO data is required.
 """
+from native_source import native_source
 import os
 from pathlib import Path
 import shlex
@@ -28,7 +29,7 @@ def function(source, declaration):
     return source[start:end]
 
 
-source = Path(os.environ.get("OPENMX_VNA_SOURCE", ROOT / "source/Set_ProExpn_VNA.c")).read_text()
+source = native_source(Path(os.environ.get("OPENMX_VNA_SOURCE", ROOT / "source/Set_ProExpn_VNA.c")))
 declaration = ("static inline void Spherical_Bessel2(" if "static inline void Spherical_Bessel2(" in source
                else "inline void Spherical_Bessel2(")
 bessel = function(source, declaration)

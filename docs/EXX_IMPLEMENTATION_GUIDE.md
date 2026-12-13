@@ -2822,7 +2822,7 @@ M7 で加えたコードの場所です（改訂 19）。行番号は `c43bab9` 
 | 結合層の微分 | `source/Exact_Exchange.c:875`、`source/openmx_exact_exchange.h:194` | `Exact_Exchange_Gradient`、`forces of the exact exchange` |
 | `DFT` からの呼び出し | `source/DFT.c:2973` | `exx_gradient = Exact_Exchange_Gradient` |
 | `Force` の引数と加算 | `source/Force.c:3024`、`4870`、`source/openmx_common.h:2979` | `exact_exchange_gradient`、`force(EXX)` |
-| HIP 版 | `source/backends/hip/src/Force.c:2734`、`source/backends/hip/src/DFT.c:2891` | `(void)exact_exchange_gradient;` |
+| 現在の CUDA・HIP 共通経路 | `source/DFT.c`、`source/Force.c` | `Exact_Exchange_Gradient`、`exact_exchange_gradient` |
 | `MD.Type` の拒否 | `source/Input_std.c:5134` | `MD.Type that needs the stress` |
 | 本体から切り出した `Force` の試験 | `tests/run_force_lifetime_cpu.py:45`、`89`、`126` | `expected_gradient` |
 | 試験の道具 | `tools/exx_force_checks.py` | `grid_origin`、`COMPARISONS`、`PROCESSES` |

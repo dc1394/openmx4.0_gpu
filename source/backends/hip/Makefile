@@ -129,7 +129,7 @@ endif
 
 MPI_CXXFLAGS ?= $(MPI_CFLAGS)
 HOST_INCLUDES ?= -I$(AOCL_INC)
-COMMON_INCLUDES = -I. -I$(ROCM)/include $(HOST_INCLUDES) -I$(GEMMUL8_DIR)/include -I$(GEMMUL8_DIR)/src -I$(MAGMA_DIR)/include
+COMMON_INCLUDES = $(OPENMX_DEPFLAGS) -I. -I$(ROCM)/include $(HOST_INCLUDES) -I$(GEMMUL8_DIR)/include -I$(GEMMUL8_DIR)/src -I$(MAGMA_DIR)/include
 CFLAGS_COMMON = -fcommon -Werror=implicit-function-declaration -std=gnu11 -mtune=native -march=native -D__HIP_PLATFORM_AMD__ -DM_PI=3.14159265358979323846264338327950288 $(COMMON_INCLUDES)
 CPPFLAGS_COMMON = -w -fcommon -std=c++20 -mtune=native -march=native -D__HIP_PLATFORM_AMD__ $(COMMON_INCLUDES)
 
@@ -201,7 +201,7 @@ GEMMUL8_CONFIG_SRC ?= $(GEMMUL8_DIR)/src/worksize/cu_recipe/memory_saving.cu
 GEMMUL8_CONFIG_OBJ ?= $(GEMMUL8_DIR)/src/gemmul8_config.o
 GEMMUL8_DEPFILES = $(GEMMUL8_OPENMX_OBJ:.o=.d) $(GEMMUL8_CONFIG_OBJ:.o=.d)
 GEMMUL8_GPU_ARCH ?= $(ARCH)
-HIPCC_GEMMUL8_FLAGS = -std=c++20 -O3 -fPIC --offload-arch=$(GEMMUL8_GPU_ARCH) -I. -I$(GEMMUL8_DIR)/include -I$(GEMMUL8_DIR)/src -I$(ROCM)/include -D__HIP_PLATFORM_AMD__ -ffp-contract=off -Wno-unused-result -Wno-unused-command-line-argument -Wno-unused-value -DOCML_BASIC_ROUNDED_OPERATIONS -DGPU_ARCH=$(GEMMUL8_GPU_ARCH)
+HIPCC_GEMMUL8_FLAGS = $(OPENMX_DEPFLAGS) -std=c++20 -O3 -fPIC --offload-arch=$(GEMMUL8_GPU_ARCH) -I. -I$(GEMMUL8_DIR)/include -I$(GEMMUL8_DIR)/src -I$(ROCM)/include -D__HIP_PLATFORM_AMD__ -ffp-contract=off -Wno-unused-result -Wno-unused-command-line-argument -Wno-unused-value -DOCML_BASIC_ROUNDED_OPERATIONS -DGPU_ARCH=$(GEMMUL8_GPU_ARCH)
 MAGMA_VERSION ?= 2.10.0
 MAGMA_DIR ?= $(OPENMX_BUILD_ROOT)/third_party/magma
 MAGMA_ARCHIVE_BASENAME ?= magma-$(MAGMA_VERSION).tar.gz
@@ -294,7 +294,7 @@ OBJS    = openmx_grid_assembly.o openmx.o openmx_common.o Input_std.o Inputtools
           lapack_dstegr1.o lapack_dstegr2.o lapack_dstegr3.o \
           lapack_dstevx1.o lapack_dstevx2.o lapack_dstevx3.o \
           lapack_dstevx4.o lapack_dstevx5.o lapack_dsteqr1.o \
-          Nonlocal_Basis.o Set_OLP_Kin.o Set_Nonlocal.o Set_ProExpn_VNA.o \
+          Nonlocal_Basis.o Set_OLP_Kin.o Set_Nonlocal.o openmx_nonlocal_entry.o openmx_nonlocal_radial.o Set_ProExpn_VNA.o \
           Set_CoreHoleMatrix.o Set_XMCD_penalty.o Set_OLP_p.o Set_Hamiltonian.o set_hamiltonian_hip.o Set_Vpot.o \
           Voronoi_Charge.o Voronoi_Orbital_Moment.o Fuzzy_Weight.o \
           dampingF.o deri_dampingF.o Spherical_Bessel.o \
@@ -450,7 +450,7 @@ OPENMX_BUILD_CONFIG := $(OPENMX_BUILD_ROOT)/build/openmx-toolchain.conf
 $(OPENMX_BUILD_CONFIG): openmx-toolchain-force
 	@test -n "$(ARCH)" || { echo "Set ARCH to an AMD GPU target, for example gfx942 or gfx1200."; exit 1; }
 	@mkdir -p "$(dir $@)"
-	@printf '%s\n' '$(ROCM)' '$(ROCM_LLVM)' '$(ROCM_LIB)' '$(ROCM_LLVM_LIB)' '$(ARCH)' '$(CLANG)' '$(CPPLANG)' '$(HIPCC)' '$(FLANG)' '$(CC)' '$(CC2)' '$(CC3)' '$(CC_NOACC)' '$(CC_NOACC_O3)' '$(CC_DFTD3)' '$(CXX)' '$(FC)' '$(CFLAGS)' '$(CPPFLAGS)' '$(SDG_CPU_BASELINE_FLAGS)' '$(SETH_CPU_BASELINE_FLAGS)' '$(MPI_HOME)' '$(MPI_CFLAGS)' '$(MPI_FCFLAGS)' '$(MPI_LIBDIR)' '$(AOCL_INC)' '$(AOCL_LIB)' '$(AOCC_LIB)' '$(LIB)' '$(GEMMUL8_COMMIT)' '$(HIPCC_GEMMUL8_FLAGS)' '$(HIPCC_MAGMA_FLAGS)' '$(MAGMA_GPU_TARGET)' '$(MAGMA_EXTRA_GFXS)' > "$@.tmp"
+	@printf '%s\n' '$(ROCM)' '$(ROCM_LLVM)' '$(ROCM_LIB)' '$(ROCM_LLVM_LIB)' '$(ARCH)' '$(CLANG)' '$(CPPLANG)' '$(HIPCC)' '$(FLANG)' '$(CC)' '$(CC2)' '$(CC3)' '$(CC_NOACC)' '$(CC_NOACC_O3)' '$(CC_DFTD3)' '$(CXX)' '$(FC)' '$(CFLAGS)' '$(CPPFLAGS)' '$(SDG_CPU_BASELINE_FLAGS)' '$(SETH_CPU_BASELINE_FLAGS)' '$(MPI_HOME)' '$(MPI_CFLAGS)' '$(MPI_FCFLAGS)' '$(MPI_LIBDIR)' '$(AOCL_INC)' '$(AOCL_LIB)' '$(AOCC_LIB)' '$(LIB)' '$(GEMMUL8_COMMIT)' '$(OPENMX_DEP_OPTIONS)' '$(HIPCC_GEMMUL8_FLAGS)' '$(HIPCC_MAGMA_FLAGS)' '$(MAGMA_GPU_TARGET)' '$(MAGMA_EXTRA_GFXS)' > "$@.tmp"
 	@cmp -s "$@.tmp" "$@" && rm -f "$@.tmp" || mv "$@.tmp" "$@"
 
 $(OBJS) $(GEMMUL8_OPENMX_OBJ) $(GEMMUL8_CONFIG_OBJ): $(OPENMX_BUILD_CONFIG)
@@ -476,20 +476,20 @@ openmx_gpu_task_worker.o: openmx_gpu_task_worker.cpp openmx_gpu_task.h openmx_gp
 	$(HIPCC) $(HIPCC_GEMMUL8_FLAGS) $(MPI_CFLAGS) -std=c++17 -x hip -c $< -o $@
 openmx_gpu_task.o: openmx_gpu_task_layout.h openmx_gpu_task_cpu.h openmx_gpu_task_packet.h
 openmx_gpu_task_cpu.o: openmx_gpu_task_cpu.cpp openmx_gpu_task_cpu.h openmx_gpu_task.h openmx_gpu_task_layout.h openmx_host_buffer.hpp
-	$(CPPLANG) -O3 -std=c++17 $(MPI_CFLAGS) -c $< -o $@
+	$(CPPLANG) -O3 -std=c++17 $(MPI_CFLAGS) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_gpu_task_packet.o: openmx_gpu_task_packet.cpp openmx_gpu_task_packet.h openmx_gpu_task.h openmx_gpu_task_layout.h openmx_host_buffer.hpp
-	$(CPPLANG) -O3 -std=c++17 $(MPI_CFLAGS) -c $< -o $@
+	$(CPPLANG) -O3 -std=c++17 $(MPI_CFLAGS) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_gpu_vector_worker.o: openmx_gpu_vector_worker.cpp openmx_gpu_vector_worker.h openmx_gpu_vector.h openmx_gpu_workers.h openmx_gpu_memory.hpp openmx_host_buffer.hpp
 	$(CPPLANG) -O3 $(MPI_CFLAGS) $(filter-out -std=gnu11 -Werror=implicit-function-declaration,$(CFLAGS_COMMON)) -std=c++17 $(OMP_OFFLOAD) -c $< -o $@
 openmx_gpu_vector.o: openmx_gpu_vector_packet.h
 openmx_gpu_vector_packet.o: openmx_gpu_vector_packet.cpp openmx_gpu_vector_packet.h openmx_gpu_vector_worker.h openmx_gpu_vector.h openmx_host_buffer.hpp
-	$(CPPLANG) -O3 -std=c++17 $(MPI_CFLAGS) -c $< -o $@
+	$(CPPLANG) -O3 -std=c++17 $(MPI_CFLAGS) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_gpu_bilinear_pack.o: openmx_gpu_bilinear_pack.cpp openmx_gpu_bilinear.h
-	$(CPPLANG) -O3 -std=c++17 $(MPI_CFLAGS) -c $< -o $@
+	$(CPPLANG) -O3 -std=c++17 $(MPI_CFLAGS) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_magma_mgpu.o: openmx_magma_mgpu.cpp openmx_magma_mgpu.h openmx_magma_lock.h $(MAGMA_LIB)
 	$(HIPCC) $(HIPCC_MAGMA_FLAGS) -DOPENMX_HAVE_MAGMA=1 -c $< -o $@
 elpa_cosma_memory.o: elpa_cosma_memory.cpp $(GPUSOLVER2_STAMP)
-	$(GPUSOLVER2_HOST_CXX) -O2 -std=c++17 $(MPI_CFLAGS) -I$(GPUSOLVER2_PREFIX)/include -c $< -o $@
+	$(GPUSOLVER2_HOST_CXX) -O2 -std=c++17 $(MPI_CFLAGS) -I$(GPUSOLVER2_PREFIX)/include $(OPENMX_DEPFLAGS) -c $< -o $@
 Input_std.o DFT.o Cluster_DFT_Col.o Cluster_DFT_NonCol.o Band_DFT_Col.o \
  Band_DFT_NonCol.o Set_Hamiltonian.o Set_Density_Grid_GPU.o Set_Orbitals_Grid.o \
  Set_Nonlocal.o Set_OLP_Kin.o Set_ProExpn_VNA.o Set_XC_Grid.o Force.o \
@@ -645,9 +645,9 @@ openmx_band_dos_output.o: openmx_band_dos_output.c openmx_band_dos_output.h open
 	$(CC_NOACC_O3) -c $<
 Band_DFT_Dosout.o Band_DFT_kpath_parallel.o openmx_band_dos_output.o: openmx_band_dos.h openmx_band_kpath.h
 openmx_band_kpath_cpu.o: openmx_band_kpath_cpu.cpp openmx_band_kpath.h openmx_band_dos.h openmx_core_host_simd.h openmx_host_buffer.hpp openmx_dense_cpu.h openmx_exact_exchange_host.h f77func.h
-	$(CPPLANG) -O3 -std=c++17 -fPIC -ffp-contract=off -fopenmp -c $< -o $@
+	$(CPPLANG) -O3 -std=c++17 -fPIC -ffp-contract=off -fopenmp $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_mo_grid.o: openmx_mo_grid.cpp openmx_mo_grid.h openmx_mo_device.h openmx_core_host_simd.h
-	$(CPPLANG) -O3 -std=c++17 -ffp-contract=off -fopenmp -D__HIP_PLATFORM_AMD__ $(MPI_CXXFLAGS) -c $< -o $@
+	$(CPPLANG) -O3 -std=c++17 -ffp-contract=off -fopenmp -D__HIP_PLATFORM_AMD__ $(MPI_CXXFLAGS) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_mo_device.o: openmx_mo_device.cu openmx_mo_device.h openmx_gpu_memory.hpp
 	$(HIPCC) $(HIPCC_GEMMUL8_FLAGS) -c $< -o $@
 openmx_md_gpu.o: openmx_md_gpu.cu openmx_md_gpu.h openmx_gpu_memory.hpp ../core/include/openmx_core_md.h ../core/include/openmx_md_integrator.hpp
@@ -866,6 +866,10 @@ Nonlocal_Basis.o: Nonlocal_Basis.c openmx_common.h
 	$(CC) -c Nonlocal_Basis.c
 Set_OLP_Kin.o: Set_OLP_Kin.c openmx_common.h set_hip_default_device_from_local_rank.h openmx_core_overlap.h openmx_core_pair_bessel.h openmx_complex.h openmx_core_orbitals.h
 	$(CC) -c Set_OLP_Kin.c
+openmx_nonlocal_radial.o: openmx_nonlocal_radial.c openmx_nonlocal_radial.h
+	$(CC) -c $< -o $@
+openmx_nonlocal_entry.o: openmx_nonlocal_entry.c openmx_nonlocal_entry.h
+	$(CC_NOACC_O3) -c $< -o $@
 Set_Nonlocal.o: Set_Nonlocal.c openmx_common.h openmx_core_pair_bessel.h openmx_nonlocal_cpu.h openmx_core_nonlocal.h openmx_core_orbitals.h
 	$(CC) -c Set_Nonlocal.c
 Set_ProExpn_VNA.o: Set_ProExpn_VNA.c openmx_common.h openmx_vna_status.h openmx_precision.h openmx_core_vna.h openmx_core_orbitals.h openmx_vna_cpu.h openmx_vna_gpu_context.h openmx_core_hvna.h openmx_core_hvna_workspace.h openmx_hvna_cpu.h openmx_complex.h openmx_core_vna_preparation.h openmx_vna_preparation.h openmx_core_dsvna.h openmx_dsvna_cpu.h openmx_projector_matrix.h
@@ -960,9 +964,9 @@ $(GEMMUL8_DIR)/Makefile:
 $(GEMMUL8_DIR)/include/gemmul8.hpp $(GEMMUL8_CONFIG_SRC): | $(GEMMUL8_DIR)/Makefile
 	@test -f "$@"
 $(GEMMUL8_OPENMX_OBJ): gemmul8_openmx.cu $(GEMMUL8_DIR)/Makefile makefile
-	$(HIPCC) $(HIPCC_GEMMUL8_FLAGS) -MMD -MP -MF $(@:.o=.d) -c gemmul8_openmx.cu -o $(GEMMUL8_OPENMX_OBJ)
+	$(HIPCC) $(HIPCC_GEMMUL8_FLAGS) -c gemmul8_openmx.cu -o $(GEMMUL8_OPENMX_OBJ)
 $(GEMMUL8_CONFIG_OBJ): $(GEMMUL8_CONFIG_SRC) $(GEMMUL8_DIR)/Makefile makefile
-	$(HIPCC) $(HIPCC_GEMMUL8_FLAGS) -MMD -MP -MF $(@:.o=.d) -c $(GEMMUL8_CONFIG_SRC) -o $(GEMMUL8_CONFIG_OBJ)
+	$(HIPCC) $(HIPCC_GEMMUL8_FLAGS) -c $(GEMMUL8_CONFIG_SRC) -o $(GEMMUL8_CONFIG_OBJ)
 $(GEMMUL8_LIB): $(GEMMUL8_OPENMX_OBJ) $(GEMMUL8_CONFIG_OBJ)
 	mkdir -p $(GEMMUL8_DIR)/lib
 	ar rcs $(GEMMUL8_LIB) $(GEMMUL8_OPENMX_OBJ) $(GEMMUL8_CONFIG_OBJ)
@@ -1154,7 +1158,7 @@ install: $(PROG)
 #
 
 clean: fftw3-clean gemmul8-clean magma-clean
-	rm -f $(PROG) $(OBJS) $(OBJS_jx) $(UTIL) *.o *.mod *.dbg
+	rm -f $(PROG) $(OBJS) $(OBJS_jx) $(UTIL) *.o *.d *.mod *.dbg
 
 #
 #
@@ -1604,7 +1608,7 @@ SigmaEK.o: SigmaEK.c
 
 # The local instantiation TU includes upstream implementation headers.
 # Track them so a submodule update also rebuilds the embedded kernels.
--include $(GEMMUL8_DEPFILES)
+-include $(wildcard *.d) $(GEMMUL8_DEPFILES)
 
 # Invocation-owned projector communication and shared VNA orchestration.
 Force.o Stress.o Set_Nonlocal.o Set_CoreHoleMatrix.o Set_ProExpn_VNA.o: openmx_projector_exchange.h openmx_core_projector_exchange.h

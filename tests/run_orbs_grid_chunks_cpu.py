@@ -5,6 +5,7 @@ Only allocation/transfers are replaced with host operations. ASan/UBSan cover
 valid, repeated sphere indices, signed coordinates, translated neighbors,
 partial chunks, fused potential indices and output guards in both precisions.
 """
+from native_source import native_source
 import ctypes
 import os
 from pathlib import Path
@@ -28,7 +29,7 @@ def without_aslr():
         pass
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "source/Set_Orbitals_Grid.c").read_text()
+source = native_source(root / "source/Set_Orbitals_Grid.c")
 point = source[source.index("#pragma acc routine seq\nstatic void SOG_point_eval("):
                source.index("/* One launch evaluates every grid point of one atom")]
 prepare = source[source.index("int SOG_Device_Prepare(OpenMXOrbitalGpuState *orbital_state, const OpenMXAtomicViews *atomic)"):

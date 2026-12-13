@@ -28,6 +28,7 @@ source/, e.g. objects compiled into a scratch directory with the makefile's
 command lines after magma_openmx.cu or gemmul8_bridge.cu changed.
 """
 
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -277,7 +278,7 @@ def main():
         if not needed.exists():
             parser.error(f"{needed} is missing: build OpenMX first")
 
-    source = (src / "Krylov.c").read_text()
+    source = native_source(src / "Krylov.c", "HIP")
     parts = [PREFIX]
     for name in ["KRYLOV_ENABLE_GPU", "KRYLOV_GPU_EIGEN_MIN", "KRYLOV_GPU_DGEMM_MIN_FLOPS"]:
         parts.append(define(source, name))

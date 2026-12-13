@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Keep DC-LNO on the CUDA/OpenACC device assigned before its first SCF step."""
+from native_source import sdk_source
 import os
 from pathlib import Path
 import shlex
@@ -98,7 +99,7 @@ int main(void)
 
 def main():
     repository = Path(__file__).resolve().parents[1]
-    solver = (repository / 'source/Divide_Conquer_LNO.c').read_text()
+    solver = sdk_source(repository / 'source/Divide_Conquer_LNO.c')
     mapping = (repository / 'source/set_cuda_default_device_from_local_rank.c').read_text()
     mapping = mapping.replace('int openmx_gpu_map_rank_to_device(', 'static int openmx_gpu_map_rank_to_device(', 1)
     with tempfile.TemporaryDirectory(prefix='openmx-dclno-device-') as directory:

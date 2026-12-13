@@ -8,6 +8,7 @@ pressure and at solver teardown. Native-call counters exercise successful
 native GEMMs (including workspace fallbacks) and GEMMul8 diagnostics.
 This test checks dispatch/lifetime logic, not GPU numerics or performance.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -135,7 +136,7 @@ def main():
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     parser.add_argument("--sanitize", action="store_true")
     args = parser.parse_args()
-    source = isolate_native_resources((ROOT / "source/Cluster_DFT_NonCol.c").read_text(), "HIP")
+    source = isolate_native_resources(native_source(ROOT / "source/Cluster_DFT_NonCol.c", "HIP"), "HIP")
     names = ("ClusterNonCol_DmByGemm", "ClusterNonCol_DeviceSolveKeep", "ClusterNonCol_DeviceFree",
              "ClusterNonCol_DeviceSolveDrop", "ClusterNonCol_DeviceSolveRelease", "ClusterNonCol_DeviceSolveEndStep",
              "ClusterNonCol_DeviceSolveGiveBack", "ClusterNonCol_LogGemmRetry", "ClusterNonCol_LogGemmBackendOnce",

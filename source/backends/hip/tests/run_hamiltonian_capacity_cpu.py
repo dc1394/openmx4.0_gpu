@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check base assembly and sparse Hamiltonian quadrature across all tiers."""
+from native_source import native_source
 import ast
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ def literal(path,name):
  return next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and any(getattr(t,'id','')==name for t in n.targets))
 prefix=literal('tests/run_gpu_vector_cpu.py','prefix')
 body=(root/'source/openmx_gpu_task.c').read_text().replace('#include "hip_runtime_compat.h"','').replace('#include "set_hip_default_device_from_local_rank.h"','')
-source=(root/'source/Set_Hamiltonian.c').read_text()
+source=native_source(root/'source/Set_Hamiltonian.c', "HIP")
 base=source[source.index('typedef struct {int spins,nc,hub,hch,vna;'):source.index('static void Set_Hamiltonian_Base_OpenMP(',source.index('typedef struct {int spins,nc,hub,hch,vna;'))]
 pair=source[source.index('typedef struct {int n0,n1,points;}'):source.index('/* Enter once per quadrature phase')]
 main=r'''
@@ -61,6 +62,7 @@ with tempfile.TemporaryDirectory(prefix='openmx-hamiltonian-') as folder:
  stage(root, p)
  (p/"hip_runtime_compat.h").write_text("/* Runtime mock is provided by the fixture prefix. */\n")
  (p/"openmx_gpu_device.h").write_text("/* Rank availability mock is provided by the fixture prefix. */\n")
- (p/'check.c').write_text(prefix+body+base+pair+main)
- compile_task_test(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O1','-g','-Wno-unknown-pragmas','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(p),'-I'+str(root/'source'),str(p/'check.c'),'-lm','-o',str(p/'check')],check=True)
+ library=Path(os.environ.get('OPENMX_CORE_LIBRARY',root/'build/core/libopenmx_core.so')).resolve(strict=True)
+ (p/'check.c').write_text('#include "openmx_core_grid.h"\n'+prefix+body+base+pair+main)
+ compile_task_test(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O1','-g','-Wno-unknown-pragmas','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(p),'-I'+str(root/'source'),str(p/'check.c'),str(library),'-Wl,-rpath,'+str(library.parent),'-lm','-o',str(p/'check')],check=True)
  subprocess.run([str(p/'check')],check=True,timeout=60)

@@ -93,6 +93,7 @@ and `off`/`no`/`false`; `auto`, an empty value and an unset variable select the 
 | `OPENMX_EIGEN_REFINE_WARM_DELTA_FLOOR` | 1 | Keep the cold FP32 solve's cluster threshold delta as a floor for warm starts (their residual is far smaller, which would shrink the cluster chain to nothing); 0 drops the floor. |
 | `OPENMX_EIGEN_REFINE_ALL` / `_COMPLEMENT` | 0 / 1 | Diagnostics of the refinement blocks: `_ALL=1` refines every eigenvector column instead of the occupied block, `_COMPLEMENT=0` drops the third product block that covers the complement of the refined columns. |
 | `OPENMX_EIGEN_REFINE_CHECK` | 0 | Diagnostic: after the Rayleigh-Ritz step compute and print the residuals \|A x − λ x\| / \|x\| and the orthogonality of the refined vectors. |
+| `OPENMX_EIGEN_REFINE_MIN_N` | CUDA 0 / HIP 1000 | Minimum matrix order for refined FP32 eigensolves. |
 
 ## cuSOLVER policy (openmx_cusolver_compat.c, gpusolver_Syevdx.c)
 
@@ -326,7 +327,6 @@ and `off`/`no`/`false`; `auto`, an empty value and an unset variable select the 
 | `OPENMX_EH0_GPU_CONCURRENCY` | auto | EH0 GPU ranks per turn; 0 bypasses turn scheduling, automatic selects from batch size. |
 | `OPENMX_EIGEN_FP32_SOLVER` | — | FP32 refinement eigensolver backend; magma selects MAGMA. |
 | `OPENMX_EIGEN_REFINE_FIRST_ALL` | 0 | Refine every state in the first cluster SCF step. |
-| `OPENMX_EIGEN_REFINE_MIN_N` | 1000 | Minimum matrix order for refined FP32 eigensolves. |
 | `OPENMX_FORCE4B_ORDERN_AUTO` | 0 | Opt in to automatic order-N Force4B policy. |
 | `OPENMX_FORCE4B_WEAK_FP64_AUTO` | 0 | Opt in to automatic Force4B policy on GPUs with weak native FP64. |
 | `OPENMX_GEMMUL8_SOLVE_MIN_FREE_AFTER_MB` | 256 | Free-memory guard in MiB after solve-specific GEMMul8 workspace allocation. |

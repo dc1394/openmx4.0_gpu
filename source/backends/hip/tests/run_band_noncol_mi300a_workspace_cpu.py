@@ -7,6 +7,7 @@ cache, failed-query retries, independent workspace release overrides, legacy
 Radeon/APU behavior, unchanged dense entry routing and refined-step cleanup.
 This verifies dispatch/accounting, not GPU numerical accuracy or performance.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -207,7 +208,7 @@ def main():
     parser.add_argument('--cc', default=os.environ.get('CC', 'cc'))
     parser.add_argument('--sanitize', action='store_true')
     args = parser.parse_args()
-    source = isolate_native_resources((ROOT / 'source/Band_DFT_NonCol.c').read_text(), 'HIP')
+    source = isolate_native_resources(native_source(ROOT / 'source/Band_DFT_NonCol.c', "HIP"), 'HIP')
     names = ('BandNonCol_HipSolverWorkspaceTurnRelease', 'BandNonCol_MagmaWorkspaceTurnRelease',
              'BandNonCol_MI300ANativePolicy', 'BandNonCol_ReleaseSolverTurnWorkspaces',
              'BandNonCol_ReleaseOverlapWorkspace', 'BandNonCol_HamiltonianUseHipSolver',

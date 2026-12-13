@@ -34,7 +34,8 @@ ${CC:-cc} -O2 -std=c11 -I"$test_root/source" -I"$math_root/include" -I"$cuda_roo
 NVHPC_CUDA_HOME="$cuda_root" "$sdk_root/compilers/bin/nvc" -O2 -std=c11 -acc -mp \
     -I"$test_root/source" -I"$math_root/include" -I"$cuda_root/include" \
     $mpi_flags \
-    "$test_root/tests/gpusolver_wrapper_smoke.c" "$test_root/source/gpusolver_Syevdx.c" \
+    "$test_root/tests/gpusolver_wrapper_smoke.c" "$test_root/source/gpusolver_Syevd.c" \
+    "$test_root/source/gpusolver_Syevdx.c" \
     "$test_root/source/openmx_cusolver_compat.c" "$test_root/source/openmx_env.c" \
     -L"$math_root/lib64" -L"$cuda_root/lib64" \
     -Wl,--disable-new-dtags,-rpath,"$math_root/lib64",-rpath,"$cuda_root/lib64" \

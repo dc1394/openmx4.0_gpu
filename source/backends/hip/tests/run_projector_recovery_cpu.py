@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check capacity packing against the established unsplit projector kernels."""
+from native_source import native_source
 import ast
 import os
 import resource
@@ -15,7 +16,7 @@ root=Path(__file__).resolve().parents[1]
 tree=ast.parse((root/'tests/run_gpu_vector_cpu.py').read_text())
 prefix=next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and any(getattr(t,'id','')=='prefix' for t in n.targets))
 body=(root/'source/openmx_gpu_task.c').read_text().replace('#include "hip_runtime_compat.h"','').replace('#include "set_hip_default_device_from_local_rank.h"','')
-s=(root/'source/Force.c').read_text()
+s=native_source(root/'source/Force.c', "HIP")
 s=s.replace('#include "openmx_force_gpu_resources.h"',(root/'source/openmx_force_gpu_resources.h').read_text())
 def function(s,name):
  a=s.index(name);b=s.index('{',a)+1;depth=1

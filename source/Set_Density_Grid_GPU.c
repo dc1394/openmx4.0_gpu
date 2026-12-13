@@ -12,22 +12,63 @@
 #include "openmx_core_native_resources.h"
 #include "openmx_env.h"
 #include "openmx_gpu_workers.h"
-#include "openmx_gpu_views.h"
 #include "openmx_host_simd.h"
-#include "grid_precision.h"
-#include "set_cuda_default_device_from_local_rank.h"
 #include "openmx_gpu_bilinear.h"
-#include <accel.h>
 #include <limits.h>
-#include <openacc.h>
-#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if OPENMX_GPU_HIP
+#include "set_hip_default_device_from_local_rank.h"
+#include <omp.h>
+
+extern int openmx_gpu_is_apu(void);
 
 _Static_assert(sizeof(uint32_t) == sizeof(unsigned int), "uint32_t must match MPI_UNSIGNED");
 _Static_assert(sizeof(uint16_t) == sizeof(unsigned short), "uint16_t must match MPI_UNSIGNED_SHORT");
+
+/* Persistent host-to-device associations backing the NVIDIA OpenACC cache
+   model with HIP allocations visible to OpenMP target regions. */
+static void *acc_copyin(void *h, size_t n)
+{
+  void *d=NULL; int dev=omp_get_default_device();
+  if (hipMalloc(&d,n)!=hipSuccess) return NULL;
+  if (hipMemcpy(d,h,n,hipMemcpyHostToDevice)!=hipSuccess ||
+      omp_target_associate_ptr(h,d,n,0,dev)!=0){ hipFree(d); return NULL; }
+  return d;
+}
+static void *acc_create(void *h, size_t n)
+{
+  void *d=NULL; int dev=omp_get_default_device();
+  if (hipMalloc(&d,n)!=hipSuccess) return NULL;
+  if (omp_target_associate_ptr(h,d,n,0,dev)!=0){ hipFree(d); return NULL; }
+  return d;
+}
+static int acc_is_present(void *h,size_t n)
+{ (void)n; return omp_target_is_present(h,omp_get_default_device()); }
+static void acc_delete(void *h,size_t n)
+{
+  int dev=omp_get_default_device(); void *d=omp_get_mapped_ptr(h,dev); (void)n;
+  if (d){ omp_target_disassociate_ptr(h,dev); hipFree(d); }
+}
+static void acc_update_device(void *h,size_t n)
+{ void *d=omp_get_mapped_ptr(h,omp_get_default_device()); if(d) hipMemcpy(d,h,n,hipMemcpyHostToDevice); }
+static void acc_update_self(void *h,size_t n)
+{ void *d=omp_get_mapped_ptr(h,omp_get_default_device()); if(d) hipMemcpy(h,d,n,hipMemcpyDeviceToHost); }
+#define acc_wait_all() hipDeviceSynchronize()
+#define acc_clear_freelists() ((void)0)
+#else
+#include "openmx_gpu_views.h"
+#include "grid_precision.h"
+#include "set_cuda_default_device_from_local_rank.h"
+#include <accel.h>
+#include <openacc.h>
+#include <math.h>
+
+_Static_assert(sizeof(uint32_t) == sizeof(unsigned int), "uint32_t must match MPI_UNSIGNED");
+_Static_assert(sizeof(uint16_t) == sizeof(unsigned short), "uint16_t must match MPI_UNSIGNED_SHORT");
+#endif /* OPENMX_GPU_HIP */
 
 enum {
   SDG_COUNT_ATOMS = 0,
@@ -48,7 +89,11 @@ typedef struct {
   uint32_t nh_mask;
   int local_cdm_count;
   int device_resident;
+#if OPENMX_GPU_HIP
+  int device_id, omp_device_id;
+#else
   int device_id;
+#endif
 
   size_t atom_count;
   size_t orbital_count;
@@ -87,7 +132,11 @@ typedef struct {
   int unavailable;
   int spin_count;
   int cnt_kind;
+#if OPENMX_GPU_HIP
+  int node_ranks;          /* ranks sharing this rank's device: the budget's denominator */
+#else
   int node_ranks;
+#endif
   size_t output_count;     /* sum of GridN_Atom over the rank's atoms */
   size_t term_count;       /* overlap points of the rank's pairs */
   size_t dm_count;         /* packed density-matrix doubles */
@@ -98,6 +147,17 @@ typedef struct {
   uint32_t *pt_pair;       /* overlap point -> pair */
   double *dm;
   double *tmpden;
+#if OPENMX_GPU_HIP
+  int joins_validated;
+  int max_no1;             /* the largest NO1 the terms reach (validated with the joins) */
+  int device_id;
+  uint32_t *d_out_ptr, *d_term_pt, *d_pt_pair;
+  double *d_dm, *d_tmpden;
+  SetHamiltonianMETables t;
+  /* the on-the-fly mode of a rank without resident tables: no CSR, the
+     orbitals evaluated on the device batch by batch (Set_Hamiltonian.c) */
+  int otf;
+#else
   int device_resident;
   int device_id;
   SetHamiltonianMETables t;
@@ -107,9 +167,15 @@ typedef struct {
   size_t otf_dm_count;
   size_t otf_output_count;
   uint32_t *otf_out_base;
+#endif
 } SDGLocalContext;
 
 typedef struct {
+#if OPENMX_GPU_HIP
+  int atom_ranks, declined, workspace_declined;
+  int host;  /* the stage vote sent every rank to the host SIMD quadrature */
+} SDGCensus;
+#else
   int atom_ranks;
   int declined;
   int ws_declined;
@@ -123,6 +189,7 @@ typedef struct {
   size_t capacity;
   int pageable;
 } SDGHostBuffer;
+#endif
 
 struct OpenMXDensityGpuState {
   OpenMXHamiltonianGpuState *hamiltonian_state; /* borrowed from this calculation */
@@ -131,9 +198,10 @@ struct OpenMXDensityGpuState {
   SDGLocalContext local;
   SDGCensus census;
   int last_path, last_cpu, last_workspace, last_failed;
+#if !OPENMX_GPU_HIP
   SDGHostBuffer dm_staging, den_staging;
+#endif
 };
-
 
 typedef struct {int mc,h,point;} SDGRecoveryTerm;
 typedef struct {
@@ -186,7 +254,11 @@ int Set_Density_Grid_GPU_Capacity(int cnt_kind,int local_done,double *****dm,dou
 {
   SDGRecovery c={0};c.cnt_kind=cnt_kind;c.spins=SpinP_switch+1;c.dm=dm;c.density=density;
   MPI_Comm_rank(mpi_comm_level1,&c.rank);
+#if OPENMX_GPU_HIP
+  int enabled=openmx_env_flag_at(OPENMX_ENV_GPU, 1) && scf_eigen_lib_flag==GPUSOLVER &&
+#else
   int enabled=scf_eigen_lib_flag==GPUSOLVER &&
+#endif
     openmx_env_flag_at(OPENMX_ENV_DENSITY_GRID_GPU, openmx_env_flag_at(OPENMX_ENV_SETDENSITY_GPU, 1));
   int pending=enabled && !local_done,any=0;
   MPI_Allreduce(&pending,&any,1,MPI_INT,MPI_MAX,mpi_comm_level1);
@@ -235,6 +307,15 @@ int Set_Density_Grid_GPU_Capacity(int cnt_kind,int local_done,double *****dm,dou
   return local_done || (pending && ready && done);
 }
 
+#if OPENMX_GPU_HIP
+/* The single-owner and per-rank target kernels are effective on discrete
+   GPUs.  On an APU shared by many MPI ranks, the distributed host quadrature
+   avoids target-runtime serialization and is substantially faster. */
+static int SDG_gpu_default_enabled(void)
+{
+  return openmx_gpu_is_apu() ? 0 : 1;
+}
+#endif
 static int SDG_bits_for(unsigned int max_value)
 {
   int bits = 0;
@@ -263,11 +344,19 @@ static void *SDG_malloc(size_t count, size_t element_size)
   return malloc(bytes == 0 ? 1 : bytes);
 }
 
+#if !OPENMX_GPU_HIP
 /* Recoverable allocations for both retained CSR data and transient tables.
    The OpenACC present table borrows CUDA storage; no implicit allocator is
    allowed to abort a capacity retry. */
+#endif
 static void SDG_acc_delete_if_present(void *host_ptr, size_t bytes)
 {
+#if OPENMX_GPU_HIP
+  if (host_ptr != NULL && bytes != 0 && acc_is_present(host_ptr, bytes)) {
+    acc_delete(host_ptr, bytes);
+  }
+}
+#else
   void *device = host_ptr && bytes ? acc_deviceptr(host_ptr) : NULL;
   if (device) {
     acc_unmap_data(host_ptr);
@@ -295,10 +384,21 @@ static void *SDG_map(void *host, size_t bytes, int copy)
 }
 static void *SDG_copyin(void *host,size_t bytes) {return SDG_map(host,bytes,1);}
 static void *SDG_create(void *host,size_t bytes) {return SDG_map(host,bytes,0);}
+#endif /* OPENMX_GPU_HIP */
 
 static void SDG_delete_device(SetDensityGpuCache *cache)
 {
   if (!cache->device_resident) return;
+#if OPENMX_GPU_HIP
+  int previous, previous_omp = omp_get_default_device();
+  if (hipGetDevice(&previous) != hipSuccess) abort();
+  if (previous != cache->device_id && hipSetDevice(cache->device_id) != hipSuccess) abort();
+  if (previous_omp != cache->omp_device_id) omp_set_default_device(cache->omp_device_id);
+
+  /* acc_copyin can fail after only a prefix of these mappings was created.
+     Query the present table so the same cleanup handles full and partial
+     uploads without attempting to delete an absent mapping. */
+#else
   int previous = acc_get_device_num(acc_device_nvidia);
   if (previous != cache->device_id)
     acc_set_device_num(cache->device_id, acc_device_nvidia);
@@ -306,6 +406,7 @@ static void SDG_delete_device(SetDensityGpuCache *cache)
   /* Upload can fail after only a prefix of these mappings was created.
      Query the present table so the same cleanup handles full and partial
      uploads without attempting to delete an absent mapping. */
+#endif
   SDG_acc_delete_if_present(cache->orbs, cache->orbital_count * sizeof(Type_Orbs_Grid));
   SDG_acc_delete_if_present(cache->atom_out_offset, (cache->atom_count + 1) * sizeof(uint32_t));
   SDG_acc_delete_if_present(cache->atom_orb_offset, (cache->atom_count + 1) * sizeof(uint32_t));
@@ -323,15 +424,20 @@ static void SDG_delete_device(SetDensityGpuCache *cache)
   acc_wait_all();
 
   /* NVHPC keeps storage released by acc_delete in an OpenACC freelist.  The
-     following Band/Cluster eigensolver uses cudaMemGetInfo() to decide whether
+     following Band/Cluster eigensolver uses OpenMXGpuMemGetInfo() to decide whether
      GEMMul8 can allocate its workspace, so leaving the roughly multi-GiB
      density epoch in that freelist makes the memory appear unavailable and
      can force a much slower native-cuBLAS path.  Return the cached blocks to CUDA
      before the next SCF diagonalization. */
   acc_clear_freelists();
   cache->device_resident = 0;
+#if OPENMX_GPU_HIP
+  if (previous_omp != cache->omp_device_id) omp_set_default_device(previous_omp);
+  if (previous != cache->device_id && hipSetDevice(previous) != hipSuccess) abort();
+#else
   if (previous != cache->device_id)
     acc_set_device_num(previous, acc_device_nvidia);
+#endif
 }
 
 static void SDG_free_host(SetDensityGpuCache *cache)
@@ -358,6 +464,7 @@ static void SDG_free_host(SetDensityGpuCache *cache)
   memset(cache, 0, sizeof(*cache));
 }
 
+#if !OPENMX_GPU_HIP
 /* Grow-only staging belongs to one calculation, not one geometry. */
 static void SDG_staging_free(SDGHostBuffer *buffer)
 {
@@ -382,7 +489,7 @@ static double *SDG_staging_reserve(SDGHostBuffer *buffer, size_t count)
   }
   return buffer->data;
 }
-
+#endif /* OPENMX_GPU_HIP */
 static void SDG_local_free(OpenMXDensityGpuState *density_state);
 
 void Set_Density_Grid_GPU_Invalidate(OpenMXDensityGpuState *density_state)
@@ -392,7 +499,6 @@ void Set_Density_Grid_GPU_Invalidate(OpenMXDensityGpuState *density_state)
   SDG_local_free(density_state);
 }
 
-
 /* Called by the C++ calculation owner before its metadata is destroyed.
    All users must be quiescent; this callback never enters MPI collectives. */
 static void SDG_Reset(OpenMXNativeResources *owner, void *metadata)
@@ -400,8 +506,10 @@ static void SDG_Reset(OpenMXNativeResources *owner, void *metadata)
   OpenMXDensityGpuState *density_state = (OpenMXDensityGpuState *)metadata;
   (void)owner;
   Set_Density_Grid_GPU_Invalidate(density_state);
+#if !OPENMX_GPU_HIP
   SDG_staging_free(&density_state->dm_staging);
   SDG_staging_free(&density_state->den_staging);
+#endif
 }
 
 OpenMXDensityGpuState *Set_Density_Grid_GPU_Bind_Resources(OpenMXCoreContext *core)
@@ -928,8 +1036,15 @@ static int SDG_pack_local_cdm(double *****CDM, double *buffer, size_t expected, 
 
 static int SDG_upload_device(SetDensityGpuCache *cache)
 {
+#if OPENMX_GPU_HIP
+  int device;
+  if (hipGetDevice(&device) != hipSuccess) return 0;
+  if (cache->device_resident &&
+      (cache->device_id != device || cache->omp_device_id != omp_get_default_device()))
+#else
   if (cache->device_resident &&
       cache->device_id != acc_get_device_num(acc_device_nvidia))
+#endif
     SDG_delete_device(cache);
   if (cache->device_resident) {
     acc_update_device(cache->cdm, cache->cdm_count * sizeof(double));
@@ -938,6 +1053,25 @@ static int SDG_upload_device(SetDensityGpuCache *cache)
 
   /* Mark the upload as resident before the first allocation so a partial
      failure is rolled back by SDG_delete_device(). */
+#if OPENMX_GPU_HIP
+  cache->device_id = device;
+  cache->omp_device_id = omp_get_default_device();
+  cache->device_resident = 1;
+  if (acc_copyin(cache->orbs, cache->orbital_count * sizeof(Type_Orbs_Grid)) == NULL ||
+      acc_copyin(cache->atom_out_offset, (cache->atom_count + 1) * sizeof(uint32_t)) == NULL ||
+      acc_copyin(cache->atom_orb_offset, (cache->atom_count + 1) * sizeof(uint32_t)) == NULL ||
+      acc_copyin(cache->atom_pair_offset, (cache->atom_count + 1) * sizeof(uint32_t)) == NULL ||
+      acc_copyin(cache->atom_no, cache->atom_count * sizeof(int)) == NULL ||
+      acc_copyin(cache->pair_neighbor, cache->pair_count * sizeof(int)) == NULL ||
+      acc_copyin(cache->pair_cdm_offset, cache->pair_count * sizeof(uint32_t)) == NULL ||
+      acc_copyin(cache->out_atom, cache->output_count * sizeof(uint16_t)) == NULL ||
+      acc_copyin(cache->out_ptr, (cache->output_count + 1) * sizeof(uint32_t)) == NULL ||
+      acc_copyin(cache->terms, cache->term_count * sizeof(uint32_t)) == NULL ||
+      acc_copyin(cache->grid_ptr, (cache->global_grid_count + 1) * sizeof(uint32_t)) == NULL ||
+      acc_copyin(cache->grid_out, cache->output_count * sizeof(uint32_t)) == NULL ||
+      acc_copyin(cache->cdm, cache->cdm_count * sizeof(double)) == NULL ||
+      acc_create(cache->rho, cache->global_grid_count * (size_t)cache->spin_count * sizeof(double)) == NULL) {
+#else
   cache->device_id = acc_get_device_num(acc_device_nvidia);
   cache->device_resident = 1;
   if (SDG_copyin(cache->orbs, cache->orbital_count * sizeof(Type_Orbs_Grid)) == NULL ||
@@ -954,13 +1088,18 @@ static int SDG_upload_device(SetDensityGpuCache *cache)
       SDG_copyin(cache->grid_out, cache->output_count * sizeof(uint32_t)) == NULL ||
       SDG_copyin(cache->cdm, cache->cdm_count * sizeof(double)) == NULL ||
       SDG_create(cache->rho, cache->global_grid_count * (size_t)cache->spin_count * sizeof(double)) == NULL) {
+#endif /* OPENMX_GPU_HIP */
     SDG_delete_device(cache);
     return 0;
   }
   return 1;
 }
 
+#if OPENMX_GPU_HIP
+static void SDG_run_kernel(SetDensityGpuCache *cache)
+#else
 static void SDG_run_kernel_single(SetDensityGpuCache *cache)
+#endif
 {
   Type_Orbs_Grid *orbs = cache->orbs;
   uint32_t *atom_out_offset = cache->atom_out_offset;
@@ -987,6 +1126,15 @@ static void SDG_run_kernel_single(SetDensityGpuCache *cache)
   int nh_bits = cache->nh_bits;
   uint32_t nh_mask = cache->nh_mask;
 
+#if OPENMX_GPU_HIP
+#pragma omp target teams distribute parallel for map(present, alloc:orbs[0:orbital_count], atom_out_offset[0:atom_count+1], atom_orb_offset[0:atom_count+1], \
+          atom_pair_offset[0:atom_count+1], atom_no[0:atom_count], pair_neighbor[0:pair_count], \
+          pair_cdm_offset[0:pair_count], out_atom[0:output_count], out_ptr[0:output_count+1], \
+          terms[0:term_count], grid_ptr[0:grid_count+1], grid_out[0:output_count], \
+          cdm[0:cdm_count], rho[0:grid_count*spin_count])
+  for (size_t gn = 0; gn < grid_count; gn++) {
+    double g0 = 0.0, g1 = 0.0, g2 = 0.0, g3 = 0.0;
+#else
 #pragma acc parallel loop gang vector_length(128) \
   present(orbs[0:orbital_count], atom_out_offset[0:atom_count+1], atom_orb_offset[0:atom_count+1], \
           atom_pair_offset[0:atom_count+1], atom_no[0:atom_count], pair_neighbor[0:pair_count], \
@@ -997,6 +1145,7 @@ static void SDG_run_kernel_single(SetDensityGpuCache *cache)
     double g0 = 0.0, g1 = 0.0, g2 = 0.0, g3 = 0.0;
 
 #pragma acc loop seq
+#endif
     for (uint32_t q = grid_ptr[gn]; q < grid_ptr[gn + 1]; q++) {
       uint32_t out = grid_out[q];
       int a = (int)out_atom[out];
@@ -1005,7 +1154,9 @@ static void SDG_run_kernel_single(SetDensityGpuCache *cache)
       size_t orb0 = (size_t)atom_orb_offset[a] + (size_t)Nc0 * (size_t)NO0;
       double a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
 
+#if !OPENMX_GPU_HIP
 #pragma acc loop seq
+#endif
       for (uint32_t t = out_ptr[out]; t < out_ptr[out + 1]; t++) {
         uint32_t code = terms[t];
         uint32_t Nh = code & nh_mask;
@@ -1018,10 +1169,15 @@ static void SDG_run_kernel_single(SetDensityGpuCache *cache)
         size_t base = (size_t)pair_cdm_offset[pair];
         double e0 = 0.0, e1 = 0.0, e2 = 0.0, e3 = 0.0;
 
+#if OPENMX_GPU_HIP
+        for (int ii = 0; ii < NO0; ii++) {
+          double t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
+#else
 #pragma acc loop seq
         for (int ii = 0; ii < NO0; ii++) {
           double t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
 #pragma acc loop seq
+#endif
           for (int jj = 0; jj < NO1; jj++) {
             double phi1 = (double)orbs[orb1 + (size_t)jj];
             size_t ij = (size_t)ii * (size_t)NO1 + (size_t)jj;
@@ -1066,6 +1222,18 @@ static void SDG_run_kernel_single(SetDensityGpuCache *cache)
   }
 }
 
+#if OPENMX_GPU_HIP
+/* Eigensolvers whose density matrix the device paths integrate.  Every
+   solver hands Set_Density_Grid the same DM[spin][Mc_AN][h_AN][i][j] over
+   the FNAN neighbours, so the quadrature itself is solver-independent.
+   The distributed local mode (each rank its own atoms on Set_Hamiltonian's
+   resident tables; the on-the-fly tiles of Set_Hamiltonian.c have no
+   solver gate) takes the cluster and band solvers and DC (5), Krylov (8)
+   and DC-LNO (11); the single-owner service, which builds the whole grid's
+   orbital tables on one device, stays with the cluster and band solvers:
+   at the O(N) solvers' sizes those tables fit neither the device nor
+   comfortably the host (as in the NVIDIA version). */
+#else
 static void SDG_run_kernel_part(SetDensityGpuCache *cache,size_t first,size_t last)
 {
   Type_Orbs_Grid *orbs = cache->orbs;
@@ -1167,7 +1335,6 @@ static void SDG_run_kernel_part(SetDensityGpuCache *cache,size_t first,size_t la
   }
 }
 
-
 typedef struct {
   OpenMXGpuWorkers workers;
   SetDensityGpuCache *source,device[OPENMX_GPU_WORKERS_MAX];
@@ -1258,6 +1425,7 @@ static void SDG_run_kernel(SetDensityGpuCache *cache)
    one device, stays with the cluster and band solvers: at the O(N)
    solvers' sizes those tables fit neither the device nor comfortably the
    host. */
+#endif /* OPENMX_GPU_HIP */
 static int SDG_solver_supported(int local_mode)
 {
   if (Solver == 2 || Solver == 3) return 1;
@@ -1286,13 +1454,21 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
 
   if (myid == owner) {
     int requested = openmx_env_flag_at(OPENMX_ENV_DENSITY_GRID_GPU,
+#if OPENMX_GPU_HIP
+                                openmx_env_flag_at(OPENMX_ENV_SETDENSITY_GPU, SDG_gpu_default_enabled()));
+#else
                                 openmx_env_flag_at(OPENMX_ENV_SETDENSITY_GPU, 1));
+#endif
     enabled = requested && scf_eigen_lib_flag == GPUSOLVER && SDG_solver_supported(0) &&
               Cnt_switch == 0 && (Cnt_kind == 0 || Cnt_kind == 1) &&
               (SpinP_switch == 0 || SpinP_switch == 1 || SpinP_switch == 3);
     if (enabled) {
-      cudaError_t status = cudaGetDeviceCount(&device_count);
+      OpenMXGpuError status = OpenMXGpuGetDeviceCount(&device_count);
+#if OPENMX_GPU_HIP
+      if (status != hipSuccess || device_count <= 0 || omp_get_num_devices() <= 0 ||
+#else
       if (status != cudaSuccess || device_count <= 0 || acc_get_num_devices(acc_device_nvidia) <= 0 ||
+#endif
           !gpu_rank_device_usable()) enabled = 0;
     }
   }
@@ -1309,9 +1485,14 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
 
   reserve_bytes = openmx_env_mib_bytes_at(OPENMX_ENV_DENSITY_GRID_GPU_RESERVE_MB, 256);
   if (myid == owner && !cache->device_resident) {
-    cudaGetDevice(&device);
+    OpenMXGpuGetDevice(&device);
+#if OPENMX_GPU_HIP
+    omp_set_default_device(device);
+    if (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
+#else
     acc_set_device_num(device, acc_device_nvidia);
     if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess ||
+#endif
         free_bytes < cache->device_bytes || reserve_bytes > free_bytes - cache->device_bytes) need_release = 1;
   }
   MPI_Bcast(&need_release, 1, MPI_INT, owner, mpi_comm_level1);
@@ -1321,7 +1502,7 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
        the collinear Cluster solver context here: it owns the transformed
        overlap matrix, and dropping it makes the next SCF diagonalize the
        overlap again.  OpenACC freelists are per MPI process, so every rank
-       returns its deleted blocks before the owner retries cudaMemGetInfo(). */
+       returns its deleted blocks before the owner retries OpenMXGpuMemGetInfo(). */
     acc_wait_all();
     openmx_gemmul8ReleaseWorkspaces();
     acc_clear_freelists();
@@ -1329,7 +1510,11 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
 
     if (myid == owner) {
       need_release =
+#if OPENMX_GPU_HIP
+          (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
+#else
           (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess ||
+#endif
            free_bytes < cache->device_bytes || reserve_bytes > free_bytes - cache->device_bytes);
     }
     MPI_Bcast(&need_release, 1, MPI_INT, owner, mpi_comm_level1);
@@ -1347,7 +1532,11 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
   }
 
   if (myid == owner && !cache->device_resident) {
+#if OPENMX_GPU_HIP
+    if (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
+#else
     if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess ||
+#endif
         free_bytes < cache->device_bytes || reserve_bytes > free_bytes - cache->device_bytes) {
       ok = 0;
       if (2 <= level_stdout) {
@@ -1393,8 +1582,14 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
     return 0;
   }
 
+#if OPENMX_GPU_HIP
+  /* Small geometry tables are cheap to retain and otherwise get allocated
+     and uploaded on every SCF step. Keep the large epochs transient so
+     the following dense eigensolve can still claim the device. */
+#else
   /* Reuse small geometry tables across SCF steps. Large epochs still yield
      their storage to the dense eigensolver after each density contraction. */
+#endif
   persistent = openmx_env_flag_at(OPENMX_ENV_DENSITY_GRID_GPU_PERSISTENT,
       cache->device_bytes <= openmx_env_mib_bytes_at(OPENMX_ENV_DENSITY_GRID_GPU_CACHE_MB, 64));
   if (myid == owner && !persistent) SDG_delete_device(cache);
@@ -1411,6 +1606,57 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
   return 1;
 }
 
+#if OPENMX_GPU_HIP
+/**********************************************************************
+   Distributed (per-rank) GPU quadrature for Set_Density_Grid.
+
+   Every rank evaluates the atomic-sphere density of its own atoms on
+   the device.  A rank whose Set_Hamiltonian matrix-elements tables (the
+   central full-sphere orbitals, the FNAN-layout neighbour orbitals and
+   the overlap index lists) are device-resident runs the CSR kernel
+   below on them, so a single copy serves both routines; in the auto
+   mode a rank without resident tables integrates with the on-the-fly
+   orbital tiles of Set_Hamiltonian.c (Set_Density_Grid_OTF_Run) in the
+   same step.  The CSR kernel reproduces the CPU loop's order: per
+   output point the pair contributions are summed in (h_AN, Nog) order
+   and each contribution is sum_i orbs0[i] * (sum_j orbs1[j] * CDM[i][j]),
+   in FP64 or, where the grid integrals run in double-float
+   (openmx_grid_precision_df), with the double-float kernel of
+   set_hamiltonian_hip.cu (FP64 between the pairs, a gather either way).
+   The result fills Tmp_Den_Grid and the ordinary A-to-B communication
+   of Set_Density_Grid.c distributes it afterwards.
+
+   The preparation is rank-local (SDG_local_prepare); the public
+   Set_Density_Grid_GPU_Local_Prepare holds its only collective, which
+   every rank enters when the eigensolver is on the GPU (and none
+   otherwise), and Set_Density_Grid.c agrees on the result.  Empty
+   partitions, cached, on-the-fly and failed ranks therefore cannot
+   desynchronize the collectives.
+***********************************************************************/
+
+/* set_hamiltonian_hip.cu */
+extern int openmx_grid_precision_df(void);
+extern int Set_Density_Grid_Hip_LocalDensity(size_t output_count, int spin_count, int max_no, size_t dm_count,
+                                             const uint32_t *d_out_ptr, const uint32_t *d_term_pt,
+                                             const uint32_t *d_pt_pair, const int *d_no0, const int *d_no1,
+                                             const size_t *d_hoff, const size_t *d_noff, const size_t *d_o0off,
+                                             const size_t *d_o1off, const int *d_nc, const float *d_o0,
+                                             const float *d_o1, double *d_dm, double *d_den);
+/* Set_Hamiltonian.c: the on-the-fly density of a rank (rank-local) */
+int Set_Density_Grid_GPU_OTF_Prepare(OpenMXDensityGpuState *density_state,
+    const OpenMXAtomicViews *atomic, int Cnt_kind, size_t *need_bytes, size_t *available_bytes)
+{
+  return Set_Density_Grid_OTF_Prepare(density_state->hamiltonian_state, atomic,
+                                    Cnt_kind, need_bytes, available_bytes);
+}
+
+int Set_Density_Grid_GPU_OTF_Run(OpenMXDensityGpuState *density_state,
+    const OpenMXAtomicViews *atomic, int Cnt_kind, double *****CDM, double ***Tmp_Den_Grid)
+{
+  return Set_Density_Grid_OTF_Run(density_state->hamiltonian_state, atomic,
+                                Cnt_kind, CDM, Tmp_Den_Grid);
+}
+#else
 /**********************************************************************
    Distributed (per-rank) GPU quadrature for Set_Density_Grid.
 
@@ -1429,9 +1675,24 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
 
 /* Set_Hamiltonian.c: the planned on-the-fly density call's figures */
 int Set_Hamiltonian_OnTheFly_DensityStage(OpenMXHamiltonianGpuState *hamiltonian_state, int otf_ranks, size_t *need_bytes, size_t *budget_bytes);
+#endif /* OPENMX_GPU_HIP */
 
 static void SDG_local_delete_device(SDGLocalContext *c)
 {
+#if OPENMX_GPU_HIP
+  if (!c->d_out_ptr && !c->d_term_pt && !c->d_pt_pair && !c->d_dm && !c->d_tmpden) return;
+  int previous;
+  if (hipGetDevice(&previous) != hipSuccess) abort();
+  if (previous != c->device_id && hipSetDevice(c->device_id) != hipSuccess) abort();
+  if (c->d_out_ptr != NULL) hipFree(c->d_out_ptr);
+  if (c->d_term_pt != NULL) hipFree(c->d_term_pt);
+  if (c->d_pt_pair != NULL) hipFree(c->d_pt_pair);
+  if (c->d_dm != NULL) hipFree(c->d_dm);
+  if (c->d_tmpden != NULL) hipFree(c->d_tmpden);
+  c->d_out_ptr = c->d_term_pt = c->d_pt_pair = NULL;
+  c->d_dm = c->d_tmpden = NULL;
+  if (previous != c->device_id && hipSetDevice(previous) != hipSuccess) abort();
+#else
   int current_device;
 
   if (!c->device_resident) return;
@@ -1446,10 +1707,28 @@ static void SDG_local_delete_device(SDGLocalContext *c)
   c->device_resident = 0;
   if (current_device != c->device_id)
     acc_set_device_num(current_device, acc_device_nvidia);
+#endif /* OPENMX_GPU_HIP */
 }
 
 static int SDG_local_upload(SDGLocalContext *c)
 {
+#if OPENMX_GPU_HIP
+  int device;
+  size_t terms = c->term_count ? c->term_count : 1;
+  size_t dm_count = c->dm_count ? c->dm_count : 1;
+  if (hipGetDevice(&device) != hipSuccess) return 0;
+  if (c->d_out_ptr != NULL && c->device_id != device) SDG_local_delete_device(c);
+  if (c->d_out_ptr != NULL) return 1;
+  c->device_id = device;
+  if (hipMalloc((void**)&c->d_out_ptr, sizeof(uint32_t)*(c->output_count+1)) != hipSuccess ||
+      hipMalloc((void**)&c->d_term_pt, sizeof(uint32_t)*terms) != hipSuccess ||
+      hipMalloc((void**)&c->d_pt_pair, sizeof(uint32_t)*terms) != hipSuccess ||
+      hipMalloc((void**)&c->d_dm, sizeof(double)*dm_count) != hipSuccess ||
+      hipMalloc((void**)&c->d_tmpden, sizeof(double)*c->spin_count*c->output_count) != hipSuccess ||
+      hipMemcpy(c->d_out_ptr, c->out_ptr, sizeof(uint32_t)*(c->output_count+1), hipMemcpyHostToDevice) != hipSuccess ||
+      hipMemcpy(c->d_term_pt, c->term_pt, sizeof(uint32_t)*c->term_count, hipMemcpyHostToDevice) != hipSuccess ||
+      hipMemcpy(c->d_pt_pair, c->pt_pair, sizeof(uint32_t)*c->term_count, hipMemcpyHostToDevice) != hipSuccess) {
+#else
   if (c->device_resident) return 1;
   c->device_id = acc_get_device_num(acc_device_nvidia);
   c->device_resident = 1; /* include partially uploaded tables in cleanup */
@@ -1458,6 +1737,7 @@ static int SDG_local_upload(SDGLocalContext *c)
       SDG_copyin(c->pt_pair, c->term_count * sizeof(uint32_t)) == NULL ||
       SDG_create(c->dm, c->dm_count * sizeof(double)) == NULL ||
       SDG_create(c->tmpden, (size_t)c->spin_count * c->output_count * sizeof(double)) == NULL) {
+#endif
     SDG_local_delete_device(c);
     return 0;
   }
@@ -1466,9 +1746,11 @@ static int SDG_local_upload(SDGLocalContext *c)
 
 static void SDG_local_free(OpenMXDensityGpuState *density_state)
 {
+#if !OPENMX_GPU_HIP
   free(density_state->local.otf_out_base);
   density_state->local.otf_out_base = NULL;
   density_state->local.otf = 0;
+#endif
   SDGLocalContext *c = &density_state->local;
 
   SDG_local_delete_device(c);
@@ -1481,6 +1763,37 @@ static void SDG_local_free(OpenMXDensityGpuState *density_state)
   memset(c, 0, sizeof(*c));
 }
 
+#if OPENMX_GPU_HIP
+/* Yield only reproducible device buffers to a following dense eigensolve;
+   geometry tables and their validated host layout remain available. */
+void Set_Density_Grid_GPU_Release_Device_Caches(OpenMXDensityGpuState *density_state)
+{
+  if (!density_state) return;
+  SDG_delete_device(&density_state->cache);
+  SDG_local_delete_device(&density_state->local);
+}
+
+/* The end of an SCF cycle (DFT.c, before the forces): only the local
+   mode's device buffers go -- the next cycle stages them again from the
+   host CSR, which stays -- while the single-owner service keeps its
+   small persistent tables (OPENMX_DENSITY_GRID_GPU_CACHE_MB), as in the
+   NVIDIA version.  Rank-local; no HIP call when nothing is held (a CPU
+   run). */
+#else
+/* the end of an SCF cycle: the resident device buffers of the local mode go
+   (the next cycle stages them again) */
+#endif
+void Set_Density_Grid_GPU_EndCycle(OpenMXDensityGpuState *density_state)
+{
+  if (!density_state) return;
+  SDG_local_delete_device(&density_state->local);
+}
+
+#if OPENMX_GPU_HIP
+/* Rank-local: OTF, cached, empty and failed ranks do not enter it, so it
+   holds no collective; a failure marks only this rank unavailable for
+   the geometry. */
+#endif
 static int SDG_local_build(OpenMXDensityGpuState *density_state, int Cnt_kind, int spin_count)
 {
   SDGLocalContext *c = &density_state->local;
@@ -1491,8 +1804,12 @@ static int SDG_local_build(OpenMXDensityGpuState *density_state, int Cnt_kind, i
 
   {
     int device_count = 0;
-    if (cudaGetDeviceCount(&device_count) != cudaSuccess || device_count <= 0 ||
+    if (OpenMXGpuGetDeviceCount(&device_count) != OPENMX_GPU_SUCCESS || device_count <= 0 ||
+#if OPENMX_GPU_HIP
+        omp_get_num_devices() <= 0) ok = 0;
+#else
         acc_get_num_devices(acc_device_nvidia) <= 0) ok = 0;
+#endif
   }
 
   if (ok && !Set_Hamiltonian_GetMatrixElementsTables(density_state->hamiltonian_state, Cnt_kind, &c->t)) ok = 0;
@@ -1513,12 +1830,22 @@ static int SDG_local_build(OpenMXDensityGpuState *density_state, int Cnt_kind, i
     size_t base = 0;
     c->atom_out_base[0] = 0;
     for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+#if OPENMX_GPU_HIP
+      const int n = GridN_Atom[M2G[Mc_AN]];
+      c->atom_out_base[Mc_AN] = (uint32_t)base;
+      if (n < 0 || (size_t)n > (size_t)UINT32_MAX - base) {
+        ok = 0;
+        break;
+      }
+      base += (size_t)n;
+#else
       c->atom_out_base[Mc_AN] = (uint32_t)base;
       base += (size_t)GridN_Atom[M2G[Mc_AN]];
       if (base > (size_t)UINT32_MAX) {
         ok = 0;
         break;
       }
+#endif
     }
     if (ok) {
       c->atom_out_base[Matomnum + 1] = (uint32_t)base;
@@ -1596,8 +1923,10 @@ static int SDG_local_build(OpenMXDensityGpuState *density_state, int Cnt_kind, i
          SDG_add_bytes(&c->extra_bytes, (size_t)spin_count * c->output_count, sizeof(double));
   }
 
+#if !OPENMX_GPU_HIP
   /* This builder is rank-local: OTF, cached, empty and failed ranks do
      not enter it.  Collective decisions belong to the public Prepare. */
+#endif
   if (!ok) {
     SDG_local_free(density_state);
     density_state->local.unavailable = 1;
@@ -1608,6 +1937,7 @@ static int SDG_local_build(OpenMXDensityGpuState *density_state, int Cnt_kind, i
   return 1;
 }
 
+#if !OPENMX_GPU_HIP
 /* Peak storage owned by local density, excluding shared orbital tables. */
 static size_t SDG_local_workspace_bytes(const SDGLocalContext *c)
 {
@@ -1621,14 +1951,20 @@ static size_t SDG_local_workspace_bytes(const SDGLocalContext *c)
       !SDG_add_bytes(&bytes, c->dm_count, (mode == 2 ? 2 : 1) * sizeof(float))) return SIZE_MAX;
   return bytes;
 }
-
+#endif
 /* Device bytes this call would stage on top of what is already resident. */
 static size_t SDG_local_call_bytes(const SDGLocalContext *c)
 {
+#if OPENMX_GPU_HIP
+  /* Unlike the CUDA implementation, the HIP double-float kernel splits
+     the existing device DM in place, so no precision image is added. */
+  size_t bytes = c->d_out_ptr != NULL ? 0 : c->extra_bytes;
+#else
   size_t bytes = SDG_local_workspace_bytes(c);
 
   if (bytes == SIZE_MAX) return SIZE_MAX;
   if (c->device_resident) bytes -= c->extra_bytes;
+#endif
   if (!c->t.orbs0_resident && !SDG_add_bytes(&bytes, c->t.total_orbs0, sizeof(Type_Orbs_Grid))) return SIZE_MAX;
   if (!c->t.orbs1_resident && !SDG_add_bytes(&bytes, c->t.total_orbs1, sizeof(Type_Orbs_Grid))) return SIZE_MAX;
   if (!c->t.nolg_resident && !SDG_add_bytes(&bytes, c->t.total_nolg, sizeof(int))) return SIZE_MAX;
@@ -1639,22 +1975,29 @@ static size_t SDG_local_call_bytes(const SDGLocalContext *c)
   return bytes;
 }
 
-/* the end of an SCF cycle: the resident device buffers of the local mode go
-   (the next cycle stages them again) */
-void Set_Density_Grid_GPU_EndCycle(OpenMXDensityGpuState *density_state)
-{
-  if (!density_state) return;
-  SDG_local_delete_device(&density_state->local);
-}
-
+#if OPENMX_GPU_HIP
+/* This rank's choice, without communication: 1 when it can integrate its
+   atoms in the local mode (the CSR kernel, or the on-the-fly tiles:
+   density_state->local.otf), 0 when it cannot.  node_ranks: the ranks sharing the
+   device.  *vote_need / *vote_budget (zero on entry): this rank's figures
+   for the stage vote of Set_Density_Grid_GPU_Local_Prepare, set by the CSR
+   admission; zero need means no CSR staging of its own. */
+#else
 /* *vote_need / *vote_budget (zero on entry): this rank's figures for the
    stage vote of Set_Density_Grid_GPU_Local_Prepare, set by the CSR
    admission; zero need means no CSR staging of its own. */
+#endif
 static int SDG_local_prepare(OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, int Cnt_kind, int Calc_CntOrbital_ON, int node_ranks,
                              size_t *vote_need, size_t *vote_budget)
 {
   SDGLocalContext *c = &density_state->local;
   int spin_count = SpinP_switch + 1;
+#if OPENMX_GPU_HIP
+  /* Without orbital optimization, the final density (Cnt_kind 1) uses
+     the same primitive orbitals and resident tables as the SCF density. */
+  const int table_kind = (Cnt_switch == 0) ? 0 : Cnt_kind;
+  int enabled, mode = 1, my_ready;
+#else
   /* Without orbital optimization the contracted orbitals are the primitive
      ones (CNO == NO), so the final density of an MD step (Cnt_kind 1, for
      the forces) reads the kind-0 tables and tiles of Set_Hamiltonian too;
@@ -1662,11 +2005,32 @@ static int SDG_local_prepare(OpenMXDensityGpuState *density_state, const OpenMXA
      step on rank 0 for C1000 (RTX 5080, 6 ranks). */
   const int table_kind = (Cnt_switch == 0) ? 0 : Cnt_kind;
   int enabled, mode = 1;
+#endif
   size_t reserve_bytes, need;
   size_t free_bytes = 0, total_bytes = 0;
 
   (void)Calc_CntOrbital_ON;
 
+#if OPENMX_GPU_HIP
+  /* 0 = off; 1 = auto: the CSR kernel on a rank whose Set_Hamiltonian
+     tables are device-resident, the on-the-fly tiles on a rank without
+     them; any other value = the CSR kernel on every rank.  The CSR kernel
+     needs the tables device-resident: unlike the NVIDIA version this one
+     neither builds missing tables (Set_Hamiltonian_GetMatrixElementsTables
+     only returns them -- on every rank at once the multi-GiB host build
+     can exhaust the host memory) nor stages host-only ones, so with a
+     value other than 0 and 1 a rank without resident tables declines and
+     the group falls back (to the all-rank on-the-fly mode, the
+     single-owner service or the CPU loop of Set_Density_Grid.c). */
+  {
+    long requested = openmx_env_long_at(OPENMX_ENV_DENSITY_GRID_GPU_LOCAL, mode);
+    mode = requested < INT_MIN ? INT_MIN : requested > INT_MAX ? INT_MAX : (int)requested;
+  }
+
+  enabled = (mode != 0) &&
+            openmx_env_flag_at(OPENMX_ENV_DENSITY_GRID_GPU,
+                         openmx_env_flag_at(OPENMX_ENV_SETDENSITY_GPU, SDG_gpu_default_enabled())) &&
+#else
   /* 0 = off, 1 = auto (only when the shared Set_Hamiltonian tables are
      device-resident, so each call stages just the CSR/DM/density buffers),
      2 = always (stage the shared tables per call too) */
@@ -1674,6 +2038,7 @@ static int SDG_local_prepare(OpenMXDensityGpuState *density_state, const OpenMXA
 
   enabled = (mode != 0) &&
             openmx_env_flag_at(OPENMX_ENV_DENSITY_GRID_GPU, openmx_env_flag_at(OPENMX_ENV_SETDENSITY_GPU, 1)) &&
+#endif /* OPENMX_GPU_HIP */
             scf_eigen_lib_flag == GPUSOLVER && SDG_solver_supported(1) &&
             Cnt_switch == 0 && (Cnt_kind == 0 || Cnt_kind == 1) &&
             (SpinP_switch == 0 || SpinP_switch == 1 || SpinP_switch == 3) &&
@@ -1682,6 +2047,35 @@ static int SDG_local_prepare(OpenMXDensityGpuState *density_state, const OpenMXA
   /* No quadrature work, but this rank must not veto the other ranks. */
   if (Matomnum == 0) return 1;
 
+#if OPENMX_GPU_HIP
+  /* Ride on the tables Set_Hamiltonian has already built: probe for
+     them without building (Set_Hamiltonian_MatrixElementsTables_Ready),
+     then for their residency. */
+  my_ready = Set_Hamiltonian_MatrixElementsTables_Ready(density_state->hamiltonian_state, table_kind);
+  if (my_ready) {
+    SetHamiltonianMETables probe;
+    if (!Set_Hamiltonian_GetMatrixElementsTables(density_state->hamiltonian_state, table_kind, &probe) ||
+        !(probe.orbs0_resident && probe.orbs1_resident && probe.nolg_resident && probe.meta_resident))
+      my_ready = 0;
+  }
+  if (!my_ready) {
+    /* the on-the-fly tiles (auto mode only): this rank's Set_Hamiltonian
+       evaluated its orbitals the same way, and Set_Density_Grid_OTF_Possible
+       keeps its gates (the matrix-elements GPU path, at most
+       OPENMX_BAND_GPU_MAX_DEVICE_RANKS ranks per device,
+       OPENMX_DENSITY_GRID_ONTHEFLY) */
+    if (mode != 1 || !Set_Density_Grid_OTF_Possible(density_state->hamiltonian_state, atomic, table_kind)) return 0;
+    if (!c->otf) {
+      SDG_local_free(density_state);
+      c->otf = 1;
+    }
+    c->spin_count = spin_count;
+    c->cnt_kind = table_kind;
+    return 1;
+  }
+
+  if (c->otf) SDG_local_free(density_state); /* back from the on-the-fly mode to the CSR */
+#else
   /* Mode 1 rides on the tables Set_Hamiltonian has already built.  Asking
      Set_Hamiltonian_GetMatrixElementsTables below would lazily BUILD the
      multi-GiB host tables on every rank whose Set_Hamiltonian ran on the
@@ -1736,6 +2130,7 @@ static int SDG_local_prepare(OpenMXDensityGpuState *density_state, const OpenMXA
   }
 
   if (c->otf) SDG_local_free(density_state); /* switching auto OTF to forced CSR */
+#endif /* OPENMX_GPU_HIP */
   if (c->unavailable) return 0;
 
   if (c->ready && (c->spin_count != spin_count || c->cnt_kind != table_kind)) {
@@ -1756,19 +2151,33 @@ static int SDG_local_prepare(OpenMXDensityGpuState *density_state, const OpenMXA
 
   if (c->output_count == 0) return 0;
 
+#if OPENMX_GPU_HIP
+  /* the per-call staging of the multi-GiB orbital tables is not done here:
+     engage only when the shared tables live on the device */
+  if (!(c->t.orbs0_resident && c->t.orbs1_resident && c->t.nolg_resident && c->t.meta_resident)) {
+#else
   /* In auto mode the per-call staging of the multi-GiB orbital tables is
      slower than the single-owner service, so engage only when the shared
      tables already live on the device (Set_Hamiltonian residency). */
   if (mode == 1 &&
       !(c->t.orbs0_resident && c->t.orbs1_resident && c->t.nolg_resident && c->t.meta_resident)) {
+#endif
     return 0;
   }
 
   c->node_ranks = node_ranks > 0 ? node_ranks : 1;
   reserve_bytes = openmx_env_mib_bytes_at(OPENMX_ENV_DENSITY_GRID_GPU_RESERVE_MB, 256);
+#if OPENMX_GPU_HIP
+  if (c->d_out_ptr != NULL) {
+    int device;
+    if (hipGetDevice(&device) != hipSuccess) return 0;
+    if (device != c->device_id) SDG_local_delete_device(c);
+  }
+#else
   if (c->device_resident && acc_get_device_num(acc_device_nvidia) != c->device_id)
     SDG_local_delete_device(c);
-  if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) {
+#endif
+  if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != OPENMX_GPU_SUCCESS) {
     *vote_need = SIZE_MAX;  /* the stage cannot be planned on this device */
     return 0;
   }
@@ -1782,18 +2191,39 @@ static int SDG_local_prepare(OpenMXDensityGpuState *density_state, const OpenMXA
   return 1;
 }
 
+#if OPENMX_GPU_HIP
+/* Every rank enters this when the eigensolver runs on the GPU -- the
+   ranks that take the CSR kernel, the on-the-fly ranks, empty partitions
+   and the ranks whose preparation failed alike -- and none enters a
+   collective otherwise: Input and DFT_GPU_DeviceInit set
+   scf_eigen_lib_flag identically on every rank (a device failure on any
+   rank demotes all of them).  The budget's denominator is the number of
+   ranks sharing the device (openmx_gpu_ranks_per_device_noncollective,
+   no communication), not of the node as in the NVIDIA version.  The
+   CSR ranks' transient device need is published for compatibility
+   (OpenMX_GpuPhaseNeed_Register; this version's Set_Hamiltonian demotes
+   its resident tables on the eigensolvers' memory failures instead of
+   reading it). */
+#else
 /* what the last Set_Density_Grid_GPU_Local_Prepare found, the same on
    every rank: the ranks with atoms, those that declined the distributed
    quadrature, and those among them without space for the minimum compact
    on-the-fly chunk (the largest such need and the smallest payload); host:
    the stage vote sent every rank to the host SIMD quadrature */
 
-
 /* Every rank participates, including OTF ranks, empty partitions and
    ranks whose local preparation failed.  A collective inside the CSR
    builder deadlocks when any other rank reuses a cache or chooses OTF. */
+#endif
 int Set_Density_Grid_GPU_Local_Prepare(OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, int Cnt_kind, int Calc_CntOrbital_ON)
 {
+#if OPENMX_GPU_HIP
+  unsigned long long counts[4], totals[4];
+  size_t need = 0, available = 0, vote_need = 0, vote_budget = 0;
+  int ok, workspace_declined = 0;
+
+  if (scf_eigen_lib_flag != GPUSOLVER) {
+#else
   MPI_Comm node_comm = MPI_COMM_NULL;
   int node_ranks = 1, node_otf = 0, my_otf, ok, myid = 0, grow = 0, ws_declined = 0;
   size_t ws_need = 0, ws_avail = 0, vote_need = 0, vote_budget = 0;
@@ -1806,11 +2236,43 @@ int Set_Density_Grid_GPU_Local_Prepare(OpenMXDensityGpuState *density_state, con
      decisions below must still participate in every collective. */
   if (scf_eigen_lib_flag != GPUSOLVER) {
     Set_Hamiltonian_OnTheFly_SetDensityRanks(density_state->hamiltonian_state, 0);
+#endif
     OpenMX_GpuPhaseNeed_Register("density_grid_local", 0);
     memset(&density_state->census, 0, sizeof(density_state->census));
     return 0;
   }
 
+#if OPENMX_GPU_HIP
+  ok = SDG_local_prepare(density_state, atomic, Cnt_kind, Calc_CntOrbital_ON, openmx_gpu_ranks_per_device_noncollective(),
+                         &vote_need, &vote_budget);
+  if (ok && Matomnum > 0 && density_state->local.otf) {
+    ok = Set_Density_Grid_OTF_Prepare(density_state->hamiltonian_state, atomic, density_state->local.cnt_kind, &need, &available);
+    workspace_declined = !ok && need > available;
+    /* the stage vote of an on-the-fly rank: its arena against the free
+       memory less the reserve (no plan: the stage cannot be planned) */
+    vote_need = (ok || need != 0) ? need : SIZE_MAX;
+    vote_budget = available;
+    /* a declined arena cannot run on this device in pieces: the rank votes
+       host, so no rank enters the capacity recovery (legacy keeps it) */
+    if (workspace_declined) vote_need = SIZE_MAX;
+    if (workspace_declined && 3 <= level_stdout) {
+      int myid;
+      MPI_Comm_rank(mpi_comm_level1, &myid);
+      fprintf(stderr, "<Set_Density_Grid> rank %d: %.1f MiB of on-the-fly workspace needed, "
+              "%.1f MiB available; declining distributed GPU quadrature\n",
+              myid, (double)need / 1048576.0, (double)available / 1048576.0);
+      fflush(stderr);
+    }
+  }
+
+  /* The census rides along with the existing phase-need reduction.  All
+     ranks participate regardless of their local path or stdout level. */
+  counts[0] = (density_state->local.ready && !density_state->local.otf) ? (unsigned long long)density_state->local.extra_bytes : 0ULL;
+  counts[1] = Matomnum > 0 ? 1ULL : 0ULL;
+  counts[2] = Matomnum > 0 && !ok ? 1ULL : 0ULL;
+  counts[3] = (unsigned long long)workspace_declined;
+  MPI_Allreduce(counts, totals, 4, MPI_UNSIGNED_LONG_LONG, MPI_SUM, mpi_comm_level1);
+#else
   MPI_Comm_rank(mpi_comm_level1, &myid);
   MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm);
   MPI_Comm_size(node_comm, &node_ranks);
@@ -1877,9 +2339,21 @@ int Set_Density_Grid_GPU_Local_Prepare(OpenMXDensityGpuState *density_state, con
     extremes[1] = ws_declined ? ULLONG_MAX - (unsigned long long)ws_avail : 0ULL;
     MPI_Allreduce(extremes, worst, 2, MPI_UNSIGNED_LONG_LONG, MPI_MAX, mpi_comm_level1);
   }
+#endif /* OPENMX_GPU_HIP */
   OpenMX_GpuPhaseNeed_Register("density_grid_local", (size_t)totals[0]);
   density_state->census.atom_ranks = (int)totals[1];
   density_state->census.declined = (int)totals[2];
+#if OPENMX_GPU_HIP
+  density_state->census.workspace_declined = (int)totals[3];
+
+  /* The stage vote, the last collective of the preparation (every rank of a
+     GPU run reaches it): the distributed quadrature's device working set on
+     this rank (the CSR staging of the call, or an on-the-fly rank's arena)
+     against what its admission allows. After a host decision every rank
+     declines, and Set_Density_Grid skips the all-rank on-the-fly mode, the
+     one-rank service and the capacity recovery as well
+     (Set_Density_Grid_GPU_Local_StageOnHost). */
+#else
   density_state->census.ws_declined = (int)totals[3];
   density_state->census.ws_need = worst[0];
   density_state->census.ws_avail = totals[3] ? ULLONG_MAX - worst[1] : 0ULL;
@@ -1891,6 +2365,7 @@ int Set_Density_Grid_GPU_Local_Prepare(OpenMXDensityGpuState *density_state, con
      After a host decision every rank declines, and Set_Density_Grid skips
      the one-rank service and the capacity recovery as well
      (Set_Density_Grid_GPU_Local_StageOnHost). */
+#endif
   density_state->census.host = OpenMX_HostSimdStageOnHost("Set_Density_Grid", vote_need, vote_budget);
   if (density_state->census.host) ok = 0;
   return ok;
@@ -1903,6 +2378,11 @@ int Set_Density_Grid_GPU_Local_StageOnHost(OpenMXDensityGpuState *density_state)
   return density_state->census.host;
 }
 
+#if OPENMX_GPU_HIP
+/* No collectives here.  path 1 is the single-owner service; path 2 lets
+   capable ranks use the GPU while declined ranks use the original CPU loop.
+   failed counts runtime GPU failures on ranks with atoms. */
+#else
 /* The census was reduced by Prepare, so every rank makes the same choice
    without another collective.  Memory pressure must not funnel all atoms
    through a single-owner service, nor discard useful distributed GPU work
@@ -1925,8 +2405,46 @@ int Set_Density_Grid_GPU_Local_KeepDistributed(OpenMXDensityGpuState *density_st
    without a device path for a call (orbital optimization, an unsupported
    solver) take the service or the CPU loop silently, as designed.  No
    collectives; every rank keeps the same state. */
+#endif /* OPENMX_GPU_HIP */
 void Set_Density_Grid_GPU_Local_Report(OpenMXDensityGpuState *density_state, int path, int failed)
 {
+#if OPENMX_GPU_HIP
+  const int workspace = density_state->census.workspace_declined;
+  const int cpu = (path == 2 ? density_state->census.declined : 0) + failed;
+  int myid;
+
+  if (workspace == 0 && cpu == 0) {
+    density_state->last_path = -1;
+    return;
+  }
+  if (level_stdout < 2) return;
+  if (path == density_state->last_path && cpu == density_state->last_cpu && workspace == density_state->last_workspace && failed == density_state->last_failed) return;
+  density_state->last_path = path;
+  density_state->last_cpu = cpu;
+  density_state->last_workspace = workspace;
+  density_state->last_failed = failed;
+  MPI_Comm_rank(mpi_comm_level1, &myid);
+  if (myid != Host_ID) return;
+
+  if (path == 1) {
+    printf("<Set_Density_Grid> %d of %d rank(s) with atoms lack on-the-fly workspace; "
+           "the one-rank GPU service integrates the density\n", workspace, density_state->census.atom_ranks);
+  }
+  else {
+    printf("<Set_Density_Grid> CPU loop on %d of %d rank(s) with atoms "
+           "(%d declined local GPU preparation, %d lacked on-the-fly workspace, %d failed on the device)\n",
+           cpu, density_state->census.atom_ranks, path == 2 ? density_state->census.declined : 0, workspace, failed);
+  }
+  fflush(stdout);
+}
+
+/* 1 when the last local preparation of this rank chose the on-the-fly
+   tiles, 0 for the CSR kernel (for the stage profile of Set_Density_Grid.c) */
+int Set_Density_Grid_GPU_Local_OnTheFly(OpenMXDensityGpuState *density_state)
+{
+  return density_state->local.otf;
+}
+#else
   int myid, cpu, other;
   const int ws = density_state->census.ws_declined;
   char what[192] = "";
@@ -1973,7 +2491,6 @@ void Set_Density_Grid_GPU_Local_Report(OpenMXDensityGpuState *density_state, int
   fflush(stdout);
 }
 
-
 typedef struct {
   int mode,spin_count,pair_count;
   size_t output_count,term_count,dm_count,dm_total,total_nolg,total_orbs0,total_orbs1;
@@ -1994,293 +2511,8 @@ typedef struct {
   double *tmpden;
 } SDGKernelInput;
 
-static void SDG_local_range(SDGKernelInput *w,size_t first,size_t last)
-{
-  const int mode=w->mode,fp32=(mode==1),spin_count=w->spin_count;
-  const size_t dm_count=w->dm_count;
-  int *pair_NO0=w->pair_NO0;
-  int *pair_NO1=w->pair_NO1;
-  size_t *pair_h_offset=w->pair_h_offset;
-  size_t *pair_nolg_offset=w->pair_nolg_offset;
-  size_t *pair_orbs0_offset=w->pair_orbs0_offset;
-  size_t *pair_orbs1_offset=w->pair_orbs1_offset;
-  int *nolg_Nc=w->nolg_Nc;
-  Type_Orbs_Grid *orbs0buf=w->orbs0buf;
-  Type_Orbs_Grid *orbs1buf=w->orbs1buf;
-  uint32_t *out_ptr=w->out_ptr;
-  uint32_t *term_pt=w->term_pt;
-  uint32_t *pt_pair=w->pt_pair;
-  double *dm=w->dm;
-  float *dmf=w->dmf;
-  double *tmpden=w->tmpden;
-    if (mode == 2) {
-      /* double-float: the density matrix as hi + lo floats (dmf, dmf + dm_count),
-         every product exact through an FMA, the sum over j compensated, the
-         sums over i and over the pairs in FP64 */
-      {
-#pragma acc parallel loop gang vector_length(128) deviceptr(pair_NO0,pair_NO1,pair_h_offset,pair_nolg_offset,pair_orbs0_offset,pair_orbs1_offset,nolg_Nc,orbs0buf,orbs1buf,out_ptr,term_pt,pt_pair,dm,dmf,tmpden)
-    for (size_t out = first; out < last; out++) {
-      double g0 = 0.0, g1 = 0.0, g2 = 0.0, g3 = 0.0;
-
-#pragma acc loop seq
-      for (uint32_t q = out_ptr[out]; q < out_ptr[out + 1]; q++) {
-        uint32_t pt = term_pt[q];
-        uint32_t pair = pt_pair[pt];
-        int NO0 = pair_NO0[pair];
-        int NO1 = pair_NO1[pair];
-        size_t mat = (size_t)NO0 * (size_t)NO1;
-        size_t base = pair_h_offset[pair];
-        size_t o0 = pair_orbs0_offset[pair] + (size_t)nolg_Nc[pt] * (size_t)NO0;
-        size_t o1 = pair_orbs1_offset[pair] + ((size_t)pt - pair_nolg_offset[pair]) * (size_t)NO1;
-        double e0 = 0.0, e1 = 0.0, e2 = 0.0, e3 = 0.0;
-
-#pragma acc loop seq
-        for (int ii = 0; ii < NO0; ii++) {
-          const double f0 = (double)orbs0buf[o0 + (size_t)ii];
-          int sp;
-#pragma acc loop seq
-          for (sp = 0; sp < spin_count; sp++) {
-            const size_t row = base + (size_t)sp * mat + (size_t)ii * (size_t)NO1;
-            float ts = 0.0f, tc = 0.0f;
-            double t;
-#pragma acc loop seq
-            for (int jj = 0; jj < NO1; jj++) {
-              const float f = orbs1buf[o1 + (size_t)jj];
-              const float hi = dmf[row + (size_t)jj];
-              const float lo = dmf[dm_count + row + (size_t)jj];
-              const float pr = f * hi;
-              const float er = fmaf(f, hi, -pr);
-              const float qq = fmaf(f, lo, er);
-              float u = ts + pr;
-              if (fabsf(ts) >= fabsf(pr)) tc += (ts - u) + pr; else tc += (pr - u) + ts;
-              ts = u;
-              u = ts + qq;
-              if (fabsf(ts) >= fabsf(qq)) tc += (ts - u) + qq; else tc += (qq - u) + ts;
-              ts = u;
-            }
-            t = (double)ts + (double)tc;
-            if (sp == 0) e0 += f0 * t;
-            else if (sp == 1) e1 += f0 * t;
-            else if (sp == 2) e2 += f0 * t;
-            else e3 += f0 * t;
-          }
-        }
-        g0 += e0;
-        if (spin_count >= 2) g1 += e1;
-        if (spin_count == 4) {
-          g2 += e2;
-          g3 += e3;
-        }
-      }
-
-      tmpden[out-first] = g0;
-      if (spin_count >= 2) tmpden[(last-first) + out-first] = g1;
-      if (spin_count == 4) {
-        tmpden[2U * (last-first) + out-first] = g2;
-        tmpden[3U * (last-first) + out-first] = g3;
-      }
-    }
-      }
-    }
-    else if (fp32) {
-      {
-#pragma acc parallel loop gang vector_length(128) deviceptr(pair_NO0,pair_NO1,pair_h_offset,pair_nolg_offset,pair_orbs0_offset,pair_orbs1_offset,nolg_Nc,orbs0buf,orbs1buf,out_ptr,term_pt,pt_pair,dm,dmf,tmpden)
-    for (size_t out = first; out < last; out++) {
-      double g0 = 0.0, g1 = 0.0, g2 = 0.0, g3 = 0.0;
-
-#pragma acc loop seq
-      for (uint32_t q = out_ptr[out]; q < out_ptr[out + 1]; q++) {
-        uint32_t pt = term_pt[q];
-        uint32_t pair = pt_pair[pt];
-        int NO0 = pair_NO0[pair];
-        int NO1 = pair_NO1[pair];
-        size_t mat = (size_t)NO0 * (size_t)NO1;
-        size_t base = pair_h_offset[pair];
-        size_t o0 = pair_orbs0_offset[pair] + (size_t)nolg_Nc[pt] * (size_t)NO0;
-        size_t o1 = pair_orbs1_offset[pair] + ((size_t)pt - pair_nolg_offset[pair]) * (size_t)NO1;
-        float e0 = 0.0f, e1 = 0.0f, e2 = 0.0f, e3 = 0.0f;
-
-#pragma acc loop seq
-        for (int ii = 0; ii < NO0; ii++) {
-          float t0 = 0.0f, t1 = 0.0f, t2 = 0.0f, t3 = 0.0f;
-#pragma acc loop seq
-          for (int jj = 0; jj < NO1; jj++) {
-            float phi1 = orbs1buf[o1 + (size_t)jj];
-            size_t ij = (size_t)ii * (size_t)NO1 + (size_t)jj;
-            t0 += phi1 * dmf[base + ij];
-            if (spin_count >= 2) t1 += phi1 * dmf[base + mat + ij];
-            if (spin_count == 4) {
-              t2 += phi1 * dmf[base + 2U * mat + ij];
-              t3 += phi1 * dmf[base + 3U * mat + ij];
-            }
-          }
-          {
-            float phi0 = orbs0buf[o0 + (size_t)ii];
-            e0 += phi0 * t0;
-            if (spin_count >= 2) e1 += phi0 * t1;
-            if (spin_count == 4) {
-              e2 += phi0 * t2;
-              e3 += phi0 * t3;
-            }
-          }
-        }
-        g0 += (double)e0;
-        if (spin_count >= 2) g1 += (double)e1;
-        if (spin_count == 4) {
-          g2 += (double)e2;
-          g3 += (double)e3;
-        }
-      }
-
-      tmpden[out-first] = g0;
-      if (spin_count >= 2) tmpden[(last-first) + out-first] = g1;
-      if (spin_count == 4) {
-        tmpden[2U * (last-first) + out-first] = g2;
-        tmpden[3U * (last-first) + out-first] = g3;
-      }
-    }
-      }
-    }
-    else {
-#pragma acc parallel loop gang vector_length(128) deviceptr(pair_NO0,pair_NO1,pair_h_offset,pair_nolg_offset,pair_orbs0_offset,pair_orbs1_offset,nolg_Nc,orbs0buf,orbs1buf,out_ptr,term_pt,pt_pair,dm,dmf,tmpden)
-    for (size_t out = first; out < last; out++) {
-      double g0 = 0.0, g1 = 0.0, g2 = 0.0, g3 = 0.0;
-
-#pragma acc loop seq
-      for (uint32_t q = out_ptr[out]; q < out_ptr[out + 1]; q++) {
-        uint32_t pt = term_pt[q];
-        uint32_t pair = pt_pair[pt];
-        int NO0 = pair_NO0[pair];
-        int NO1 = pair_NO1[pair];
-        size_t mat = (size_t)NO0 * (size_t)NO1;
-        size_t base = pair_h_offset[pair];
-        size_t o0 = pair_orbs0_offset[pair] + (size_t)nolg_Nc[pt] * (size_t)NO0;
-        size_t o1 = pair_orbs1_offset[pair] + ((size_t)pt - pair_nolg_offset[pair]) * (size_t)NO1;
-        double e0 = 0.0, e1 = 0.0, e2 = 0.0, e3 = 0.0;
-
-#pragma acc loop seq
-        for (int ii = 0; ii < NO0; ii++) {
-          double t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
-#pragma acc loop seq
-          for (int jj = 0; jj < NO1; jj++) {
-            double phi1 = (double)orbs1buf[o1 + (size_t)jj];
-            size_t ij = (size_t)ii * (size_t)NO1 + (size_t)jj;
-            t0 += phi1 * dm[base + ij];
-            if (spin_count >= 2) t1 += phi1 * dm[base + mat + ij];
-            if (spin_count == 4) {
-              t2 += phi1 * dm[base + 2U * mat + ij];
-              t3 += phi1 * dm[base + 3U * mat + ij];
-            }
-          }
-          {
-            double phi0 = (double)orbs0buf[o0 + (size_t)ii];
-            e0 += phi0 * t0;
-            if (spin_count >= 2) e1 += phi0 * t1;
-            if (spin_count == 4) {
-              e2 += phi0 * t2;
-              e3 += phi0 * t3;
-            }
-          }
-        }
-        g0 += e0;
-        if (spin_count >= 2) g1 += e1;
-        if (spin_count == 4) {
-          g2 += e2;
-          g3 += e3;
-        }
-      }
-
-      tmpden[out-first] = g0;
-      if (spin_count >= 2) tmpden[(last-first) + out-first] = g1;
-      if (spin_count == 4) {
-        tmpden[2U * (last-first) + out-first] = g2;
-        tmpden[3U * (last-first) + out-first] = g3;
-      }
-    }
-    }
-
-}
-
-typedef struct {
-  OpenMXGpuWorkers workers;
-  SDGKernelInput source,device[OPENMX_GPU_WORKERS_MAX];
-  OpenMXGpuReadView input[OPENMX_GPU_WORKERS_MAX][14];
-} SDGLocalWork;
-
-static int SDG_local_worker(void *opaque,int worker,int phase)
-{
-  SDGLocalWork *w=(SDGLocalWork*)opaque;
-  SDGKernelInput *s=&w->source,*d=w->device+worker;
-  size_t first=openmx_gpu_worker_cut(w->workers.items,worker,w->workers.count);
-  size_t last=openmx_gpu_worker_cut(w->workers.items,worker+1,w->workers.count);
-  if (phase==OPENMX_GPU_WORKER_PREPARE) {
-    *d=*s;d->tmpden=NULL;
-    if (!openmx_gpu_read_view(&w->input[worker][0],s->pair_NO0,(s->pair_count)*sizeof(int))) return 0;
-    d->pair_NO0=(int*)w->input[worker][0].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][1],s->pair_NO1,(s->pair_count)*sizeof(int))) return 0;
-    d->pair_NO1=(int*)w->input[worker][1].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][2],s->pair_h_offset,(s->pair_count)*sizeof(size_t))) return 0;
-    d->pair_h_offset=(size_t*)w->input[worker][2].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][3],s->pair_nolg_offset,(s->pair_count)*sizeof(size_t))) return 0;
-    d->pair_nolg_offset=(size_t*)w->input[worker][3].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][4],s->pair_orbs0_offset,(s->pair_count)*sizeof(size_t))) return 0;
-    d->pair_orbs0_offset=(size_t*)w->input[worker][4].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][5],s->pair_orbs1_offset,(s->pair_count)*sizeof(size_t))) return 0;
-    d->pair_orbs1_offset=(size_t*)w->input[worker][5].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][6],s->nolg_Nc,(s->total_nolg)*sizeof(int))) return 0;
-    d->nolg_Nc=(int*)w->input[worker][6].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][7],s->orbs0buf,(s->total_orbs0)*sizeof(Type_Orbs_Grid))) return 0;
-    d->orbs0buf=(Type_Orbs_Grid*)w->input[worker][7].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][8],s->orbs1buf,(s->total_orbs1)*sizeof(Type_Orbs_Grid))) return 0;
-    d->orbs1buf=(Type_Orbs_Grid*)w->input[worker][8].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][9],s->out_ptr,(s->output_count+1)*sizeof(uint32_t))) return 0;
-    d->out_ptr=(uint32_t*)w->input[worker][9].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][10],s->term_pt,(s->term_count)*sizeof(uint32_t))) return 0;
-    d->term_pt=(uint32_t*)w->input[worker][10].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][11],s->pt_pair,(s->term_count)*sizeof(uint32_t))) return 0;
-    d->pt_pair=(uint32_t*)w->input[worker][11].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][12],s->dm,(s->dm_count)*sizeof(double))) return 0;
-    d->dm=(double*)w->input[worker][12].pointer;
-    if (!openmx_gpu_read_view(&w->input[worker][13],s->dmf,(s->dm_total)*sizeof(float))) return 0;
-    d->dmf=(float*)w->input[worker][13].pointer;
-    return cudaMalloc((void**)&d->tmpden,(last-first)*(size_t)s->spin_count*sizeof(double))==cudaSuccess;
-  }
-  if (phase==OPENMX_GPU_WORKER_EXECUTE) SDG_local_range(d,first,last);
-  else if (phase==OPENMX_GPU_WORKER_COMMIT) {
-    for (int spin=0;spin<s->spin_count;spin++)
-      if (!openmx_gpu_copy_device(s->tmpden+(size_t)spin*s->output_count+first,
-          d->tmpden+(size_t)spin*(last-first),(last-first)*sizeof(double))) return 0;
-  } else if (phase==OPENMX_GPU_WORKER_RELEASE) {
-    if (d->tmpden) cudaFree(d->tmpden);
-    for (int i=0;i<14;i++) openmx_gpu_read_view_release(&w->input[worker][i]);
-  }
-  return 1;
-}
-
-static int SDG_local_distribute(SDGKernelInput *input)
-{
-  SDGLocalWork w={0};w.source=*input;
-  openmx_gpu_workers_local(&w.workers,input->output_count);
-  if (w.workers.count<=1) return 0;
-  w.source.pair_NO0=(int*)acc_deviceptr((void*)input->pair_NO0);
-  w.source.pair_NO1=(int*)acc_deviceptr((void*)input->pair_NO1);
-  w.source.pair_h_offset=(size_t*)acc_deviceptr((void*)input->pair_h_offset);
-  w.source.pair_nolg_offset=(size_t*)acc_deviceptr((void*)input->pair_nolg_offset);
-  w.source.pair_orbs0_offset=(size_t*)acc_deviceptr((void*)input->pair_orbs0_offset);
-  w.source.pair_orbs1_offset=(size_t*)acc_deviceptr((void*)input->pair_orbs1_offset);
-  w.source.nolg_Nc=(int*)acc_deviceptr((void*)input->nolg_Nc);
-  w.source.orbs0buf=(Type_Orbs_Grid*)acc_deviceptr((void*)input->orbs0buf);
-  w.source.orbs1buf=(Type_Orbs_Grid*)acc_deviceptr((void*)input->orbs1buf);
-  w.source.out_ptr=(uint32_t*)acc_deviceptr((void*)input->out_ptr);
-  w.source.term_pt=(uint32_t*)acc_deviceptr((void*)input->term_pt);
-  w.source.pt_pair=(uint32_t*)acc_deviceptr((void*)input->pt_pair);
-  w.source.dm=(double*)acc_deviceptr((void*)input->dm);
-  w.source.tmpden=(double*)acc_deviceptr(input->tmpden);
-  /* The caller owns the transient float mapping for this attempt. */
-  w.source.dmf=input->dm_total?(float*)acc_deviceptr(input->dmf):NULL;
-  int ok=openmx_gpu_workers_run(&w.workers,SDG_local_worker,&w,"density-local-CSR");
-  return ok;
-}
+#include "openmx_density_tiles_cuda.h"
+#endif /* OPENMX_GPU_HIP */
 
 int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, double *****CDM, double ***Tmp_Den_Grid)
 {
@@ -2307,6 +2539,158 @@ int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const O
   uint32_t *pt_pair = c->pt_pair;
   double *dm = c->dm;
   double *tmpden = c->tmpden;
+#if OPENMX_GPU_HIP
+  int Mc_AN, spin;
+
+  if (Matomnum == 0) return 1;
+  /* the on-the-fly tiles fill Tmp_Den_Grid themselves (and leave it as
+     they found it when they fail) */
+  if (c->otf) return Set_Density_Grid_OTF_Run(density_state->hamiltonian_state, atomic, c->cnt_kind, CDM, Tmp_Den_Grid);
+
+  if (!c->ready || output_count == 0) return 0;
+  if (!SDG_pack_local_cdm(CDM, dm, dm_count, spin_count)) return 0;
+
+  /* Validate once per geometry; the shared-table invalidation resets this
+     cache together with its CSR. Rewalking every join on the CPU in every
+     SCF step can cost more than the GPU contraction itself. */
+  if (!c->joins_validated) {
+    int max_no1 = 0;
+    for (size_t out=0; out<output_count; out++) {
+      if (out_ptr[out]>out_ptr[out+1] || out_ptr[out+1]>term_count) return 0;
+      for (uint32_t q=out_ptr[out]; q<out_ptr[out+1]; q++) {
+        uint32_t pt=term_pt[q], pair;
+        size_t o0,o1,mat;
+        if (pt>=total_nolg) return 0;
+        pair=pt_pair[pt];
+        if (pair>=(uint32_t)pair_count) return 0;
+        mat=(size_t)pair_NO0[pair]*(size_t)pair_NO1[pair];
+        o0=pair_orbs0_offset[pair]+(size_t)c->t.nolg_Nc[pt]*(size_t)pair_NO0[pair];
+        o1=pair_orbs1_offset[pair]+((size_t)pt-pair_nolg_offset[pair])*(size_t)pair_NO1[pair];
+        if (pair_h_offset[pair]+(size_t)spin_count*mat>dm_count ||
+            o0+(size_t)pair_NO0[pair]>total_orbs0 ||
+            o1+(size_t)pair_NO1[pair]>total_orbs1) return 0;
+        if (max_no1<pair_NO1[pair]) max_no1=pair_NO1[pair];
+      }
+    }
+    c->max_no1 = max_no1;
+    c->joins_validated = 1;
+  }
+
+  {
+    double *dm_host=dm, *tmpden_host=tmpden;
+    int dev=omp_get_default_device();
+    int keep_resident = 0;
+    int status = 1;   /* 0: the double-float kernel ran, 1: the FP64 kernel runs, 2: failure */
+    size_t free_bytes = 0, total_bytes = 0;
+    size_t cap = openmx_env_mib_bytes_at(OPENMX_ENV_DENSITY_GRID_GPU_LOCAL_CACHE_MB, 32);
+
+    if (c->extra_bytes <= cap && cap != 0) {
+      if (c->d_out_ptr != NULL) keep_resident = 1;
+      else if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) == hipSuccess)
+        keep_resident = c->extra_bytes <= free_bytes / 32U / (size_t)c->node_ranks;
+    }
+
+    pair_NO0=(const int*)omp_get_mapped_ptr(pair_NO0,dev);
+    pair_NO1=(const int*)omp_get_mapped_ptr(pair_NO1,dev);
+    pair_h_offset=(const size_t*)omp_get_mapped_ptr(pair_h_offset,dev);
+    pair_nolg_offset=(const size_t*)omp_get_mapped_ptr(pair_nolg_offset,dev);
+    pair_orbs0_offset=(const size_t*)omp_get_mapped_ptr(pair_orbs0_offset,dev);
+    pair_orbs1_offset=(const size_t*)omp_get_mapped_ptr(pair_orbs1_offset,dev);
+    nolg_Nc=(const int*)omp_get_mapped_ptr(nolg_Nc,dev);
+    orbs0buf=(const Type_Orbs_Grid*)omp_get_mapped_ptr(orbs0buf,dev);
+    orbs1buf=(const Type_Orbs_Grid*)omp_get_mapped_ptr(orbs1buf,dev);
+    if (!pair_NO0 || !pair_NO1 || !pair_h_offset || !pair_nolg_offset ||
+        !pair_orbs0_offset || !pair_orbs1_offset || !nolg_Nc || !orbs0buf || !orbs1buf) return 0;
+
+    if (!SDG_local_upload(c)) return 0;
+    out_ptr = c->d_out_ptr;
+    term_pt = c->d_term_pt;
+    pt_pair = c->d_pt_pair;
+    dm = c->d_dm;
+    tmpden = c->d_tmpden;
+    if (hipMemcpy(dm, dm_host, sizeof(double)*dm_count, hipMemcpyHostToDevice) != hipSuccess) {
+      SDG_local_delete_device(c);
+      return 0;
+    }
+
+    /* the double-float kernel splits the device copy of the density
+       matrix in place (the next call uploads it again) */
+    if (sizeof(Type_Orbs_Grid) == sizeof(float) && openmx_grid_precision_df()) {
+      status = Set_Density_Grid_Hip_LocalDensity(output_count, spin_count, c->max_no1, dm_count,
+                                                 out_ptr, term_pt, pt_pair, pair_NO0, pair_NO1,
+                                                 pair_h_offset, pair_nolg_offset, pair_orbs0_offset,
+                                                 pair_orbs1_offset, nolg_Nc, (const float *)orbs0buf,
+                                                 (const float *)orbs1buf, dm, tmpden);
+      if (status == 2) {
+        SDG_local_delete_device(c);
+        return 0;
+      }
+    }
+
+    if (status == 1) {
+#pragma omp target teams distribute parallel for is_device_ptr(pair_NO0,pair_NO1,pair_h_offset,pair_nolg_offset,pair_orbs0_offset,pair_orbs1_offset,nolg_Nc,orbs0buf,orbs1buf,out_ptr,term_pt,pt_pair,dm,tmpden)
+      for (size_t out = 0; out < output_count; out++) {
+        double g0 = 0.0, g1 = 0.0, g2 = 0.0, g3 = 0.0;
+
+        for (uint32_t q = out_ptr[out]; q < out_ptr[out + 1]; q++) {
+          uint32_t pt = term_pt[q];
+          uint32_t pair = pt_pair[pt];
+          int NO0 = pair_NO0[pair];
+          int NO1 = pair_NO1[pair];
+          size_t mat = (size_t)NO0 * (size_t)NO1;
+          size_t base = pair_h_offset[pair];
+          /* orbs0: the central atom's sphere, selected through nolg_Nc */
+          size_t o0 = pair_orbs0_offset[pair] + (size_t)nolg_Nc[pt] * (size_t)NO0;
+          size_t o1 = pair_orbs1_offset[pair] + ((size_t)pt - pair_nolg_offset[pair]) * (size_t)NO1;
+          double e0 = 0.0, e1 = 0.0, e2 = 0.0, e3 = 0.0;
+
+          for (int ii = 0; ii < NO0; ii++) {
+            double t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
+            for (int jj = 0; jj < NO1; jj++) {
+              double phi1 = (double)orbs1buf[o1 + (size_t)jj];
+              size_t ij = (size_t)ii * (size_t)NO1 + (size_t)jj;
+              t0 += phi1 * dm[base + ij];
+              if (spin_count >= 2) t1 += phi1 * dm[base + mat + ij];
+              if (spin_count == 4) {
+                t2 += phi1 * dm[base + 2U * mat + ij];
+                t3 += phi1 * dm[base + 3U * mat + ij];
+              }
+            }
+            {
+              double phi0 = (double)orbs0buf[o0 + (size_t)ii];
+              e0 += phi0 * t0;
+              if (spin_count >= 2) e1 += phi0 * t1;
+              if (spin_count == 4) {
+                e2 += phi0 * t2;
+                e3 += phi0 * t3;
+              }
+            }
+          }
+          g0 += e0;
+          if (spin_count >= 2) g1 += e1;
+          if (spin_count == 4) {
+            g2 += e2;
+            g3 += e3;
+          }
+        }
+
+        tmpden[out] = g0;
+        if (spin_count >= 2) tmpden[output_count + out] = g1;
+        if (spin_count == 4) {
+          tmpden[2U * output_count + out] = g2;
+          tmpden[3U * output_count + out] = g3;
+        }
+      }
+    }
+
+    if (hipMemcpy(tmpden_host,tmpden,sizeof(double)*(size_t)spin_count*output_count,hipMemcpyDeviceToHost) != hipSuccess) {
+      SDG_local_delete_device(c);
+      return 0;
+    }
+    if (!keep_resident) SDG_local_delete_device(c);
+    tmpden=tmpden_host;
+  }
+#else
   float *dmf = NULL;
   int fp32 = 0, mode = 0;
   size_t dm_total = 0;
@@ -2640,6 +3024,7 @@ int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const O
   }
   for (int i=0;i<15;i++) if (created[i]) SDG_acc_delete_if_present(map_host[i],map_bytes[i]);
   free(dmf);
+#endif /* OPENMX_GPU_HIP */
 
   for (spin = 0; spin < spin_count; spin++) {
     for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
@@ -2651,9 +3036,10 @@ int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const O
     }
   }
   return 1;
-
+#if !OPENMX_GPU_HIP
 sdg_map_failure:
   for (int i=0;i<15;i++) if (created[i]) SDG_acc_delete_if_present(map_host[i],map_bytes[i]);
   free(dmf);
   return 0;
+#endif
 }

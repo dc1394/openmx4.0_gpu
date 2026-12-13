@@ -8,6 +8,7 @@ LAPACK/BLAS. This checks control flow, input preservation and numerical results,
 not real cuSOLVER convergence or MPI/GPU execution. --sanitize adds ASan/UBSan.
 """
 
+from native_source import sdk_source
 import argparse
 import os
 from pathlib import Path
@@ -38,6 +39,7 @@ PREFIX = r'''
 #include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "openmx_core_chemical.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -325,7 +327,7 @@ def main():
                         help="LP64 CPU LAPACK/BLAS libraries (default: -llapack -lblas)")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    source = isolate_native_resources((root / "source/Divide_Conquer_LNO.c").read_text())
+    source = isolate_native_resources(sdk_source(root / "source/Divide_Conquer_LNO.c"))
     flags = shlex.split(os.environ.get("CFLAGS", "-O2"))
     if args.sanitize:
         flags += ["-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
@@ -333,7 +335,7 @@ def main():
         harness = Path(directory) / "retry.c"
         binary = Path(directory) / "retry"
         harness.write_text(make_harness(source))
-        subprocess.run([*shlex.split(args.cc), *flags, "-std=c11", str(harness),
+        subprocess.run([*shlex.split(args.cc), *flags, "-std=c11", "-I"+str(root / "source"), str(harness),
                         *shlex.split(args.libs), "-lm", "-o", str(binary)], check=True)
         env = os.environ.copy()
         env.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", BLIS_NUM_THREADS="1")

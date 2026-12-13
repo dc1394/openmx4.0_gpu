@@ -6,6 +6,7 @@ BeginStep. Only MPI and device configuration are stubbed; the precision
 switch is linked from production. No GPU or MPI job is launched.
 --negative-control checks that the former BeginStep ordering fails.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -140,7 +141,7 @@ def main():
     flags = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"] + shlex.split(os.environ.get("CFLAGS", ""))
     with tempfile.TemporaryDirectory(prefix="openmx-refine-policy-") as tmp:
         for filename, prefix, typename, cplx in wrappers:
-            source = (ROOT / "source" / filename).read_text()
+            source = native_source(ROOT / "source" / filename, "HIP")
             state = prefix + "_refine"
             policy = POLICY.replace("STATE", state).replace("CONFIGURE", prefix + "_RefineConfigure")
             policy = policy.replace("ITERATIONS", prefix + "_RefineIterations")
@@ -148,7 +149,7 @@ def main():
             if prefix in ("ClusterCol", "ClusterNonCol", "BandCol", "BandNonCol"):
                 fields = ""
                 if prefix == "BandCol":
-                    fields = "int mgpu_host_dense; struct { int basis_valid; } refine_state; struct { int refined; } *kref; int kref_slots;"
+                    fields = "void *exact_exchange; int mgpu_host_dense; struct { int basis_valid; } refine_state; struct { int refined; } *kref; int kref_slots;"
                 text += f"\ntypedef struct {{ {typename} refine; {fields} }} {prefix}State;\n"
                 text += f"static {prefix}State fixture;\n"
                 policy = policy.replace(state, "fixture.refine")

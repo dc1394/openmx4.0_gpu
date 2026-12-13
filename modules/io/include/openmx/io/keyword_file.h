@@ -31,6 +31,8 @@ int openmx_io_close(OpenMXKeywordFiles* files);
 int openmx_io_depth(const OpenMXKeywordFiles* files);
 /* errors recorded (in any file) since the last open */
 int openmx_io_error_count(const OpenMXKeywordFiles* files);
+/* Unlike the legacy counter, this resets only at the next top-level open. */
+int openmx_io_total_errors(const OpenMXKeywordFiles* files);
 
 int openmx_io_logical(OpenMXKeywordFiles* files, const char* key, int* value, int fallback);
 int openmx_io_int(OpenMXKeywordFiles* files, const char* key, int* value, int fallback);

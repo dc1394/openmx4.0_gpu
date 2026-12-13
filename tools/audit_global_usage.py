@@ -279,7 +279,7 @@ class Unit:
 
 def compile_unit(args):
     clang, flags, source = args
-    unit = Unit(str(source.relative_to(ROOT)))
+    unit = Unit(str(source.resolve().relative_to(ROOT)))
     result = subprocess.run([clang, *flags, "-O0", "-g0", "-S", "-emit-llvm", "-o", "-", str(source)],
                             capture_output=True, text=True)
     if result.returncode or not result.stdout:
@@ -290,19 +290,19 @@ def compile_unit(args):
     return unit
 
 
-def make_variable(name, make_args):
-    out = subprocess.run(["make", "-s", "-C", str(SOURCE), *make_args,
+def make_variable(name, make_args, directory=SOURCE):
+    out = subprocess.run(["make", "-s", "-C", str(directory), *make_args,
                           "--eval=print-%: ; @echo \"$($*)\"", f"print-{name}"],
                          capture_output=True, text=True)
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
-def default_units(make_args):
-    objs = make_variable("OBJS", make_args).split()
+def default_units(make_args, directory=SOURCE):
+    objs = make_variable("OBJS", make_args, directory).split()
     units = []
     for obj in objs:
-        if obj.endswith(".o") and (SOURCE / (obj[:-2] + ".c")).is_file():
-            units.append(SOURCE / (obj[:-2] + ".c"))
+        if obj.endswith(".o") and (directory / (obj[:-2] + ".c")).is_file():
+            units.append(directory / (obj[:-2] + ".c"))
     return sorted(set(units))
 
 
@@ -470,7 +470,7 @@ def markdown(report):
     return "\n".join(lines)
 
 
-def build_report(units, common, globals_index, revision):
+def build_report(units, common, globals_index, revision, hip=False):
     classes = Counter()
     for name in common:
         rec = globals_index.get(name)
@@ -494,10 +494,10 @@ def build_report(units, common, globals_index, revision):
     outside = {}
     analysed_sources = {str(ROOT / u.source) for u in units}
     skip_parts = {"third_party", "build", "__pycache__", "gpusolver2-install", "fftw3-install", "magma-install"}
-    others = [p for p in ROOT.glob("source/**/*") if p.suffix in (".c", ".cu", ".cuh", ".cpp", ".hpp", ".h", ".f90", ".F90", ".f")
+    others = [] if hip else [p for p in ROOT.glob("source/**/*") if p.suffix in (".c", ".cu", ".cuh", ".cpp", ".hpp", ".h", ".f90", ".F90", ".f")
               and p.is_file() and not (skip_parts & set(p.parts)) and p.name != "openmx_common.h"
               and p.name != GLOBALS_TU and str(p) not in analysed_sources]
-    others += [p for p in ROOT.glob("core/**/*") if p.suffix in (".cpp", ".hpp", ".h", ".cu") and p.is_file()
+    others += [] if hip else [p for p in ROOT.glob("core/**/*") if p.suffix in (".cpp", ".hpp", ".h", ".cu") and p.is_file()
                and not (skip_parts & set(p.parts))]
     texts = {}
     for p in others:
@@ -540,11 +540,15 @@ def build_report(units, common, globals_index, revision):
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from update_env_registry import scan_sources
-        # Retain this audit's documented CUDA/C translation-unit scope.
-        # Registry generation and its sync test independently cover HIP.
-        for name, use in scan_sources(SOURCE, include_hip=False).items():
+        if hip:
+            manifest = json.loads((SOURCE / "backends/hip/sources.json").read_text())
+            selected = set(manifest["shared"] + manifest["integrated_shared"])
+            for group in ("overrides", "integrated_overrides"):
+                selected.update("backends/hip/" + path for path in manifest[group].values())
+        for name, use in scan_sources(SOURCE, include_hip=hip, backend="HIP" if hip else "CUDA").items():
             for file in use["files"]:
-                env[name].add(f"source/{file}")
+                if not hip or file in selected:
+                    env[name].add(f"source/{file}")
     except ImportError:
         pass
     functions.sort(key=lambda f: (-f["objects"], f["unit"], f["name"]))
@@ -573,7 +577,8 @@ def build_report(units, common, globals_index, revision):
         "environment names missing from the registry": len(unregistered_env),
     }
     return {
-        "scope": "global-state usage of the C translation units of the NVIDIA build",
+        "scope": ("global-state usage of the C translation units of the HIP build" if hip else
+                  "global-state usage of the C translation units of the NVIDIA build"),
         "revision": revision,
         "summary": summary,
         "classes": dict(classes),
@@ -620,19 +625,39 @@ def main():
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--baseline-output", type=Path, help="also write the gate baseline (edges, statics, env, module globals) without the per-function detail")
     parser.add_argument("--check-no-new", action="store_true", help="fail when the report adds edges, statics or env variables to the baseline")
+    parser.add_argument("--hip-source", type=Path, help="audit the HIP Makefile C sources in a prepared native/source projection")
     parser.add_argument("--units", type=Path, help="file with one source path per line (default: the Makefile's C objects)")
-    parser.add_argument("--make-arg", action="append", default=["GEMMUL8_GPU_ARCH=120"], help="make variable for reading the Makefile (repeatable)")
+    parser.add_argument("--make-arg", action="append", default=[], help="make variable for reading the Makefile (repeatable)")
     parser.add_argument("--nvhpc-include", type=Path, help="NVHPC compilers/include (default: from the Makefile)")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     parser.add_argument("flags", nargs=argparse.REMAINDER, help="extra compiler flags after --")
     args = parser.parse_args()
+    if not any(arg.startswith("GEMMUL8_GPU_ARCH=") for arg in args.make_arg):
+        args.make_arg.append("GEMMUL8_GPU_ARCH=" + ("gfx942" if args.hip_source else "120"))
     extra = args.flags[1:] if args.flags[:1] == ["--"] else args.flags
     with tempfile.TemporaryDirectory(prefix="openmx-global-usage-") as tempdir:
-        flags = default_flags(args.make_arg, args.nvhpc_include, tempdir) + extra
+        if args.hip_source:
+            if args.markdown:
+                parser.error("--markdown describes a full build. It includes NVIDIA-specific references.")
+            if args.units:
+                parser.error("--hip-source and --units are mutually exclusive")
+            stage = args.hip_source.absolute()
+            flags = ["-std=gnu11", "-fopenmp", "-D__HIP_PLATFORM_AMD__", "-I" + str(stage),
+                     "-I" + str(SOURCE / "third_party/fftw3/api"), *extra]
+            manifest = SOURCE / "backends/hip"
+            if (stage / "Makefile").resolve() != manifest / "Makefile":
+                parser.error("prepare the HIP build projection before auditing its C sources")
+            flags += ["-I" + str(ROOT / "core/include"), "-Wno-error=implicit-function-declaration"]
+            units = default_units(args.make_arg, stage)
+            for unit in units:
+                if (SOURCE / unit.name).is_file() and unit.resolve() != SOURCE / unit.name:
+                    parser.error(f"stale HIP source projection for {unit.name}")
+        else:
+            flags = default_flags(args.make_arg, args.nvhpc_include, tempdir) + extra
         if args.units:
             units = [ROOT / line.strip() if not line.startswith("/") else Path(line.strip())
                      for line in args.units.read_text().splitlines() if line.strip()]
-        else:
+        elif not args.hip_source:
             units = default_units(args.make_arg)
         if not units:
             parser.exit(1, "no translation units found; pass --units\n")
@@ -645,11 +670,11 @@ def main():
     common, globals_index = analyse(results)
     if not common:
         parser.exit(1, f"{GLOBALS_TU} was not analysed; cannot classify the common-header objects\n")
-    report = build_report(results, common, globals_index, revision)
+    report = build_report(results, common, globals_index, revision, hip=bool(args.hip_source))
     failed = [u for u in results if u.error]
     for u in failed:
         print(f"not analysed: {u.source}: {u.error}", file=sys.stderr)
-    status = 0
+    status = int(bool(failed))
     if args.baseline:
         baseline = json.loads(args.baseline.read_text())
         report["added"] = gate(report, baseline)

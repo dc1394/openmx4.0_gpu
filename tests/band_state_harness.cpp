@@ -55,6 +55,8 @@ static void openmx_gemmul8TrimWorkspaces(){external_workspace_drains++;}
 static void refine_check(int status,const char* message){check(status==0,message);}
 #define wait_cudafunc(status) refine_check(status,"CUDA operation")
 #define wait_hipfunc(status) refine_check(status,"HIP operation")
+static int OpenMXGpuGetLastError(){return 0;}
+#define OpenMXGpuWait(status) refine_check(status,"GPU operation")
 #define OpenMXBlasWait(status) refine_check(status,"BLAS operation")
 #define OpenMXSolverWait(status) refine_check(status,"solver operation")
 #include "band_state.inc"

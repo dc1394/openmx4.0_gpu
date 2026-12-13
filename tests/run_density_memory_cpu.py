@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check production CSR admission budgets, including transient FP32/DF images."""
+from native_source import native_source
 import os
 from pathlib import Path
 import re
@@ -8,7 +9,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / 'source/Set_Density_Grid_GPU.c').read_text()
+source = native_source(root / 'source/Set_Density_Grid_GPU.c')
 header = (root / 'source/openmx_common.h').read_text()
 
 

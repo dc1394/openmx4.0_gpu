@@ -51,6 +51,7 @@
 */
 #include "eigen_refine_gpu.h"
 #include "openmx_env.h"
+#include "openmx_gpu_error.h"
 #include "openmx_native_resources.h"
 #include "openmx_precision.h"
 #include "openmx_stdout_level.h"
@@ -114,18 +115,18 @@ constexpr int kThreads = 256;
 void refine_check(hipError_t status, const char *what)
 {
     if (status != hipSuccess) {
-        fprintf(stderr, "eigen_refine_gpu: %s: %s\n", what, hipGetErrorString(status));
-        fflush(stderr);
-        MPI_Abort(MPI_COMM_WORLD, 1);
+        char message[512];
+        snprintf(message, sizeof(message), "eigen_refine_gpu: %s: %s", what, hipGetErrorString(status));
+        openmx_gpu_fatal(message, __FILE__, __LINE__);
     }
 }
 
 void refine_check_blas(hipblasStatus_t status, const char *what)
 {
     if (status != HIPBLAS_STATUS_SUCCESS) {
-        fprintf(stderr, "eigen_refine_gpu: %s: hipBLAS status %d\n", what, (int)status);
-        fflush(stderr);
-        MPI_Abort(MPI_COMM_WORLD, 1);
+        char message[512];
+        snprintf(message, sizeof(message), "eigen_refine_gpu: %s: hipBLAS status %d", what, (int)status);
+        openmx_gpu_fatal(message, __FILE__, __LINE__);
     }
 }
 

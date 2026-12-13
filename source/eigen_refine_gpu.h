@@ -67,6 +67,7 @@ typedef struct {
                               (NULL when every column is refined) */
     void   *own;           /* their allocation when the FP32 scratch has no room */
     int     products_ready; /* a warm prepare left the first step's products G in b1 and S in b2 */
+    double  anorm;         /* spectral radius from this state's prepare */
     double  delta_cold;    /* delta of the first refinement step after the latest FP32 solve: a warm start's floor */
     OpenMXNativeResources *resources; /* borrowed from the calling calculation */
 } EigenRefineState;
@@ -107,6 +108,9 @@ typedef struct {
    *ratio receives the ratio when the default applied, else 0; reports the
    decision on stdout when verbose.  Called on the root rank only. */
 int openmx_eigen_refine_configure(int cplx, int verbose, int *ratio);
+
+/* Minimum matrix order is opt-in on CUDA and defaults to 1000 on HIP. */
+int openmx_eigen_refine_size_ok(int n);
 
 /* OPENMX_EIGEN_REFINE_UNTIL (printed NormRD, 0 = off); OPENMX_EIGEN_REFINE_WARM
    (default 1); OPENMX_EIGEN_REFINE_WARM_BAND (the band solvers, default 1);

@@ -17,6 +17,8 @@ import sys
 import tempfile
 import unittest
 
+from native_source import native_source, select_backend
+
 
 ROOT = Path(__file__).resolve().parents[1]
 PREPARE = ROOT / "tools" / "prepare_build.py"
@@ -65,6 +67,11 @@ class UnifiedBuildTest(unittest.TestCase):
                 source = HIP / overrides[relative] if relative in overrides else ROOT / "source" / relative
                 self.assertTrue(source.is_file(), f"missing imported AMD source: {source}")
                 self.assertEqual(digest(source), expected)
+        for name, expected in self.manifest["archived_sha256"].items():
+            with self.subTest(archived=name):
+                self.assertEqual(digest(ROOT / "source/legacy" / name), expected)
+                for stage in self.stages.values():
+                    self.assertFalse((stage / name).exists())
         for relative, imported in self.manifest["auxiliary"].items():
             with self.subTest(auxiliary=relative):
                 original = HIP / imported
@@ -165,6 +172,46 @@ class UnifiedBuildTest(unittest.TestCase):
             self.assertFalse((stage / "elpa-2018.05.001").exists())
             self.assertFalse((stage / "elpa1.f90").exists())
             self.assertTrue((stage / "openmx_elpa_cpu.c").is_file())
+
+    def test_shared_drivers_in_both_projections(self):
+        # Keep these in both builds even if an entry disappears from the manifest.
+        drivers = (
+            "Band_DFT_Col", "Band_DFT_NonCol", "Cluster_DFT_Col", "Cluster_DFT_NonCol",
+            "DFT", "Divide_Conquer", "Divide_Conquer_LNO", "Force", "Krylov",
+            "Set_Density_Grid", "Set_Density_Grid_GPU", "Set_Hamiltonian", "Set_Nonlocal",
+            "Set_Orbitals_Grid", "Set_ProExpn_VNA", "Set_XC_Grid", "Total_Energy_GPU",
+            "gpusolver_Syevd", "gpusolver_Syevdx",
+        )
+        for driver in drivers:
+            name = driver + ".c"
+            self.assertIn(name, self.manifest["integrated_shared"])
+            original = ROOT / "source" / name
+            for backend, stage in self.stages.items():
+                with self.subTest(driver=name, backend=backend):
+                    self.assertEqual((stage / name).resolve(), original)
+                    self.assertEqual(native_source(stage / name, backend), native_source(original, backend))
+
+    def test_source_checks_preserve_unrelated_conditionals(self):
+        sample = """#if OPENMX_GPU_HIP
+#ifdef TUNING
+hip
+#endif
+#elif OPENMX_GPU_CUDA
+cuda
+#else
+host
+#endif
+#if !OPENMX_GPU_HIP
+#if OPENMX_GPU_CUDA
+cuda2
+#endif
+#endif
+"""
+        self.assertEqual(select_backend(sample, "HIP"), "#ifdef TUNING\nhip\n#endif\n")
+        self.assertEqual(select_backend(sample, "CUDA"), "cuda\ncuda2\n")
+        self.assertEqual(select_backend(sample, "CPU"), "host\n")
+        with self.assertRaises(ValueError):
+            select_backend("#if OPENMX_GPU_HIP\n", "HIP")
 
     def test_hip_compatibility_headers_do_not_shadow_cuda(self):
         headers = [name for name, source in self.manifest["overrides"].items()
@@ -399,6 +446,8 @@ class UnifiedBuildTest(unittest.TestCase):
                                            env={**os.environ, "LC_ALL": "C"})
                 self.assertEqual(completed.returncode, 0, completed.stderr)
                 recipes = completed.stdout
+                for target in ("openmx", "openmx_gpu_dm", "openmx_md_gpu", "Set_Density_Grid_GPU"):
+                    self.assertIn(f"-MMD -MP -MF {target}.d -MT {target}.o", recipes)
                 self.assertIn("-c openmx.c", recipes)
                 self.assertIn("openmx_gpu_dm.cu", recipes)
                 md_recipe = next(line for line in recipes.splitlines() if "-c openmx_md_gpu.cu " in line)

@@ -34,6 +34,7 @@ This checks the control flow and the numbers, not HIP or GEMMul8.
 --sanitize adds ASan/UBSan.
 """
 
+from native_source import sdk_source
 import argparse
 import os
 from pathlib import Path
@@ -538,7 +539,7 @@ def main():
                         help="LP64 CPU LAPACK/BLAS libraries (default: -llapack -lblas)")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    source = isolate_native_resources((root / "source/Krylov.c").read_text(), "HIP")
+    source = isolate_native_resources(sdk_source(root / "source/Krylov.c", "HIP"), "HIP")
     flags = shlex.split(os.environ.get("CFLAGS", "-O2"))
     if args.sanitize:
         flags += ["-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"]

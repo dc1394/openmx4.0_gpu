@@ -12,10 +12,6 @@
 
 #define  measure_time   0
 
-/* thread-private scratch length of the device spherical Bessel evaluation;
-   matches asize_lmax+10 of the host Spherical_Bessel.c */
-#define  SETNL_SB_ARR   40
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,7 +24,6 @@
 #include <sys/time.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <openacc.h>
 #include "openmx_common.h"
 #include "openmx_env.h"
 #include "openmx_core_radial.h"
@@ -40,26 +35,24 @@
 #include "openmx_projector_exchange.h"
 #include "openmx_solver_workspace.h"
 #include <omp.h>
-#include "set_cuda_default_device_from_local_rank.h"
+#include "openmx_gpu_error.h"
+#include "openmx_nonlocal_device.h"
+#include "openmx_nonlocal_entry.h"
+#include "openmx_nonlocal_radial.h"
 
 #ifdef kcomp
 static double NLRF_BesselF(const OpenMXReciprocalViews *reciprocal, int Gensi, int L, int so, double R);
-static void Nonlocal0(const OpenMXAtomicViews *atomic, const OpenMXReciprocalViews *reciprocal, double *****HNL, double ******DS_NL, const OpenMXElectronicViews *electronic, OpenMXSolverInvocation *scratch);
 static void Multiply_DS_NL(const OpenMXAtomicViews *atomic, int Mc_AN, int Mj_AN, int k, int kl,
                            int Cwan, int Hwan, int wakg, const OpenMXSolverComplexTensor *NLH, const OpenMXElectronicViews *electronic);
 #else
 inline double NLRF_BesselF(const OpenMXReciprocalViews *reciprocal, int Gensi, int L, int so, double R);
-inline void Nonlocal0(const OpenMXAtomicViews *atomic, const OpenMXReciprocalViews *reciprocal, double *****HNL, double ******DS_NL, const OpenMXElectronicViews *electronic, OpenMXSolverInvocation *scratch);
 inline void Multiply_DS_NL(const OpenMXAtomicViews *atomic, int Mc_AN, int Mj_AN, int k, int kl,
                            int Cwan, int Hwan, int wakg, const OpenMXSolverComplexTensor *NLH, const OpenMXElectronicViews *electronic);
 #endif
 
 static void SetNonlocal_AbortWithMessage(const char *message)
 {
-  fprintf(stderr,"%s\n",message);
-  fflush(stderr);
-  if (openmx_gpu_worker_device()>=0) exit(EXIT_FAILURE);
-  MPI_Abort(mpi_comm_level1,1);
+  openmx_gpu_fatal(message, __FILE__, __LINE__);
 }
 
 static size_t SetNonlocal_CheckedAddCount(size_t a, size_t b, const char *label)
@@ -132,19 +125,6 @@ static size_t SetNonlocal_ArenaOff(size_t *pos, size_t bytes)
 
   *pos = (off + bytes + 511U) & ~(size_t)511U;
   return off;
-}
-
-/* one shot; the caller shrinks the request or falls back to the host */
-static void *SetNonlocal_ArenaTry(size_t bytes)
-{
-  void *arena = acc_malloc(bytes);
-
-  if (arena == NULL) {
-    /* our own freelist may hoard mismatched freed blocks */
-    if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
-    arena = acc_malloc(bytes);
-  }
-  return arena;
 }
 
 static void SetNonlocal_ValidateGlobalState(const OpenMXAtomicViews *atomic, const OpenMXReciprocalViews *reciprocal)
@@ -256,123 +236,27 @@ static void SetNonlocal_ValidateGlobalState(const OpenMXAtomicViews *atomic, con
    communication, mult = the local products) */
 static int SetNonlocal_ProfileEnabled(void)
 {
-  return openmx_env_flag_at(OPENMX_ENV_BAND_PROFILE, 0);
+    return openmx_env_flag_at(OPENMX_ENV_BAND_PROFILE, 0);
 }
 
-static int SetNonlocalUseOpenACC(void)
+static int SetNonlocalUseDevice(void)
 {
-  /* opt out with OPENMX_SETNL_OPENACC=0 (falls back to the OpenMP CPU path) */
-  if (!openmx_env_flag_at(OPENMX_ENV_SETNL_OPENACC, 1)) return 0;
-  return scf_eigen_lib_flag == GPUSOLVER;
+  if (scf_eigen_lib_flag != GPUSOLVER) return 0;
+#if OPENMX_GPU_HIP
+  return openmx_env_flag_at(OPENMX_ENV_SETNL_OPENMP, 1);
+#else
+  return openmx_env_flag_at(OPENMX_ENV_SETNL_OPENACC, 1);
+#endif
 }
 
 #include "openmx_nonlocal_cpu.h"
 #include "openmx_integral_pairs.h"
 
-#pragma acc routine seq
-static void SetNL_capacity_bessel(double x,int lmax,double *sbv,double *dsbv)
-{
-    double tsb[SETNL_SB_ARR];int n,m,nmax;
-    double invx,vsb0,vsb1,vsb2,vsbi=0,j0,j1,sf,tmp,si,co,ix;
-              nmax = lmax + (int)(1.5*x) + 10;
-              if (nmax<30) nmax = 30;
-
-              if (0.0 < x){
-
-                invx = 1.0/x;
-                vsb0 = 0.0;
-                vsb1 = 1.0e-14;
-
-                for ( n=nmax-1; (lmax+2)<n; n-- ){
-                  vsb2 = (2.0*(double)n + 1.0)*invx*vsb1 - vsb0;
-                  if (0.0<(vsb2-1.0e+250)){
-                    tmp = 1.0/vsb2;
-                    vsb1 *= tmp;
-                    vsb2 = 1.0;
-                  }
-                  vsbi = vsb0;
-                  vsb0 = vsb1;
-                  vsb1 = vsb2;
-                }
-
-                n = lmax + 3;
-                tsb[n-1] = vsb1;
-                tsb[n  ] = vsb0;
-                tsb[n+1] = vsbi;
-
-                tmp = tsb[n-1];
-                tsb[n-1] /= tmp;
-                tsb[n  ] /= tmp;
-
-                for ( n=lmax+2; 0<n; n-- ){
-                  tsb[n-1] = (2.0*(double)n + 1.0)*invx*tsb[n] - tsb[n+1];
-                  if (1.0e+250<tsb[n-1]){
-                    tmp = tsb[n-1];
-                    for (m=n-1; m<=lmax+1; m++){
-                      tsb[m] /= tmp;
-                    }
-                  }
-                }
-
-                si = sin(x);
-                co = cos(x);
-                ix = 1.0/x;
-                j0 = si*ix;
-                j1 = si*ix*ix - co*ix;
-
-                if (fabs(tsb[1])<fabs(tsb[0])) sf = j0/tsb[0];
-                else                           sf = j1/tsb[1];
-
-                for ( n=0; n<=lmax+1; n++ ){
-                  sbv[n] = tsb[n]*sf;
-                }
-
-                dsbv[0] = co*ix - si*ix*ix;
-                for ( n=1; n<=lmax; n++ ){
-                  dsbv[n] = ( (double)n*sbv[n-1] - ((double)n+1.0)*sbv[n+1] )/(2.0*(double)n + 1.0);
-                }
-              }
-
-              else{
-                for ( n=0; n<=lmax+1; n++ ){
-                  sbv[n] = 0.0;
-                }
-                sbv[0] = 1.0;
-
-                dsbv[0] = 0.0;
-                for ( n=1; n<=lmax; n++ ){
-                  dsbv[n] = ( (double)n*sbv[n-1] - ((double)n+1.0)*sbv[n+1] )/(2.0*(double)n + 1.0);
-                }
-              }
-
-}
-typedef struct {int lmax,l,diag,rf,nlrf;double radius;} SetNLCapacityRow;
-typedef struct {int grid;double step;} SetNLCapacityParameters;
-static void SetNL_capacity_kernel(size_t first,size_t rows,const void *parameters,void *const v[],int gpu)
-{
-    (void)first;const SetNLCapacityParameters p=*(const SetNLCapacityParameters*)parameters;
-    const int grid=p.grid;const double step=p.step;
-    const SetNLCapacityRow *row=v[0];const double *norm=v[1],*rf=v[2],*nlrf=v[3];double *out=v[4],*deriv=v[5];
-#pragma acc parallel loop gang deviceptr(row,norm,rf,nlrf,out,deriv) if(gpu)
-    for(size_t r=0;r<rows;r++) {
-        const SetNLCapacityRow q=row[r];double sum=0,gradient=0;
-#pragma acc loop vector reduction(+:sum,gradient)
-        for(int i=0;i<grid;i++) {
-            double sb[SETNL_SB_ARR],dsb[SETNL_SB_ARR];
-            SetNL_capacity_bessel(norm[i]*q.radius,q.lmax,sb,dsb);
-            double factor=(i==0 || i==grid-1?.5:1)*step*norm[i]*norm[i]*rf[q.rf+i];
-            sum+=(factor*sb[q.l])*nlrf[q.nlrf+i];
-            gradient+=(factor*norm[i]*dsb[q.l])*nlrf[q.nlrf+i];
-        }
-        out[r]=sum;deriv[r]=q.diag?0:gradient;
-    }
-}
-
 /*
    Two-phase evaluation of DS_NL:
 
      (1) every radial Fourier integral of every (atom pair, so, LL,
-         basis x projector) combination is reduced in one batched OpenACC
+         basis x projector) combination is reduced in one batched device
          kernel (chunked over pairs to bound device memory), and
 
      (2) the angular assembly (spherical harmonics, Gaunt coefficients and
@@ -383,14 +267,14 @@ static void SetNL_capacity_kernel(size_t first,size_t rows,const void *parameter
    launched one small kernel per (pair, so) with a full re-upload of the
    Bessel tables, which left all but one host thread idle.
 
-   All transient device memory is claimed through one acc_malloc arena so
+   All transient device memory is claimed through one arena so
    that an exhausted device (e.g. many MPI ranks sharing one GPU) never
-   aborts the run: acc_malloc reports NULL, the Bessel chunk is shrunk and
-   retried, and if even the smallest footprint does not fit the function
-   returns 0 and the caller runs the original host path instead.
+   aborts the run: allocation fails, the Bessel chunk is shrunk
+   and retried, and if even the smallest footprint does not fit the
+   function returns 0 and the caller runs the original host path instead.
    Returns 1 when DS_NL was evaluated here.
 */
-static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const OpenMXReciprocalViews *reciprocal, double ******DS_NL,
+static int SetNonlocal_CalcDSNL_Part(int *used_gpu, const OpenMXAtomicViews *atomic, const OpenMXReciprocalViews *reciprocal, double ******DS_NL,
                                          double *Normk_grid,
                                          int basis_l_dim,
                                          int basis_m_dim,
@@ -443,27 +327,27 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
 
   rf_sp_stride = SetNonlocal_CheckedMulCount(
                    SetNonlocal_CheckedMulCount((size_t)basis_l_dim,(size_t)List_YOUSO[24],
-                                               "OpenACC RF species stride"),
-                   (size_t)grid_dim,"OpenACC RF species stride");
-  rf_all_elems = SetNonlocal_CheckedMulCount((size_t)nsp,rf_sp_stride,"OpenACC RF_all elements");
-  (void)SetNonlocal_SizeTToInt(rf_all_elems,"OpenACC RF_all elements");
-  RF_all = (double*)SetNonlocal_MallocArray(rf_all_elems,sizeof(double),"OpenACC RF_all");
+                                               "GPU RF species stride"),
+                   (size_t)grid_dim,"GPU RF species stride");
+  rf_all_elems = SetNonlocal_CheckedMulCount((size_t)nsp,rf_sp_stride,"GPU RF_all elements");
+  (void)SetNonlocal_SizeTToInt(rf_all_elems,"GPU RF_all elements");
+  RF_all = (double*)SetNonlocal_MallocArray(rf_all_elems,sizeof(double),"GPU RF_all");
   memset(RF_all,0,rf_all_elems*sizeof(double));
 
   nlrf_sp_stride = SetNonlocal_CheckedMulCount((size_t)rvps_sum_dim,(size_t)grid_dim,
-                                               "OpenACC NLRF species stride");
+                                               "GPU NLRF species stride");
   nlrf_all_elems = SetNonlocal_CheckedMulCount((size_t)(2*nsp),nlrf_sp_stride,
-                                               "OpenACC NLRF_all elements");
-  (void)SetNonlocal_SizeTToInt(nlrf_all_elems,"OpenACC NLRF_all elements");
-  NLRF_all = (double*)SetNonlocal_MallocArray(nlrf_all_elems,sizeof(double),"OpenACC NLRF_all");
+                                               "GPU NLRF_all elements");
+  (void)SetNonlocal_SizeTToInt(nlrf_all_elems,"GPU NLRF_all elements");
+  NLRF_all = (double*)SetNonlocal_MallocArray(nlrf_all_elems,sizeof(double),"GPU NLRF_all");
   memset(NLRF_all,0,nlrf_all_elems*sizeof(double));
 
-  rf_base_sp = (int*)SetNonlocal_MallocArray((size_t)nsp,sizeof(int),"OpenACC rf_base_sp");
-  nlrf_base_sp = (int*)SetNonlocal_MallocArray((size_t)(2*nsp),sizeof(int),"OpenACC nlrf_base_sp");
+  rf_base_sp = (int*)SetNonlocal_MallocArray((size_t)nsp,sizeof(int),"GPU rf_base_sp");
+  nlrf_base_sp = (int*)SetNonlocal_MallocArray((size_t)(2*nsp),sizeof(int),"GPU nlrf_base_sp");
   for (w=0; w<nsp; w++){
-    rf_base_sp[w] = SetNonlocal_SizeTToInt((size_t)w*rf_sp_stride,"OpenACC rf base");
-    nlrf_base_sp[w] = SetNonlocal_SizeTToInt((size_t)w*nlrf_sp_stride,"OpenACC nlrf base");
-    nlrf_base_sp[nsp+w] = SetNonlocal_SizeTToInt(((size_t)nsp+w)*nlrf_sp_stride,"OpenACC nlrf base");
+    rf_base_sp[w] = SetNonlocal_SizeTToInt((size_t)w*rf_sp_stride,"GPU rf base");
+    nlrf_base_sp[w] = SetNonlocal_SizeTToInt((size_t)w*nlrf_sp_stride,"GPU nlrf base");
+    nlrf_base_sp[nsp+w] = SetNonlocal_SizeTToInt(((size_t)nsp+w)*nlrf_sp_stride,"GPU nlrf base");
   }
 
 #pragma omp parallel for if(!omp_in_parallel()) schedule(dynamic)
@@ -496,27 +380,27 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
      angular momentum cutoff of the Fourier integrals
   **********************************************************************/
 
-  spair_count = SetNonlocal_CheckedMulCount((size_t)nsp,(size_t)nsp,"OpenACC species pairs");
+  spair_count = SetNonlocal_CheckedMulCount((size_t)nsp,(size_t)nsp,"GPU species pairs");
   max_combo = SetNonlocal_CheckedMulCount(
                 SetNonlocal_CheckedMulCount((size_t)basis_l_dim,(size_t)List_YOUSO[24],
-                                            "OpenACC combo bound"),
-                (size_t)rvps_dim,"OpenACC combo bound");
+                                            "GPU combo bound"),
+                (size_t)rvps_dim,"GPU combo bound");
   lookup_stride = SetNonlocal_CheckedMulCount(
                     SetNonlocal_CheckedMulCount((size_t)basis_l_dim,(size_t)List_YOUSO[24],
-                                                "OpenACC lookup stride"),
-                    (size_t)rvps_sum_dim,"OpenACC lookup stride");
+                                                "GPU lookup stride"),
+                    (size_t)rvps_sum_dim,"GPU lookup stride");
 
-  combo_count_sp = (int*)SetNonlocal_MallocArray(spair_count,sizeof(int),"OpenACC combo_count_sp");
-  nLL_sp = (int*)SetNonlocal_MallocArray(spair_count,sizeof(int),"OpenACC nLL_sp");
+  combo_count_sp = (int*)SetNonlocal_MallocArray(spair_count,sizeof(int),"GPU combo_count_sp");
+  nLL_sp = (int*)SetNonlocal_MallocArray(spair_count,sizeof(int),"GPU nLL_sp");
   combo_rf_off_sp = (int*)SetNonlocal_MallocArray(
-                       SetNonlocal_CheckedMulCount(spair_count,max_combo,"OpenACC combo offsets"),
-                       sizeof(int),"OpenACC combo_rf_off_sp");
+                       SetNonlocal_CheckedMulCount(spair_count,max_combo,"GPU combo offsets"),
+                       sizeof(int),"GPU combo_rf_off_sp");
   combo_nlrf_off_sp = (int*)SetNonlocal_MallocArray(
-                         SetNonlocal_CheckedMulCount(spair_count,max_combo,"OpenACC combo offsets"),
-                         sizeof(int),"OpenACC combo_nlrf_off_sp");
+                         SetNonlocal_CheckedMulCount(spair_count,max_combo,"GPU combo offsets"),
+                         sizeof(int),"GPU combo_nlrf_off_sp");
   combo_lookup_sp = (int*)SetNonlocal_MallocArray(
-                       SetNonlocal_CheckedMulCount(spair_count,lookup_stride,"OpenACC combo lookup"),
-                       sizeof(int),"OpenACC combo_lookup_sp");
+                       SetNonlocal_CheckedMulCount(spair_count,lookup_stride,"GPU combo lookup"),
+                       sizeof(int),"GPU combo_lookup_sp");
 
   for (cw=0; cw<nsp; cw++){
     for (hw=0; hw<nsp; hw++){
@@ -565,14 +449,14 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
      (pair, so, LL, basis x projector combination)
   **********************************************************************/
 
-  pair_Cwan = (int*)SetNonlocal_MallocArray((size_t)OneD_Nloop,sizeof(int),"OpenACC pair_Cwan");
-  pair_Hwan = (int*)SetNonlocal_MallocArray((size_t)OneD_Nloop,sizeof(int),"OpenACC pair_Hwan");
-  pair_spair = (int*)SetNonlocal_MallocArray((size_t)OneD_Nloop,sizeof(int),"OpenACC pair_spair");
-  pair_diag = (int*)SetNonlocal_MallocArray((size_t)OneD_Nloop,sizeof(int),"OpenACC pair_diag");
-  pair_nLL = (int*)SetNonlocal_MallocArray((size_t)OneD_Nloop,sizeof(int),"OpenACC pair_nLL");
-  pair_r = (double*)SetNonlocal_MallocArray((size_t)OneD_Nloop,sizeof(double),"OpenACC pair_r");
+  pair_Cwan = (int*)SetNonlocal_MallocArray((size_t)OneD_Nloop,sizeof(int),"GPU pair_Cwan");
+  pair_Hwan = (int*)SetNonlocal_MallocArray((size_t)OneD_Nloop,sizeof(int),"GPU pair_Hwan");
+  pair_spair = (int*)SetNonlocal_MallocArray((size_t)OneD_Nloop,sizeof(int),"GPU pair_spair");
+  pair_diag = (int*)SetNonlocal_MallocArray((size_t)OneD_Nloop,sizeof(int),"GPU pair_diag");
+  pair_nLL = (int*)SetNonlocal_MallocArray((size_t)OneD_Nloop,sizeof(int),"GPU pair_nLL");
+  pair_r = (double*)SetNonlocal_MallocArray((size_t)OneD_Nloop,sizeof(double),"GPU pair_r");
   pair_row_base = (size_t*)SetNonlocal_MallocArray((size_t)OneD_Nloop+1u,sizeof(size_t),
-                                                   "OpenACC pair_row_base");
+                                                   "GPU pair_row_base");
 
   run_max_nLL = 1;
   row_scan = 0;
@@ -598,7 +482,7 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
 
     pair_Cwan[p] = Cwan;
     pair_Hwan[p] = Hwan;
-    pair_spair[p] = SetNonlocal_SizeTToInt(spair,"OpenACC species pair index");
+    pair_spair[p] = SetNonlocal_SizeTToInt(spair,"GPU species pair index");
     pair_diag[p] = (h_AN==0);
     pair_nLL[p] = (0<combo_count_sp[spair]) ? nLL_sp[spair] : 0;
     pair_r[p] = r;
@@ -606,15 +490,15 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
     row_scan = SetNonlocal_CheckedAddCount(
                  row_scan,
                  SetNonlocal_CheckedMulCount(
-                   SetNonlocal_CheckedMulCount(socnt,(size_t)nLL_sp[spair],"OpenACC pair rows"),
-                   (size_t)combo_count_sp[spair],"OpenACC pair rows"),
-                 "OpenACC row total");
+                   SetNonlocal_CheckedMulCount(socnt,(size_t)nLL_sp[spair],"GPU pair rows"),
+                   (size_t)combo_count_sp[spair],"GPU pair rows"),
+                 "GPU row total");
     if (0<combo_count_sp[spair] && run_max_nLL<nLL_sp[spair]){
       run_max_nLL = nLL_sp[spair];
     }
   }
   pair_row_base[OneD_Nloop] = row_scan;
-  total_rows = SetNonlocal_SizeTToInt(row_scan,"OpenACC total rows");
+  total_rows = SetNonlocal_SizeTToInt(row_scan,"GPU total rows");
 
   /* same capacity limit as asize_lmax in the host Spherical_Bessel.c */
   if (30 < run_max_nLL){
@@ -647,11 +531,11 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
   gaunt_elems = SetNonlocal_CheckedMulCount(
                   SetNonlocal_CheckedMulCount(
                     SetNonlocal_CheckedMulCount(
-                      SetNonlocal_CheckedMulCount((size_t)(maxL0 + 1),gaunt_d1,"OpenACC Gaunt table"),
-                      gaunt_d2,"OpenACC Gaunt table"),
-                    gaunt_d3,"OpenACC Gaunt table"),
-                  gaunt_d4,"OpenACC Gaunt table");
-  gaunt_tab = (double*)SetNonlocal_MallocArray(gaunt_elems,sizeof(double),"OpenACC gaunt_tab");
+                      SetNonlocal_CheckedMulCount((size_t)(maxL0 + 1),gaunt_d1,"GPU Gaunt table"),
+                      gaunt_d2,"GPU Gaunt table"),
+                    gaunt_d3,"GPU Gaunt table"),
+                  gaunt_d4,"GPU Gaunt table");
+  gaunt_tab = (double*)SetNonlocal_MallocArray(gaunt_elems,sizeof(double),"GPU gaunt_tab");
 
 #pragma omp parallel for if(!omp_in_parallel()) schedule(dynamic)
   for (w=0; w<=maxL0; w++){
@@ -678,13 +562,13 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
     }
   }
 
-  sums0_all = (double*)SetNonlocal_MallocArray((size_t)total_rows,sizeof(double),"OpenACC sums0");
-  sums1_all = (double*)SetNonlocal_MallocArray((size_t)total_rows,sizeof(double),"OpenACC sums1");
+  sums0_all = (double*)SetNonlocal_MallocArray((size_t)total_rows,sizeof(double),"GPU sums0");
+  sums1_all = (double*)SetNonlocal_MallocArray((size_t)total_rows,sizeof(double),"GPU sums1");
 
-  row_pair = (int*)SetNonlocal_MallocArray((size_t)total_rows,sizeof(int),"OpenACC row_pair");
-  row_sph_off = (int*)SetNonlocal_MallocArray((size_t)total_rows,sizeof(int),"OpenACC row_sph_off");
-  row_rf_base = (int*)SetNonlocal_MallocArray((size_t)total_rows,sizeof(int),"OpenACC row_rf_base");
-  row_nlrf_base = (int*)SetNonlocal_MallocArray((size_t)total_rows,sizeof(int),"OpenACC row_nlrf_base");
+  row_pair = (int*)SetNonlocal_MallocArray((size_t)total_rows,sizeof(int),"GPU row_pair");
+  row_sph_off = (int*)SetNonlocal_MallocArray((size_t)total_rows,sizeof(int),"GPU row_sph_off");
+  row_rf_base = (int*)SetNonlocal_MallocArray((size_t)total_rows,sizeof(int),"GPU row_rf_base");
+  row_nlrf_base = (int*)SetNonlocal_MallocArray((size_t)total_rows,sizeof(int),"GPU row_nlrf_base");
 
 #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
   for (p=0; p<OneD_Nloop; p++){
@@ -716,10 +600,10 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
   **********************************************************************/
 
   sph_stride = SetNonlocal_CheckedMulCount((size_t)run_max_nLL,(size_t)grid_dim,
-                                           "OpenACC SphB stride");
+                                           "GPU SphB stride");
 
-  /* claim the whole device footprint in one arena; when it does not fit,
-     shrink the Bessel chunk (more launches, same math) before giving up */
+  /* Claim the whole device footprint in one arena; when it does not fit,
+     shrink the Bessel chunk (more launches, same math) before giving up. */
   device_ok = 0;
   arena = NULL;
   arena_bytes = 0;
@@ -746,7 +630,7 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
       for (int k=0; k<2; k++) (void)SetNonlocal_ArenaOff(&pos,sizeof(double)*(size_t)total_rows);
       for (int k=0; k<2; k++)
         (void)SetNonlocal_ArenaOff(&pos,sizeof(double)*SetNonlocal_CheckedMulCount(first_pairs,sph_stride,
-                                                                                    "OpenACC SphB chunk"));
+                                                                                    "GPU SphB chunk"));
       need = pos;
     }
     if (OpenMX_HostSimdStageOnHost("Set_Nonlocal: DS_NL",need,OpenMX_HostSimdDeviceBudget(0))) {
@@ -765,9 +649,9 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
     for (;;){
       size_t pos = 0;
 
-      chunk_pairs = SetNonlocal_SizeTToInt(budget_pairs,"OpenACC chunk pairs");
+      chunk_pairs = SetNonlocal_SizeTToInt(budget_pairs,"GPU chunk pairs");
       chunk_cap_elems = SetNonlocal_CheckedMulCount((size_t)chunk_pairs,sph_stride,
-                                                    "OpenACC SphB chunk");
+                                                    "GPU SphB chunk");
 
       o_normk = SetNonlocal_ArenaOff(&pos,sizeof(double)*(size_t)grid_dim);
       o_rf = SetNonlocal_ArenaOff(&pos,sizeof(double)*rf_all_elems);
@@ -812,7 +696,6 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
   }
 
   if (arena != NULL){
-
     double *d_normk = (double*)(void*)(arena + o_normk);
     double *d_rf_all = (double*)(void*)(arena + o_rf);
     double *d_nlrf_all = (double*)(void*)(arena + o_nlrf);
@@ -827,28 +710,40 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
     double *d_sums1 = (double*)(void*)(arena + o_sums1);
     double *d_SphB = (double*)(void*)(arena + o_sphb);
     double *d_SphBp = (double*)(void*)(arena + o_sphbp);
+    int copy_ok;
 
-    acc_memcpy_to_device(d_normk,Normk_grid,sizeof(double)*(size_t)grid_dim);
-    acc_memcpy_to_device(d_rf_all,RF_all,sizeof(double)*rf_all_elems);
-    acc_memcpy_to_device(d_nlrf_all,NLRF_all,sizeof(double)*nlrf_all_elems);
-    acc_memcpy_to_device(d_row_pair,row_pair,sizeof(int)*(size_t)total_rows);
-    acc_memcpy_to_device(d_row_sph_off,row_sph_off,sizeof(int)*(size_t)total_rows);
-    acc_memcpy_to_device(d_row_rf_base,row_rf_base,sizeof(int)*(size_t)total_rows);
-    acc_memcpy_to_device(d_row_nlrf_base,row_nlrf_base,sizeof(int)*(size_t)total_rows);
-    acc_memcpy_to_device(d_pair_diag,pair_diag,sizeof(int)*(size_t)OneD_Nloop);
-    acc_memcpy_to_device(d_pair_r,pair_r,sizeof(double)*(size_t)OneD_Nloop);
-    acc_memcpy_to_device(d_pair_nLL,pair_nLL,sizeof(int)*(size_t)OneD_Nloop);
+    copy_ok =
+      OpenMXGpuMemcpy(d_normk,Normk_grid,sizeof(double)*(size_t)grid_dim,
+                OPENMX_GPU_COPY_HOST_TO_DEVICE) == OPENMX_GPU_SUCCESS &&
+      OpenMXGpuMemcpy(d_rf_all,RF_all,sizeof(double)*rf_all_elems,
+                OPENMX_GPU_COPY_HOST_TO_DEVICE) == OPENMX_GPU_SUCCESS &&
+      OpenMXGpuMemcpy(d_nlrf_all,NLRF_all,sizeof(double)*nlrf_all_elems,
+                OPENMX_GPU_COPY_HOST_TO_DEVICE) == OPENMX_GPU_SUCCESS &&
+      OpenMXGpuMemcpy(d_row_pair,row_pair,sizeof(int)*(size_t)total_rows,
+                OPENMX_GPU_COPY_HOST_TO_DEVICE) == OPENMX_GPU_SUCCESS &&
+      OpenMXGpuMemcpy(d_row_sph_off,row_sph_off,sizeof(int)*(size_t)total_rows,
+                OPENMX_GPU_COPY_HOST_TO_DEVICE) == OPENMX_GPU_SUCCESS &&
+      OpenMXGpuMemcpy(d_row_rf_base,row_rf_base,sizeof(int)*(size_t)total_rows,
+                OPENMX_GPU_COPY_HOST_TO_DEVICE) == OPENMX_GPU_SUCCESS &&
+      OpenMXGpuMemcpy(d_row_nlrf_base,row_nlrf_base,sizeof(int)*(size_t)total_rows,
+                OPENMX_GPU_COPY_HOST_TO_DEVICE) == OPENMX_GPU_SUCCESS &&
+      OpenMXGpuMemcpy(d_pair_diag,pair_diag,sizeof(int)*(size_t)OneD_Nloop,
+                OPENMX_GPU_COPY_HOST_TO_DEVICE) == OPENMX_GPU_SUCCESS &&
+      OpenMXGpuMemcpy(d_pair_r,pair_r,sizeof(double)*(size_t)OneD_Nloop,
+                OPENMX_GPU_COPY_HOST_TO_DEVICE) == OPENMX_GPU_SUCCESS &&
+      OpenMXGpuMemcpy(d_pair_nLL,pair_nLL,sizeof(int)*(size_t)OneD_Nloop,
+                OPENMX_GPU_COPY_HOST_TO_DEVICE) == OPENMX_GPU_SUCCESS;
 
-    {
+    if (copy_ok){
       int p0;
 
       for (p0=0; p0<OneD_Nloop; p0+=chunk_pairs){
         int p1 = p0 + chunk_pairs;
-        int row0,row1,pp,i,row;
+        int row0,row1;
 
         if (OneD_Nloop < p1) p1 = OneD_Nloop;
-        row0 = SetNonlocal_SizeTToInt(pair_row_base[p0],"OpenACC chunk row start");
-        row1 = SetNonlocal_SizeTToInt(pair_row_base[p1],"OpenACC chunk row end");
+        row0 = SetNonlocal_SizeTToInt(pair_row_base[p0],"GPU chunk row start");
+        row1 = SetNonlocal_SizeTToInt(pair_row_base[p1],"GPU chunk row end");
         if (row1 <= row0) continue;
 
         if (measure_time) dtime(&t_mark0);
@@ -856,100 +751,8 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
         /* spherical Bessel tables of this chunk's pairs, evaluated on the
            device with the same downward recurrence, rescalings and sin/cos
            normalization as the host Spherical_Bessel.c */
-#pragma acc parallel loop gang vector collapse(2) \
-            deviceptr(d_pair_nLL,d_normk,d_pair_r,d_SphB,d_SphBp)
-        for (pp=p0; pp<p1; pp++){
-          for (i=0; i<grid_dim; i++){
-            int lmax = d_pair_nLL[pp] - 1;
-
-            if (0 <= lmax){
-              double x = d_normk[i]*d_pair_r[pp];
-              size_t sph_base = (size_t)(pp - p0)*sph_stride + (size_t)i;
-              double tsb[SETNL_SB_ARR];
-              double sbv[SETNL_SB_ARR];
-              double dsbv[SETNL_SB_ARR];
-              int n,m,nmax;
-              double invx,vsb0,vsb1,vsb2,vsbi;
-              double j0,j1,sf,tmp,si,co,ix;
-
-              nmax = lmax + (int)(1.5*x) + 10;
-              if (nmax<30) nmax = 30;
-
-              if (0.0 < x){
-
-                invx = 1.0/x;
-                vsb0 = 0.0;
-                vsb1 = 1.0e-14;
-
-                for ( n=nmax-1; (lmax+2)<n; n-- ){
-                  vsb2 = (2.0*(double)n + 1.0)*invx*vsb1 - vsb0;
-                  if (0.0<(vsb2-1.0e+250)){
-                    tmp = 1.0/vsb2;
-                    vsb1 *= tmp;
-                    vsb2 = 1.0;
-                  }
-                  vsbi = vsb0;
-                  vsb0 = vsb1;
-                  vsb1 = vsb2;
-                }
-
-                n = lmax + 3;
-                tsb[n-1] = vsb1;
-                tsb[n  ] = vsb0;
-                tsb[n+1] = vsbi;
-
-                tmp = tsb[n-1];
-                tsb[n-1] /= tmp;
-                tsb[n  ] /= tmp;
-
-                for ( n=lmax+2; 0<n; n-- ){
-                  tsb[n-1] = (2.0*(double)n + 1.0)*invx*tsb[n] - tsb[n+1];
-                  if (1.0e+250<tsb[n-1]){
-                    tmp = tsb[n-1];
-                    for (m=n-1; m<=lmax+1; m++){
-                      tsb[m] /= tmp;
-                    }
-                  }
-                }
-
-                si = sin(x);
-                co = cos(x);
-                ix = 1.0/x;
-                j0 = si*ix;
-                j1 = si*ix*ix - co*ix;
-
-                if (fabs(tsb[1])<fabs(tsb[0])) sf = j0/tsb[0];
-                else                           sf = j1/tsb[1];
-
-                for ( n=0; n<=lmax+1; n++ ){
-                  sbv[n] = tsb[n]*sf;
-                }
-
-                dsbv[0] = co*ix - si*ix*ix;
-                for ( n=1; n<=lmax; n++ ){
-                  dsbv[n] = ( (double)n*sbv[n-1] - ((double)n+1.0)*sbv[n+1] )/(2.0*(double)n + 1.0);
-                }
-              }
-
-              else{
-                for ( n=0; n<=lmax+1; n++ ){
-                  sbv[n] = 0.0;
-                }
-                sbv[0] = 1.0;
-
-                dsbv[0] = 0.0;
-                for ( n=1; n<=lmax; n++ ){
-                  dsbv[n] = ( (double)n*sbv[n-1] - ((double)n+1.0)*sbv[n+1] )/(2.0*(double)n + 1.0);
-                }
-              }
-
-              for ( n=0; n<=lmax; n++ ){
-                d_SphB[sph_base + (size_t)n*grid_dim] = sbv[n];
-                d_SphBp[sph_base + (size_t)n*grid_dim] = dsbv[n];
-              }
-            }
-          }
-        }
+        SetNL_bessel_chunk(p0, p1, grid_dim, sph_stride, d_pair_nLL, d_normk,
+                           d_pair_r, d_SphB, d_SphBp);
 
         if (measure_time){
           dtime(&t_mark1);
@@ -957,53 +760,29 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
           t_mark0 = t_mark1;
         }
 
-#pragma acc parallel loop gang \
-            deviceptr(d_row_pair,d_row_sph_off,d_row_rf_base,d_row_nlrf_base, \
-                      d_pair_diag,d_normk,d_rf_all,d_nlrf_all,d_SphB,d_SphBp, \
-                      d_sums0,d_sums1)
-        for (row=row0; row<row1; row++){
-          int pp2 = d_row_pair[row];
-          size_t sph_base = (size_t)(pp2 - p0)*sph_stride + (size_t)d_row_sph_off[row];
-          size_t rfb = (size_t)d_row_rf_base[row];
-          size_t nlb = (size_t)d_row_nlrf_base[row];
-          double local_sum0 = 0.0;
-          double local_sumr = 0.0;
-          int ii;
-
-#pragma acc loop vector reduction(+:local_sum0,local_sumr)
-          for (ii=0; ii<grid_dim; ii++){
-            double coe0,Normk,tmp0,tmp1,tmp2,Bessel_Pro1;
-
-            if (ii==0 || ii==(grid_dim-1)) coe0 = 0.50;
-            else                           coe0 = 1.00;
-
-            Normk = d_normk[ii];
-            tmp0 = coe0*grid_h*Normk*Normk*d_rf_all[rfb + ii];
-            tmp1 = tmp0*d_SphB[sph_base + ii];
-            tmp2 = tmp0*Normk*d_SphBp[sph_base + ii];
-            Bessel_Pro1 = d_nlrf_all[nlb + ii];
-            local_sum0 += tmp1*Bessel_Pro1;
-            local_sumr += tmp2*Bessel_Pro1;
-          }
-
-          d_sums0[row] = local_sum0;
-          d_sums1[row] = d_pair_diag[pp2] ? 0.0 : local_sumr;
-        }
+        SetNL_integrate_chunk(p0, row0, row1, grid_dim, grid_h, sph_stride,
+                              d_row_pair, d_row_sph_off, d_row_rf_base, d_row_nlrf_base,
+                              d_pair_diag, d_normk, d_rf_all, d_nlrf_all, d_SphB, d_SphBp,
+                              d_sums0, d_sums1);
 
         if (measure_time){
           dtime(&t_mark1);
           t_acc += t_mark1 - t_mark0;
         }
       }
+
+      copy_ok =
+        OpenMXGpuMemcpy(sums0_all,d_sums0,sizeof(double)*(size_t)total_rows,
+                  OPENMX_GPU_COPY_DEVICE_TO_HOST) == OPENMX_GPU_SUCCESS &&
+        OpenMXGpuMemcpy(sums1_all,d_sums1,sizeof(double)*(size_t)total_rows,
+                  OPENMX_GPU_COPY_DEVICE_TO_HOST) == OPENMX_GPU_SUCCESS;
     }
 
-    acc_memcpy_from_device(sums0_all,d_sums0,sizeof(double)*(size_t)total_rows);
-    acc_memcpy_from_device(sums1_all,d_sums1,sizeof(double)*(size_t)total_rows);
-    acc_free(arena);
-    /* return the arena to CUDA instead of the process-local freelist, so
-       the other ranks sharing this device can actually use the memory */
-    if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
-    device_ok = 1;
+    SetNonlocal_ArenaRelease(arena);
+    if (copy_ok) {
+      device_ok = 1;
+      *used_gpu = 1;
+    }
   }
 
   if (measure_time) dtime(&t_mark0);
@@ -1033,7 +812,8 @@ static int SetNonlocal_CalcDSNL_Part(const OpenMXAtomicViews *atomic, const Open
   task.view[2]=(OpenMXGpuTaskView){RF_all,rf_all_elems*sizeof(double),0};
   task.view[3]=(OpenMXGpuTaskView){NLRF_all,nlrf_all_elems*sizeof(double),0};
   task.view[4]=(OpenMXGpuTaskView){sums0_all,0,sizeof(double)};task.view[5]=(OpenMXGpuTaskView){sums1_all,0,sizeof(double)};
-  openmx_gpu_task_execute(mpi_comm_level1,&task,1,"nonlocal-radial-capacity");
+  const int recovered_on_gpu = openmx_gpu_task_execute(mpi_comm_level1,&task,1,"nonlocal-radial-capacity");
+  if (task.count && recovered_on_gpu) *used_gpu = 1;
   free(recovery_rows);device_ok=device_ok || recovery_ready;
   if (!device_ok) goto cleanup;
   }
@@ -1272,32 +1052,13 @@ static OpenMXSolverComplexTensor SetNonlocal_HamiltonianScratch(OpenMXSolverInvo
   return view;
 }
 
-typedef struct {
-  const OpenMXAtomicViews *atomic;
-  const OpenMXReciprocalViews *reciprocal;
-  double *****hamiltonian, ******projectors;
-  const OpenMXElectronicViews *electronic;
-} SetNonlocalArguments;
-static int SetNonlocal_Operation(OpenMXSolverInvocation *scratch,void *opaque,double *elapsed)
+void OpenMX_NonlocalEvaluate(SetNonlocalArguments *args, OpenMXSolverInvocation *scratch)
 {
-  const SetNonlocalArguments *args=opaque;
-  double begin,end;
-  dtime(&begin);
-  Nonlocal0(args->atomic,args->reciprocal,args->hamiltonian,args->projectors,args->electronic,scratch);
-  dtime(&end);
-  *elapsed=end-begin;
-  return 1;
-}
-double Set_Nonlocal(const OpenMXAtomicViews *atomic,const OpenMXReciprocalViews *reciprocal,
-    double *****HNL,double ******DS_NL,const OpenMXElectronicViews *electronic)
-{
-  SetNonlocalArguments args={atomic,reciprocal,HNL,DS_NL,electronic};
-  return OpenMX_Solver_Run(SetNonlocal_Operation,&args);
-}
-
-
-void Nonlocal0(const OpenMXAtomicViews *atomic, const OpenMXReciprocalViews *reciprocal, double *****HNL, double ******DS_NL, const OpenMXElectronicViews *electronic, OpenMXSolverInvocation *scratch)
-{
+  const OpenMXAtomicViews *atomic = args->atomic;
+  const OpenMXReciprocalViews *reciprocal = args->reciprocal;
+  const OpenMXElectronicViews *electronic = args->electronic;
+  double *****HNL = args->hamiltonian;
+  double ******DS_NL = args->projectors;
   double *****iHNL=electronic->iHNL;
   double *****iHNL0=electronic->iHNL0;
 
@@ -1335,7 +1096,9 @@ void Nonlocal0(const OpenMXAtomicViews *atomic, const OpenMXReciprocalViews *rec
   /* for OpenMP */
   int OneD_Nloop;
   const int *OneD2Mc_AN,*OneD2h_AN;
-  const int bessel_cache_entries = (int)openmx_env_long_at(OPENMX_ENV_SETNL_BESSEL_CACHE_MAX, 128);
+
+  const long bessel_cache_requested = openmx_env_long_at(OPENMX_ENV_SETNL_BESSEL_CACHE_MAX, 128);
+  const int bessel_cache_entries = bessel_cache_requested < 0 ? 0 : bessel_cache_requested > INT_MAX ? INT_MAX : (int)bessel_cache_requested;
 
   /* MPI */
   MPI_Comm_size(mpi_comm_level1,&numprocs);
@@ -1453,10 +1216,10 @@ void Nonlocal0(const OpenMXAtomicViews *atomic, const OpenMXReciprocalViews *rec
   if (measure_time || SetNonlocal_ProfileEnabled()) dtime(&stime);
 
   DSNL_on_device = 0;
-  int radial_requested=SetNonlocalUseOpenACC();
+  int radial_requested=SetNonlocalUseDevice();
   MPI_Allreduce(MPI_IN_PLACE,&radial_requested,1,MPI_INT,MPI_MIN,mpi_comm_level1);
   if (radial_requested){
-    DSNL_on_device = SetNonlocal_CalcDSNL_Part(atomic, reciprocal, DS_NL,Normk_grid,
+    DSNL_on_device = SetNonlocal_CalcDSNL_Part(&args->used_gpu, atomic, reciprocal, DS_NL,Normk_grid,
                                  basis_l_dim,basis_m_dim,rvps_dim,rvps_sum_dim,proj_m_dim,
                                  grid_dim,max_Lmax_Four_Int,max_sph_rows,
                                  OneD2Mc_AN,OneD2h_AN,OneD_Nloop,grid_h,myid);

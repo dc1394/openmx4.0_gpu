@@ -210,8 +210,6 @@ void legacy() {
     pair.integer("scf.MaxIter ", 1);           // a trailing blank in the key never matches
     pair.integer("missing.key", 9);
     pair.integer("Tabbed.Key", 0);
-    pair.integer("int.with.suffix", 0);
-    pair.integer("hex.int", 0);
     pair.integer("dup.key", 0);
     pair.integer("Atoms.Number", 0);
     pair.integer("empty.value", 5);
@@ -247,7 +245,6 @@ void legacy() {
     pair.integers("Tabbed.Key", 1);
     pair.integers("Tabbed.Key", 2);
     pair.integers("scf.kgrid", 4);
-    pair.integers("hex.int", 1);
     pair.errors("after the scalar and vector lookups");
     pair.block_fscanf("<Definition.of.Atomic.Species", "Definition.of.Atomic.Species>", 2);
     pair.block_fscanf("<Definition.of.Atomic.Species", "Wrong.Closing.Tag>", 2);
@@ -286,6 +283,32 @@ void legacy() {
 void semantics() {
   TempDir dir;
   const std::string basic = dir.write("basic.dat", basic_text);
+  {
+    KeywordFile numbers(dir.write("numbers.dat",
+      "scf.maxIter 1OO\nMD.maxIter 99999999999\nnegative -2147483649\n"
+      "scf.ElectronicTemperature 3OO.0\nscf.Kgrid 4 4x 4\nDos.Erange -2 2e\n"
+      "overflow 1e9999\nunderflow 1e-9999\nnan NaN\ninfinity -Inf\n"
+      "bounds -2147483648 +2147483647\nscientific +.25E+2 # 25\n"));
+    int value = 0;
+    for (const char* key : {"scf.maxIter", "MD.maxIter", "negative"})
+      require(numbers.integer(key, value, 7) == Lookup::invalid && value == 7, "invalid integer accepted");
+    double real = 0;
+    for (const char* key : {"scf.ElectronicTemperature", "overflow", "underflow", "nan", "infinity"})
+      require(numbers.real(key, real, 3.5) == Lookup::invalid && real == 3.5, "invalid real accepted");
+    int grid[3]{};
+    double range[2]{};
+    require(numbers.integers("scf.Kgrid", grid, {}) == Lookup::invalid && grid[1] == 0, "bad grid component");
+    require(numbers.reals("Dos.Erange", range, {}) == Lookup::invalid && range[1] == 0, "bad exponent");
+    require(numbers.error_count() == 10, "numeric diagnostic count");
+    int bounds[2]{};
+    require(numbers.integers("bounds", bounds, {}) == Lookup::found &&
+            bounds[0] == -2147483647 - 1 && bounds[1] == 2147483647, "integer bounds");
+    require(numbers.real("scientific", real, 0) == Lookup::found && real == 25, "signed exponent and comment");
+    KeywordFile suffixes(basic);
+    for (const char* key : {"int.with.suffix", "hex.int"})
+      require(suffixes.integer(key, value, 7) == Lookup::invalid && value == 7, "partial integer accepted");
+    require(suffixes.integers("hex.int", grid, {}) == Lookup::invalid, "partial vector integer accepted");
+  }
   {
     KeywordFile file(basic);
     int n = 0;
@@ -328,10 +351,12 @@ void semantics() {
     int n = 0;
     require(stack.current()->integer("bad.int", n, 0) == Lookup::invalid && stack.error_count() == 1, "stack errors");
     require(stack.close() == 0 && stack.error_count() == 1 && stack.depth() == 1, "errors survive close");
-    require(stack.open(basic) && stack.error_count() == 0, "open resets");
+    require(stack.open(basic) && stack.error_count() == 0 && stack.total_errors() == 1, "only legacy counter resets");
     require(stack.close() == 0 && stack.depth() == 1, "close again");
     require(!stack.open((dir.path / "none.dat").string()) && stack.depth() == 1, "unopenable is not pushed");
     require(stack.messages().back() == "input_open: can not open " + (dir.path / "none.dat").string() + "\n", "open message");
+    require(stack.total_errors() == 1 && stack.close() == 0 && stack.total_errors() == 1, "outer error survives failed open");
+    require(stack.open(basic) && stack.total_errors() == 0, "next input starts clean");
   }
   std::fclose(diag);
   const std::string text = slurp(diag_path);

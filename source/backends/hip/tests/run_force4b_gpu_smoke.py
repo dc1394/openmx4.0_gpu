@@ -4,7 +4,7 @@
 Builds tests/run_force4b_resident_cpu.py and run_force4b_case1_turns_cpu.py
 with clang -fopenmp --offload-arch (default gfx1200), replacing the host
 stand-ins for device memory by the HIP runtime: Force_gpu_arena_try,
-ForceHipMalloc and Force_gpu_arena_wait call hipMalloc, the copies call
+Force_device_alloc and Force_gpu_arena_wait call hipMalloc, the copies call
 hipMemcpy, hipFree/hipHostMalloc/hipHostFree are the real ones (counted).
 The shared OpenMP target kernels of source/Force.c then execute on the device
 with the production packing, so this checks the forces against the CPU fused
@@ -15,6 +15,7 @@ stubs.  Needs a few MiB of device memory and a few seconds.
     python3 tests/run_force4b_gpu_smoke.py [--arch gfx1200] [--rocm /opt/rocm-7.2.0]
 """
 
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -43,8 +44,8 @@ static int hipFree(void* ptr)
     free(ptr);
     return hipSuccess;
 }
-static void ForceHipMemcpyToDevice(void* dst, const void* src, size_t n) { memcpy(dst, src, n); }
-static void ForceHipMemcpyFromDevice(void* dst, const void* src, size_t n) { memcpy(dst, src, n); }
+static void Force_upload(void* dst, const void* src, size_t n) { memcpy(dst, src, n); }
+static void Force_download(void* dst, const void* src, size_t n) { memcpy(dst, src, n); }
 ''',
     '''static int hipHostMalloc(void** ptr, size_t n, unsigned int flags)
 {
@@ -81,11 +82,11 @@ static int hip_free_counted(void* ptr)
     if (ptr != NULL) device_live--;
     return ptr != NULL ? hipFree(ptr) : hipSuccess;
 }
-static void ForceHipMemcpyToDevice(void* dst, const void* src, size_t n)
+static void Force_upload(void* dst, const void* src, size_t n)
 {
     CHECK(n == 0 || hipMemcpy(dst, src, n, 1) == hipSuccess);
 }
-static void ForceHipMemcpyFromDevice(void* dst, const void* src, size_t n)
+static void Force_download(void* dst, const void* src, size_t n)
 {
     CHECK(n == 0 || hipMemcpy(dst, src, n, 2) == hipSuccess);
 }
@@ -109,7 +110,7 @@ static int hip_host_free_counted(void* ptr)
 
 RESIDENT_HOST = '''static int hipDeviceSynchronize(void) { return hipSuccess; }
 '''
-RESIDENT_DEVICE_HOST = '''static void* ForceHipMalloc(size_t bytes)
+RESIDENT_DEVICE_HOST = '''static void* Force_device_alloc(size_t bytes)
 {
     void* ptr = allocation_fail ? NULL : malloc(bytes == 0 ? 1 : bytes);
     if (ptr != NULL) device_live++;
@@ -125,7 +126,7 @@ static void* Force_gpu_arena_wait(size_t bytes, const char* what)
     return ptr;
 }
 '''
-RESIDENT_DEVICE_HIP = '''static void* ForceHipMalloc(size_t bytes)
+RESIDENT_DEVICE_HIP = '''static void* Force_device_alloc(size_t bytes)
 {
     void* ptr = NULL;
     if (allocation_fail || hipMalloc(&ptr, bytes == 0 ? 1 : bytes) != hipSuccess) return NULL;
@@ -162,7 +163,7 @@ def main() -> int:
     args = parser.parse_args()
     rocm = Path(args.rocm)
     clang = rocm / "llvm" / "bin" / "clang"
-    source = (common.ROOT / "source" / "Force.c").read_text()
+    source = native_source(common.ROOT / "source" / "Force.c", "HIP")
     status = 0
     try:
         builds = (("resident", resident.make_harness(source)), ("turns", turns.make_harness(source)))

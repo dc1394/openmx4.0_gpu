@@ -5,6 +5,7 @@ The real C++ owner, shared sampling loop and selected backend's begin/end
 functions run without a GPU. Check every active packed row, basis snapshots,
 projector order, independent invocations, gating and cleanup with 1/2/8 threads.
 """
+from native_source import native_source
 import os
 from pathlib import Path
 import shlex
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE = Path(os.environ.get("OPENMX_CORE_LIBRARY", ROOT / "build/core-serial/libopenmx_core.so")).resolve()
 if not CORE.is_file():
     raise SystemExit("Build the C++ core and set OPENMX_CORE_LIBRARY")
-source = Path(os.environ.get("OPENMX_VNA_SOURCE", ROOT / "source/Set_ProExpn_VNA.c")).read_text()
+source = native_source(Path(os.environ.get("OPENMX_VNA_SOURCE", ROOT / "source/Set_ProExpn_VNA.c")))
 
 
 def function(declaration):

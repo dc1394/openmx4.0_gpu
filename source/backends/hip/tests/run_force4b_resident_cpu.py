@@ -16,6 +16,7 @@ stubs of run_force4b_stream_cpu.py.  Checks:
     python3 tests/run_force4b_resident_cpu.py --cc /usr/bin/gcc [--sanitize]
 """
 
+from native_source import native_source
 import subprocess
 import sys
 
@@ -55,7 +56,7 @@ static void* Force_checked_malloc(size_t size, const char* file, int line)
     CHECK(ptr != NULL);
     return ptr;
 }
-static void* ForceHipMalloc(size_t bytes)
+static void* Force_device_alloc(size_t bytes)
 {
     void* ptr = allocation_fail ? NULL : malloc(bytes == 0 ? 1 : bytes);
     if (ptr != NULL) device_live++;
@@ -372,7 +373,7 @@ def make_harness(source: str) -> str:
 
 def main() -> int:
     try:
-        harness = make_harness((common.ROOT / "source" / "Force.c").read_text())
+        harness = make_harness(native_source(common.ROOT / "source" / "Force.c", "HIP"))
         return common.build_and_run(harness, "force4b-resident-cpu", link_core=True, link_task_cpu=True)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Force4B resident CPU test failed: {error}", file=sys.stderr)

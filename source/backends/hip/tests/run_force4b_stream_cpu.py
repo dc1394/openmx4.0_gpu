@@ -16,6 +16,7 @@ CC and CFLAGS are honoured as defaults.  All generated files live in a
 TemporaryDirectory; all C fixtures are freed.
 """
 
+from native_source import native_source
 import argparse
 from pathlib import Path
 import os
@@ -94,6 +95,7 @@ typedef int MPI_Comm;
 #define MPI_SUM 0
 #define GPUSOLVER 6
 #define hipSuccess 0
+#define OPENMX_GPU_SUCCESS hipSuccess
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -141,8 +143,8 @@ static int hipFree(void* ptr)
     free(ptr);
     return hipSuccess;
 }
-static void ForceHipMemcpyToDevice(void* dst, const void* src, size_t n) { memcpy(dst, src, n); }
-static void ForceHipMemcpyFromDevice(void* dst, const void* src, size_t n) { memcpy(dst, src, n); }
+static void Force_upload(void* dst, const void* src, size_t n) { memcpy(dst, src, n); }
+static void Force_download(void* dst, const void* src, size_t n) { memcpy(dst, src, n); }
 /* page-locked host arenas: failure injected by pinned_fail (calloc follows)
    or host_allocation_fail (both host allocators fail) */
 static int hipHostMalloc(void** ptr, size_t n, unsigned int flags)
@@ -518,7 +520,7 @@ def build_and_run(harness: str, name: str, argv=None, link_core=False, link_task
 
 def main() -> int:
     try:
-        harness = make_harness((ROOT / "source" / "Force.c").read_text())
+        harness = make_harness(native_source(ROOT / "source" / "Force.c", "HIP"))
         return build_and_run(harness, "force4b-stream-cpu")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Force4B CPU test failed: {error}", file=sys.stderr)

@@ -65,6 +65,7 @@ extern "C" int openmx_io_open(OpenMXKeywordFiles* files, const char* path)
 extern "C" int openmx_io_close(OpenMXKeywordFiles* files) { return files ? files->files.close() : EOF; }
 extern "C" int openmx_io_depth(const OpenMXKeywordFiles* files) { return files ? files->files.depth() : 0; }
 extern "C" int openmx_io_error_count(const OpenMXKeywordFiles* files) { return files ? files->files.error_count() : 0; }
+extern "C" int openmx_io_total_errors(const OpenMXKeywordFiles* files) { return files ? files->files.total_errors() : 0; }
 
 extern "C" int openmx_io_logical(OpenMXKeywordFiles* files, const char* key, int* value, int fallback)
 {

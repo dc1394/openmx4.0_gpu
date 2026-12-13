@@ -70,10 +70,16 @@ int main(void)
   CHECK(openmx_io_cmpstring("GGA-pbe", &kind, 3, xc_names, xc_values) == 1 && kind == 4);
 
   /* nesting: the second open resets the counter, closing adds the inner errors back */
+  const int outer_errors = openmx_io_total_errors(files);
+  CHECK(outer_errors > 0);
   CHECK(openmx_io_open(files, path) == 1 && openmx_io_depth(files) == 2 && openmx_io_error_count(files) == 0);
+  CHECK(openmx_io_total_errors(files) == outer_errors);
   CHECK(openmx_io_int(files, "bad.int", &i, 0) == -1 && openmx_io_error_count(files) == 1);
   CHECK(openmx_io_close(files) == 0 && openmx_io_depth(files) == 1 && openmx_io_error_count(files) == 1);
   CHECK(openmx_io_close(files) == 0 && openmx_io_depth(files) == 0);
+  CHECK(openmx_io_total_errors(files) == outer_errors + 1);
+  CHECK(openmx_io_open(files, path) == 1 && openmx_io_total_errors(files) == 0);
+  CHECK(openmx_io_close(files) == 0 && openmx_io_total_errors(NULL) == 0);
   CHECK(openmx_io_close(files) == EOF);
   CHECK(openmx_io_int(NULL, "scf.maxIter", &i, 1) == -1 && openmx_io_open(NULL, path) == 0);
   openmx_io_keyword_files_destroy(files);

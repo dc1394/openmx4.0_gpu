@@ -12,6 +12,7 @@ GPU execution or real MPI progress.
     python3 tests/run_force4b_case1_cpu.py --cc /usr/bin/gcc [--sanitize]
 """
 
+from native_source import native_source
 import subprocess
 import sys
 
@@ -393,7 +394,7 @@ def make_harness(source: str) -> str:
 
 def main() -> int:
     try:
-        harness = make_harness((common.ROOT / "source" / "Force.c").read_text())
+        harness = make_harness(native_source(common.ROOT / "source" / "Force.c", "HIP"))
         return common.build_and_run(harness, "force4b-case1-cpu")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Force4B case-1 CPU test failed: {error}", file=sys.stderr)

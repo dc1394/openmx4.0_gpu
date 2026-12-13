@@ -15,6 +15,7 @@ density), preflight exact-fit/shortage/reserve/query-failure/ineligible/empty-ra
 conditions, spin counts 1, 2, 4, and OPENMX_SETHAM_ONTHEFLY_PINNED_MB=0
 (pageable only) and its default are run.
 """
+from native_source import native_source
 import argparse
 import os
 import re
@@ -24,7 +25,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "src/Set_Hamiltonian.c").read_text()
+SOURCE_DIR = ROOT / "source" if (ROOT / "source").is_dir() else ROOT.parents[1]
+SOURCE = native_source(SOURCE_DIR / "Set_Hamiltonian.c", "HIP")
 
 
 def function(name):
@@ -366,7 +368,7 @@ def main():
         flags = ["-std=c11", "-O1", "-g", "-Wall", "-Wno-unused-function", "-Wno-unused-variable"]
         if args.sanitize:
             flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
-        subprocess.run([args.cc, *flags, "-I"+str(ROOT.parents[1]),str(src),str(ROOT.parents[1]/"openmx_env.c"), "-o", str(exe)], check=True)
+        subprocess.run([args.cc, *flags, "-I"+str(SOURCE_DIR),str(src),str(SOURCE_DIR/"openmx_env.c"), "-o", str(exe)], check=True)
         for pinned in (None, "0"):
             env = dict(os.environ)
             env.pop("OPENMX_SETHAM_ONTHEFLY_PINNED_MB", None)

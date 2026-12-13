@@ -5,6 +5,7 @@ Check both product precisions, s/p/d and empty bases, l=0/2/14 and empty
 projectors, rank partitions, poisoned receive slots, input ownership, threads,
 and intersections whose first/all terms are absent.
 """
+from native_source import native_source
 import os
 from pathlib import Path
 import resource
@@ -16,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE = Path(os.environ.get("OPENMX_CORE_LIBRARY", ROOT / "build/core-serial/libopenmx_core.so")).resolve()
 if not CORE.is_file():
     raise SystemExit("Build the C++ core and set OPENMX_CORE_LIBRARY")
-source = Path(os.environ.get("OPENMX_VNA_SOURCE", ROOT / "source/Set_ProExpn_VNA.c")).read_text()
+source = native_source(Path(os.environ.get("OPENMX_VNA_SOURCE", ROOT / "source/Set_ProExpn_VNA.c")))
 assert '#include "openmx_hvna_cpu.h"' in source
 assembly = (ROOT / "source/openmx_vna_assembly.h").read_text()
 assert '#include "openmx_vna_assembly.h"' in source

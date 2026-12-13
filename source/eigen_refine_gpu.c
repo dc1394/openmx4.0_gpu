@@ -46,6 +46,7 @@
 */
 #include "eigen_refine_gpu.h"
 #include "openmx_env.h"
+#include "openmx_gpu_error.h"
 #include "openmx_native_resources.h"
 #include "openmx_precision.h"
 #include "openmx_stdout_level.h"
@@ -87,22 +88,28 @@ void zhegv_(int *itype, char *jobz, char *uplo, int *n, double *a, int *lda, dou
 static void refine_check(cudaError_t status, const char *what)
 {
     if (status != cudaSuccess) {
-        fprintf(stderr, "eigen_refine_gpu: %s: %s\n", what, cudaGetErrorString(status));
-        fflush(stderr);
-        MPI_Abort(MPI_COMM_WORLD, 1);
+        char message[512];
+        snprintf(message, sizeof(message), "eigen_refine_gpu: %s: %s", what, cudaGetErrorString(status));
+        openmx_gpu_fatal(message, __FILE__, __LINE__);
     }
 }
 
 static void refine_check_blas(cublasStatus_t status, const char *what)
 {
     if (status != CUBLAS_STATUS_SUCCESS) {
-        fprintf(stderr, "eigen_refine_gpu: %s: cuBLAS status %d\n", what, (int)status);
-        fflush(stderr);
-        MPI_Abort(MPI_COMM_WORLD, 1);
+        char message[512];
+        snprintf(message, sizeof(message), "eigen_refine_gpu: %s: cuBLAS status %d", what, (int)status);
+        openmx_gpu_fatal(message, __FILE__, __LINE__);
     }
 }
 
 /* ------------------------------------------------------------------ */
+
+int openmx_eigen_refine_size_ok(int n)
+{
+    const long minimum = openmx_env_long_at(OPENMX_ENV_EIGEN_REFINE_MIN_N, 0);
+    return n >= (minimum < 0 ? 0 : minimum);
+}
 
 int openmx_eigen_refine_configure(int cplx, int verbose, int *ratio)
 {
@@ -452,8 +459,6 @@ static int refine_fp32_solve(EigenRefineDevice *dev, int cplx, int n, const void
 
 /* ------------------------------------------------------------------ */
 
-static double refine_anorm = 0.0;   /* spectral radius of the latest prepare, per process */
-
 /* max offdiag |S| and max |I - G| of the products S (b2) and G (b1), n x kc */
 static int refine_maxima(int cplx, const double *b1, const double *b2, int n, int kc, double *max_s_out,
                           double *max_r_out)
@@ -648,7 +653,7 @@ int openmx_eigen_refine_prepare(EigenRefineState *st, EigenRefineDevice *dev, co
         }
         refine_check(cudaMemcpy(st->lam, e0, (size_t)n * sizeof(double), cudaMemcpyHostToDevice), "upload lam");
     }
-    refine_anorm = fmax(fabs(e0[0]), fabs(e0[n - 1]));
+    st->anorm = fmax(fabs(e0[0]), fabs(e0[n - 1]));
     return 1;
 }
 
@@ -780,7 +785,7 @@ int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, con
     double      *lam = st->lam, *occ = st->occ;
     double      *b1, *b2, *yb;
     double       max_s = 0.0, max_r = 0.0, delta = 0.0, first_delta = 0.0, chain;
-    double const anorm = refine_anorm;
+    double const anorm = st->anorm;
     long long    native0;
     int          rr_clusters = 0, rr_largest = 0, rr_ok = 1;
     /* the cluster's H and overlap (2 m^2) go into b2 (n maxn); beyond 2048

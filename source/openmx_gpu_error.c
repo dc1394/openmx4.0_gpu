@@ -1,9 +1,13 @@
 #define _POSIX_C_SOURCE 200809L
 #include "openmx_gpu_error.h"
+#include "openmx_gpu_workers.h"
 #include "openmx_gpu_runtime.h"
 #include "openmx_gpu_blas.h"
 #include "openmx_gpu_solver.h"
 #include <mpi.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +19,11 @@ _Noreturn void openmx_gpu_fatal(const char *message, const char *file, int line)
     fprintf(stderr, "<OpenMX_GPU> %s\nFile = %s\nLine = %d\n",
         message ? message : "fatal GPU error", file, line);
     fflush(stderr);
+    /* A worker can be running concurrently with the MPI thread. */
+    if (openmx_gpu_worker_device() >= 0) _Exit(EXIT_FAILURE);
+#ifdef _OPENMP
+    if (omp_in_parallel()) _Exit(EXIT_FAILURE);
+#endif
     MPI_Initialized(&initialized);
     if (initialized) MPI_Finalized(&finalized);
     if (initialized && !finalized) MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);

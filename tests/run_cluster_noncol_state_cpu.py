@@ -5,6 +5,7 @@ Only SDK/MPI/BLACS operations are modeled. Production declarations, binding,
 refinement controls, density demotion and deep teardown are compiled unchanged.
 OpenACC data transfers are not executed; physical tests cover numerical data.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -35,13 +36,12 @@ def main():
         folder = Path(temporary)
         c_objects = compile_c_objects(folder, ROOT / 'source/openmx_env.c', ROOT / 'source/openmx_precision.c')
         for backend in ['cuda', 'hip']:
-            source = ROOT / ('source/Cluster_DFT_NonCol.c' if backend == 'cuda' else
-                             'source/backends/hip/src/Cluster_DFT_NonCol.c')
+            source = ROOT / 'source/Cluster_DFT_NonCol.c'
             header = ROOT / ('source/eigen_refine_gpu.h' if backend == 'cuda' else
                              'source/backends/hip/include/eigen_refine_gpu.h')
             refine = ROOT / ('source/eigen_refine_gpu.c' if backend == 'cuda' else
                              'source/backends/hip/src/eigen_refine_gpu.cu')
-            text = source.read_text()
+            text = native_source(source, backend)
             names = common + (['ClusterNonCol_DenseArena_Release', 'ClusterNonCol_GpuEigenCtx_Release',
                 'ClusterNonCol_RefineRelease', 'ClusterNonCol_RootHostBuffers_Release',
                 'ClusterNonCol_ArenaUnmap'] if backend == 'cuda' else [

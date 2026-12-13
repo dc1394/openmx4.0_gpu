@@ -2372,10 +2372,16 @@
    "ja": "クラスタの最初のSCF段階で全状態を精密化。"
   },
   {
-   "group": "hip",
+   "group": "refine",
    "names": [
     "OPENMX_EIGEN_REFINE_MIN_N"
    ],
+   "defaults": {
+    "OPENMX_EIGEN_REFINE_MIN_N": {
+     "en": "CUDA 0 / HIP 1000",
+     "ja": "CUDA 0 / HIP 1000"
+    }
+   },
    "en": "Minimum matrix order for refined FP32 eigensolves.",
    "ja": "FP32精密化を使う最小行列次数。"
   },

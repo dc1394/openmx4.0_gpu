@@ -37,6 +37,7 @@ buffer left).  --cc (or CC) and CFLAGS select the compiler, --sanitize adds
 ASan/UBSan.
 """
 
+from native_source import sdk_source
 import argparse
 import os
 from pathlib import Path
@@ -567,7 +568,7 @@ int main(void)
 
 
 def make_harness():
-    nc = isolate_native_resources((ROOT / "source/Band_DFT_NonCol.c").read_text(), "HIP")
+    nc = isolate_native_resources(sdk_source(ROOT / "source/Band_DFT_NonCol.c", "HIP"), "HIP")
     header = (ROOT / "source/eigen_refine_gpu.h").read_text()
     types = "typedef struct OpenMXNativeResources OpenMXNativeResources;\n" + block(header, "typedef struct {\n    hipblasHandle_t hipblas;", "} EigenRefineReport;")
     for typename in ["BandNonColRefineState", "BandNonColKRefineSlot", "BandNonColOccupationCtx", "BandNonColRefineBuffers"]:

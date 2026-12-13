@@ -2,6 +2,7 @@
 #include <openmx/basis/lebedev.h>
 
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <utility>
 

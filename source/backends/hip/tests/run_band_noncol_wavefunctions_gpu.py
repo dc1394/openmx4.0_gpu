@@ -15,6 +15,7 @@ mapped.  Several shapes, MaxN = n2 included.  Needs ROCm (hipBLAS) and a GPU;
 uses a few MiB of device memory.
 """
 
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -168,7 +169,7 @@ def main():
     parser.add_argument("--compile-only", action="store_true", help="compile device code without running it")
     parser.add_argument("--arch", default=os.environ.get("OFFLOAD_ARCH", "gfx1200"))
     args = parser.parse_args()
-    nc = (ROOT / "source/Band_DFT_NonCol.c").read_text()
+    nc = native_source(ROOT / "source/Band_DFT_NonCol.c", "HIP")
     source_text = "\n\n".join([PREFIX, function(nc, "BandNonCol_OmpTargetIsPresent"),
                                function(nc, "BandNonCol_DenseWavefunctions_PresentOpenMP"),
                                function(nc, "BandNonCol_DenseWavefunctions_OpenMP"), HARNESS])

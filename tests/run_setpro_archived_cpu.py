@@ -7,6 +7,7 @@ case separately checks cooperation between ranks on an actual GPU.
 OPENMX_TEST_GPU=1 with CC=nvc also runs the indexed kernel on the GPU using
 managed test allocations; the default needs only a host C compiler.
 """
+from native_source import sdk_source
 import os
 from pathlib import Path
 import resource
@@ -15,7 +16,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-source = (ROOT / "source/Set_ProExpn_VNA.c").read_text()
+source = sdk_source(ROOT / "source/Set_ProExpn_VNA.c")
 
 
 def function(declaration):

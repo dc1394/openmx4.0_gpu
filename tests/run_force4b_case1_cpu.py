@@ -8,6 +8,7 @@ zero common-projector rows, reversed receive order and deliberately split batche
 This does not exercise CUDA execution or real MPI progress. CC/CFLAGS are honored.
 """
 
+from native_source import native_source
 import os
 from pathlib import Path
 import shlex
@@ -373,7 +374,7 @@ def make_harness(source: str) -> str:
 
 def main() -> int:
     try:
-        harness = make_harness((common.ROOT / "source" / "Force.c").read_text())
+        harness = make_harness(native_source(common.ROOT / "source" / "Force.c"))
         compiler = shlex.split(os.environ.get("CC", "cc"))
         if not compiler:
             raise ValueError("CC must name a C compiler")

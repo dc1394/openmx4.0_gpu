@@ -6,6 +6,7 @@ CPU fallback condition. Solver bodies are stubs: these tests check that rejected
 matrices reach the complete CPU local solve untouched, not eigenpair accuracy.
 The existing run_dclno_noncol_retry.py checks the solver algebra and retries.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -236,7 +237,7 @@ def main():
     parser.add_argument('--sanitize',action='store_true')
     parser.add_argument('--cc',default=os.environ.get('CC','cc'))
     args=parser.parse_args()
-    source=args.source.read_text()
+    source=native_source(args.source, "HIP")
     environment_source=args.source.parent/'openmx_env.c'
     if not environment_source.is_file():
         environment_source=Path(__file__).resolve().parents[4]/'source/openmx_env.c'

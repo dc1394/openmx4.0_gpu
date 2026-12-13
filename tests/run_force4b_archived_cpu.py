@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check CUDA archive leases against the real C++ owner and an SDK model."""
+from native_source import native_source
 from pathlib import Path
 import os
 import resource
@@ -11,7 +12,7 @@ from force_gpu_fixture import core_library_flags
 from run_force4b_stream_cpu import extract_function, extract_struct
 
 ROOT = Path(__file__).resolve().parents[1]
-source = (ROOT / "source/Force.c").read_text()
+source = native_source(ROOT / "source/Force.c")
 body = extract_struct(source, "Force4BGpuContext")
 for name in ("Force_gpu_node_reserve", "ForceGpu_DeviceSync", "Force4B_ArchiveGpuPreferred"):
     body += extract_function(source if name != "ForceGpu_DeviceSync" else

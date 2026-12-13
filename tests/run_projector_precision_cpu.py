@@ -5,6 +5,7 @@ OpenACC pragmas are ignored by the host compiler.  Each test compares the
 actual loop against the upstream float-product reference under both settings
 of scf.fp32.enable, including local/halo rows and batches.
 """
+from native_source import native_source
 import os
 from pathlib import Path
 import re
@@ -27,8 +28,8 @@ def block(text, start):
     return text[start:end]
 
 
-force = (ROOT / "source/Force.c").read_text()
-vna = (ROOT / "source/Set_ProExpn_VNA.c").read_text()
+force = native_source(ROOT / "source/Force.c")
+vna = native_source(ROOT / "source/Set_ProExpn_VNA.c")
 item = '#include "openmx_core_force_hnl_batch.h"\ntypedef OpenMXForcePairItem Force4BGpuItem;'
 functions = "\n".join(
     extract_function(force, name)

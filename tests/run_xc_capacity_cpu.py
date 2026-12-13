@@ -5,6 +5,7 @@ OpenACC loops execute on the host. The complete kernel and pack/run/commit
 functions are extracted unchanged; this checks indexing and transaction
 lifetime, while GPU integration tests check device arithmetic/binding.
 """
+from native_source import sdk_source
 import os
 from pathlib import Path
 import shlex
@@ -12,7 +13,7 @@ import subprocess
 import tempfile
 
 root=Path(__file__).resolve().parents[1]
-source=(root/"source/Set_XC_Grid.c").read_text()
+source=sdk_source(root/"source/Set_XC_Grid.c")
 kernel=source[source.index("#define SXG_DEN_MIN"):source.index("static int Set_XC_Grid_GPU(")]
 prefix=r'''
 #include <assert.h>

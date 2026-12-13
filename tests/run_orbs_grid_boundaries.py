@@ -4,6 +4,7 @@
 Only CUDA/OpenACC transfers and the input globals are stubbed. ASan/UBSan check
 the extracted production functions, including first/last radial intervals.
 """
+from native_source import native_source
 import ctypes
 import os
 from pathlib import Path
@@ -26,7 +27,7 @@ def without_aslr():
         pass
 
 root = Path(__file__).resolve().parents[1]
-source = (root / 'source/Set_Orbitals_Grid.c').read_text()
+source = native_source(root / 'source/Set_Orbitals_Grid.c')
 helpers = source[source.index('typedef struct { float hi, lo; } SOG_df;'):
                  source.index('#pragma acc routine seq\nstatic void SOG_point_eval_df')]
 prepare = source[source.index('int SOG_Device_Prepare(OpenMXOrbitalGpuState *orbital_state, const OpenMXAtomicViews *atomic)'):

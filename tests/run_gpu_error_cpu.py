@@ -35,6 +35,7 @@ static long milliseconds;
 int OpenMXGpuPeekAtLastError(void) { return pending; }
 int OpenMXGpuGetLastError(void) { int old=pending;pending=0;++cleared;return old; }
 const char *OpenMXGpuGetErrorString(int s) { (void)s;return "injected"; }
+int openmx_gpu_worker_device(void) { return scenario == 7 ? 0 : -1; }
 int MPI_Initialized(int *v) { *v=initialized;return 0; }
 int MPI_Finalized(int *v) { *v=finalized;return 0; }
 static void report(void) {
@@ -70,6 +71,7 @@ with tempfile.TemporaryDirectory(prefix="openmx-gpu-error-") as directory:
     (tmp / "openmx_gpu_runtime.h").write_text(runtime)
     (tmp / "openmx_gpu_blas.h").write_text("#define OPENMX_BLAS_ALLOC_FAILED BLAS_ALLOC\n")
     (tmp / "openmx_gpu_solver.h").write_text("#define OPENMX_SOLVER_ALLOC_FAILED SOLVER_ALLOC\n")
+    (tmp / "openmx_gpu_workers.h").write_text("int openmx_gpu_worker_device(void);\n")
     (tmp / "mpi.h").write_text(mpi)
     (tmp / "test.c").write_text(test)
     compiler = shlex.split(os.environ.get("CC", "cc"))
@@ -84,6 +86,9 @@ with tempfile.TemporaryDirectory(prefix="openmx-gpu-error-") as directory:
                  (4, 42, "0 0 0 0 700"), (5, 1, "9 8 127 8 2"),
                  (6, 1, "9 8 127 8 2")]
         for domain in range(3):
+            worker = subprocess.run([str(tmp / "check"), "7", str(domain)],
+                text=True, capture_output=True, timeout=5)
+            assert worker.returncode == 1 and "<OpenMX_GPU>" in worker.stderr and "counts" not in worker.stderr
             for scenario, code, counts in cases:
                 result = subprocess.run([str(tmp / "check"), str(scenario), str(domain)],
                     text=True, capture_output=True, timeout=5)

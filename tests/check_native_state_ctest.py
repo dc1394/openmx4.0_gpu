@@ -16,6 +16,7 @@ def check_inventory(inventory, build, require_mpi=False):
     solvers = ['cluster-col', 'cluster-noncol', 'band-col', 'band-noncol', 'dc', 'dclno', 'krylov', 'mixing-h', 'mixing-rhok', 'density', 'orbital', 'hamiltonian-gpu', 'hamiltonian-packing']
     expected = {name + '-calculation-state-lifecycle': 'native-state' for name in solvers}
     expected['solver-noncollinear-energy-output'] = 'native-state'
+    expected['dclno-residue-pool'] = 'native-state'
     expected['mixing-rhok-workspace-lifecycle'] = 'native-state'
     expected['mixing-dm-workspace-lifecycle'] = 'native-state'
     expected['mixing-v-workspace-lifecycle'] = 'native-state'
@@ -50,6 +51,7 @@ def check_inventory(inventory, build, require_mpi=False):
             'cluster-noncol': 'run_cluster_noncol_state_cpu.py',
             'band-col': 'run_band_state_cpu.py', 'band-noncol': 'run_band_state_cpu.py',
             'dc': 'run_local_solver_state_cpu.py', 'dclno': 'run_local_solver_state_cpu.py',
+            'dclno-residue-pool': 'run_dclno_residue_pool_smoke.py',
             'krylov': 'run_local_solver_state_cpu.py', 'mixing-h': 'run_mixing_h_state_cpu.py',
             'mixing-rhok': 'run_mixing_rhok_state_cpu.py',
             'density': 'run_density_state_cpu.py',

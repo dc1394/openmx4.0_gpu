@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Capacity kernels: grid-list search, VNA contraction and radial integrals."""
+from native_source import native_source
 import ast,os,shlex,subprocess,tempfile
 from pathlib import Path
 from task_worker_test_bridge import compile_task_test
@@ -8,9 +9,9 @@ tree=ast.parse((root/'tests/run_gpu_vector_cpu.py').read_text())
 prefix=next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and any(getattr(t,'id','')=='prefix' for t in n.targets))
 body=(root/'source/openmx_gpu_task.c').read_text().replace('#include <cuda_runtime.h>','').replace('#include "set_cuda_default_device_from_local_rank.h"','')
 functions=''
-for path,start,end in [('truncation.c','/* the Core\'s host kernel reads the same five ints */','static struct { int valid,md_iter,atoms;'),('Set_ProExpn_VNA.c','typedef struct {int num_proj,num_rvna,fp32;}','static void SetPro_HVNA_archive_row('),('Set_Nonlocal.c','static void SetNL_capacity_bessel(','/*\n   Two-phase evaluation'),('Set_OLP_Kin.c','typedef struct {int grid_dim,grid_last,combo_count,h_AN;double h;}','static void OLPKin_Radial_Distribute(')]:
- s=(root/'source'/path).read_text();a=s.index(start);b=s.index(end,a);functions+=s[a:b]
-functions=('#define SETNL_SB_ARR 40\n#include <omp.h>\n#include "openmx_core_olg.h"\n'
+for path,start,end in [('truncation.c','/* the Core\'s host kernel reads the same five ints */','static void OLG_cache_take('),('Set_ProExpn_VNA.c','typedef struct {int num_proj,num_rvna,fp32;}','static void SetPro_HVNA_archive_row('),('Set_OLP_Kin.c','typedef struct {int grid_dim,grid_last,combo_count,h_AN;double h;}','static void OLPKin_Radial_Distribute(')]:
+ s=native_source(root/'source'/path);a=s.index(start);b=s.index(end,a);functions+=s[a:b]
+functions=('#include "openmx_nonlocal_radial.h"\n#include <omp.h>\n#include "openmx_core_olg.h"\n'
   '#ifndef OPENMX_HOST_SIMD_LEGACY\n#define OPENMX_HOST_SIMD_LEGACY (-1)\n#endif\n'
   'static int TCpyCell=0;\nstatic int OpenMX_HostSimdMode(void){return OPENMX_HOST_SIMD_LEGACY;}\n'
   'int openmx_core_olg_intersect(const OpenMXOlgLists *l,const OpenMXOlgQuery *q,size_t n,int *o,int m){(void)l;(void)q;(void)n;(void)o;(void)m;return 0;}\n')+functions
@@ -81,6 +82,24 @@ int main(void){
    expected[r]=v;expected[N+r]=rows[r].diag?0:d;
   }
   check(&t,expected,2);
+  enum {STRIDE=5*G, CHUNK=7};
+  int pair[N],off[N],rbase[N],nbase[N],diag[N],nll[N];
+  double radius[N],sph[CHUNK*STRIDE],dsph[CHUNK*STRIDE];
+  for(int r=0;r<N;r++){
+   pair[r]=r;off[r]=rows[r].l*G;rbase[r]=rows[r].rf;nbase[r]=rows[r].nlrf;
+   diag[r]=rows[r].diag;nll[r]=rows[r].lmax+1;radius[r]=rows[r].radius;
+   out[r]=derivative[r]=NAN;
+  }
+  for(int start=0;start<N;start+=CHUNK){
+   int end=start+CHUNK<N?start+CHUNK:N;
+   SetNL_bessel_chunk(start,end,G,STRIDE,nll,norm,radius,sph,dsph);
+   SetNL_integrate_chunk(start,start,end,G,p.step,STRIDE,pair,off,rbase,nbase,
+                         diag,norm,rf,nlrf,sph,dsph,out,derivative);
+  }
+  for(int r=0;r<N;r++){
+   assert(fabs(out[r]-expected[r])<2e-11);
+   assert(fabs(derivative[r]-expected[N+r])<2e-11);
+  }
  }
 
  {enum{G=11,C=3,L=2,R=L*C};double norm[G],rf0[2*G],rf1[2*G],sph[L*G],sphp[L*G],out[4][R],expected[4*R];int off0[C]={0,G,0},off1[C]={G,0,0};
@@ -110,5 +129,8 @@ with tempfile.TemporaryDirectory(prefix='openmx-grid-recovery-') as folder:
  (p/"openmx_gpu_device.h").write_text("/* Rank availability mock is provided by the fixture prefix. */\n")
  (p/'check.c').write_text(prefix+body+functions+main)
  flags=['-acc','-gpu=cc80,managed','-mp','-Minfo=accel'] if os.environ.get('OPENMX_TEST_GPU')=='1' else ['-Wno-unknown-pragmas','-fsanitize=address,undefined','-fno-sanitize-recover=all']
- compile_task_test(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O1','-g']+flags+['-I'+str(p),'-I'+str(root/'source'),str(p/'check.c'),'-lm','-o',str(p/'check')],check=True)
+ cc=shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O1','-g']+flags
+ subprocess.run(cc+['-DOPENMX_GPU_BACKEND=0','-c',str(root/'source/openmx_nonlocal_radial.c'),
+                    '-o',str(p/'radial.o')],check=True)
+ compile_task_test(cc+['-I'+str(p),'-I'+str(root/'source'),str(p/'check.c'),str(p/'radial.o'),'-lm','-o',str(p/'check')],check=True)
  subprocess.run([str(p/'check')],check=True,timeout=60)

@@ -136,6 +136,6 @@ def isolate_native_resources(source, backend="CUDA"):
     source = re.sub(r"(\bdev(?:->|\.)resources\s*=\s*)\w+_resources\s*;", r"\1NULL;", source)
     # These older harnesses use one integer-success checker for all their
     # stubbed SDK families. Production keeps the typed checkers.
-    source = re.sub(r"\b(?:OpenMXBlasWait|OpenMXSolverWait)\b",
+    source = re.sub(r"\b(?:OpenMXGpuWait|OpenMXBlasWait|OpenMXSolverWait)\b",
                     "wait_cudafunc" if backend == "CUDA" else "wait_hipfunc", source)
     return source

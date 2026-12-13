@@ -30,9 +30,9 @@ static double deri_dampingF(double,double){return damping_tail?.02:0;}
 static int Force_PhaseProfileEnabled(){return 0;}
 static void dtime(double* t){*t=0;}
 static void Force_gpu_pool_flush(){}
+#define Force_download acc_memcpy_from_device
 static void acc_memcpy_from_device(void* d,const void* s,size_t n){batch_transfer();std::memcpy(d,s,n);}
 static void openmx_target_download(void* d,const void* s,size_t n){acc_memcpy_from_device(d,s,n);}
-static void ForceHipMemcpyFromDevice(void* d,const void* s,size_t n){acc_memcpy_from_device(d,s,n);}
 static void openmx_target_free(void* p){check(!OpenMXGpuFree(p),"HIP batch free");}
 static void* Force_checked_malloc(size_t bytes,const char*,int){void* p=std::malloc(bytes?bytes:1);if(!p)throw std::bad_alloc();return p;}
 /* FROZEN_CONTRACTIONS */

@@ -5,6 +5,7 @@ Only SDK operations and one-rank MPI/BLACS are modeled. Metadata definitions,
 initializers, allocation callbacks, refinement controls and cleanup functions
 are extracted unchanged from each backend. This is not a GPU numerical test.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -57,13 +58,12 @@ def main():
         folder = Path(directory)
         c_objects = compile_c_objects(folder, ROOT / 'source/openmx_env.c', ROOT / 'source/openmx_precision.c')
         for backend in ['cuda', 'hip']:
-            solver = ROOT / ('source/Cluster_DFT_Col.c' if backend == 'cuda' else
-                             'source/backends/hip/src/Cluster_DFT_Col.c')
+            solver = ROOT / 'source/Cluster_DFT_Col.c'
             header = ROOT / ('source/eigen_refine_gpu.h' if backend == 'cuda' else
                              'source/backends/hip/include/eigen_refine_gpu.h')
             implementation = ROOT / ('source/eigen_refine_gpu.c' if backend == 'cuda' else
                                      'source/backends/hip/src/eigen_refine_gpu.cu')
-            text, refine = solver.read_text(), implementation.read_text()
+            text, refine = native_source(solver, backend), implementation.read_text()
             start = text.index('typedef struct', text.index('/* Persistent metadata'))
             end = text.index('typedef OpenMXClusterColState ClusterColState;')
             end += len('typedef OpenMXClusterColState ClusterColState;')

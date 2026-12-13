@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check HIP VNA stage-status lifetime using the production driver and wrapper."""
+from native_source import native_source
 import os
 from pathlib import Path
 import re
@@ -11,9 +12,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "source/openmx_vna_assembly.h").read_text()
 CORE = Path(os.environ.get("OPENMX_CORE_LIBRARY", ROOT / "build/core-serial/libopenmx_core.so")).resolve()
-for backend in (ROOT / "source/Set_ProExpn_VNA.c", ROOT / "source/backends/hip/src/Set_ProExpn_VNA.c"):
-    assert '#include "openmx_vna_assembly.h"' in backend.read_text()
-    assert "SetPro_gpu_used" not in backend.read_text()
+for backend in ("cuda", "hip"):
+    driver = native_source(ROOT / "source/Set_ProExpn_VNA.c", backend)
+    assert '#include "openmx_vna_assembly.h"' in driver
+    assert "SetPro_gpu_used" not in driver
 
 def function(name):
     match = re.search(r"^double " + name + r"\([^;]*?\)\s*\{", source, re.M)

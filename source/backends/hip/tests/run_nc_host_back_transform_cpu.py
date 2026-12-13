@@ -21,6 +21,7 @@ device has no room for the device form) with real BLAS, not the GPU.
 --sanitize adds ASan/UBSan.
 """
 
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -188,7 +189,7 @@ def main():
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
-    source = (root / "source" / "Cluster_DFT_NonCol.c").read_text()
+    source = native_source(root / "source" / "Cluster_DFT_NonCol.c", "HIP")
     code = PREFIX + function(source, "ClusterNonCol_BackTransformHostStaged") + "\n" + MAIN
     flags = ["-O1", "-g", "-Wall", "-Wno-unused-function"]
     if args.sanitize:

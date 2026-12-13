@@ -1,3 +1,8 @@
+# Track transitive includes on object compilations only. Link commands and
+# toolchain probes share the compiler variables but must not write depfiles.
+OPENMX_DEP_OPTIONS = -MMD -MP
+OPENMX_DEPFLAGS = $(if $(filter %.o,$@),$(OPENMX_DEP_OPTIONS) -MF $(@:.o=.d) -MT $@)
+
 # Shared C++ core build for direct Makefile users. The top-level CMake driver
 # supplies OPENMX_CORE_LIBRARY and manages this dependency itself.
 OPENMX_CORE_SOURCE_DIR ?= $(abspath $(dir $(realpath openmx_core.mk))/../core)

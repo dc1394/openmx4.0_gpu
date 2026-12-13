@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Test the range-task allocator, slicing, packets and rollback with sanitizers."""
+from native_source import native_source
 import ast
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ tree=ast.parse((root/"tests/run_gpu_vector_cpu.py").read_text())
 prefix=next(ast.literal_eval(n.value) for n in tree.body
             if isinstance(n,ast.Assign) and any(getattr(t,"id","")=="prefix" for t in n.targets))
 body=(root/"source/openmx_gpu_task.c").read_text().replace('#include "openmx_gpu_device.h"', '').replace('#include <cuda_runtime.h>', '').replace('#include "set_cuda_default_device_from_local_rank.h"','')
-force=(root/"source/Force.c").read_text()
+force=native_source(root/"source/Force.c")
 force=force[force.index("static void Force_Reduction_Kernel("):force.index("static size_t Force2_Kinetic_OpenACC(")]
 body += "\nstatic MPI_Comm mpi_comm_level1=0;\n"+force
 main=r'''
@@ -58,7 +59,7 @@ int main(void){
  for(int atoms=0;atoms<=9;atoms+=atoms?8:1)for(workers=1;workers<=4;workers++)for(int tier=0;tier<4;tier++){
   local_fail=tier>0;remote_fail=tier==2;fail_alloc=tier==3;
   for(int i=0;i<12;i++)fx[i]=fy[i]=fz[i]=111;
-  Force_openacc_reduce_xyz(atoms,offsets,offsets[atoms],weights,x,y,z,fx,fy,fz);
+  Force_reduce_xyz(atoms,offsets,offsets[atoms],weights,x,y,z,fx,fy,fz);
   assert(fx[0]==0 && fy[0]==0 && fz[0]==0);
   for(int a=0;a<atoms;a++){
    double sx=0,sy=0,sz=0;

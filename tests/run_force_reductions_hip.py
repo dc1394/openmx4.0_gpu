@@ -5,6 +5,7 @@ Uses the real ragged task packer and long-double references, including empty
 atoms, unequal row lengths, cancellation and CPU recovery. --source permits
 paired performance probes against a frozen production source.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -119,7 +120,7 @@ def main():
     parser.add_argument("--arch", default=os.environ.get("GPU_ARCH", "gfx1200"))
     parser.add_argument("--cc", default=os.environ.get("CC"))
     parser.add_argument("--mpicc", default=os.environ.get("MPICC", "mpicc"))
-    parser.add_argument("--source", type=Path, default=ROOT / "source/backends/hip/src/Force.c")
+    parser.add_argument("--source", type=Path, default=ROOT / "source/Force.c")
     args = parser.parse_args()
     compiler = shlex.split(args.cc) if args.cc else [str(args.rocm / "llvm/bin/clang")]
     mpi_flags = shlex.split(subprocess.check_output(shlex.split(args.mpicc) + ["--showme:compile"], text=True))
@@ -131,7 +132,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="openmx-hip-force-reduction-") as directory:
         folder = Path(directory)
         source = folder / "check.c"
-        source.write_text(FIXTURE.replace("@FORCE_REDUCTION@", function(args.source.read_text(), "Force_Reduction_Kernel")))
+        source.write_text(FIXTURE.replace("@FORCE_REDUCTION@", function(native_source(args.source, "HIP"), "Force_Reduction_Kernel")))
         probe=folder / "task_probe.o"
         subprocess.run([str(args.rocm / "llvm/bin/clang++"),"-std=c++17","-O3",
             "-D__HIP_PLATFORM_AMD__","-ffunction-sections","-fdata-sections",

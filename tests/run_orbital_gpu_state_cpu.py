@@ -4,6 +4,7 @@
 CUDA control/upload code is extracted unchanged; HIP upload and kernel code is
 compiled whole by the existing spline/reference fixture. SDK calls are modeled.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -22,7 +23,7 @@ def main():
     parser.add_argument('--backend',choices=['cuda','hip','both'],default='both')
     args=parser.parse_args();library=args.core_library.resolve(strict=True)
     if args.backend in ['cuda','both']:
-        source=(ROOT/'source/Set_Orbitals_Grid.c').read_text()
+        source=native_source(ROOT/'source/Set_Orbitals_Grid.c')
         struct=source[source.index('struct OpenMXOrbitalGpuState {'):]
         struct=struct[:struct.index('\n};')+3]
         helpers=source[source.index('typedef struct { float hi, lo; } SOG_df;'):

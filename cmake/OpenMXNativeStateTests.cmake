@@ -126,7 +126,10 @@ function(openmx_add_native_state_tests)
   add_test(NAME solver-noncollinear-energy-output
     COMMAND "${Python3_EXECUTABLE}" "${_repo}/tests/run_solver_energy_output_cpu.py"
       --core-library "$<TARGET_FILE:openmx_core>" --negative-control)
-  set_tests_properties(solver-noncollinear-energy-output PROPERTIES
+  add_test(NAME dclno-residue-pool
+    COMMAND "${Python3_EXECUTABLE}" "${_repo}/tests/run_dclno_residue_pool_smoke.py"
+      --core-library "$<TARGET_FILE:openmx_core>")
+  set_tests_properties(solver-noncollinear-energy-output dclno-residue-pool PROPERTIES
     ENVIRONMENT "${_environment}" LABELS "unit;solver;core;native-state" TIMEOUT 180)
 
   add_test(NAME cwf-noncollinear-projection

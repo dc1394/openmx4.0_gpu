@@ -5,6 +5,7 @@ The snapshot reference was recorded from ea8d1fad's native functions with this
 same deterministic archive/density/geometry fixture. SDK operations are modeled;
 device launch pragmas execute as host loops. Real device validation is separate.
 """
+from native_source import native_source
 from pathlib import Path
 import os
 import resource
@@ -32,7 +33,7 @@ def program(hip, reference_source=None):
     contractions += oracle.split("/* CASE 1 */\n")[1].split("/* CASE 2 */")[0] + "}\n"
     contractions += "static void reference2(int nitems_c,const Force4BGpuItem *items,const int *item_h0,const int *item_nlp,const int *item_ene,const size_t *item_a,const size_t *item_b,const double *cdm_pref,const double *c2,const double *ene,const double *flat,size_t c2_stride,double *item_f){\n"
     contractions += oracle.split("/* CASE 2 */\n")[1] + "}\n"
-    source = reference_source if reference_source is not None else (ROOT / ("source/backends/hip/src/Force.c" if hip else "source/Force.c")).read_text()
+    source = reference_source if reference_source is not None else native_source(ROOT / "source/Force.c", "hip" if hip else "cuda")
     native = extract_function(source, "Force_gpu_arena_off")
     if reference_source is None:
         native += '#include "openmx_force_hnl_batch.h"\n'

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Inject CUDA allocation/transfer failures into the retained density cache."""
+from native_source import native_source
 import ast
 import os
 from pathlib import Path
@@ -8,7 +9,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / 'source/Set_Density_Grid_GPU.c').read_text()
+source = native_source(root / 'source/Set_Density_Grid_GPU.c')
 helper = source[source.index('static void SDG_acc_delete_if_present('):source.index('static void SDG_delete_device(')]
 tree = ast.parse((root / 'tests/run_hamiltonian_mapping_cpu.py').read_text())
 prefix = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Check the production orbital policy for A100, GeForce, failed probes and overrides."""
+from native_source import native_source
 from pathlib import Path
 import os
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "source/Set_Orbitals_Grid.c").read_text()
+source = native_source(root / "source/Set_Orbitals_Grid.c")
 start = source.index("static int SOG_eval_double_float(void)")
 end = source.index("\nvoid SOG_Device_Release(OpenMXOrbitalGpuState *orbital_state)", start)
 code = r'''

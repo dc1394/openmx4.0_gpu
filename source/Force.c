@@ -23,6 +23,7 @@
 #include "openmx_orbitals.h"
 #include "openmx_core_vna_matrix.h"
 #include "openmx_gpu_workers.h"
+#include "openmx_force_checked.h"
 #include "openmx_gpu_views.h"
 #include "openmx_gpu_task.h"
 #include "openmx_mgpu_runtime.h"
@@ -31,14 +32,55 @@
 #include "openmx_host_simd.h"
 #include "openmx_core_force_simd.h"
 #include "openmx_core_orbitals_simd.h"
-#include "set_cuda_default_device_from_local_rank.h"
 #include <math.h>
 #include <omp.h>
+#if OPENMX_GPU_HIP
+#include "openmx_target.h"
+#include "set_hip_default_device_from_local_rank.h"
+#else
+#include "set_cuda_default_device_from_local_rank.h"
 #include <openacc.h>
+#define Force_upload acc_memcpy_to_device
+#define Force_download acc_memcpy_from_device
+#define Force_device_alloc acc_malloc
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <limits.h>
+#if OPENMX_GPU_HIP
+extern int openmx_gpu_is_apu(void);
+extern int openmx_gpu_fp32_fp64_ratio(void);
+
+/* Device-memory compatibility helpers for the OpenACC arenas used by the
+   NVIDIA implementation.  The AMD port keeps their explicit device-pointer
+   layout and backs it directly with HIP allocations and copies. */
+static void *Force_device_alloc(size_t bytes)
+{
+    void *ptr = NULL;
+    if (bytes == 0) bytes = 1;
+    if (hipMalloc(&ptr, bytes) != hipSuccess) {
+        /* Every caller handles NULL (a host path, a retry or a wait), so the
+           failure is consumed here: HIP keeps it as the sticky last error,
+           and a later kernel-launch check elsewhere must not see it. */
+        (void)hipGetLastError();
+        return NULL;
+    }
+    return ptr;
+}
+
+static void Force_upload(void *dst, const void *src, size_t bytes)
+{
+    if (bytes != 0 && hipMemcpy(dst, src, bytes, hipMemcpyHostToDevice) != hipSuccess)
+        openmx_gpu_fatal("Force: HIP memory copy failed", __FILE__, __LINE__);
+}
+
+static void Force_download(void *dst, const void *src, size_t bytes)
+{
+    if (bytes != 0 && hipMemcpy(dst, src, bytes, hipMemcpyDeviceToHost) != hipSuccess)
+        openmx_gpu_fatal("Force: HIP memory copy failed", __FILE__, __LINE__);
+}
+#endif /* OPENMX_GPU_HIP */
 #include <string.h>
 #include <time.h>
 
@@ -48,36 +90,22 @@
                        + __NVCOMPILER_MINOR__ * 100   \
                        + __NVCOMPILER_PATCHLEVEL__ )
 
-static void* Force_checked_malloc(size_t size, const char* file, int line)
+#if OPENMX_GPU_HIP
+static int Force_gpu_default_enabled(void)
 {
-    void* ptr;
-    int mpi_initialized = 0;
-
-    if (size == 0) {
-        size = 1;
-    }
-
-    ptr = malloc(size);
-    if (ptr != NULL) {
-        return ptr;
-    }
-
-    fprintf(stderr, "Force.c: failed to allocate %zu bytes at %s:%d\n", size, file, line);
-    fflush(stderr);
-
-    if (openmx_gpu_worker_device()>=0) exit(EXIT_FAILURE);
-    if (MPI_Initialized(&mpi_initialized) == MPI_SUCCESS && mpi_initialized) {
-        if (openmx_gpu_worker_device()>=0) exit(EXIT_FAILURE);
-        MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
-    }
-
-    abort();
+    return openmx_gpu_is_apu() ? 0 : 1;
 }
+#endif
 
-/* Per-stage overrides inherit the umbrella, as on the HIP backend. */
+/* Stage-specific overrides inherit OPENMX_FORCE_GPU. The HIP default
+   depends on whether the device shares memory with the host. */
 static int Force_gpu_stage_default(void)
 {
+#if OPENMX_GPU_HIP
+    return openmx_env_flag_at(OPENMX_ENV_FORCE_GPU, Force_gpu_default_enabled());
+#else
     return openmx_env_flag_at(OPENMX_ENV_FORCE_GPU, 1);
+#endif
 }
 
 static void Force_profile_report(const char* label, double local_elapsed,
@@ -98,30 +126,6 @@ static void Force_profile_report(const char* label, double local_elapsed,
 
 #define malloc(size) Force_checked_malloc((size), __FILE__, __LINE__)
 
-static size_t Force_checked_mul_count(size_t a, size_t b, const char* label)
-{
-    if (a != 0 && b > SIZE_MAX / a) {
-        fprintf(stderr, "Force.c: size overflow for %s\n", label);
-        fflush(stderr);
-        if (openmx_gpu_worker_device()>=0) exit(EXIT_FAILURE);
-        MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
-    }
-
-    return a * b;
-}
-
-static size_t Force_checked_add_count(size_t a, size_t b, const char* label)
-{
-    if (a > SIZE_MAX - b) {
-        fprintf(stderr, "Force.c: size overflow for %s\n", label);
-        fflush(stderr);
-        if (openmx_gpu_worker_device()>=0) exit(EXIT_FAILURE);
-        MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
-    }
-
-    return a + b;
-}
-
 static void Force_accumulate_atom_time_from_terms(const size_t* atom_terms, size_t total_terms, double elapsed)
 {
     int Mc_AN, Gc_AN;
@@ -137,16 +141,20 @@ static void Force_accumulate_atom_time_from_terms(const size_t* atom_terms, size
 }
 
 /* Device memory used transiently by the force batches (packed item arrays,
-   reduction buffers) is claimed through explicit acc_malloc arenas, never
+   reduction buffers) is claimed through explicit Force_device_alloc arenas, never
    through data-clause allocation: on a device shared by several MPI ranks a
    feasibility check made at batch begin can go stale while peer ranks claim
    their own stage buffers, and an OpenACC data clause that then runs out of
-   memory aborts the whole run.  acc_malloc reports NULL instead, letting the
+   memory aborts the whole run.  Force_device_alloc reports NULL instead, letting the
    caller wait for the peers' transients or fall back to the host. */
 
 static void Force_gpu_pool_flush(void)
 {
+#if OPENMX_GPU_HIP
+    if (hipDeviceSynchronize() == hipSuccess) ((void)0);
+#else
     if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
+#endif
 }
 
 static size_t Force_gpu_arena_off(size_t* pos, size_t bytes)
@@ -171,12 +179,12 @@ static size_t Force_gpu_node_reserve(int node_ranks)
 /* one shot; the caller has a host fallback */
 static void* Force_gpu_arena_try(size_t bytes)
 {
-    void* arena = acc_malloc(bytes);
+    void* arena = Force_device_alloc(bytes);
 
     if (arena == NULL) {
         /* our own freelist may hoard mismatched freed blocks */
         Force_gpu_pool_flush();
-        arena = acc_malloc(bytes);
+        arena = Force_device_alloc(bytes);
     }
     return arena;
 }
@@ -190,10 +198,33 @@ static void Force_Reduction_Kernel(size_t first,size_t n,const void *parameters,
     const double *vy=openmx_gpu_task_ragged_data(v[2],n);
     const double *vz=openmx_gpu_task_ragged_data(v[3],n);
     double *Fx=v[4],*Fy=v[5],*Fz=v[6];
+#if OPENMX_GPU_HIP
+    if (!gpu) {
+        /* Keep the original atom-parallel CPU recovery and its ascending
+           sum within each atom; only the device contraction changes. */
+#pragma omp parallel for
+        for (size_t atom=0;atom<n;atom++) {
+            double sx=0,sy=0,sz=0;
+            for (size_t i=offsets[atom];i<offsets[atom+1];i++) {
+                sx+=weights[i]*vx[i];sy+=weights[i]*vy[i];sz+=weights[i]*vz[i];
+            }
+            Fx[atom]=sx;Fy[atom]=sy;Fz[atom]=sz;
+        }
+        return;
+    }
+    /* Match the CUDA vector reduction: a team cooperates on each ragged
+       atom instead of leaving its entire FP64 sum to one GPU lane. */
+#pragma omp target teams distribute thread_limit(256) is_device_ptr(offsets,weights,vx,vy,vz,Fx,Fy,Fz) if(gpu)
+    for (size_t atom=0;atom<n;atom++) {
+        double sx=0,sy=0,sz=0;
+
+#pragma omp parallel for reduction(+:sx,sy,sz)
+#else
 #pragma acc parallel loop gang deviceptr(offsets,weights,vx,vy,vz,Fx,Fy,Fz) if(gpu)
     for (size_t atom=0;atom<n;atom++) {
         double sx=0,sy=0,sz=0;
 #pragma acc loop vector reduction(+:sx,sy,sz)
+#endif /* OPENMX_GPU_HIP */
         for (size_t i=offsets[atom];i<offsets[atom+1];i++) {
             sx+=weights[i]*vx[i];sy+=weights[i]*vy[i];sz+=weights[i]*vz[i];
         }
@@ -201,7 +232,7 @@ static void Force_Reduction_Kernel(size_t first,size_t n,const void *parameters,
     }
 }
 
-static void Force_openacc_reduce_xyz(int num_atoms,const size_t *offsets,size_t total_terms,
+static void Force_reduce_xyz(int num_atoms,const size_t *offsets,size_t total_terms,
     const double *weights,const double *vx,const double *vy,const double *vz,
     double *Fx,double *Fy,double *Fz)
 {
@@ -269,7 +300,7 @@ static size_t Force2_Kinetic_OpenACC(double***** H0_src,
     }
 
     if (total_terms == 0) {
-        Force_openacc_reduce_xyz(Matomnum, atom_offsets, 0, NULL, NULL, NULL, NULL, Fx, Fy, Fz);
+        Force_reduce_xyz(Matomnum, atom_offsets, 0, NULL, NULL, NULL, NULL, Fx, Fy, Fz);
         free(atom_offsets);
         return 0;
     }
@@ -319,7 +350,7 @@ static size_t Force2_Kinetic_OpenACC(double***** H0_src,
         }
     }
 
-    Force_openacc_reduce_xyz(Matomnum, atom_offsets, total_terms, weights, hx, hy, hz, Fx, Fy, Fz);
+    Force_reduce_xyz(Matomnum, atom_offsets, total_terms, weights, hx, hy, hz, Fx, Fy, Fz);
 
     free(hz);
     free(hy);
@@ -376,7 +407,7 @@ static size_t Force5_OpenACC(double***** OLP1,
     }
 
     if (total_terms == 0) {
-        Force_openacc_reduce_xyz(Matomnum, atom_offsets, 0, NULL, NULL, NULL, NULL, Fx, Fy, Fz);
+        Force_reduce_xyz(Matomnum, atom_offsets, 0, NULL, NULL, NULL, NULL, Fx, Fy, Fz);
         free(atom_offsets);
         return 0;
     }
@@ -412,7 +443,7 @@ static size_t Force5_OpenACC(double***** OLP1,
         }
     }
 
-    Force_openacc_reduce_xyz(Matomnum, atom_offsets, total_terms, weights, hx, hy, hz, Fx, Fy, Fz);
+    Force_reduce_xyz(Matomnum, atom_offsets, total_terms, weights, hx, hy, hz, Fx, Fy, Fz);
 
     free(hz);
     free(hy);
@@ -456,7 +487,7 @@ static size_t Force4_OpenACC(const OpenMXAtomicViews *atomic, double* Fx,
     }
 
     if (total_terms == 0) {
-        Force_openacc_reduce_xyz(Matomnum, atom_offsets, 0, NULL, NULL, NULL, NULL, Fx, Fy, Fz);
+        Force_reduce_xyz(Matomnum, atom_offsets, 0, NULL, NULL, NULL, NULL, Fx, Fy, Fz);
         free(atom_offsets);
         return 0;
     }
@@ -515,7 +546,7 @@ static size_t Force4_OpenACC(const OpenMXAtomicViews *atomic, double* Fx,
         }
     }
 
-    Force_openacc_reduce_xyz(Matomnum, atom_offsets, total_terms, weights, vx, vy, vz, Fx, Fy, Fz);
+    Force_reduce_xyz(Matomnum, atom_offsets, total_terms, weights, vx, vy, vz, Fx, Fy, Fz);
 
     free(vz);
     free(vy);
@@ -531,10 +562,30 @@ static void Force_Term_Kernel(size_t first,size_t n,const void *parameters,void 
     (void)first;(void)parameters;
     const double *w=v[0],*x=v[1],*y=v[2],*z=v[3];double *out=v[4];
     double sx=0,sy=0,sz=0;
+#if OPENMX_GPU_HIP
+#pragma omp target teams distribute parallel for reduction(+:sx,sy,sz) is_device_ptr(w,x,y,z) if(gpu)
+    for (size_t i=0;i<n;i++) {sx+=w[i]*x[i];sy+=w[i]*y[i];sz+=w[i]*z[i];}
+#pragma omp target is_device_ptr(out) if(gpu)
+    {out[0]=sx;out[1]=sy;out[2]=sz;}
+}
+
+static void Force_openmp_reduce_terms(size_t n,const double *w,const double *x,
+    const double *y,const double *z,double *sx,double *sy,double *sz)
+{
+    double sums[3];const double *inputs[]={w,x,y,z};
+    OpenMXGpuTask t={0};t.count=n;t.inputs=4;t.outputs=1;t.kernel=Force_Term_Kernel;
+    for (int i=0;i<4;i++) t.view[i]=(OpenMXGpuTaskView){(void*)inputs[i],0,sizeof(double)};
+    t.view[4]=(OpenMXGpuTaskView){sums,sizeof(sums),0};
+    /* This is inside rank-specific pair loops; MPI is handled at their
+       enclosing phase, never from this leaf reduction. */
+    openmx_gpu_task_execute(MPI_COMM_NULL,&t,1,"force-term-reduction");
+    if (sx) *sx=sums[0];if (sy) *sy=sums[1];if (sz) *sz=sums[2];
+#else
 #pragma acc parallel loop reduction(+:sx,sy,sz) deviceptr(w,x,y,z) if(gpu)
     for (size_t i=0;i<n;i++) {sx+=w[i]*x[i];sy+=w[i]*y[i];sz+=w[i]*z[i];}
 #pragma acc serial deviceptr(out) if(gpu)
     {out[0]=sx;out[1]=sy;out[2]=sz;}
+#endif
 }
 
 static size_t Force4B_pack_trace_terms(double***** CDM0,
@@ -586,10 +637,7 @@ static size_t Force4B_pack_trace_terms(double***** CDM0,
 
 static void Force3_gpu_abort(const char* message)
 {
-    fprintf(stderr, "%s\n", message);
-    fflush(stderr);
-    if (openmx_gpu_worker_device()>=0) exit(EXIT_FAILURE);
-    MPI_Abort(mpi_comm_level1, 1);
+    openmx_gpu_fatal(message, __FILE__, __LINE__);
 }
 
 /* Batched device evaluation of the part-2 trace of Force3:
@@ -662,7 +710,7 @@ static size_t Force3_GpuChunkBudget(int *host)
         + grid_pts * (size_t)(SpinP_switch + 1) * sizeof(double)
         + grid_pts * 3 * sizeof(double);
 
-    queried = OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) == cudaSuccess;
+    queried = OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) == OPENMX_GPU_SUCCESS;
     if (queried && free_bytes > reserve) usable = (free_bytes - reserve) / (size_t)node_ranks;
     need = Matomnum == 0 ? 0
         : usable > resident_bytes + budget_floor ? resident_bytes + budget_floor : SIZE_MAX;
@@ -774,7 +822,7 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
         }
 
         if (cnt != 0) {
-            acc_memcpy_to_device(orbs_dev + orb_off[Mc_AN], orb_stage, sizeof(float) * cnt);
+            Force_upload(orbs_dev + orb_off[Mc_AN], orb_stage, sizeof(float) * cnt);
         }
     }
 
@@ -849,12 +897,13 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
         const size_t spl_map = (dorb_mode ? spl : 1);
         const size_t spo_map = (dorb_mode ? spn + 1 : 1);
 
+#if !OPENMX_GPU_HIP
         /* ---- plan the chunk partition up front; every chunk then reuses one
                 set of device buffers sized to the largest chunk.  Per-chunk
                 data regions would strand one pool block per distinct size (the
                 NVHPC freelist reuses exact sizes only), and the node ranks
                 sharing the device run it out of memory. ---- */
-
+#endif
         /* ---- reuse Set_Hamiltonian's device-resident orbital table ----
            The FNAN staging buffer packed below (fn_buf) is byte-for-byte the
            pair-major table Set_Hamiltonian already keeps resident on the
@@ -882,6 +931,13 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
             }
         }
 
+#if OPENMX_GPU_HIP
+        /* ---- plan the chunk partition up front; every chunk then reuses one
+                set of device buffers sized to the largest chunk.  Per-chunk
+                data regions would strand one pool block per distinct size (the
+                NVHPC freelist reuses exact sizes only), and the node ranks
+                sharing the device run it out of memory. ---- */
+#endif
         int n_chunks = 0;
         int* chunk_bound = (int*)Force_checked_malloc(sizeof(int) * (size_t)(Matomnum + 2), __FILE__, __LINE__);
         int* plan_pairs = (int*)Force_checked_malloc(sizeof(int) * (size_t)(Matomnum + 1), __FILE__, __LINE__);
@@ -891,6 +947,13 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
         size_t max_pairs = 0, max_gl = 0, max_fn = 0, max_dm = 0;
         size_t max_dchi = 0, max_npts = 0;
         size_t max_atoms = 0;
+#if OPENMX_GPU_HIP
+        /* per-task force staging (3 doubles x npairs x max n_olg of the
+           chunk): it must live inside the planned arena -- a separate
+           allocation after the arena claim finds the device already spoken
+           for and used to abort the run on memory-tight nodes */
+        size_t max_tf = 0;
+#endif
 
         chunk_bound[0] = first;
         chunk_lo = first;
@@ -901,11 +964,18 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
             int chunk_hi = chunk_lo; /* exclusive */
             int npairs = 0;
             size_t gl_count = 0, fn_count = 0, dm_count = 0;
+#if OPENMX_GPU_HIP
+            size_t chunk_maxolg = 0;
+#endif
 
             while (chunk_hi < last) {
                 int Gc_AN = M2G[chunk_hi];
                 int NO0 = atomic->species.contracted_orbitals[WhatSpecies[Gc_AN]];
+#if OPENMX_GPU_HIP
+                size_t a_gl = 0, a_fn = 0, a_dm = 0, a_maxolg = 0, cand_maxolg;
+#else
                 size_t a_gl = 0, a_fn = 0, a_dm = 0;
+#endif
                 size_t chunk_bytes;
                 int a_pairs = 0;
 
@@ -917,12 +987,22 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
                     a_pairs++;
                     a_gl += nolg;
                     a_dm += (size_t)spins * (size_t)NO0 * (size_t)NO1;
+#if OPENMX_GPU_HIP
+                    if (a_maxolg < nolg) a_maxolg = nolg;
                     if (!f3_use_seth_orbs1 && G2ID[Gh_AN] != myid) a_fn += nolg * (size_t)NO1;
                 }
 
+                cand_maxolg = (chunk_maxolg < a_maxolg) ? a_maxolg : chunk_maxolg;
+#else
+                    if (!f3_use_seth_orbs1 && G2ID[Gh_AN] != myid) a_fn += nolg * (size_t)NO1;
+                }
+#endif
                 chunk_bytes = (gl_count + a_gl) * 2 * sizeof(int)
                     + (fn_count + a_fn) * sizeof(float)
                     + (dm_count + a_dm) * sizeof(double)
+#if OPENMX_GPU_HIP
+                    + (size_t)(npairs + a_pairs) * cand_maxolg * 3 * sizeof(double)
+#endif
                     + (dchi_off[chunk_hi + 1] - dchi_off[chunk_lo]) * sizeof(double);
 
                 if (chunk_lo < chunk_hi && chunk_budget < chunk_bytes) break;
@@ -931,6 +1011,9 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
                 fn_count += a_fn;
                 dm_count += a_dm;
                 npairs += a_pairs;
+#if OPENMX_GPU_HIP
+                chunk_maxolg = cand_maxolg;
+#endif
                 chunk_hi++;
             }
 
@@ -941,6 +1024,9 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
             n_chunks++;
             chunk_bound[n_chunks] = chunk_hi;
 
+#if OPENMX_GPU_HIP
+            if (max_tf < (size_t)npairs * chunk_maxolg) max_tf = (size_t)npairs * chunk_maxolg;
+#endif
             if (max_pairs < (size_t)npairs) max_pairs = (size_t)npairs;
             if (max_gl < gl_count) max_gl = gl_count;
             if (max_fn < fn_count) max_fn = fn_count;
@@ -1002,6 +1088,9 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
             const size_t o_fn   = Force_gpu_arena_off(&arena_pos, sizeof(float) * fnb_n);
             const size_t o_dm   = Force_gpu_arena_off(&arena_pos, sizeof(double) * dmb_n);
             const size_t o_pf   = Force_gpu_arena_off(&arena_pos, sizeof(double) * pf_n);
+#if OPENMX_GPU_HIP
+            const size_t o_tf   = Force_gpu_arena_off(&arena_pos, sizeof(double) * 3U * (max_tf == 0 ? 1 : max_tf));
+#endif
             const size_t o_pt   = Force_gpu_arena_off(&arena_pos, sizeof(int) * pt_n);
             const size_t o_awan = Force_gpu_arena_off(&arena_pos, sizeof(int) * am_n);
             const size_t o_ano0 = Force_gpu_arena_off(&arena_pos, sizeof(int) * am_n);
@@ -1013,13 +1102,13 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
             if(!chunk_arena)goto f3_chunk_cleanup;
 
             /* the radial tables are read-only for the whole chunk loop */
-            acc_memcpy_to_device(chunk_arena + o_rv,  rv_p,  sizeof(*rv_p) * rv_map);
-            acc_memcpy_to_device(chunk_arena + o_rwf, rwf_p, sizeof(*rwf_p) * rwf_map);
-            acc_memcpy_to_device(chunk_arena + o_rvo, rvo_p, sizeof(*rvo_p) * spo_map);
-            acc_memcpy_to_device(chunk_arena + o_rwb, rwb_p, sizeof(*rwb_p) * spo_map);
-            acc_memcpy_to_device(chunk_arena + o_spm, spm_p, sizeof(*spm_p) * sp_map);
-            acc_memcpy_to_device(chunk_arena + o_spx, spx_p, sizeof(*spx_p) * sp_map);
-            acc_memcpy_to_device(chunk_arena + o_spb, spb_p, sizeof(*spb_p) * spl_map);
+            Force_upload(chunk_arena + o_rv,  rv_p,  sizeof(*rv_p) * rv_map);
+            Force_upload(chunk_arena + o_rwf, rwf_p, sizeof(*rwf_p) * rwf_map);
+            Force_upload(chunk_arena + o_rvo, rvo_p, sizeof(*rvo_p) * spo_map);
+            Force_upload(chunk_arena + o_rwb, rwb_p, sizeof(*rwb_p) * spo_map);
+            Force_upload(chunk_arena + o_spm, spm_p, sizeof(*spm_p) * sp_map);
+            Force_upload(chunk_arena + o_spx, spx_p, sizeof(*spx_p) * sp_map);
+            Force_upload(chunk_arena + o_spb, spb_p, sizeof(*spb_p) * spl_map);
 
             dchi_dev = (double*)(void*)(chunk_arena + o_dchi);
 
@@ -1136,13 +1225,13 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
                     const size_t dm_u = (dm_count == 0 ? 1 : dm_count);
                     const size_t npairs_u = (size_t)(npairs == 0 ? 1 : npairs);
 
-                    acc_memcpy_to_device(chunk_arena + o_pm,  pm,     sizeof(Force3GpuPair) * npairs_u);
-                    acc_memcpy_to_device(chunk_arena + o_gl1, gl1,    sizeof(int) * gl_u);
-                    acc_memcpy_to_device(chunk_arena + o_gl2, gl2,    sizeof(int) * gl_u);
+                    Force_upload(chunk_arena + o_pm,  pm,     sizeof(Force3GpuPair) * npairs_u);
+                    Force_upload(chunk_arena + o_gl1, gl1,    sizeof(int) * gl_u);
+                    Force_upload(chunk_arena + o_gl2, gl2,    sizeof(int) * gl_u);
                     if (!f3_use_seth_orbs1) {
-                        acc_memcpy_to_device(chunk_arena + o_fn, fn_buf, sizeof(float) * fn_u);
+                        Force_upload(chunk_arena + o_fn, fn_buf, sizeof(float) * fn_u);
                     }
-                    acc_memcpy_to_device(chunk_arena + o_dm,  dm_buf, sizeof(double) * dm_u);
+                    Force_upload(chunk_arena + o_dm,  dm_buf, sizeof(double) * dm_u);
                 }
 
                 /* ---- the per-chunk orbital derivatives ---- */
@@ -1175,11 +1264,11 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
                             const size_t npts_u = (npts == 0 ? 1 : npts);
                             const size_t am_u = (size_t)chunk_atoms;
 
-                            acc_memcpy_to_device(chunk_arena + o_pt,    pt_aidx, sizeof(int) * npts_u);
-                            acc_memcpy_to_device(chunk_arena + o_awan,  a_wan,   sizeof(int) * am_u);
-                            acc_memcpy_to_device(chunk_arena + o_ano0,  a_no0,   sizeof(int) * am_u);
-                            acc_memcpy_to_device(chunk_arena + o_adchi, a_dchi,  sizeof(size_t) * am_u);
-                            acc_memcpy_to_device(chunk_arena + o_apt0,  a_pt0,   sizeof(size_t) * am_u);
+                            Force_upload(chunk_arena + o_pt,    pt_aidx, sizeof(int) * npts_u);
+                            Force_upload(chunk_arena + o_awan,  a_wan,   sizeof(int) * am_u);
+                            Force_upload(chunk_arena + o_ano0,  a_no0,   sizeof(int) * am_u);
+                            Force_upload(chunk_arena + o_adchi, a_dchi,  sizeof(size_t) * am_u);
+                            Force_upload(chunk_arena + o_apt0,  a_pt0,   sizeof(size_t) * am_u);
                             {
                                 const int* pt_aidx = (const int*)(const void*)(chunk_arena + o_pt);
                                 const int* a_wan = (const int*)(const void*)(chunk_arena + o_awan);
@@ -1194,9 +1283,13 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
                                 const int* spx_p = (const int*)(const void*)(chunk_arena + o_spx);
                                 const int* spb_p = (const int*)(const void*)(chunk_arena + o_spb);
 
+#if OPENMX_GPU_HIP
+#pragma omp target teams distribute parallel for is_device_ptr(dchi_dev, xyz_chunk,      pt_aidx, a_wan, a_no0, a_dchi, a_pt0,      rv_p, rwf_p, rvo_p, rwb_p, spm_p, spx_p, spb_p)
+#else
 #pragma acc parallel loop gang vector_length(128) deviceptr(dchi_dev, xyz_chunk, \
     pt_aidx, a_wan, a_no0, a_dchi, a_pt0, \
     rv_p, rwf_p, rvo_p, rwb_p, spm_p, spx_p, spb_p)
+#endif
                                 for (int ip = 0; ip < npts_c; ip++) {
                                     const int a2 = pt_aidx[ip];
                                     const int wan = a_wan[a2];
@@ -1211,6 +1304,12 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
                                     const double* rv = rv_p + rvo_p[wan];
                                     double RF[F3_DORB_L0MAX + 1][F3_DORB_MULMAX];
                                     double dRF[F3_DORB_L0MAX + 1][F3_DORB_MULMAX];
+#if OPENMX_GPU_HIP
+                                    /* Flat angular tables: L0*L0 + M0, with 2L0+1
+                                       entries per L0.  Avoid unused rectangular
+                                       slots and reduce each GPU lane's scratch
+                                       storage while retaining the same values. */
+#else
                                     /* the angular tables are flat, entry L0*L0 + M0
                                        (2L0+1 entries per L0): with the former
                                        [L0][2*L0MAX+1] layout the thread's stack
@@ -1220,6 +1319,7 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
                                        device the force arenas had already filled
                                        (18 ranks on 16 GB: cuLaunchKernel out of
                                        memory); the frame is 936 bytes now */
+#endif
                                     double AF[(F3_DORB_L0MAX + 1) * (F3_DORB_L0MAX + 1)];
                                     double dAFQ[(F3_DORB_L0MAX + 1) * (F3_DORB_L0MAX + 1)];
                                     double dAFP[(F3_DORB_L0MAX + 1) * (F3_DORB_L0MAX + 1)];
@@ -1511,13 +1611,29 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
 
                     }
                 } else if (dchi_len != 0) {
-                    acc_memcpy_to_device(dchi_dev, (void*)(dchi_all + dchi_lo),
+                    Force_upload(dchi_dev, (void*)(dchi_all + dchi_lo),
                         dchi_len * sizeof(double));
                 }
 
                 if (0 < npairs) {
                     const int spin_count = spins;
                     const int npairs_c = npairs;
+#if OPENMX_GPU_HIP
+                    int max_n_olg = 0;
+                    size_t task_count;
+                    double *task_f_dev;
+                    double *pair_f_dev = (double*)(void*)(chunk_arena + o_pf);
+
+                    for (int pp = 0; pp < npairs_c; pp++) {
+                        if (max_n_olg < pm[pp].n_olg) max_n_olg = pm[pp].n_olg;
+                    }
+                    task_count = (size_t)npairs_c * (size_t)max_n_olg;
+                    if (max_tf < task_count)
+                        Force3_gpu_abort("Force3 GPU trace: task-force slot smaller than planned.");
+                    /* lives in the planned arena; a separate allocation here
+                       used to fail once the arena had claimed the free memory */
+                    task_f_dev = (double*)(void*)(chunk_arena + o_tf);
+#endif
 
                     {
                         const Force3GpuPair* pm = (const Force3GpuPair*)(const void*)(chunk_arena + o_pm);
@@ -1530,11 +1646,18 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
                             ? shared_orbs1
                             : (const float*)(const void*)(chunk_arena + o_fn);
                         const double* dm_buf = (const double*)(const void*)(chunk_arena + o_dm);
+#if OPENMX_GPU_HIP
+#pragma omp target teams distribute parallel for is_device_ptr(dchi_dev, vpot_dev_full, orbs_dev, pm, gl1, gl2, fn_buf, dm_buf, task_f_dev)
+                        for (int task = 0; task < npairs_c * max_n_olg; task++) {
+                            const int pp = task / max_n_olg;
+                            const int Nog = task - pp * max_n_olg;
+#else
                         double* pair_f = (double*)(void*)(chunk_arena + o_pf);
 
 #pragma acc parallel loop gang vector_length(128) deviceptr(dchi_dev, vpot_dev_full, orbs_dev, \
     pm, gl1, gl2, fn_buf, dm_buf, pair_f)
                         for (int pp = 0; pp < npairs_c; pp++) {
+#endif
                             const int NO0 = pm[pp].no0;
                             const int NO1 = pm[pp].no1;
                             const int n_olg = pm[pp].n_olg;
@@ -1547,8 +1670,12 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
                             const size_t dmoff = pm[pp].dm_off;
                             double fx = 0.0, fy = 0.0, fz = 0.0;
 
+#if OPENMX_GPU_HIP
+                            if (Nog < n_olg) {
+#else
 #pragma acc loop vector reduction(+:fx, fy, fz)
                             for (int Nog = 0; Nog < n_olg; Nog++) {
+#endif
                                 const int Nc = gl1[gl_off + Nog];
                                 const int Nh = gl2[gl_off + Nog];
                                 const float* orb1 = use_fn
@@ -1583,13 +1710,40 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
                                 }
                             }
 
+#if OPENMX_GPU_HIP
+                            task_f_dev[3 * (size_t)task + 0] = fx;
+                            task_f_dev[3 * (size_t)task + 1] = fy;
+                            task_f_dev[3 * (size_t)task + 2] = fz;
+                        }
+                    }
+
+                    /* Reduce the grid on the device into the pair slot that
+                       is already part of the arena. Only three doubles per
+                       pair cross PCIe; the large task array stays on device. */
+#pragma omp target teams distribute thread_limit(128) is_device_ptr(task_f_dev, pair_f_dev)
+                    for (int pp = 0; pp < npairs_c; pp++) {
+                        double fx = 0.0, fy = 0.0, fz = 0.0;
+#pragma omp parallel for reduction(+:fx,fy,fz)
+                        for (int nog = 0; nog < max_n_olg; nog++) {
+                            const size_t task = (size_t)pp * max_n_olg + nog;
+                            fx += task_f_dev[3 * task + 0];
+                            fy += task_f_dev[3 * task + 1];
+                            fz += task_f_dev[3 * task + 2];
+                        }
+                        pair_f_dev[3 * (size_t)pp + 0] = fx;
+                        pair_f_dev[3 * (size_t)pp + 1] = fy;
+                        pair_f_dev[3 * (size_t)pp + 2] = fz;
+                    }
+                    Force_download(pair_f, pair_f_dev,
+#else
                             pair_f[3 * (size_t)pp + 0] = fx;
                             pair_f[3 * (size_t)pp + 1] = fy;
                             pair_f[3 * (size_t)pp + 2] = fz;
                         }
                     }
 
-                    acc_memcpy_from_device(pair_f, chunk_arena + o_pf,
+                    Force_download(pair_f, chunk_arena + o_pf,
+#endif /* OPENMX_GPU_HIP */
                         sizeof(double) * 3U * (size_t)npairs_c);
 
                     {
@@ -1631,7 +1785,11 @@ static int Force3_GpuTrace_Part(const OpenMXAtomicViews *atomic, int first,int l
     }
 
             success=1;
+#if OPENMX_GPU_HIP
+            openmx_target_free(chunk_arena);
+#else
             acc_free(chunk_arena);
+#endif
 f3_chunk_cleanup:
             free(a_pt0);
             free(a_dchi);
@@ -1662,15 +1820,25 @@ f3_chunk_cleanup:
     free(rv_off);
     free(pao_rwf);
     free(pao_rv);
+#if OPENMX_GPU_HIP
+    hipFree(orbs_dev);
+#else
     acc_free(orbs_dev);
+#endif
     free(orb_stage);
     free(orb_off);
 
     /* return the pooled chunk buffers to CUDA so the next force stage
        measures the true free memory */
+#if OPENMX_GPU_HIP
+    hipDeviceSynchronize();
+    if (hipDeviceSynchronize() == hipSuccess) {
+        ((void)0);
+#else
     acc_wait_all();
     if (cudaDeviceSynchronize() == cudaSuccess) {
         acc_clear_freelists();
+#endif
     }
     return success;
 }
@@ -1681,7 +1849,11 @@ static int Force3_GpuTrace(OpenMXHamiltonianGpuState *hamiltonian_state, const O
     SetHamiltonianMETables tables;const float *orbs1=NULL;int rank;
     MPI_Comm_rank(mpi_comm_level1,&rank);int kind=Cnt_switch==1;
     int have=Set_Hamiltonian_MatrixElementsTables_Ready(hamiltonian_state, kind) && Set_Hamiltonian_GetMatrixElementsTables(hamiltonian_state, kind,&tables) && tables.orbs1_resident;
+#if OPENMX_GPU_HIP
+    if(have){orbs1=openmx_target_deviceptr((void*)tables.orbs1buf);if(!orbs1)have=0;}
+#else
     if(have){orbs1=acc_deviceptr((void*)tables.orbs1buf);if(!orbs1)have=0;}
+#endif
     return Force3_GpuTrace_Part(atomic, 1,Matomnum+1,rank,NULL,have?&tables:NULL,orbs1,dchi,dchi_off,potential,vpot_off,xyz,xyz_off,dorb,budget, electronic);
 }
 
@@ -2153,11 +2325,19 @@ static void Force3_late_host(const OpenMXAtomicViews *atomic, const OpenMXElectr
         const int no = atomic->species.contracted_orbitals[wan], ng = GridN_Atom[gc];
         int spin;
 
-        acc_memcpy_from_device(vpot_stage, vpot_dev_full + vpot_off[mc], (size_t)(SpinP_switch + 1) * (size_t)ng * sizeof(double));
+#if OPENMX_GPU_HIP
+        openmx_target_download(vpot_stage, vpot_dev_full + vpot_off[mc], (size_t)(SpinP_switch + 1) * (size_t)ng * sizeof(double));
+#else
+        Force_download(vpot_stage, vpot_dev_full + vpot_off[mc], (size_t)(SpinP_switch + 1) * (size_t)ng * sizeof(double));
+#endif
         for (spin = 0; spin <= SpinP_switch; spin++)
             memcpy(Vpot_grid[spin], vpot_stage + (size_t)spin * (size_t)ng, (size_t)ng * sizeof(double));
         if (dorb) {
-            acc_memcpy_from_device(xyz_stage, xyz_dev_full + xyz_off[mc], 3 * (size_t)ng * sizeof(double));
+#if OPENMX_GPU_HIP
+            openmx_target_download(xyz_stage, xyz_dev_full + xyz_off[mc], 3 * (size_t)ng * sizeof(double));
+#else
+            Force_download(xyz_stage, xyz_dev_full + xyz_off[mc], 3 * (size_t)ng * sizeof(double));
+#endif
 #pragma omp parallel
             {
                 double **dorbs0 = OpenMX_Solver_AlignedRealMatrix(scratch, "Force3:orbitals", 4, List_YOUSO[7]);
@@ -2207,6 +2387,17 @@ static void Force3_late_host(const OpenMXAtomicViews *atomic, const OpenMXElectr
     Force3_dpoints_destroy(&dp);
 }
 
+#if OPENMX_GPU_HIP
+/* Preserve the upstream float tables and float-product rounding, including
+   with scf.fp32.enable=off; that option controls optional accelerated paths. */
+/* Host SIMD (OPENMX_HOST_SIMD) evaluation of the fused Force4B traces, the
+   per-block form of the CUDA translation unit (its cache-tiled orders are not
+   ported: the HIP Force4B lifetimes differ). The Core's projector kernel forms
+   H_c[m][n] of one block with the legacy per-element arithmetic (lanes across
+   n, upstream float products) and the trace keeps the legacy m/n
+   order; legacy mode, no context (NULL) or a refused block keeps the loops.
+   One instance per thread; legacy mode leaves every buffer NULL. */
+#else
 /* Host SIMD (OPENMX_HOST_SIMD) evaluation of the fused Force4B traces. The
    Core's force kernel forms H_c[m][n] of one projector block with the legacy
    per-element arithmetic, and the glue keeps the legacy accumulation order
@@ -2221,7 +2412,14 @@ static void dHVNA(const OpenMXVnaMatrixViews *vna, int where_flag, int Mc_AN, in
     double** Hx, double** Hy, double** Hz);
 #define F4B_HOST_TILE_MAX 4
 #define F4B_HOST_LANE_BUDGET (768u * 1024u)
+#endif
 typedef struct {
+#if OPENMX_GPU_HIP
+    int mode, projectors;
+    size_t stride, plane;
+    void *scratch; size_t scratch_bytes;
+    double *block;
+#else
     int mode, projectors, tile, neighbour_cap;
     size_t stride, plane;                        /* List_YOUSO[7]; one component of a block */
     void *scratch; size_t scratch_bytes;         /* transposition scratch of an unprepared block */
@@ -2229,10 +2427,20 @@ typedef struct {
     unsigned char *lanes; size_t lane_set_bytes; /* tile prepared lane sets of 4 planes */
     double *slots; int *slot_ok;                 /* case 2: tile*neighbour_cap blocks of a tile */
     int *q_list; double *q_force;                /* case 1, local: the fused q's and their sums */
+#endif
 } Force4BSimd;
 
 static void Force4B_simd_prepare(OpenMXSolverInvocation *scratch, Force4BSimd *simd)
 {
+#if OPENMX_GPU_HIP
+    memset(simd, 0, sizeof(*simd));
+    simd->mode = OpenMX_HostSimdMode();
+    simd->projectors = (List_YOUSO[35] + 1) * (List_YOUSO[35] + 1) * List_YOUSO[34];
+    simd->stride = (size_t)List_YOUSO[7];
+    simd->plane = simd->stride * simd->stride;
+    if (simd->mode == OPENMX_HOST_SIMD_LEGACY) return;
+    simd->scratch_bytes = openmx_core_force_vna_scratch(List_YOUSO[7], simd->projectors, 2, 0);
+#else
     const int num_projectors = (List_YOUSO[35] + 1) * (List_YOUSO[35] + 1) * List_YOUSO[34];
     size_t sets;
 
@@ -2245,9 +2453,24 @@ static void Force4B_simd_prepare(OpenMXSolverInvocation *scratch, Force4BSimd *s
     simd->tile = 1;
     if (simd->mode == OPENMX_HOST_SIMD_LEGACY) return;
     simd->scratch_bytes = openmx_core_force_vna_scratch(List_YOUSO[7], num_projectors, 2, 0);
+#endif
     simd->scratch = simd->scratch_bytes
         ? OpenMX_Solver_Real(scratch, "Force4B:simd", (simd->scratch_bytes + sizeof(double) - 1) / sizeof(double)) : NULL;
     simd->block = OpenMX_Solver_Real(scratch, "Force4B:simd-block", 3 * simd->plane);
+#if OPENMX_GPU_HIP
+}
+
+/* H_c[m][n] of one block into simd->block (row stride simd->stride); 0 when
+   the kernel refuses the request (the caller keeps its loop, same result). */
+static int Force4B_simd_block(const Force4BSimd *simd, int terms, int rows, int columns,
+    Type_DS_VNA **dx, Type_DS_VNA **dy, Type_DS_VNA **dz, Type_DS_VNA **row_value,
+    Type_DS_VNA **value, Type_DS_VNA **cx, Type_DS_VNA **cy, Type_DS_VNA **cz)
+{
+    OpenMXForceVnaBlock b;
+    int c;
+
+    if (simd == NULL || simd->mode == OPENMX_HOST_SIMD_LEGACY || simd->block == NULL) return 0;
+#else
     simd->lane_set_bytes = openmx_core_force_vna_lanes_bytes(List_YOUSO[7], num_projectors, 4);
     if (simd->lane_set_bytes) {
         sets = F4B_HOST_LANE_BUDGET / simd->lane_set_bytes;
@@ -2291,14 +2514,19 @@ static int Force4B_simd_block(const Force4BSimd *simd, int terms, int lanes_rows
     int c;
 
     if (simd == NULL || simd->mode == OPENMX_HOST_SIMD_LEGACY || output == NULL) return 0;
+#endif /* OPENMX_GPU_HIP */
     memset(&b, 0, sizeof(b));
     b.rows = rows;
     b.columns = columns;
     b.projectors = simd->projectors;
     b.terms = terms;
     b.fp32 = 1 /* Preserve upstream float projector products. */;
+#if OPENMX_GPU_HIP
+    b.lanes_rows = 0;
+#else
     b.lanes_rows = lanes_rows;
     b.lanes = lanes;
+#endif
     b.derivative[0] = (const float *const *)dx;
     b.derivative[1] = (const float *const *)dy;
     b.derivative[2] = (const float *const *)dz;
@@ -2307,6 +2535,23 @@ static int Force4B_simd_block(const Force4BSimd *simd, int terms, int lanes_rows
     b.column_derivative[0] = (const float *const *)cx;
     b.column_derivative[1] = (const float *const *)cy;
     b.column_derivative[2] = (const float *const *)cz;
+#if OPENMX_GPU_HIP
+    for (c = 0; c < 3; c++) b.output[c] = simd->block + (size_t)c * simd->plane;
+    b.output_stride = simd->stride;
+    return openmx_core_force_vna_block(&b, simd->scratch, simd->scratch_bytes, simd->mode);
+}
+
+/* Trace(CDM0*H) over the block in the legacy order (m outer, n inner). */
+static void Force4B_simd_trace(const Force4BSimd *simd, int rows, int columns, double pref,
+    double **cdm0, double **cdm1, double *fx, double *fy, double *fz)
+{
+    int m, n;
+
+    for (m = 0; m < rows; m++) {
+        const double *hx = simd->block + (size_t)m * simd->stride;
+        const double *hy = hx + simd->plane;
+        const double *hz = hy + simd->plane;
+#else
     for (c = 0; c < 3; c++) b.output[c] = output + (size_t)c * simd->plane;
     b.output_stride = simd->stride;
     return openmx_core_force_vna_block(&b, lanes ? NULL : simd->scratch, lanes ? 0 : simd->scratch_bytes, simd->mode);
@@ -2320,15 +2565,24 @@ static void Force4B_simd_trace(const Force4BSimd *simd, const double *block, int
     int m, n;
 
     for (m = 0; m < rows; m++) {
+#endif /* OPENMX_GPU_HIP */
         const double *cdm0_row = cdm0[m];
         const double *cdm1_row = cdm1 == NULL ? NULL : cdm1[m];
         for (n = 0; n < columns; n++) {
+#if OPENMX_GPU_HIP
+            const double cdm = cdm1_row == NULL ? cdm0_row[n] : cdm0_row[n] + cdm1_row[n];
+            const double scale = pref * cdm;
+            *fx += scale * hx[n];
+            *fy += scale * hy[n];
+            *fz += scale * hz[n];
+#else
             const size_t at = transposed ? (size_t)n * stride + (size_t)m : (size_t)m * stride + (size_t)n;
             const double cdm = cdm1_row == NULL ? cdm0_row[n] : cdm0_row[n] + cdm1_row[n];
             const double scale = pref * cdm;
             *fx += scale * block[at];
             *fy += scale * block[plane + at];
             *fz += scale * block[2 * plane + at];
+#endif
         }
     }
 }
@@ -2356,12 +2610,21 @@ static void Force4B_case2_trace_fused(int Mc_AN, int Gc_AN,
     const double rcut = Spe_Atom_Cut1[Hwan] + Spe_Atom_Cut1[Qwan];
     const double scale0 = pref * dampingF(rcut, Dis[Gh_AN][kl]);
 
+#if OPENMX_GPU_HIP
+    if (Force4B_simd_block(simd, 2, ian, jan,
+#else
     if (Force4B_simd_block(simd, 2, 0, NULL, ian, jan,
+#endif
             DS_VNA[1][Matomnum + 1][kl1], DS_VNA[2][Matomnum + 1][kl1], DS_VNA[3][Matomnum + 1][kl1],
             DS_VNA[0][Matomnum + 1][kl1],
             DS_VNA[0][Matomnum + 1][kl2], DS_VNA[1][Matomnum + 1][kl2], DS_VNA[2][Matomnum + 1][kl2],
+#if OPENMX_GPU_HIP
+            DS_VNA[3][Matomnum + 1][kl2])) {
+        Force4B_simd_trace(simd, ian, jan, scale0, CDM0[0][Mh_AN][kl],
+#else
             DS_VNA[3][Matomnum + 1][kl2], simd == NULL ? NULL : simd->block)) {
         Force4B_simd_trace(simd, simd->block, 0, ian, jan, scale0, CDM0[0][Mh_AN][kl],
+#endif
             SpinP_switch == 0 ? NULL : CDM0[1][Mh_AN][kl], dEx, dEy, dEz);
         return;
     }
@@ -2406,6 +2669,10 @@ static void Force4B_case2_trace_fused(int Mc_AN, int Gc_AN,
     }
 }
 
+#if OPENMX_GPU_HIP
+/* cached_q: the direction-0 rows of the q atom kept by a rank turn
+   ((k,n) blocks of num_projectors), or NULL for the DS_VNA slot */
+#else
 /* One pair of the second case through dHVNA (h or q the centre, or h == q)
    with its legacy trace: the body of the untiled pair loop. */
 static void Force4B_case2_pair_legacy(const OpenMXVnaMatrixViews *vna, int Mc_AN, int Gc_AN, int h_AN, int q_AN, int kl,
@@ -2612,7 +2879,7 @@ static void Force4B_case1_finish(const OpenMXVnaMatrixViews *vna, int Mc_AN, int
     *dEy += force_y;
     *dEz += force_z;
 }
-
+#endif /* OPENMX_GPU_HIP */
 static void Force4B_case1_trace_fused_rows(const OpenMXVnaMatrixViews *vna, int Mc_AN, int Gc_AN, int q_AN,
     double***** CDM0, Type_DS_VNA***** DS_VNA,
     const Type_DS_VNA* cached_q,
@@ -2632,7 +2899,13 @@ static void Force4B_case1_trace_fused_rows(const OpenMXVnaMatrixViews *vna, int 
     const int cdm_kl = RMI1[Mc_AN][0][q_AN];
     const int num_projectors = (List_YOUSO[35] + 1) * (List_YOUSO[35] + 1) * List_YOUSO[34];
     const double pref = (SpinP_switch == 0) ? 4.0 : 2.0;
+#if OPENMX_GPU_HIP
+    const double rcut = Spe_Atom_Cut1[center_species] + Spe_Atom_Cut1[q_species];
+    const double distance = Dis[Gc_AN][q_AN];
+    const double dmp = dampingF(rcut, distance);
+#else
     double force[3] = { 0.0, 0.0, 0.0 };
+#endif
     double force_x = 0.0;
     double force_y = 0.0;
     double force_z = 0.0;
@@ -2640,10 +2913,17 @@ static void Force4B_case1_trace_fused_rows(const OpenMXVnaMatrixViews *vna, int 
     for (k = 0; k <= FNAN[Gc_AN]; k++) {
         const int qk_kl = RMI1[Mc_AN][q_AN][k];
         if (qk_kl >= 0) {
+#if OPENMX_GPU_HIP
+            if (cached_q == NULL && Force4B_simd_block(simd, 1, ian, jan,
+                    DS_VNA[1][Mc_AN][k], DS_VNA[2][Mc_AN][k], DS_VNA[3][Mc_AN][k], NULL,
+                    DS_VNA[0][q_storage][qk_kl], NULL, NULL, NULL)) {
+                Force4B_simd_trace(simd, ian, jan, pref, CDM0[0][center_local][cdm_kl],
+#else
             if (cached_q == NULL && Force4B_simd_block(simd, 1, 0, NULL, ian, jan,
                     DS_VNA[1][Mc_AN][k], DS_VNA[2][Mc_AN][k], DS_VNA[3][Mc_AN][k], NULL,
                     DS_VNA[0][q_storage][qk_kl], NULL, NULL, NULL, simd == NULL ? NULL : simd->block)) {
                 Force4B_simd_trace(simd, simd->block, 0, ian, jan, pref, CDM0[0][center_local][cdm_kl],
+#endif
                     SpinP_switch == 0 ? NULL : CDM0[1][center_local][cdm_kl], &force_x, &force_y, &force_z);
                 continue;
             }
@@ -2684,6 +2964,57 @@ static void Force4B_case1_trace_fused_rows(const OpenMXVnaMatrixViews *vna, int 
         }
     }
 
+#if OPENMX_GPU_HIP
+    force_x *= dmp;
+    force_y *= dmp;
+    force_z *= dmp;
+
+    {
+        double derivative_scale = 0.0;
+        double r = distance;
+
+        if (rcut > r) {
+            derivative_scale = deri_dampingF(rcut, r) / dmp;
+        }
+        if (r < 1.0e-10) {
+            r = 1.0e-10;
+        }
+
+        if (derivative_scale != 0.0) {
+            double trace_hvna = 0.0;
+            const int center_cell = ncn[Gc_AN][0];
+            const int q_cell = ncn[Gc_AN][q_AN];
+
+            for (m = 0; m < ian; m++) {
+                double* cdm0_row = CDM0[0][center_local][cdm_kl][m];
+                double* cdm1_row = (SpinP_switch == 0) ? NULL : CDM0[1][center_local][cdm_kl][m];
+                for (n = 0; n < jan; n++) {
+                    const double cdm = (SpinP_switch == 0)
+                        ? cdm0_row[n]
+                        : cdm0_row[n] + cdm1_row[n];
+                    trace_hvna += pref * cdm * openmx_double_block_row(&vna->potential,0,Mc_AN,q_AN,m)[n];
+                }
+            }
+
+            const double dx = derivative_scale
+                * ((Gxyz[center_atom][1] + atv[center_cell][1])
+                    - (Gxyz[q_atom][1] + atv[q_cell][1])) / r;
+            const double dy = derivative_scale
+                * ((Gxyz[center_atom][2] + atv[center_cell][2])
+                    - (Gxyz[q_atom][2] + atv[q_cell][2])) / r;
+            const double dz = derivative_scale
+                * ((Gxyz[center_atom][3] + atv[center_cell][3])
+                    - (Gxyz[q_atom][3] + atv[q_cell][3])) / r;
+            force_x += trace_hvna * dx;
+            force_y += trace_hvna * dy;
+            force_z += trace_hvna * dz;
+        }
+    }
+
+    *dEx += force_x;
+    *dEy += force_y;
+    *dEz += force_z;
+#else
     force[0] = force_x;
     force[1] = force_y;
     force[2] = force_z;
@@ -2737,6 +3068,7 @@ static int Force4B_case1_local_tiled(int Mc_AN, int Gc_AN, double***** CDM0, Typ
         }
     }
     return nq;
+#endif /* OPENMX_GPU_HIP */
 }
 
 static void Force4B_case1_trace_fused(const OpenMXVnaMatrixViews *vna, int Mc_AN, int Gc_AN, int q_AN,
@@ -2747,6 +3079,7 @@ static void Force4B_case1_trace_fused(const OpenMXVnaMatrixViews *vna, int Mc_AN
         dEx, dEy, dEz, simd);
 }
 
+#if !OPENMX_GPU_HIP
 /* The first case for one received atom: every (atom, q = an image of the
    received atom, k) block, grouped by the received atom's neighbour index
    kl of k, so that each received block is prepared once and reused by every
@@ -2934,7 +3267,7 @@ static void Force4B_halo_trace(const Force4BHaloPlan *plan, const OpenMXVnaMatri
     }
     Force4B_case1_finish(vna, Mc_AN, Gc_AN, q_AN, CDM0, force, dEx, dEy, dEz);
 }
-
+#endif /* OPENMX_GPU_HIP */
 static void dH_U_full(int Mc_AN, int h_AN, int q_AN,
     double***** OLP,
     double*** Hx, double*** Hy, double*** Hz, const OpenMXLocalBasisViews *local_basis,
@@ -3116,7 +3449,11 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
     size_t gpu_total_terms;
     const int force_profile = openmx_env_flag_at(OPENMX_ENV_FORCE_PROFILE, 0);
     const int use_force_openacc = (scf_eigen_lib_flag == GPUSOLVER
+#if OPENMX_GPU_HIP
+        && openmx_env_flag_at(OPENMX_ENV_FORCE_GPU, Force_gpu_default_enabled()));
+#else
         && openmx_env_flag_at(OPENMX_ENV_FORCE_GPU, 1));
+#endif
     const int use_force4_openacc = (use_force_openacc
         && F_VNA_flag == 1
         && (ProExpn_VNA == 0 || ProExpn_VNA == 1));
@@ -3153,7 +3490,11 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
        any blocks still parked in this rank's OpenACC freelist so the force
        batches (and the peer ranks) measure the true free device memory */
     if (use_force_openacc) {
+#if OPENMX_GPU_HIP
+        hipDeviceSynchronize();
+#else
         acc_wait_all();
+#endif
         Force_gpu_pool_flush();
     }
 
@@ -4214,7 +4555,12 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
 
     if (myid == Host_ID && 0 < level_stdout) {
         printf("  Force calculation #3%s\n",
+#if OPENMX_GPU_HIP
+            (scf_eigen_lib_flag == GPUSOLVER &&
+             openmx_env_flag_at(OPENMX_ENV_FORCE3_GPU, Force_gpu_stage_default()))
+#else
             (scf_eigen_lib_flag == GPUSOLVER && openmx_env_flag_at(OPENMX_ENV_FORCE3_GPU, Force_gpu_stage_default()))
+#endif
                 ? " (GPU-accelerated)" : "");
         fflush(stdout);
     }
@@ -4231,15 +4577,33 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
         fflush(stdout);
     }
 
+#if OPENMX_GPU_HIP
+    /* Force3 is the last force-stage consumer of the shared orbital tables.
+       In band runs their SCF copies can displace the VNA projector batches.
+       Keep other solvers' existing admission behavior: promoting small
+       DC-LNO force batches to the GPU can be slower than their CPU fallback.
+       Drop the density cache first so its borrowed table view cannot outlive
+       the matrix-elements cache.  OPENMX_FORCE_RELEASE_SCF_CACHES=0 keeps
+       them (read collectively: every rank must reach the same barrier). */
+#else
     /* Force3 is the last force-stage user of the shared orbital tables.
        In band runs, return their device memory before admitting the VNA
        batches.  Invalidate the density cache first: its local view can
        borrow those tables.  The packed H/S and host eigenvectors survive
        for later output; other solvers retain their existing admission. */
+#endif
     if (scf_eigen_lib_flag == GPUSOLVER && Solver == 3 &&
         openmx_env_flag_at(OPENMX_ENV_FORCE_RELEASE_SCF_CACHES, 1)) {
         dtime(&stime);
         Set_Density_Grid_GPU_Invalidate(density_state);
+#if OPENMX_GPU_HIP
+        Set_Hamiltonian_Invalidate_OpenMP_MatrixElements_Cache(hamiltonian_state);
+        MPI_Barrier(mpi_comm_level1);
+        dtime(&etime);
+        if (force_profile)
+            Force_profile_report("release-scf-caches", etime - stime,
+                mpi_comm_level1, myid, numprocs);
+#else
         Set_Hamiltonian_Release_OpenACC_DeviceCache(hamiltonian_state);
         MPI_Barrier(mpi_comm_level1);
         dtime(&etime);
@@ -4247,6 +4611,7 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
             Force_profile_report("release-scf-caches", etime - stime,
                 mpi_comm_level1, myid, numprocs);
         }
+#endif
     }
 
     /****************************************************
@@ -4332,8 +4697,14 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
 
     else {
     // comment out June 2nd, 2023 H. Kawai
+#if OPENMX_GPU_HIP
+#if !defined(__NVCOMPILER) || NVHPC_VERSION >= 250000
+        #pragma omp parallel shared(atomic,Dis,time_per_atom,Fx,Fy,Fz,CntOLP,OLP,Cnt_switch,EDM,SpinP_switch,natn,FNAN,WhatSpecies,M2G,Matomnum) private(OMPID,Nthrds,Nprocs,Mc_AN,Stime_atom,Etime_atom,Gc_AN,Cwan,h_AN,Gh_AN,Hwan,i,j,dum,dx,dy,dz)
+#endif
+#else
 #if NVHPC_VERSION >= 250000
         #pragma omp parallel shared(atomic,Dis,time_per_atom,Fx,Fy,Fz,CntOLP,OLP,Cnt_switch,EDM,SpinP_switch,natn,FNAN,WhatSpecies,M2G,Matomnum) private(OMPID,Nthrds,Nprocs,Mc_AN,Stime_atom,Etime_atom,Gc_AN,Cwan,h_AN,Gh_AN,Hwan,i,j,dum,dx,dy,dz)
+#endif
 #endif
         {
 
@@ -4767,7 +5138,11 @@ void Force3(OpenMXHamiltonianGpuState *hamiltonian_state, const OpenMXAtomicView
             __FILE__, __LINE__);
         vpot_dev_full = (double*)Force_gpu_arena_try(sizeof(double) * (vpos == 0 ? 1 : vpos));
         use_gpu_trace=vpot_dev_full && (!f3_dorb || xyz_dev_full);
+#if OPENMX_GPU_HIP
+        if(!use_gpu_trace){f3_dorb=0;if(xyz_dev_full)openmx_target_free(xyz_dev_full);if(vpot_dev_full)openmx_target_free(vpot_dev_full);xyz_dev_full=vpot_dev_full=NULL;}
+#else
         if(!use_gpu_trace){f3_dorb=0;if(xyz_dev_full)acc_free(xyz_dev_full);if(vpot_dev_full)acc_free(vpot_dev_full);xyz_dev_full=vpot_dev_full=NULL;}
+#endif
     }
 
     int capacity_enabled=scf_eigen_lib_flag==GPUSOLVER;
@@ -5271,10 +5646,10 @@ void Force3(OpenMXHamiltonianGpuState *hamiltonian_state, const OpenMXAtomicView
 #pragma omp master
                 {
                     if (0 < GridN_Atom[Gc_AN]) {
-                        acc_memcpy_to_device(vpot_dev_full + vpot_off[Mc_AN], vpot_stage,
+                        Force_upload(vpot_dev_full + vpot_off[Mc_AN], vpot_stage,
                             sizeof(double) * (size_t)(SpinP_switch + 1) * (size_t)GridN_Atom[Gc_AN]);
                         if (f3_dorb) {
-                            acc_memcpy_to_device(xyz_dev_full + xyz_off[Mc_AN], xyz_stage,
+                            Force_upload(xyz_dev_full + xyz_off[Mc_AN], xyz_stage,
                                 sizeof(double) * 3 * (size_t)GridN_Atom[Gc_AN]);
                         }
                     }
@@ -5491,10 +5866,17 @@ void Force3(OpenMXHamiltonianGpuState *hamiltonian_state, const OpenMXAtomicView
         for(int mc=1;mc<=max_atoms;mc++){
             if(late && mc<=Matomnum){
                 int gc=M2G[mc],no=atomic->species.contracted_orbitals[WhatSpecies[gc]],ng=GridN_Atom[gc];
-                acc_memcpy_from_device(vpot_stage,vpot_dev_full+vpot_off[mc],(size_t)(SpinP_switch+1)*ng*sizeof(double));
+#if OPENMX_GPU_HIP
+                openmx_target_download(vpot_stage,vpot_dev_full+vpot_off[mc],(size_t)(SpinP_switch+1)*ng*sizeof(double));
                 for(int spin=0;spin<=SpinP_switch;spin++)memcpy(Vpot_grid[spin],vpot_stage+(size_t)spin*ng,(size_t)ng*sizeof(double));
                 if(f3_dorb){
-                    acc_memcpy_from_device(xyz_stage,xyz_dev_full+xyz_off[mc],3*(size_t)ng*sizeof(double));
+                    openmx_target_download(xyz_stage,xyz_dev_full+xyz_off[mc],3*(size_t)ng*sizeof(double));
+#else
+                Force_download(vpot_stage,vpot_dev_full+vpot_off[mc],(size_t)(SpinP_switch+1)*ng*sizeof(double));
+                for(int spin=0;spin<=SpinP_switch;spin++)memcpy(Vpot_grid[spin],vpot_stage+(size_t)spin*ng,(size_t)ng*sizeof(double));
+                if(f3_dorb){
+                    Force_download(xyz_stage,xyz_dev_full+xyz_off[mc],3*(size_t)ng*sizeof(double));
+#endif
 #pragma omp parallel
                     {
                         OpenMXOrbitalBuffers work;
@@ -5517,8 +5899,13 @@ void Force3(OpenMXHamiltonianGpuState *hamiltonian_state, const OpenMXAtomicView
     }
 
     /* free */
+#if OPENMX_GPU_HIP
+    if (xyz_dev_full != NULL) hipFree(xyz_dev_full);
+    if (vpot_dev_full != NULL) hipFree(vpot_dev_full);
+#else
     if (xyz_dev_full != NULL) acc_free(xyz_dev_full);
     if (vpot_dev_full != NULL) acc_free(vpot_dev_full);
+#endif
     free(xyz_stage);
     free(vpot_stage);
     free(dchi_all);
@@ -6796,8 +7183,16 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
 
             if (!fhnl_gpu) {
 
+#if OPENMX_GPU_HIP
+            /* Size the reduction arrays for any team the following parallel
+               region may create.  Sampling a separate team's size is racy
+               and OpenMP does not require two regions to use equal teams. */
+            Nthrds0 = omp_get_max_threads();
+            if (Nthrds0 < 1) Nthrds0 = 1;
+#else
             /* Size per-thread buffers for any subsequent dynamic team. */
             Nthrds0 = omp_get_max_threads();
+#endif
 
             /* allocation of arrays */
             dEx_threads = OpenMX_Solver_Real(scratch,"Force_HNL:dEx_threads",Nthrds0);
@@ -6836,11 +7231,18 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
                 }
             }
 
+#if OPENMX_GPU_HIP
+            // comment out April 28th, 2023 H. Kawai
+#if !defined(__NVCOMPILER) || NVHPC_VERSION >= 250000
+            #pragma omp parallel shared(ODNloop,OneD2h_AN,OneD2q_AN,Mc_AN,Gc_AN,dEx_threads,dEy_threads,dEz_threads,CDM0,projectors,Hub_U_switch,Constraint_NCS_switch,Zeeman_NCS_switch,Zeeman_NCO_switch,DS_NL,RMI1,WhatSpecies,F_G2M,natn,FNAN,List_YOUSO,Solver,F_NL_flag,F_U_flag,atomic) private(OMPID,Nthrds,Nprocs,Hx,Hy,Hz,i,j,h_AN,Gh_AN,Mh_AN,Hwan,ian,q_AN,Gq_AN,Mq_AN,Qwan,jan,kl,km,Nloop,pref)
+#endif
+#else
             /* The refactored projector path uses invocation-owned, per-thread
                scratch. Older compilers retain their default workaround unless
                the site build explicitly validates this host-only region. */
 #if NVHPC_VERSION >= 250000 || defined(OPENMX_FORCE_HNL_HOST_OPENMP)
             #pragma omp parallel shared(ODNloop,OneD2h_AN,OneD2q_AN,Mc_AN,Gc_AN,dEx_threads,dEy_threads,dEz_threads,CDM0,projectors,Hub_U_switch,Constraint_NCS_switch,Zeeman_NCS_switch,Zeeman_NCO_switch,DS_NL,RMI1,WhatSpecies,F_G2M,natn,FNAN,List_YOUSO,Solver,F_NL_flag,F_U_flag,atomic) private(OMPID,Nthrds,Nprocs,Hx,Hy,Hz,i,j,h_AN,Gh_AN,Mh_AN,Hwan,ian,q_AN,Gq_AN,Mq_AN,Qwan,jan,kl,km,Nloop,pref)
+#endif
 #endif
             {
 
@@ -7014,6 +7416,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
 }
 
 /* ------------------------------------------------------------------ */
+#if OPENMX_GPU_HIP
 /* Batched device evaluation of the heavy Force4B projector traces.
 
    The generic (fused) case-1 and case-2 traces are dot products over
@@ -7025,7 +7428,30 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
    case-1 communication loop and the per-atom case-2 stagings are
    archived, and one batched kernel per case runs after the loops.
 
-   In the resident path all archives live on the DEVICE (acc_malloc); the case-2
+   In the resident path all archives live on the DEVICE only
+   (Force_device_alloc); the case-2 archive is allocated after the local and
+   halo case-1 archives are freed.  Each atom block is packed into a small
+   host staging buffer and uploaded as it becomes available.  Host-resident
+   copies of the archives used to add up to several GB per rank, which
+   multiplied by the ranks sharing a node exhausted host memory on large
+   systems.  A rank whose resident archives do not fit can use the bounded
+   paths further below instead: cached-halo rank turns per physical GPU
+   (only the received direction-0 rows are kept on the host, with a node
+   RAM admission), per-source case-1 streaming and per-centre case-2
+   streaming.  All GPU paths run the same two kernels.                 */
+#else
+/* Batched device evaluation of the heavy Force4B projector traces.
+
+   The generic (fused) case-1 and case-2 traces are dot products over
+   num_projectors of precomputed DS_VNA rows contracted with CDM; only
+   they run on the device.  The special pairs (q_AN==0, h_AN==q_AN, ...)
+   and the damping corrections stay on the unchanged host path.
+
+   The MPI structure is untouched: the halo blocks received in the
+   case-1 communication loop and the per-atom case-2 stagings are
+   archived, and one batched kernel per case runs after the loops.
+
+   In the resident path all archives live on the DEVICE (Force_device_alloc); the case-2
    archive is allocated after the local/halo case-1 archives are freed.
    Each atom block is packed into a small host staging buffer and uploaded as it
    becomes available.  Host-resident copies of the archives used to add
@@ -7033,19 +7459,80 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
    node exhausted host memory on large systems. The optional rank-turn
    fallback below caches only remote direction-0 rows on the host, with
    collective node RAM admission and no duplicate local host archive. */
+#endif /* OPENMX_GPU_HIP */
 /* ------------------------------------------------------------------ */
 
 #include "openmx_force_gpu_resources.h"
 
 static void Force4B_gpu_abort(const char* message)
 {
-    fprintf(stderr, "%s\n", message);
-    fflush(stderr);
-    if (openmx_gpu_worker_device()>=0) exit(EXIT_FAILURE);
-    MPI_Abort(mpi_comm_level1, 1);
+    openmx_gpu_fatal(message, __FILE__, __LINE__);
+}
+
+#if OPENMX_GPU_HIP
+/* Use the same physical-device admission as the GPU workers. Long target
+   contractions on one shared GPU must finish before another rank enters.
+   Release the guard before the capacity path makes any MPI collective. */
+static void* Force4B_GpuKernelAdmit(void)
+{
+    int device = -1;
+    if (OpenMXGpuGetDevice(&device) != OPENMX_GPU_SUCCESS)
+        Force4B_gpu_abort("Force4B GPU: cannot query the contraction device.");
+    void* admission = openmx_mgpu_admit_devices(&device, 1);
+    if (!admission)
+        Force4B_gpu_abort("Force4B GPU: cannot acquire device admission.");
+    return admission;
 }
 
 /* per-item metadata of the batched case-1/case-2 kernels */
+
+/* Host staging arenas of the bounded batches are page-locked when HIP can
+   provide them, so their many atom-sized copies run at full PCIe speed;
+   pageable (zeroed) memory is the fallback.  *pinned selects the free. */
+
+/* AMD policy for the O(N) solvers (DC, Krylov, DC-LNO).  Their Force4B
+   batches are many small items (case 2 visits every (h,q) pair) and on
+   this consumer GPU, shared by many ranks, the device path measured slower
+   than the host trace: CG15c-DC-LNO force#4 went from 2.24 s to 10.71 s
+   when its batches were admitted (gpu_tuning_s_l_l2_20260923.txt).  In auto
+   mode these solvers keep the earlier admission -- the resident batch only
+   when all three archives plus 192 MiB fit the rank's share, no rank turns
+   and no streaming -- so no batch moves to the device that did not before.
+   OPENMX_FORCE4B_ORDERN_AUTO=1 gives them the general auto policy; explicit
+   OPENMX_FORCE4B_CASE1_STREAM/_CASE1_TURNS/_CASE2_STREAM values always
+   take effect.  Collective: Solver is the same on every rank. */
+static int Force4B_GpuOrderNLegacy(void)
+{
+    if (Solver != 5 && Solver != 8 && Solver != 11) return 0;
+    return !openmx_env_flag_at(OPENMX_ENV_FORCE4B_ORDERN_AUTO, 0);
+}
+
+/* AMD policy for a GPU whose FP64 rate is at most 1/8 of its FP32 rate
+   (openmx_gpu_fp32_fp64_ratio() >= 8, e.g. RDNA).  Measured on an RX 9060
+   XT shared by 16 ranks, the case-1 rank turns and the streamed case 2 ran
+   Force4B slower than the host trace (sidia333 cluster: force#4 15.9 s
+   against 11.5 s), and so did the resident batch of an O(N) solver once it
+   was admitted (CG15c-DC-LNO: force#4 4.9 s against 1.7 s); the resident
+   batch of the band runs was faster (sidia333 band, 8 ranks: Force 22.6 s
+   to 17.7 s).  Auto mode therefore leaves the turns and streams off on
+   such a GPU, and the O(N) solvers on the host trace;
+   OPENMX_FORCE4B_WEAK_FP64_AUTO=1 restores the general auto policy, and
+   explicit OPENMX_FORCE4B_CASE1_STREAM / _CASE1_TURNS / _CASE2_STREAM
+   values always take effect.  Collective (rank 0 decides). */
+static int Force4B_GpuWeakFP64(void)
+{
+    int rank, weak = 0;
+
+    MPI_Comm_rank(mpi_comm_level1, &rank);
+    if (rank == 0 && scf_eigen_lib_flag == GPUSOLVER) {
+        weak = (8 <= openmx_gpu_fp32_fp64_ratio()) && !openmx_env_flag_at(OPENMX_ENV_FORCE4B_WEAK_FP64_AUTO, 0);
+    }
+    MPI_Bcast(&weak, 1, MPI_INT, 0, mpi_comm_level1);
+    return weak;
+}
+#else
+/* per-item metadata of the batched case-1/case-2 kernels */
+#endif /* OPENMX_GPU_HIP */
 
 /* Count the same packed buffers as Case1Run/Case2Run before admitting a
    rank.  Dense neighbour lists can make the CDM batch larger than the
@@ -7101,6 +7588,12 @@ static void Force4B_GpuWorkspaceSizes(size_t* case1, size_t* case2)
     }
 }
 
+#if OPENMX_GPU_HIP
+/* Resident admission, decided per rank.  stream_case1: case 1 is deferred
+   to a rank turn or to streaming, so its archives are neither counted nor
+   allocated; stream_case2: case 2 is forced to stream.  legacy_admission
+   (O(N) solvers in auto mode) keeps the earlier summed bound. */
+#else
 #include "openmx_force_archive_lease.h"
 
 static int Force4B_ArchiveGpuPreferred(int resident)
@@ -7115,8 +7608,11 @@ static int Force4B_ArchiveGpuPreferred(int resident)
     if(cudaGetDevice(&device)!=cudaSuccess)return 1;
     return !openmx_gpu_device_weak_fp64(device);
 }
-
+#endif
 static int Force4B_GpuBegin(OpenMXSolverInvocation *scratch, Force4BGpuContext **output, Type_DS_VNA***** DS_VNA, int stream_case1, int stream_case2,
+#if OPENMX_GPU_HIP
+    int legacy_admission,
+#endif
     const OpenMXFloatBlockMatrix *projectors)
 {
     int Mc_AN, k, node_ranks = 1, node_rank = 0;
@@ -7145,9 +7641,15 @@ static int Force4B_GpuBegin(OpenMXSolverInvocation *scratch, Force4BGpuContext *
 
     /* return every rank's OpenACC freelist (e.g. the Force3 buffers) to CUDA
        before anyone measures the shared free memory */
+#if OPENMX_GPU_HIP
+    if(gpu_rank_device_usable()) openmx_target_wait();
+    if (gpu_rank_device_usable() && hipDeviceSynchronize() == hipSuccess) {
+        openmx_target_clear_freelists();
+#else
     if(gpu_rank_device_usable()) acc_wait_all();
     if (gpu_rank_device_usable() && cudaDeviceSynchronize() == cudaSuccess) {
         acc_clear_freelists();
+#endif
     }
     MPI_Barrier(*node_comm);
     ForceGpu_CommFree(resources,node_comm);
@@ -7186,7 +7688,7 @@ static int Force4B_GpuBegin(OpenMXSolverInvocation *scratch, Force4BGpuContext *
 
     /* feasibility against the device memory shared by the node ranks */
 
-    int resident=!openmx_gpu_capacity_test_recovery() && gpu_rank_device_usable() && OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)==cudaSuccess;
+    int resident=!openmx_gpu_capacity_test_recovery() && gpu_rank_device_usable() && OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)==OPENMX_GPU_SUCCESS;
     {
         const size_t reserve = Force_gpu_node_reserve(node_ranks);
         /* WorkspaceSizes counts both complete aligned device workspaces.
@@ -7205,18 +7707,35 @@ static int Force4B_GpuBegin(OpenMXSolverInvocation *scratch, Force4BGpuContext *
            archives.  Reserve the larger lifetime, not their sum. */
         if (stream_case1) case1_bytes = 0;
         need = (!stream_case2 && case1_bytes < case2_bytes ? case2_bytes : case1_bytes);
+#if OPENMX_GPU_HIP
+        if (legacy_admission) {
+            /* never admit a rank the earlier summed bound rejected */
+            const size_t legacy = (4U * g->flat_stride + g->halo_count + 4U * g->c2_stride)
+                * sizeof(float) + (size_t)192 * 1024 * 1024;
 
+            if (need < legacy) need = legacy;
+        }
+
+        /* Host SIMD policy (every rank reaches this point; f4b_host_only is
+           uniform): need = the case lifetime above, budget = the per-rank
+           share of the free memory above the node reserve that the residency
+           test uses. A host vote keeps the fused CPU traces on every rank (no
+           archives, no recovery packets). The capacity test forces the archive
+           recovery: it does not vote. */
+#else
         /* Host SIMD policy (every rank reaches this point): need = the case
            lifetime above, budget = the per-rank share of the free memory above
            the node reserve that the residency test uses. A host vote keeps the
            fused CPU traces on every rank (no archives, no recovery packets).
            The capacity test forces the archive recovery: it does not vote. */
+#endif
         {
             const size_t budget = resident && free_bytes > reserve ? (free_bytes - reserve) / (size_t)node_ranks : 0;
             if (OpenMX_HostSimdStageOnHost("Force4B", openmx_gpu_capacity_test_recovery() ? 0 : need, budget)) return 0;
         }
 
         resident=resident && free_bytes>reserve && (free_bytes-reserve)/(size_t)node_ranks>need;
+#if !OPENMX_GPU_HIP
         /* Large archives serialize uploads and displace useful cache data on
            weak-FP64 GPUs. Keep the fused CPU trace when the complete shared
            lifetime does not fit; native-FP64 A100/H100 retain GPU recovery.
@@ -7224,6 +7743,7 @@ static int Force4B_GpuBegin(OpenMXSolverInvocation *scratch, Force4BGpuContext *
         int selected=Force4B_ArchiveGpuPreferred(resident),all_selected;
         MPI_Allreduce(&selected,&all_selected,1,MPI_INT,MPI_MIN,mpi_comm_level1);
         if(!all_selected)return 0;
+#endif
         size_t archive1=(4U*g->flat_stride+g->halo_count)*sizeof(float),archive2=4U*g->c2_stride*sizeof(float);
         unsigned long long room=openmx_host_mem_available();
         int fit=resident || !room || (archive1>archive2?archive1:archive2)<=room/(2ULL*node_ranks),all_fit;
@@ -7299,7 +7819,11 @@ static int Force4B_GpuBegin(OpenMXSolverInvocation *scratch, Force4BGpuContext *
                 const float *source = local + (size_t)direction * projectors->layout.stride;
                 const size_t bytes = g->flat_stride * sizeof(float);
                 if (g->flat_host) memcpy(target, source, bytes);
-                else acc_memcpy_to_device(target, source, bytes);
+#if OPENMX_GPU_HIP
+                else openmx_target_upload(target, source, bytes);
+#else
+                else Force_upload(target, source, bytes);
+#endif
                 continue;
             }
             for (int mc = 1; mc <= Matomnum; ++mc) {
@@ -7309,7 +7833,11 @@ static int Force4B_GpuBegin(OpenMXSolverInvocation *scratch, Force4BGpuContext *
                 const size_t base = g->mck_off[g->mck_base[mc]];
                 openmx_force_vna_pack_atom(g->stage, DS_VNA[direction][mc], FNAN[gc], no, g->num_proj);
                 if (g->flat_host) memcpy(target + base, g->stage, bytes);
-                else acc_memcpy_to_device(target + base, g->stage, bytes);
+#if OPENMX_GPU_HIP
+                else openmx_target_upload(target + base, g->stage, bytes);
+#else
+                else Force_upload(target + base, g->stage, bytes);
+#endif
             }
         }
     }
@@ -7327,7 +7855,11 @@ static int Force4B_GpuCase2Begin(Force4BGpuContext *g, int full_batch)
     if(g->flat_dev)ForceGpu_ArenaFree(g->resources,g->flat_dev);if(g->halo_dev)ForceGpu_ArenaFree(g->resources,g->halo_dev);g->flat_dev=g->halo_dev=NULL;
     openmx_core_native_free(g->resources,g->flat_host);openmx_core_native_free(g->resources,g->halo_host);g->flat_host=g->halo_host=NULL;
     if(gpu_rank_device_usable())Force_gpu_pool_flush();
+#if OPENMX_GPU_HIP
+    if(!full_batch)return 0;
+#else
     if(!full_batch)return 1;
+#endif
     size_t bytes=(g->c2_stride?4U*g->c2_stride:4)*sizeof(float);
     if(!openmx_gpu_capacity_test_recovery() && gpu_rank_device_usable())g->c2_dev=(float*)ForceGpu_Arena(g->resources,bytes);
     if(!g->c2_dev)g->c2_host=(float*)ForceGpu_Host(g->resources,1,bytes,0);
@@ -7360,7 +7892,11 @@ static void Force4B_GpuArchiveHalo(Force4BGpuContext *g, const Type_DS_VNA *rece
             openmx_force_vna_copy_halo(g->stage, received, neighbours, stride, active);
             upload = g->stage;
         }
-        acc_memcpy_to_device(g->halo_dev + base, upload, bytes);
+#if OPENMX_GPU_HIP
+        openmx_target_upload(g->halo_dev + base, upload, bytes);
+#else
+        Force_upload(g->halo_dev + base, upload, bytes);
+#endif
     }
 }
 
@@ -7394,7 +7930,11 @@ static void Force4B_GpuArchiveCase2(Force4BGpuContext *g, Type_DS_VNA***** DS_VN
 
         if (blk != 0) {
             if(g->c2_host)memcpy(g->c2_host+(size_t)kk*g->c2_stride+base,g->stage,sizeof(float)*blk);
-            else acc_memcpy_to_device(g->c2_dev + (size_t)kk * g->c2_stride + base,
+#if OPENMX_GPU_HIP
+            else openmx_target_upload(g->c2_dev + (size_t)kk * g->c2_stride + base,
+#else
+            else Force_upload(g->c2_dev + (size_t)kk * g->c2_stride + base,
+#endif
                 g->stage, sizeof(float) * blk);
         }
     }
@@ -7407,8 +7947,12 @@ static void Force4B_GpuCase1Kernel_Single(int num_proj, float* flat, float* halo
     const double* cdm_pref, double* item_f)
 {
     const int fp32 = 1 /* Preserve upstream float projector products. */;
+#if OPENMX_GPU_HIP
+#pragma omp target teams distribute thread_limit(128) firstprivate(fp32) is_device_ptr(flat, halo, items, krowA, krowB, krow_halo, cdm_pref, item_f)
+#else
 #pragma acc parallel loop gang vector_length(128) \
     firstprivate(fp32) deviceptr(flat, halo, items, krowA, krowB, krow_halo, cdm_pref, item_f)
+#endif
     for (int pp = 0; pp < nitems_c; pp++) {
         const int ian = items[pp].ian;
         const int jan = items[pp].jan;
@@ -7418,7 +7962,11 @@ static void Force4B_GpuCase1Kernel_Single(int num_proj, float* flat, float* halo
         const int mn = ian * jan;
         double fx = 0.0, fy = 0.0, fz = 0.0;
 
+#if OPENMX_GPU_HIP
+#pragma omp parallel for reduction(+:fx,fy,fz)
+#else
 #pragma acc loop vector reduction(+:fx, fy, fz)
+#endif
         for (int idx = 0; idx < mn; idx++) {
             const int m = idx / jan;
             const int n = idx - m * jan;
@@ -7480,8 +8028,8 @@ static int Force4B_PairWorker(void *opaque,int worker,int phase)
     OpenMXGpuReadView *v=work->views[worker];
     if (phase==OPENMX_GPU_WORKER_PREPARE) {
         for (int i=0;i<7;i++) if (!openmx_gpu_read_view(v+i,work->source[i],work->bytes[i])) return 0;
-        if (cudaMalloc((void**)&work->private_output[worker],3*(size_t)(last-first)*sizeof(double))!=cudaSuccess) {
-            (void)cudaGetLastError();return 0;
+        if (OpenMXGpuMalloc((void**)&work->private_output[worker],3*(size_t)(last-first)*sizeof(double))!=OPENMX_GPU_SUCCESS) {
+            (void)OpenMXGpuGetLastError();return 0;
         }
     } else if (phase==OPENMX_GPU_WORKER_EXECUTE) {
         if (work->kind==1)
@@ -7497,7 +8045,7 @@ static int Force4B_PairWorker(void *opaque,int worker,int phase)
         return openmx_gpu_copy_device(work->output+3*(size_t)first,work->private_output[worker],
                                       3*(size_t)(last-first)*sizeof(double));
     } else if (phase==OPENMX_GPU_WORKER_RELEASE) {
-        if (work->private_output[worker]) (void)cudaFree(work->private_output[worker]);
+        if (work->private_output[worker]) (void)OpenMXGpuFree(work->private_output[worker]);
         for (int i=0;i<7;i++) openmx_gpu_read_view_release(v+i);
     }
     return 1;
@@ -7517,8 +8065,8 @@ static int Force4B_PairDistribute(int kind,int num_proj,float *flat,float *halo,
     Force4BGpuItem *host=(Force4BGpuItem*)malloc((size_t)nitems*sizeof(*host));
     size_t *row_b=NULL,rows=kind==2?(size_t)nitems:0,cdm_count=0,halo_count=0;
     int *row_halo=NULL,ok=0;
-    if (!host || cudaDeviceSynchronize()!=cudaSuccess ||
-        cudaMemcpy(host,items,(size_t)nitems*sizeof(*host),cudaMemcpyDeviceToHost)!=cudaSuccess) goto cleanup;
+    if (!host || OpenMXGpuDeviceSynchronize()!=OPENMX_GPU_SUCCESS ||
+        OpenMXGpuMemcpy(host,items,(size_t)nitems*sizeof(*host),OPENMX_GPU_COPY_DEVICE_TO_HOST)!=OPENMX_GPU_SUCCESS) goto cleanup;
     for (int i=0;i<nitems;i++) {
         const size_t end=host[i].cdm_off+(size_t)host[i].ian*(size_t)host[i].jan;
         if (end>cdm_count) cdm_count=end;
@@ -7529,8 +8077,8 @@ static int Force4B_PairDistribute(int kind,int num_proj,float *flat,float *halo,
     }
     if (kind==1 && rows) {
         row_b=(size_t*)malloc(rows*sizeof(size_t));row_halo=(int*)malloc(rows*sizeof(int));
-        if (!row_b || !row_halo || cudaMemcpy(row_b,b,rows*sizeof(size_t),cudaMemcpyDeviceToHost)!=cudaSuccess ||
-            cudaMemcpy(row_halo,is_halo,rows*sizeof(int),cudaMemcpyDeviceToHost)!=cudaSuccess) goto cleanup;
+        if (!row_b || !row_halo || OpenMXGpuMemcpy(row_b,b,rows*sizeof(size_t),OPENMX_GPU_COPY_DEVICE_TO_HOST)!=OPENMX_GPU_SUCCESS ||
+            OpenMXGpuMemcpy(row_halo,is_halo,rows*sizeof(int),OPENMX_GPU_COPY_DEVICE_TO_HOST)!=OPENMX_GPU_SUCCESS) goto cleanup;
         for (int i=0;i<nitems;i++) for (int k=0;k<host[i].k_n;k++) {
             const int r=host[i].k_off+k;
             if (row_halo[r]) {
@@ -7559,7 +8107,13 @@ static void Force4B_GpuCase1Kernel(int num_proj, float* flat, float* halo,
     const size_t* krowA, const size_t* krowB, const int* krow_halo,
     const double* cdm_pref, double* item_f)
 {
+#if OPENMX_GPU_HIP
+    void* admission = Force4B_GpuKernelAdmit();
+    Force4B_GpuCase1Kernel_Single(num_proj,flat,halo,flat_stride,nitems_c,items,krowA,krowB,krow_halo,cdm_pref,item_f);
+    openmx_mgpu_release_devices(admission);
+#else
         Force4B_GpuCase1Kernel_Single(num_proj,flat,halo,flat_stride,nitems_c,items,krowA,krowB,krow_halo,cdm_pref,item_f);
+#endif
 }
 
 /* Apply each completed item in the same mc/q order for either GPU path. */
@@ -7624,9 +8178,25 @@ static void Force4B_GpuCase1Accumulate(const OpenMXVnaMatrixViews *vna, double**
     Gxyz[Gc_AN][43] += fz;
 }
 
+#if OPENMX_GPU_HIP
+/* ------------------------------------------------------------------ */
+/* Bounded case-1 streaming: a rank whose resident archives do not fit
+   evaluates the (mc,q) pairs of each source atom (a received halo atom or
+   a local atom) as soon as its direction-0 rows are available, in one
+   fixed device arena of at most OPENMX_FORCE4B_CASE1_STREAM_MB.  Only
+   three doubles per pair survive until the mc,q-ordered accumulation.  */
+/* ------------------------------------------------------------------ */
+
+/* OPENMX_FORCE4B_CASE1_STREAM: unset, empty or "auto" (-1) streams case 1
+   only when neither the resident batch nor a rank turn is admitted; 0
+   disables it; 1 forces it (no resident case-1 archives, no rank turns).
+   Read on rank 0 and broadcast: it steers collective calls. */
+#endif
 static int Force4B_GpuCase1StreamMode(void)
 {
+#if !OPENMX_GPU_HIP
     /* -1: auto */
+#endif
     return openmx_env_flag_at(OPENMX_ENV_FORCE4B_CASE1_STREAM, -1);
 }
 
@@ -7656,6 +8226,9 @@ static size_t Force4B_GpuCase1ArenaOff(size_t* pos, size_t count, size_t width)
     return off;
 }
 
+#if OPENMX_GPU_HIP
+/* floats of every direction-0 row of atom gq: (FNAN+1) x CNO x num_proj */
+#endif
 static size_t Force4B_GpuCase1HaloCount(int gq, int num_proj)
 {
     const int neighbors = FNAN[gq];
@@ -7717,9 +8290,17 @@ static void Force4B_GpuCase1PlanAdd(Force4BCase1Stream *g, Force4BCase1Plan* pla
     Force4B_GpuCase1Layout(plan);
 }
 
+#if OPENMX_GPU_HIP
+/* All allocations and collectives finish before the MPI receive loop.
+   Received direction-0 rows are consumed before their staging slot can
+   be overwritten; only three doubles per pair survive until accumulation.
+   The decision is per rank: a rank that is not admitted keeps the CPU
+   fused trace, and the node reductions only feed the report line. */
+#else
 /* All allocations and collectives finish before the MPI receive loop.
    Received direction-0 rows are consumed before their staging slot can
    be overwritten; only three doubles per pair survive until accumulation. */
+#endif
 static int Force4B_GpuCase1StreamBegin(OpenMXSolverInvocation *scratch, Force4BCase1Stream **output, int full_batch, int mode)
 {
     int node_rank, node_ranks, rank, mc, q, source, p = 0;
@@ -7748,6 +8329,9 @@ static int Force4B_GpuCase1StreamBegin(OpenMXSolverInvocation *scratch, Force4BC
     ForceGpu_CommAdopt(resources,node_comm);
     MPI_Comm_rank(*node_comm, &node_rank);
     MPI_Comm_size(*node_comm, &node_ranks);
+#if OPENMX_GPU_HIP
+    if (node_ranks < 1) node_ranks = 1;
+#endif
     reserve = Force_gpu_node_reserve(node_ranks);
     const int device_usable = gpu_rank_device_usable();
     if (device_usable) Force_gpu_pool_flush();
@@ -7813,7 +8397,7 @@ static int Force4B_GpuCase1StreamBegin(OpenMXSolverInvocation *scratch, Force4BC
         }
         if (max_source < plan.bytes) max_source = plan.bytes;
     }
-    if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess || free_bytes <= reserve)
+    if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != OPENMX_GPU_SUCCESS || free_bytes <= reserve)
         goto report;
     capacity = (free_bytes - reserve) / (size_t)node_ranks;
     if (cap_mb <= SIZE_MAX / (1024U * 1024U)
@@ -7823,7 +8407,11 @@ static int Force4B_GpuCase1StreamBegin(OpenMXSolverInvocation *scratch, Force4BC
     if (max_single == SIZE_MAX || capacity < max_single || capacity == 0) goto report;
     g->device = (char*)ForceGpu_Arena(g->resources,capacity);
     if (g->device == NULL) goto report;
+#if OPENMX_GPU_HIP
+    g->host = (char*)ForceGpu_PinnedHost(g->resources,capacity, &g->host_pinned);
+#else
     g->host = (char*)ForceGpu_Host(g->resources,1, capacity,1);
+#endif
     if (g->host == NULL) goto report;
     g->capacity = capacity;
     enabled = 1;
@@ -7846,6 +8434,10 @@ report:
     return enabled;
 }
 
+#if OPENMX_GPU_HIP
+/* Called inside the MPI receive loop (and for the local sources after it):
+   no MPI collective may appear here. */
+#endif
 static void Force4B_GpuCase1StreamSource(Force4BCase1Stream *g, int source, double***** CDM0, Type_DS_VNA***** DS_VNA)
 {
     const int gq = source <= Matomnum ? M2G[source] : F_M2G[source];
@@ -7931,7 +8523,7 @@ static void Force4B_GpuCase1StreamSource(Force4BCase1Stream *g, int source, doub
         /* Skip unused flat direction 0 and the output when uploading. */
         {
             const size_t start = plan.flat + plan.flat_stride * sizeof(float);
-            acc_memcpy_to_device(g->device + start, g->host + start, plan.item_f - start);
+            Force_upload(g->device + start, g->host + start, plan.item_f - start);
         }
         Force4B_GpuCase1Kernel(g->num_proj, (float*)(void*)(g->device + plan.flat),
             (float*)(void*)(g->device + plan.halo), plan.flat_stride, plan.nitems,
@@ -7941,7 +8533,7 @@ static void Force4B_GpuCase1StreamSource(Force4BCase1Stream *g, int source, doub
             (const int*)(const void*)(g->device + plan.row_halo),
             (const double*)(const void*)(g->device + plan.cdm),
             (double*)(void*)(g->device + plan.item_f));
-        acc_memcpy_from_device(forces, g->device + plan.item_f, 3U * (size_t)plan.nitems * sizeof(double));
+        Force_download(forces, g->device + plan.item_f, 3U * (size_t)plan.nitems * sizeof(double));
         item = 0;
         for (pair = first; pair != stop; pair = g->pair_next[pair]) {
             memcpy(g->forces + 3U * (size_t)pair, forces + 3U * (size_t)item, 3U * sizeof(double));
@@ -7965,23 +8557,53 @@ static void Force4B_GpuCase1StreamAccumulate(Force4BCase1Stream *g, const OpenMX
     }
 }
 
+#if OPENMX_GPU_HIP
+/* ------------------------------------------------------------------ */
+/* Cached-halo rank turns.  A rank whose complete case-1 arena fits the
+   free memory of its physical GPU (not divided by the ranks sharing it)
+   retains only the received direction-0 rows on the host.  Local rows
+   remain in DS_VNA and are uploaded in atom-sized blocks when this rank
+   owns the device; the ranks of one GPU take bounded waves in turn and
+   run the resident kernel.  All host resources precede the receive loop
+   (with a node RAM admission); a failed one-shot device allocation still
+   uses the original CPU contraction with these cached rows.            */
+/* ------------------------------------------------------------------ */
+
+/* a rank's GPU, identified by its PCI bus id as in the EH0 grouping */
+#else
 /* A rank turn retains only received direction-0 rows on the host. Local
    rows remain in DS_VNA and are uploaded when this rank owns its device.
    All host resources precede the receive loop;
    a failed one-shot device allocation can still use the original CPU
    contraction with these cached rows. */
-
+#endif
 typedef struct {
     int valid;
-    unsigned char uuid[16];
+#if OPENMX_GPU_HIP
+    char bus[32];
 } Force4BCase1Device;
 
+/* OPENMX_FORCE4B_CASE1_TURNS: auto (-1) tries rank turns when the resident
+   batch is not admitted; 0 disables them; 1 skips the resident case-1
+   archives and tries the turns first.  OPENMX_FORCE4B_CASE1_STREAM=1 takes
+   precedence.  Read on rank 0 and broadcast. */
+#else
+    unsigned char uuid[16];
+} Force4BCase1Device;
+#endif
 static int Force4B_GpuCase1TurnsMode(void)
 {
-    /* -1: auto */
+#if OPENMX_GPU_HIP
     return openmx_env_flag_at(OPENMX_ENV_FORCE4B_CASE1_TURNS, -1);
 }
 
+/* MemAvailable of /proc/meminfo in bytes; 0 when it cannot be read, which
+   admits no rank turn (the host budget limit is then 0). */
+#else
+    /* -1: auto */
+    return openmx_env_flag_at(OPENMX_ENV_FORCE4B_CASE1_TURNS, -1);
+}
+#endif
 static size_t Force4B_GpuCase1HostAvailable(void)
 {
     unsigned long long kib = 0;
@@ -7994,6 +8616,9 @@ static size_t Force4B_GpuCase1HostAvailable(void)
     return kib > SIZE_MAX / 1024U ? SIZE_MAX : (size_t)kib * 1024U;
 }
 
+#if OPENMX_GPU_HIP
+/* node host budget of the turn archives: min(available - 32 GiB, 3/4) */
+#endif
 static size_t Force4B_GpuCase1HostLimit(size_t available)
 {
     const size_t reserve = (size_t)32 * 1024 * 1024 * 1024;
@@ -8059,6 +8684,10 @@ static int Force4B_GpuCase1TurnsPlan(Force4BCase1Turns* g)
     return 1;
 }
 
+#if OPENMX_GPU_HIP
+/* The persistent host buffers, with the items/rows/CDM metadata packed
+   now: CDM0 must not change between TurnsBegin and TurnsRun. */
+#endif
 static int Force4B_GpuCase1TurnsAllocate(Force4BCase1Turns *g, double***** CDM0)
 {
     const Force4BCase1Plan* plan = &g->plan;
@@ -8071,7 +8700,12 @@ static int Force4B_GpuCase1TurnsAllocate(Force4BCase1Turns *g, double***** CDM0)
     g->halo_off = (size_t*)ForceGpu_Host(g->resources,(size_t)MatomnumF + 2U, sizeof(size_t),1);
     g->seen = (unsigned char*)ForceGpu_Host(g->resources,(size_t)MatomnumF + 2U, 1U,1);
     g->halo_host = (Type_DS_VNA*)ForceGpu_Host(g->resources,plan->halo_count == 0 ? 1 : plan->halo_count, sizeof(Type_DS_VNA),1);
+#if OPENMX_GPU_HIP
+    g->stage = (float*)ForceGpu_PinnedHost(g->resources,
+        (g->stage_count == 0 ? 1 : g->stage_count) * sizeof(float), &g->stage_pinned);
+#else
     g->stage = (float*)ForceGpu_Host(g->resources,g->stage_count == 0 ? 1 : g->stage_count, sizeof(float),1);
+#endif
     g->metadata = (char*)ForceGpu_Host(g->resources,1, plan->bytes - plan->items,1);
     if (g->local_off == NULL || g->halo_off == NULL || g->seen == NULL
         || g->halo_host == NULL || g->stage == NULL || g->metadata == NULL) return 0;
@@ -8128,16 +8762,29 @@ static int Force4B_GpuCase1TurnsAllocate(Force4BCase1Turns *g, double***** CDM0)
         && item == plan->nitems && kpos == plan->rows && cpos == plan->cdm_count;
 }
 
+#if OPENMX_GPU_HIP
+/* Collective on the node: every fused rank calls it, whatever its own
+   resident decision.  device_comm groups the ranks of one physical GPU;
+   ranks without a device take MPI_UNDEFINED. */
+#endif
 static int Force4B_GpuCase1TurnsBegin(OpenMXSolverInvocation *scratch, Force4BCase1Turns **output, int full_batch, int stream_mode, int mode, double***** CDM0)
 {
+#if OPENMX_GPU_HIP
+    Force4BCase1Device local, *devices = NULL;
+    int rank, ranks, hip_device, hip_ok = 0, candidate = 0, allocated = 1;
+#else
     Force4BCase1Device local = { 0 }, *devices = NULL;
     int rank, ranks, cuda_device, cuda_ok = 0, candidate = 0, allocated = 1;
+#endif
     int all_allocated, wanted = 0, enabled_ranks, wanted_ranks, color = MPI_UNDEFINED;
     size_t free_bytes = 0, total_bytes = 0;
     unsigned long long available, min_available, host_need, host_max, host_sum = 0;
     unsigned long long device_free, min_device_free = 0, device_need, max_device_need = 0;
     size_t reserve = 0;
 
+#if OPENMX_GPU_HIP
+    memset(&local, 0, sizeof(local));
+#endif
     if(*output)Force4B_GpuCase1TurnsEnd(*output);
     if (scf_eigen_lib_flag != GPUSOLVER) return 0;
     if (!openmx_env_flag_at(OPENMX_ENV_FORCE4B_GPU, Force_gpu_stage_default())) return 0;
@@ -8158,6 +8805,21 @@ static int Force4B_GpuCase1TurnsBegin(OpenMXSolverInvocation *scratch, Force4BCa
     allocated = devices != NULL;
     MPI_Allreduce(&allocated, &all_allocated, 1, MPI_INT, MPI_MIN, (*node_comm));
     if (!all_allocated) goto finish;
+#if OPENMX_GPU_HIP
+    if (gpu_rank_device_usable()
+        && hipGetDevice(&hip_device) == hipSuccess
+        && hipDeviceGetPCIBusId(local.bus, (int)sizeof(local.bus), hip_device) == hipSuccess) {
+        local.bus[sizeof(local.bus) - 1] = '\0';
+        local.valid = hip_ok = 1;
+    } else {
+        (void)hipGetLastError(); /* no turns on this rank; keep no sticky error */
+    }
+    MPI_Allgather(&local, (int)sizeof(local), MPI_BYTE,
+        devices, (int)sizeof(local), MPI_BYTE, (*node_comm));
+    if (hip_ok) {
+        for (int peer = 0; peer < ranks; peer++) {
+            if (devices[peer].valid && strncmp(local.bus, devices[peer].bus, sizeof(local.bus)) == 0) {
+#else
     {
         struct cudaDeviceProp prop;
         if (gpu_rank_device_usable()
@@ -8172,6 +8834,7 @@ static int Force4B_GpuCase1TurnsBegin(OpenMXSolverInvocation *scratch, Force4BCa
     if (cuda_ok) {
         for (int peer = 0; peer < ranks; peer++) {
             if (devices[peer].valid && memcmp(local.uuid, devices[peer].uuid, sizeof(local.uuid)) == 0) {
+#endif /* OPENMX_GPU_HIP */
                 color = peer;
                 break;
             }
@@ -8179,13 +8842,17 @@ static int Force4B_GpuCase1TurnsBegin(OpenMXSolverInvocation *scratch, Force4BCa
     }
     MPI_Comm_split(*node_comm, color, rank, &g->device_comm);
     ForceGpu_CommAdopt(g->resources,&g->device_comm);
+#if OPENMX_GPU_HIP
+    if (hip_ok) Force_gpu_pool_flush();
+#else
     if (cuda_ok) Force_gpu_pool_flush();
+#endif
     MPI_Barrier(*node_comm);
     if (g->device_comm != MPI_COMM_NULL) {
         MPI_Comm_rank(g->device_comm, &g->device_rank);
         MPI_Comm_size(g->device_comm, &g->device_ranks);
         reserve = Force_gpu_node_reserve(g->device_ranks);
-        if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) free_bytes = 0;
+        if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != OPENMX_GPU_SUCCESS) free_bytes = 0;
         device_free = (unsigned long long)free_bytes;
         MPI_Allreduce(&device_free, &min_device_free, 1, MPI_UNSIGNED_LONG_LONG, MPI_MIN, g->device_comm);
         wanted = !full_batch && Matomnum > 0;
@@ -8230,6 +8897,10 @@ finish:
     return g->enabled;
 }
 
+#if OPENMX_GPU_HIP
+/* inside the receive loop: copy the received direction-0 rows of one halo
+   atom to the host cache before the slot is overwritten (no MPI here) */
+#endif
 static void Force4B_GpuCase1TurnsArchive(Force4BCase1Turns *g, const Type_DS_VNA *received,
                                         int wire_orbitals, int source)
 {
@@ -8243,6 +8914,11 @@ static void Force4B_GpuCase1TurnsArchive(Force4BCase1Turns *g, const Type_DS_VNA
     g->seen[halo] = 1;
 }
 
+#if OPENMX_GPU_HIP
+/* This rank's turn: one-shot arena, local rows and cached halo rows
+   uploaded through the stage buffer, the shared kernel, the results back
+   into the host metadata.  0 when the arena cannot be allocated. */
+#endif
 static int Force4B_GpuCase1TurnsDevice(Force4BCase1Turns *g, Type_DS_VNA***** DS_VNA,
     const OpenMXFloatBlockMatrix *projectors)
 {
@@ -8253,7 +8929,7 @@ static int Force4B_GpuCase1TurnsDevice(Force4BCase1Turns *g, Type_DS_VNA***** DS
     for (int direction = 0; direction < 4; ++direction) {
         char *target = arena + p->flat + (size_t)direction * p->flat_stride * sizeof(float);
         if (local) {
-            acc_memcpy_to_device(target, local + (size_t)direction * projectors->layout.stride,
+            Force_upload(target, local + (size_t)direction * projectors->layout.stride,
                 p->flat_stride * sizeof(float));
             continue;
         }
@@ -8262,12 +8938,12 @@ static int Force4B_GpuCase1TurnsDevice(Force4BCase1Turns *g, Type_DS_VNA***** DS
             const size_t count = Force4B_GpuCase1HaloCount(gc, g->num_proj);
             if (count == 0) continue;
             openmx_force_vna_pack_atom(g->stage, DS_VNA[direction][mc], FNAN[gc], no, g->num_proj);
-            acc_memcpy_to_device(target + g->local_off[mc] * sizeof(float), g->stage, count * sizeof(float));
+            Force_upload(target + g->local_off[mc] * sizeof(float), g->stage, count * sizeof(float));
         }
     }
     if (p->halo_count != 0)
-        acc_memcpy_to_device(arena + p->halo, g->halo_host, p->halo_count * sizeof(float));
-    acc_memcpy_to_device(arena + p->items, g->metadata, p->item_f - p->items);
+        Force_upload(arena + p->halo, g->halo_host, p->halo_count * sizeof(float));
+    Force_upload(arena + p->items, g->metadata, p->item_f - p->items);
     Force4B_GpuCase1Kernel(g->num_proj, (float*)(void*)(arena + p->flat),
         (float*)(void*)(arena + p->halo), p->flat_stride, p->nitems,
         (const Force4BGpuItem*)(const void*)(arena + p->items),
@@ -8275,13 +8951,17 @@ static int Force4B_GpuCase1TurnsDevice(Force4BCase1Turns *g, Type_DS_VNA***** DS
         (const size_t*)(const void*)(arena + p->row_b),
         (const int*)(const void*)(arena + p->row_halo),
         (const double*)(const void*)(arena + p->cdm), (double*)(void*)(arena + p->item_f));
-    acc_memcpy_from_device(g->metadata + (p->item_f - p->items), arena + p->item_f,
+    Force_download(g->metadata + (p->item_f - p->items), arena + p->item_f,
         3U * (size_t)p->nitems * sizeof(double));
     ForceGpu_ArenaFree(g->resources,arena);
     Force_gpu_pool_flush();
     return 1;
 }
 
+#if OPENMX_GPU_HIP
+/* GPU results in mc,q order, or the CPU trace over the cached halo rows
+   (the receive slot has been overwritten since) */
+#endif
 static void Force4B_GpuCase1TurnsAccumulate(Force4BCase1Turns *g, const OpenMXVnaMatrixViews *vna, double***** CDM0, Type_DS_VNA***** DS_VNA, int on_device)
 {
     const double* forces = (const double*)(const void*)(g->metadata + (g->plan.item_f - g->plan.items));
@@ -8308,6 +8988,10 @@ static void Force4B_GpuCase1TurnsAccumulate(Force4BCase1Turns *g, const OpenMXVn
     }
 }
 
+#if OPENMX_GPU_HIP
+/* wave width: as many complete arenas (+64 MiB each) as fit the GPU's
+   free memory less 256 MiB, within 1..ranks and the requested limit */
+#endif
 static int Force4B_GpuCase1TurnsConcurrency(size_t free_bytes, size_t max_arena,
     int ranks, int requested)
 {
@@ -8323,6 +9007,10 @@ static int Force4B_GpuCase1TurnsConcurrency(size_t free_bytes, size_t max_arena,
     return (int)fit;
 }
 
+#if OPENMX_GPU_HIP
+/* Collective on device_comm: every fused rank calls it after the resident
+   and streamed peers have released their case-1 arenas. */
+#endif
 static void Force4B_GpuCase1TurnsRun(Force4BCase1Turns *g, const OpenMXVnaMatrixViews *vna, double***** CDM0, Type_DS_VNA***** DS_VNA)
 {
     int on_device = 0, concurrency, local_concurrency, requested = 0;
@@ -8340,15 +9028,20 @@ static void Force4B_GpuCase1TurnsRun(Force4BCase1Turns *g, const OpenMXVnaMatrix
     /* Resident/streamed peers release their case-1 arenas before arriving
        here. Case-2 allocation cannot begin until these barriers finish. */
     MPI_Barrier(g->device_comm);
-    if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) free_bytes = 0;
+    if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != OPENMX_GPU_SUCCESS) free_bytes = 0;
     local_free = (unsigned long long)free_bytes;
     local_arena = g->enabled ? (unsigned long long)g->plan.bytes : 0;
     MPI_Allreduce(&local_free, &min_free, 1, MPI_UNSIGNED_LONG_LONG, MPI_MIN, g->device_comm);
     MPI_Allreduce(&local_arena, &max_arena, 1, MPI_UNSIGNED_LONG_LONG, MPI_MAX, g->device_comm);
+#if OPENMX_GPU_HIP
+    long value = openmx_env_long_at(OPENMX_ENV_FORCE4B_CASE1_TURN_MAX_RANKS, 0);
+    if (value > 0 && value <= INT_MAX) requested = (int)value;
+#else
     {
         long value = openmx_env_long_at(OPENMX_ENV_FORCE4B_CASE1_TURN_MAX_RANKS, 0);
         if (value > 0 && value <= INT_MAX) requested = (int)value;
     }
+#endif
     local_concurrency = Force4B_GpuCase1TurnsConcurrency((size_t)min_free,
         (size_t)max_arena, g->device_ranks, requested);
     /* Rank-local overrides must not change collective participation. */
@@ -8388,10 +9081,16 @@ static void Force4B_capacity_kernel(size_t first,size_t count,const void *parame
     const Force4BGpuItem *items=v[0];const size_t *offset=v[1],*cdm_off=v[2];
     const float *packed=openmx_gpu_task_ragged_data(v[1],count);const double *cdm=openmx_gpu_task_ragged_data(v[2],count);double *out=v[3];
     (void)first;
+#if OPENMX_GPU_HIP
+#pragma omp target teams distribute parallel for thread_limit(128) is_device_ptr(items,offset,cdm_off,packed,cdm,out) if(gpu)
+    for(size_t row=0;row<count;row++){
+        Force4BGpuItem pr=items[row];const float *data=packed+offset[row];double fx=0,fy=0,fz=0;
+#else
 #pragma acc parallel loop gang vector_length(128) deviceptr(items,offset,cdm_off,packed,cdm,out) if(gpu)
     for(size_t row=0;row<count;row++){
         Force4BGpuItem pr=items[row];const float *data=packed+offset[row];double fx=0,fy=0,fz=0;
 #pragma acc loop vector reduction(+:fx,fy,fz)
+#endif
         for(int idx=0;idx<pr.ian*pr.jan;idx++){
             int m=idx/pr.jan,n=idx%pr.jan;double sx=0,sy=0,sz=0;
             if(kind==1){
@@ -8517,11 +9216,17 @@ static void Force4B_GpuCase1Run(Force4BGpuContext *g, const OpenMXVnaMatrixViews
         Force4B_gpu_abort("Force4B GPU: inconsistent case-1 batch.");
     }
 
+#if OPENMX_GPU_HIP
+    if(nitems && g->flat_dev && g->halo_dev){
+        float* flat = g->flat_dev;
+        float* halo = g->halo_dev;
+#else
     Force4BArchiveLease *archive = NULL;
     if (nitems) Force4B_ArchiveBegin(g, 1, &archive);
     float* flat = archive ? archive->first : g->flat_dev;
     float* halo = archive ? archive->second : g->halo_dev;
     if(nitems && flat && halo){
+#endif
         size_t flat_stride = g->flat_stride;
         const int nitems_c = nitems;
         const size_t kslots_c = (kslots == 0 ? 1 : (size_t)kslots);
@@ -8536,11 +9241,19 @@ static void Force4B_GpuCase1Run(Force4BGpuContext *g, const OpenMXVnaMatrixViews
         char* arena = (char*)ForceGpu_Arena(g->resources,asz);
 
         if(!arena)goto f4b_capacity;
-        acc_memcpy_to_device(arena + o_items, items, sizeof(Force4BGpuItem) * (size_t)nitems_c);
-        acc_memcpy_to_device(arena + o_krowA, krowA, sizeof(size_t) * kslots_c);
-        acc_memcpy_to_device(arena + o_krowB, krowB, sizeof(size_t) * kslots_c);
-        acc_memcpy_to_device(arena + o_khalo, krow_halo, sizeof(int) * kslots_c);
-        acc_memcpy_to_device(arena + o_cdm, cdm_pref, sizeof(double) * cdm_c);
+#if OPENMX_GPU_HIP
+        openmx_target_upload(arena + o_items, items, sizeof(Force4BGpuItem) * (size_t)nitems_c);
+        openmx_target_upload(arena + o_krowA, krowA, sizeof(size_t) * kslots_c);
+        openmx_target_upload(arena + o_krowB, krowB, sizeof(size_t) * kslots_c);
+        openmx_target_upload(arena + o_khalo, krow_halo, sizeof(int) * kslots_c);
+        openmx_target_upload(arena + o_cdm, cdm_pref, sizeof(double) * cdm_c);
+#else
+        Force_upload(arena + o_items, items, sizeof(Force4BGpuItem) * (size_t)nitems_c);
+        Force_upload(arena + o_krowA, krowA, sizeof(size_t) * kslots_c);
+        Force_upload(arena + o_krowB, krowB, sizeof(size_t) * kslots_c);
+        Force_upload(arena + o_khalo, krow_halo, sizeof(int) * kslots_c);
+        Force_upload(arena + o_cdm, cdm_pref, sizeof(double) * cdm_c);
+#endif
 
         {
             const Force4BGpuItem* items = (const Force4BGpuItem*)(void*)(arena + o_items);
@@ -8554,7 +9267,11 @@ static void Force4B_GpuCase1Run(Force4BGpuContext *g, const OpenMXVnaMatrixViews
                 items, krowA, krowB, krow_halo, cdm_pref, item_f);
         }
 
-        acc_memcpy_from_device(item_f, arena + o_itemf, sizeof(double) * 3U * (size_t)nitems_c);
+#if OPENMX_GPU_HIP
+        openmx_target_download(item_f, arena + o_itemf, sizeof(double) * 3U * (size_t)nitems_c);
+#else
+        Force_download(item_f, arena + o_itemf, sizeof(double) * 3U * (size_t)nitems_c);
+#endif
         gpu_done=1;
         ForceGpu_ArenaFree(g->resources,arena);
         Force_gpu_pool_flush();
@@ -8563,8 +9280,10 @@ static void Force4B_GpuCase1Run(Force4BGpuContext *g, const OpenMXVnaMatrixViews
     /* damping tail and accumulation (host, same math as the fused trace) */
 
 f4b_capacity:
+#if !OPENMX_GPU_HIP
     /* Release admission before the recovery collectives, including on OOM. */
     Force4B_ArchiveEnd(archive);
+#endif
     Force4B_capacity(1,g,nitems,items,krowA,krowB,krow_halo,cdm_pref,item_f,gpu_done);
 
     for (p = 0; p < nitems; p++) {
@@ -8592,8 +9311,12 @@ static void Force4B_GpuCase2Kernel_Single(int num_proj, float* c2,
     const double* cdm_scale, double* item_f)
 {
     const int fp32 = 1 /* Preserve upstream float projector products. */;
+#if OPENMX_GPU_HIP
+#pragma omp target teams distribute thread_limit(128) firstprivate(fp32) is_device_ptr(c2, items, pair_h_off, pair_q_off, cdm_scale, item_f)
+#else
 #pragma acc parallel loop gang vector_length(128) \
     firstprivate(fp32) deviceptr(c2, items, pair_h_off, pair_q_off, cdm_scale, item_f)
+#endif
     for (int pp = 0; pp < nitems_c; pp++) {
         const int ian = items[pp].ian;
         const int jan = items[pp].jan;
@@ -8603,7 +9326,11 @@ static void Force4B_GpuCase2Kernel_Single(int num_proj, float* c2,
         const int mn = ian * jan;
         double fx = 0.0, fy = 0.0, fz = 0.0;
 
+#if OPENMX_GPU_HIP
+#pragma omp parallel for reduction(+:fx,fy,fz)
+#else
 #pragma acc loop vector reduction(+:fx, fy, fz)
+#endif
         for (int idx = 0; idx < mn; idx++) {
             const int m = idx / jan;
             const int n = idx - m * jan;
@@ -8640,18 +9367,36 @@ static void Force4B_GpuCase2Kernel(int num_proj, float* c2,
     const size_t* pair_h_off, const size_t* pair_q_off,
     const double* cdm_scale, double* item_f)
 {
+#if OPENMX_GPU_HIP
+    void* admission = Force4B_GpuKernelAdmit();
+    Force4B_GpuCase2Kernel_Single(num_proj,c2,flat_stride,nitems_c,items,pair_h_off,pair_q_off,cdm_scale,item_f);
+    openmx_mgpu_release_devices(admission);
+}
+
+/* OPENMX_FORCE4B_CASE2_STREAM: auto/unset (-1) streams when the case-2
+   archive is not resident; 0 disables streaming; 1 forces it for case 2.
+   The parent OPENMX_FORCE4B_GPU switch always takes precedence.  Read on
+   rank 0 and broadcast. */
+#else
         Force4B_GpuCase2Kernel_Single(num_proj,c2,flat_stride,nitems_c,items,pair_h_off,pair_q_off,cdm_scale,item_f);
 }
 
 /* auto/unset: use streaming when the full batch does not fit;
    0: disable streaming; 1: force streaming for case 2.  The parent
    OPENMX_FORCE4B_GPU switch always takes precedence. */
+#endif
 static int Force4B_GpuCase2StreamMode(void)
 {
-    /* -1: auto */
+#if OPENMX_GPU_HIP
     return openmx_env_flag_at(OPENMX_ENV_FORCE4B_CASE2_STREAM, -1);
 }
 
+/* centre mc: 4-direction stride, fused pairs, CDM count and arena layout */
+#else
+    /* -1: auto */
+    return openmx_env_flag_at(OPENMX_ENV_FORCE4B_CASE2_STREAM, -1);
+}
+#endif
 static void Force4B_GpuCase2Plan(int mc, Force4BCase2Plan* plan, size_t* row_off)
 {
     const int gc = M2G[mc];
@@ -8714,6 +9459,9 @@ static int Force4B_GpuCase2StreamBegin(OpenMXSolverInvocation *scratch, Force4BC
     ForceGpu_CommAdopt(resources,node_comm);
     MPI_Comm_rank(*node_comm, &node_rank);
     MPI_Comm_size(*node_comm, &node_ranks);
+#if OPENMX_GPU_HIP
+    if (node_ranks < 1) node_ranks = 1;
+#endif
     reserve = Force_gpu_node_reserve(node_ranks);
     Force_gpu_pool_flush();
     MPI_Barrier(*node_comm);
@@ -8728,14 +9476,18 @@ static int Force4B_GpuCase2StreamBegin(OpenMXSolverInvocation *scratch, Force4BC
             if (max_neighbors < neighbors) max_neighbors = neighbors;
         }
         wanted = need != 0;
-        if (need != 0 && OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) == cudaSuccess
+        if (need != 0 && OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) == OPENMX_GPU_SUCCESS
             && free_bytes > reserve
             && need <= (free_bytes - reserve) / (size_t)node_ranks) {
             /* Unlike the mandatory full-batch allocations, a failed
                streaming claim still has the unchanged CPU path. */
             g->device = (char*)ForceGpu_Arena(g->resources,need);
             if (g->device != NULL) {
+#if OPENMX_GPU_HIP
+                g->host = (char*)ForceGpu_PinnedHost(g->resources,need, &g->host_pinned);
+#else
                 g->host = (char*)ForceGpu_Host(g->resources,1, need,1);
+#endif
                 g->row_off = (size_t*)ForceGpu_Host(g->resources,(size_t)max_neighbors, sizeof(size_t),1);
                 if (g->host != NULL && g->row_off != NULL) {
                     g->capacity = need;
@@ -8763,8 +9515,15 @@ static int Force4B_GpuCase2StreamBegin(OpenMXSolverInvocation *scratch, Force4BC
     return enabled;
 }
 
+#if OPENMX_GPU_HIP
+/* Prepare/evaluate one centre, but leave accumulation until the host has
+   added its special pairs, matching the order of the full GPU batch.
+   Returns 0 when this centre must use the CPU fused trace.  Called inside
+   the case-2 communication loop: no MPI collective may appear here. */
+#else
 /* Prepare/evaluate one centre, but leave accumulation until the host has
    added its special pairs, matching the order of the full GPU batch. */
+#endif
 static int Force4B_GpuCase2StreamRun(Force4BCase2Stream *g, int mc, double***** CDM0, Type_DS_VNA***** DS_VNA)
 {
     Force4BCase2Plan plan;
@@ -8844,7 +9603,7 @@ static int Force4B_GpuCase2StreamRun(Force4BCase2Stream *g, int mc, double***** 
         Force4B_gpu_abort("Force4B GPU: inconsistent streamed case-2 batch.");
 
     /* The result is the last arena region and need not be uploaded. */
-    acc_memcpy_to_device(g->device, g->host, plan.item_f);
+    Force_upload(g->device, g->host, plan.item_f);
     Force4B_GpuCase2Kernel(g->num_proj, (float*)(void*)(g->device + plan.c2),
         plan.stride, plan.nitems,
         (const Force4BGpuItem*)(const void*)(g->device + plan.items),
@@ -8852,13 +9611,17 @@ static int Force4B_GpuCase2StreamRun(Force4BCase2Stream *g, int mc, double***** 
         (const size_t*)(const void*)(g->device + plan.qoff),
         (const double*)(const void*)(g->device + plan.cdm),
         (double*)(void*)(g->device + plan.item_f));
-    acc_memcpy_from_device(g->host + plan.item_f, g->device + plan.item_f,
+    Force_download(g->host + plan.item_f, g->device + plan.item_f,
         sizeof(double) * 3U * (size_t)plan.nitems);
     g->pending_items = plan.nitems;
     g->pending_f = plan.item_f;
     return 1;
 }
 
+#if OPENMX_GPU_HIP
+/* right after the host dE of centre gc: prev + dE_host + item_f[0] + ...,
+   the same addition order as the resident Case2Run */
+#endif
 static void Force4B_GpuCase2StreamAccumulate(Force4BCase2Stream *g, int gc)
 {
     const double* item_f;
@@ -8973,10 +9736,15 @@ static void Force4B_GpuCase2Run(Force4BGpuContext *g, double***** CDM0)
         Force4B_gpu_abort("Force4B GPU: inconsistent case-2 batch.");
     }
 
+#if OPENMX_GPU_HIP
+    if(nitems && g->c2_dev){
+        float* c2 = g->c2_dev;
+#else
     Force4BArchiveLease *archive = NULL;
     if (nitems) Force4B_ArchiveBegin(g, 2, &archive);
     float* c2 = archive ? archive->first : g->c2_dev;
     if(nitems && c2){
+#endif
         size_t flat_stride = g->c2_stride;
         const int nitems_c = nitems;
         const size_t cdm_c = (cdm_count == 0 ? 1 : cdm_count);
@@ -8989,10 +9757,25 @@ static void Force4B_GpuCase2Run(Force4BGpuContext *g, double***** CDM0)
         char* arena = (char*)ForceGpu_Arena(g->resources,asz);
 
         if(!arena)goto f4b_capacity;
-        acc_memcpy_to_device(arena + o_items, items, sizeof(Force4BGpuItem) * (size_t)nitems_c);
-        acc_memcpy_to_device(arena + o_hoff, pair_h_off, sizeof(size_t) * (size_t)nitems_c);
-        acc_memcpy_to_device(arena + o_qoff, pair_q_off, sizeof(size_t) * (size_t)nitems_c);
-        acc_memcpy_to_device(arena + o_cdm, cdm_scale, sizeof(double) * cdm_c);
+#if OPENMX_GPU_HIP
+        openmx_target_upload(arena + o_items, items, sizeof(Force4BGpuItem) * (size_t)nitems_c);
+        openmx_target_upload(arena + o_hoff, pair_h_off, sizeof(size_t) * (size_t)nitems_c);
+        openmx_target_upload(arena + o_qoff, pair_q_off, sizeof(size_t) * (size_t)nitems_c);
+        openmx_target_upload(arena + o_cdm, cdm_scale, sizeof(double) * cdm_c);
+
+        Force4B_GpuCase2Kernel(num_proj, g->c2_dev, g->c2_stride, nitems_c,
+            (const Force4BGpuItem*)(const void*)(arena + o_items),
+            (const size_t*)(const void*)(arena + o_hoff),
+            (const size_t*)(const void*)(arena + o_qoff),
+            (const double*)(const void*)(arena + o_cdm),
+            (double*)(void*)(arena + o_itemf));
+
+        openmx_target_download(item_f, arena + o_itemf, sizeof(double) * 3U * (size_t)nitems_c);
+#else
+        Force_upload(arena + o_items, items, sizeof(Force4BGpuItem) * (size_t)nitems_c);
+        Force_upload(arena + o_hoff, pair_h_off, sizeof(size_t) * (size_t)nitems_c);
+        Force_upload(arena + o_qoff, pair_q_off, sizeof(size_t) * (size_t)nitems_c);
+        Force_upload(arena + o_cdm, cdm_scale, sizeof(double) * cdm_c);
 
         {
             const Force4BGpuItem* items = (const Force4BGpuItem*)(void*)(arena + o_items);
@@ -9005,14 +9788,17 @@ static void Force4B_GpuCase2Run(Force4BGpuContext *g, double***** CDM0)
                 items, pair_h_off, pair_q_off, cdm_scale, item_f);
         }
 
-        acc_memcpy_from_device(item_f, arena + o_itemf, sizeof(double) * 3U * (size_t)nitems_c);
+        Force_download(item_f, arena + o_itemf, sizeof(double) * 3U * (size_t)nitems_c);
+#endif /* OPENMX_GPU_HIP */
         gpu_done=1;
         ForceGpu_ArenaFree(g->resources,arena);
         Force_gpu_pool_flush();
     }
 
 f4b_capacity:
+#if !OPENMX_GPU_HIP
     Force4B_ArchiveEnd(archive);
+#endif
     Force4B_capacity(2,g,nitems,items,pair_h_off,pair_q_off,NULL,cdm_scale,item_f,gpu_done);
 
     for (p = 0; p < nitems; p++) {
@@ -9055,11 +9841,17 @@ static void Force_HNL_capacity_kernel(size_t first,size_t count,const void *para
     const double *packed=openmx_gpu_task_ragged_data(v[1],count);
     const int *nlps=openmx_gpu_task_ragged_data(v[2],count);double *out=v[3];
     (void)first;(void)parameters;
+#if OPENMX_GPU_HIP
+#pragma omp target teams distribute parallel for thread_limit(128) is_device_ptr(items,offset,nlp_offset,packed,nlps,out) if(gpu)
+#else
 #pragma acc parallel loop gang vector_length(128) deviceptr(items,offset,nlp_offset,packed,nlps,out) if(gpu)
+#endif
     for(size_t row=0;row<count;row++){
         ForceHNLCapacityItem pr=items[row];const int mn=pr.ian*pr.jan;
         const double *data=packed+offset[row];double fx=0,fy=0,fz=0;
+#if !OPENMX_GPU_HIP
 #pragma acc loop vector reduction(+:fx,fy,fz)
+#endif
         for(int idx=0;idx<mn;idx++){
             const int m=idx/pr.jan,n=idx%pr.jan;size_t at=mn;
             double sx=0,sy=0,sz=0;
@@ -9111,9 +9903,15 @@ static int Force_HNL_GpuCase1Dispatch(ForceHnlBatchWork *work,const OpenMXForceH
 
     if(!arena)return 0;
     char *device_input = arena + o_input;
-    acc_memcpy_to_device(device_input, view->device_input, view->device_input_bytes);
-    acc_memcpy_to_device(arena + o_halo, g->halo, sizeof(double) * halo_len);
-    acc_memcpy_to_device(arena + o_ene, g->ene, sizeof(double) * ene_len);
+#if OPENMX_GPU_HIP
+    openmx_target_upload(device_input, view->device_input, view->device_input_bytes);
+    openmx_target_upload(arena + o_halo, g->halo, sizeof(double) * halo_len);
+    openmx_target_upload(arena + o_ene, g->ene, sizeof(double) * ene_len);
+#else
+    Force_upload(device_input, view->device_input, view->device_input_bytes);
+    Force_upload(arena + o_halo, g->halo, sizeof(double) * halo_len);
+    Force_upload(arena + o_ene, g->ene, sizeof(double) * ene_len);
+#endif
 
     {
         const Force4BGpuItem* items = (const Force4BGpuItem*)Force_HNL_BatchDeviceField(view, device_input, view->item);
@@ -9127,8 +9925,12 @@ static int Force_HNL_GpuCase1Dispatch(ForceHnlBatchWork *work,const OpenMXForceH
         const double* ene = (const double*)(void*)(arena + o_ene);
         double* item_f = (double*)(void*)(arena + o_itemf);
 
+#if OPENMX_GPU_HIP
+#pragma omp target teams distribute thread_limit(128) is_device_ptr(items, krowA, krowB, krow_halo, krow_ene, krow_nlp, cdm_pref, halo, ene, item_f, flat)
+#else
 #pragma acc parallel loop gang vector_length(128) \
     deviceptr(items, krowA, krowB, krow_halo, krow_ene, krow_nlp, cdm_pref, halo, ene, item_f, flat)
+#endif
         for (int pp = 0; pp < nitems_c; pp++) {
             const int ian = items[pp].ian;
             const int jan = items[pp].jan;
@@ -9138,7 +9940,13 @@ static int Force_HNL_GpuCase1Dispatch(ForceHnlBatchWork *work,const OpenMXForceH
             const int mn = ian * jan;
             double fx = 0.0, fy = 0.0, fz = 0.0;
 
+#if OPENMX_GPU_HIP
+            /* A team owns one atom pair; distribute orbital products
+               across its lanes instead of serializing them in a lane. */
+#pragma omp parallel for reduction(+:fx,fy,fz)
+#else
 #pragma acc loop vector reduction(+:fx, fy, fz)
+#endif
             for (int idx = 0; idx < mn; idx++) {
                 const int m = idx / jan;
                 const int n = idx - m * jan;
@@ -9178,7 +9986,11 @@ static int Force_HNL_GpuCase1Dispatch(ForceHnlBatchWork *work,const OpenMXForceH
         }
     }
 
-    acc_memcpy_from_device(item_f, arena + o_itemf, sizeof(double) * 3U * (size_t)nitems_c);
+#if OPENMX_GPU_HIP
+    openmx_target_download(item_f, arena + o_itemf, sizeof(double) * 3U * (size_t)nitems_c);
+#else
+    Force_download(item_f, arena + o_itemf, sizeof(double) * 3U * (size_t)nitems_c);
+#endif
     Force_HNL_BatchRelease(work);
 
     return 1;
@@ -9203,9 +10015,15 @@ static int Force_HNL_GpuCase2Dispatch(ForceHnlBatchWork *work,const OpenMXForceH
 
     if(!arena)return 0;
     char *device_input = arena + o_input;
-    acc_memcpy_to_device(device_input, view->device_input, view->device_input_bytes);
-    acc_memcpy_to_device(arena + o_c2, g->c2, sizeof(double) * c2_len);
-    acc_memcpy_to_device(arena + o_ene, g->ene, sizeof(double) * ene_len);
+#if OPENMX_GPU_HIP
+    openmx_target_upload(device_input, view->device_input, view->device_input_bytes);
+    openmx_target_upload(arena + o_c2, g->c2, sizeof(double) * c2_len);
+    openmx_target_upload(arena + o_ene, g->ene, sizeof(double) * ene_len);
+#else
+    Force_upload(device_input, view->device_input, view->device_input_bytes);
+    Force_upload(arena + o_c2, g->c2, sizeof(double) * c2_len);
+    Force_upload(arena + o_ene, g->ene, sizeof(double) * ene_len);
+#endif
 
     {
         const Force4BGpuItem* items = (const Force4BGpuItem*)Force_HNL_BatchDeviceField(view, device_input, view->item);
@@ -9219,8 +10037,12 @@ static int Force_HNL_GpuCase2Dispatch(ForceHnlBatchWork *work,const OpenMXForceH
         const double* ene = (const double*)(void*)(arena + o_ene);
         double* item_f = (double*)(void*)(arena + o_itemf);
 
+#if OPENMX_GPU_HIP
+#pragma omp target teams distribute thread_limit(128) is_device_ptr(items, item_h0, item_nlp, item_ene, item_a, item_b, cdm_pref, c2, ene, item_f, flat)
+#else
 #pragma acc parallel loop gang vector_length(128) \
     deviceptr(items, item_h0, item_nlp, item_ene, item_a, item_b, cdm_pref, c2, ene, item_f, flat)
+#endif
         for (int pp = 0; pp < nitems_c; pp++) {
             const int ian = items[pp].ian;
             const int jan = items[pp].jan;
@@ -9233,7 +10055,11 @@ static int Force_HNL_GpuCase2Dispatch(ForceHnlBatchWork *work,const OpenMXForceH
             const int mn = ian * jan;
             double fx = 0.0, fy = 0.0, fz = 0.0;
 
+#if OPENMX_GPU_HIP
+#pragma omp parallel for reduction(+:fx,fy,fz)
+#else
 #pragma acc loop vector reduction(+:fx, fy, fz)
+#endif
             for (int idx = 0; idx < mn; idx++) {
                 const int m = idx / jan;
                 const int n = idx - m * jan;
@@ -9291,7 +10117,7 @@ static int Force_HNL_GpuCase2Dispatch(ForceHnlBatchWork *work,const OpenMXForceH
         }
     }
 
-    acc_memcpy_from_device(item_f, arena + o_itemf, sizeof(double) * 3U * (size_t)nitems_c);
+    Force_download(item_f, arena + o_itemf, sizeof(double) * 3U * (size_t)nitems_c);
     if (work->profile) dtime(&work->time[2]);
     Force_HNL_BatchRelease(work);
 
@@ -9423,7 +10249,9 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
      * device buffers and matches the original contraction.
      */
     const int use_force4b_fused = openmx_env_flag_at(OPENMX_ENV_FORCE4B_FUSED, 1);
+#if !OPENMX_GPU_HIP
     Force4BHaloArena f4b_halo_arena = { NULL, 0, NULL, 0 };
+#endif
     Force4BGpuContext *f4b_context=NULL;
     Force4BCase1Stream *f4b_case1_stream=NULL;
     Force4BCase1Turns *f4b_case1_turns=NULL;
@@ -9432,6 +10260,27 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
     int f4b_gpu_case1 = 0;
     int f4b_stream_case1 = 0;
     int f4b_turns_case1 = 0;
+#if OPENMX_GPU_HIP
+    int f4b_stream = 0;
+    int f4b_gpu_case2 = 0;
+    int f4b_case2_resident = 0;
+    /* path modes, read collectively (auto = -1); in auto mode the O(N)
+       solvers keep the earlier admission (Force4B_GpuOrderNLegacy) */
+    const int f4b_ordern_legacy = Force4B_GpuOrderNLegacy();
+    const int f4b_weak_fp64 = Force4B_GpuWeakFP64();
+    int f4b_stream1_mode = Force4B_GpuCase1StreamMode();
+    int f4b_turns1_mode = Force4B_GpuCase1TurnsMode();
+    int f4b_stream_mode = Force4B_GpuCase2StreamMode();
+    /* an O(N) solver on an FP64-weak GPU in auto mode: host trace only */
+    const int f4b_host_only = f4b_ordern_legacy && f4b_weak_fp64 &&
+        f4b_stream1_mode < 0 && f4b_turns1_mode < 0 && f4b_stream_mode < 0;
+
+    if (f4b_ordern_legacy || f4b_weak_fp64) {
+        if (f4b_stream1_mode < 0) f4b_stream1_mode = 0;
+        if (f4b_turns1_mode < 0) f4b_turns1_mode = 0;
+        if (f4b_stream_mode < 0) f4b_stream_mode = 0;
+    }
+#else
     const int stream_requested = Force4B_GpuCase1StreamMode() == 1;
     const int turns_requested = !stream_requested && Force4B_GpuCase1TurnsMode() == 1;
     int f4b_stream = 0;
@@ -9439,6 +10288,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
     const int f4b_stream1_mode = 0;
     const int f4b_turns1_mode = 0;
     const int f4b_stream_mode = 0;
+#endif /* OPENMX_GPU_HIP */
 
     dtime(&etime);
     if (force_profile) {
@@ -9560,6 +10410,19 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
        loops, and one kernel per case runs afterwards. */
 
     if (use_force4b_fused) {
+#if OPENMX_GPU_HIP
+        /* Auto priorities: case 1 resident > rank turns > streaming > CPU.
+           Device residency is per rank, so TurnsBegin and StreamBegin
+           (collective) run on every fused rank. */
+        const int force_case1_deferred = f4b_stream1_mode == 1 || f4b_turns1_mode == 1;
+        f4b_gpu = f4b_host_only ? 0 : Force4B_GpuBegin(scratch, &f4b_context, DS_VNA, force_case1_deferred, f4b_stream_mode == 1,
+            f4b_ordern_legacy && !force_case1_deferred && f4b_stream_mode != 1, &vna->projectors);
+        f4b_gpu_case1 = f4b_gpu && !force_case1_deferred;
+        f4b_turns_case1 = Force4B_GpuCase1TurnsBegin(scratch, &f4b_case1_turns, f4b_gpu_case1,
+            f4b_stream1_mode, f4b_turns1_mode, CDM0);
+        f4b_stream_case1 = Force4B_GpuCase1StreamBegin(scratch, &f4b_case1_stream,
+            f4b_gpu_case1 || f4b_turns_case1, f4b_stream1_mode);
+#else
         const int defer_case1 = stream_requested || turns_requested;
         f4b_gpu = Force4B_GpuBegin(scratch, &f4b_context, DS_VNA, defer_case1, 0, &vna->projectors);
         f4b_gpu_case1 = f4b_gpu && !defer_case1;
@@ -9567,6 +10430,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
             f4b_stream_case1 = Force4B_GpuCase1StreamBegin(scratch, &f4b_case1_stream, 0, 1);
         if (turns_requested)
             f4b_turns_case1 = Force4B_GpuCase1TurnsBegin(scratch, &f4b_case1_turns, 0, 0, 1, CDM0);
+#endif
     }
 
     /*****************************************}**********************
@@ -9662,8 +10526,10 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                 /* A remote atom is always a non-self pair. The batch paths
                    own its contribution, including their CPU recovery. */
                 if (!f4b_gpu_case1 && !f4b_turns_case1 && !f4b_stream_case1) {
+#if !OPENMX_GPU_HIP
                     Force4BHaloPlan f4b_plan;
                     Force4B_halo_plan_build(&f4b_plan, &f4b_halo_arena, Original_Mc_AN, Gc_AN, use_force4b_fused);
+#endif
 #pragma omp parallel shared(use_force4b_fused, List_YOUSO, time_per_atom, Gxyz, CDM0, SpinP_switch, DS_VNA, RMI1, Original_Mc_AN, IDR, Rcv_GAN, receive_progress, Spe_Total_CNO, F_G2M, natn, FNAN, WhatSpecies, M2G, Matomnum, ActiveHVNA2, ActiveHVNA3) private(Stime_atom, Etime_atom, dEx, dEy, dEz, Gc_AN, Mc_AN, Cwan, fan, h_AN, Gh_AN, Mh_AN, Hwan, ian, n, jg, j0, jg0, Mj_AN0, q_AN, Gq_AN, Mq_AN, Qwan, jan, kl, HVNAx, HVNAy, HVNAz, i, j, pref)
                     {
 
@@ -9675,6 +10541,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                         Force4BSimd f4b_simd;
                         Force4B_simd_prepare(scratch, &f4b_simd);
 
+#if !OPENMX_GPU_HIP
                         /* phase A of the host path: the received blocks, each
                            prepared once, against every atom's derivative blocks */
                         if (f4b_plan.valid) {
@@ -9684,7 +10551,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                                 Force4B_halo_bucket(&f4b_plan, kl, DS_VNA, &f4b_simd);
                             }
                         }
-
+#endif
 #pragma omp for schedule(static)
                         for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
 
@@ -9724,12 +10591,17 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                                 kl = RMI1[Mc_AN][h_AN][q_AN];
 
                                 if (use_force4b_fused && q_AN != 0) {
+#if OPENMX_GPU_HIP
+                                    Force4B_case1_trace_fused(vna, Mc_AN, Gc_AN, q_AN,
+                                        CDM0, DS_VNA, &dEx, &dEy, &dEz, &f4b_simd);
+#else
                                     if (f4b_plan.valid && !f4b_plan.failed) {
                                         Force4B_halo_trace(&f4b_plan, vna, Mc_AN, Gc_AN, q_AN, CDM0, &f4b_simd, &dEx, &dEy, &dEz);
                                     } else {
                                         Force4B_case1_trace_fused(vna, Mc_AN, Gc_AN, q_AN,
                                             CDM0, DS_VNA, &dEx, &dEy, &dEz, &f4b_simd);
                                     }
+#endif
                                     continue;
                                 }
 
@@ -9792,7 +10664,9 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                         /* freeing of array */
 
                     } /* #pragma omp parallel */
+#if !OPENMX_GPU_HIP
                     Force4B_halo_plan_free(&f4b_plan);
+#endif
                 }
 
                 /********************************************
@@ -9887,11 +10761,12 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                 Hwan = WhatSpecies[Gh_AN];
                 ian = Spe_Total_CNO[Hwan];
 
+#if !OPENMX_GPU_HIP
                 /* host path: every fused local q of this atom shares each k block */
                 int f4b_tiled_q = 0, f4b_qi = 0;
                 if (use_force4b_fused && !f4b_gpu_case1 && !f4b_stream_case1 && !f4b_turns_case1)
                     f4b_tiled_q = Force4B_case1_local_tiled(Mc_AN, Gc_AN, CDM0, DS_VNA, &f4b_simd);
-
+#endif
                 for (q_AN = h_AN; q_AN <= FNAN[Gc_AN]; q_AN++) {
 
                     Gq_AN = natn[Gc_AN][q_AN];
@@ -9905,6 +10780,10 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
                         if (use_force4b_fused && q_AN != 0) {
                             if (!f4b_gpu_case1 && !f4b_stream_case1 && !f4b_turns_case1) {
+#if OPENMX_GPU_HIP
+                                Force4B_case1_trace_fused(vna, Mc_AN, Gc_AN, q_AN,
+                                    CDM0, DS_VNA, &dEx, &dEy, &dEz, &f4b_simd);
+#else
                                 if (f4b_tiled_q > 0) {
                                     Force4B_case1_finish(vna, Mc_AN, Gc_AN, q_AN, CDM0, f4b_simd.q_force + 3 * f4b_qi, &dEx, &dEy, &dEz);
                                     f4b_qi++;
@@ -9912,6 +10791,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                                     Force4B_case1_trace_fused(vna, Mc_AN, Gc_AN, q_AN,
                                         CDM0, DS_VNA, &dEx, &dEy, &dEz, &f4b_simd);
                                 }
+#endif
                             }
                             continue;
                         }
@@ -9986,11 +10866,23 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
         Force4B_GpuCase1StreamAccumulate(f4b_case1_stream, vna, CDM0);
         Force4B_GpuCase1StreamEnd(f4b_case1_stream);
     }
+#if OPENMX_GPU_HIP
+    /* Release every concurrent case-1 allocation before admitting a
+       cached-halo rank turn, and keep case 2 out of the turn lifetime.
+       TurnsRun is collective on the ranks of one GPU, so every fused rank
+       calls it whatever its own resident decision was. */
+    if (f4b_gpu) Force4B_GpuCase2Begin(f4b_context, 0);
+    if (use_force4b_fused) Force4B_GpuCase1TurnsRun(f4b_case1_turns, vna, CDM0, DS_VNA);
+    if (f4b_gpu) {
+        f4b_case2_resident = Force4B_GpuCase2Begin(f4b_context, f4b_stream_mode != 1);
+    }
+#else
     /* Every participant waits for its wave, including ranks using the CPU.
        The case-2 device archive starts after the rank turns are finished. */
     if (turns_requested) Force4B_GpuCase1TurnsRun(f4b_case1_turns, vna, CDM0, DS_VNA);
     if (f4b_gpu) f4b_gpu = Force4B_GpuCase2Begin(f4b_context, 1);
     int *f4b_run_start = NULL, f4b_run_count = 0;
+#endif
 
     dtime(&etime);
     if (force_profile) {
@@ -10058,6 +10950,11 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
         }
     }
 
+#if OPENMX_GPU_HIP
+    if (use_force4b_fused) {
+        f4b_stream = Force4B_GpuCase2StreamBegin(scratch, &f4b_case2_stream, f4b_case2_resident, f4b_stream_mode);
+    }
+#endif
     OneD2h_AN = OpenMX_Solver_Int(scratch,"Force4B:OneD2h_AN",max_ODNloop);
     OneD2q_AN = OpenMX_Solver_Int(scratch,"Force4B:OneD2q_AN",max_ODNloop);
 
@@ -10085,7 +10982,11 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
         if (Mc_AN <= Matomnum) {
 
+#if OPENMX_GPU_HIP
+            f4b_gpu_case2 = f4b_case2_resident;
+#else
             f4b_gpu_case2 = f4b_gpu && f4b_stream_mode != 1;
+#endif
             if (f4b_gpu_case2) {
                 Force4B_GpuArchiveCase2(f4b_context, DS_VNA, Mc_AN, Gc_AN);
             } else if (f4b_stream) {
@@ -10094,7 +10995,9 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
             /* one-dimensionalize the h_AN and q_AN loops */
 
+#if !OPENMX_GPU_HIP
             if (f4b_run_start == NULL) f4b_run_start = OpenMX_Solver_Int(scratch, "Force4B:runs", (size_t)List_YOUSO[8] + 2);
+#endif
             ODNloop = 0;
             for (h_AN = 0; h_AN <= FNAN[Gc_AN]; h_AN++) {
 
@@ -10115,20 +11018,27 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                 }
             }
 
+#if !OPENMX_GPU_HIP
             /* the runs of equal h_AN of the pair list: the tiles of the host path */
             f4b_run_count = 0;
             for (Nloop = 0; Nloop < ODNloop; Nloop++) {
                 if (Nloop == 0 || OneD2h_AN[Nloop] != OneD2h_AN[Nloop - 1]) f4b_run_start[f4b_run_count++] = Nloop;
             }
             f4b_run_start[f4b_run_count] = ODNloop;
-
+#endif
             dEx = 0.0;
             dEy = 0.0;
             dEz = 0.0;
 
             {
+#if OPENMX_GPU_HIP
+#if !defined(__NVCOMPILER) || NVHPC_VERSION >= 250000
+                #pragma omp parallel shared(use_force4b_fused,ODNloop,OneD2h_AN,OneD2q_AN,Mc_AN,Gc_AN,CDM0,SpinP_switch,DS_VNA,RMI1,Spe_Total_CNO,WhatSpecies,F_G2M,natn,FNAN,List_YOUSO,Solver,ActiveHVNA2,ActiveHVNA3) private(HVNAx,HVNAy,HVNAz,i,j,h_AN,Gh_AN,Mh_AN,Hwan,ian,q_AN,Gq_AN,Mq_AN,Qwan,jan,kl,Nloop,pref) reduction(+:dEx,dEy,dEz)
+#endif
+#else
 #if NVHPC_VERSION >= 250000
                 #pragma omp parallel shared(use_force4b_fused,ODNloop,OneD2h_AN,OneD2q_AN,Mc_AN,Gc_AN,CDM0,SpinP_switch,DS_VNA,RMI1,Spe_Total_CNO,WhatSpecies,F_G2M,natn,FNAN,List_YOUSO,Solver,ActiveHVNA2,ActiveHVNA3) private(HVNAx,HVNAy,HVNAz,i,j,h_AN,Gh_AN,Mh_AN,Hwan,ian,q_AN,Gq_AN,Mq_AN,Qwan,jan,kl,Nloop,pref) reduction(+:dEx,dEy,dEz)
+#endif
 #endif
                 {
 
@@ -10140,6 +11050,91 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                     Force4BSimd f4b_simd;
                     Force4B_simd_prepare(scratch, &f4b_simd);
 
+#if OPENMX_GPU_HIP
+#pragma omp for schedule(static)
+                    for (Nloop = 0; Nloop < ODNloop; Nloop++) {
+
+                        /* get h_AN and q_AN */
+
+                        h_AN = OneD2h_AN[Nloop];
+                        q_AN = OneD2q_AN[Nloop];
+
+                        /* set informations on h_AN */
+
+                        Gh_AN = natn[Gc_AN][h_AN];
+                        Mh_AN = F_G2M[Gh_AN];
+                        Hwan = WhatSpecies[Gh_AN];
+                        ian = Spe_Total_CNO[Hwan];
+
+                        /* set informations on q_AN */
+
+                        Gq_AN = natn[Gc_AN][q_AN];
+                        Mq_AN = F_G2M[Gq_AN];
+                        Qwan = WhatSpecies[Gq_AN];
+                        jan = Spe_Total_CNO[Qwan];
+                        kl = RMI1[Mc_AN][h_AN][q_AN];
+
+                        if (0 <= kl) {
+
+                            if (use_force4b_fused && h_AN != 0 && q_AN != 0 && h_AN != q_AN) {
+                                if (!f4b_gpu_case2) {
+                                    Force4B_case2_trace_fused(Mc_AN, Gc_AN, h_AN, q_AN,
+                                        CDM0, DS_VNA, &dEx, &dEy, &dEz, &f4b_simd);
+                                }
+                                continue;
+                            }
+
+                            dHVNA(vna, 1, Mc_AN, h_AN, q_AN, DS_VNA, ActiveHVNA2, ActiveHVNA3, HVNAx, HVNAy, HVNAz);
+
+                            /* contribution of force = Trace(CDM0*dH) */
+
+                            /* spin non-polarization */
+
+                            if (SpinP_switch == 0) {
+
+                                pref = ((Solver == 5 || Solver == 8 || Solver == 11) || q_AN == h_AN) ? 2.0 : 4.0;
+
+                                for (i = 0; i < ian; i++) {
+                                    double* cdm0_row = CDM0[0][Mh_AN][kl][i];
+                                    double* hvnax_row = HVNAx[i];
+                                    double* hvnay_row = HVNAy[i];
+                                    double* hvnaz_row = HVNAz[i];
+
+                                    for (j = 0; j < jan; j++) {
+                                        double cdm = pref * cdm0_row[j];
+                                        dEx += cdm * hvnax_row[j];
+                                        dEy += cdm * hvnay_row[j];
+                                        dEz += cdm * hvnaz_row[j];
+                                    }
+                                }
+                            }
+
+                            /* else */
+
+                            else {
+
+                                pref = ((Solver == 5 || Solver == 8 || Solver == 11) || q_AN == h_AN) ? 1.0 : 2.0;
+
+                                for (i = 0; i < ian; i++) {
+                                    double* cdm0_row = CDM0[0][Mh_AN][kl][i];
+                                    double* cdm1_row = CDM0[1][Mh_AN][kl][i];
+                                    double* hvnax_row = HVNAx[i];
+                                    double* hvnay_row = HVNAy[i];
+                                    double* hvnaz_row = HVNAz[i];
+
+                                    for (j = 0; j < jan; j++) {
+                                        double cdm = pref * (cdm0_row[j] + cdm1_row[j]);
+                                        dEx += cdm * hvnax_row[j];
+                                        dEy += cdm * hvnay_row[j];
+                                        dEz += cdm * hvnaz_row[j];
+                                    }
+                                }
+                            }
+
+                        } /* if (0<=kl) */
+
+                    } /* Nloop */
+#else
                     const int f4b_tiled = f4b_simd.mode != OPENMX_HOST_SIMD_LEGACY && f4b_simd.lanes != NULL
                         && use_force4b_fused && !f4b_gpu_case2;
                     if (f4b_tiled) {
@@ -10237,6 +11232,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
                     } /* Nloop */
                     } /* untiled */
+#endif /* OPENMX_GPU_HIP */
 
                     /* freeing of arrays */
 
@@ -10268,7 +11264,11 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
     /* batched device evaluation of every skipped fused case-2 trace */
     if (f4b_gpu) {
+#if OPENMX_GPU_HIP
+        if (f4b_case2_resident) Force4B_GpuCase2Run(f4b_context, CDM0);
+#else
         if (f4b_stream_mode != 1) Force4B_GpuCase2Run(f4b_context, CDM0);
+#endif
         Force4B_GpuEnd(f4b_context);
     }
     Force4B_GpuCase2StreamEnd(f4b_case2_stream);
@@ -10312,7 +11312,9 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
               freeing of arrays
     ************************************/
 
+#if !OPENMX_GPU_HIP
   Force4B_halo_arena_free(&f4b_halo_arena);
+#endif
   OpenMX_TransferEnd(&projector_transfer);
 }
 

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Inject each late allocation failure into Hamiltonian cache mapping."""
+from native_source import native_source
 import os
 from pathlib import Path
 import shlex
 import subprocess
 import tempfile
 root = Path(__file__).resolve().parents[1]
-source = (root / 'source/Set_Hamiltonian.c').read_text()
+source = native_source(root / 'source/Set_Hamiltonian.c')
 helper = source[source.index('typedef struct { void *host; size_t bytes; int created; }'):source.index('static void Set_Hamiltonian_ME_EnterDeviceCache(')]
 prefix = r'''
 #include <assert.h>

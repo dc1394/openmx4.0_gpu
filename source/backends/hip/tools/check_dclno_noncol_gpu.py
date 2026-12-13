@@ -29,6 +29,7 @@ objects compiled into a scratch directory with the makefile's command lines
 after magma_openmx.cu or gemmul8_bridge.cu changed.
 """
 
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -242,7 +243,7 @@ def main():
         if not needed.exists():
             parser.error(f"{needed} is missing: build OpenMX first")
 
-    source = (src / "Divide_Conquer_LNO.c").read_text()
+    source = native_source(src / "Divide_Conquer_LNO.c", "HIP")
     parts = [PREFIX]
     for name in ["DCLNO_MAGMA_ERR_HOST_ALLOC", "DCLNO_MAGMA_ERR_DEVICE_ALLOC", "DCLNO_RETRY_NO_MEMORY",
                  "DCLNO_RETRY_GPU_ERROR", "DCLNO_MAGMA_ERR", "DCLNO_MAGMA_ERR_ILLEGAL_VALUE",

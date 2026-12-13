@@ -20,6 +20,7 @@ This checks the control flow, the preservation of the inputs and the
 numbers, not MAGMA or GPU execution.  --sanitize adds ASan/UBSan.
 """
 
+from native_source import sdk_source
 import argparse
 import os
 from pathlib import Path
@@ -61,6 +62,7 @@ PREFIX = r'''
 #include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "openmx_core_chemical.h"
 static int level_stdout=3;
 #include <stdlib.h>
 #include "openmx_env.h"
@@ -344,7 +346,7 @@ def main():
                         help="LP64 CPU LAPACK/BLAS libraries (default: -llapack -lblas)")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    source = isolate_native_resources((root / "source/Divide_Conquer_LNO.c").read_text(), "HIP")
+    source = isolate_native_resources(sdk_source(root / "source/Divide_Conquer_LNO.c", "HIP"), "HIP")
     flags = shlex.split(os.environ.get("CFLAGS", "-O2"))
     if args.sanitize:
         flags += ["-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"]

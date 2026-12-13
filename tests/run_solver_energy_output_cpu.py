@@ -6,6 +6,7 @@ its narrow state sentinel checks forwarding, while lifecycle tests use the POD.
 Production C entries, argument packets, callbacks and the C++ invocation owner
 run unchanged, including DOS mode and mixed-case SCF requests. No MPI/GPU runs.
 """
+from native_source import native_source
 import argparse
 from pathlib import Path
 import re
@@ -83,8 +84,8 @@ def main():
         folder = Path(directory)
         for backend in ['cuda', 'hip']:
             for variant in ['Divide_Conquer', 'Divide_Conquer_LNO']:
-                path = ROOT / ('source/' + ('' if backend == 'cuda' else 'backends/hip/src/') + variant + '.c')
-                text = path.read_text()
+                path = ROOT / ('source/' + variant + '.c')
+                text = native_source(path, backend)
                 packet = re.search(r'typedef struct\s*\{[^}]*\}\s*DC_NonCol_arguments;', text)[0]
                 callback, entry = (function(text, n) for n in ['DC_NonCol_operation', 'DC_NonCol'])
                 hit = re.search(r'^static double DC_NonCol_owned\([^;]+?\)\s*\{', text, re.M)

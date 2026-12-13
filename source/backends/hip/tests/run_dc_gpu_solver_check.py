@@ -26,6 +26,7 @@ cluster sizes (the bounds-checked heap catches a buffer smaller than the
 cluster it is used for).
 """
 
+from native_source import sdk_source
 import argparse
 import os
 from pathlib import Path
@@ -882,7 +883,7 @@ def main():
                         help="LP64 CPU LAPACK/BLAS libraries (default: -llapack -lblas)")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    source = isolate_native_resources((root / "source/Divide_Conquer.c").read_text(), "HIP")
+    source = isolate_native_resources(sdk_source(root / "source/Divide_Conquer.c", "HIP"), "HIP")
     flags = shlex.split(os.environ.get("CFLAGS", "-O2"))
     with tempfile.TemporaryDirectory(prefix="openmx-dc-gpu-check-") as directory:
         directory = Path(directory)

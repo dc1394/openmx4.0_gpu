@@ -1,26 +1,18 @@
 /**********************************************************************
   Divide_Conquer_LNO.c
 
-  Collinear-focused version with direct per-rank GPU dispatch for DC-LNO.
-
-  Policy:
-    - Keep global OpenMX MPI decomposition unchanged.
-    - Inside DC-LNO only, do not split one eigenproblem across many MPI ranks.
-    - For large local cluster matrices:
-        * each rank maps to a node-local GPU
-        * ranks sharing one GPU submit their own dense eigen tasks directly
-    - For small matrices: solve locally on CPU
-    - The optional proxy path is kept for experiments.
-    - The 4.0 noncollinear implementation is kept below.
-
+  Each local cluster stays on one rank. Small matrices use the CPU.
+  CUDA ranks submit solves directly to their assigned GPU. HIP checks
+  the combined memory demand of a GPU group and can serialize large
+  solves through its owner. Neither path changes the MPI decomposition.
 ***********************************************************************/
 
 #include "openmx_common.h"
 #include "openmx_env.h"
+#include "openmx_mpi_bytes.h"
 #include "openmx_solver_workspace.h"
 #include "openmx_native_resources.h"
 #include "lapack_prototypes.h"
-#include "set_cuda_default_device_from_local_rank.h"
 #include <math.h>
 #include <mpi.h>
 #include <omp.h>
@@ -30,14 +22,38 @@
 #include <limits.h>
 #include <string.h>
 #include <time.h>
+#if OPENMX_GPU_HIP
+#include "set_hip_default_device_from_local_rank.h"
+#include <float.h>
+
+/* Preserve the CPU local solve for non-Hermitian inputs on MI300A. */
+extern int openmx_gpu_is_mi300a(void);
+
+/* 0: within tolerance, 1: non-Hermitian, 2: invalid/non-finite/unrepresentable.
+   The threshold separates measured assembly roundoff (~1e-9) from the local
+   Hubbard asymmetry (~1e-6).  It is a dispatch compatibility guard, not an
+   eigenpair or final-SCF accuracy guarantee.  Input is tight column-major. */
+#else
+#include "set_cuda_default_device_from_local_rank.h"
 
 #define measure_time 0
 #define GPU_CPU_SWITCH_NUM2 800
 
 /* Optional SCF-level accounting. Keep all ranks in the same reporting
    collectives even when their launch environments differ. */
+#endif
 /* Persistent metadata belongs to the explicit calculation owner. */
 typedef struct {
+#if OPENMX_GPU_HIP
+    double max_abs, max_anti;
+} DCLNO_NCGuardStats;
+
+typedef struct {
+    int                initialized;
+    int                max_num;
+    hipStream_t       stream;
+    hipblasHandle_t     hipblas;
+#else
     int                initialized;
     int                max_num;
     size_t             d_work_bytes;
@@ -45,32 +61,42 @@ typedef struct {
     cudaStream_t       stream;
     cublasHandle_t     cublas;
     cusolverDnHandle_t gpusolver;
+#endif
     double *           d_S;
     double *           d_H;
     double *           d_tmp;
     double *           d_W;
+#if !OPENMX_GPU_HIP
     int32_t *          d_info;
     void *             d_work;
     void *             h_work;
+#endif
 } DCLNO_GpuSolverCtx;
 
 typedef struct {
     int                initialized;
     int                max_num;
+#if OPENMX_GPU_HIP
+    hipStream_t       stream;
+    hipblasHandle_t     hipblas;
+#else
     size_t             d_work_bytes;
     size_t             h_work_bytes;
     cudaStream_t       stream;
     cublasHandle_t     cublas;
     cusolverDnHandle_t gpusolver;
+#endif
     dcomplex *         d_S;
     dcomplex *         d_H;
     dcomplex *         d_tmp;
     dcomplex *         d_scale;
     dcomplex *         h_scale;
+#if !OPENMX_GPU_HIP
     double *           d_W;
     int32_t *          d_info;
     void *             d_work;
     void *             h_work;
+#endif
 } DCLNO_GpuSolverZCtx;
 
 struct OpenMXDCLNOState {
@@ -92,11 +118,108 @@ struct OpenMXDCLNOState {
   int DC_NonCol_owned_firsttime;
   int DC_Col_owned_firsttime;
   int GpuGroupMemoryFits_warned;
+#if OPENMX_GPU_HIP
+  int ReportGpuRetry_quiet;
+  int RetryTest_enabled;
+  int NonColGpuEigenThreshold_threshold;
+  int GpuOwnerThreshold_threshold;
+  int GpuEigenThreshold_threshold;
+  int ProfileEnabled_enabled;
+#endif
 };
 typedef OpenMXDCLNOState DCLNOState;
 
+#if OPENMX_GPU_HIP
+static int DCLNO_NCGuardMatrixSlow(const dcomplex *a, int n, DCLNO_NCGuardStats *s)
+{
+    int i, j;
+    s->max_abs = 0.0;
+    s->max_anti = 0.0;
+    if (a == NULL || n <= 0 || (size_t)n > SIZE_MAX/(size_t)n/sizeof(dcomplex)) return 2;
+    for (j = 0; j < n; j++) {
+        for (i = 0; i <= j; i++) {
+            const dcomplex x = a[(size_t)j*n+i], y = a[(size_t)i*n+j];
+            double ax, ay, error;
+            if (!isfinite(x.r) || !isfinite(x.i) || !isfinite(y.r) || !isfinite(y.i)) return 2;
+            ax = hypot(x.r, x.i);
+            ay = hypot(y.r, y.i);
+            error = hypot(x.r-y.r, x.i+y.i);
+            /* Finite components may still overflow a magnitude/difference. */
+            if (!isfinite(ax) || !isfinite(ay) || !isfinite(error)) return 2;
+            if (s->max_abs < ax) s->max_abs = ax;
+            if (s->max_abs < ay) s->max_abs = ay;
+            if (s->max_anti < error) s->max_anti = error;
+        }
+    }
+    return s->max_anti > 1.0e-8*fmax(1.0, s->max_abs) ? 1 : 0;
+}
+
+/* Use squared Euclidean magnitudes for ordinary finite inputs.  The checked
+   component range keeps every square and sum normal and representable.  Keep
+   the robust hypot implementation for extreme inputs and replay it near the
+   dispatch boundary, where a few rounding ulps could change the decision. */
+static int DCLNO_NCGuardMatrix(const dcomplex *a, int n, DCLNO_NCGuardStats *s)
+{
+    double max_abs2 = 0.0, max_anti2 = 0.0, limit;
+    int i, j, k;
+    if (a == NULL || n <= 0 || (size_t)n > SIZE_MAX/(size_t)n/sizeof(dcomplex))
+        return DCLNO_NCGuardMatrixSlow(a, n, s);
+    for (j = 0; j < n; j++) {
+        for (i = 0; i <= j; i++) {
+            const dcomplex x = a[(size_t)j*n+i], y = a[(size_t)i*n+j];
+            const double dr = x.r-y.r, di = x.i+y.i;
+            const double component[6] = {x.r, x.i, y.r, y.i, dr, di};
+            double ax2, ay2, error2;
+            for (k = 0; k < 6; k++) {
+                const double z = fabs(component[k]);
+                if (!isfinite(z) || z > 1.0e150 || (z != 0.0 && z < 1.0e-150))
+                    return DCLNO_NCGuardMatrixSlow(a, n, s);
+            }
+            ax2 = x.r*x.r+x.i*x.i;
+            ay2 = y.r*y.r+y.i*y.i;
+            error2 = dr*dr+di*di;
+            if (max_abs2 < ax2) max_abs2 = ax2;
+            if (max_abs2 < ay2) max_abs2 = ay2;
+            if (max_anti2 < error2) max_anti2 = error2;
+        }
+    }
+    s->max_abs = sqrt(max_abs2);
+    s->max_anti = sqrt(max_anti2);
+    limit = 1.0e-8*fmax(1.0, s->max_abs);
+    if (fabs(s->max_anti-limit) <= 64.0*DBL_EPSILON*fmax(s->max_anti, limit))
+        return DCLNO_NCGuardMatrixSlow(a, n, s);
+    return s->max_anti > limit ? 1 : 0;
+}
+
+static int DCLNO_NCGuardProblem(int gpu_task, int ns, const dcomplex *s,
+                                 int nh, const dcomplex *h,
+                                 DCLNO_NCGuardStats *s_stats, DCLNO_NCGuardStats *h_stats)
+{
+    int s_status, h_status;
+    /* CPU/threshold/memory-admission rejection never adds a device query;
+       Radeon never scans matrices and retains its existing solver policy. */
+    if (!gpu_task || !openmx_gpu_is_mi300a()) return 0;
+    s_status = DCLNO_NCGuardMatrix(s, ns, s_stats);
+    if (s_status == 2) return 2;
+    h_status = DCLNO_NCGuardMatrix(h, nh, h_stats);
+    if (h_status == 2) return 2;
+    return s_status || h_status;
+}
+#define measure_time 0
+#define GPU_CPU_SWITCH_NUM2 800
+
+/* OPENMX_DCLNO_PROFILE: per-SCF accounting of the collinear local solves
+   (counts and sizes of the CPU and GPU tasks, stage times as the maximum
+   and the mean over the ranks).  Host_ID reads the variable and broadcasts
+   it, so that every rank enters the same reporting collectives even when
+   the launch environments differ. */
+static int DCLNO_ProfileEnabled(DCLNOState *state)
+{
+    (void)state;
+#else
 static int DCLNO_ProfileEnabled(void)
 {
+#endif /* OPENMX_GPU_HIP */
     return openmx_env_flag_at(OPENMX_ENV_DCLNO_PROFILE, 0);
 }
 
@@ -152,11 +275,29 @@ static void DCLNO_ProfileReport(int md, int scf, int rank, int ranks,
 #define DCLNO_GPU_PROXY_EIGEN_THRESHOLD_COL  (GPU_CPU_SWITCH_NUM2)
 
 /* runtime-tunable copy of the threshold (OPENMX_DCLNO_GPU_THRESHOLD) */
+#if OPENMX_GPU_HIP
+static int DCLNO_GpuEigenThreshold(DCLNOState *state)
+{
+    (void)state;
+    long value = openmx_env_long_at(OPENMX_ENV_DCLNO_GPU_THRESHOLD, DCLNO_GPU_PROXY_EIGEN_THRESHOLD_COL);
+    return value <= 0 ? DCLNO_GPU_PROXY_EIGEN_THRESHOLD_COL : value > INT_MAX ? INT_MAX : (int)value;
+}
+
+/* Small local matrices benefit from concurrent owners. Larger matrices
+   saturate a shared GPU: retain the original owner-GPU/other-ranks-CPU
+   policy there. Zero allows all ranks at every size for controlled A/Bs. */
+static int DCLNO_GpuOwnerThreshold(DCLNOState *state)
+{
+    (void)state;
+    long value = openmx_env_long_at(OPENMX_ENV_DCLNO_GPU_OWNER_THRESHOLD, 2048);
+    return value < 0 ? 2048 : value > INT_MAX ? INT_MAX : (int)value;
+#else
 static int DCLNO_GpuEigenThreshold(void)
 {
     long parsed = openmx_env_long_at(OPENMX_ENV_DCLNO_GPU_THRESHOLD, DCLNO_GPU_PROXY_EIGEN_THRESHOLD_COL);
 
     return 0 < parsed && parsed <= INT_MAX ? (int)parsed : DCLNO_GPU_PROXY_EIGEN_THRESHOLD_COL;
+#endif
 }
 
 /* noncollinear threshold, compared against the spinor dimension 2*(Anum-1);
@@ -165,11 +306,19 @@ static int DCLNO_GpuEigenThreshold(void)
 #define DCLNO_NONCOL_GPU_CPU_SWITCH_NUM 400
 
 /* runtime-tunable copy (OPENMX_DCLNO_NONCOL_GPU_THRESHOLD) */
+#if OPENMX_GPU_HIP
+static int DCLNO_NonColGpuEigenThreshold(DCLNOState *state)
+{
+    (void)state;
+    long value = openmx_env_long_at(OPENMX_ENV_DCLNO_NONCOL_GPU_THRESHOLD, DCLNO_NONCOL_GPU_CPU_SWITCH_NUM);
+    return value <= 0 ? DCLNO_NONCOL_GPU_CPU_SWITCH_NUM : value > INT_MAX ? INT_MAX : (int)value;
+#else
 static int DCLNO_NonColGpuEigenThreshold(void)
 {
     long parsed = openmx_env_long_at(OPENMX_ENV_DCLNO_NONCOL_GPU_THRESHOLD, DCLNO_NONCOL_GPU_CPU_SWITCH_NUM);
 
     return 0 < parsed && parsed <= INT_MAX ? (int)parsed : DCLNO_NONCOL_GPU_CPU_SWITCH_NUM;
+#endif
 }
 
 /* MPI tags for node-local proxy traffic */
@@ -179,6 +328,32 @@ static int DCLNO_NonColGpuEigenThreshold(void)
 #define DCLNO_PROXY_TAG_COL_CVEC   41004
 #define DCLNO_PROXY_TAG_COL_STATUS 41005
 
+#if OPENMX_GPU_HIP
+/* MAGMA's allocation failures (magma_types.h).  The device is shared by
+   many ranks, so a local solve that finds no room retries on the CPU like a
+   nonconvergent one; DCLNO_RETRY_NO_MEMORY is its positive status (no
+   LAPACK INFO reaches it).  DCLNO_RETRY_GPU_ERROR is the status of a
+   noncollinear GPU solve that returned non-finite values or whose device
+   call failed. */
+#define DCLNO_MAGMA_ERR_HOST_ALLOC   (-112)
+#define DCLNO_MAGMA_ERR_DEVICE_ALLOC (-113)
+#define DCLNO_RETRY_NO_MEMORY        INT_MAX
+#define DCLNO_RETRY_GPU_ERROR        (INT_MAX - 1)
+/* LAPACK argument errors lie in (MAGMA_ERR, 0); MAGMA's own codes, a
+   failed magma_init among them (MAGMA_ERR_UNKNOWN), lie below MAGMA_ERR.
+   MAGMA_ERR_ILLEGAL_VALUE is the wrappers' own argument check. */
+#define DCLNO_MAGMA_ERR               (-100)
+#define DCLNO_MAGMA_ERR_ILLEGAL_VALUE (-104)
+#define DCLNO_MAGMA_ERR_UNKNOWN       (-116)
+
+extern int openmx_magma_dsyevdx_gpu(int n, int maxn, double *d_A, double *w, int *mout);
+extern void magma_ozaki2_release_workspaces(void);
+/* magma_openmx.cu: rocSOLVER's full-spectrum zheevd behind a unitary phase
+   similarity, with a finiteness check of the vectors (see
+   DCLNO_GpuSolverZ_Eigen) */
+extern int openmx_hipsolver_zheevd_gpu(int n, int maxn, void *d_A, double *w, int *mout);
+extern int openmx_hipsolver_release_workspace(void);
+#endif /* OPENMX_GPU_HIP */
 /* ------------------------------------------------------------------ */
 /* forward declarations                                               */
 /* ------------------------------------------------------------------ */
@@ -201,17 +376,15 @@ static void Save_DOS_NonCol(const OpenMXChemicalPotentials *chemical, OpenMXSolv
 /* node-local GPU proxy context                                       */
 /* ------------------------------------------------------------------ */
 
-
-
-
-
-
-
-
-
-
-
-
+#if OPENMX_GPU_HIP
+/*
+ * On nodes where many MPI ranks share one GPU, forwarding every DC-LNO
+ * eigenproblem to a single owner rank destroys the MPI task parallelism.
+ * Keep the proxy code available. Small local matrices dispatch directly on
+ * all ranks when their buffers fit; above the owner threshold a shared GPU
+ * retains the original owner-only policy, with other ranks solving on CPU.
+ */
+#else
 /*
  * On nodes where many MPI ranks share one GPU, forwarding every DC-LNO
  * eigenproblem to a single owner rank destroys the MPI task parallelism.
@@ -219,6 +392,7 @@ static void Save_DOS_NonCol(const OpenMXChemicalPotentials *chemical, OpenMXSolv
  * shared-GPU runs to owner-local GPU acceleration plus CPU work on the other
  * ranks.
  */
+#endif
 #define DCLNO_ENABLE_SHARED_GPU_PROXY 0
 
 /* ------------------------------------------------------------------ */
@@ -290,17 +464,27 @@ static void *DCLNO_CallocArray(DCLNOState *state, size_t count, size_t elem_size
     return ptr;
 }
 
+#if OPENMX_GPU_HIP
+/* Every residue row of one atom/spin has the same energy-window length.
+   Retain the existing pointer view but allocate its values in one block;
+   a large DC-LNO system otherwise makes millions of small allocations per
+   SCF step.  The self pair [0][0][0] owns the block (freed by the caller). */
+#else
 /* Every residue row of one atom/spin has the same energy-window length.
    Retain the existing pointer view but allocate its values in one block;
    a large DC-LNO system otherwise makes millions of small allocations per
    SCF step. The self pair [0][0][0] owns the block used by the caller. */
-
+#endif
 
 static void DCLNO_GPUProxy_Init(DCLNOState *state)
 {
     MPI_Comm base_comm;
     int color;
+#if OPENMX_GPU_HIP
+    hipError_t hip_err;
+#else
     cudaError_t cuda_err;
+#endif
 
     if (state->gpu_proxy_initialized) return;
 
@@ -311,10 +495,17 @@ static void DCLNO_GPUProxy_Init(DCLNOState *state)
     MPI_Comm_rank(state->node_comm, &state->node_rank);
     MPI_Comm_size(state->node_comm, &state->node_size);
 
+#if OPENMX_GPU_HIP
+    hip_err = hipGetDeviceCount(&state->ngpu);
+    if (hip_err != hipSuccess || state->ngpu <= 0) {
+        fprintf(stderr, "DC-LNO GPU proxy: failed to detect HIP devices (err=%d, count=%d).\n",
+                (int)hip_err, state->ngpu);
+#else
     cuda_err = cudaGetDeviceCount(&state->ngpu);
     if (cuda_err != cudaSuccess || state->ngpu <= 0) {
         fprintf(stderr, "DC-LNO GPU proxy: failed to detect CUDA devices (err=%d, count=%d).\n",
                 (int)cuda_err, state->ngpu);
+#endif
         fflush(stderr);
         MPI_Abort(base_comm, 1);
     }
@@ -334,7 +525,10 @@ static void DCLNO_GPUProxy_Init(DCLNOState *state)
 
     state->is_gpu_owner = (state->gpu_group_rank == 0);
 
-    wait_cudafunc(cudaSetDevice(state->gpu_id));
+#if OPENMX_GPU_HIP
+    /* Match the HIP/OpenMP device selected by every other GPU path. */
+#endif
+    OpenMXGpuWait(OpenMXGpuSetDevice(state->gpu_id));
 
     state->gpu_proxy_initialized = 1;
 }
@@ -392,6 +586,10 @@ static void DCLNO_CopyPackedEigvecsToC(const double *buf, int num, int num2, dou
     }
 }
 
+#if OPENMX_GPU_HIP
+/* a: the packed column-major matrix; the eigenvectors stay in A (the
+   column layout of BLAS), a is not written */
+#endif
 static void DCLNO_Eigen_lapack_d_reuse(const double *a,
                                        double *ko,
                                        int n0,
@@ -429,30 +627,33 @@ static void DCLNO_Eigen_lapack_d_reuse(const double *a,
         DCLNO_AbortWithMessage(msg);
     }
 
+#if OPENMX_GPU_HIP
+    (void)EVmax;
+#endif
     for (i=EVmax; i>=1; i--) {
         ko[i] = ko[i-1];
     }
 }
 
-
-
-
-
 static void DCLNO_GpuSolver_Destroy(DCLNOState *state)
 {
     DCLNO_GpuSolverCtx *ctx = &state->gpusolver_ctx;
 
-    if (ctx->stream != NULL) wait_cudafunc(cudaStreamSynchronize(ctx->stream));
-    if (ctx->d_S    != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
-    if (ctx->d_H    != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
-    if (ctx->d_tmp  != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
-    if (ctx->d_W    != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_W));
+    if (ctx->stream != NULL) OpenMXGpuWait(OpenMXGpuStreamSynchronize(ctx->stream));
+    if (ctx->d_S    != NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
+    if (ctx->d_H    != NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
+    if (ctx->d_tmp  != NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
+    if (ctx->d_W    != NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_W));
+#if OPENMX_GPU_HIP
+    if (ctx->hipblas   != NULL) OpenMXBlasWait(OpenMX_Resource_BlasDestroy(state->resources,ctx->hipblas));
+#else
     if (ctx->d_info != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_info));
     if (ctx->d_work != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_work));
     if (ctx->h_work != NULL) openmx_core_native_free(state->resources,ctx->h_work);
     if (ctx->gpusolver != NULL) OpenMXSolverWait(OpenMX_Resource_SolverDestroy(state->resources,ctx->gpusolver));
     if (ctx->cublas   != NULL) OpenMXBlasWait(OpenMX_Resource_BlasDestroy(state->resources,ctx->cublas));
-    if (ctx->stream   != NULL) wait_cudafunc(OpenMX_Resource_StreamDestroy(state->resources,ctx->stream));
+#endif
+    if (ctx->stream   != NULL) OpenMXGpuWait(OpenMX_Resource_StreamDestroy(state->resources,ctx->stream));
 
     memset(ctx, 0, sizeof(*ctx));
 }
@@ -485,17 +686,32 @@ static void DCLNO_GPUProxy_Finalize(DCLNOState *state)
     state->is_gpu_owner          = 0;
 }
 
+#if OPENMX_GPU_HIP
+/* Run-boundary reset (between -runtest/-runtestL inputs).  The proxy
+   finalizer is guarded by DCLNO_gpu_proxy_initialized, and its communicator
+   frees are collective; Free_Arrays() calls this on every rank at the same
+   point, which satisfies that. */
+static void Divide_Conquer_LNO_Release_GPU_Caches(DCLNOState *state)
+{
+    DCLNO_GPUProxy_Finalize(state);
+}
+#endif
 static void DCLNO_GpuSolver_Init(DCLNOState *state)
 {
     DCLNO_GpuSolverCtx *ctx = &state->gpusolver_ctx;
 
     if (ctx->initialized) return;
 
-    wait_cudafunc(OpenMX_Resource_StreamCreate(state->resources,&ctx->stream,cudaStreamNonBlocking));
+    OpenMXGpuWait(OpenMX_Resource_StreamCreate(state->resources,&ctx->stream,OPENMX_GPU_STREAM_NONBLOCKING));
+#if OPENMX_GPU_HIP
+    OpenMXBlasWait(OpenMX_Resource_BlasCreate(state->resources,&ctx->hipblas));
+    OpenMXBlasWait(hipblasSetStream(ctx->hipblas, ctx->stream));
+#else
     OpenMXBlasWait(OpenMX_Resource_BlasCreate(state->resources,&ctx->cublas));
     OpenMXSolverWait(OpenMX_Resource_SolverCreate(state->resources,&ctx->gpusolver));
     OpenMXBlasWait(cublasSetStream(ctx->cublas, ctx->stream));
     OpenMXSolverWait(cusolverDnSetStream(ctx->gpusolver, ctx->stream));
+#endif
 
     ctx->initialized = 1;
 }
@@ -513,20 +729,115 @@ static void DCLNO_GpuSolver_EnsureMatrixCapacity(DCLNOState *state, int num)
 
     if (num <= ctx->max_num) return;
 
-    if (ctx->d_S    != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
-    if (ctx->d_H    != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
-    if (ctx->d_tmp  != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
-    if (ctx->d_W    != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_W));
+    if (ctx->d_S    != NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
+    if (ctx->d_H    != NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
+    if (ctx->d_tmp  != NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
+    if (ctx->d_W    != NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_W));
+#if OPENMX_GPU_HIP
+    matrix_bytes = DCLNO_CheckedArrayBytes(DCLNO_CheckedMulCount((size_t)num, (size_t)num,
+                                                                 "GPU solver dense matrix dimensions"),
+                                           sizeof(double),
+                                           "GPU solver dense matrix buffer");
+#else
     if (ctx->d_info != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_info));
 
     matrix_bytes = DCLNO_CheckedArrayBytes(DCLNO_CheckedMulCount((size_t)num, (size_t)num,
                                                                  "GPUSOLVER dense matrix dimensions"),
                                            sizeof(double),
                                            "GPUSOLVER dense matrix buffer");
+#endif
 
-    wait_cudafunc(OpenMX_Resource_GpuMalloc(state->resources,(void**)&ctx->d_S,matrix_bytes));
-    wait_cudafunc(OpenMX_Resource_GpuMalloc(state->resources,(void**)&ctx->d_H,matrix_bytes));
-    wait_cudafunc(OpenMX_Resource_GpuMalloc(state->resources,(void**)&ctx->d_tmp,matrix_bytes));
+    OpenMXGpuWait(OpenMX_Resource_GpuMalloc(state->resources,(void**)&ctx->d_S,matrix_bytes));
+    OpenMXGpuWait(OpenMX_Resource_GpuMalloc(state->resources,(void**)&ctx->d_H,matrix_bytes));
+    OpenMXGpuWait(OpenMX_Resource_GpuMalloc(state->resources,(void**)&ctx->d_tmp,matrix_bytes));
+#if OPENMX_GPU_HIP
+    wait_hipfunc(OpenMX_Resource_GpuMalloc(state->resources,(void**)&ctx->d_W,DCLNO_CheckedArrayBytes((size_t)num, sizeof(double), "GPU solver eigenvalue buffer")));
+
+    ctx->max_num = num;
+}
+
+/* Return a positive value only when the caller is to solve the host
+   inputs again on the CPU: a positive INFO (no convergence) or
+   DCLNO_RETRY_NO_MEMORY (MAGMA could not allocate its workspace).  Other
+   negative values (rejected arguments) and a successful call with a wrong
+   eigenpair count are fatal. */
+static int DCLNO_GpuSolver_Eigen(DCLNOState *state, double *d_A, int m, int maxn, double *W)
+{
+    DCLNO_GpuSolverCtx *ctx = &state->gpusolver_ctx;
+    int                info = 0;
+    int                mout = 0;
+    char               msg[256];
+
+    if (m <= 0 || maxn <= 0 || maxn > m || d_A == NULL || W == NULL) {
+        DCLNO_AbortWithMessage("Invalid eigensolver arguments in DCLNO_GpuSolver_Eigen.");
+    }
+
+    DCLNO_GpuSolver_EnsureMatrixCapacity(state, m);
+    wait_hipfunc(hipStreamSynchronize(ctx->stream));
+
+    info = openmx_magma_dsyevdx_gpu(m, maxn, d_A, W, &mout);
+    if (info == DCLNO_MAGMA_ERR_HOST_ALLOC || info == DCLNO_MAGMA_ERR_DEVICE_ALLOC) {
+        fprintf(stderr, "<DC-LNO> MAGMA could not allocate its workspace: info=%d n=%d requested=%d\n",
+                info, m, maxn);
+        fflush(stderr);
+        return DCLNO_RETRY_NO_MEMORY;
+    }
+    if (info < 0) {
+        if (DCLNO_MAGMA_ERR < info || info == DCLNO_MAGMA_ERR_ILLEGAL_VALUE)
+            snprintf(msg, sizeof(msg),
+                     "magma_dsyevdx_gpu rejected an argument in DC-LNO: info=%d n=%d requested=%d",
+                     info, m, maxn);
+        else
+            snprintf(msg, sizeof(msg),
+                     "magma_dsyevdx_gpu failed in DC-LNO with MAGMA error %d (from magma_init or "
+                     "the solver) n=%d requested=%d", info, m, maxn);
+        DCLNO_AbortWithMessage(msg);
+    }
+    if (info > 0) return info;
+    if (mout != maxn) {
+        snprintf(msg, sizeof(msg), "magma_dsyevdx_gpu returned %d eigenpairs in DC-LNO, expected %d.", mout, maxn);
+        DCLNO_AbortWithMessage(msg);
+    }
+    return 0;
+}
+
+/* OPENMX_DCLNO_RETRY_TEST=1: every collinear and noncollinear GPU task
+   reports a nonconvergent overlap solve after the device has solved it, so
+   the CPU retry runs on the host inputs the GPU path left (a production-
+   input test of that path, like the NVIDIA version's
+   OPENMX_CUSOLVER_RETRY_TEST) */
+static int DCLNO_RetryTest(DCLNOState *state)
+{
+    (void)state;
+    return openmx_env_flag_at(OPENMX_ENV_DCLNO_RETRY_TEST, 0);
+}
+
+static void DCLNO_ReportGpuRetry(DCLNOState *state, const char *what, int info, int n, int requested)
+{
+
+    if (level_stdout < 2 && !DCLNO_RetryTest(state)) return;
+    if (DCLNO_RetryTest(state)) {
+        /* one line per rank is enough for the test */
+        if (state->ReportGpuRetry_quiet) return;
+        state->ReportGpuRetry_quiet = 1;
+    }
+    if (info == DCLNO_RETRY_NO_MEMORY)
+        fprintf(stderr, "<DC-LNO> GPU %s eigensolve had no device memory: n=%d requested=%d; "
+                "retrying on CPU.\n", what, n, requested);
+    else if (info == DCLNO_RETRY_GPU_ERROR)
+        fprintf(stderr, "<DC-LNO> GPU %s eigensolve returned non-finite values or failed on the device: "
+                "n=%d requested=%d; retrying on CPU.\n", what, n, requested);
+    else
+        fprintf(stderr, "<DC-LNO> GPU %s eigensolve did not converge: info=%d n=%d requested=%d; "
+                "retrying on CPU.\n", what, info, n, requested);
+    fflush(stderr);
+}
+
+/* On a positive return Smat/Hmat still hold the original host matrices
+   (the device works on copies and writes back only at the end); the caller
+   must solve the complete generalized problem again on its CPU scratch.
+   ko is scratch until success and may hold unconverged device values. */
+#else
     wait_cudafunc(OpenMX_Resource_GpuMalloc(state->resources,(void**)&ctx->d_W,DCLNO_CheckedArrayBytes((size_t)num, sizeof(double), "GPUSOLVER eigenvalue buffer")));
     wait_cudafunc(OpenMX_Resource_GpuMalloc(state->resources,(void**)&ctx->d_info,sizeof(int32_t)));
 
@@ -645,6 +956,7 @@ static int DCLNO_GpuSolver_Eigen(DCLNOState *state, double *d_A, int m, int maxn
 /* On positive return Smat/Hmat still contain the original host matrices;
    the caller must retry the complete generalized solve on its CPU scratch.
    ko is scratch until success and may contain unconverged device values. */
+#endif /* OPENMX_GPU_HIP */
 static int DCLNO_Solve_Col_GpuSolver(DCLNOState *state, int NUM, int NUM2, double *Smat, double *Hmat, double *ko)
 {
     DCLNO_GpuSolverCtx *ctx = &state->gpusolver_ctx;
@@ -659,6 +971,15 @@ static int DCLNO_Solve_Col_GpuSolver(DCLNOState *state, int NUM, int NUM2, doubl
     }
 
     full_bytes = DCLNO_CheckedArrayBytes(DCLNO_CheckedMulCount((size_t)NUM, (size_t)NUM,
+#if OPENMX_GPU_HIP
+                                                               "GPU solver full matrix dimensions"),
+                                         sizeof(double),
+                                         "GPU solver full matrix copy");
+    partial_bytes = DCLNO_CheckedArrayBytes(DCLNO_CheckedMulCount((size_t)NUM, (size_t)NUM2,
+                                                                  "GPU solver eigenvector dimensions"),
+                                            sizeof(double),
+                                            "GPU solver partial eigenvector copy");
+#else
                                                                "GPUSOLVER full matrix dimensions"),
                                          sizeof(double),
                                          "GPUSOLVER full matrix copy");
@@ -666,18 +987,25 @@ static int DCLNO_Solve_Col_GpuSolver(DCLNOState *state, int NUM, int NUM2, doubl
                                                                   "GPUSOLVER eigenvector dimensions"),
                                             sizeof(double),
                                             "GPUSOLVER partial eigenvector copy");
+#endif
 
     DCLNO_GpuSolver_EnsureMatrixCapacity(state, NUM);
 
-    wait_cudafunc(cudaMemcpyAsync(ctx->d_S, Smat, full_bytes, cudaMemcpyHostToDevice, ctx->stream));
-    wait_cudafunc(cudaMemcpyAsync(ctx->d_H, Hmat, full_bytes, cudaMemcpyHostToDevice, ctx->stream));
+    OpenMXGpuWait(OpenMXGpuMemcpyAsync(ctx->d_S, Smat, full_bytes, OPENMX_GPU_COPY_HOST_TO_DEVICE, ctx->stream));
+    OpenMXGpuWait(OpenMXGpuMemcpyAsync(ctx->d_H, Hmat, full_bytes, OPENMX_GPU_COPY_HOST_TO_DEVICE, ctx->stream));
 
     info = DCLNO_GpuSolver_Eigen(state, ctx->d_S, NUM, NUM, ko + 1);
+#if OPENMX_GPU_HIP
+    if (info == 0 && DCLNO_RetryTest(state)) info = 1;
+    if (info > 0) {
+        DCLNO_ReportGpuRetry(state, "overlap", info, NUM, NUM);
+#else
     if (info > 0) {
         if (2 <= level_stdout) {
             fprintf(stderr, "<DC-LNO> GPU overlap eigensolve did not converge: "
                     "info=%d n=%d; retrying on CPU.\n", info, NUM);
         }
+#endif
         return info;
     }
 
@@ -685,8 +1013,20 @@ static int DCLNO_Solve_Col_GpuSolver(DCLNOState *state, int NUM, int NUM2, doubl
         ko[l] = 1.0 / sqrt(fabs(ko[l]));
     }
 
-    wait_cudafunc(cudaMemcpyAsync(ctx->d_W, ko + 1,
+    OpenMXGpuWait(OpenMXGpuMemcpyAsync(ctx->d_W, ko + 1,
                                   DCLNO_CheckedArrayBytes((size_t)NUM, sizeof(double),
+#if OPENMX_GPU_HIP
+                                                          "GPU solver host-to-device eigenvalue scale"),
+                                  hipMemcpyHostToDevice, ctx->stream));
+
+    OpenMXBlasWait(hipblasDdgmm(ctx->hipblas, HIPBLAS_SIDE_RIGHT, NUM, NUM,
+                              ctx->d_S, NUM, ctx->d_W, 1, ctx->d_tmp, NUM));
+
+    OpenMXBlasWait(openmx_gemmul8Dgemm(ctx->hipblas, HIPBLAS_OP_N, HIPBLAS_OP_N, NUM, NUM, NUM, &alpha, ctx->d_H, NUM,
+                                     ctx->d_tmp, NUM, &beta, ctx->d_S, NUM));
+
+    OpenMXBlasWait(openmx_gemmul8Dgemm(ctx->hipblas, HIPBLAS_OP_C, HIPBLAS_OP_N, NUM, NUM, NUM, &alpha, ctx->d_tmp, NUM,
+#else
                                                           "GPUSOLVER host-to-device eigenvalue scale"),
                                   cudaMemcpyHostToDevice, ctx->stream));
 
@@ -697,10 +1037,18 @@ static int DCLNO_Solve_Col_GpuSolver(DCLNOState *state, int NUM, int NUM2, doubl
                                      ctx->d_tmp, NUM, &beta, ctx->d_S, NUM));
 
     OpenMXBlasWait(openmx_gemmul8Dgemm(ctx->cublas, CUBLAS_OP_C, CUBLAS_OP_N, NUM, NUM, NUM, &alpha, ctx->d_tmp, NUM,
+#endif
                                      ctx->d_S, NUM, &beta, ctx->d_H, NUM));
 
     info = DCLNO_GpuSolver_Eigen(state, ctx->d_H, NUM, NUM2, ko + 1);
     if (info > 0) {
+#if OPENMX_GPU_HIP
+        DCLNO_ReportGpuRetry(state, "Hamiltonian", info, NUM, NUM2);
+        return info;
+    }
+
+    OpenMXBlasWait(openmx_gemmul8Dgemm(ctx->hipblas, HIPBLAS_OP_N, HIPBLAS_OP_N, NUM, NUM2, NUM, &alpha, ctx->d_tmp,
+#else
         if (2 <= level_stdout) {
             fprintf(stderr, "<DC-LNO> GPU Hamiltonian eigensolve did not converge: "
                     "info=%d n=%d requested=%d; retrying on CPU.\n", info, NUM, NUM2);
@@ -709,11 +1057,12 @@ static int DCLNO_Solve_Col_GpuSolver(DCLNOState *state, int NUM, int NUM2, doubl
     }
 
     OpenMXBlasWait(openmx_gemmul8Dgemm(ctx->cublas, CUBLAS_OP_N, CUBLAS_OP_N, NUM, NUM2, NUM, &alpha, ctx->d_tmp,
+#endif
                                      NUM, ctx->d_H, NUM, &beta, ctx->d_S, NUM));
 
-    wait_cudafunc(cudaMemcpyAsync(Hmat, ctx->d_S, partial_bytes,
-                                  cudaMemcpyDeviceToHost, ctx->stream));
-    wait_cudafunc(cudaStreamSynchronize(ctx->stream));
+    OpenMXGpuWait(OpenMXGpuMemcpyAsync(Hmat, ctx->d_S, partial_bytes,
+                                  OPENMX_GPU_COPY_DEVICE_TO_HOST, ctx->stream));
+    OpenMXGpuWait(OpenMXGpuStreamSynchronize(ctx->stream));
     return 0;
 }
 
@@ -744,8 +1093,13 @@ static void DCLNO_Solve_Col_Local(DCLNOState *state, int NUM,
         owns_tmp = 1;
     }
 
+#if OPENMX_GPU_HIP
+    /* Keep the LAPACK eigenvectors packed: the former C staging copied
+       each dense matrix twice on both sides of each solve. */
+#else
     /* Keep LAPACK eigenvectors packed. The former C staging copied each
        dense matrix twice on both sides of each solve. */
+#endif
     DCLNO_Eigen_lapack_d_reuse(Smat, ko, NUM, NUM, Eig_A, Eig_Work, Eig_IWork);
 
     for (l=1; l<=NUM; l++) ko[l] = 1.0/sqrt(fabs(ko[l]));
@@ -773,7 +1127,11 @@ static void DCLNO_Solve_Col_Local(DCLNOState *state, int NUM,
     /* diagonalize transformed H; Eig_A already has the BLAS column layout */
     DCLNO_Eigen_lapack_d_reuse(Hmat, ko, NUM, NUM2, Eig_A, Eig_Work, Eig_IWork);
 
+#if OPENMX_GPU_HIP
+    /* Tmp(:,1:NUM2) = Smat * Eig_A(:,1:NUM2) */
+#else
     /* Tmp(:,1:NUM2) = Smat * Hmat(:,1:NUM2) */
+#endif
     BM = NUM; BN = NUM2; BK = NUM;
     alpha = 1.0; beta = 0.0;
     F77_NAME(dgemm,DGEMM)
@@ -792,9 +1150,33 @@ static void DCLNO_Solve_Col_Local(DCLNOState *state, int NUM,
 /* GPU dense solve kernel (noncollinear)                              */
 /* ------------------------------------------------------------------ */
 
+#if OPENMX_GPU_HIP
+/* the solve buffers; the stream and the handle stay */
+static void DCLNO_GpuSolverZ_FreeBuffers(DCLNOState *state, DCLNO_GpuSolverZCtx *ctx)
+{
+#else
+static void DCLNO_GpuSolverZ_Destroy(DCLNOState *state)
+{
+    DCLNO_GpuSolverZCtx *ctx = &state->gpusolverz_ctx;
 
+    if (!ctx->initialized) return;
+#endif
+    if (ctx->stream != NULL) OpenMXGpuWait(OpenMXGpuStreamSynchronize(ctx->stream));
 
+    if (ctx->d_S != NULL)     OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
+    if (ctx->d_H != NULL)     OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
+    if (ctx->d_tmp != NULL)   OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
+    if (ctx->d_scale != NULL) OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_scale));
+#if OPENMX_GPU_HIP
+    openmx_core_native_free(state->resources,ctx->h_scale);
 
+    ctx->d_S = NULL;
+    ctx->d_H = NULL;
+    ctx->d_tmp = NULL;
+    ctx->d_scale = NULL;
+    ctx->h_scale = NULL;
+    ctx->max_num = 0;
+}
 
 static void DCLNO_GpuSolverZ_Destroy(DCLNOState *state)
 {
@@ -802,12 +1184,74 @@ static void DCLNO_GpuSolverZ_Destroy(DCLNOState *state)
 
     if (!ctx->initialized) return;
 
-    if (ctx->stream != NULL) wait_cudafunc(cudaStreamSynchronize(ctx->stream));
+    DCLNO_GpuSolverZ_FreeBuffers(state, ctx);
+    if (ctx->hipblas != NULL)    OpenMXBlasWait(OpenMX_Resource_BlasDestroy(state->resources,ctx->hipblas));
+    if (ctx->stream != NULL)    wait_hipfunc(OpenMX_Resource_StreamDestroy(state->resources,ctx->stream));
 
-    if (ctx->d_S != NULL)     wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
-    if (ctx->d_H != NULL)     wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
-    if (ctx->d_tmp != NULL)   wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
-    if (ctx->d_scale != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_scale));
+    memset(ctx, 0, sizeof(*ctx));
+}
+
+/* 0 when the hipBLAS handle cannot be created (a full device shows up
+   there first); nothing is kept then */
+static int DCLNO_GpuSolverZ_Init(DCLNOState *state)
+{
+    DCLNO_GpuSolverZCtx *ctx = &state->gpusolverz_ctx;
+
+    if (ctx->initialized) return 1;
+
+    wait_hipfunc(OpenMX_Resource_StreamCreate(state->resources,&ctx->stream,hipStreamNonBlocking));
+    if (OpenMX_Resource_BlasCreate(state->resources,&ctx->hipblas) != HIPBLAS_STATUS_SUCCESS) {
+        (void)hipGetLastError();
+        ctx->hipblas = NULL;
+        wait_hipfunc(OpenMX_Resource_StreamDestroy(state->resources,ctx->stream));
+        ctx->stream = NULL;
+        return 0;
+    }
+    OpenMXBlasWait(hipblasSetStream(ctx->hipblas, ctx->stream));
+
+    ctx->initialized = 1;
+    return 1;
+}
+
+/* 0 when the device has no room for the buffers (none are kept then) */
+static int DCLNO_GpuSolverZ_EnsureMatrixCapacity(DCLNOState *state, int num)
+{
+    DCLNO_GpuSolverZCtx *ctx = &state->gpusolverz_ctx;
+    dcomplex **buffers[4];
+    size_t bytes[4];
+    int b;
+
+    if (num <= 0) {
+        DCLNO_AbortWithMessage("Invalid matrix size in DCLNO_GpuSolverZ_EnsureMatrixCapacity.");
+    }
+
+    if (!DCLNO_GpuSolverZ_Init(state)) return 0;
+
+    if (num <= ctx->max_num) return 1;
+
+    DCLNO_GpuSolverZ_FreeBuffers(state, ctx);
+
+    buffers[0] = &ctx->d_S;
+    buffers[1] = &ctx->d_H;
+    buffers[2] = &ctx->d_tmp;
+    buffers[3] = &ctx->d_scale;
+    bytes[0] = DCLNO_CheckedArrayBytes(DCLNO_CheckedMulCount((size_t)num, (size_t)num,
+                                                             "GPUSOLVER NC dense matrix dimensions"),
+                                       sizeof(dcomplex),
+                                       "GPUSOLVER NC dense matrix buffer");
+    bytes[1] = bytes[0];
+    bytes[2] = bytes[0];
+    bytes[3] = DCLNO_CheckedArrayBytes((size_t)num, sizeof(dcomplex), "GPUSOLVER NC scale buffer");
+
+    for (b = 0; b < 4; b++) {
+        if (OpenMX_Resource_GpuMalloc(state->resources,(void**)buffers[b],bytes[b]) != hipSuccess) {
+            *buffers[b] = NULL;
+            (void)hipGetLastError();
+            DCLNO_GpuSolverZ_FreeBuffers(state, ctx);
+            return 0;
+        }
+    }
+#else
     if (ctx->d_W != NULL)     wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_W));
     if (ctx->d_info != NULL)  wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_info));
     if (ctx->d_work != NULL)  wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_work));
@@ -869,10 +1313,126 @@ static void DCLNO_GpuSolverZ_EnsureMatrixCapacity(DCLNOState *state, int num)
     wait_cudafunc(OpenMX_Resource_GpuMalloc(state->resources,(void**)&ctx->d_W,DCLNO_CheckedArrayBytes((size_t)num, sizeof(double),
                                                      "GPUSOLVER NC eigenvalue buffer")));
     wait_cudafunc(OpenMX_Resource_GpuMalloc(state->resources,(void**)&ctx->d_info,sizeof(int32_t)));
+#endif /* OPENMX_GPU_HIP */
     ctx->h_scale = (dcomplex*)DCLNO_MallocArray(state, (size_t)num, sizeof(dcomplex),
                                                 "GPUSOLVER NC host scale buffer");
 
     ctx->max_num = num;
+#if OPENMX_GPU_HIP
+    return 1;
+}
+
+/*
+   Eigenpairs of the m x m Hermitian matrix d_A (lower triangle): all m
+   vectors replace d_A, the lowest maxn eigenvalues go to W.  The solve is
+   openmx_hipsolver_zheevd_gpu, rocSOLVER's full-spectrum zheevd behind the
+   unitary phase similarity D^H A D (vectors D V) that sidesteps the ROCm
+   7.2 divide-and-conquer defect: INFO 0 with NaN vectors for a matrix whose
+   elements are all real (the overlap here, always; the Hamiltonian of a
+   non-collinear system without spin-orbit coupling) or that is block
+   diagonal (a non-magnetic one).  The zheevdx used before had no such
+   check; on gfx1200 (n=400-1200) it took 1.1-2x the time of the full
+   zheevd for all eigenpairs and 2.4-3.3x for 60 % of them, and with that
+   range it returned wrong eigenvalues (errors of 0.9) for a matrix of
+   exactly degenerate pairs at n=300 and 500.
+
+   0 on success; a positive value when the caller is to solve the local
+   problem again on the CPU: INFO or a hipSOLVER status (positive codes),
+   DCLNO_RETRY_NO_MEMORY (no memory for the solver) or DCLNO_RETRY_GPU_ERROR
+   (non-finite eigenpairs, MAGMA_ERR_UNKNOWN for non-finite vectors or a
+   failed device call, or another MAGMA error of the wrapper's MAGMA
+   retry).  A rejected argument and a wrong eigenpair count are fatal.
+*/
+static int DCLNO_GpuSolverZ_Eigen(DCLNOState *state, dcomplex *d_A, int m, int maxn, double *W)
+{
+    DCLNO_GpuSolverZCtx *ctx = &state->gpusolverz_ctx;
+    int                info, mout = 0, k;
+    char               msg[256];
+
+    if (m <= 0 || maxn <= 0 || maxn > m || d_A == NULL || W == NULL) {
+        DCLNO_AbortWithMessage("Invalid eigensolver arguments in DCLNO_GpuSolverZ_Eigen.");
+    }
+
+    /* the solver runs on the null stream: d_A must be complete */
+    wait_hipfunc(hipStreamSynchronize(ctx->stream));
+
+    info = openmx_hipsolver_zheevd_gpu(m, maxn, (void*)d_A, W, &mout);
+    if (info == 0) {
+        for (k = 0; k < maxn; k++) {
+            if (!isfinite(W[k])) return DCLNO_RETRY_GPU_ERROR;
+        }
+        if (mout != maxn) {
+            snprintf(msg, sizeof(msg),
+                     "openmx_hipsolver_zheevd_gpu returned %d eigenpairs in DC-LNO (NC), expected %d.",
+                     mout, maxn);
+            DCLNO_AbortWithMessage(msg);
+        }
+        return 0;
+    }
+
+    /* a failure returns before the solver's closing device synchronization */
+    (void)hipDeviceSynchronize();
+    (void)hipGetLastError();
+    if (info == DCLNO_MAGMA_ERR_HOST_ALLOC || info == DCLNO_MAGMA_ERR_DEVICE_ALLOC) return DCLNO_RETRY_NO_MEMORY;
+    if ((DCLNO_MAGMA_ERR < info && info < 0) || info == DCLNO_MAGMA_ERR_ILLEGAL_VALUE) {
+        snprintf(msg, sizeof(msg),
+                 "openmx_hipsolver_zheevd_gpu rejected an argument in DC-LNO (NC): info=%d n=%d requested=%d",
+                 info, m, maxn);
+        DCLNO_AbortWithMessage(msg);
+    }
+    if (info < 0) {
+        if (info != DCLNO_MAGMA_ERR_UNKNOWN) {
+            fprintf(stderr, "<DC-LNO> openmx_hipsolver_zheevd_gpu failed with MAGMA error %d: n=%d requested=%d\n",
+                    info, m, maxn);
+            fflush(stderr);
+        }
+        return DCLNO_RETRY_GPU_ERROR;
+    }
+    return info;
+}
+
+/* A hipBLAS/GEMMul8 call of the noncollinear GPU solve that returned an
+   error: the local problem goes back to the CPU like after a failed
+   eigensolve, and an allocation failure keeps the remaining tasks of the
+   call there. */
+static int DCLNO_NonColGpuCallFailed(DCLNOState *state, const char *what, int status, int n, int requested)
+{
+    const int retry = (status == HIPBLAS_STATUS_ALLOC_FAILED) ? DCLNO_RETRY_NO_MEMORY
+                                                              : DCLNO_RETRY_GPU_ERROR;
+
+    (void)hipStreamSynchronize(state->gpusolverz_ctx.stream);
+    (void)hipGetLastError();
+    if (2 <= level_stdout) {
+        fprintf(stderr, "<DC-LNO> %s failed in the noncollinear GPU solve: status=%d n=%d requested=%d; "
+                "retrying on CPU.\n", what, status, n, requested);
+        fflush(stderr);
+    }
+    return retry;
+}
+
+/*
+   GPU counterpart of the noncollinear per-cluster solve for
+   Eigen_MPI_flag==0.  Reproduces the CPU flow, which diagonalizes the
+   TRANSPOSE (= conjugate for a Hermitian matrix) of the transformed
+   Hamiltonian and stores the back-transformed eigenvectors transposed
+   (state-major rows with leading dimension NUM) into Hmat.
+
+   The CPU flow transforms with T = diag(U s^{-1/2}, U s^{-1/2}) built from
+   the real vectors U its solver finds for the real overlap, and the vectors
+   of conj(H') = T^H conj(H) T then belong to conj(H) and S through T.  The
+   phase similarity of the GPU solver returns U with complex phases (and a
+   degenerate overlap eigenvalue may mix its vectors), so the back
+   transformation uses conj(T), which is T for a real U: conj(T)^H S conj(T)
+   = 1 because S is real, and conj(H') = conj(T)^H conj(H) conj(T).
+
+   On a positive return (DCLNO_GpuSolverZ_Eigen's codes, also
+   DCLNO_RETRY_NO_MEMORY and DCLNO_RETRY_GPU_ERROR for the buffers and the
+   products) Smat and Hmat still hold the original host matrices: the device
+   works on copies and writes Hmat back only at the end.  The caller then
+   solves the local problem again on the CPU; ko is scratch until success.
+*/
+static int DCLNO_Solve_NonCol_GpuSolver(DCLNOState *state, int NUM, int NUMH, int NUM2, int rebuild_s,
+#else
 }
 
 static void DCLNO_GpuSolverZ_EnsureWorkspace(DCLNOState *state, int m, int maxn)
@@ -955,13 +1515,18 @@ static void DCLNO_GpuSolverZ_Eigen(DCLNOState *state, dcomplex *d_A, int m, int 
    (state-major rows with leading dimension NUM) into Hmat.
 */
 static void DCLNO_Solve_NonCol_GpuSolver(DCLNOState *state, int NUM, int NUMH, int NUM2, int rebuild_s,
+#endif /* OPENMX_GPU_HIP */
                                          const dcomplex *Smat, dcomplex *Hmat, double *ko)
 {
     DCLNO_GpuSolverZCtx *ctx = &state->gpusolverz_ctx;
-    cuDoubleComplex zone  = make_cuDoubleComplex(1.0, 0.0);
-    cuDoubleComplex zzero = make_cuDoubleComplex(0.0, 0.0);
+    OpenMXGpuComplex zone  = OpenMXGpuMakeComplex(1.0, 0.0);
+    OpenMXGpuComplex zzero = OpenMXGpuMakeComplex(0.0, 0.0);
     size_t full_bytes;
+#if OPENMX_GPU_HIP
+    int l, info, status;
+#else
     int l;
+#endif
 
     if (NUM <= 0 || NUM2 <= 0 || NUM2 > NUM || 2*NUMH != NUM) {
         DCLNO_AbortWithMessage("Invalid matrix dimensions in DCLNO_Solve_NonCol_GpuSolver.");
@@ -975,21 +1540,37 @@ static void DCLNO_Solve_NonCol_GpuSolver(DCLNOState *state, int NUM, int NUMH, i
                                          sizeof(dcomplex),
                                          "GPUSOLVER NC full matrix copy");
 
+#if OPENMX_GPU_HIP
+    if (!DCLNO_GpuSolverZ_EnsureMatrixCapacity(state, NUM)) {
+        DCLNO_ReportGpuRetry(state, "noncollinear", DCLNO_RETRY_NO_MEMORY, NUM, NUM2);
+        return DCLNO_RETRY_NO_MEMORY;
+    }
+#else
     DCLNO_GpuSolverZ_EnsureMatrixCapacity(state, NUM);
+#endif
 
-    wait_cudafunc(cudaMemcpyAsync(ctx->d_H, Hmat, full_bytes, cudaMemcpyHostToDevice, ctx->stream));
+    OpenMXGpuWait(OpenMXGpuMemcpyAsync(ctx->d_H, Hmat, full_bytes, OPENMX_GPU_COPY_HOST_TO_DEVICE, ctx->stream));
 
     /* diagonalize the NUMH x NUMH overlap and build the spin-doubled
        transform T = diag(U s^{-1/2}, U s^{-1/2}) in d_S */
 
-    wait_cudafunc(cudaMemcpyAsync(ctx->d_tmp, Smat,
+    OpenMXGpuWait(OpenMXGpuMemcpyAsync(ctx->d_tmp, Smat,
                                   DCLNO_CheckedArrayBytes(DCLNO_CheckedMulCount((size_t)NUMH, (size_t)NUMH,
                                                                                 "GPUSOLVER NC overlap dimensions"),
                                                           sizeof(dcomplex),
                                                           "GPUSOLVER NC overlap copy"),
-                                  cudaMemcpyHostToDevice, ctx->stream));
+                                  OPENMX_GPU_COPY_HOST_TO_DEVICE, ctx->stream));
 
+#if OPENMX_GPU_HIP
+    info = DCLNO_GpuSolverZ_Eigen(state, ctx->d_tmp, NUMH, NUMH, ko + 1);
+    if (info == 0 && DCLNO_RetryTest(state)) info = 1;
+    if (info > 0) {
+        DCLNO_ReportGpuRetry(state, "noncollinear overlap", info, NUMH, NUMH);
+        return info;
+    }
+#else
     DCLNO_GpuSolverZ_Eigen(state, ctx->d_tmp, NUMH, NUMH, ko + 1);
+#endif
 
     for (l = 1; l <= NUMH; l++) {
         ko[l] = 1.0 / sqrt(fabs(ko[l]));
@@ -997,30 +1578,75 @@ static void DCLNO_Solve_NonCol_GpuSolver(DCLNOState *state, int NUM, int NUMH, i
         ctx->h_scale[l-1].i = 0.0;
     }
 
-    wait_cudafunc(cudaMemcpyAsync(ctx->d_scale, ctx->h_scale,
+    OpenMXGpuWait(OpenMXGpuMemcpyAsync(ctx->d_scale, ctx->h_scale,
                                   DCLNO_CheckedArrayBytes((size_t)NUMH, sizeof(dcomplex),
                                                           "GPUSOLVER NC scale copy"),
-                                  cudaMemcpyHostToDevice, ctx->stream));
+                                  OPENMX_GPU_COPY_HOST_TO_DEVICE, ctx->stream));
 
-    wait_cudafunc(cudaMemsetAsync(ctx->d_S, 0, full_bytes, ctx->stream));
+    OpenMXGpuWait(OpenMXGpuMemsetAsync(ctx->d_S, 0, full_bytes, ctx->stream));
 
     /* top-left block: U * s^{-1/2}, written with leading dimension NUM */
+#if OPENMX_GPU_HIP
+    status = hipblasZdgmm(ctx->hipblas, HIPBLAS_SIDE_RIGHT, NUMH, NUMH,
+                          (hipDoubleComplex*)ctx->d_tmp, NUMH,
+                          (hipDoubleComplex*)ctx->d_scale, 1,
+                          (hipDoubleComplex*)ctx->d_S, NUM);
+    if (status != HIPBLAS_STATUS_SUCCESS) return DCLNO_NonColGpuCallFailed(state, "hipblasZdgmm", status, NUM, NUM2);
+#else
     OpenMXBlasWait(cublasZdgmm(ctx->cublas, CUBLAS_SIDE_RIGHT, NUMH, NUMH,
                               (cuDoubleComplex*)ctx->d_tmp, NUMH,
                               (cuDoubleComplex*)ctx->d_scale, 1,
                               (cuDoubleComplex*)ctx->d_S, NUM));
+#endif
 
     /* bottom-right block: copy of the top-left block */
-    wait_cudafunc(cudaMemcpy2DAsync(ctx->d_S + (size_t)NUMH * (size_t)NUM + (size_t)NUMH,
+    OpenMXGpuWait(OpenMXGpuMemcpy2DAsync(ctx->d_S + (size_t)NUMH * (size_t)NUM + (size_t)NUMH,
                                     (size_t)NUM * sizeof(dcomplex),
                                     ctx->d_S,
                                     (size_t)NUM * sizeof(dcomplex),
                                     (size_t)NUMH * sizeof(dcomplex),
                                     (size_t)NUMH,
-                                    cudaMemcpyDeviceToDevice, ctx->stream));
+                                    OPENMX_GPU_COPY_DEVICE_TO_DEVICE, ctx->stream));
 
     /* H' = T^H * H * T */
 
+#if OPENMX_GPU_HIP
+    status = openmx_gemmul8Zgemm(ctx->hipblas, HIPBLAS_OP_N, HIPBLAS_OP_N, NUM, NUM, NUM, &zone,
+                                 (hipDoubleComplex*)ctx->d_H, NUM,
+                                 (hipDoubleComplex*)ctx->d_S, NUM, &zzero,
+                                 (hipDoubleComplex*)ctx->d_tmp, NUM);
+    if (status != HIPBLAS_STATUS_SUCCESS) return DCLNO_NonColGpuCallFailed(state, "ZGEMM H*T", status, NUM, NUM2);
+
+    status = openmx_gemmul8Zgemm(ctx->hipblas, HIPBLAS_OP_C, HIPBLAS_OP_N, NUM, NUM, NUM, &zone,
+                                 (hipDoubleComplex*)ctx->d_S, NUM,
+                                 (hipDoubleComplex*)ctx->d_tmp, NUM, &zzero,
+                                 (hipDoubleComplex*)ctx->d_H, NUM);
+    if (status != HIPBLAS_STATUS_SUCCESS) return DCLNO_NonColGpuCallFailed(state, "ZGEMM T^H*(H*T)", status, NUM, NUM2);
+
+    /* d_tmp = (H')^T = conj(H'), matching the CPU packing into C */
+    status = hipblasZgeam(ctx->hipblas, HIPBLAS_OP_T, HIPBLAS_OP_N, NUM, NUM,
+                          &zone, (hipDoubleComplex*)ctx->d_H, NUM,
+                          &zzero, (hipDoubleComplex*)ctx->d_H, NUM,
+                          (hipDoubleComplex*)ctx->d_tmp, NUM);
+    if (status != HIPBLAS_STATUS_SUCCESS) return DCLNO_NonColGpuCallFailed(state, "hipblasZgeam", status, NUM, NUM2);
+
+    info = DCLNO_GpuSolverZ_Eigen(state, ctx->d_tmp, NUM, NUM2, ko + 1);
+    if (info > 0) {
+        DCLNO_ReportGpuRetry(state, "noncollinear Hamiltonian", info, NUM, NUM2);
+        return info;
+    }
+
+    /* Hmat(state, basis) = (conj(T) * V)^T = V^T * T^H, stored with ld NUM */
+    status = openmx_gemmul8Zgemm(ctx->hipblas, HIPBLAS_OP_T, HIPBLAS_OP_C, NUM2, NUM, NUM, &zone,
+                                 (hipDoubleComplex*)ctx->d_tmp, NUM,
+                                 (hipDoubleComplex*)ctx->d_S, NUM, &zzero,
+                                 (hipDoubleComplex*)ctx->d_H, NUM);
+    if (status != HIPBLAS_STATUS_SUCCESS) return DCLNO_NonColGpuCallFailed(state, "ZGEMM V^T*T^H", status, NUM, NUM2);
+
+    wait_hipfunc(hipMemcpyAsync(Hmat, ctx->d_H, full_bytes, hipMemcpyDeviceToHost, ctx->stream));
+    wait_hipfunc(hipStreamSynchronize(ctx->stream));
+    return 0;
+#else
     OpenMXBlasWait(openmx_gemmul8Zgemm(ctx->cublas, CUBLAS_OP_N, CUBLAS_OP_N, NUM, NUM, NUM, &zone,
                                       (cuDoubleComplex*)ctx->d_H, NUM,
                                       (cuDoubleComplex*)ctx->d_S, NUM, &zzero,
@@ -1047,6 +1673,7 @@ static void DCLNO_Solve_NonCol_GpuSolver(DCLNOState *state, int NUM, int NUMH, i
 
     wait_cudafunc(cudaMemcpyAsync(Hmat, ctx->d_H, full_bytes, cudaMemcpyDeviceToHost, ctx->stream));
     wait_cudafunc(cudaStreamSynchronize(ctx->stream));
+#endif /* OPENMX_GPU_HIP */
 }
 
 /* ------------------------------------------------------------------ */
@@ -1055,10 +1682,12 @@ static void DCLNO_Solve_NonCol_GpuSolver(DCLNOState *state, int NUM, int NUMH, i
 
 static int DCLNO_GpuTurnRelease(void)
 {
+#if !OPENMX_GPU_HIP
     /* Releasing the GEMMul8 workspace and the solver buffers once the DC-LNO
        phase is done keeps them from occupying the shared device through the
        grid/force phases of the SCF step; opt out with
        OPENMX_DCLNO_GPU_TURN_RELEASE=0 (falls back to the band-path knob). */
+#endif
     return openmx_env_flag_at(OPENMX_ENV_DCLNO_GPU_TURN_RELEASE, openmx_env_flag_at(OPENMX_ENV_BAND_GEMMUL8_TURN_RELEASE, 1));
 }
 
@@ -1068,22 +1697,26 @@ static void DCLNO_GpuSolver_ReleaseDeviceMemory(DCLNOState *state)
 
     if (!ctx->initialized) return;
 
-    if (ctx->stream != NULL) wait_cudafunc(cudaStreamSynchronize(ctx->stream));
+    if (ctx->stream != NULL) OpenMXGpuWait(OpenMXGpuStreamSynchronize(ctx->stream));
 
-    if (ctx->d_S != NULL)    wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
-    if (ctx->d_H != NULL)    wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
-    if (ctx->d_tmp != NULL)  wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
-    if (ctx->d_W != NULL)    wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_W));
+    if (ctx->d_S != NULL)    OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
+    if (ctx->d_H != NULL)    OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_H));
+    if (ctx->d_tmp != NULL)  OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_tmp));
+    if (ctx->d_W != NULL)    OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,ctx->d_W));
+#if !OPENMX_GPU_HIP
     if (ctx->d_info != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_info));
     if (ctx->d_work != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_work));
+#endif
 
     ctx->d_S = NULL;
     ctx->d_H = NULL;
     ctx->d_tmp = NULL;
     ctx->d_W = NULL;
+#if !OPENMX_GPU_HIP
     ctx->d_info = NULL;
     ctx->d_work = NULL;
     ctx->d_work_bytes = 0;
+#endif
     ctx->max_num = 0;
 }
 
@@ -1093,6 +1726,9 @@ static void DCLNO_GpuSolverZ_ReleaseDeviceMemory(DCLNOState *state)
 
     if (!ctx->initialized) return;
 
+#if OPENMX_GPU_HIP
+    DCLNO_GpuSolverZ_FreeBuffers(state, ctx);
+#else
     if (ctx->stream != NULL) wait_cudafunc(cudaStreamSynchronize(ctx->stream));
 
     if (ctx->d_S != NULL)     wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_S));
@@ -1114,6 +1750,7 @@ static void DCLNO_GpuSolverZ_ReleaseDeviceMemory(DCLNOState *state)
     ctx->d_work = NULL;
     ctx->d_work_bytes = 0;
     ctx->max_num = 0;
+#endif
 }
 
 /*
@@ -1133,18 +1770,22 @@ static int DCLNO_GpuGroupMemoryFits(DCLNOState *state, int max_msize, int is_com
     unsigned long long my_need, group_need = 0ULL;
     unsigned long long my_free, group_free = 0ULL;
 
-
     if (max_msize <= 0) max_msize = 1;
 
     mm = DCLNO_CheckedMulCount((size_t)max_msize, (size_t)max_msize, "GPU fit-check matrix count");
+#if OPENMX_GPU_HIP
+    /* three dense matrices plus roughly four matrix-sized eigensolver work
+       areas, the GEMMul8 workspace, and per-rank HIP context overhead */
+#else
     /* three dense matrices plus roughly four matrix-sized eigensolver work
        areas, the GEMMul8 workspace, and per-rank CUDA context overhead */
+#endif
     need = DCLNO_CheckedMulCount(mm, 7u*elem, "GPU fit-check per-rank bytes");
     need += is_complex ? openmx_gemmul8ZWorkspaceSize(max_msize, max_msize, max_msize)
                        : openmx_gemmul8DWorkspaceSize(max_msize, max_msize, max_msize);
     need += overhead;
 
-    if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) {
+    if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != OPENMX_GPU_SUCCESS) {
         free_bytes = 0;
     }
 
@@ -1175,8 +1816,13 @@ static int DCLNO_GpuGroupMemoryFits(DCLNOState *state, int max_msize, int is_com
 /* node-local proxy service                                           */
 /* ------------------------------------------------------------------ */
 
+#if OPENMX_GPU_HIP
+/* Return this rank's retry status.  A remote task retries at its origin,
+   whose CPU scratch is sized for that task rather than for the GPU owner. */
+#else
 /* Return this rank's retry status. A remote task retries at its origin,
    whose CPU scratch is sized for that task rather than for the GPU owner. */
+#endif
 static int DCLNO_GPUProxy_Col_Service(DCLNOState *state, int active,
                                        int NUM,
                                        int NUM2,
@@ -1401,10 +2047,6 @@ static double DC_Col_owned(DCLNOState *state, char * mode, int MD_iter, int SCF_
   struct History { double *BLAS_OLP; int **LO_TC,**HO_TC; int BLAS_allocate_flag,LO_HO_allocate_flag; };
   struct History *history=(struct History*)OpenMX_Resource_State(state->resources,"DC_Col_owned",sizeof(struct History));
 
-
-
-
-
     int             Mc_AN, Gc_AN, i, Gi, wan, wanA, wanB, Anum;
     int             size1, size2, num, NUM, NUM2, n2, Cwan, Hwan;
     int             LNO_recalc_flag;
@@ -1444,6 +2086,12 @@ static double DC_Col_owned(DCLNOState *state, char * mode, int MD_iter, int SCF_
     int             gpu_group_max_msize;
     int             group_max_atoms, atom_slot;
     int             have_local_atom, use_gpu_task, gpu_retry_info;
+#if OPENMX_GPU_HIP
+    int             gpu_no_memory = 0;
+    int             gpu_tasks = 0;
+    double          gpu_seconds = 0.0;
+    int             gpu_profile = 0;
+#endif
     size_t          eig_matrix_count, eig_work_count, eig_iwork_count;
     int             profile_enabled, timed;
     unsigned long long profile_hist[2 * DCLNO_PROFILE_BINS] = {0};
@@ -1483,7 +2131,11 @@ static double DC_Col_owned(DCLNOState *state, char * mode, int MD_iter, int SCF_
         return 0.0;
     }
 
+#if OPENMX_GPU_HIP
+    profile_enabled = DCLNO_ProfileEnabled(state);
+#else
     profile_enabled = DCLNO_ProfileEnabled();
+#endif
     timed = measure_time || profile_enabled;
 
     time0 = 0.0;
@@ -1497,17 +2149,21 @@ static double DC_Col_owned(DCLNOState *state, char * mode, int MD_iter, int SCF_
 
     use_gpu_accel = (scf_eigen_lib_flag == GPUSOLVER);
     if (use_gpu_accel) {
+#if OPENMX_GPU_HIP
+        gpu_profile = openmx_env_flag_at(OPENMX_ENV_DCLNO_GPU_PROFILE, 0);
+#endif
         DCLNO_GPUProxy_Init(state);
     }
     use_gpu_proxy = (use_gpu_accel && DCLNO_ENABLE_SHARED_GPU_PROXY &&
                      state->gpu_group_size > 1);
 
+#if !OPENMX_GPU_HIP
     if (state->DC_Col_owned_firsttime && myid0 == Host_ID && use_gpu_accel && 2 <= level_stdout) {
         printf("<DC-LNO> GPUSOLVER direct per-rank dispatch is enabled for local matrices with dimension >= %d on %d CUDA device(s).\n",
                DCLNO_GpuEigenThreshold(), state->ngpu);
         fflush(stdout);
     }
-
+#endif
     size_Residues = 0;
 
     /****************************************************
@@ -1658,13 +2314,25 @@ static double DC_Col_owned(DCLNOState *state, char * mode, int MD_iter, int SCF_
     MP=OpenMX_Solver_Int(solver_owner,"MP",(size_t)List_YOUSO[2]);
 
     if (use_gpu_accel && !use_gpu_proxy &&
+#if OPENMX_GPU_HIP
+        !DCLNO_GpuGroupMemoryFits(state, Max_Msize >= DCLNO_GpuEigenThreshold(state) ? Max_Msize : 0, 0)) {
+#else
         !DCLNO_GpuGroupMemoryFits(state, Max_Msize >= DCLNO_GpuEigenThreshold() ? Max_Msize : 0, 0)) {
+#endif
         use_gpu_accel = 0;
     }
 
     gpu_group_max_msize = Max_Msize;
     if (use_gpu_proxy) {
         MPI_Allreduce(MPI_IN_PLACE, &gpu_group_max_msize, 1, MPI_INT, MPI_MAX, state->gpu_group_comm);
+#if OPENMX_GPU_HIP
+        if (state->is_gpu_owner && gpu_group_max_msize >= DCLNO_GpuEigenThreshold(state)) {
+            DCLNO_GpuSolver_EnsureMatrixCapacity(state, gpu_group_max_msize);
+        }
+    }
+    else if (use_gpu_accel && Max_Msize >= DCLNO_GpuEigenThreshold(state)) {
+        DCLNO_GpuSolver_EnsureMatrixCapacity(state, Max_Msize);
+#else
         if (state->is_gpu_owner && gpu_group_max_msize >= DCLNO_GpuEigenThreshold()) {
             DCLNO_GpuSolver_EnsureMatrixCapacity(state, gpu_group_max_msize);
             DCLNO_GpuSolver_EnsureWorkspace(state, gpu_group_max_msize, gpu_group_max_msize);
@@ -1673,6 +2341,7 @@ static double DC_Col_owned(DCLNOState *state, char * mode, int MD_iter, int SCF_
     else if (use_gpu_accel && Max_Msize >= DCLNO_GpuEigenThreshold()) {
         DCLNO_GpuSolver_EnsureMatrixCapacity(state, Max_Msize);
         DCLNO_GpuSolver_EnsureWorkspace(state, Max_Msize, Max_Msize);
+#endif
     }
 
     /****************************************************
@@ -2231,8 +2900,18 @@ static double DC_Col_owned(DCLNOState *state, char * mode, int MD_iter, int SCF_
                     if (NUM2 < 1)   NUM2 = NUM;
                 }
 
+#if OPENMX_GPU_HIP
+                /* a direct-dispatch rank whose MAGMA solve found no device
+                   memory keeps its remaining tasks of this call on the CPU */
+                use_gpu_task = (use_gpu_accel && NUM >= DCLNO_GpuEigenThreshold(state) &&
+                                (use_gpu_proxy || !gpu_no_memory) &&
+                                (use_gpu_proxy || state->is_gpu_owner ||
+                                 state->gpu_group_size == 1 || DCLNO_GpuOwnerThreshold(state) == 0 ||
+                                 NUM < DCLNO_GpuOwnerThreshold(state)));
+#else
                 use_gpu_task = (use_gpu_accel &&
                                 NUM >= DCLNO_GpuEigenThreshold());
+#endif
 
                 if (profile_enabled) {
                     const int path = use_gpu_task ? 1 : 0;
@@ -2244,12 +2923,31 @@ static double DC_Col_owned(DCLNOState *state, char * mode, int MD_iter, int SCF_
                 if (timed) dtime(&stime);
 
                 if (use_gpu_task && !use_gpu_proxy) {
+#if OPENMX_GPU_HIP
+                    double gpu_start = 0.0, gpu_stop;
+                    if (gpu_profile) dtime(&gpu_start);
+#endif
                     gpu_retry_info = DCLNO_Solve_Col_GpuSolver(state, NUM, NUM2,
                                              &history->BLAS_OLP[spin * NUM * NUM],
                                              &BLAS_H[spin * NUM * NUM],
                                              ko);
                     if (gpu_retry_info == 0)
                         DCLNO_CopyPackedEigvecsToC(&BLAS_H[spin * NUM * NUM], NUM, NUM2, C);
+#if OPENMX_GPU_HIP
+                    else if (gpu_retry_info == DCLNO_RETRY_NO_MEMORY)
+                        gpu_no_memory = 1;
+                    if (gpu_profile) {
+                        dtime(&gpu_stop);
+                        gpu_seconds += gpu_stop - gpu_start;
+                        ++gpu_tasks;
+                        if (gpu_tasks == 1 || gpu_tasks % 16 == 0) {
+                            printf("DCLNO_GPU rank=%d SCF=%d route=gpu-dispatch solves=%d n=%d seconds=%.3f\n",
+                                   myid0, SCF_iter,
+                                   gpu_tasks, NUM, gpu_seconds);
+                            fflush(stdout);
+                        }
+                    }
+#endif
                 }
                 else if (!use_gpu_task) {
                     DCLNO_Solve_Col_Local(state, NUM, NUM2,
@@ -2710,6 +3408,11 @@ static double DC_Col_owned(DCLNOState *state, char * mode, int MD_iter, int SCF_
     if (use_gpu_accel && DCLNO_GpuTurnRelease()) {
         DCLNO_GpuSolver_ReleaseDeviceMemory(state);
         openmx_gemmul8ReleaseWorkspaces();
+#if OPENMX_GPU_HIP
+        /* Every direct-dispatch rank also owns MAGMA's separate GEMMul8
+           cache. Return it before the next SCF memory check and forces. */
+        magma_ozaki2_release_workspaces();
+#endif
     }
 
     dtime(&TEtime);
@@ -2752,7 +3455,7 @@ static double DC_NonCol(DCLNOState *state, char *mode,
 			int MD_iter,
 			int SCF_iter,
 			int SucceedReadingDMfile,
-			double *****Hks, 
+			double *****Hks,
 			double *****ImNL,
                         double ****OLP0,
 			double *****CDM,
@@ -2785,10 +3488,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   struct History { dcomplex *BLAS_OLP; int *LO_TC,*HO_TC; int BLAS_allocate_flag,LO_HO_allocate_flag; };
   struct History *history=(struct History*)OpenMX_Resource_State(state->resources,"DC_NonCol_owned",sizeof(struct History));
 
-
-
   double ******iDM=electronic->iDM;
-
 
   int Mc_AN,Gc_AN,i,Gi,wan,wanA,wanB,Anum;
   int size1,size2,num,NUM,NUMH,NUM2,n2,Cwan,Hwan;
@@ -2839,6 +3539,10 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   double time5,time6,time7,time8;
   int Eigen_MPI_flag,bcast_flag;
   int use_gpu_accel_nc,use_gpu_task_nc;
+#if OPENMX_GPU_HIP
+  int gpu_retry_info_nc = 0, gpu_no_memory_nc = 0;
+  int nc_guard_reported = 0;
+#endif
   double sum1,sum2,sum4;
   int i1s, j1s;
 
@@ -2869,7 +3573,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   }
 
   /****************************************************
-                      if mode==free 
+                      if mode==free
   ****************************************************/
 
   if ( strcasecmp(mode,"free")==0 ){
@@ -2880,10 +3584,10 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     openmx_core_native_free(state->resources,history->BLAS_OLP);
     history->BLAS_allocate_flag = 0;
     return 0.0;
-  }  
-  
+  }
+
   /****************************************************
-            find the total number of electrons 
+            find the total number of electrons
   ****************************************************/
 
   My_TZ = 0.0;
@@ -2904,27 +3608,27 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
   /*
   if (MD_iter==1){
-    LNO_recalc_flag = 1;   
+    LNO_recalc_flag = 1;
   }
   else if (SCF_iter==1 && SucceedReadingDMfile==1){
-    LNO_recalc_flag = 1;   
+    LNO_recalc_flag = 1;
   }
   else if (SCF_iter==2 && SucceedReadingDMfile==0){
-    LNO_recalc_flag = 1;   
+    LNO_recalc_flag = 1;
   }
   else{
-    LNO_recalc_flag = 0;   
+    LNO_recalc_flag = 0;
   }
   */
 
-  LNO_recalc_flag = 1;   
+  LNO_recalc_flag = 1;
 
   if (LNO_recalc_flag==1){
     time0 = LNO(mode,SCF_iter,OLP0,Hks,CDM, local_basis);
   }
 
   /****************************************************
-     get information of MPI for eigenvalue problems                                            
+     get information of MPI for eigenvalue problems
   ****************************************************/
 
   use_gpu_accel_nc = (scf_eigen_lib_flag == GPUSOLVER);
@@ -2933,8 +3637,13 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   }
 
   if (state->DC_NonCol_owned_firsttime && myid0 == Host_ID && use_gpu_accel_nc && 2 <= level_stdout) {
+#if OPENMX_GPU_HIP
+    printf("<DC-LNO> GPUSOLVER direct per-rank dispatch (noncollinear) is enabled for local matrices with dimension >= %d on %d HIP device(s).\n",
+           DCLNO_NonColGpuEigenThreshold(state), state->ngpu);
+#else
     printf("<DC-LNO> GPUSOLVER direct per-rank dispatch (noncollinear) is enabled for local matrices with dimension >= %d on %d CUDA device(s).\n",
            DCLNO_NonColGpuEigenThreshold(), state->ngpu);
+#endif
     fflush(stdout);
   }
 
@@ -2961,7 +3670,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
   if (Eigen_MPI_flag==1){
 
-    Matomnum = 1;     
+    Matomnum = 1;
     MPI_Bcast(&M2G[0], Matomnum+1, MPI_INT, 0, MPI_CommWD1_DCLNO[myworld1_DCLNO]);
   }
 
@@ -3045,7 +3754,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
       n2 = NUM + 3;
     }
 
-    if ( Max_Msize<Msize[Mc_AN] ) Max_Msize = Msize[Mc_AN]; 
+    if ( Max_Msize<Msize[Mc_AN] ) Max_Msize = Msize[Mc_AN];
 
     m_size += n2;
     OpenMX_Solver_FieldResize(EVal,0,Mc_AN,((size_t)1)*n2);
@@ -3056,7 +3765,11 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   }
 
   if (use_gpu_accel_nc &&
+#if OPENMX_GPU_HIP
+      !DCLNO_GpuGroupMemoryFits(state, (Eigen_MPI_flag==0 && Max_Msize >= DCLNO_NonColGpuEigenThreshold(state)) ? Max_Msize : 0, 1)) {
+#else
       !DCLNO_GpuGroupMemoryFits(state, (Eigen_MPI_flag==0 && Max_Msize >= DCLNO_NonColGpuEigenThreshold()) ? Max_Msize : 0, 1)) {
+#endif
     use_gpu_accel_nc = 0;
   }
 
@@ -3101,12 +3814,12 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     dcomplex Residues[3]
                      [Matomnum]
                      [FNAN[Gc_AN]+1]
-                     [Spe_Total_CNO[Gc_AN]] 
-                     [Spe_Total_CNO[Gh_AN]] 
+                     [Spe_Total_CNO[Gc_AN]]
+                     [Spe_Total_CNO[Gh_AN]]
                      [HO_TC-LO_TC+3]
   ****************************************************/
 
-  if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid2==0) ){ 
+  if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid2==0) ){
 
     Residues=OpenMX_Solver_Residues(solver_owner,((size_t)1)*3,0,1);
   }
@@ -3158,10 +3871,10 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
           for (n=0; n<(F_Snd_Num[IDS]+S_Snd_Num[IDS]); n++){
             Mc_AN = Snd_MAN[IDS][n];
             Gc_AN = Snd_GAN[IDS][n];
-            Cwan = WhatSpecies[Gc_AN]; 
+            Cwan = WhatSpecies[Gc_AN];
             tno1 = Spe_Total_CNO[Cwan];
             for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-              Gh_AN = natn[Gc_AN][h_AN];        
+              Gh_AN = natn[Gc_AN][h_AN];
               Hwan = WhatSpecies[Gh_AN];
               tno2 = Spe_Total_CNO[Hwan];
               size1 += tno1*tno2;
@@ -3208,7 +3921,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     if (ID!=0){
 
       /*****************************
-              sending of data 
+              sending of data
       *****************************/
 
       if ((F_Snd_Num[IDS]+S_Snd_Num[IDS])!=0){
@@ -3230,7 +3943,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
           for (n=0; n<(F_Snd_Num[IDS]+S_Snd_Num[IDS]); n++){
             Mc_AN = Snd_MAN[IDS][n];
             Gc_AN = Snd_GAN[IDS][n];
-            Cwan = WhatSpecies[Gc_AN]; 
+            Cwan = WhatSpecies[Gc_AN];
             tno1 = Spe_Total_CNO[Cwan];
             for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
               Gh_AN = natn[Gc_AN][h_AN];
@@ -3240,8 +3953,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
                 for (j=0; j<tno2; j++){
                   tmp_array[num] = Hks[spin][Mc_AN][h_AN][i][j];
                   num++;
-                } 
-              } 
+                }
+              }
 	    }
           }
 	}
@@ -3257,10 +3970,10 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
       if ((F_Rcv_Num[IDR]+S_Rcv_Num[IDR])!=0){
 
         size2 = Rcv_H_Size[IDR];
-        
+
         /* allocation of array */
         tmp_array2=OpenMX_Solver_Real(solver_owner,"tmp_array2",((size_t)1)*size2);
-        
+
 	if (state->DC_NonCol_owned_firsttime){
 	  PrintMemory("Divide_Conquer_LNO: tmp_array2",sizeof(double)*size2,NULL);
 	}
@@ -3273,11 +3986,11 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
           for (n=0; n<(F_Rcv_Num[IDR]+S_Rcv_Num[IDR]); n++){
             Mc_AN++;
             Gc_AN = Rcv_GAN[IDR][n];
-            Cwan = WhatSpecies[Gc_AN]; 
+            Cwan = WhatSpecies[Gc_AN];
             tno1 = Spe_Total_CNO[Cwan];
 
             for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-              Gh_AN = natn[Gc_AN][h_AN];        
+              Gh_AN = natn[Gc_AN][h_AN];
               Hwan = WhatSpecies[Gh_AN];
               tno2 = Spe_Total_CNO[Hwan];
               for (i=0; i<tno1; i++){
@@ -3287,7 +4000,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		}
 	      }
 	    }
-	  }        
+	  }
 	}
 
         /* freeing of array */
@@ -3310,7 +4023,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
              set data size
   ************************************/
 
-  /* spin-orbit coupling or LDA+U */  
+  /* spin-orbit coupling or LDA+U */
 
   if (SO_switch==1 || Hub_U_switch==1 || 1<=Constraint_NCS_switch
       || Zeeman_NCS_switch==1 || Zeeman_NCO_switch==1){
@@ -3331,21 +4044,21 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 	    for (n=0; n<(F_Snd_Num[IDS]+S_Snd_Num[IDS]); n++){
 	      Mc_AN = Snd_MAN[IDS][n];
 	      Gc_AN = Snd_GAN[IDS][n];
-	      Cwan = WhatSpecies[Gc_AN]; 
+	      Cwan = WhatSpecies[Gc_AN];
 	      tno1 = Spe_Total_CNO[Cwan];
 	      for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-		Gh_AN = natn[Gc_AN][h_AN];        
+		Gh_AN = natn[Gc_AN][h_AN];
 		Hwan = WhatSpecies[Gh_AN];
 		tno2 = Spe_Total_CNO[Hwan];
 		for (i=0; i<tno1; i++){
 		  for (j=0; j<tno2; j++){
-		    size1++; 
-		  } 
-		} 
+		    size1++;
+		  }
+		}
 	      }
 	    }
 	  }
- 
+
 	  Snd_iHNL_Size[IDS] = size1;
 	  MPI_Isend(&size1, 1, MPI_INT, IDS, tag, mpi_comm_level1, &request);
 	}
@@ -3385,7 +4098,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
       if (ID!=0){
 
 	/*****************************
-               sending of data 
+               sending of data
 	*****************************/
 
 	if ((F_Snd_Num[IDS]+S_Snd_Num[IDS])!=0){
@@ -3403,7 +4116,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 	    for (n=0; n<(F_Snd_Num[IDS]+S_Snd_Num[IDS]); n++){
 	      Mc_AN = Snd_MAN[IDS][n];
 	      Gc_AN = Snd_GAN[IDS][n];
-	      Cwan = WhatSpecies[Gc_AN]; 
+	      Cwan = WhatSpecies[Gc_AN];
 	      tno1 = Spe_Total_CNO[Cwan];
 	      for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
 		Gh_AN = natn[Gc_AN][h_AN];
@@ -3413,8 +4126,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		  for (j=0; j<tno2; j++){
 		    tmp_array[num] = ImNL[so][Mc_AN][h_AN][i][j];
 		    num++;
-		  } 
-		} 
+		  }
+		}
 	      }
 	    }
 	  }
@@ -3430,10 +4143,10 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 	if ((F_Rcv_Num[IDR]+S_Rcv_Num[IDR])!=0){
 
 	  size2 = Rcv_iHNL_Size[IDR];
-        
+
 	  /* allocation of array */
 	  tmp_array2=OpenMX_Solver_Real(solver_owner,"tmp_array2",((size_t)1)*size2);
-        
+
 	  MPI_Recv(&tmp_array2[0], size2, MPI_DOUBLE, IDR, tag, mpi_comm_level1, &stat);
 
 	  num = 0;
@@ -3442,11 +4155,11 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 	    for (n=0; n<(F_Rcv_Num[IDR]+S_Rcv_Num[IDR]); n++){
 	      Mc_AN++;
 	      Gc_AN = Rcv_GAN[IDR][n];
-	      Cwan = WhatSpecies[Gc_AN]; 
+	      Cwan = WhatSpecies[Gc_AN];
 	      tno1 = Spe_Total_CNO[Cwan];
 
 	      for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-		Gh_AN = natn[Gc_AN][h_AN];        
+		Gh_AN = natn[Gc_AN][h_AN];
 		Hwan = WhatSpecies[Gh_AN];
 		tno2 = Spe_Total_CNO[Hwan];
 		for (i=0; i<tno1; i++){
@@ -3456,7 +4169,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		  }
 		}
 	      }
-	    }        
+	    }
 	  }
 
 	  /* freeing of array */
@@ -3475,7 +4188,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
    OLP0
   ****************************************************/
-  
+
   /***********************************
              set data size
   ************************************/
@@ -3497,17 +4210,17 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
           for (n=0; n<(F_Snd_Num[IDS]+S_Snd_Num[IDS]); n++){
             Mc_AN = Snd_MAN[IDS][n];
             Gc_AN = Snd_GAN[IDS][n];
-            Cwan = WhatSpecies[Gc_AN]; 
+            Cwan = WhatSpecies[Gc_AN];
             tno1 = Spe_Total_CNO[Cwan];
             for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-              Gh_AN = natn[Gc_AN][h_AN];        
+              Gh_AN = natn[Gc_AN][h_AN];
               Hwan = WhatSpecies[Gh_AN];
               tno2 = Spe_Total_CNO[Hwan];
               for (i=0; i<tno1; i++){
                 for (j=0; j<tno2; j++){
-                  size1++; 
-                } 
-              } 
+                  size1++;
+                }
+              }
 	    }
           }
 
@@ -3519,7 +4232,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
         }
 
         /* receiving of size of data */
- 
+
         if ((F_Rcv_Num[IDR]+S_Rcv_Num[IDR])!=0){
           MPI_Recv(&size2, 1, MPI_INT, IDR, tag, mpi_comm_level1, &stat);
           Rcv_S_Size[IDR] = size2;
@@ -3549,7 +4262,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
       if (ID!=0){
 
         /*****************************
-                sending of data 
+                sending of data
         *****************************/
 
         if ((F_Snd_Num[IDS]+S_Snd_Num[IDS])!=0){
@@ -3567,18 +4280,18 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
           for (n=0; n<(F_Snd_Num[IDS]+S_Snd_Num[IDS]); n++){
             Mc_AN = Snd_MAN[IDS][n];
             Gc_AN = Snd_GAN[IDS][n];
-            Cwan = WhatSpecies[Gc_AN]; 
+            Cwan = WhatSpecies[Gc_AN];
             tno1 = Spe_Total_CNO[Cwan];
             for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-              Gh_AN = natn[Gc_AN][h_AN];        
+              Gh_AN = natn[Gc_AN][h_AN];
               Hwan = WhatSpecies[Gh_AN];
               tno2 = Spe_Total_CNO[Hwan];
               for (i=0; i<tno1; i++){
                 for (j=0; j<tno2; j++){
                   tmp_array[num] = OLP0[Mc_AN][h_AN][i][j];
                   num++;
-                } 
-              } 
+                }
+              }
 	    }
           }
 
@@ -3590,12 +4303,12 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
         *****************************/
 
         if ((F_Rcv_Num[IDR]+S_Rcv_Num[IDR])!=0){
-          
+
           size2 = Rcv_S_Size[IDR];
-        
+
          /* allocation of array */
           tmp_array2=OpenMX_Solver_Real(solver_owner,"tmp_array2",((size_t)1)*size2);
-         
+
           MPI_Recv(&tmp_array2[0], size2, MPI_DOUBLE, IDR, tag, mpi_comm_level1, &stat);
 
           num = 0;
@@ -3603,21 +4316,21 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
           for (n=0; n<(F_Rcv_Num[IDR]+S_Rcv_Num[IDR]); n++){
             Mc_AN++;
             Gc_AN = Rcv_GAN[IDR][n];
-            Cwan = WhatSpecies[Gc_AN]; 
+            Cwan = WhatSpecies[Gc_AN];
             tno1 = Spe_Total_CNO[Cwan];
 
             for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-              Gh_AN = natn[Gc_AN][h_AN];        
+              Gh_AN = natn[Gc_AN][h_AN];
               Hwan = WhatSpecies[Gh_AN];
               tno2 = Spe_Total_CNO[Hwan];
               for (i=0; i<tno1; i++){
                 for (j=0; j<tno2; j++){
                   OLP0[Mc_AN][h_AN][i][j] = tmp_array2[num];
                   num++;
-   	        }
+                }
 	      }
 	    }
-	  }        
+	  }
 
           /* freeing of array */
           ;
@@ -3664,7 +4377,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
     Gc_AN = M2G[Mc_AN];
     wan = WhatSpecies[Gc_AN];
-    
+
     Anum = 1;
     for (i=0; i<=FNAN_DCLNO[Gc_AN]; i++){
       MP[i] = Anum;
@@ -3692,7 +4405,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     }
     */
 
-    /* define S_ref(i,j) and H_ref(i,j) */  
+    /* define S_ref(i,j) and H_ref(i,j) */
 
 #define SNC_ref(i,j)  history->BLAS_OLP[(j-1)*NUMH+(i-1)]
 #define SNC2_ref(i,j) history->BLAS_OLP[(j-1)*NUM+(i-1)]
@@ -3703,7 +4416,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     if ( numprocs2<=NUM ){
 
       for (ID=0; ID<numprocs2; ID++){
-	is1[ID] = (int)((NUM*ID)/numprocs2) + 1; 
+	is1[ID] = (int)((NUM*ID)/numprocs2) + 1;
 	ie1[ID] = (int)((NUM*(ID+1))/numprocs2);
       }
     }
@@ -3722,7 +4435,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
     /*****************************************************
         construct cluster full matrices of Hamiltonian
-              and overlap for the atom Mc_AN             
+              and overlap for the atom Mc_AN
     *****************************************************/
 
     if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid1==0) ){
@@ -3730,7 +4443,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
       for (i=0; i<=(FNAN_DCLNO[Gc_AN]+SNAN_DCLNO[Gc_AN]); i++){
 
 	ig = natn[Gc_AN][i];
-	iwan = WhatSpecies[ig];  
+	iwan = WhatSpecies[ig];
 	ian = Spe_Total_CNO[iwan];
 	ino = LNO_Num[ig];
 
@@ -3754,8 +4467,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
 	    if ( i<=FNAN_DCLNO[Gc_AN] && j<=FNAN_DCLNO[Gc_AN] ){
 
-	      /* non-spin-orbit coupling and non-LDA+U */  
-	      if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0 
+	      /* non-spin-orbit coupling and non-LDA+U */
+	      if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0
 		  && Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0){
 
 		for (m=0; m<ian; m++){
@@ -3772,7 +4485,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		}
 	      }
 
-	      /* spin-orbit coupling or LDA+U */  
+	      /* spin-orbit coupling or LDA+U */
 	      else {
 		for (m=0; m<ian; m++){
 		  for (n=0; n<jan; n++){
@@ -3780,7 +4493,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		    /*
                     if ( Gc_AN==1 && (Anum+m)==1 && (Bnum+n)==5 ){
                       printf("GGG1 Gc_AN=%2d i=%2d j=%2d Mi=%2d ig=%2d kl=%2d %15.12f\n",
-                              Gc_AN,i,j,Mi,ig,kl,Hks[0][Mi][kl][m][n]);   
+                              Gc_AN,i,j,Mi,ig,kl,Hks[0][Mi][kl][m][n]);
 		    }
 		    */
 
@@ -3810,8 +4523,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
 	    else if ( i<=FNAN_DCLNO[Gc_AN] && FNAN_DCLNO[Gc_AN]<j ){
 
-	      /* non-spin-orbit coupling and non-LDA+U */  
-	      if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0 
+	      /* non-spin-orbit coupling and non-LDA+U */
+	      if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0
 		  && Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0){
 
 		for (m=0; m<ian; m++){
@@ -3827,7 +4540,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		      sumH11r += Hks[1][Mi][kl][m][k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
 		      sumH01r += Hks[2][Mi][kl][m][k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
 		      sumH01i += Hks[3][Mi][kl][m][k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
-		    } 
+		    }
 
 		    HNC_ref(Anum+m,     Bnum+n     ).r = sumH00r;
 		    HNC_ref(Anum+m,     Bnum+n     ).i = 0.0;
@@ -3841,7 +4554,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		}
 	      }
 
-	      /* spin-orbit coupling or LDA+U */  
+	      /* spin-orbit coupling or LDA+U */
 	      else {
 		for (m=0; m<ian; m++){
 		  for (n=0; n<jno; n++){
@@ -3860,7 +4573,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		      sumH11i += ImNL[1][Mi][kl][m][k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
 		      sumH01r +=  Hks[2][Mi][kl][m][k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
 		      sumH01i += (Hks[3][Mi][kl][m][k]+ImNL[2][Mi][kl][m][k])*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
-		    } 
+		    }
 
 		    HNC_ref(Anum+m,     Bnum+n     ).r = sumH00r;
 		    HNC_ref(Anum+m,     Bnum+n     ).i = sumH00i;
@@ -3880,7 +4593,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		    sumS = 0.0;
 		    for (k=0; k<jan; k++){
 		      sumS += OLP0[Mi][kl][m][k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
-		    } 
+		    }
 
 		    SNC_ref(Anum+m, Bnum+n).r = sumS;
 		    SNC_ref(Anum+m, Bnum+n).i = 0.0;
@@ -3893,8 +4606,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
 	    else if ( FNAN_DCLNO[Gc_AN]<i && j<=FNAN_DCLNO[Gc_AN] ){
 
-	      /* non-spin-orbit coupling and non-LDA+U */  
-	      if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0 
+	      /* non-spin-orbit coupling and non-LDA+U */
+	      if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0
 		  && Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0){
 
 		for (m=0; m<ian; m++){
@@ -3919,7 +4632,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		      sumH11r += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Hc11r[n*ian+k];
 		      sumH01r += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Hc01r[n*ian+k];
 		      sumH01i += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Hc01i[n*ian+k];
-		    } 
+		    }
 
 		    HNC_ref(Anum+m,     Bnum+n     ).r = sumH00r;
 		    HNC_ref(Anum+m,     Bnum+n     ).i = 0.0;
@@ -3933,7 +4646,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		}
 	      }
 
-	      /* spin-orbit coupling or LDA+U */  
+	      /* spin-orbit coupling or LDA+U */
 	      else {
 
 		for (m=0; m<ian; m++){
@@ -3964,7 +4677,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		      sumH11i += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Hc11i[n*ian+k];
 		      sumH01r += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Hc01r[n*ian+k];
 		      sumH01i += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Hc01i[n*ian+k];
-		    } 
+		    }
 
 		    HNC_ref(Anum+m,     Bnum+n     ).r = sumH00r;
 		    HNC_ref(Anum+m,     Bnum+n     ).i = sumH00i;
@@ -3981,7 +4694,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 	      if (LNO_recalc_flag==1){
 		for (m=0; m<ian; m++){
 		  for (n=0; n<jan; n++){
-		    Sc[n*ian+m] = OLP0[Mi][kl][m][n];   
+		    Sc[n*ian+m] = OLP0[Mi][kl][m][n];
 		  }
 		}
 
@@ -3990,7 +4703,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		    sumS = 0.0;
 		    for (k=0; k<ian; k++){
 		      sumS += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Sc[n*ian+k];
-		    } 
+		    }
 
 		    SNC_ref(Anum+m, Bnum+n).r = sumS;
 		    SNC_ref(Anum+m, Bnum+n).i = 0.0;
@@ -4003,8 +4716,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
 	    else if ( FNAN_DCLNO[Gc_AN]<i && FNAN_DCLNO[Gc_AN]<j ){
 
-	      /* non-spin-orbit coupling and non-LDA+U */  
-	      if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0 
+	      /* non-spin-orbit coupling and non-LDA+U */
+	      if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0
 		  && Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0){
 
 		for (m=0; m<ian; m++){
@@ -4029,7 +4742,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		      sumH11r += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Hc11r[n*ian+k];
 		      sumH01r += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Hc01r[n*ian+k];
 		      sumH01i += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Hc01i[n*ian+k];
-		    } 
+		    }
 
 		    Hc00r_tmp[m*jan+n] = sumH00r;
 		    Hc11r_tmp[m*jan+n] = sumH11r;
@@ -4051,7 +4764,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		      sumH11r += Hc11r_tmp[m*jan+k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
 		      sumH01r += Hc01r_tmp[m*jan+k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
 		      sumH01i += Hc01i_tmp[m*jan+k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
-		    } 
+		    }
 
 		    HNC_ref(Anum+m,     Bnum+n     ).r = sumH00r;
 		    HNC_ref(Anum+m,     Bnum+n     ).i = 0.0;
@@ -4065,7 +4778,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		}
 	      }
 
-	      /* spin-orbit coupling or LDA+U */  
+	      /* spin-orbit coupling or LDA+U */
 	      else {
 
 		for (m=0; m<ian; m++){
@@ -4096,7 +4809,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		      sumH11i += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Hc11i[n*ian+k];
 		      sumH01r += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Hc01r[n*ian+k];
 		      sumH01i += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Hc01i[n*ian+k];
-		    } 
+		    }
 
 		    Hc00r_tmp[m*jan+n] = sumH00r;
 		    Hc00i_tmp[m*jan+n] = sumH00i;
@@ -4124,7 +4837,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		      sumH11i += Hc11i_tmp[m*jan+k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
 		      sumH01r += Hc01r_tmp[m*jan+k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
 		      sumH01i += Hc01i_tmp[m*jan+k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
-		    } 
+		    }
 
 		    HNC_ref(Anum+m,     Bnum+n     ).r = sumH00r;
 		    HNC_ref(Anum+m,     Bnum+n     ).i = sumH00i;
@@ -4142,7 +4855,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
 		for (m=0; m<ian; m++){
 		  for (n=0; n<jan; n++){
-		    Sc[n*ian+m] = OLP0[Mi][kl][m][n];   
+		    Sc[n*ian+m] = OLP0[Mi][kl][m][n];
 		  }
 		}
 
@@ -4151,8 +4864,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		    sumS = 0.0;
 		    for (k=0; k<ian; k++){
 		      sumS += openmx_local_lno_row(local_basis, 0, Mi)[m*ian+k]*Sc[n*ian+k];
-		    } 
-		    Stmp[m*jan+n] = sumS; 
+		    }
+		    Stmp[m*jan+n] = sumS;
 		  }
 		}
 
@@ -4161,7 +4874,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		    sumS = 0.0;
 		    for (k=0; k<jan; k++){
 		      sumS += Stmp[m*jan+k]*openmx_local_lno_row(local_basis, 0, Mj)[n*jan+k];
-		    } 
+		    }
 
 		    SNC_ref(Anum+m, Bnum+n).r = sumS;
 		    SNC_ref(Anum+m, Bnum+n).i = 0.0;
@@ -4169,7 +4882,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 		}
 	      }
 	    }
-	
+
 	  }
 
           /* else */
@@ -4210,26 +4923,28 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
     /* MPI: BLAS_OLP and BLAS_H */
 
-    if ( Eigen_MPI_flag==1 ){ 
+    if ( Eigen_MPI_flag==1 ){
 
       if (myworld2_DCLNO==0){
-        MPI_Bcast(&BLAS_H[0], NUM*NUM*sizeof(dcomplex), MPI_BYTE, 0, MPI_CommWD2_DCLNO[myworld2_DCLNO]);
-        if (LNO_recalc_flag==1){
-          MPI_Bcast(&history->BLAS_OLP[0], NUM*NUM*sizeof(dcomplex), MPI_BYTE, 0, MPI_CommWD2_DCLNO[myworld2_DCLNO]);
-	}
+        const size_t count = DCLNO_CheckedMulCount((size_t)NUM, (size_t)NUM, "matrix broadcast");
+        const size_t bytes = DCLNO_CheckedArrayBytes(count, sizeof(dcomplex), "matrix broadcast");
+        const MPI_Comm comm = MPI_CommWD2_DCLNO[myworld2_DCLNO];
+        if (OpenMX_BcastBytes(BLAS_H, bytes, 0, comm) != MPI_SUCCESS ||
+            (LNO_recalc_flag == 1 && OpenMX_BcastBytes(history->BLAS_OLP, bytes, 0, comm) != MPI_SUCCESS)) {
+          MPI_Abort(comm, EXIT_FAILURE);
+        }
       }
 
     } /* if ( Eigen_MPI_flag==1 ) */
 
     if (measure_time){
       dtime(&etime);
-      time1 += etime - stime; 
+      time1 += etime - stime;
     }
 
     /*
     printf("ABC0 %2d %2d %2d %2d\n",sizeof(BLAS_OLP),sizeof(tmp1),sizeof(l),sizeof(dcomplex));
     */
-
 
     if (Gc_AN==1){
 
@@ -4262,7 +4977,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
     if (Gc_AN==1){
       for (l=1; l<=NUM; l++){
-	printf("ABC8 myid0=%2d l=%2d ko=%15.12f\n",myid0,l,ko[l]);fflush(stdout); 
+	printf("ABC8 myid0=%2d l=%2d ko=%15.12f\n",myid0,l,ko[l]);fflush(stdout);
       }
     }
     */
@@ -4274,8 +4989,39 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
     if (measure_time) dtime(&stime);
 
+#if OPENMX_GPU_HIP
+    /* a rank whose GPU solve found no device memory keeps its remaining
+       tasks of this call on the CPU */
+    use_gpu_task_nc = (use_gpu_accel_nc && !gpu_no_memory_nc && Eigen_MPI_flag==0 &&
+                       DCLNO_NonColGpuEigenThreshold(state) <= NUM);
+    gpu_retry_info_nc = 0;
+    {
+      DCLNO_NCGuardStats s_stats, h_stats;
+      int guard_status = DCLNO_NCGuardProblem(use_gpu_task_nc, NUMH, history->BLAS_OLP,
+                                               NUM, BLAS_H, &s_stats, &h_stats);
+      if (guard_status == 2) {
+        DCLNO_AbortWithMessage("Invalid or non-finite matrix in MI300A NC DC-LNO Hermitian guard.");
+      }
+      if (guard_status == 1) {
+        /* Keep the complete existing CPU generalized solve, including its
+           overlap basis and ELPA1 full-matrix handling.  Never symmetrize or
+           otherwise modify the original physical matrices in this guard. */
+        use_gpu_task_nc = 0;
+
+        if (!nc_guard_reported && (2 <= level_stdout ||
+                                   (openmx_env_flag_at(OPENMX_ENV_GPU_VERBOSE, 0)))) {
+          fprintf(stderr, "DCLNO_NC_GUARD rank=%d scf=%d atom=%d n=%d route=cpu reason=non-Hermitian S_herm=%.17g S_scale=%.17g H_herm=%.17g H_scale=%.17g relative_tolerance=1e-8\n",
+                  myid0, SCF_iter, Gc_AN, NUM, s_stats.max_anti, fmax(1.0,s_stats.max_abs),
+                  h_stats.max_anti, fmax(1.0,h_stats.max_abs));
+          fflush(stderr);
+          nc_guard_reported = 1;
+        }
+      }
+    }
+#else
     use_gpu_task_nc = (use_gpu_accel_nc && Eigen_MPI_flag==0 &&
                        DCLNO_NonColGpuEigenThreshold() <= NUM);
+#endif /* OPENMX_GPU_HIP */
 
     if (use_gpu_task_nc){
 
@@ -4288,15 +5034,28 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
         if (NUM<NUM2) NUM2 = NUM;
       }
 
+#if OPENMX_GPU_HIP
+      gpu_retry_info_nc = DCLNO_Solve_NonCol_GpuSolver(state, NUM, NUMH, NUM2, LNO_recalc_flag,
+                                                       history->BLAS_OLP, BLAS_H, ko);
+      if (gpu_retry_info_nc == DCLNO_RETRY_NO_MEMORY) gpu_no_memory_nc = 1;
+#else
       DCLNO_Solve_NonCol_GpuSolver(state, NUM, NUMH, NUM2, LNO_recalc_flag,
                                    history->BLAS_OLP, BLAS_H, ko);
+#endif
 
       if (measure_time){
         dtime(&etime);
         time3 += etime - stime;
       }
     }
+#if OPENMX_GPU_HIP
+    /* the CPU flow, also the retry of a failed GPU solve: that one left
+       BLAS_OLP and BLAS_H as they were, and since the GPU path requires
+       Eigen_MPI_flag==0 the eigensolver communicator holds this rank alone */
+    if (!use_gpu_task_nc || 0 < gpu_retry_info_nc){
+#else
     else{
+#endif
 
     /* if (LNO_recalc_flag==1) */
 
@@ -4390,11 +5149,11 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
     if (0<BN){
 
-      F77_NAME(zgemm,ZGEMM)("N","N", &BM,&BN,&BK, 
-			    &ctmp1, 
+      F77_NAME(zgemm,ZGEMM)("N","N", &BM,&BN,&BK,
+			    &ctmp1,
 			    &BLAS_H[0], &BM,
 			    &history->BLAS_OLP[(ns-1)*NUM], &BK,
-			    &ctmp2, 
+			    &ctmp2,
 			    &BLAS_C[(ns-1)*NUM], &BM);
     }
 
@@ -4412,11 +5171,11 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     ctmp2.r = 0.0; ctmp2.i = 0.0;
 
     if (0<BN){
-      F77_NAME(zgemm,ZGEMM)("C","N", &BM,&BN,&BK, 
+      F77_NAME(zgemm,ZGEMM)("C","N", &BM,&BN,&BK,
 			    &ctmp1,
 			    &history->BLAS_OLP[0], &BM,
-			    &BLAS_C[(ns-1)*NUM], &BK, 
-			    &ctmp2, 
+			    &BLAS_C[(ns-1)*NUM], &BK,
+			    &ctmp2,
 			    &BLAS_H[(ns-1)*NUM], &BM);
     }
 
@@ -4456,7 +5215,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     if (Eigen_MPI_flag==1){
 
       BroadCast_ComplexMatrix( MPI_CommWD2_DCLNO[myworld2_DCLNO], OpenMX_Solver_ComplexMatrix(solver_owner,"C",C.extent[0],C.extent[1]),
-		 	       NUM, is1, ie1, myid2, numprocs2,
+                               NUM, is1, ie1, myid2, numprocs2,
 			       stat_send, request_send, request_recv );
     }
 
@@ -4531,7 +5290,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     if ( numprocs2<=NUM2 ){
 
       for (ID=0; ID<numprocs2; ID++){
-	is2[ID] = (int)((NUM2*ID)/numprocs2) + 1; 
+	is2[ID] = (int)((NUM2*ID)/numprocs2) + 1;
 	ie2[ID] = (int)((NUM2*(ID+1))/numprocs2);
       }
     }
@@ -4585,11 +5344,11 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     ctmp2.r = 0.0; ctmp2.i = 0.0;
 
     if (0<BN){
-      F77_NAME(zgemm,ZGEMM)("N","N", &BM,&BN,&BK, 
-			    &ctmp1, 
+      F77_NAME(zgemm,ZGEMM)("N","N", &BM,&BN,&BK,
+			    &ctmp1,
 			    &history->BLAS_OLP[0], &BM,
 			    &BLAS_H[(ns-1)*NUM], &BK,
-			    &ctmp2, 
+			    &ctmp2,
 			    &BLAS_C[(ns-1)*NUM], &BM);
     }
 
@@ -4609,13 +5368,13 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     if (Eigen_MPI_flag==1){
 
       BroadCast_ComplexMatrix( MPI_CommWD2_DCLNO[myworld2_DCLNO], OpenMX_Solver_ComplexMatrix(solver_owner,"C",C.extent[0],C.extent[1]),
-		 	       NUM, is2, ie2, myid2, numprocs2,
+                               NUM, is2, ie2, myid2, numprocs2,
 			       stat_send, request_send, request_recv );
     }
-	
-    /* C to H 
+
+    /* C to H
        H consists of column vectors
-    */ 
+    */
 
     for (i1=1; i1<=NUM2; i1++){
       {
@@ -4631,7 +5390,11 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
       time3 += etime - stime;
     }
 
+#if OPENMX_GPU_HIP
+    } /* CPU eigensolver: fallback and retry */
+#else
     } /* else: CPU eigensolver fallback */
+#endif
 
     /***********************************************
         store eigenvalues and residues of poles
@@ -4639,7 +5402,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
     if (measure_time) dtime(&stime);
 
-    if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid2==0) ){ 
+    if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid2==0) ){
 
       {
         double *eval_row_27=openmx_solver_field_row(&EVal,0,Mc_AN);
@@ -4659,28 +5422,28 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
           find LO_TC and HO_TC
       ***********************************************/
 
-      /* LO_TC */ 
+      /* LO_TC */
       i = 1;
       ip = 1;
       po1 = 0;
       do{
 	if ( (state->chemical->chemical_potential-Erange)<openmx_solver_field_row(&EVal,0,Mc_AN)[i]){
 	  ip = i;
-	  po1 = 1; 
+	  po1 = 1;
 	}
 	i++;
       } while (po1==0 && i<=NUM2);
 
       history->LO_TC[Mc_AN] = ip;
 
-      /* HO_TC */ 
+      /* HO_TC */
       i = 1;
       ip = NUM2;
       po1 = 0;
       do{
 	if ( (state->chemical->chemical_potential+Erange)<openmx_solver_field_row(&EVal,0,Mc_AN)[i]){
 	  ip = i;
-	  po1 = 1; 
+	  po1 = 1;
 	}
 	i++;
       } while (po1==0 && i<=NUM2);
@@ -4745,7 +5508,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 	      tmp1 = -HNC_ref(i1,1+i).r*HNC_ref(i1,Bnum+j+NUMH).i + HNC_ref(i1,1+i).i*HNC_ref(i1,Bnum+j+NUMH).r;
 	      openmx_solver_complex_residue_row(&Residues,2,Mc_AN-1,h_AN,i,j)[0].i += tmp1;
 	      openmx_solver_complex_residue_row(&Residues,2,Mc_AN-1,h_AN,i,j)[1].i += tmp1*eval_row_26[i1];
-	    }      
+	    }
 
 	    /* spin-orbit coupling or LDA+U */
 	    if ( SO_switch==1 || Hub_U_switch==1 || 1<=Constraint_NCS_switch
@@ -4784,8 +5547,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 	      /* Im12 */
 	      openmx_solver_complex_residue_row(&Residues,2,Mc_AN-1,h_AN,i,j)[i2].i = -HNC_ref(i1,1+i).r*HNC_ref(i1,Bnum+j+NUMH).i
                                                        +HNC_ref(i1,1+i).i*HNC_ref(i1,Bnum+j+NUMH).r;
-                                                     
-  	      /* spin-orbit coupling or LDA+U */
+
+              /* spin-orbit coupling or LDA+U */
 	      if ( SO_switch==1 || Hub_U_switch==1 || 1<=Constraint_NCS_switch
 		   || Zeeman_NCS_switch==1 || Zeeman_NCO_switch==1){
 
@@ -4797,7 +5560,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
                 printf("VVV1 Mc_AN=%2d h_AN=%2d i=%2d j=%2d i1=%2d %15.10f\n",
                         Mc_AN,h_AN,i,j,i1,Residues[0][Mc_AN-1][h_AN][i][j][i2].i);
 		*/
-                                                     
+
 		/* Im22 */
 		openmx_solver_complex_residue_row(&Residues,1,Mc_AN-1,h_AN,i,j)[i2].i =-HNC_ref(i1,1+i+NUMH).r*HNC_ref(i1,Bnum+j+NUMH).i
                                                         +HNC_ref(i1,1+i+NUMH).i*HNC_ref(i1,Bnum+j+NUMH).r;
@@ -4815,7 +5578,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
       time4 += etime - stime;
     }
 
-    if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid1==0) ){ 
+    if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid1==0) ){
       dtime(&Etime_atom);
       time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
     }
@@ -4873,8 +5636,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 	      pdos_dc_row_20[i2] += (residues_row_16[i2].r+residues_row_17[i2].r)*tmp1;
 	    }
 	    }
-	  }            
-	}        
+	  }
+	}
       }
       }
 
@@ -4958,7 +5721,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
       loopN++;
     }
-    while (po==0 && loopN<1000); 
+    while (po==0 && loopN<1000);
 
     if (measure_time){
       dtime(&etime);
@@ -5167,7 +5930,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     /*
       if (myid0==0){
 	for (l=1; l<=NUMH; l++){
-	  printf("ABC9 myid0=%2d l=%2d ko=%15.12f\n",myid0,l,ko[l]);fflush(stdout); 
+	  printf("ABC9 myid0=%2d l=%2d ko=%15.12f\n",myid0,l,ko[l]);fflush(stdout);
 	}
       }
       MPI_Finalize();
@@ -5183,7 +5946,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     /****************************************************
                         bond energies
     ****************************************************/
- 
+
     My_Eele1[0] = 0.0;
 
     for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
@@ -5194,18 +5957,18 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
       for (j=0; j<=FNAN[GA_AN]; j++){
 
-        GB_AN = natn[GA_AN][j];  
+        GB_AN = natn[GA_AN][j];
 	wanB = WhatSpecies[GB_AN];
 	tnoB = Spe_Total_CNO[wanB];
 
-	/* non-spin-orbit coupling and non-LDA+U */  
-	if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0 
+	/* non-spin-orbit coupling and non-LDA+U */
+	if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0
 	    && Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0){
 
 	  for (k=0; k<tnoA; k++){
 	    for (l=0; l<tnoB; l++){
 
-	      My_Eele1[0] += 
+	      My_Eele1[0] +=
 		+ CDM[0][MA_AN][j][k][l]*Hks[0][MA_AN][j][k][l]
 		+ CDM[1][MA_AN][j][k][l]*Hks[1][MA_AN][j][k][l]
 		+ 2.0*CDM[2][MA_AN][j][k][l]*Hks[2][MA_AN][j][k][l]
@@ -5219,7 +5982,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 	  for (k=0; k<tnoA; k++){
 	    for (l=0; l<tnoB; l++){
 
-	      My_Eele1[0] += 
+	      My_Eele1[0] +=
 		+ CDM[0][MA_AN][j][k][l]*Hks[0][MA_AN][j][k][l]
 		- iDM[0][0][MA_AN][j][k][l]*ImNL[0][MA_AN][j][k][l]
 		+ CDM[1][MA_AN][j][k][l]*Hks[1][MA_AN][j][k][l]
@@ -5252,14 +6015,14 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
   else if ( strcasecmp(mode,"dos")==0 ){
 
-    if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid2==0) ){ 
+    if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid2==0) ){
       Save_DOS_NonCol(state->chemical, Residues,OLP0,EVal,history->LO_TC,history->HO_TC);
     }
   }
 
   if (measure_time){
     printf("Divide_Conquer_LNO myid0=%2d NUM=%2d time0=%7.3f time1=%7.3f time2=%7.3f time3=%7.3f time4=%7.3f time5=%7.3f time6=%7.3f time7=%7.3f time8=%7.3f\n",
-	   myid0,NUM,time0,time1,time2,time3,time4,time5,time6,time7,time8);fflush(stdout); 
+	   myid0,NUM,time0,time1,time2,time3,time4,time5,time6,time7,time8);fflush(stdout);
   }
 
   /****************************************************
@@ -5280,11 +6043,22 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   if (SCF_iter==2) state->DC_NonCol_owned_firsttime=0;
 
   /* for time */
+#if OPENMX_GPU_HIP
+  /* free the GEMMul8 workspace, the zheevd scratch and the solver buffers
+     so the grid/force phases of this SCF step see the memory; handles stay
+     alive.  MAGMA's own GEMMul8 cache is filled when a failed rocSOLVER
+     solve was solved again with MAGMA Ozaki-II (openmx_hipsolver_zheevd_gpu). */
+#else
   /* free the GEMMul8 workspace and solver buffers so the grid/force phases
      of this SCF step see the memory; handles stay alive. */
+#endif
   if (use_gpu_accel_nc && DCLNO_GpuTurnRelease()) {
     DCLNO_GpuSolverZ_ReleaseDeviceMemory(state);
     openmx_gemmul8ReleaseWorkspaces();
+#if OPENMX_GPU_HIP
+    (void)openmx_hipsolver_release_workspace();
+    magma_ozaki2_release_workspaces();
+#endif
   }
 
   dtime(&TEtime);
@@ -5292,19 +6066,13 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   return (TEtime - TStime);
 }
 
-
-
-
-
-
-
 void Save_DOS_Col(const OpenMXChemicalPotentials *chemical, OpenMXSolverResidueView Residues, double ****OLP0, OpenMXSolverRealFieldView EVal, int **LO_TC, int **HO_TC)
 {
   int spin,Mc_AN,wanA,Gc_AN,tno1;
   int i1,i,j,MaxL,l,h_AN,Gh_AN,wanB,tno2;
-  double Stime_atom,Etime_atom; 
+  double Stime_atom,Etime_atom;
   double sum;
-  int i_vec[10];  
+  int i_vec[10];
   char file_eig[YOUSO10],file_ev[YOUSO10];
   FILE *fp_eig, *fp_ev;
   int numprocs,myid,ID,tag;
@@ -5329,7 +6097,7 @@ void Save_DOS_Col(const OpenMXChemicalPotentials *chemical, OpenMXSolverResidueV
       printf("cannot open a file %s\n",file_eig);
     }
   }
-  
+
   sprintf(file_ev, "%s%s.Dos.vec%i",filepath,filename,myid);
   if ( (fp_ev=fopen(file_ev,"w"))==NULL ) {
     printf("cannot open a file %s\n",file_ev);
@@ -5411,7 +6179,7 @@ void Save_DOS_Col(const OpenMXChemicalPotentials *chemical, OpenMXSolverResidueV
     }
     fprintf(fp_eig,"\nSpe_Total_CNO>\n");
 
-    MaxL=Supported_MaxL; 
+    MaxL=Supported_MaxL;
     fprintf(fp_eig,"MaxL           %d\n",Supported_MaxL);
     fprintf(fp_eig,"<Spe_Num_CBasis\n");
     for (i=0;i<SpeciesNum;i++) {
@@ -5434,17 +6202,15 @@ void Save_DOS_Col(const OpenMXChemicalPotentials *chemical, OpenMXSolverResidueV
   if (fp_ev)  fclose(fp_ev);
 }
 
-
-
 void Save_DOS_NonCol(const OpenMXChemicalPotentials *chemical, OpenMXSolverResidueView Residues, double ****OLP0, OpenMXSolverRealFieldView EVal, int *LO_TC, int *HO_TC)
 {
   int spin,Mc_AN,wanA,Gc_AN,tno1;
   int i1,i2,i,j,MaxL,l,h_AN,Gh_AN,wanB,tno2;
-  double Stime_atom,Etime_atom; 
+  double Stime_atom,Etime_atom;
   double tmp1,tmp2,tmp3,sum,SDup,SDdn;
   double Re11,Re22,Re12,Im12;
-  double theta,phi,sit,cot,sip,cop; 
-  int i_vec[10];  
+  double theta,phi,sit,cot,sip,cop;
+  int i_vec[10];
   char file_eig[YOUSO10],file_ev[YOUSO10];
   FILE *fp_eig, *fp_ev;
   int numprocs,myid,ID,tag;
@@ -5466,7 +6232,7 @@ void Save_DOS_NonCol(const OpenMXChemicalPotentials *chemical, OpenMXSolverResid
       printf("cannot open a file %s\n",file_eig);
     }
   }
-  
+
   sprintf(file_ev, "%s%s.Dos.vec%i",filepath,filename,myid);
   if ( (fp_ev=fopen(file_ev,"w"))==NULL ) {
     printf("cannot open a file %s\n",file_ev);
@@ -5490,7 +6256,7 @@ void Save_DOS_NonCol(const OpenMXChemicalPotentials *chemical, OpenMXSolverResid
     sit = sin(theta);
     cot = cos(theta);
     sip = sin(phi);
-    cop = cos(phi);     
+    cop = cos(phi);
 
     fprintf(fp_ev,"<AN%d\n",Gc_AN);
     fprintf(fp_ev,"%d %d\n",HO_TC[Mc_AN]-LO_TC[Mc_AN]+1,HO_TC[Mc_AN]-LO_TC[Mc_AN]+1);
@@ -5525,7 +6291,7 @@ void Save_DOS_NonCol(const OpenMXChemicalPotentials *chemical, OpenMXSolverResid
 	                   OLP0[Mc_AN][h_AN][i][j];
 
 	    Re12 += openmx_solver_complex_residue_row(&Residues,2,Mc_AN-1,h_AN,i,j)[i2].r*
- 	                   OLP0[Mc_AN][h_AN][i][j];
+                           OLP0[Mc_AN][h_AN][i][j];
 
 	    Im12 += openmx_solver_complex_residue_row(&Residues,2,Mc_AN-1,h_AN,i,j)[i2].i*
 	                   OLP0[Mc_AN][h_AN][i][j];
@@ -5578,7 +6344,7 @@ void Save_DOS_NonCol(const OpenMXChemicalPotentials *chemical, OpenMXSolverResid
     }
     fprintf(fp_eig,"\nSpe_Total_CNO>\n");
 
-    MaxL=Supported_MaxL; 
+    MaxL=Supported_MaxL;
     fprintf(fp_eig,"MaxL           %d\n",Supported_MaxL);
     fprintf(fp_eig,"<Spe_Num_CBasis\n");
     for (i=0;i<SpeciesNum;i++) {
@@ -5607,6 +6373,7 @@ void Save_DOS_NonCol(const OpenMXChemicalPotentials *chemical, OpenMXSolverResid
 
 }
 
+#if !OPENMX_GPU_HIP
 /* Run-boundary reset: geometry and device state must not survive into the
    next -runtest input, whose host allocations can reuse the same addresses.
    Called on every rank before Free_Arrays(0) frees the current system. */
@@ -5615,7 +6382,7 @@ static void Divide_Conquer_LNO_Release_GPU_Caches(DCLNOState *state)
     /* The communicator frees are collective on the participating ranks. */
     DCLNO_GPUProxy_Finalize(state);
 }
-
+#endif
 static void DCLNO_Reset(OpenMXNativeResources *owner, void *metadata)
 {
   DCLNOState *state = (DCLNOState *)metadata;
@@ -5642,6 +6409,13 @@ OpenMXDCLNOState *Divide_Conquer_LNO_Bind_Resources(OpenMXCoreContext *core)
     state->node_comm = MPI_COMM_NULL;
     state->DC_NonCol_owned_firsttime = 1;
     state->DC_Col_owned_firsttime = 1;
+#if OPENMX_GPU_HIP
+    state->RetryTest_enabled = -1;
+    state->NonColGpuEigenThreshold_threshold = -1;
+    state->GpuOwnerThreshold_threshold = -1;
+    state->GpuEigenThreshold_threshold = -1;
+    state->ProfileEnabled_enabled = -1;
+#endif
     if(!openmx_core_chemical_potentials(core,&state->chemical,error,sizeof(error))) {
       fprintf(stderr,"OpenMX chemical potentials: %s\n",error);
       abort();

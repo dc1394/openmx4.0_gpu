@@ -5,6 +5,7 @@ OpenMP loops execute on the host. The complete kernel and pack/run/commit
 functions are extracted unchanged; this checks indexing and transaction
 lifetime, while GPU integration tests check device arithmetic/binding.
 """
+from native_source import sdk_source
 import os
 from pathlib import Path
 import shlex
@@ -12,7 +13,7 @@ import subprocess
 import tempfile
 
 root=Path(__file__).resolve().parents[1]
-source=(root/"source/Set_XC_Grid.c").read_text()
+source=sdk_source(root/"source/Set_XC_Grid.c", "HIP")
 kernel="#define SXG_DEN_MIN 1.0e-14\n"+source[source.index("#pragma omp declare target"):source.index("static int Set_XC_Grid_GPU(")]
 prefix=r'''
 #include <assert.h>
@@ -23,6 +24,7 @@ prefix=r'''
 #include <stdlib.h>
 #include <string.h>
 #include "openmx_gpu_workers.h"
+#include "openmx_xc_hybrid_kernels.h"
 #define PI 3.14159265358979323846264338327950288
 #define hipSuccess 0
 static int workers=1,allocation_fail=0,fail_once=0,copy_fail=0;

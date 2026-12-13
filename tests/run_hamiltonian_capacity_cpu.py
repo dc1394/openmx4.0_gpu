@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check base assembly and sparse Hamiltonian quadrature across all tiers."""
+from native_source import native_source
 import ast
 import argparse
 import os
@@ -19,9 +20,9 @@ def literal(path,name):
  return next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and any(getattr(t,'id','')==name for t in n.targets))
 prefix=literal('tests/run_gpu_vector_cpu.py','prefix')
 body=(root/'source/openmx_gpu_task.c').read_text().replace('#include <cuda_runtime.h>','').replace('#include "set_cuda_default_device_from_local_rank.h"','')
-source=(root/'source/Set_Hamiltonian.c').read_text()
+source=native_source(root/'source/Set_Hamiltonian.c')
 base=source[source.index('typedef struct {int spins,nc,hub,hch,vna;'):source.index('static void Set_Hamiltonian_Base_OpenACC(',source.index('typedef struct {int spins,nc,hub,hch,vna;'))]
-if args.backend=='HIP':source=(root/'source/backends/hip/src/Set_Hamiltonian.c').read_text()
+if args.backend=='HIP':source=native_source(root / "source/Set_Hamiltonian.c", "HIP")
 pair=source[source.index('typedef struct {int n0,n1,points;}'):source.index('/* Enter once per quadrature phase')]
 # openmx_host_simd.c is not linked: a kernel that takes its packed host mode
 # from the host SIMD policy runs once per grid SIMD mode this processor

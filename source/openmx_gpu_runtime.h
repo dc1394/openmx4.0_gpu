@@ -9,6 +9,7 @@
 #if OPENMX_GPU_HIP
 #include "hip_runtime_compat.h"
 #define OpenMXGpuError hipError_t
+#define OPENMX_GPU_NO_DEVICE hipErrorNoDevice
 #define OpenMXGpuStream hipStream_t
 #define OPENMX_GPU_SUCCESS hipSuccess
 #define OPENMX_GPU_COPY_HOST_TO_DEVICE hipMemcpyHostToDevice
@@ -69,6 +70,7 @@
 #elif OPENMX_GPU_CUDA || OPENMX_GPU_HOST
 #include <cuda_runtime.h>
 #define OpenMXGpuError cudaError_t
+#define OPENMX_GPU_NO_DEVICE cudaErrorNoDevice
 #define OpenMXGpuStream cudaStream_t
 #define OPENMX_GPU_SUCCESS cudaSuccess
 #define OPENMX_GPU_COPY_HOST_TO_DEVICE cudaMemcpyHostToDevice

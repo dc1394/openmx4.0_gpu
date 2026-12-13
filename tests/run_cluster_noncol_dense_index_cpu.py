@@ -6,6 +6,7 @@ oracles cover asymmetric, antisymmetric and symmetric matrices with reversed
 gather order and unequal atom orbital counts. CC and CFLAGS select the compiler.
 """
 
+from native_source import native_source
 import os
 from pathlib import Path
 import re
@@ -148,7 +149,7 @@ int main(void)
 
 
 def main() -> None:
-    source = (ROOT / "source/Cluster_DFT_NonCol.c").read_text()
+    source = native_source(ROOT / "source/Cluster_DFT_NonCol.c")
     helpers = "\n".join(extract_helper(source, name) for name in (
         "ClusterNonCol_BuildDenseFromGathered",
         "ClusterNonCol_BuildDenseIndexFromGathered",

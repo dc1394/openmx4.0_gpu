@@ -5,6 +5,7 @@ CUDA allocation is replaced by host allocation; numerical kernels are not
 run. The oracle checks each packed pair against its original atom geometry,
 including cumulative DM offsets across multiple batches and both cache slots.
 """
+from native_source import native_source
 import os
 from pathlib import Path
 import re
@@ -14,7 +15,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-source = (ROOT / "source/Set_Hamiltonian.c").read_text()
+source = native_source(ROOT / "source/Set_Hamiltonian.c")
 
 
 def function(name):

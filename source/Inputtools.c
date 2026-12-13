@@ -51,7 +51,7 @@ int input_cmpstring(char *str, int *ret, int nvals, char **strval, int *ivals)
 
 int input_errorCount()
 {
-  return openmx_io_error_count(stack());
+  return openmx_io_total_errors(stack());
 }
 
 OpenMXKeywordFiles *input_keyword_files(void)

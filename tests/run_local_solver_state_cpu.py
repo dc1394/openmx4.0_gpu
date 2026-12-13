@@ -6,6 +6,7 @@ real four-rank MPI; otherwise communicator descriptors are modeled too.
 Production metadata, initialization, allocation adapters and transitive cleanup
 are compiled as-is. This checks ownership, not physical GPU concurrency.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -58,8 +59,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='openmx-local-solver-state-') as directory:
         folder = Path(directory)
         for backend in ['cuda', 'hip']:
-            path = ROOT / ('source/' + ('' if backend == 'cuda' else 'backends/hip/src/') + module + '.c')
-            text = path.read_text()
+            path = ROOT / ('source/' + module + '.c')
+            text = native_source(path, backend)
             bodies = cleanup_functions(text, module, prefix)
             prototypes = '\n'.join(body[:body.index('{')].rstrip() + ';' for body in bodies)
             generated = calculation_state_declaration(text, prefix + 'State') + '\n' + prototypes + '\n' + '\n'.join(bodies)

@@ -6,6 +6,7 @@ all PAO mesh, multiplicity and basis information must come from their views.
 ASan/UBSan cover origin/interior/endpoints/outside, axes, g orbitals, multiple
 species, contraction and reusable scratch. No CUDA/HIP runtime is initialized.
 """
+from native_source import native_source
 import os
 from pathlib import Path
 import re
@@ -66,14 +67,15 @@ with tempfile.TemporaryDirectory(prefix='openmx-orbital-evaluation-') as directo
     # Compile the actual host fallbacks from both backend source selections.
     # They have their own inlined copies, so testing the scalar function alone
     # cannot detect a missed correction in Force or orbital grid construction.
-    for backend, directory in [('cuda', ROOT/'source'), ('hip', ROOT/'source/backends/hip/src')]:
-        force = (directory/'Force.c').read_text()
+    for backend in ('cuda', 'hip'):
+        directory = ROOT / 'source'
+        force = native_source(directory / 'Force.c', backend)
         begin = force.index('/* start: direct inlining of Get_dOrbitals_work */')
         end = force.index('/* end: direct inlining of Get_dOrbitals_work */', begin)
         parts.append(f'static void force_{backend}(const OpenMXAtomicViews *atomic, int Cwan, '
                      'double dx, double dy, double dz, double **dorbs0, OpenMXOrbitalBuffers work_dObs) {\n{\n'
                      + force[begin:end] + '\n}\n}\n')
-        grid = (directory/'Set_Orbitals_Grid.c').read_text()
+        grid = native_source(directory / 'Set_Orbitals_Grid.c', backend)
         end = grid.index('double Set_Orbitals_Grid(')
         for index in range(2):
             begin = grid.index('/* start of inlining of Get_Orbitals */', end)

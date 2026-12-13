@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """Exercise production MI300A density-wave rollback with concurrent MPI mocks."""
+from native_source import native_source
 import os
 from pathlib import Path
 import shlex
 import subprocess
 import tempfile
 
-# Prefer the production unit staged by CMake, falling back to the HIP overlay.
+# Prefer the production unit staged by CMake, falling back to the shared source tree.
 root = Path(__file__).resolve().parents[1]
 source_path = root/'source/Band_DFT_NonCol.c'
 if not source_path.is_file():
     root = Path(__file__).resolve().parents[4]
-    source_path = root/'source/backends/hip/src/Band_DFT_NonCol.c'
-source = source_path.read_text()
+    source_path = root/'source/Band_DFT_NonCol.c'
+source = native_source(source_path, "HIP")
 helper = source[source.index('static int BandNonCol_AccumulateDMCachedKWaves_HIP('):
                 source.index('static void BandNonCol_CalcDMRootDenseAllK1_HIP(')]
 prefix = r'''

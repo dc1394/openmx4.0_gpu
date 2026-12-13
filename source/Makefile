@@ -154,7 +154,7 @@ FFTW3_LIB      ?= $(FFTW3_PREFIX)/lib/libfftw3.a
 FFTW3_INCLUDE  ?= -I$(FFTW3_PREFIX)/include
 FFTW3_LIBS     ?= $(FFTW3_LIB)
 
-COMMON_INCLUDES = $(FFTW3_INCLUDE) -I$(NVHPC_MATH_DIR)/include -I$(NVHPC_CUDA_TARGET)/include -I$(NVHPC_CUDA_HOME)/include
+COMMON_INCLUDES = $(OPENMX_DEPFLAGS) $(FFTW3_INCLUDE) -I$(NVHPC_MATH_DIR)/include -I$(NVHPC_CUDA_TARGET)/include -I$(NVHPC_CUDA_HOME)/include
 NVHPC_GPU_FLAGS ?= $(if $(GEMMUL8_BUILD_GPU_ARCH),-gpu=cc$(GEMMUL8_BUILD_GPU_ARCH))
 # NVHPC 26.5 lowers explicit fmaf calls to an unsupported OpenACC FFMA
 # operation in double-float evaluators. Keep their explicit library calls;
@@ -203,7 +203,7 @@ endif
 NVCC ?= $(GEMMUL8_CUDA_PATH)/bin/nvcc
 NVCC_HOST ?= $(NVHPC_COMPILER_BIN)/nvc++
 NVCC_GEMMUL8_ENV = PATH="$(PATH)" CUDA_HOME="$(NVHPC_CUDA_HOME)" CPATH= C_INCLUDE_PATH= CPLUS_INCLUDE_PATH= LIBRARY_PATH= LD_LIBRARY_PATH= NVCC_PREPEND_FLAGS= NVCC_APPEND_FLAGS=
-NVCC_GEMMUL8_FLAGS = -ccbin $(NVCC_HOST) -std=c++20 -O3 -diag-suppress 177 -DGPU_ARCH=$(GEMMUL8_BUILD_GPU_ARCH) -I$(GEMMUL8_DIR)/include -I$(GEMMUL8_DIR)/src -I$(GEMMUL8_CUDA_PATH)/include -I$(NVHPC_CUDA_TARGET)/include -I$(NVHPC_MATH_DIR)/include -gencode arch=compute_$(GEMMUL8_BUILD_GPU_ARCH),code=sm_$(GEMMUL8_BUILD_GPU_ARCH)
+NVCC_GEMMUL8_FLAGS = $(OPENMX_DEPFLAGS) -ccbin $(NVCC_HOST) -std=c++20 -O3 -diag-suppress 177 -DGPU_ARCH=$(GEMMUL8_BUILD_GPU_ARCH) -I$(GEMMUL8_DIR)/include -I$(GEMMUL8_DIR)/src -I$(GEMMUL8_CUDA_PATH)/include -I$(NVHPC_CUDA_TARGET)/include -I$(NVHPC_MATH_DIR)/include -gencode arch=compute_$(GEMMUL8_BUILD_GPU_ARCH),code=sm_$(GEMMUL8_BUILD_GPU_ARCH)
 
 # MAGMA: the multi-GPU dense eigensolver of the single-node Cluster and Band
 # solvers (the memory fallback of gpusolver when one GPU cannot hold a dense
@@ -339,7 +339,7 @@ OBJS    = openmx_grid_assembly.o openmx.o openmx_common.o Input_std.o Inputtools
           lapack_dstegr1.o lapack_dstegr2.o lapack_dstegr3.o \
           lapack_dstevx1.o lapack_dstevx2.o lapack_dstevx3.o \
           lapack_dstevx4.o lapack_dstevx5.o lapack_dsteqr1.o \
-          Nonlocal_Basis.o Set_OLP_Kin.o Set_Nonlocal.o Set_ProExpn_VNA.o \
+          Nonlocal_Basis.o Set_OLP_Kin.o Set_Nonlocal.o openmx_nonlocal_entry.o openmx_nonlocal_radial.o Set_ProExpn_VNA.o \
           Set_CoreHoleMatrix.o Set_XMCD_penalty.o Set_OLP_p.o Set_Hamiltonian.o set_hamiltonian_gpu.o Set_Vpot.o \
           Voronoi_Charge.o Voronoi_Orbital_Moment.o Fuzzy_Weight.o \
           dampingF.o deri_dampingF.o Spherical_Bessel.o \
@@ -483,7 +483,7 @@ fftw3-clean:
 	rm -rf "$(FFTW3_BUILD_ABS)" "$(FFTW3_PREFIX)"
 
 gemmul8-clean:
-	rm -f "$(GEMMUL8_OPENMX_OBJ)" "$(GEMMUL8_LIB)"
+	rm -f "$(GEMMUL8_OPENMX_OBJ)" "$(GEMMUL8_OPENMX_OBJ:.o=.d)" "$(GEMMUL8_LIB)"
 
 FFTW3_USERS = Poisson.o Stress.o Poisson_ESM.o TRAN_Poisson.o TRAN_CDen_Main.o TRAN_Set_Electrode_Grid.o Cluster_DFT_Col.o
 $(FFTW3_USERS): | $(FFTW3_LIB)
@@ -495,7 +495,7 @@ OPENMX_BUILD_CONFIG := $(CURDIR)/build/openmx-toolchain.conf
 $(OPENMX_BUILD_CONFIG): openmx-toolchain-force
 	@test -n "$(GEMMUL8_BUILD_GPU_ARCH)" || { echo "GPU architecture unavailable; set GEMMUL8_GPU_ARCH (e.g. 120 for RTX 5080, 90 for H100)."; exit 1; }
 	@mkdir -p "$(dir $(OPENMX_BUILD_CONFIG))"
-	@printf '%s\n' '$(NVHPC_ROOT)' '$(NVHPC_CUDA_HOME)' '$(NVHPC_MATH_DIR)' '$(NVHPC_MPI_BIN)' '$(NVHPC_MPI_LIBDIR)' '$(GEMMUL8_BUILD_GPU_ARCH)' '$(GEMMUL8_COMMIT)' '$(CC)' '$(FC)' '$(NVCC)' '$(NVCC_HOST)' '$(CC2)' '$(CC3)' '$(subst $(MAGMA_LIBS),,$(LIB))' '$(GPUSOLVER2_PREFIX)' '$(GPUSOLVER2_COMPILER_BIN)' '$(GPUSOLVER2_SCALAPACK_SO)' '$(GPUSOLVER2_ELPA_VER)' > "$@.tmp"
+	@printf '%s\n' '$(NVHPC_ROOT)' '$(NVHPC_CUDA_HOME)' '$(NVHPC_MATH_DIR)' '$(NVHPC_MPI_BIN)' '$(NVHPC_MPI_LIBDIR)' '$(GEMMUL8_BUILD_GPU_ARCH)' '$(GEMMUL8_COMMIT)' '$(OPENMX_DEP_OPTIONS)' '$(CC)' '$(FC)' '$(NVCC)' '$(NVCC_HOST)' '$(CC2)' '$(CC3)' '$(subst $(MAGMA_LIBS),,$(LIB))' '$(GPUSOLVER2_PREFIX)' '$(GPUSOLVER2_COMPILER_BIN)' '$(GPUSOLVER2_SCALAPACK_SO)' '$(GPUSOLVER2_ELPA_VER)' > "$@.tmp"
 	@cmp -s "$@.tmp" "$@" && rm -f "$@.tmp" || mv "$@.tmp" "$@"
 
 $(OBJS) $(GEMMUL8_OPENMX_OBJ) $(FFTW3_BUILD_DIR)/config.status: $(OPENMX_BUILD_CONFIG)
@@ -714,9 +714,9 @@ Band_DFT_kpath_parallel.o: Band_DFT_kpath_parallel.c openmx_band_kpath.h openmx_
 openmx_band_dos_output.o: openmx_band_dos_output.c openmx_band_dos_output.h openmx_common.h
 	$(CC_NOACC_O3) -c $<
 openmx_band_kpath_cpu.o: openmx_band_kpath_cpu.cpp openmx_band_kpath.h openmx_band_dos.h openmx_core_host_simd.h openmx_host_buffer.hpp openmx_dense_cpu.h openmx_exact_exchange_host.h f77func.h
-	$(NVHPC_COMPILER_BIN)/nvc++ -O3 -std=c++17 -fPIC -fopenmp -Mnofma -c $< -o $@
+	$(NVHPC_COMPILER_BIN)/nvc++ -O3 -std=c++17 -fPIC -fopenmp -Mnofma $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_mo_grid.o: openmx_mo_grid.cpp openmx_mo_grid.h openmx_mo_device.h openmx_core_host_simd.h
-	$(NVHPC_COMPILER_BIN)/nvc++ -O3 -std=c++17 -fopenmp -Mnofma $(shell $(MPICC) --showme:compile) -c $< -o $@
+	$(NVHPC_COMPILER_BIN)/nvc++ -O3 -std=c++17 -fopenmp -Mnofma $(shell $(MPICC) --showme:compile) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_mo_device.o: openmx_mo_device.cu openmx_mo_device.h openmx_gpu_memory.hpp
 	$(NVCC_GEMMUL8_ENV) $(NVCC) $(NVCC_GEMMUL8_FLAGS) -c $< -o $@
 openmx_md_gpu.o: openmx_md_gpu.cu openmx_md_gpu.h openmx_gpu_memory.hpp ../core/include/openmx_core_md.h ../core/include/openmx_md_integrator.hpp
@@ -949,6 +949,10 @@ Nonlocal_Basis.o: Nonlocal_Basis.c openmx_common.h
 Set_OLP_Kin.o: Set_OLP_Kin.c openmx_common.h openmx_gpu_task.h openmx_core_overlap.h openmx_core_pair_bessel.h openmx_complex.h openmx_core_orbitals.h
 Set_OLP_Kin.o: openmx_host_simd.h openmx_gpu_task_layout.h ../core/include/openmx_core_host_simd.h openmx_core_vna_simd.h ../core/include/openmx_core_vna_simd.h
 	$(CC) -c Set_OLP_Kin.c
+openmx_nonlocal_radial.o: openmx_nonlocal_radial.c openmx_nonlocal_radial.h
+	$(CC) -c $< -o $@
+openmx_nonlocal_entry.o: openmx_nonlocal_entry.c openmx_nonlocal_entry.h
+	$(CC_NOACC_O3) -c $< -o $@
 Set_Nonlocal.o: Set_Nonlocal.c openmx_common.h openmx_core_pair_bessel.h openmx_nonlocal_cpu.h openmx_core_nonlocal.h openmx_core_orbitals.h
 Set_Nonlocal.o: openmx_host_simd.h ../core/include/openmx_core_host_simd.h openmx_core_vna_simd.h ../core/include/openmx_core_vna_simd.h
 	$(CC) -c Set_Nonlocal.c
@@ -1007,7 +1011,7 @@ openmx_gpu_workers.o: openmx_gpu_workers.c openmx_gpu_workers.h openmx_mgpu_runt
 openmx_globals.o: openmx_globals.c openmx_common.h
 	$(CC_NOACC) -c openmx_globals.c -o $@
 openmx_gpu_views.o: openmx_gpu_views.cpp openmx_gpu_views.h openmx_gpu_memory.hpp openmx_gpu_runtime.h openmx_env.h
-	$(GPUSOLVER2_HOST_CXX) -O2 -std=c++17 -fopenmp -I$(NVHPC_CUDA_HOME)/include -c $< -o $@
+	$(GPUSOLVER2_HOST_CXX) -O2 -std=c++17 -fopenmp -I$(NVHPC_CUDA_HOME)/include $(OPENMX_DEPFLAGS) -c $< -o $@
 Cluster_DFT_Col.o Cluster_DFT_NonCol.o Band_DFT_Col.o Band_DFT_NonCol.o: openmx_gpu_transform.h
 Cluster_DFT_Col.o Cluster_DFT_NonCol.o Band_DFT_Col.o Band_DFT_NonCol.o: openmx_gpu_dm.h
 openmx_gpu_transform.o: openmx_gpu_transform.cu openmx_gpu_transform.h openmx_gpu_workers.h openmx_gpu_views.h openmx_gpu_memory.hpp
@@ -1087,7 +1091,7 @@ elpa_cosma_bridge.o: elpa_cosma_bridge.c elpa_cosma_bridge.h openmx_precision.h 
 # COSMA's strategy (host memory of its transforms) with the C++ compiler
 # of the COSMA build; mpi.h only
 elpa_cosma_memory.o: elpa_cosma_memory.cpp $(GPUSOLVER2_STAMP)
-	$(GPUSOLVER2_HOST_CXX) -std=c++17 -O2 -g -I$(GPUSOLVER2_PREFIX)/include $(GPUSOLVER2_MPI_INCLUDES) -c elpa_cosma_memory.cpp -o elpa_cosma_memory.o
+	$(GPUSOLVER2_HOST_CXX) -std=c++17 -O2 -g -I$(GPUSOLVER2_PREFIX)/include $(GPUSOLVER2_MPI_INCLUDES) $(OPENMX_DEPFLAGS) -c elpa_cosma_memory.cpp -o elpa_cosma_memory.o
 openmx_host_memory.o: openmx_host_memory.c openmx_host_memory.h
 	$(CC_NOACC_O3) -c openmx_host_memory.c
 # The environment settings of the run (every reader includes openmx_env.h).
@@ -1107,20 +1111,20 @@ openmx_gpu_vector.o: openmx_gpu_vector.c openmx_gpu_vector.h openmx_gpu_vector_w
 openmx_gpu_vector_worker.o: openmx_gpu_vector_worker.cpp openmx_gpu_vector_worker.h openmx_gpu_vector.h openmx_gpu_workers.h openmx_gpu_memory.hpp openmx_host_buffer.hpp
 	$(NVHPC_COMPILER_BIN)/nvc++ -O3 $(filter-out -std=gnu11 --diag_error=implicit_func_decl,$(COMMON_CFLAGS)) -std=c++17 $(shell $(MPICC) --showme:compile) -c $< -o $@
 openmx_gpu_vector_packet.o: openmx_gpu_vector_packet.cpp openmx_gpu_vector_packet.h openmx_gpu_vector_worker.h openmx_gpu_vector.h openmx_host_buffer.hpp
-	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(shell $(MPICC) --showme:compile) -c $< -o $@
+	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(shell $(MPICC) --showme:compile) $(OPENMX_DEPFLAGS) -c $< -o $@
 
 openmx_gpu_task.o: openmx_gpu_task.c openmx_gpu_task.h openmx_gpu_task_layout.h openmx_gpu_task_cpu.h openmx_gpu_task_packet.h openmx_gpu_collective.h openmx_gpu_workers.h
 	$(CC) -c openmx_gpu_task.c
 openmx_gpu_task_cpu.o: openmx_gpu_task_cpu.cpp openmx_gpu_task_cpu.h openmx_gpu_task.h openmx_gpu_task_layout.h openmx_host_buffer.hpp
-	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(shell $(MPICC) --showme:compile) -c $< -o $@
+	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(shell $(MPICC) --showme:compile) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_gpu_task_packet.o: openmx_gpu_task_packet.cpp openmx_gpu_task_packet.h openmx_gpu_task.h openmx_gpu_task_layout.h openmx_host_buffer.hpp
-	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(shell $(MPICC) --showme:compile) -c $< -o $@
+	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(shell $(MPICC) --showme:compile) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_gpu_task_worker.o: openmx_gpu_task_worker.cpp openmx_gpu_task.h openmx_gpu_task_layout.h openmx_gpu_memory.hpp openmx_host_buffer.hpp openmx_gpu_workers.h
-	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(shell $(MPICC) --showme:compile) -I$(NVHPC_CUDA_HOME)/include -c $< -o $@
+	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(shell $(MPICC) --showme:compile) -I$(NVHPC_CUDA_HOME)/include $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_gpu_bilinear.o: openmx_gpu_bilinear.c openmx_gpu_bilinear.h openmx_gpu_collective.h openmx_gpu_workers.h
 	$(CC) -c openmx_gpu_bilinear.c
 openmx_gpu_bilinear_pack.o: openmx_gpu_bilinear_pack.cpp openmx_gpu_bilinear.h
-	$(GPUSOLVER2_HOST_CXX) -std=c++17 -O2 $(GPUSOLVER2_MPI_INCLUDES) -c openmx_gpu_bilinear_pack.cpp -o openmx_gpu_bilinear_pack.o
+	$(GPUSOLVER2_HOST_CXX) -std=c++17 -O2 $(GPUSOLVER2_MPI_INCLUDES) $(OPENMX_DEPFLAGS) -c openmx_gpu_bilinear_pack.cpp -o openmx_gpu_bilinear_pack.o
 openmx_mgpu_runtime.o: openmx_dense_cpu.h
 Cluster_DFT_Col.o Cluster_DFT_NonCol.o: openmx_cluster_capacity.h elpa_cosma_bridge.h
 $(GEMMUL8_DIR)/Makefile:
@@ -1295,7 +1299,7 @@ install: $(PROG)
 #
 
 clean: fftw3-clean gemmul8-clean
-	rm -f $(PROG) $(OBJS) $(OBJS_jx) $(UTIL) force_rpath *.o *.mod *.dbg gpu_kernel_stack.max
+	rm -f $(PROG) $(OBJS) $(OBJS_jx) $(UTIL) force_rpath *.o *.d *.mod *.dbg gpu_kernel_stack.max
 
 #
 #
@@ -1838,3 +1842,5 @@ DFT.o SetPara_DFT.o FT_VNA.o FT_ProExpn_VNA.o FT_ProductPAO.o Set_ProExpn_VNA.o:
 # Neutral-atom reference quadrature is owned by the calculation.
 Total_Energy.o Stress.o: openmx_quadrature.h openmx_core_quadrature.h ../core/include/openmx_core_quadrature.h
 Total_Energy_GPU.o: openmx_core_quadrature.h ../core/include/openmx_core_quadrature.h
+
+-include $(wildcard *.d) $(GEMMUL8_OPENMX_OBJ:.o=.d)

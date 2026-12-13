@@ -1,20 +1,41 @@
 #include <openmx/io/keyword_file.hpp>
 
+#include <cerrno>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
-// Port of OpenMX's Inputtools.c (Hiori Kino, GPL).  The scan of a keyword
-// (rewind, line by line, first token compared case-insensitively with equal
-// length), the value tokenization, the sscanf-based conversions, the vector
-// cursor arithmetic and the error texts follow the original so the
-// application reads every existing input identically.
+// Port of OpenMX's Inputtools.c (Hiori Kino, GPL).
 
 namespace openmx::io {
 namespace {
 
 bool is_space(char c) noexcept { return std::isspace(static_cast<unsigned char>(c)) != 0; }
+
+bool parse_number(const std::string& token, int& value)
+{
+  char* end = nullptr;
+  errno = 0;
+  const long parsed = std::strtol(token.c_str(), &end, 10);
+  if (token.empty() || end != token.data() + token.size() || errno == ERANGE ||
+      parsed < std::numeric_limits<int>::min() || parsed > std::numeric_limits<int>::max()) return false;
+  value = static_cast<int>(parsed);
+  return true;
+}
+
+bool parse_number(const std::string& token, double& value)
+{
+  char* end = nullptr;
+  errno = 0;
+  const double parsed = std::strtod(token.c_str(), &end);
+  if (token.empty() || end != token.data() + token.size() || errno == ERANGE || !std::isfinite(parsed)) return false;
+  value = parsed;
+  return true;
+}
 
 // sscanf("%s") applied to `text`: the first whitespace-delimited token
 std::string_view scan_token(std::string_view text) noexcept
@@ -162,7 +183,7 @@ Lookup KeywordFile::integer(std::string_view key, int& value, int fallback)
   Line line;
   if (!seek(key, line)) return Lookup::missing;
   const std::string text(line.value());
-  if (!text.empty() && std::sscanf(text.c_str(), "%d", &value) == 1) return Lookup::found;
+  if (parse_number(text, value)) return Lookup::found;
   fail(formatted("\nERROR, key=%s value=int\n\n", std::string(key).c_str()));
   return Lookup::invalid;
 }
@@ -173,7 +194,7 @@ Lookup KeywordFile::real(std::string_view key, double& value, double fallback)
   Line line;
   if (!seek(key, line)) return Lookup::missing;
   const std::string text(line.value());
-  if (!text.empty() && std::sscanf(text.c_str(), "%lf", &value) == 1) return Lookup::found;
+  if (parse_number(text, value)) return Lookup::found;
   fail(formatted("\nERROR, key=%s value=double\n\n", std::string(key).c_str()));
   return Lookup::invalid;
 }
@@ -233,7 +254,7 @@ Lookup KeywordFile::reals(std::string_view key, std::span<double> values, std::s
   for (std::size_t i = 0; i < values.size(); ++i) {
     const std::size_t at = skip_blanks(text, cursor);
     const std::string token(scan_token(text.substr(at)));
-    if (token.empty() || std::sscanf(token.c_str(), "%lf", &values[i]) != 1) {
+    if (!parse_number(token, values[i])) {
       fail(formatted("\nERROR key=%s value= %d doubles\n\n", std::string(key).c_str(), static_cast<int>(values.size())));
       return Lookup::invalid;
     }
@@ -252,7 +273,7 @@ Lookup KeywordFile::integers(std::string_view key, std::span<int> values, std::s
   for (std::size_t i = 0; i < values.size(); ++i) {
     const std::size_t at = skip_blanks(text, cursor);
     const std::string token(scan_token(text.substr(at)));
-    if (token.empty() || std::sscanf(token.c_str(), "%d", &values[i]) != 1) {
+    if (!parse_number(token, values[i])) {
       fail(formatted("\nERROR key=%s value= %d intv\n\n", std::string(key).c_str(), static_cast<int>(values.size())));
       return Lookup::invalid;
     }
@@ -304,6 +325,7 @@ int KeywordFiles::total_errors() const noexcept
 
 bool KeywordFiles::open(const std::string& path)
 {
+  if (files_.empty()) closed_errors_ = base_ = 0;
   if (depth() >= capacity_) {
     std::string message = "input_open: can not open a further file. nestlevel=" + std::to_string(depth()) + "\n";
     if (diagnostics_) std::fputs(message.c_str(), diagnostics_);

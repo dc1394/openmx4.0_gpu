@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compare the density recovery adapter with the original pair/grid sum."""
+from native_source import native_source
 import ast
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ static int cudaSetDevice(int device){(void)device;return 0;}
 static int OpenMX_GpuMemGetInfo(size_t *available,size_t *total){*available=*total=(size_t)8<<30;return 0;}
 '''
 body=(root/'source/openmx_gpu_bilinear.c').read_text().replace('#include <cuda_runtime.h>','').replace('#include "set_cuda_default_device_from_local_rank.h"','')
-sdg=(root/'source/Set_Density_Grid_GPU.c').read_text()
+sdg=native_source(root/'source/Set_Density_Grid_GPU.c')
 sdg=sdg[sdg.index('typedef struct {int mc,h,point;} SDGRecoveryTerm;'):sdg.index('static int SDG_add_bytes(')]
 fixture=r'''
 #ifndef ORB_DOUBLE

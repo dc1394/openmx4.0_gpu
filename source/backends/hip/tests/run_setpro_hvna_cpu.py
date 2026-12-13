@@ -23,6 +23,7 @@ admission can be exercised.  Checks:
     OPENMX_CORE_LIBRARY=/path/to/libopenmx_core.so python3 tests/run_setpro_hvna_cpu.py --gpu
 """
 
+from native_source import sdk_source
 import argparse
 import os
 from pathlib import Path
@@ -67,6 +68,11 @@ PREFIX = r'''
 static int level_stdout=3;
 #include <stdlib.h>
 #include <string.h>
+static void openmx_gpu_fatal(const char *message, const char *file, int line)
+{
+    fprintf(stderr, "%s:%d %s\n",file,line,message);
+    abort();
+}
 
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #condition); exit(2); } } while (0)
@@ -536,7 +542,7 @@ def main() -> int:
                         required=not os.environ.get("OPENMX_CORE_LIBRARY"))
     args = parser.parse_args()
     try:
-        harness = make_harness((ROOT / "source" / "Set_ProExpn_VNA.c").read_text(), args.gpu)
+        harness = make_harness(sdk_source(ROOT / "source" / "Set_ProExpn_VNA.c", "HIP"), args.gpu)
         if args.gpu:
             rocm = Path(args.rocm)
             command = [str(rocm / "llvm" / "bin" / "clang"), "-O2", "-D_POSIX_C_SOURCE=200809L",

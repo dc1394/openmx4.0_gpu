@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check SDK-free CPU source selection and the real accelerator ABI boundary."""
+from native_source import native_source
 import importlib.util
 from pathlib import Path
 import shutil
@@ -27,13 +28,14 @@ class CPUBuildTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('c++'), 'ordinary C++ compiler required')
     def test_device_operations_decline_without_changing_cpu_output(self):
         manifest = adapter.application_sources(ROOT / 'source')
-        hamiltonian = (ROOT / 'source/Set_Hamiltonian.c').read_text()
+        hamiltonian = native_source(ROOT / 'source/Set_Hamiltonian.c')
         start = hamiltonian.index('int Set_Hamiltonian_Cuda_MatrixElements(')
         declaration = hamiltonian[start:hamiltonian.index(';', start) + 1]
         program = '''
 #include "openmx_gpu_transform.h"
 #include "openmx_gpu_dm.h"
 #include "openmx_mgpu_runtime.h"
+#include "openmx_mgpu_gemm.h"
 #include "openmx_gpu_blas.h"
 #include <cassert>
 typedef float Type_Orbs_Grid;
@@ -51,6 +53,12 @@ int main() {
   double output[]={123,456,789};
   assert(openmx_gpu_transform(OPENMX_GPU_ZERO,0,1,1,nullptr,1,nullptr,1,output,1,0,0)==0);
   assert(output[0]==123 && output[1]==456 && output[2]==789);
+  assert(openmx_mgpuRefineCreate(2,nullptr,5,0)==nullptr);
+  assert(openmx_mgpuRefineProject(nullptr,nullptr,nullptr,1,output,output)!=0);
+  assert(openmx_mgpuRefineUpdate(nullptr,nullptr,output)!=0);
+  assert(output[0]==123 && output[1]==456 && output[2]==789);
+  assert(openmx_mgpuRefineRelease(nullptr)==0);
+  assert(openmx_mgpuRefineRelease(output)!=0);
   assert(openmx_mgpu_pool_devices(nullptr,0)==0);
   assert(openmx_mgpu_band_used_gpus(7)==0);
   assert(openmx_mgpu_admit_devices(nullptr,0)==nullptr);

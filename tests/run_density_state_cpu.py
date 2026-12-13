@@ -4,6 +4,7 @@
 SDK allocations/mappings are modeled; constructors, upload rollback, staging,
 invalidation and teardown are extracted unchanged from both native backends.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -23,8 +24,7 @@ def declarations(source):
 
 
 def production(backend):
-    source = (ROOT / ('source/Set_Density_Grid_GPU.c' if backend == 'cuda' else
-                     'source/backends/hip/src/Set_Density_Grid_GPU.c')).read_text()
+    source = native_source(ROOT / 'source/Set_Density_Grid_GPU.c', backend)
     names = ['SDG_malloc', 'SDG_acc_delete_if_present', 'SDG_delete_device', 'SDG_free_host',
              'SDG_local_delete_device', 'SDG_local_free', 'SDG_upload_device', 'SDG_local_upload',
              'Set_Density_Grid_GPU_Invalidate', 'Set_Density_Grid_GPU_EndCycle',

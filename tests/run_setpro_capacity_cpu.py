@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compare VNA capacity shards with frozen unsplit projector kernels."""
+from native_source import native_source
 import ast
 import os
 import re
@@ -12,7 +13,7 @@ root=Path(__file__).resolve().parents[1]
 tree=ast.parse((root/'tests/run_gpu_vector_cpu.py').read_text())
 prefix=next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and any(getattr(t,'id','')=='prefix' for t in n.targets))
 body=(root/'source/openmx_gpu_task.c').read_text().replace('#include <cuda_runtime.h>','').replace('#include "set_cuda_default_device_from_local_rank.h"','')
-s=(root/'source/Set_ProExpn_VNA.c').read_text()
+s=native_source(root/'source/Set_ProExpn_VNA.c')
 def function(s,name):
  a=s.index(name);b=s.index('{',a)+1;depth=1
  while depth:depth+=(s[b]=='{')-(s[b]=='}');b+=1

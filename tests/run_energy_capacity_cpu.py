@@ -5,6 +5,7 @@ The reference is the committed implementation; OpenACC loops execute on
 the CPU. This tests remapped atoms, unequal neighbor lists, output ownership,
 and packet/table transfer independently of the CUDA numerical regression.
 """
+from native_source import native_source
 import ast
 import os
 import resource
@@ -27,7 +28,7 @@ prefix=next(ast.literal_eval(n.value) for n in tree.body
             if isinstance(n,ast.Assign) and any(getattr(t,"id","")=="prefix" for t in n.targets))
 reference=(root/"tests/fixtures/energy_before_capacity.c").read_text()
 def body(name):
-    s=(root/"source"/name).read_text()
+    s=native_source(root/"source"/name)
     for h in ('"openmx_common.h"','"set_cuda_default_device_from_local_rank.h"','<cuda_runtime.h>'):
         s=s.replace("#include "+h,"")
     return s

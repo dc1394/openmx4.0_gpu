@@ -1,298 +1,255 @@
-/*
- * Copyright 2020 NVIDIA Corporation.  All rights reserved.
+/* OpenMX symmetric and Hermitian eigensolver adapter.
  *
- * NOTICE TO LICENSEE:
- *
- * This source code and/or documentation ("Licensed Deliverables") are
- * subject to NVIDIA intellectual property rights under U.S. and
- * international Copyright laws.
- *
- * These Licensed Deliverables contained herein is PROPRIETARY and
- * CONFIDENTIAL to NVIDIA and is being provided under the terms and
- * conditions of a form of NVIDIA software license agreement by and
- * between NVIDIA and Licensee ("License Agreement") or electronically
- * accepted by Licensee.  Notwithstanding any terms or conditions to
- * the contrary in the License Agreement, reproduction or disclosure
- * of the Licensed Deliverables to any third party without the express
- * written consent of NVIDIA is prohibited.
- *
- * NOTWITHSTANDING ANY TERMS OR CONDITIONS TO THE CONTRARY IN THE
- * LICENSE AGREEMENT, NVIDIA MAKES NO REPRESENTATION ABOUT THE
- * SUITABILITY OF THESE LICENSED DELIVERABLES FOR ANY PURPOSE.  IT IS
- * PROVIDED "AS IS" WITHOUT EXPRESS OR IMPLIED WARRANTY OF ANY KIND.
- * NVIDIA DISCLAIMS ALL WARRANTIES WITH REGARD TO THESE LICENSED
- * DELIVERABLES, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY,
- * NONINFRINGEMENT, AND FITNESS FOR A PARTICULAR PURPOSE.
- * NOTWITHSTANDING ANY TERMS OR CONDITIONS TO THE CONTRARY IN THE
- * LICENSE AGREEMENT, IN NO EVENT SHALL NVIDIA BE LIABLE FOR ANY
- * SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, OR ANY
- * DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
- * WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS
- * ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE
- * OF THESE LICENSED DELIVERABLES.
- *
- * U.S. Government End Users.  These Licensed Deliverables are a
- * "commercial item" as that term is defined at 48 C.F.R. 2.101 (OCT
- * 1995), consisting of "commercial computer software" and "commercial
- * computer software documentation" as such terms are used in 48
- * C.F.R. 12.212 (SEPT 1995) and is provided to the U.S. Government
- * only as a commercial end item.  Consistent with 48 C.F.R.12.212 and
- * 48 C.F.R. 227.7202-1 through 227.7202-4 (JUNE 1995), all
- * U.S. Government End Users acquire the Licensed Deliverables with
- * only those rights set forth herein.
- *
- * Any use of the Licensed Deliverables in individual and commercial
- * software must include, in the user documentation and internal
- * comments to the code, the above Disclaimer and U.S. Government End
- * Users Notice.
+ * CUDA API reference: NVIDIA/CUDALibrarySamples, cuSOLVER/Xsyevd and Xsyevdx
+ * https://github.com/NVIDIA/CUDALibrarySamples/tree/main/cuSOLVER
+ * Samples copyright (c) 2020 NVIDIA CORPORATION & AFFILIATES.
+ * Licensed under the Apache License, Version 2.0 (LICENSES/Apache-2.0.txt).
+ * OpenMX uses its own rank selection, buffer ownership and backend policies.
  */
-
 #include "openmx_common.h"
 #include "openmx_env.h"
-#include <cuda_runtime.h>
-#include <cusolverDn.h>
-#include <openacc.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-#include <errno.h>
+#include <math.h>
+#if OPENMX_GPU_HIP
+#include "openmx_stdout_level.h"
+#else
+#include <openacc.h>
+#endif
 #ifdef _OPENMP
 #include <omp.h>
 #endif
 
-/* Share the cache between all wrapper entry points. The larger Band/Cluster/DC
-   paths maintain their own resident contexts, but local dense and LNO solves
-   used to create a handle, stream and every allocation for each atom/SCF step. */
+/* One per calling thread. Device allocations belong to device, even if
+   another rank-local operation has changed the current device since then. */
 typedef struct {
-    int initialized, device, query_n, query_maxn;
-    cudaDataType query_type;
-    cusolverDnHandle_t handle;
-    cudaStream_t stream;
+    OpenMXSolverHandle handle;
+    OpenMXGpuStream stream;
+    int device;
+    int *info;
     void *a, *work, *host;
     double *w;
-    int *info;
-    size_t a_bytes, w_bytes, work_bytes, host_bytes;
-    size_t query_device_bytes, query_host_bytes;
+    size_t a_bytes, work_bytes, host_bytes, w_bytes;
+    int query_n, query_maxn, query_kind;
+#if OPENMX_GPU_HIP
+    int query_lwork, retry_announced;
+#else
+    size_t device_required, host_required;
+#endif
 } GpusolverContext;
 
 static _Thread_local GpusolverContext solver_ctx;
 
-static int solver_error(const char *call, int status)
+static int solver_error(const char *operation, int status)
 {
-    fprintf(stderr, "OpenMX GPU eigensolver: %s failed (status=%d).\n", call, status);
-    return -1000-status;
+#if OPENMX_GPU_HIP
+    (void)OpenMXGpuGetLastError();
+#endif
+    fprintf(stderr, "OpenMX GPU eigensolver: %s failed (status=%d).\n", operation, status);
+    fflush(stderr);
+    return -1000 - status;
 }
 
-#define SOLVER_CHECK(call) do { int status_ = (int)(call); \
-    if (status_ != 0) return solver_error(#call, status_); } while (0)
+#define SOLVER_CHECK(call) do { \
+    const int code_ = (int)(call); \
+    if (code_) return solver_error(#call, code_); \
+} while (0)
+
+static void solver_clear_buffers(GpusolverContext *c)
+{
+    if (c->a) (void)OpenMXGpuFree(c->a);
+    if (c->w) (void)OpenMXGpuFree(c->w);
+    if (c->work) (void)OpenMXGpuFree(c->work);
+    free(c->host);
+    c->host = c->work = c->a = NULL;
+    c->w = NULL;
+    c->a_bytes = c->work_bytes = c->host_bytes = c->w_bytes = 0;
+    c->query_n = 0; /* invalidate both workspace queries */
+}
+
+static void solver_close(GpusolverContext *c)
+{
+    if (c->stream) (void)OpenMXGpuStreamSynchronize(c->stream);
+    solver_clear_buffers(c);
+    if (c->info) (void)OpenMXGpuFree(c->info);
+    if (c->handle) (void)OpenMXSolverDestroy(c->handle);
+    if (c->stream) (void)OpenMXGpuStreamDestroy(c->stream);
+    *c = (GpusolverContext){0};
+}
+
+static int solver_release(GpusolverContext *c)
+{
+    int current;
+    if (!c->handle) return 0;
+    SOLVER_CHECK(OpenMXGpuGetDevice(&current));
+    const int change = current != c->device;
+    if (change) SOLVER_CHECK(OpenMXGpuSetDevice(c->device));
+    solver_close(c);
+    if (change) SOLVER_CHECK(OpenMXGpuSetDevice(current));
+#if OPENMX_GPU_HIP
+    (void)OpenMXGpuGetLastError();
+#endif
+    return 0;
+}
 
 void openmx_gpusolver_cache_release(void)
 {
-    GpusolverContext *c = &solver_ctx;
-    int current;
-    if (!c->initialized) return;
-    if (cudaGetDevice(&current) != cudaSuccess) return;
-    if (cudaSetDevice(c->device) != cudaSuccess) return;
-    (void)cudaStreamSynchronize(c->stream);
-    if (c->a) (void)cudaFree(c->a);
-    if (c->w) (void)cudaFree(c->w);
-    if (c->work) (void)cudaFree(c->work);
-    if (c->info) (void)cudaFree(c->info);
-    free(c->host);
-    (void)cusolverDnDestroy(c->handle);
-    (void)cudaStreamDestroy(c->stream);
-    memset(c, 0, sizeof(*c));
-    (void)cudaSetDevice(current);
+    (void)solver_release(&solver_ctx);
 }
 
-static int solver_init(void)
+static int solver_bind(GpusolverContext *c)
 {
-    GpusolverContext *c = &solver_ctx;
-    GpusolverContext next = {0};
-    int device, status;
-    SOLVER_CHECK(cudaGetDevice(&device));
-    if (c->initialized && c->device == device) return 0;
-    if (c->initialized) openmx_gpusolver_cache_release();
-    status = (int)cusolverDnCreate(&next.handle);
-    if (status) goto fail;
-    status = (int)cudaStreamCreateWithFlags(&next.stream, cudaStreamNonBlocking);
-    if (status) goto fail;
-    status = (int)cusolverDnSetStream(next.handle, next.stream);
-    if (status) goto fail;
-    status = (int)cudaMalloc((void **)&next.info, sizeof(int));
-    if (status) goto fail;
-    next.device = device;
-    next.initialized = 1;
-    *c = next;
+    int device;
+    SOLVER_CHECK(OpenMXGpuGetDevice(&device));
+    if (c->handle && c->device == device) return 0;
+    int status = solver_release(c);
+    if (status) return status;
+
+    c->device = device;
+    status = (int)OpenMXSolverCreate(&c->handle);
+    if (!status) status = (int)OpenMXGpuStreamCreateWithFlags(&c->stream, OPENMX_GPU_STREAM_NONBLOCKING);
+    if (!status) status = (int)OpenMXSolverSetStream(c->handle, c->stream);
+    /* HIP also reports non-finite input or output in the second word. */
+    if (!status) status = (int)OpenMXGpuMalloc((void **)&c->info, (1 + OPENMX_GPU_HIP) * sizeof(int));
+    if (status) {
+        solver_close(c);
+        return solver_error("context initialization", status);
+    }
     return 0;
-fail:
-    if (next.info) (void)cudaFree(next.info);
-    if (next.handle) (void)cusolverDnDestroy(next.handle);
-    if (next.stream) (void)cudaStreamDestroy(next.stream);
-    return solver_error("context initialization", status);
 }
 
-static int solver_reserve(void **p, size_t *capacity, size_t bytes)
+static int solver_reserve(void **buffer, size_t *capacity, size_t bytes)
 {
-    if (bytes <= *capacity) return 0;
-    if (*p) SOLVER_CHECK(cudaFree(*p));
-    *p = NULL;
+    if (*capacity >= bytes) return 0;
+    if (*buffer) SOLVER_CHECK(OpenMXGpuFree(*buffer));
+    *buffer = NULL;
     *capacity = 0;
-    SOLVER_CHECK(cudaMalloc(p, bytes));
+    SOLVER_CHECK(OpenMXGpuMalloc(buffer, bytes));
     *capacity = bytes;
     return 0;
 }
 
-static void solver_trim(void)
-{
-    GpusolverContext *c = &solver_ctx;
-    size_t limit = 64u * 1024u * 1024u;
-#ifdef _OPENMP
-    /* Wannier calls the wrappers from worker threads. A serial test-suite
-       boundary cannot release those thread-local contexts. */
-    if (omp_in_parallel()) {
-        openmx_gpusolver_cache_release();
-        return;
-    }
+#if OPENMX_GPU_HIP
+#include "openmx_syevdx_hip.h"
+#else
+#include "openmx_syevdx_cuda.h"
 #endif
-    limit = openmx_env_mib_bytes_at(OPENMX_ENV_CUSOLVER_CACHE_MB, limit >> 20);
-    /* Large host solves must not retain another dense matrix next to the
-       Band/Cluster resident arenas or force-stage buffers. Keep small solves'
-       allocation savings within a bounded per-rank footprint. */
-    if (c->a_bytes + c->w_bytes + c->work_bytes + c->host_bytes <= limit) return;
-    if (c->a) (void)cudaFree(c->a);
-    if (c->w) (void)cudaFree(c->w);
-    if (c->work) (void)cudaFree(c->work);
-    free(c->host);
-    c->a = c->work = c->host = NULL;
-    c->w = NULL;
-    c->a_bytes = c->w_bytes = c->work_bytes = c->host_bytes = 0;
-    c->query_n = c->query_maxn = 0;
+
+/* Compute the first wanted eigenpairs. Staged operations only write those
+   columns back. CUDA OpenACC uses the caller's matrix in place. On HIP the
+   original must survive for a possible MAGMA retry, even on the device. */
+static int solve_request(GpusolverContext *c, void *a, double *w, int n, int wanted,
+                         int cplx, int mapped, size_t width)
+{
+    const size_t matrix_bytes = width * (size_t)n * n;
+    const size_t vector_bytes = width * (size_t)n * wanted;
+    int result = solver_reserve((void **)&c->w, &c->w_bytes, sizeof(double) * (size_t)n);
+    if (result) return result;
+#if OPENMX_GPU_HIP
+    if (mapped) {
+        a = solver_device_view(a);
+        w = solver_device_view(w);
+    }
+#else
+    if (mapped) return solve_cuda(c, a, w, NULL, n, wanted, cplx, vector_bytes);
+#endif
+    result = solver_reserve(&c->a, &c->a_bytes, matrix_bytes);
+    if (result) return result;
+#if OPENMX_GPU_HIP
+    SOLVER_CHECK(hipMemcpyAsync(c->a, a, matrix_bytes, hipMemcpyDefault, c->stream));
+    result = solve_staged(c, a, n, wanted, cplx);
+    if (result) return result;
+    SOLVER_CHECK(hipMemcpyAsync(w, c->w, sizeof(double) * (size_t)wanted, hipMemcpyDefault, c->stream));
+    SOLVER_CHECK(hipMemcpyAsync(a, c->a, vector_bytes, hipMemcpyDefault, c->stream));
+    SOLVER_CHECK(hipStreamSynchronize(c->stream));
+    return 0;
+#else
+    SOLVER_CHECK(cudaMemcpyAsync(c->a, a, matrix_bytes, cudaMemcpyHostToDevice, c->stream));
+    return solve_cuda(c, c->a, w, a, n, wanted, cplx, vector_bytes);
+#endif
 }
 
-/* d_A is always device resident. Keep an n-element eigenvalue array even
-   when the caller's OpenACC W mapping contains only MaxN entries. */
-static int solver_run(void *d_A, double *W, int n, int maxn,
-                      cudaDataType type, int host_output, void *host_A)
+static int solver_solve(void *a, double *w, int n, int wanted, int cplx, int mapped)
 {
     GpusolverContext *c = &solver_ctx;
-    int result, info = 0;
-    int64_t meig = 0;
-    double vl = 0.0, vu = 0.0;
-    cusolverEigRange_t range = n == maxn ? CUSOLVER_EIG_RANGE_ALL : CUSOLVER_EIG_RANGE_I;
-    result = solver_reserve((void **)&c->w, &c->w_bytes, sizeof(double)*(size_t)n);
+    const size_t width = cplx ? sizeof(OpenMXGpuComplex) : sizeof(double);
+    if (n < 0 || wanted < 0 || wanted > n) return -1;
+    if (!wanted) return 0;
+    if (!a || !w || (size_t)n > SIZE_MAX / width / (size_t)n) return -1;
+    int result = solver_bind(c);
     if (result) return result;
-    if (c->query_n != n || c->query_maxn != maxn || c->query_type != type) {
-        SOLVER_CHECK(cusolverDnXsyevdx_bufferSize(c->handle, NULL,
-            CUSOLVER_EIG_MODE_VECTOR, range, CUBLAS_FILL_MODE_LOWER, n, type,
-            d_A, n, &vl, &vu, 1, maxn, &meig, CUDA_R_64F, c->w, type,
-            &c->query_device_bytes, &c->query_host_bytes));
-        c->query_n = n;
-        c->query_maxn = maxn;
-        c->query_type = type;
-    }
-    result = solver_reserve(&c->work, &c->work_bytes, c->query_device_bytes);
-    if (result) return result;
-    if (c->query_host_bytes > c->host_bytes) {
-        void *p = realloc(c->host, c->query_host_bytes);
-        if (!p) return solver_error("host workspace allocation", 1);
-        c->host = p;
-        c->host_bytes = c->query_host_bytes;
-    }
-    SOLVER_CHECK(cusolverDnXsyevdx(c->handle, NULL, CUSOLVER_EIG_MODE_VECTOR,
-        range, CUBLAS_FILL_MODE_LOWER, n, type, d_A, n, &vl, &vu, 1, maxn,
-        &meig, CUDA_R_64F, c->w, type, c->work, c->query_device_bytes,
-        c->host, c->query_host_bytes, c->info));
-    SOLVER_CHECK(cudaMemcpyAsync(W, c->w, sizeof(double)*(size_t)maxn,
-        host_output ? cudaMemcpyDeviceToHost : cudaMemcpyDeviceToDevice, c->stream));
-    if (host_A) {
-        size_t width = type == CUDA_C_64F ? sizeof(cuDoubleComplex) : sizeof(double);
-        SOLVER_CHECK(cudaMemcpyAsync(host_A, d_A, width*(size_t)n*(size_t)maxn,
-                                     cudaMemcpyDeviceToHost, c->stream));
-    }
-    SOLVER_CHECK(cudaMemcpyAsync(&info, c->info, sizeof(info), cudaMemcpyDeviceToHost, c->stream));
-    SOLVER_CHECK(cudaStreamSynchronize(c->stream));
-    if (info == 0 && meig != maxn) return solver_error("eigenpair count", (int)meig);
-    return info;
-}
-
-static int solver_host(void *A, double *W, int n, int maxn, cudaDataType type)
-{
-    GpusolverContext *c = &solver_ctx;
-    size_t width = type == CUDA_C_64F ? sizeof(cuDoubleComplex) : sizeof(double);
-    int result;
-    if (n < 0 || maxn < 0 || maxn > n) return -1;
-    if (n == 0 || maxn == 0) return 0;
-    result = solver_init();
-    if (result) return result;
-    result = solver_reserve(&c->a, &c->a_bytes, width*(size_t)n*(size_t)n);
-    if (result) {
-        openmx_gpusolver_cache_release();
+    result = solve_request(c, a, w, n, wanted, cplx, mapped, width);
+    /* A serial end-of-calculation hook cannot drain a worker's cache. */
+    if (result
+#ifdef _OPENMP
+        || omp_in_parallel()
+#endif
+    ) {
+        (void)solver_release(c);
         return result;
     }
-    result = (int)cudaMemcpyAsync(c->a, A, width*(size_t)n*(size_t)n,
-                                  cudaMemcpyHostToDevice, c->stream);
-    if (result) {
-        openmx_gpusolver_cache_release();
-        return solver_error("matrix transfer", result);
-    }
-    /* Only the requested eigenvector columns are part of the contract. */
-    result = solver_run(c->a, W, n, maxn, type, 1, A);
-    if (result) openmx_gpusolver_cache_release();
-    else solver_trim();
-    return result;
+#if OPENMX_GPU_HIP
+    const size_t limit = openmx_gpusolver_cache_limit();
+#else
+    const size_t limit = openmx_env_mib_bytes_at(OPENMX_ENV_CUSOLVER_CACHE_MB, 64);
+#endif
+    if (c->a_bytes + c->w_bytes + c->work_bytes + c->host_bytes > limit) solver_clear_buffers(c);
+    return 0;
 }
 
-int32_t gpusolver_Syevdx(double *A, double *W, int32_t m, int32_t MaxN)
+int gpusolver_Syevdx(double *a, double *w, int n, int wanted)
 {
-    return solver_host(A, W, m, MaxN, CUDA_R_64F);
+    return solver_solve(a, w, n, wanted, 0, 0);
 }
 
-int32_t gpusolver_Syevdx_Complex(dcomplex *A, double *W, int32_t m, int32_t MaxN)
+int gpusolver_Syevdx_Complex(dcomplex *a, double *w, int n, int wanted)
 {
-    return solver_host(A, W, m, MaxN, CUDA_C_64F);
+    return solver_solve(a, w, n, wanted, 1, 0);
 }
 
-int32_t gpusolver_Syevdx_openacc(double *A, double *W, int32_t m, int32_t MaxN)
+#if OPENMX_GPU_HIP
+int gpusolver_Syevdx_openmp(double *a, double *w, int n, int wanted)
 {
+    return solver_solve(a, w, n, wanted, 0, 1);
+}
+
+int gpusolver_Syevdx_Complex_openmp(dcomplex *a, double *w, int n, int wanted)
+{
+    return solver_solve(a, w, n, wanted, 1, 1);
+}
+#else
+int gpusolver_Syevdx_openacc(double *a, double *w, int n, int wanted)
+{
+    if (n < 0 || wanted < 0 || wanted > n) return -1;
+    if (!wanted) return 0;
+    if (!a || !w) return -1;
     int result;
-    if (m < 0 || MaxN < 0 || MaxN > m) return -1;
-    if (m == 0 || MaxN == 0) return 0;
-    result = solver_init();
-    if (result) return result;
-    /* Establish dependency on any outstanding OpenACC producer before the
-       independent nonblocking cuSOLVER stream accesses its data. */
     acc_wait_all();
-#pragma acc data present(A[0:(size_t)m*m], W[0:MaxN])
-#pragma acc host_data use_device(A, W)
+#pragma acc data present(a[0:(size_t)n*n], w[0:wanted])
+#pragma acc host_data use_device(a, w)
     {
-        result = solver_run(A, W, m, MaxN, CUDA_R_64F, 0, NULL);
+        result = solver_solve(a, w, n, wanted, 0, 1);
     }
-    if (result) openmx_gpusolver_cache_release();
-    else solver_trim();
     return result;
 }
 
-int32_t gpusolver_Syevdx_Complex_openacc(dcomplex *A, double *W, int32_t m, int32_t MaxN)
+int gpusolver_Syevdx_Complex_openacc(dcomplex *a, double *w, int n, int wanted)
 {
+    if (n < 0 || wanted < 0 || wanted > n) return -1;
+    if (!wanted) return 0;
+    if (!a || !w) return -1;
     int result;
-    if (m < 0 || MaxN < 0 || MaxN > m) return -1;
-    if (m == 0 || MaxN == 0) return 0;
-    result = solver_init();
-    if (result) return result;
     acc_wait_all();
-#pragma acc data present(A[0:(size_t)m*m], W[0:MaxN])
-#pragma acc host_data use_device(A, W)
+#pragma acc data present(a[0:(size_t)n*n], w[0:wanted])
+#pragma acc host_data use_device(a, w)
     {
-        result = solver_run(A, W, m, MaxN, CUDA_C_64F, 0, NULL);
+        result = solver_solve(a, w, n, wanted, 1, 1);
     }
-    if (result) openmx_gpusolver_cache_release();
-    else solver_trim();
     return result;
 }
 
-int32_t gpusolver_Syevdx_Complex_openacc_cached(dcomplex *A, double *W, int32_t m, int32_t MaxN)
+int gpusolver_Syevdx_Complex_openacc_cached(dcomplex *a, double *w, int n, int wanted)
 {
-    return gpusolver_Syevdx_Complex_openacc(A, W, m, MaxN);
+    return gpusolver_Syevdx_Complex_openacc(a, w, n, wanted);
 }
+#endif

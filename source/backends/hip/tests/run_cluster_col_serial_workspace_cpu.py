@@ -7,6 +7,7 @@ turn barrier, preserves cached host eigenvectors, handles cached overlaps and
 both assembly routes, and leaves non-MI300A release behavior unchanged.
 This is a lifetime/dispatch check, not GPU numerical or performance validation.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -184,7 +185,7 @@ def main():
     parser.add_argument('--cc', default=os.environ.get('CC', 'cc'))
     parser.add_argument('--sanitize', action='store_true')
     args = parser.parse_args()
-    source = (ROOT / 'source/Cluster_DFT_Col.c').read_text()
+    source = native_source(ROOT / 'source/Cluster_DFT_Col.c', "HIP")
     names = ('ClusterCol_ReleaseSerialSolverWorkspaces', 'ClusterCol_GpuSolverRootDenseSerialPath')
     harness = '\n'.join([PREFIX, *(function(source, name) for name in names), MAIN])
     checks = 0

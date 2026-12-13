@@ -6,6 +6,7 @@ allocations. Numerical OTF layouts have a separate oracle in the plan tests;
 this fixture checks calculation/device isolation, partial residency, failure
 rollback, non-building probes and destruction without input arrays or MPI.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -68,9 +69,8 @@ def main():
         'SetH_OTF_HostAlloc', 'SetH_OTF_HostFree', 'SetH_OTF_FreePlan',
         'SetH_OTF_ReleasePlans', 'SetH_OTF_EnsureStatic', 'SetH_OTF_KindBatchBytes', 'SetH_OTF_GetPlan']
     for backend in ['cuda', 'hip'] if args.backend == 'both' else [args.backend]:
-        path = ROOT / ('source/Set_Hamiltonian.c' if backend == 'cuda' else
-            'source/backends/hip/src/Set_Hamiltonian.c')
-        source = path.read_text()
+        path = ROOT / 'source/Set_Hamiltonian.c'
+        source = native_source(path, backend)
         bodies = [function(source, name) for name in common + (cuda if backend == 'cuda' else hip)]
         prototypes = '\n'.join(body[:body.index('{')].rstrip() + ';' for body in bodies)
         generated = declarations(source, backend) + '\n' + prototypes + '\n' + '''

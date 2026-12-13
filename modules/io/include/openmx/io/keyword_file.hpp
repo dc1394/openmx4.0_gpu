@@ -8,10 +8,7 @@
 // records its own error count and messages; KeywordFiles is the nesting model
 // of the original application (a stack of files, the top one answering, one
 // error counter reset by each open).  No global state, no process exit, no
-// MPI.  The lookup rules, the accepted spellings, the sscanf-based number
-// parsing and the error texts are those of OpenMX's Inputtools.c
-// (Hiori Kino), including its quirks, so the application reads its inputs
-// unchanged; see README.md for the few deliberate differences.
+// MPI. See README.md for differences from OpenMX's Inputtools.c (Hiori Kino).
 
 #include <cstdio>
 #include <optional>
@@ -119,12 +116,12 @@ public:
   KeywordFile* current() noexcept { return files_.empty() ? nullptr : &files_.back(); }
   const KeywordFile* current() const noexcept { return files_.empty() ? nullptr : &files_.back(); }
   int error_count() const noexcept;
+  // All diagnostics in the current top-level input and its nested files.
+  int total_errors() const noexcept;
   // Messages of the stack itself (open failures), not of the files.
   const std::vector<std::string>& messages() const noexcept { return messages_; }
 
 private:
-  int total_errors() const noexcept;
-
   int capacity_;
   std::FILE* diagnostics_;
   std::vector<KeywordFile> files_;

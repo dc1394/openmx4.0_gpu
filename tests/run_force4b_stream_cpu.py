@@ -13,6 +13,7 @@ Run from any directory with Python 3 and a C compiler, for example:
 All generated files live in a TemporaryDirectory; all C fixtures are freed.
 """
 
+from native_source import native_source
 from pathlib import Path
 import os
 import re
@@ -98,6 +99,7 @@ typedef int MPI_Comm;
 #define MPI_SUM 0
 #define GPUSOLVER 6
 #define cudaSuccess 0
+#define OPENMX_GPU_SUCCESS cudaSuccess
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -142,7 +144,9 @@ static void acc_free(void* ptr)
     if (ptr != NULL) device_live--;
     free(ptr);
 }
+#define Force_upload acc_memcpy_to_device
 static void acc_memcpy_to_device(void* dst, void* src, size_t n) { memcpy(dst, src, n); }
+#define Force_download acc_memcpy_from_device
 static void acc_memcpy_from_device(void* dst, void* src, size_t n) { memcpy(dst, src, n); }
 static int Force_collective_env_flag(const char* name, int default_value, int comm)
 {
@@ -415,7 +419,7 @@ def make_harness(source: str) -> str:
 
 def main() -> int:
     try:
-        harness = make_harness((ROOT / "source" / "Force.c").read_text())
+        harness = make_harness(native_source(ROOT / "source" / "Force.c"))
         compiler = shlex.split(os.environ.get("CC", "cc"))
         if not compiler:
             raise ValueError("CC must name a C compiler")

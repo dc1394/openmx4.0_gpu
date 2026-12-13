@@ -6,6 +6,7 @@ neighbor images, partial charges, multiple rank slices and OpenMP thread counts.
 A sparse virtual mapping checks row offsets beyond INT_MAX without 16 GiB RAM.
 """
 
+from native_source import native_source
 import os
 from pathlib import Path
 import shlex
@@ -187,7 +188,7 @@ int main(void)
 
 
 def main() -> None:
-    source = (ROOT / "source/Cluster_DFT_Col.c").read_text()
+    source = native_source(ROOT / "source/Cluster_DFT_Col.c")
     helper = extract_helper(source, "ClusterCol_AccumulateDM_CPU")
     with tempfile.TemporaryDirectory(prefix="openmx-cluster-dm-") as tmp:
         cfile, binary = Path(tmp) / "check.c", Path(tmp) / "check"

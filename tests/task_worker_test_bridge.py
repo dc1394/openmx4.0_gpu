@@ -66,7 +66,7 @@ inline int OpenMXGpuMemcpy(void *out,const void *in,size_t n,int kind){return op
 ''')
     c_object=folder/'task_controller_test.o'
     worker_object=folder/'task_worker_test.o'
-    compile_c=list(command)
+    compile_c=[arg for arg in command if not str(arg).endswith(".o")]
     compile_c[compile_c.index('-o')+1]=str(c_object)
     compile_c+=['-c']
     subprocess.run(compile_c,**kwargs)

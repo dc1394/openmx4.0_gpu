@@ -4,6 +4,7 @@
 No MPI, HIP library or GPU is required. The cold mock rejects every HIP
 operation with hipErrorNoDevice, reproducing CPU runs with hidden devices.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -26,11 +27,8 @@ import unittest
 
 def default_source():
     base = Path(__file__).resolve().parents[1]
-    for candidate in (base / 'src/Band_DFT_NonCol.c',
-                      base / 'source/Band_DFT_NonCol.c'):
-        if candidate.is_file():
-            return candidate
-    return base / 'src/Band_DFT_NonCol.c'
+    staged = base / 'source/Band_DFT_NonCol.c'
+    return staged if staged.is_file() else base.parents[1] / 'Band_DFT_NonCol.c'
 
 
 def function(text, name, optional=False):
@@ -209,7 +207,7 @@ class CleanupTest(unittest.TestCase):
             directory = Path(temporary)
             source = directory / 'check.c'
             binary = directory / 'check'
-            text = isolate_native_resources(SOURCE.read_text(), 'HIP')
+            text = isolate_native_resources(native_source(SOURCE, "HIP"), 'HIP')
             fixture = MOCK + production(text) + DRIVER
             fixture = fixture.replace('BandNonCol_dense_gpu_workspace', 'state->dense_gpu_workspace')
             source.write_text(explicit_state_fixture_calls(fixture, text, 'BandNonColState'))

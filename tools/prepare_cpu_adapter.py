@@ -11,6 +11,29 @@ from pathlib import Path
 import re
 
 
+# An int can be a status (zero is success) or a handled flag / count.
+# Require a decision when a new device entry point joins the CPU build.
+UNAVAILABLE_STATUS = {
+    'Set_Hamiltonian_Cuda_Density_Range', 'Set_Hamiltonian_Cuda_Density_FP64_Range',
+    'Set_Hamiltonian_Cuda_Density', 'Set_Hamiltonian_Cuda_Density_FP64',
+    'Set_Hamiltonian_Cuda_MatrixElements', 'Set_Hamiltonian_Cuda_StreamRun',
+    'openmx_mgpuRefineProject', 'openmx_mgpuRefineUpdate',
+}
+UNAVAILABLE_ZERO = {
+    'openmx_gemmul8ZgemmEnabled', 'openmx_gemmul8DgemmEnabled', 'openmx_gpu_physical_uuid',
+    'openmx_mgpu_scope_enter', 'openmx_mgpu_scope_active', 'openmx_mgpu_pool_devices',
+    'openmx_mgpu_scope_devices', 'openmx_mgpu_band_group', 'openmx_mgpu_band_used_gpus',
+    'openmx_mgpu_solve_device_try', 'openmx_mgpu_solve_host_result_try',
+    'openmx_mgpu_dispatch_dgemm', 'openmx_mgpu_dispatch_zgemm', 'openmx_mgpu_host_required',
+    'openmx_mgpu_multi_node', 'openmx_mgpu_gpu_limit', 'openmx_mgpu_host_precheck',
+    'openmx_mgpu_host_plan', 'openmx_mgpu_host_solve', 'openmx_mgpu_host_dgemm',
+    'openmx_mgpu_host_zgemm', 'openmx_mgpuGemmInWorker', 'openmx_mgpuDgemmHostTry',
+    'openmx_mgpuZgemmHostTry', 'openmx_mgpuDgemmTry', 'openmx_mgpuZgemmTry',
+    'openmx_gpu_transform', 'openmx_gpu_spinor', 'openmx_gpu_scatter',
+    'openmx_gpu_dm_entries', 'openmx_gpu_dm_try_entries',
+}
+
+
 def prepare(paths):
     result = ['// Generated from the canonical native GPU C interfaces.\n',
               '#include <cstddef>\n#include <cstdint>\n#include <cstring>\n',
@@ -53,10 +76,16 @@ def prepare(paths):
                 body = 'return cudaErrorNoDevice;'
             elif kind == 'openmx_mgpu_scope_state':
                 body = 'return {};'
-            elif name.startswith('Set_Hamiltonian_Cuda_'):
-                # These CUDA launchers use zero for success; one declines.
-                body = 'return 1;'
-            elif kind in ('int', 'long long', 'size_t', 'std::size_t'):
+            elif kind == 'int':
+                if name in UNAVAILABLE_STATUS:
+                    body = 'return 1;'
+                elif name in UNAVAILABLE_ZERO:
+                    body = 'return 0;'
+                elif name == 'openmx_mgpuRefineRelease':
+                    body = 'return p != nullptr;'
+                else:
+                    raise ValueError(f'unknown device status convention: {name}')
+            elif kind in ('long long', 'size_t', 'std::size_t'):
                 body = 'return 0;'
             else:
                 raise ValueError(f'unsupported accelerator return type: {kind} {name}')

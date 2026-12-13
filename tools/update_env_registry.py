@@ -136,7 +136,7 @@ def source_files(source, include_hip=True):
                   if p.suffix in (".c", ".cu", ".cpp", ".h") and not p.name.startswith("openmx_env"))
 
 
-def scan_sources(source, include_hip=True):
+def scan_sources(source, include_hip=True, backend=None):
     """name -> {"kinds": set, "files": set, "fallbacks": set of expression texts}"""
     usage = {}
     registry = parse_registry(REGISTRY.read_text()) if REGISTRY.is_file() else {}
@@ -164,6 +164,9 @@ def scan_sources(source, include_hip=True):
 
     for path in source_files(source, include_hip):
         text = path.read_text(errors="replace")
+        if backend and path.suffix == ".c" and "OPENMX_GPU_" in text:
+            from native_source import select_backend
+            text = select_backend(text, backend)
         for m in re.finditer(r'\bopenmx_env_(flag|long|ulong|double|mib_bytes)?_?at\s*\(', text):
             accessor = m.group(1) or ""
             arguments = call_arguments(text, m.end())

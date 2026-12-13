@@ -28,6 +28,7 @@ Run from the repository root (one GPU process at a time, < 100 MiB of
 device memory, a few seconds):
   python3 source/backends/hip/tools/check_density_local_run_hip.py [--hipcc HIPCC] [--clang CLANG] [--arch gfx1200]
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -266,7 +267,7 @@ def main():
     parser.add_argument("--compile-only", action="store_true", help="compile and link without a GPU")
     args = parser.parse_args()
 
-    source = (ROOT / "source/backends/hip/src/Set_Density_Grid_GPU.c").read_text()
+    source = native_source(ROOT / "source/Set_Density_Grid_GPU.c", "HIP")
     header = (ROOT / "source/openmx_common.h").read_text().replace("\r", "")
     decl_start = source.index("/* set_hamiltonian_hip.cu */")
     decl_end = source.index("static void SDG_local_delete_device(", decl_start)

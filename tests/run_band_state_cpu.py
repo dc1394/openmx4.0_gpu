@@ -5,6 +5,7 @@ Compile the complete production POD, constructor, callback adapters, refinement
 controls and the transitive deep cleanup functions without rewriting them.
 OpenACC/OpenMP transfers and other modules' workspace pools are not executed.
 """
+from native_source import native_source
 import argparse
 import os
 from pathlib import Path
@@ -61,10 +62,10 @@ def main():
         c_objects = compile_c_objects(folder, ROOT / 'source/openmx_env.c', ROOT / 'source/openmx_precision.c')
         for backend in ['cuda', 'hip']:
             base = ROOT / ('source' if backend == 'cuda' else 'source/backends/hip')
-            source = base / (module + '.c' if backend == 'cuda' else 'src/' + module + '.c')
+            source = ROOT / 'source' / (module + '.c')
             header = base / ('eigen_refine_gpu.h' if backend == 'cuda' else 'include/eigen_refine_gpu.h')
             refine = base / ('eigen_refine_gpu.c' if backend == 'cuda' else 'src/eigen_refine_gpu.cu')
-            text, sdk_header = source.read_text(), header.read_text()
+            text, sdk_header = native_source(source, backend), header.read_text()
             sdk_types = '\n'.join(pod(sdk_header, name) for name in
                 ['EigenRefineDevice', 'EigenRefineState', 'EigenRefineProblem', 'EigenRefineReport'])
             bodies = cleanup_functions(text, prefix, module)

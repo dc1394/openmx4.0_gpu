@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compare actual HNL/core-hole call sites in both backends with frozen traces."""
+from native_source import native_source
 import os
 from pathlib import Path
 import re
@@ -31,9 +32,9 @@ with tempfile.TemporaryDirectory(prefix="openmx-force-traces-") as directory:
     tmp = Path(directory)
     (tmp / "mpi.h").write_text("#pragma once\nstatic inline int MPI_Abort(int comm,int code) "
                                "{(void)comm;(void)code;abort();}\n")
-    for backend, path in (("cuda", "source/Force.c"), ("hip", "source/backends/hip/src/Force.c")):
+    for backend in ("cuda", "hip"):
         for name in ("Force_HNL", "Force_CoreHole"):
-            body = production_function((ROOT / path).read_text(), name)
+            body = production_function(native_source(ROOT / "source/Force.c", backend), name)
             calls = re.findall(r'OpenMX_ForceSpinTrace\([^;]*;', body)
             assert len(calls) == 13, (backend, name, len(calls))
             production = ("static void production_trace(int number) {\n"

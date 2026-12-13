@@ -19,6 +19,7 @@ frees every entry, and the collinear restore sizes the device buffers
 --cc (or CC) and CFLAGS select the compiler, --sanitize adds ASan/UBSan.
 """
 
+from native_source import sdk_source
 import argparse
 import os
 from pathlib import Path
@@ -286,8 +287,8 @@ int main(void)
 
 
 def make_harness():
-    nc = isolate_native_resources((ROOT / "source/Band_DFT_NonCol.c").read_text(), "HIP")
-    col = isolate_native_resources((ROOT / "source/Band_DFT_Col.c").read_text(), "HIP")
+    nc = isolate_native_resources(sdk_source(ROOT / "source/Band_DFT_NonCol.c", "HIP"), "HIP")
+    col = isolate_native_resources(sdk_source(ROOT / "source/Band_DFT_Col.c", "HIP"), "HIP")
     prefix = PREFIX.replace("static int BandCol_mgpu_host_dense=0;", "")
     prefix = prefix.replace("static dcomplex *BandCol_host_s;", "")
     prefix = prefix.replace("static void BandCol_HostEnsure(int n){(void)n;CHECK(0);}", "")

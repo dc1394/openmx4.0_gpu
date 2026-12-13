@@ -8,6 +8,7 @@ host arrays), plus the Voronoi orbital evaluator. Guard NaNs and poisoned scratc
 and use of uninitialized angular data. Values and gradients are compared with
 an independent Hermite reference. CC/CFLAGS and --valgrind are supported.
 """
+from native_source import native_source
 import os
 from pathlib import Path
 import shlex
@@ -28,7 +29,7 @@ def function(source, name):
     return source[start:end]
 
 
-source = (ROOT / "source/Set_Orbitals_Grid.c").read_text()
+source = native_source(ROOT / "source/Set_Orbitals_Grid.c")
 functions = function(source, "static void SOG_point_eval(")
 for filename in ("Get_Orbitals.c", "Get_Cnt_Orbitals.c", "Get_dOrbitals.c", "Get_Cnt_dOrbitals.c"):
     text = (ROOT / "source" / filename).read_text()
@@ -52,7 +53,7 @@ for index in range(2):
     for(i=0;i<28;i++) AF[i]=NAN;
 ''' + inline + "\n}\n"
 
-force = (ROOT / "source/Force.c").read_text()
+force = native_source(ROOT / "source/Force.c")
 force_start = force.index("/* start: direct inlining of Get_dOrbitals_work */")
 force_end = force.index("/* end: direct inlining of Get_dOrbitals_work */", force_start)
 functions += "\nstatic void inline_force(int Cwan, double dx, double dy, double dz, " \
