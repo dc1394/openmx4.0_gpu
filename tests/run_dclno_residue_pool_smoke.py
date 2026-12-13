@@ -19,7 +19,6 @@ def main():
     parser.add_argument("--sanitize", action="store_true")
     parser.add_argument("--core-library", type=Path, default=os.environ.get("OPENMX_CORE_LIBRARY"))
     args = parser.parse_args()
-    bounded_stack()
     if args.sanitize:
         os.environ["OPENMX_TEST_SANITIZERS"] = "ON"
     library = args.core_library
@@ -39,7 +38,7 @@ def main():
             "-I" + str(ROOT / "core/include"), "-x", "c", str(ROOT / "tests/dclno_residue_pool.c"),
             "-x", "none", str(library), "-Wl,-rpath," + str(library.parent), "-o", str(executable)
         ], check=True)
-        subprocess.run([str(executable)], check=True)
+        subprocess.run([str(executable)], check=True, preexec_fn=bounded_stack)
 
 
 if __name__ == "__main__":

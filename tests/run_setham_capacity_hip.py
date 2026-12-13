@@ -115,6 +115,8 @@ def main():
     env["OMP_TARGET_OFFLOAD"] = "MANDATORY"
     env.setdefault("OMP_NUM_THREADS", "1")
     env.setdefault("HSA_OVERRIDE_CPU_AFFINITY_DEBUG", "0")
+    # Use the ROCm OpenMP runtime even when oneAPI precedes it in LIBRARY_PATH.
+    env["LIBRARY_PATH"] = os.pathsep.join(filter(None, (str(args.rocm / "llvm/lib"), env.get("LIBRARY_PATH"))))
     env["LD_LIBRARY_PATH"] = str(args.rocm / "llvm/lib") + ":" + str(args.rocm / "lib") + ":" + env.get("LD_LIBRARY_PATH", "")
     with tempfile.TemporaryDirectory(prefix="openmx-hip-capacity-h-") as directory:
         folder = Path(directory)

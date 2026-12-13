@@ -9,11 +9,15 @@ import sys
 
 def bounded_stack():
     # An unlimited Linux stack can overlap ASan's shadow address range.
-    _, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    # Darwin can reject setrlimit even for a stack already bounded by CI.
+    if not sys.platform.startswith('linux'):
+        return
+    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
     limit = 8 * 1024 * 1024
     if hard != resource.RLIM_INFINITY:
         limit = min(limit, hard)
-    resource.setrlimit(resource.RLIMIT_STACK, (limit, hard))
+    if soft == resource.RLIM_INFINITY or soft > limit:
+        resource.setrlimit(resource.RLIMIT_STACK, (limit, hard))
 
 
 def compiler_command(language, compiler=None):
