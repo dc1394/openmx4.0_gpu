@@ -209,10 +209,6 @@ static void Unfolding_Bands_Col(const OpenMXChemicalPotentials *chemical,
   set_atv_for_conceptual_cell(unfold_abc,unfold_origin,unfold_mapN2n);
 
   if (exitcode==1) {
-    for (i=0; i<3; i++) free(unfold_abc[i]); free(unfold_abc);
-    free(unfold_origin);
-    free(unfold_mapN2n);
-    for (i=0; i<unfold_Nkpoint+1; i++) free(unfold_kpoint[i]); free(unfold_kpoint);
     return;
   }
 
@@ -1185,46 +1181,18 @@ static void Unfolding_Bands_Col(const OpenMXChemicalPotentials *chemical,
   free_KGrids();
   free_kpath(); // set kpath and kname
 
-  free(unfold_mapN2n);
-  free(unfold_origin);
   free(np);
   free(num_mapn2N);
   free(count_k4S);
   free(K);
 
   for (j=0; j<natom; j++) free(mapn2N[j]);free(mapn2N);
-  for (i=0; i<3; i++) free(unfold_abc[i]); free(unfold_abc);
   for (j=0; j<atomnum; j++) free(kj_v[j]); free(kj_v);
   for (i=0; i<Nthrds; i++) for (j=0; j<atomnum; j++) free(tmp_weight[i][j]);
   for (i=0; i<Nthrds; i++) free(tmp_weight[i]); free(tmp_weight);
   for (i=0; i<atomnum; i++) free(weight[i]); free(weight);
 
   free(Norbperatom);
-  for (i=0; i<unfold_Nkpoint+1; i++) free(unfold_kpoint[i]); free(unfold_kpoint);
-  for (i=0; i<(unfold_Nkpoint+1); i++){
-    free(unfold_kpoint_name[i]);
-  }
-  free(unfold_kpoint_name);
-
-  /* free UnfoldBand parameters allocated in Input_std.c */
-  if( UnfoldBand_path_flag == 1 ){
-    free(UnfoldBand_N_perpath);
-    for (i=0; i<(UnfoldBand_Nkpath+1); i++){
-      for (j=0; j<3; j++){
-        free(UnfoldBand_kpath[i][j]);
-      }
-      free(UnfoldBand_kpath[i]);
-    }
-    free(UnfoldBand_kpath);
-
-    for (i=0; i<(UnfoldBand_Nkpath+1); i++){
-      for (j=0; j<3; j++){
-        free(UnfoldBand_kname[i][j]);
-      }
-      free(UnfoldBand_kname[i]);
-    }
-    free(UnfoldBand_kname);
-  }
 
   free(array_kloopi);
   free(array_kloopj);
@@ -1415,10 +1383,6 @@ static void Unfolding_Bands_NonCol(const OpenMXChemicalPotentials *chemical,
   set_atv_for_conceptual_cell(unfold_abc,unfold_origin,unfold_mapN2n);
 
   if (exitcode==1) {
-    for (i=0; i<3; i++) free(unfold_abc[i]); free(unfold_abc);
-    free(unfold_origin);
-    free(unfold_mapN2n);
-    for (i=0; i<unfold_Nkpoint+1; i++) free(unfold_kpoint[i]); free(unfold_kpoint);
     free(a);
     free(b);
     free(c);
@@ -2397,15 +2361,12 @@ static void Unfolding_Bands_NonCol(const OpenMXChemicalPotentials *chemical,
   free_KGrids();
   free_kpath(); // set kpath and kname
 
-  free(unfold_mapN2n);
-  free(unfold_origin);
   free(np);
   free(num_mapn2N);
   free(count_k4S);
   free(K);
 
   for (j=0; j<natom; j++) free(mapn2N[j]);free(mapn2N);
-  for (i=0; i<3; i++) free(unfold_abc[i]); free(unfold_abc);
   for (j=0; j<atomnum; j++) free(kj_v[j]); free(kj_v);
   for (j=0; j<atomnum; j++) free(kj_v1[j]); free(kj_v1);
   for (i=0; i<Nthrds; i++) for (j=0; j<atomnum; j++) free(tmp_weight[i][j]);
@@ -2414,31 +2375,6 @@ static void Unfolding_Bands_NonCol(const OpenMXChemicalPotentials *chemical,
   //for (i=0; i<atomnum; i++) free(weight1[i]); free(weight1);
 
   free(Norbperatom);
-  for (i=0; i<unfold_Nkpoint+1; i++) free(unfold_kpoint[i]); free(unfold_kpoint);
-  for (i=0; i<(unfold_Nkpoint+1); i++){
-    free(unfold_kpoint_name[i]);
-  }
-  free(unfold_kpoint_name);
-
-  /* free UnfoldBand parameters allocated in Input_std.c */
-  if( UnfoldBand_path_flag == 1 ){
-    free(UnfoldBand_N_perpath);
-    for (i=0; i<(UnfoldBand_Nkpath+1); i++){
-      for (j=0; j<3; j++){
-        free(UnfoldBand_kpath[i][j]);
-      }
-      free(UnfoldBand_kpath[i]);
-    }
-    free(UnfoldBand_kpath);
-
-    for (i=0; i<(UnfoldBand_Nkpath+1); i++){
-      for (j=0; j<3; j++){
-        free(UnfoldBand_kname[i][j]);
-      }
-      free(UnfoldBand_kname[i]);
-    }
-    free(UnfoldBand_kname);
-  }
   free(array_kloopi);
   free(array_kloopj);
 

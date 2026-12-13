@@ -46,7 +46,7 @@ static void Set_Hamiltonian_OTF_ReleaseDevice(OpenMXHamiltonianGpuState *hamilto
     if (st->d_gla != NULL) hipFree(st->d_gla);
     if (st->d_cla != NULL) hipFree(st->d_cla);
     if (st->d_mgla != NULL) hipFree(st->d_mgla);
-    if (have_device) (void)hipGetLastError();
+    if (have_device) openmx_gpu_consume_oom();
     free(st->atom_sph);
     memset(st, 0, sizeof(*st));
     OpenMX_GridDeviceLeave(previous);
@@ -150,9 +150,9 @@ static int Set_Hamiltonian_OTF_Ensure(OpenMXHamiltonianGpuState *hamiltonian_sta
             mgla[base + (size_t)Nc] = MGridListAtom[Mc_AN][Nc];
         }
     }
-    if (hipMalloc((void **)&st->d_gla, sizeof(int) * (st->sph_total ? st->sph_total : 1)) != hipSuccess ||
-        hipMalloc((void **)&st->d_cla, sizeof(int) * (st->sph_total ? st->sph_total : 1)) != hipSuccess ||
-        hipMalloc((void **)&st->d_mgla, sizeof(int) * (st->sph_total ? st->sph_total : 1)) != hipSuccess ||
+    if (OpenMXGpuMalloc((void **)&st->d_gla, sizeof(int) * (st->sph_total ? st->sph_total : 1)) != hipSuccess ||
+        OpenMXGpuMalloc((void **)&st->d_cla, sizeof(int) * (st->sph_total ? st->sph_total : 1)) != hipSuccess ||
+        OpenMXGpuMalloc((void **)&st->d_mgla, sizeof(int) * (st->sph_total ? st->sph_total : 1)) != hipSuccess ||
         hipMemcpy(st->d_gla, gla, sizeof(int) * st->sph_total, hipMemcpyHostToDevice) != hipSuccess ||
         hipMemcpy(st->d_cla, cla, sizeof(int) * st->sph_total, hipMemcpyHostToDevice) != hipSuccess ||
         hipMemcpy(st->d_mgla, mgla, sizeof(int) * st->sph_total, hipMemcpyHostToDevice) != hipSuccess)
@@ -168,6 +168,7 @@ done:
     return ok;
 }
 
+#include "openmx_gpu_probe_lock.h"
 #define SETH_OTF_ALIGN(x) (((x) + (size_t)255) & ~(size_t)255)
 
 /* The free-memory test and the allocation of an on-the-fly arena as one
@@ -177,21 +178,18 @@ done:
    reserve.  NULL when the device has no room (or the allocation fails). */
 static void *SetH_OTF_LockedAlloc(size_t bytes, size_t reserve, size_t *free_out)
 {
-    char path[64];
-    int fd;
+    unsigned char uuid[16];
+    int fd, device = -1;
     void *p = NULL;
     size_t free_bytes = 0, total_bytes = 0;
 
-    snprintf(path, sizeof(path), "/tmp/.openmx_gpu_probe.%ld", (long)getuid());
-    fd = open(path, O_CREAT | O_RDWR, 0600);   /* closed right after the lock */
-    if (0 <= fd) {
-        while (flock(fd, LOCK_EX) != 0 && errno == EINTR);
-    }
-    if (hipMemGetInfo(&free_bytes, &total_bytes) == hipSuccess &&
+    fd = hipGetDevice(&device)==hipSuccess
+        ? openmx_gpu_probe_lock_for(openmx_gpu_physical_uuid(device,uuid) ? uuid : NULL) : -1;
+    if (fd >= 0 && OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) == hipSuccess &&
         reserve <= free_bytes && bytes <= free_bytes - reserve) {
-        if (hipMalloc(&p, bytes) != hipSuccess) p = NULL;
+        if (OpenMXGpuMalloc(&p, bytes) != hipSuccess) p = NULL;
     }
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     if (0 <= fd) {
         (void)flock(fd, LOCK_UN);
         (void)close(fd);
@@ -337,7 +335,7 @@ static void *SetH_OTF_HostAlloc(OpenMXHamiltonianGpuState *hamiltonian_state, si
             hamiltonian_state->pinned_bytes += bytes;
             return p;
         }
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         p = NULL;
     }
     return malloc(bytes);
@@ -349,7 +347,7 @@ static void SetH_OTF_HostFree(OpenMXHamiltonianGpuState *hamiltonian_state, void
     if (bytes == 0) bytes = 1;
     if (pinned) {
         (void)hipHostFree(p);
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         hamiltonian_state->pinned_bytes = (bytes <= hamiltonian_state->pinned_bytes) ? hamiltonian_state->pinned_bytes - bytes : 0;
     }
     else free(p);
@@ -821,7 +819,7 @@ done:
     }
     if (arena != NULL) hipFree(arena);   /* d_vgrid lies inside */
     if (st->central_orbitals && !st->central_ready) SetH_OTF_DropCentral(st);
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     if (!SetH_OTF_PlanCacheEnabled()) SetH_OTF_FreePlan(hamiltonian_state, &hamiltonian_state->plans[0]);
     return ok;
 }

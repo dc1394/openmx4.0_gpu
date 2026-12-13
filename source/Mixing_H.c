@@ -1868,7 +1868,7 @@ static OpenMXGpuError MixH_TryDeviceMalloc(void **ptr, size_t bytes)
   for (int attempt = 0; attempt < 8; attempt++) {
     err = OpenMXGpuMalloc(ptr, bytes);
     if (err == OPENMX_GPU_SUCCESS) return OPENMX_GPU_SUCCESS;
-    (void)OpenMXGpuGetLastError();
+    if (err!=OPENMX_GPU_OUT_OF_MEMORY) break;
 
     double wait_time = drand48() * WAITTIME;
     double start_time = MPI_Wtime();
@@ -2370,7 +2370,7 @@ static int MixH_Worker(void *opaque,int worker,int phase)
   MixH_GpuShard *s=state->shard+worker;
   if (w->mode==MIXH_ALLOCATE && phase==OPENMX_GPU_WORKER_PREPARE) {
     if (OpenMX_Resource_GpuMalloc(state->resources,(void**)&s->base,s->bytes)!=OPENMX_GPU_SUCCESS) {
-      (void)OpenMXGpuGetLastError();s->base=NULL;return 0;
+      openmx_gpu_consume_oom();s->base=NULL;return 0;
     }
   }
   if (phase!=OPENMX_GPU_WORKER_EXECUTE) return 1;

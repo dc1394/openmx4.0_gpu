@@ -3,6 +3,7 @@
 
 #include <cstring>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -27,7 +28,10 @@ openmx::io::KeywordFile* top(OpenMXKeywordFiles* files) noexcept
 std::vector<openmx::io::Choice> choices_of(int count, const char* const* texts, const int* values)
 {
   std::vector<openmx::io::Choice> choices;
-  for (int i = 0; i < count; ++i) choices.push_back({texts[i], values[i]});
+  for (int i = 0; i < count; ++i) {
+    if (!texts[i]) throw std::invalid_argument("null choice");
+    choices.push_back({texts[i], values[i]});
+  }
   return choices;
 }
 

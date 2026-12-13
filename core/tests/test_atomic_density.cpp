@@ -65,9 +65,16 @@ void invalid()
     if(mode==8)fixture.quadrature.weights[0]=-1;
     if(mode==9)fixture.vps_radii[11]=0;
     if(mode==10)view.density.extent[0]=std::numeric_limits<std::size_t>::max();
-    if(mode==11)fixture.vps_radii[11]=std::numeric_limits<double>::max();
+    if(mode==11)fixture.vps_radii[11]=std::numeric_limits<double>::infinity();
     require(!openmx_core_atomic_hartree(&view,species,count,nodes,fixture.quadrature.weights.data(),error,sizeof error),"invalid Hartree call accepted");
     require(*error,"Hartree failure lost diagnostic");fixture.pristine();
+  }
+  {
+    Fixture fixture;auto view=fixture.view();char error[256];
+    fixture.vps_radii[11]=std::numeric_limits<double>::max();
+    require(openmx_core_atomic_hartree(&view,1,32,fixture.quadrature.nodes.data(),
+            fixture.quadrature.weights.data(),error,sizeof error),error);
+    require(std::isfinite(view.hartree_potential.values[11]),"far-field Hartree potential overflow");
   }
   char error[2]={'x','x'};
   require(!openmx_core_atomic_hartree(nullptr,0,0,nullptr,nullptr,error,2),"null Hartree request accepted");

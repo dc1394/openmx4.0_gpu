@@ -21,6 +21,9 @@ prefix=r'''
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#define OpenMXGpuMalloc hipMalloc
+#define OpenMXGpuMemcpy hipMemcpy
+#define openmx_gpu_consume_oom() ((void)hipGetLastError())
 #include <stdlib.h>
 #include <string.h>
 #include "openmx_gpu_workers.h"

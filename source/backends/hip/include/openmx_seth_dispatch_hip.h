@@ -2,7 +2,8 @@
 
 static int Set_Hamiltonian_OpenMP_Enabled(void)
 {
-    return scf_eigen_lib_flag == GPUSOLVER && openmx_env_flag_at(OPENMX_ENV_GPU, 1) &&
+    if (Zeeman_NCS_switch == 1 || Zeeman_NCO_switch == 1 || xmcd_calc == 1) return 0;
+    return scf_eigen_lib_flag == GPUSOLVER && openmx_env_flag_at(OPENMX_ENV_GPU, 1) && gpu_rank_device_usable() &&
            openmx_env_flag_at(OPENMX_ENV_SETHAM_BASE_GPU, !openmx_gpu_is_apu());
 }
 
@@ -62,7 +63,7 @@ static int Set_Hamiltonian_DeviceMemoryOK(size_t required_bytes, const char *whe
                 fflush(stderr);
             }
             else {
-                hip_err = hipMemGetInfo(&free_bytes, &total_bytes);
+                hip_err = OpenMXGpuMemGetInfo(&free_bytes, &total_bytes);
                 if (hip_err != hipSuccess) {
                     fprintf(stderr,
                             "Set_Hamiltonian: rank %d %s: failed to query HIP memory on device %d (%s); "
@@ -77,7 +78,7 @@ static int Set_Hamiltonian_DeviceMemoryOK(size_t required_bytes, const char *whe
         }
     }
 
-    MPI_Comm_split(node_comm, hip_ok ? hip_device : MPI_UNDEFINED, 0, &device_comm);
+    device_comm=openmx_gpu_device_group(node_comm,hip_ok ? hip_device : MPI_UNDEFINED,0);
     MPI_Comm_free(&node_comm);
 
     if (!use_device) {
@@ -148,14 +149,17 @@ static int Set_Hamiltonian_ME_CacheReusable(OpenMXHamiltonianGpuState *hamiltoni
     int ompdev, k;
 
     if (!c->ready || c->cnt_kind != Cnt_kind || c->t.pair_count <= 0) return 0;
-    if (!(c->t.meta_resident && c->t.nolg_resident && c->t.orbs0_resident && c->t.orbs1_resident)) return 0;
+    if (!c->t.meta_resident || (c->t.total_nolg && !c->t.nolg_resident) ||
+        (c->t.total_orbs0 && !c->t.orbs0_resident) || (c->t.total_orbs1 && !c->t.orbs1_resident)) return 0;
 
     ompdev = omp_get_default_device();
+    if (c->t.total_nolg && (!c->nolg_Nc || !omp_get_mapped_ptr(c->nolg_Nc,ompdev))) return 0;
     host[0] = c->pair_NO0;         host[1] = c->pair_NO1;          host[2] = c->pair_NOLG;
     host[3] = c->pair_h_offset;    host[4] = c->pair_nolg_offset;
     host[5] = c->pair_orbs0_offset; host[6] = c->pair_orbs1_offset;
     host[7] = c->orbs0buf;         host[8] = c->orbs1buf;
     for (k = 0; k < 9; k++) {
+        if ((k==7 && !c->t.total_orbs0) || (k==8 && !c->t.total_orbs1)) continue;
         if (host[k] == NULL || omp_get_mapped_ptr((void *)host[k], ompdev) == NULL) return 0;
     }
     return 1;

@@ -34,7 +34,7 @@ functions='\ntypedef struct OpenMXNativeResources OpenMXNativeResources;\nstatic
 functions+='int openmx_gpu_task_execute(MPI_Comm c,OpenMXGpuTask *t,int e,const char *l){if(!t->count)empty_dispatches++;return fixture_task_execute(c,t,e,l); }\n'
 for name in ('Force4BGpuItem','Force4BGpuContext','ForceHNLGpuContext'):functions+=typedef(s,name)+'\n'
 functions+='#include "openmx_core_force_recovery.h"\ntypedef OpenMXForceHnlRecoveryItem ForceHNLCapacityItem;\n'
-functions+='#define OpenMXGpuMemcpy hipMemcpy\n#define OPENMX_GPU_COPY_DEVICE_TO_HOST hipMemcpyDeviceToHost\n#define OPENMX_GPU_SUCCESS hipSuccess\n'
+functions+='#define OpenMXGpuGetDevice(p) (*(p)=3,0)\n#define OpenMXGpuSetDevice(d) ((d)!=3)\n#define OpenMXGpuMemcpy hipMemcpy\n#define OPENMX_GPU_COPY_DEVICE_TO_HOST hipMemcpyDeviceToHost\n#define OPENMX_GPU_SUCCESS hipSuccess\n'
 functions+=extract_struct(s,'Force4BCapacityParameters')
 functions+=extract_function(s,'Force4B_capacity_kernel')+'\n'
 functions+=extract_function(s,'Force_HNL_capacity_kernel')+'\n'

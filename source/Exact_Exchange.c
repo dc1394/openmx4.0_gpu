@@ -23,6 +23,7 @@
 #include "openmx_exact_exchange.h"
 #include "openmx_exact_exchange_device.h"
 #include "openmx_exact_exchange_host.h"
+#include "openmx_exx_anderson.h"
 #include "openmx_gpu_backend.h"
 #if OPENMX_GPU_CUDA || OPENMX_GPU_HIP
 #include "openmx_gpu_architecture.h"
@@ -190,11 +191,24 @@ static int ExactExchange_Detailed(const OpenMXExactExchangeState *state)
   return 2<=state->stdout_level || 2<=state->input.fileout_level;
 }
 
-static void ExactExchange_Report_Device_Failure(const OpenMXExactExchangeState *state, int rank, int disabled_before)
+/* Called collectively at the end of products, forces and output builds.
+   Only rank zero owns the SCF log. Send new failures in rank order without
+   allocating buffers during memory pressure. Normal verbosity adds no MPI. */
+static void ExactExchange_Report_Device_Failure(const OpenMXExactExchangeState *state, MPI_Comm comm,
+                                               int rank, int disabled_before)
 {
-  if (state->device.disabled && !disabled_before) {
-    Exact_Exchange_Log(state,2,"<EXX>  WARNING: process %d: %s failed with status %d.\n",rank,
-                       Exact_Exchange_Device_Failure_Name(state->device.failure),state->device.failure_status);
+  if (!ExactExchange_Detailed(state)) return;
+  int pending=state->device.disabled && !disabled_before ? rank : INT_MAX;
+  for (;;) {
+    int reporter;
+    MPI_Allreduce(&pending,&reporter,1,MPI_INT,MPI_MIN,comm);
+    if (reporter==INT_MAX) break;
+    int detail[2]={state->device.failure,state->device.failure_status};
+    MPI_Bcast(detail,2,MPI_INT,reporter,comm);
+    if (rank==0)
+      Exact_Exchange_Log(state,2,"<EXX>  WARNING: process %d: %s failed with status %d.\n",
+                         reporter,Exact_Exchange_Device_Failure_Name(detail[0]),detail[1]);
+    if (reporter==rank) pending=INT_MAX;
   }
 }
 
@@ -223,12 +237,12 @@ static int ExactExchange_Configure_Dispatch(OpenMXExactExchangeState *state, MPI
   if (OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)==OPENMX_GPU_SUCCESS)
     state->device.retain_bytes = total_bytes/3/(size_t)state->device.sharing_ranks;
   else
-    (void)OpenMXGpuGetLastError();
+    openmx_gpu_consume_oom();
   if (configured<0.0) {
 #if OPENMX_GPU_HIP
     hipDeviceProp_t properties;
     if (OpenMXGpuGetDeviceProperties(&properties,device)!=OPENMX_GPU_SUCCESS)
-      (void)OpenMXGpuGetLastError();
+      openmx_gpu_consume_oom();
     /* Consumer AMD GPUs share their limited native FP64 throughput across
        the active ranks. Use a higher cutoff for transfers and batched work. */
     else if (!openmx_amd_high_throughput_fp64(properties.gcnArchName))
@@ -236,7 +250,7 @@ static int ExactExchange_Configure_Dispatch(OpenMXExactExchangeState *state, MPI
 #else
     int ratio=0;
     if (cudaDeviceGetAttribute(&ratio,cudaDevAttrSingleToDoublePrecisionPerfRatio,device)!=cudaSuccess)
-      (void)OpenMXGpuGetLastError();
+      openmx_gpu_consume_oom();
     else if (ratio>=8) {
       /* Batching amortizes launches even on a heavily shared GeForce.
          Increase the cutoff gradually once more than 16 ranks share it. */
@@ -509,7 +523,7 @@ typedef struct {
 
 static ExactExchangeProducts ExactExchange_Products(OpenMXExactExchangeState *state, int threads)
 {
-  OpenMXExactExchangeDevice *device=OpenMX_HostSimdPreferred("EXX") ? NULL : &state->device;
+  OpenMXExactExchangeDevice *device=state->input.gpu_allowed && !OpenMX_HostSimdPreferred("EXX") ? &state->device : NULL;
   const ExactExchangeProducts products={device,0.0,{0,0.0,{0,0,0},threads,NULL,0}};
   return products;
 }
@@ -987,6 +1001,8 @@ void Exact_Exchange_Prepare(OpenMXExactExchangeState *state, const OpenMXAtomicV
   MPI_Comm_rank(comm,&rank);
   MPI_Comm_size(comm,&processes);
   state->stdout_level = stdout_level;
+  if (state->scf_log) fclose(state->scf_log);
+  state->scf_log=NULL;
   if (rank==0) {
     state->scf_log = fopen(scf_log,"a");
     if (state->scf_log==NULL) ExactExchange_Abort(comm,"preparation","cannot open the SCF log");
@@ -1039,7 +1055,7 @@ void Exact_Exchange_Prepare(OpenMXExactExchangeState *state, const OpenMXAtomicV
      by the sign of the mesh only, and the products with the T blocks of a
      centre take one site of every class. */
   const int *period=state->input.fold_period;
-  const int folded=state->sites && 0<period[0] && 0<period[1] && 0<period[2];
+  const int folded=!local && state->sites && 0<period[0] && 0<period[1] && 0<period[2];
   char error[512];
   if (folded && openmx_exx_fold_v_neighbours(state->module,period,error,sizeof(error))!=0)
     ExactExchange_Abort(comm,"preparation",error);
@@ -1162,8 +1178,37 @@ void Exact_Exchange_Collect_Gamma(OpenMXExactExchangeState *state, int spin, int
   state->time_collect += MPI_Wtime()-start;
 }
 
+/* Cell translations repeat across atom pairs. Keep the cache local to a
+   single k point and thread, including when outputs run in parallel. */
+typedef struct {
+  const int *cell;
+  double co,si;
+} ExactExchangePhase;
+
+static inline ExactExchangePhase ExactExchange_Phase(ExactExchangePhase *cache, const int *cell,
+                                                       double k1, double k2, double k3)
+{
+  const unsigned slot=((unsigned)cell[0]*73u+(unsigned)cell[1]*17u+(unsigned)cell[2])%128u;
+  ExactExchangePhase *entry=cache+slot;
+  if (!entry->cell || entry->cell[0]!=cell[0] || entry->cell[1]!=cell[1] || entry->cell[2]!=cell[2]) {
+    const double phase=6.283185307179586476925286766559*(k1*cell[0]+k2*cell[1]+k3*cell[2]);
+    entry->cell=cell;
+    entry->co=cos(phase);
+    entry->si=sin(phase);
+  }
+  return *entry;
+}
+
+/* BlockLayout keys are ordered by (row atom, column atom, translation).
+   A single thread owns all translations of one pair, so the addition order
+   within each matrix element is unchanged. */
+static inline int ExactExchange_Same_Pair(const int *atoms, long a, long b)
+{
+  return atoms[2*a]==atoms[2*b] && atoms[2*a+1]==atoms[2*b+1];
+}
+
 void Exact_Exchange_Collect_K(OpenMXExactExchangeState *state, int spin, double k1, double k2, double k3,
-    double weight_sum, int basis_count, int state_count, int stride, const double *vectors,
+    double weight_sum, int basis_count, int state_count, int stride, const dcomplex *vectors,
     const double *amplitude)
 {
   if (state==NULL || !state->collecting) return;
@@ -1196,7 +1241,7 @@ void Exact_Exchange_Collect_K(OpenMXExactExchangeState *state, int spin, double 
     /* vectors is the matrix C of the states (rows) and the orbitals
        (columns) with the leading dimension stride. Q = C^H A^2 C has the
        elements sum_s a_s^2 conj(c_mu,s) c_nu,s. */
-    const dcomplex *c=(const dcomplex*)vectors;
+    const dcomplex *c=vectors;
     dcomplex *q=(dcomplex*)openmx_core_native_malloc(state->resources,(size_t)n*(size_t)n,sizeof(dcomplex),0);
     dcomplex *scaled=NULL;
     if (q==NULL) ExactExchange_Abort(state->comm,"density matrix","out of memory");
@@ -1224,20 +1269,23 @@ void Exact_Exchange_Collect_K(OpenMXExactExchangeState *state, int spin, double 
     /* Equation (5): D_xy(R) += Re[e^{2 pi i k.R} Q_xy]/W for every block. A
        k point that stands for itself and for -k carries the weight 2, and
        the real part is the sum of the two contributions. */
-    const double two_pi=6.283185307179586476925286766559;
     double *density=state->density[spin];
-    for (long block=0; block<state->block_count; block++) {
-      const int *cell=&state->block_cell[3*block];
-      const double phase=two_pi*(k1*(double)cell[0]+k2*(double)cell[1]+k3*(double)cell[2]);
-      const double co=cos(phase)/weight_sum,si=sin(phase)/weight_sum;
-      const int row0=state->first_orbital[state->block_atoms[2*block]];
-      const int column0=state->first_orbital[state->block_atoms[2*block+1]];
-      const int rows=state->first_orbital[state->block_atoms[2*block]+1]-row0;
-      const int columns=state->first_orbital[state->block_atoms[2*block+1]+1]-column0;
-      double *target=density+state->block_offset[block];
-      for (int j=0; j<columns; j++) {
-        const dcomplex *source=q+(size_t)(column0+j)*(size_t)n+row0;
-        for (int i=0; i<rows; i++) target[(size_t)i*columns+j] += co*source[i].r-si*source[i].i;
+    #pragma omp parallel if(state->block_count>=128)
+    {
+      ExactExchangePhase cache[128]={0};
+      #pragma omp for schedule(static)
+      for (long block=0; block<state->block_count; block++) {
+        const ExactExchangePhase p=ExactExchange_Phase(cache,&state->block_cell[3*block],k1,k2,k3);
+        const double co=p.co/weight_sum,si=p.si/weight_sum;
+        const int row0=state->first_orbital[state->block_atoms[2*block]];
+        const int column0=state->first_orbital[state->block_atoms[2*block+1]];
+        const int rows=state->first_orbital[state->block_atoms[2*block]+1]-row0;
+        const int columns=state->first_orbital[state->block_atoms[2*block+1]+1]-column0;
+        double *target=density+state->block_offset[block];
+        for (int j=0; j<columns; j++) {
+          const dcomplex *source=q+(size_t)(column0+j)*(size_t)n+row0;
+          for (int i=0; i<rows; i++) target[(size_t)i*columns+j] += co*source[i].r-si*source[i].i;
+        }
       }
     }
     openmx_core_native_free(state->resources,scaled);
@@ -1484,7 +1532,7 @@ void Exact_Exchange_Build(OpenMXExactExchangeState *state, MPI_Comm comm)
 
   if (device_before<state->device.device_products || calls_before<state->device.device_calls)
     state->gpu_work |= EXX_GPU_PRODUCTS;
-  ExactExchange_Report_Device_Failure(state,rank,disabled_before);
+  ExactExchange_Report_Device_Failure(state,comm,rank,disabled_before);
   const int detailed=ExactExchange_Detailed(state);
   if (rank==0 && detailed
       && (calls_before<state->device.device_calls || declined_calls_before<state->device.declined_calls))
@@ -1621,7 +1669,7 @@ const double *Exact_Exchange_Gradient(OpenMXExactExchangeState *state, MPI_Comm 
     weight_use.largest_call_bytes = after.largest_call_bytes;
     if (weight_use.device_products>0 || weight_use.device_calls>0) state->gpu_work |= EXX_GPU_PRODUCTS;
     ExactExchange_Device_Counts_Back(&state->device,&counts);
-    ExactExchange_Report_Device_Failure(state,rank,disabled_before);
+    ExactExchange_Report_Device_Failure(state,comm,rank,disabled_before);
     weight_seconds = MPI_Wtime()-start;
     if (1<processes) ExactExchange_Sum(weight_values,elements,comm);
 
@@ -1701,48 +1749,11 @@ static void ExactExchange_Reserve_History(OpenMXExactExchangeState *state, int r
   }
 }
 
-/* Solves the d x d system a g = b in place by elimination with partial
-   pivoting. Returns 0 when a pivot is not above tiny times the largest
-   diagonal element: the residuals of the builds are then nearly dependent. */
-static int ExactExchange_Solve_Small(int d, double *a, double *b)
-{
-  double largest=0.0;
-  for (int i=0; i<d; i++) if (largest<fabs(a[i*d+i])) largest = fabs(a[i*d+i]);
-  if (!(0.0<largest)) return 0;
-  for (int k=0; k<d; k++) {
-    int pivot=k;
-    for (int i=k+1; i<d; i++) if (fabs(a[pivot*d+k])<fabs(a[i*d+k])) pivot = i;
-    if (!(1.0e-12*largest<fabs(a[pivot*d+k]))) return 0;
-    if (pivot!=k) {
-      for (int j=0; j<d; j++) {
-        const double t=a[k*d+j];
-        a[k*d+j] = a[pivot*d+j];
-        a[pivot*d+j] = t;
-      }
-      const double t=b[k];
-      b[k] = b[pivot];
-      b[pivot] = t;
-    }
-    for (int i=k+1; i<d; i++) {
-      const double f=a[i*d+k]/a[k*d+k];
-      for (int j=k; j<d; j++) a[i*d+j] -= f*a[k*d+j];
-      b[i] -= f*b[k];
-    }
-  }
-  for (int k=d-1; 0<=k; k--) {
-    double sum=b[k];
-    for (int j=k+1; j<d; j++) sum -= a[k*d+j]*b[j];
-    b[k] = sum/a[k*d+k];
-  }
-  for (int k=0; k<d; k++) if (!isfinite(b[k])) return 0;
-  return 1;
-}
-
 int Exact_Exchange_Extrapolate(OpenMXExactExchangeState *state, MPI_Comm comm)
 {
   const int room=state!=NULL ? state->input.outer_extrapolation : 0;
   if (!Exact_Exchange_Active(state) || room<=0 || state->outer_iterations<2) return 0;
-  enum { largest_room=8 };          /* the largest value that the input allows */
+  enum { largest_room=OPENMX_EXX_HISTORY };
   if (!state->prepared || state->spin_channels<1 || state->collecting)
     ExactExchange_Abort(comm,"extrapolation","no exchange matrix is built");
   if (largest_room<room) ExactExchange_Abort(comm,"extrapolation","scf.exx.outer.extrapolation is larger than 8");
@@ -1764,46 +1775,10 @@ int Exact_Exchange_Extrapolate(OpenMXExactExchangeState *state, MPI_Comm comm)
     for (size_t e=0; e<elements; e++) residual[e] = x[e]-y[e];
   }
 
-  /* The differences between the slots first-1+j and first+j, j = 1..d, with
-     the new build in slot stored. Process 0 forms and solves the normal
-     equations and sends the coefficients; a nearly dependent set loses its
-     oldest difference. */
   int d=stored<room ? stored : room;
   double coefficient[largest_room];
-  if (rank==0) {
-    while (0<d) {
-      const int first=stored-d+1;
-      double a[largest_room*largest_room],b[largest_room];
-      for (int j=0; j<d; j++) {
-        b[j] = 0.0;
-        for (int k=0; k<d; k++) a[j*d+k] = 0.0;
-      }
-      for (int spin=0; spin<channels; spin++) {
-        const double *f=state->history_residual[2*stored+spin];
-        for (int j=0; j<d; j++) {
-          const double *fj1=state->history_residual[2*(first+j)+spin];
-          const double *fj0=state->history_residual[2*(first+j-1)+spin];
-          double sum=0.0;
-          for (size_t e=0; e<elements; e++) sum += (fj1[e]-fj0[e])*f[e];
-          b[j] += sum;
-          for (int k=0; k<=j; k++) {
-            const double *fk1=state->history_residual[2*(first+k)+spin];
-            const double *fk0=state->history_residual[2*(first+k-1)+spin];
-            double product=0.0;
-            for (size_t e=0; e<elements; e++) product += (fj1[e]-fj0[e])*(fk1[e]-fk0[e]);
-            a[j*d+k] += product;
-          }
-        }
-      }
-      for (int j=0; j<d; j++)
-        for (int k=j+1; k<d; k++) a[j*d+k] = a[k*d+j];
-      if (ExactExchange_Solve_Small(d,a,b)) {
-        for (int j=0; j<d; j++) coefficient[j] = b[j];
-        break;
-      }
-      d--;
-    }
-  }
+  if (rank==0)
+    d=openmx_exx_anderson(d,channels,elements,stored,state->history_residual,coefficient);
   MPI_Bcast(&d,1,MPI_INT,0,comm);
   if (0<d) MPI_Bcast(coefficient,d,MPI_DOUBLE,0,comm);
 
@@ -1966,29 +1941,37 @@ static void ExactExchange_Band_Sum(const OpenMXExactExchangeState *state, int sp
     double k3, const int *local_row, const int *local_column, const char *row_atoms, const char *column_atoms,
     int na_rows, dcomplex *target)
 {
-  const double two_pi=6.283185307179586476925286766559;
   const double *exchange=state->exchange[spin];
-  for (long block=0; block<state->block_count; block++) {
-    const int x=state->block_atoms[2*block],y=state->block_atoms[2*block+1];
-    if (!row_atoms[x] || !column_atoms[y]) continue;
-    const int *cell=&state->block_cell[3*block];
-    const double phase=two_pi*(k1*(double)cell[0]+k2*(double)cell[1]+k3*(double)cell[2]);
-    const double co=cos(phase),si=sin(phase);
-    const int row0=state->first_orbital[x];
-    const int column0=state->first_orbital[y];
-    const int rows=state->first_orbital[x+1]-row0;
-    const int columns=state->first_orbital[y+1]-column0;
-    const double *source=exchange+state->block_offset[block];
-    for (int j=0; j<columns; j++) {
-      const int column=local_column[column0+j];
-      if (column<0) continue;
-      dcomplex *values=target+(size_t)column*(size_t)na_rows;
-      for (int i=0; i<rows; i++) {
-        const int row=local_row[row0+i];
-        if (row<0) continue;
-        const double value=source[(size_t)i*columns+j];
-        values[row].r += value*co;
-        values[row].i += value*si;
+  const int *atoms=state->block_atoms;
+  const long count=state->block_count;
+  #pragma omp parallel if(count>=128)
+  {
+    ExactExchangePhase cache[128]={0};
+    #pragma omp for schedule(static)
+    for (long first=0; first<count; first++) {
+      if (first && ExactExchange_Same_Pair(atoms,first,first-1)) continue;
+      const int x=atoms[2*first],y=atoms[2*first+1];
+      if (!row_atoms[x] || !column_atoms[y]) continue;
+      for (long block=first; block<count && ExactExchange_Same_Pair(atoms,first,block); ++block) {
+        const ExactExchangePhase p=ExactExchange_Phase(cache,&state->block_cell[3*block],k1,k2,k3);
+        const double co=p.co,si=p.si;
+        const int row0=state->first_orbital[x];
+        const int column0=state->first_orbital[y];
+        const int rows=state->first_orbital[x+1]-row0;
+        const int columns=state->first_orbital[y+1]-column0;
+        const double *source=exchange+state->block_offset[block];
+        for (int j=0; j<columns; j++) {
+          const int column=local_column[column0+j];
+          if (column<0) continue;
+          dcomplex *values=target+(size_t)column*(size_t)na_rows;
+          for (int i=0; i<rows; i++) {
+            const int row=local_row[row0+i];
+            if (row<0) continue;
+            const double value=source[(size_t)i*columns+j];
+            values[row].r += value*co;
+            values[row].i += value*si;
+          }
+        }
       }
     }
   }
@@ -2049,7 +2032,7 @@ static ExactExchangeBandMatrix *ExactExchange_Band_Keep(OpenMXExactExchangeState
 }
 
 void Exact_Exchange_Add_Band_Hs(OpenMXExactExchangeState *state, int spin, double k1, double k2, double k3,
-    int n, double *Hs, int na_rows, int na_cols, int nblk, int np_rows, int np_cols, int my_prow, int my_pcol)
+    int n, dcomplex *Hs, int na_rows, int na_cols, int nblk, int np_rows, int np_cols, int my_prow, int my_pcol)
 {
   if (!Exact_Exchange_Active(state)) return;
   if (!state->sites) ExactExchange_Abort(state->comm,"Hamiltonian","the solver of a k mesh met the Gamma form");
@@ -2057,7 +2040,7 @@ void Exact_Exchange_Add_Band_Hs(OpenMXExactExchangeState *state, int spin, doubl
     ExactExchange_Abort(state->comm,"Hamiltonian","the matrix of the solver has an unexpected size or spin");
 
   const double start=MPI_Wtime();
-  dcomplex *matrix=(dcomplex*)Hs;
+  dcomplex *matrix=Hs;
 
   /* The local rows and columns of the n x n matrix come first in the local
      array: the row of the matrix grows with the local row. */
@@ -2244,24 +2227,32 @@ static void ExactExchange_Unfold_Density(OpenMXExactExchangeState *state, long b
 static void ExactExchange_Output_Sum(const OpenMXExactExchangeState *state, int spin, double k1, double k2,
                                      double k3, dcomplex **H)
 {
-  const double two_pi=6.283185307179586476925286766559;
   const double *exchange=state->output_exchange[spin];
-  for (long block=0; block<state->output_block_count; block++) {
-    const int x=state->output_block_atoms[2*block],y=state->output_block_atoms[2*block+1];
-    const int *cell=&state->output_block_cell[3*block];
-    const double phase=two_pi*(k1*(double)cell[0]+k2*(double)cell[1]+k3*(double)cell[2]);
-    const double co=cos(phase),si=sin(phase);
-    const int row0=state->first_orbital[x]+1;
-    const int column0=state->first_orbital[y]+1;
-    const int rows=state->first_orbital[x+1]-state->first_orbital[x];
-    const int columns=state->first_orbital[y+1]-state->first_orbital[y];
-    const double *source=exchange+state->output_block_offset[block];
-    for (int i=0; i<rows; i++) {
-      dcomplex *row=H[row0+i]+column0;
-      const double *values=source+(size_t)i*(size_t)columns;
-      for (int j=0; j<columns; j++) {
-        row[j].r += values[j]*co;
-        row[j].i += values[j]*si;
+  const int *atoms=state->output_block_atoms;
+  const long count=state->output_block_count;
+  #pragma omp parallel if(count>=128)
+  {
+    ExactExchangePhase cache[128]={0};
+    #pragma omp for schedule(static)
+    for (long first=0; first<count; first++) {
+      if (first && ExactExchange_Same_Pair(atoms,first,first-1)) continue;
+      const int x=atoms[2*first],y=atoms[2*first+1];
+      for (long block=first; block<count && ExactExchange_Same_Pair(atoms,first,block); ++block) {
+        const ExactExchangePhase p=ExactExchange_Phase(cache,&state->output_block_cell[3*block],k1,k2,k3);
+        const double co=p.co,si=p.si;
+        const int row0=state->first_orbital[x]+1;
+        const int column0=state->first_orbital[y]+1;
+        const int rows=state->first_orbital[x+1]-state->first_orbital[x];
+        const int columns=state->first_orbital[y+1]-state->first_orbital[y];
+        const double *source=exchange+state->output_block_offset[block];
+        for (int i=0; i<rows; i++) {
+          dcomplex *row=H[row0+i]+column0;
+          const double *values=source+(size_t)i*(size_t)columns;
+          for (int j=0; j<columns; j++) {
+            row[j].r += values[j]*co;
+            row[j].i += values[j]*si;
+          }
+        }
       }
     }
   }
@@ -2464,7 +2455,7 @@ void Exact_Exchange_Prepare_Outputs(OpenMXExactExchangeState *state, const OpenM
   state->outputs = 1;
   const double built=MPI_Wtime();
 
-  ExactExchange_Report_Device_Failure(state,rank,disabled_before);
+  ExactExchange_Report_Device_Failure(state,comm,rank,disabled_before);
   const int detailed=ExactExchange_Detailed(state);
   double check[2]={0.0,0.0};
   if (detailed && state->sites) ExactExchange_Check_Outputs(state,comm,check);

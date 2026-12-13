@@ -1,5 +1,7 @@
 #include "openmx_core_orbitals_simd.h"
 #include "host_orbitals_kernels.hpp"
+#include <cmath>
+#include <cstdint>
 
 namespace {
 constexpr int l0_limit=3,mul_limit=8,mesh_minimum=6;
@@ -7,9 +9,12 @@ constexpr int l0_limit=3,mul_limit=8,mesh_minimum=6;
 int orbitals_of(const OpenMXOrbitalsTables& t,int wan) {
   const int maxl=t.maxl[wan];
   if(t.mesh[wan]<mesh_minimum || maxl<0 || maxl>l0_limit || maxl>t.l0max)return -1;
+  if(t.rv_off[wan]>size_t(PTRDIFF_MAX)/sizeof(double)-size_t(t.mesh[wan]))return -1;
+  const double last=t.rv[t.rv_off[wan]+size_t(t.mesh[wan]-1)];
+  if(!(last>0.0) || !std::isfinite(last))return -1;
   int no=0;
   for(int l=0;l<=maxl;++l) {
-    const int nb=t.nb[size_t(wan)*size_t(t.l0max+1)+size_t(l)];
+    const int nb=t.nb[size_t(wan)*(size_t(t.l0max)+1)+size_t(l)];
     if(nb<0 || nb>mul_limit)return -1;
     no+=nb*(2*l+1);
   }
@@ -36,7 +41,8 @@ extern "C" int openmx_core_orbitals_points(const OpenMXOrbitalsTables* t,const O
   if(!kernels || !t || !f)return 0;
   if(!count)return 1;
   if(!q || !out || !radial_tables(t) || !t->translations)return 0;
-  if(t->cells<=0 || f->ng23<=0 || f->ng3<=0 || f->max_no<0)return 0;
+  if(t->cells<=0 || t->cells>INT32_MAX/3 || f->ng23<=0 || f->ng3<=0 || f->max_no<0 || f->max_no>INT32_MAX/16 ||
+     (f->max_no && count>size_t(PTRDIFF_MAX)/sizeof(float)/size_t(f->max_no)))return 0;
   SpeciesCheck check{*t};
   for(size_t i=0;i<count;++i) {
     const OpenMXOrbitalsPoint& e=q[i];
@@ -50,7 +56,7 @@ extern "C" int openmx_core_orbitals_segments(const OpenMXOrbitalsTables* t,const
   const auto* kernels=openmx::core::host::openmx_host_orbitals_kernels(mode);
   if(!kernels || !t || !f)return 0;
   if(!count)return 1;
-  if(!g || !radial_tables(t) || !t->translations || t->cells<=0 || f->ng23<=0 || f->ng3<=0)return 0;
+  if(!g || !radial_tables(t) || !t->translations || t->cells<=0 || t->cells>INT32_MAX/3 || f->ng23<=0 || f->ng3<=0)return 0;
   SpeciesCheck check{*t};
   for(size_t s=0;s<count;++s) {
     const OpenMXOrbitalsSegment& e=g[s];

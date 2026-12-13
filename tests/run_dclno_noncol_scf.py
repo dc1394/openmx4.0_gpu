@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Compare three noncollinear Si8 DC-LNO iterations on the CPU and a GPU.
+
+This checks the complex back-transformation at a fixed iteration count.
+It does not test SCF convergence. Requires a GPU and both PAO and VPS data.
+"""
+import argparse
+import math
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+
+from run_scf_output_regression import input_text
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from exx_force_checks import forces_of
+from run_gpu_suites import stop_job
+
+
+def prepare_input(solver):
+    template = (ROOT / "work/Si8-LNO.dat").read_text()
+    if template.count("Si7.0-s2p2d1") != 1:
+        raise ValueError("expected the Si8-LNO basis")
+    template = template.replace("Si7.0-s2p2d1", "Si7.0-s1p1")
+    # Tilt each spin away from the z axis and vary its azimuth. Collinear
+    # or purely real test data could mask a missing complex conjugation.
+    template, count = re.subn(
+        r"(?m)^([ \t]*([1-8])\s+Si\s+[^\n]+?)\s+2\.0\s+2\.0[ \t]*$",
+        lambda m: f"{m[1]} 2.1 1.9 50.0 {40 * int(m[2])}.0 0.0 0.0 0 off", template)
+    if count != 8:
+        raise ValueError("expected eight Si sites")
+    return input_text(template, {
+        "System.Name": "lno", "DATA.PATH": ROOT / "DFT_DATA19",
+        "level.of.stdout": 2, "level.of.fileout": 1, "MD.maxIter": 1,
+        "scf.SpinPolarization": "NC", "scf.eigen.lib": solver, "scf.maxIter": 3,
+        "scf.energycutoff": 100.0, "orderN.HoppingRanges": 3.0,
+        "scf.fp32.enable": "off", "scf.restart": "off",
+    })
+
+
+def run(binary, folder, gpu, launcher):
+    folder.mkdir(parents=True)
+    (folder / "input.dat").write_text(prepare_input("gpusolver" if gpu else "elpa2"))
+    env = {key: val for key, val in os.environ.items() if not key.startswith("OPENMX_")}
+    env.update(OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
+               OPENMX_GPU=str(int(gpu)), OPENMX_DCLNO_NONCOL_GPU_THRESHOLD="1")
+    path = folder / "run.log"
+    with path.open("w") as log:
+        job = subprocess.Popen(launcher + ["-n", "2", str(binary), "input.dat", "-nt", "1"],
+                               env=env, cwd=folder, stdout=log, stderr=subprocess.STDOUT,
+                               start_new_session=True)
+        try:
+            job.wait(timeout=240)
+        except BaseException:
+            stop_job(job)
+            raise
+    text = path.read_text(errors="replace")
+    if job.returncode or "The calculation was normally finished." not in text:
+        raise RuntimeError(f"calculation failed, see {path}")
+    if ("GPUSOLVER direct per-rank dispatch (noncollinear)" in text) != gpu:
+        raise RuntimeError(f"unexpected DC-LNO dispatch, see {path}")
+    if gpu and ("retrying on CPU" in text or "DCLNO_NC_GUARD" in text):
+        raise RuntimeError(f"DC-LNO fell back to the host, see {path}")
+    norms = re.findall(r"^<DFT>\s+NormRD\s*=\s*(\S+)", text, re.MULTILINE)
+    report = (folder / "lno.out").read_text(errors="replace")
+    energies = re.findall(r"^\s*Utot\.\s+(\S+)", report, re.MULTILINE)
+    forces = forces_of(folder, "lno")
+    if (len(norms) != 3 or len(energies) != 1 or not forces or len(forces) != 8 or
+            any(len(row) != 3 for row in forces)):
+        raise ValueError(f"incomplete result, see {path}")
+    values = list(map(float, energies + norms)) + [v for row in forces for v in row]
+    if not all(map(math.isfinite, values)):
+        raise ValueError(f"non-finite result, see {path}")
+    return values
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gpu", type=Path, required=True)
+    parser.add_argument("--cpu", type=Path, help="default to the CPU route of --gpu")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--launcher", default="mpiexec")
+    args = parser.parse_args()
+    launcher = shlex.split(args.launcher)
+    cpu = run((args.cpu or args.gpu).resolve(strict=True), args.output / "cpu", False, launcher)
+    gpu = run(args.gpu.resolve(strict=True), args.output / "gpu", True, launcher)
+    diff = [abs(a - b) for a, b in zip(cpu, gpu)]
+    print(f"Si8 DC-LNO (3 steps) |dE|={diff[0]:.3e} Ha, max |dF|={max(diff[4:]):.3e} Ha/bohr, "
+          f"max |dNormRD|={max(diff[1:4]):.3e}")
+    if max(diff) > 1e-7:
+        raise SystemExit("DC-LNO route disagreement")
+
+
+if __name__ == "__main__":
+    main()

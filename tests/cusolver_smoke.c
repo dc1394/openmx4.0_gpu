@@ -160,6 +160,8 @@ int main(int argc, char **argv)
     for (int c = 0; c < 2; ++c) {
         run_case(n, n, c);
         run_case(n, 16, c);
+        openmx_cusolver_policy_release();
+        openmx_cusolver_policy_release();
     }
     return 0;
 }

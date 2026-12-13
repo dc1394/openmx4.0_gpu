@@ -1,3 +1,4 @@
+#include "openmx_gpu_runtime.h"
 #include "openmx_mo_device.h"
 #include "openmx_gpu_memory.hpp"
 
@@ -60,19 +61,44 @@ extern "C" OpenMXMODevice *openmx_mo_device_create(int device, int atoms, const 
     int points, const int *offsets, const OpenMXMOTerm *terms, size_t samples, const float *ao,
     int orbitals, int cells, int channels, int max_batch)
 {
+    if (atoms<=0 || points<=0 || orbitals<=0 || cells<0 || !atom || !offsets ||
+        max_batch<=0 || max_batch>65535 || (channels!=1 && channels!=2) ||
+        (channels==2 && !cells) || offsets[0]!=0 || (samples && !ao)) return nullptr;
+    for (int i=0;i<points;++i) if (offsets[i+1]<offsets[i]) return nullptr;
+    if (offsets[points] && !terms) return nullptr;
+    for (int i=0;i<atoms;++i) {
+        const auto &a=atom[i];
+        if (a.count<0 || a.stride<a.count || a.coefficient<0 || a.coefficient>orbitals-a.count ||
+            a.first>samples) return nullptr;
+    }
+    for (int i=0;i<offsets[points];++i) {
+        const auto &t=terms[i];
+        if (t.atom<0 || t.atom>=atoms || t.sample<0 ||
+            (channels==2 && (t.cell<0 || t.cell>=cells))) return nullptr;
+        const auto &a=atom[t.atom];
+        if ((size_t)a.count>samples-a.first ||
+            (a.stride && (size_t)t.sample>(samples-a.first-a.count)/a.stride)) return nullptr;
+    }
     openmx::gpu::DeviceBinding binding(device);
     if (!binding) return nullptr;
-    const size_t coeff_count=(size_t)max_batch*channels*orbitals;
-    const size_t output_count=(size_t)max_batch*channels*points;
+    const size_t vectors=(size_t)max_batch*channels;
+    if ((size_t)orbitals>SIZE_MAX/vectors || (size_t)points>SIZE_MAX/vectors) return nullptr;
+    const size_t coeff_count=vectors*orbitals, output_count=vectors*points;
     const size_t phase_count=(size_t)2*cells;
-    const size_t bytes=sizeof(float)*samples+sizeof(OpenMXMODeviceAtom)*atoms+
-        sizeof(int)*((size_t)points+1)+sizeof(OpenMXMOTerm)*offsets[points]+
-        sizeof(double)*(coeff_count+output_count+phase_count);
+    size_t bytes=0;
+    const auto add=[&](size_t n,size_t width) {
+        if (n>(SIZE_MAX-bytes)/width) return false;
+        bytes+=n*width;
+        return true;
+    };
+    if (!add(samples,sizeof(float)) || !add(atoms,sizeof(OpenMXMODeviceAtom)) || !add((size_t)points+1,sizeof(int)) ||
+        !add(offsets[points],sizeof(OpenMXMOTerm)) || !add(coeff_count,sizeof(double)) ||
+        !add(output_count,sizeof(double)) || !add(phase_count,sizeof(double))) return nullptr;
     size_t free=0,total=0;
     // Leave memory for other MPI ranks and later device work.
     constexpr size_t reserve=512UL*1024*1024;
     if (OpenMXGpuMemGetInfo(&free,&total)!=OPENMX_GPU_SUCCESS) {
-        (void)OpenMXGpuGetLastError();
+        openmx_gpu_consume_oom();
         return nullptr;
     }
     if (free<reserve || bytes>free-reserve) return nullptr;
@@ -82,7 +108,7 @@ extern "C" OpenMXMODevice *openmx_mo_device_create(int device, int atoms, const 
         !upload(state->atoms,atom,atoms) || !upload(state->paos,ao,samples) ||
         !state->phases.allocate(phase_count) || !state->coefficients.allocate(coeff_count) ||
         !state->output.allocate(output_count)) {
-        (void)OpenMXGpuGetLastError();
+        openmx_gpu_consume_oom();
         return nullptr;
     }
     state->device=device;
@@ -101,7 +127,7 @@ extern "C" void openmx_mo_device_destroy(OpenMXMODevice *state)
 extern "C" int openmx_mo_device_evaluate(OpenMXMODevice *state, int batch, const double *phase,
     const double *coefficients, double *output)
 {
-    if (!state || batch<1 || batch>state->max_batch) return 0;
+    if (!state || !coefficients || !output || batch<1 || batch>state->max_batch) return 0;
     openmx::gpu::DeviceBinding binding(state->device);
     if (!binding) return 0;
     const size_t coeff_bytes=(size_t)batch*state->channels*state->orbitals*sizeof(double);
@@ -110,7 +136,7 @@ extern "C" int openmx_mo_device_evaluate(OpenMXMODevice *state, int batch, const
         (state->channels==2 && phase &&
          OpenMXGpuMemcpy(state->phases.get(),phase,state->phases.size()*sizeof(double),
                          OPENMX_GPU_COPY_HOST_TO_DEVICE)!=OPENMX_GPU_SUCCESS)) {
-        (void)OpenMXGpuGetLastError();
+        openmx_gpu_consume_oom();
         return 0;
     }
     constexpr int threads=128;
@@ -125,6 +151,6 @@ extern "C" int openmx_mo_device_evaluate(OpenMXMODevice *state, int batch, const
     const bool done=OpenMXGpuGetLastError()==OPENMX_GPU_SUCCESS &&
         OpenMXGpuMemcpy(output,state->output.get(),output_bytes,
                         OPENMX_GPU_COPY_DEVICE_TO_HOST)==OPENMX_GPU_SUCCESS;
-    if (!done) (void)OpenMXGpuGetLastError();
+    if (!done) openmx_gpu_consume_oom();
     return done;
 }

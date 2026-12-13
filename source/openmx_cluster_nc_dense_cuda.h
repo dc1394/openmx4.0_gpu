@@ -89,7 +89,7 @@ int Cluster_DFT_NonCol_GpuSwitchNum(void)
 }
 
 /* Collectively decide whether the root dense GPU diagonalization fits on the
-   device (mirrors ClusterCol_GpuDiagFits).  The dense owner RESERVES the
+   device (mirrors ClusterCol_CudaDiagFits).  The dense owner RESERVES the
    whole device footprint of the solve up front — one arena every device
    buffer of the dense path is mapped into, plus the zheevdx workspace at the
    size cusolverDnXsyevdx_bufferSize() actually reports — so a positive
@@ -101,7 +101,7 @@ int Cluster_DFT_NonCol_GpuSwitchNum(void)
    A capacity failure in both paths terminates collectively.
    OPENMX_CLUSTER_GPU_DIAG=0 explicitly selects the legacy CPU branch;
    neither =1 nor forced MAGMA bypasses memory admission. */
-static int ClusterNonCol_GpuDiagFits(ClusterNonColState *state, int SCF_iter, int n, int n2, int myid)
+static int ClusterNonCol_CudaDiagFits(ClusterNonColState *state, int SCF_iter, int n, int n2, int myid)
 {
 
     ClusterNonColDenseArena *arena = &state->dense_arena;
@@ -157,7 +157,7 @@ static int ClusterNonCol_GpuDiagFits(ClusterNonColState *state, int SCF_iter, in
                                                        &overlap_d_bytes, &overlap_h_bytes));
 
             if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) {
-                (void)cudaGetLastError();
+                openmx_gpu_consume_oom();
                 my_fit = 0;
             }
             else {

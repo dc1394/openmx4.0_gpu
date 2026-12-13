@@ -18,7 +18,7 @@ static int Force4B_ArchiveRelease(void *pointer,int device)
     if(status)return status;
     if(lease->second)(void)cudaFree(lease->second);
     if(lease->first)(void)cudaFree(lease->first);
-    (void)cudaGetLastError();
+    openmx_gpu_consume_oom();
     openmx_mgpu_release_devices(lease->admission);
     memset(lease,0,sizeof(*lease));
     OpenMX_Resource_RestoreDevice(device,previous);
@@ -69,8 +69,8 @@ static int Force4B_ArchiveBegin(Force4BGpuContext *g,int kind,Force4BArchiveLeas
     acc_clear_freelists();
     if(OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)!=cudaSuccess ||
         free_bytes<=reserve || need>free_bytes-reserve)goto decline;
-    if(cudaMalloc((void**)&lease->first,first_bytes)!=cudaSuccess ||
-        (second_bytes && cudaMalloc((void**)&lease->second,second_bytes)!=cudaSuccess))goto decline;
+    if(OpenMXGpuMalloc((void**)&lease->first,first_bytes)!=cudaSuccess ||
+        (second_bytes && OpenMXGpuMalloc((void**)&lease->second,second_bytes)!=cudaSuccess))goto decline;
     if(cudaMemcpy(lease->first,first,first_bytes,cudaMemcpyHostToDevice)!=cudaSuccess ||
         (second_bytes && cudaMemcpy(lease->second,second,second_bytes,cudaMemcpyHostToDevice)!=cudaSuccess))goto decline;
     *output=lease;

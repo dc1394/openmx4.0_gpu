@@ -23,15 +23,14 @@
 
   
 
-int neb_check(char *argv[]) 
+static int local_neb_check(char *argv[])
 { 
   int i,j,flag;
   char *s_vec[50];
   int i_vec[50];
 
   if (input_open(argv[1])==0){
-    MPI_Finalize(); 
-    exit(0);
+    return -1;
   }
 
   i=0;
@@ -79,15 +78,13 @@ int neb_check(char *argv[])
 
   j = input_string2int("MD.Type",&MD_switch, i, s_vec,i_vec);
   if (j==-1){
-    MPI_Finalize();
-    exit(0);
+    input_close();
+    return -1;
   }
 
   /* for NEB */
 
-  if (MD_switch==13){
-    neb_type_switch = 1;
-  }
+  neb_type_switch = (MD_switch==13);
 
   input_close();
 
@@ -95,6 +92,20 @@ int neb_check(char *argv[])
   if (MD_switch==13) flag = 1;
 
   return flag;
+}
+
+int neb_check(char *argv[])
+{
+  /* A missing file on just one node must not split the communicator. */
+  const int local=local_neb_check(argv);
+  int valid[2]={local>=0,local==1}, counts[2],size=0;
+  MPI_Comm_size(MPI_COMM_WORLD1,&size);
+  MPI_Allreduce(valid,counts,2,MPI_INT,MPI_SUM,MPI_COMM_WORLD1);
+  if (counts[0]!=size || (counts[1] && counts[1]!=size)) {
+    fprintf(stderr,"Cannot determine a consistent MD.Type for %s.\n",argv[1]);
+    return -1;
+  }
+  return counts[1]!=0;
 }
 
 

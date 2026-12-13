@@ -48,8 +48,10 @@ int walk(const OpenMXOlgLists& l,int lo,int value,int target) {
 }
 // The periodic image of a cell under a shift, or -1 outside the copied cells.
 int image(const OpenMXOlgLists& l,int cell,int l1,int l2,int l3) {
-  const int cpy=l.cpy,rdim=2*cpy+1;
-  const int s1=l1+l.shifts[3*cell],s2=l2+l.shifts[3*cell+1],s3=l3+l.shifts[3*cell+2];
+  if(cell<0 || cell>=l.cells)return -1;
+  const int64_t cpy=l.cpy,rdim=2*cpy+1;
+  const int* shift=l.shifts+3*size_t(cell);
+  const int64_t s1=int64_t(l1)+shift[0],s2=int64_t(l2)+shift[1],s3=int64_t(l3)+shift[2];
   if(s1<-cpy || s1>cpy || s2<-cpy || s2>cpy || s3<-cpy || s3>cpy)return -1;
   return l.periodic[(size_t(s1+cpy)*rdim+size_t(s2+cpy))*rdim+size_t(s3+cpy)];
 }
@@ -168,14 +170,14 @@ void intersect_map(const OpenMXOlgLists& l,const OpenMXOlgNeighbours& nb,const i
     const Int target=tabled?gather(table,size_t(l.cells),live,cell)
         :Int([&](auto k){return int(k)<n?std::int32_t(image(l,nb.cell[first+size_t(k)],nb.l1,nb.l2,nb.l3)):-1;});
     const Int index=gather(map,extent,live,grid);   // leftmost centre entry or -1
-    const Mask valid=live&&(index>=zero)&&(target>=zero);
+    const Mask valid=live&&(index>=zero)&&(index<Int(nc))&&(target>=zero);
     const Mask hit=valid&&(gather(l.cell,size_t(nc),valid,index)==target);
     simd::simd_partial_store(select(hit,index,Int(-1)),out+first,live);
     // A matched grid index with another cell: walk on only where the next
     // centre entry repeats the index (rare: periodic images of one point).
     const Mask missed=valid&&!hit;
     if(any(missed)) {
-      const Int next=index+Int(1);
+      const Int next=select(valid,index,Int(-1))+Int(1);
       const Mask repeated=missed&&(next<Int(nc));
       const Mask pending=repeated&&(gather(l.grid,size_t(nc),repeated,next)==grid);
       if(any(pending))for(int k=0;k<n;++k)if(pending[k])out[first+k]=walk(l,index[k]+1,grid[k],target[k]);
@@ -209,12 +211,12 @@ size_t pairs_map(const OpenMXOlgLists& l,const OpenMXOlgNeighbours& nb,const int
     const Int target=tabled?gather(table,size_t(l.cells),live,cell)
         :Int([&](auto k){return int(k)<n?std::int32_t(image(l,nb.cell[first+size_t(k)],nb.l1,nb.l2,nb.l3)):-1;});
     const Int index=gather(map,extent,live,grid);
-    const Mask valid=live&&(index>=zero)&&(target>=zero);
+    const Mask valid=live&&(index>=zero)&&(index<Int(nc))&&(target>=zero);
     const Mask hit=valid&&(gather(l.cell,size_t(nc),valid,index)==target);
     simd::simd_unchecked_store(select(hit,index,Int(-1)),answers);
     const Mask missed=valid&&!hit;
     if(any(missed)) {
-      const Int next=index+Int(1);
+      const Int next=select(valid,index,Int(-1))+Int(1);
       const Mask repeated=missed&&(next<Int(nc));
       const Mask pending=repeated&&(gather(l.grid,size_t(nc),repeated,next)==grid);
       if(any(pending))for(int k=0;k<n;++k)if(pending[k])answers[k]=walk(l,index[k]+1,grid[k],target[k]);

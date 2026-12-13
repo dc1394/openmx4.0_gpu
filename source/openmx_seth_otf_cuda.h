@@ -93,7 +93,7 @@ static double *SETH_OTF_StagePotential(OpenMXHamiltonianGpuState *hamiltonian_st
         hamiltonian_state->potential_stage = NULL;
         hamiltonian_state->potential_capacity = 0;
         if (cudaMallocHost((void **)&hamiltonian_state->potential_stage, sizeof(double) * count) != cudaSuccess) {
-            (void)cudaGetLastError();
+            openmx_gpu_consume_oom();
             hamiltonian_state->potential_stage = NULL;
             return NULL;
         }
@@ -324,7 +324,7 @@ static SetHOTFPlan *SETH_OTF_GetPlan(OpenMXHamiltonianGpuState *hamiltonian_stat
             /* pinned: the image goes up every step, and a pageable copy of
                these tens of MiB runs at a fraction of the PCIe rate */
             if (cudaMallocHost((void **)&bt->image, pos) != cudaSuccess) {
-                (void)cudaGetLastError();
+                openmx_gpu_consume_oom();
                 bt->image = (unsigned char *)Set_Hamiltonian_malloc(pos, "on-the-fly batch image", myid);
                 bt->image_pageable = 1;
             }
@@ -512,8 +512,8 @@ static void SETH_OTF_CacheCentral(OpenMXOrbitalGpuState *orbital_state, SetHamil
     size_t *offsets = (size_t *)malloc(sizeof(*offsets) * (size_t)(c->matomnum + 1));
     if (!offsets) return;
     float *orbs = NULL;
-    if (cudaMalloc((void **)&orbs, orbital_count * sizeof(float)) != cudaSuccess) {
-        (void)cudaGetLastError();
+    if (OpenMXGpuMalloc((void **)&orbs, orbital_count * sizeof(float)) != cudaSuccess) {
+        openmx_gpu_consume_oom();
         free(offsets);
         return;
     }

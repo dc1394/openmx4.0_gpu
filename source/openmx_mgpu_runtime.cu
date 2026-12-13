@@ -1,3 +1,4 @@
+#include "openmx_gpu_runtime.h"
 #include "openmx_gpu_backend.h"
 #include "openmx_env.h"
 #include "openmx_gpu_architecture.h"
@@ -49,15 +50,15 @@ extern "C" __attribute__((weak)) OpenMXGpuError OpenMX_GpuMemGetInfo(size_t *, s
 using GpuDeviceProperties = hipDeviceProp_t;
 #else
 using GpuDeviceProperties = cudaDeviceProp;
+#endif
 #pragma weak openmx_mgpuGemmStagingBegin
 #pragma weak openmx_mgpuGemmStagingEnd
-#endif
 
 extern "C" int openmx_gpu_physical_uuid(int device, unsigned char uuid[16])
 {
     GpuDeviceProperties properties{};
     if (!uuid || OpenMXGpuGetDeviceProperties(&properties, device) != OPENMX_GPU_SUCCESS) {
-        (void)OpenMXGpuGetLastError();
+        openmx_gpu_consume_oom();
         return 0;
     }
     std::memcpy(uuid, properties.uuid.bytes, 16);
@@ -122,10 +123,9 @@ int pool_gpu_count(bool node_local, bool auxiliary = false)
 
 int configured_gpu_count() { return pool_gpu_count(false); }
 
-#if !OPENMX_GPU_HIP
 /* Optional time sharing retains the input k mesh on small GPU pools. Each
    operation holds the existing UUID locks, so overlapping owners serialize
-   without changing rank-local CUDA/OpenACC device assignments. */
+   without changing rank-local device assignments. */
 int band_groups(int total,int pool)
 {
     if (total<1) return 0;
@@ -133,7 +133,6 @@ int band_groups(int total,int pool)
         std::min(total,std::max(1,pool/2)) : total;
 }
 
-#endif
 bool allowed_gpu_range(int first,int count)
 {
     const bool forced = input_enabled > 0 || openmx_env_flag_at(OPENMX_ENV_MGPU, -1) == 1;
@@ -142,7 +141,7 @@ bool allowed_gpu_range(int first,int count)
         if (forced) continue;
         hipDeviceProp_t prop{};
         if (OpenMXGpuGetDeviceProperties(&prop, i) != OPENMX_GPU_SUCCESS) {
-            (void)OpenMXGpuGetLastError();
+            openmx_gpu_consume_oom();
             return false;
         }
         /* The CUDA throughput-ratio attribute has no equivalent on AMD.
@@ -162,17 +161,9 @@ int band_group(int total,int index,int *devices,int capacity,int *total_gpus=nul
     const int g=configured_gpu_count();
     if (total_gpus) *total_gpus=g;
     if (total<1 || index<0 || index>=total) return 0;
-#if OPENMX_GPU_HIP
-    const int q=g/total;
-#else
     const int groups=band_groups(total,g), q=g/groups;
-#endif
     if (q<2 || q>8 || (devices && capacity<q)) return 0;
-#if OPENMX_GPU_HIP
-    if (devices) for (int j=0;j<q;++j) devices[j]=index*q+j;
-#else
     if (devices) for (int j=0;j<q;++j) devices[j]=(index%groups)*q+j;
-#endif
     return q;
 }
 
@@ -190,7 +181,7 @@ int devices_for_operation(int *devices)
 }
 
 /* Keep diagnostics local to the calling host thread. Device ordinals are
-   relative to the CUDA-visible allocation, as are the Band worker lists. */
+   relative to the visible allocation, as are the Band worker lists. */
 const char *operation_context(const int *devices,int count)
 {
     static thread_local char text[384];
@@ -203,11 +194,7 @@ const char *operation_context(const int *devices,int count)
     std::snprintf(text,sizeof(text),
         "scope=%s kpoint=%d kpoints=%d group_gpus=%d used_gpus=%d devices=%s owner=%d",
         band_kpoints?"band":"cluster",band_kpoint,band_kpoints,count,
-#if OPENMX_GPU_HIP
-        band_kpoints?count*band_kpoints:count,count?list:"none",owner);
-#else
         band_kpoints?count*band_groups(band_kpoints,configured_gpu_count()):count,count?list:"none",owner);
-#endif
     return text;
 }
 
@@ -225,7 +212,7 @@ bool direct_link_query(const std::vector<int> &devices)
         if (OpenMXGpuDeviceCanAccessPeer(&peer,devices[i],devices[j])!=OPENMX_GPU_SUCCESS || !peer ||
             hipExtGetLinkTypeAndHopCount(devices[i],devices[j],&type,&hops)!=OPENMX_GPU_SUCCESS ||
             type!=HSA_AMD_LINK_INFO_TYPE_XGMI || hops!=1) {
-            (void)OpenMXGpuGetLastError();
+            openmx_gpu_consume_oom();
             return false;
         }
     }
@@ -722,21 +709,15 @@ extern "C" int openmx_mgpu_scope_enter(int allowed)
 {
     const int previous=cluster_scope;
     cluster_scope=allowed && openmx_gpu_run_enabled() ? previous+1 : 0;
-#if !OPENMX_GPU_HIP
     if(cluster_scope && openmx_mgpuGemmStagingBegin && openmx_mgpuGemmStagingEnd)
         openmx_mgpuGemmStagingBegin();
-#endif
     return previous;
 }
-#if OPENMX_GPU_HIP
-extern "C" void openmx_mgpu_scope_leave(int previous_scope) { cluster_scope=previous_scope; }
-#else
 extern "C" void openmx_mgpu_scope_leave(int previous_scope) {
     if(cluster_scope && openmx_mgpuGemmStagingBegin && openmx_mgpuGemmStagingEnd)
         openmx_mgpuGemmStagingEnd();
     cluster_scope=previous_scope;
 }
-#endif
 extern "C" int openmx_mgpu_scope_active(void) { return cluster_scope!=0; }
 /* The GPU workers' pool: every permitted GPU of this rank's node, also in
    a multi-node run (see pool_gpu_count). */
@@ -782,19 +763,13 @@ extern "C" void openmx_mgpu_release_devices(void *admission)
 extern "C" int openmx_mgpu_band_group(int total,int index,int *devices,int capacity)
 { return band_group(total,index,devices,capacity); }
 extern "C" int openmx_mgpu_band_used_gpus(int total)
-#if OPENMX_GPU_HIP
-{ const int q=band_group(total,0,nullptr,0); return q?total*q:0; }
-#else
 { const int q=band_group(total,0,nullptr,0); return q?band_groups(total,configured_gpu_count())*q:0; }
-#endif
 extern "C" openmx_mgpu_scope_state openmx_mgpu_band_scope_enter(int allowed,int total,int index)
 {
     const openmx_mgpu_scope_state previous{cluster_scope,band_kpoints,band_kpoint};
     cluster_scope=allowed && openmx_gpu_run_enabled() && total>0 && index>=0 && index<total ? 1 : 0;
-#if !OPENMX_GPU_HIP
     if(cluster_scope && openmx_mgpuGemmStagingBegin && openmx_mgpuGemmStagingEnd)
         openmx_mgpuGemmStagingBegin();
-#endif
     band_kpoints=total>0?total:-1; band_kpoint=index;
     if (verbose()) {
         int devices[8],g=0;
@@ -808,10 +783,8 @@ extern "C" openmx_mgpu_scope_state openmx_mgpu_band_scope_enter(int allowed,int 
 }
 extern "C" void openmx_mgpu_band_scope_leave(openmx_mgpu_scope_state previous)
 {
-#if !OPENMX_GPU_HIP
     if(cluster_scope && openmx_mgpuGemmStagingBegin && openmx_mgpuGemmStagingEnd)
         openmx_mgpuGemmStagingEnd();
-#endif
     cluster_scope=previous.active; band_kpoints=previous.band_kpoints; band_kpoint=previous.band_kpoint;
 }
 
@@ -859,7 +832,7 @@ extern "C" int openmx_mgpu_solve_host_result_try(int complex_matrix,int n,int ne
     if (OpenMXSolverCreate(&handle)!=OPENMX_SOLVER_SUCCESS) return 0;
     if (OpenMXGpuMalloc((void**)&dw,(size_t)n*sizeof(double))!=OPENMX_GPU_SUCCESS ||
         OpenMXGpuMalloc((void**)&di,sizeof(int))!=OPENMX_GPU_SUCCESS) {
-        (void)OpenMXGpuGetLastError();
+        openmx_gpu_consume_oom();
         if (dw) OpenMXGpuFree(dw);
         OpenMXSolverDestroy(handle);
         return 0;
@@ -949,11 +922,7 @@ extern "C" int openmx_mgpu_host_precheck(int total_kpoints,int n,int complex_mat
 {
     host_error[0]='\0';
     const int pool=pool_gpu_count(total_kpoints==0);
-#if OPENMX_GPU_HIP
-    const int count=total_kpoints>0 ? pool/total_kpoints : std::min(pool,8);
-#else
     const int count=total_kpoints>0 ? pool/band_groups(total_kpoints,pool) : std::min(pool,8);
-#endif
     if (count<2 || count>8) {
         std::snprintf(host_error,sizeof(host_error),
             "MAGMA needs 2..8 GPUs per matrix: available pool=%d, scf.gpu.num limit=%d, kpoints=%d; GPU limit will not be exceeded",
@@ -977,12 +946,8 @@ extern "C" int openmx_mgpu_host_plan(int total_kpoints,int n,int complex_matrix)
     if (OpenMXGpuGetDevice(&owner)!=OPENMX_GPU_SUCCESS) return 0;
     struct Restore { int dev; ~Restore() { (void)OpenMXGpuSetDevice(dev); } } restore{owner};
     const size_t required=openmx_magma_mgpu_device_bytes(count,n,complex_matrix);
-#if OPENMX_GPU_HIP
-    for (int group=0;group<std::max(1,total_kpoints);++group) {
-#else
     const int groups=total_kpoints>0 ? band_groups(total_kpoints,pool_gpu_count(false)) : 1;
     for (int group=0;group<groups;++group) {
-#endif
         int devices[8];
         for (int j=0;j<count;++j) devices[j]=group*count+j;
         if (!openmx_magma_mgpu_available_devices(count,devices)) {
@@ -1011,13 +976,11 @@ extern "C" int openmx_mgpu_host_plan(int total_kpoints,int n,int complex_matrix)
 static int host_devices(int *devices)
 {
     if (!cluster_scope) return 0;
-#if !OPENMX_GPU_HIP
     if (band_kpoints>0) return band_group(band_kpoints,band_kpoint,devices,8);
-#endif
-    const int pool=pool_gpu_count(band_kpoints==0);
-    const int count=band_kpoints>0 ? pool/band_kpoints : std::min(pool,8);
-    if (count<2 || count>8 || band_kpoints<0) return 0;
-    for (int j=0;j<count;++j) devices[j]=(band_kpoints>0 ? band_kpoint*count:0)+j;
+    if (band_kpoints<0) return 0;
+    const int count=std::min(pool_gpu_count(true),8);
+    if (count<2) return 0;
+    for (int j=0;j<count;++j) devices[j]=j;
     return count;
 }
 

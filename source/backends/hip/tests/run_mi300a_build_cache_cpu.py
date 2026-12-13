@@ -46,8 +46,10 @@ static int hipStreamSynchronize(void*) {
 }
 static int hipGetDevice(int *d){queries++;*d=device;return 0;}
 static int hipSetDevice(int d){CHECK(d>=0 && d<2);device=d;return 0;}
+static bool pending_oom=false;
+static void openmx_gpu_consume_oom(){pending_oom=false;}
 template<class T>static int hipMalloc(T **p,size_t bytes){
-    if(++allocation_calls==fail_at){*p=nullptr;return 1;}
+    if(++allocation_calls==fail_at){pending_oom=true;*p=nullptr;return 1;}
     *p=(T*)malloc(bytes);CHECK(*p);allocations[*p]=device;return 0;
 }
 static int hipFree(void *p){
@@ -109,6 +111,7 @@ int main(){
     for(int failure=1;failure<=4;failure++){
         fail_at=allocation_calls+failure;
         CHECK(build(20,4,1,0,a,0)==2 && !state && allocations.empty());
+        CHECK(!pending_oom);
         fail_at=-1;
     }
     CHECK(BandNonCol_BuildDenseMsCached_HIP(&state,1,1,8,0,4,4,2,2,entries,pr,pi,a,0,0,0,out,1024)==1);

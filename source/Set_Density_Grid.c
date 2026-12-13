@@ -20,30 +20,16 @@
 #include "openmx_grid_assembly.h"
 #include "mpi.h"
 #include <omp.h>
-#if OPENMX_GPU_HIP
 #include <stdint.h>
+#include <limits.h>
 #include <string.h>
-#include "openmx_gpu_workers.h"
-
-#define  measure_time              0
-static size_t SDG_checked_add(size_t a, size_t b, const char *name, int myid)
-{
-  if (a>SIZE_MAX-b){
-    fprintf(stderr,"Set_Density_Grid: rank %d size overflow for %s\n",myid,name);
-    fflush(stderr);
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
-  }
-  return a+b;
-}
 
 static size_t SDG_checked_mul(size_t a, size_t b, const char *name, int myid)
 {
   if (a!=0 && SIZE_MAX/a<b){
     fprintf(stderr,"Set_Density_Grid: rank %d size overflow for %s\n",myid,name);
     fflush(stderr);
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
+    openmx_gpu_fatal(name,__FILE__,__LINE__);
   }
   return a*b;
 }
@@ -60,12 +46,14 @@ static void *SDG_checked_alloc(size_t count, size_t element_size, int clear,
     fprintf(stderr,"Set_Density_Grid: rank %d cannot allocate %s (%zu bytes)\n",
             myid,name,count*element_size);
     fflush(stderr);
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
+    openmx_gpu_fatal(name,__FILE__,__LINE__);
   }
   return p;
 }
 
+#if OPENMX_GPU_HIP
+#include "openmx_gpu_workers.h"
+#define  measure_time   0
 int Set_Density_Grid_GPU_Local_Prepare(OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, int Cnt_kind, int Calc_CntOrbital_ON);
 int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, double *****CDM, double ***Tmp_Den_Grid);
 int Set_Density_Grid_GPU_Local_OnTheFly(OpenMXDensityGpuState *density_state);
@@ -509,6 +497,7 @@ double Set_Density_Grid(OpenMXDensityGpuState *density_state, OpenMXGridWorkspac
   if (!stage_on_host && Set_Density_Grid_GPU_Capacity(Cnt_kind,use_local_gpu,CDM,Tmp_Den_Grid)) {
     if (!use_local_gpu) sd_mode="gpu-capacity";
     use_local_gpu=1;
+    local_failed=0;
 #else
   if (use_local_gpu && !Set_Density_Grid_GPU_Local_Run(density_state, atomic, CDM,Tmp_Den_Grid)){
     use_local_gpu = 0;
@@ -735,10 +724,43 @@ double Set_Density_Grid(OpenMXDensityGpuState *density_state, OpenMXGridWorkspac
   return time0;
 }
 
+/* Only the MPI thread uses this growing workspace. Release it between
+   inputs, including repeated -runtest and external API calls. */
+typedef struct {
+  double *send, *recv;
+  size_t send_cap, recv_cap;
+} SDGExchange;
+
+static SDGExchange *SDG_exchange(void)
+{
+  static SDGExchange storage;
+  return &storage;
+}
+
+void OpenMX_Release_Density_Exchange(void)
+{
+  SDGExchange *storage=SDG_exchange();
+  free(storage->send);
+  free(storage->recv);
+  *storage=(SDGExchange){0};
+}
+
+static double *SDG_reserve(double **data, size_t *capacity, size_t count, const char *label, int rank)
+{
+  if (!*data || *capacity<count) {
+    free(*data);
+    *data=SDG_checked_alloc(count,sizeof(double),0,label,rank);
+    *capacity=count;
+  }
+  return *data;
+}
+
 void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
 {
-  static int firsttime=1;
-  int CN,BN,LN,spin,i,gp,NN_S,NN_R;
+  SDGExchange *store=SDG_exchange();
+  int firsttime=!store->send;
+  int CN,BN,LN,NN_S,NN_R;
+  size_t gp, self_offset=SIZE_MAX;
   double *Work_Array_Snd_Grid_B2C;
   double *Work_Array_Rcv_Grid_B2C;
   int numprocs,myid,tag=999,ID,IDS,IDR;
@@ -752,43 +774,11 @@ void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  /* allocation of arrays */
-#if OPENMX_GPU_HIP
-  /* the send/receive work arrays persist across calls (grow-only, as in
-     the NVIDIA version): this copy runs every SCF step, and allocating and
-     first touching its tens of MiB were a measurable part of its time.
-     The request/status arrays are allocated per call. */
-#else
-  /* the work arrays and the request/status arrays persist across calls
-     (grow-only): this copy runs every SCF step and the allocation and the
-     first touch of the tens of MiB were a measurable part of its time */
-#endif
-  {
-    static double *snd_keep = NULL, *rcv_keep = NULL;
-    static size_t snd_cap = 0, rcv_cap = 0;
-    const size_t snd_need = (size_t)GP_B2C_S[NN_B2C_S]*(size_t)(SpinP_switch+1);
-    const size_t rcv_need = (size_t)GP_B2C_R[NN_B2C_R]*(size_t)(SpinP_switch+1);
-#if OPENMX_GPU_HIP
-    /* SDG_checked_alloc aborts with a message where malloc fails */
-    if (snd_keep==NULL || snd_cap<snd_need){
-      free(snd_keep);
-      snd_keep = (double*)SDG_checked_alloc(snd_need,sizeof(double),0,
-                                            "Data_Grid_Copy_B2C_2 send buffer",myid);
-      snd_cap = snd_need;
-    }
-    if (rcv_keep==NULL || rcv_cap<rcv_need){
-      free(rcv_keep);
-      rcv_keep = (double*)SDG_checked_alloc(rcv_need,sizeof(double),0,
-                                            "Data_Grid_Copy_B2C_2 receive buffer",myid);
-      rcv_cap = rcv_need;
-    }
-#else
-    if (snd_cap < snd_need) { free(snd_keep); snd_keep = (double*)malloc(sizeof(double)*(snd_need ? snd_need : 1)); snd_cap = snd_need; }
-    if (rcv_cap < rcv_need) { free(rcv_keep); rcv_keep = (double*)malloc(sizeof(double)*(rcv_need ? rcv_need : 1)); rcv_cap = rcv_need; }
-#endif
-    Work_Array_Snd_Grid_B2C = snd_keep;
-    Work_Array_Rcv_Grid_B2C = rcv_keep;
-  }
+  const int spins=SpinP_switch+1;
+  const size_t snd_need=SDG_checked_mul(GP_B2C_S[NN_B2C_S],spins,"B2C send",myid);
+  const size_t rcv_need=SDG_checked_mul(GP_B2C_R[NN_B2C_R],spins,"B2C receive",myid);
+  Work_Array_Snd_Grid_B2C=SDG_reserve(&store->send,&store->send_cap,snd_need,"B2C send",myid);
+  Work_Array_Rcv_Grid_B2C=SDG_reserve(&store->recv,&store->recv_cap,rcv_need,"B2C receive",myid);
   if (firsttime==1){
     PrintMemory("Data_Grid_Copy_B2C_2: Work_Array_Snd_Grid_B2C",
 		sizeof(double)*GP_B2C_S[NN_B2C_S]*(SpinP_switch+1), NULL);
@@ -801,10 +791,10 @@ void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
              MPI: from the partitions B to C
   ******************************************************/
 
-  request_send = malloc(sizeof(MPI_Request)*NN_B2C_S);
-  request_recv = malloc(sizeof(MPI_Request)*NN_B2C_R);
-  stat_send = malloc(sizeof(MPI_Status)*NN_B2C_S);
-  stat_recv = malloc(sizeof(MPI_Status)*NN_B2C_R);
+  request_send = SDG_checked_alloc(NN_B2C_S,sizeof(MPI_Request),0,"B2C request send",myid);
+  request_recv = SDG_checked_alloc(NN_B2C_R,sizeof(MPI_Request),0,"B2C request recv",myid);
+  stat_send = SDG_checked_alloc(NN_B2C_S,sizeof(MPI_Status),0,"B2C stat send",myid);
+  stat_recv = SDG_checked_alloc(NN_B2C_R,sizeof(MPI_Status),0,"B2C stat recv",myid);
 
   NN_S = 0;
   NN_R = 0;
@@ -817,6 +807,8 @@ void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
     gp = GP_B2C_R[ID];
 
     if (IDR!=myid){
+      if (Num_Rcv_Grid_B2C[IDR] > INT_MAX/spins)
+        openmx_gpu_fatal("B2C receive count exceeds INT_MAX",__FILE__,__LINE__);
       MPI_Irecv( &Work_Array_Rcv_Grid_B2C[(SpinP_switch+1)*gp], Num_Rcv_Grid_B2C[IDR]*(SpinP_switch+1),
                  MPI_DOUBLE, IDR, tag, mpi_comm_level1, &request_recv[NN_R]);
       NN_R++;
@@ -830,6 +822,9 @@ void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
 
     IDS = ID_NN_B2C_S[ID];
     gp = GP_B2C_S[ID];
+    if (IDS==myid) self_offset=gp;
+    if (Num_Snd_Grid_B2C[IDS] > INT_MAX/spins)
+      openmx_gpu_fatal("B2C send count exceeds INT_MAX",__FILE__,__LINE__);
 
     /* copy Density_Grid_B to Work_Array_Snd_Grid_B2C */
 
@@ -840,14 +835,14 @@ void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
         Work_Array_Snd_Grid_B2C[gp+LN]       = data_B[0][BN];
       }
       else if (SpinP_switch==1){
-        Work_Array_Snd_Grid_B2C[2*gp+2*LN+0] = data_B[0][BN];
-        Work_Array_Snd_Grid_B2C[2*gp+2*LN+1] = data_B[1][BN];
+        Work_Array_Snd_Grid_B2C[2*gp+2ULL*LN+0] = data_B[0][BN];
+        Work_Array_Snd_Grid_B2C[2*gp+2ULL*LN+1] = data_B[1][BN];
       }
       else if (SpinP_switch==3){
-        Work_Array_Snd_Grid_B2C[4*gp+4*LN+0] = data_B[0][BN];
-        Work_Array_Snd_Grid_B2C[4*gp+4*LN+1] = data_B[1][BN];
-        Work_Array_Snd_Grid_B2C[4*gp+4*LN+2] = data_B[2][BN];
-        Work_Array_Snd_Grid_B2C[4*gp+4*LN+3] = data_B[3][BN];
+        Work_Array_Snd_Grid_B2C[4*gp+4ULL*LN+0] = data_B[0][BN];
+        Work_Array_Snd_Grid_B2C[4*gp+4ULL*LN+1] = data_B[1][BN];
+        Work_Array_Snd_Grid_B2C[4*gp+4ULL*LN+2] = data_B[2][BN];
+        Work_Array_Snd_Grid_B2C[4*gp+4ULL*LN+3] = data_B[3][BN];
       }
     } /* LN */
 
@@ -876,7 +871,9 @@ void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
 
     if (IDR==myid){
 
-      gp = GP_B2C_S[ID];
+      if (self_offset==SIZE_MAX || Num_Snd_Grid_B2C[myid]!=Num_Rcv_Grid_B2C[myid])
+        openmx_gpu_fatal("Inconsistent B2C self transfer",__FILE__,__LINE__);
+      gp = self_offset;
 
       for (LN=0; LN<Num_Rcv_Grid_B2C[IDR]; LN++){
 
@@ -886,14 +883,14 @@ void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
 	  data_C[0][CN] = Work_Array_Snd_Grid_B2C[gp+LN];
 	}
 	else if (SpinP_switch==1){
-	  data_C[0][CN] = Work_Array_Snd_Grid_B2C[2*gp+2*LN+0];
-	  data_C[1][CN] = Work_Array_Snd_Grid_B2C[2*gp+2*LN+1];
+	  data_C[0][CN] = Work_Array_Snd_Grid_B2C[2*gp+2ULL*LN+0];
+	  data_C[1][CN] = Work_Array_Snd_Grid_B2C[2*gp+2ULL*LN+1];
 	}
 	else if (SpinP_switch==3){
-	  data_C[0][CN] = Work_Array_Snd_Grid_B2C[4*gp+4*LN+0];
-	  data_C[1][CN] = Work_Array_Snd_Grid_B2C[4*gp+4*LN+1];
-	  data_C[2][CN] = Work_Array_Snd_Grid_B2C[4*gp+4*LN+2];
-	  data_C[3][CN] = Work_Array_Snd_Grid_B2C[4*gp+4*LN+3];
+	  data_C[0][CN] = Work_Array_Snd_Grid_B2C[4*gp+4ULL*LN+0];
+	  data_C[1][CN] = Work_Array_Snd_Grid_B2C[4*gp+4ULL*LN+1];
+	  data_C[2][CN] = Work_Array_Snd_Grid_B2C[4*gp+4ULL*LN+2];
+	  data_C[3][CN] = Work_Array_Snd_Grid_B2C[4*gp+4ULL*LN+3];
 	}
       } /* LN */
 
@@ -909,14 +906,14 @@ void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
 	  data_C[0][CN] = Work_Array_Rcv_Grid_B2C[gp+LN];
 	}
 	else if (SpinP_switch==1){
-	  data_C[0][CN] = Work_Array_Rcv_Grid_B2C[2*gp+2*LN+0];
-	  data_C[1][CN] = Work_Array_Rcv_Grid_B2C[2*gp+2*LN+1];
+	  data_C[0][CN] = Work_Array_Rcv_Grid_B2C[2*gp+2ULL*LN+0];
+	  data_C[1][CN] = Work_Array_Rcv_Grid_B2C[2*gp+2ULL*LN+1];
 	}
 	else if (SpinP_switch==3){
-	  data_C[0][CN] = Work_Array_Rcv_Grid_B2C[4*gp+4*LN+0];
-	  data_C[1][CN] = Work_Array_Rcv_Grid_B2C[4*gp+4*LN+1];
-	  data_C[2][CN] = Work_Array_Rcv_Grid_B2C[4*gp+4*LN+2];
-	  data_C[3][CN] = Work_Array_Rcv_Grid_B2C[4*gp+4*LN+3];
+	  data_C[0][CN] = Work_Array_Rcv_Grid_B2C[4*gp+4ULL*LN+0];
+	  data_C[1][CN] = Work_Array_Rcv_Grid_B2C[4*gp+4ULL*LN+1];
+	  data_C[2][CN] = Work_Array_Rcv_Grid_B2C[4*gp+4ULL*LN+2];
+	  data_C[3][CN] = Work_Array_Rcv_Grid_B2C[4*gp+4ULL*LN+3];
 	}
       }
     }
@@ -936,14 +933,6 @@ void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
       data_C[1][CN] = data_C[0][CN];
     }
   }
-
-  /* freeing of arrays */
-#if OPENMX_GPU_HIP
-  /* Work_Array_Snd_Grid_B2C and Work_Array_Rcv_Grid_B2C persist */
-#else
-  /* Work_Array_Snd_Grid_B2C persists */
-  /* Work_Array_Rcv_Grid_B2C persists */
-#endif
 }
 
 void Data_Grid_Copy_B2C_1(double *data_B, double *data_C)

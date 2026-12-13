@@ -68,6 +68,7 @@ double density_value_unchecked(int N, double x, const double *xv, const double *
     x = x<xmax ? x : xmax;
     x = x>xmin ? x : xmin;
     t = ((double)N-1.0)*(x-xmin)/(xmax-xmin);
+    if (!(t>=0.) || !std::isfinite(t)) return std::numeric_limits<double>::quiet_NaN();
     /* The table has N+2 entries. The endpoint needs no yv[N+2].
        Rounding can reach it even when x is just below xmax. */
     if (t >= (double)N-1.0) return yv[N];
@@ -141,6 +142,7 @@ double density_derivative_unchecked(int N, double x, double r, const double *xv,
 
     tmp = ((double)N-1.0)/(xmax-xmin);
     t = (x-xmin)*tmp;
+    if (!(t>=0.) || !std::isfinite(t)) return std::numeric_limits<double>::quiet_NaN();
     /* The table has N+2 entries. The endpoint needs no yv[N+2].
        Rounding can reach it even when x is just below xmax. */
     if (t >= (double)N-1.0) return 0.5*(yv[N+1]-yv[N-1])*tmp/r;
@@ -156,7 +158,13 @@ double density_derivative_unchecked(int N, double x, double r, const double *xv,
 
 bool valid_rows(int count,double x,const double* log_grid,const double* radii,const double* values)
 {
-  return count>=6 && count<=INT_MAX-2 && log_grid && radii && values && !std::isnan(x);
+  if (count<6 || count>INT_MAX-2 || !log_grid || !radii || !values || std::isnan(x)) return false;
+  const double lower=log_grid[0],upper=log_grid[count-1];
+  if (!std::isfinite(lower) || !std::isfinite(upper) || !(lower<upper) ||
+      !std::isfinite(upper-lower)) return false;
+  // Only the small-r continuation uses the four physical radii.
+  return x>=lower || (radii[2]>0 && radii[2]<radii[3] && radii[3]<radii[4] &&
+                      radii[4]<radii[5] && std::isfinite(radii[5]));
 }
 void validate_radius(double r)
 {
@@ -244,7 +252,10 @@ double atomic_hartree_potential(const LogDensityView& density,double R,const Gau
   const auto log_grid=density.log_grid(),radii=density.radii(),values=density.padded_density();
   const auto nodes=quadrature.nodes(),weights=quadrature.weights();
   const int count=static_cast<int>(log_grid.size());
-  double xmin=log_grid.front(),xmax=std::log(R),Sx=xmax+xmin,Dx=xmax-xmin;
+  // The tabulated charge is supported on [r_min,r_max]. Outside it,
+  // only one of the two integrals contributes. Keep the true 1/R factor.
+  const double split=std::clamp(std::log(R),log_grid.front(),log_grid.back());
+  double xmin=log_grid.front(),xmax=split,Sx=xmax+xmin,Dx=xmax-xmin;
   double inside=0.;
   for(std::size_t i=0;i<nodes.size();++i){
     const double x=0.50*(Dx*nodes[i]+Sx),rp=std::exp(x);
@@ -252,7 +263,7 @@ double atomic_hartree_potential(const LogDensityView& density,double R,const Gau
   }
   inside=0.50*Dx*inside;
   inside=4.0*pi*inside/R;
-  xmin=std::log(R);xmax=log_grid.back();Sx=xmax+xmin;Dx=xmax-xmin;
+  xmin=split;xmax=log_grid.back();Sx=xmax+xmin;Dx=xmax-xmin;
   double outside=0.;
   for(std::size_t i=0;i<nodes.size();++i){
     const double x=0.50*(Dx*nodes[i]+Sx),rp=std::exp(x);

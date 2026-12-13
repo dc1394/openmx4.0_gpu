@@ -10,7 +10,9 @@
 
 ***********************************************************************/
 
+#include "openmx_gpu_runtime.h"
 #include "openmx_common.h"
+#include "openmx_gpu_topology.h"
 #include "openmx_env.h"
 #include "openmx_solver_workspace.h"
 #include "openmx_dc_collinear.h"
@@ -394,7 +396,7 @@ static int DC_NodeRanks(DCState *state)
 }
 
 #if OPENMX_GPU_HIP
-static void DCCol_SCache_Prepare(DCState *state, int matomnum, const int *Msize, int scf_iter)
+static void DCCol_SCache_Prepare_Hip(DCState *state, int matomnum, const int *Msize, int scf_iter)
 {
 
     size_t free_bytes = 0, total_bytes = 0, reserve = (size_t)4096 * 1024 * 1024;
@@ -431,7 +433,7 @@ static void DCCol_SCache_Prepare(DCState *state, int matomnum, const int *Msize,
         DC_AbortWithMessage("Could not allocate DC GPU S-cache tables.");
 
     if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         Divide_Conquer_Release_GPU_SCache(state);
         state->scache.state = -1;
         return;
@@ -450,7 +452,7 @@ static void DCCol_SCache_Prepare(DCState *state, int matomnum, const int *Msize,
         /* the run goes on without the cache: no latched error may remain
            for the next hipGetLastError() caller */
         state->scache.d_arena = NULL;
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         Divide_Conquer_Release_GPU_SCache(state);
         state->scache.state = -1;
         return;
@@ -832,7 +834,7 @@ static void DC_GpuSolver_DisableEigenPathInfo(DCState *state, const char *where,
     openmx_gemmul8ReleaseWorkspaces();
 #if OPENMX_GPU_HIP
     /* a failed MAGMA allocation can leave a latched HIP error behind */
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
 
     MPI_Comm_rank(mpi_comm_level1, &rank);
     fprintf(stderr,
@@ -1056,7 +1058,7 @@ static void DC_GpuSolver_DisableGemmPath(DCState *state, const char *where, cons
     /* pop any latched CUDA error: this path recovers by falling back to the
        CPU, so the error must not linger for the next cudaGetLastError() caller */
 #endif
-    (void)OpenMXGpuGetLastError();
+    openmx_gpu_consume_oom();
 
     MPI_Comm_rank(mpi_comm_level1, &rank);
     fprintf(stderr,
@@ -1093,7 +1095,7 @@ static void DC_GpuSolver_DisableGemmPathCuda(DCState *state, const char *where, 
     /* pop any latched CUDA error: this path recovers by falling back to the
        CPU, so the error must not linger for the next cudaGetLastError() caller */
 #endif /* OPENMX_GPU_HIP */
-    (void)OpenMXGpuGetLastError();
+    openmx_gpu_consume_oom();
 
     MPI_Comm_rank(mpi_comm_level1, &rank);
     fprintf(stderr,
@@ -1197,7 +1199,7 @@ void Divide_Conquer_Release_GPU_SCache(DCState *state)
    transformed overlaps.  Collective only through DC_NodeRanks(); every
    other decision is rank-local so a rank that lost its GPU path cannot
    deadlock the others. */
-static void DCCol_SCache_Prepare(DCState *state, int matomnum, const int *Msize, int scf_iter, int gpu_threshold)
+static void DCCol_SCache_Prepare_Cuda(DCState *state, int matomnum, const int *Msize, int scf_iter, int gpu_threshold)
 {
     int         node_ranks = DC_NodeRanks(state);
     int         rebuild    = 0;
@@ -2416,10 +2418,10 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
 #if OPENMX_GPU_HIP
     /* needs the cluster sizes Msize[] of this call */
     if (scf_eigen_lib_flag == GPUSOLVER) {
-        DCCol_SCache_Prepare(state, Matomnum, Msize, SCF_iter);
+        DCCol_SCache_Prepare_Hip(state, Matomnum, Msize, SCF_iter);
 #else
     if (scf_eigen_lib_flag == GPUSOLVER) {
-        DCCol_SCache_Prepare(state, Matomnum, Msize, SCF_iter, DC_GPU_Threshold());
+        DCCol_SCache_Prepare_Cuda(state, Matomnum, Msize, SCF_iter, DC_GPU_Threshold());
 #endif
     }
 

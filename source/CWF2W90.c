@@ -85,7 +85,7 @@ int tot_bvector;
 double **bvector;     /* Cartesian a.u. */
 double **frac_bv;     /* fractional coordinate */
 int **frac_bv_int;    /* fractional coordinate normalized by the mesh vector */
-double r_latt[3][3]; 
+static double r_latt[3][3];
 
 
 

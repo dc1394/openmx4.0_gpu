@@ -11,6 +11,7 @@ extern "C" {
 #endif
 
 void openmx_gpusolver_cache_release(void);
+void openmx_cusolver_policy_release(void);
 
 cusolverStatus_t openmx_cusolverDnCreate(cusolverDnHandle_t *handle);
 

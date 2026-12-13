@@ -58,6 +58,10 @@ int main(void) {
     CHECK(same(openmx_env_name(OPENMX_ENV_EXT_OMPI_COMM_WORLD_LOCAL_RANK), "OMPI_COMM_WORLD_LOCAL_RANK"));
     CHECK(same(entries[OPENMX_ENV_EXT_OMPI_COMM_WORLD_LOCAL_RANK].scope, "local"));
     CHECK(same(entries[OPENMX_ENV_BAND_PROFILE].kind, "flag") && same(entries[OPENMX_ENV_SETHAM_STREAM_MB].kind, "mib"));
+    CHECK(same(entries[OPENMX_ENV_CORE_VERBOSE].scope,"global"));
+    CHECK(same(entries[OPENMX_ENV_EIGEN_REFINE_MIN_N].scope,"global"));
+    CHECK(same(entries[OPENMX_ENV_EIGEN_REFINE_FIRST_ALL].scope,"global"));
+    CHECK(same(entries[OPENMX_ENV_EIGEN_REFINE_UNTIL].scope,"global"));
     CHECK(same(entries[OPENMX_ENV_MPS].kind, "tool") && same(entries[OPENMX_ENV_MPS].scope, "tool"));   /* the NVIDIA Docker entrypoint's */
     /* the default column: a literal fallback, a resolved macro, the reader of another name, a documented text */
     CHECK(same(entries[OPENMX_ENV_BAND_PROFILE].dflt, "0"));
@@ -180,7 +184,12 @@ int main(void) {
     set("OPENMX_TYPO_SETTING", "2");
     openmx_env_init();
     {
+        CHECK(openmx_env_unpack(packed, length-1) == -1);
+        CHECK(same(openmx_env_at(OPENMX_ENV_GPU),"1") && same(getenv("OPENMX_GPU"),"1"));
+        CHECK(getenv("OPENMX_BAND_PROFILE") == NULL);
+        const char *previous = openmx_env_at(OPENMX_ENV_GPU);
         int changed = openmx_env_unpack(packed, length);
+        CHECK(same(previous,"1"));
         CHECK(changed == 3);
         CHECK(same(openmx_env_at(OPENMX_ENV_GPU), "0") && same(getenv("OPENMX_GPU"), "0"));
         CHECK(openmx_env_flag_at(OPENMX_ENV_BAND_PROFILE, 0) == 1 && same(getenv("OPENMX_BAND_PROFILE"), "1"));

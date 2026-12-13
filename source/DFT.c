@@ -17,6 +17,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "openmx_common.h"
+#include "openmx_gpu_topology.h"
+#include "openmx_gpu_workers.h"
 #include "openmx_hamiltonian_pack.h"
 #include "openmx_env.h"
 #include "openmx_grid_assembly.h"
@@ -51,7 +53,21 @@
 #include <openacc.h>
 #endif
 
-int TRAN_SCF_Iter_Band;
+extern int TRAN_SCF_Iter_Band;
+
+/* Storage for the declarations in flpq_dm.h. */
+double *****DMmu;
+double *****iDMmu;
+int  flag_export_DM;
+int  way_of_kpoint_DM;
+int num_kpt_DM;
+double *DM_KGrids1;
+double *DM_KGrids2;
+double *DM_KGrids3;
+int  flag_energy_range_DM;
+double DM_energy_range[2];
+double DM_energy_broadening, DM_energy_broadening_upper, DM_energy_broadening_lower;
+double DM_tilde_Beta_upper, DM_tilde_Beta_lower;
 
 static int DFT_GPU_BasisCount(void);
 static int DFT_GPU_DenseSwitchNum(void);
@@ -192,11 +208,7 @@ static void DFT_GPU_DeviceInit(int basis_count)
        collectives can otherwise deadlock. */
     MPI_Allreduce(&hip_ok, &hip_ok_all, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
 
-    MPI_Comm_split(node_comm, hip_ok_all ? hip_device : MPI_UNDEFINED, 0, &device_comm);
-    MPI_Comm_free(&node_comm);
-    if (device_comm != MPI_COMM_NULL) MPI_Comm_free(&device_comm);
-
-    if (!hip_ok_all && gpusolver3_flag) {
+    const int chosen_device=hip_ok_all ? hip_device : MPI_UNDEFINED;
 #else
     cuda_err = cudaGetDeviceCount(&cuda_device_count);
     if (cuda_err != cudaSuccess) {
@@ -249,12 +261,18 @@ static void DFT_GPU_DeviceInit(int basis_count)
        ELPA2 code paths and deadlock their collectives */
     MPI_Allreduce(&cuda_ok, &cuda_ok_all, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
 
-    MPI_Comm_split(node_comm, cuda_ok_all ? cuda_device : MPI_UNDEFINED, 0, &device_comm);
+    const int chosen_device=cuda_ok_all ? cuda_device : MPI_UNDEFINED;
+#endif
+    device_comm=openmx_gpu_device_group(node_comm,chosen_device,0);
     MPI_Comm_free(&node_comm);
-    if (device_comm != MPI_COMM_NULL) MPI_Comm_free(&device_comm);
-
-    if (!cuda_ok_all && gpusolver3_flag) {
-#endif /* OPENMX_GPU_HIP */
+    if (device_comm != MPI_COMM_NULL) {
+        int sharing,maximum;
+        MPI_Comm_size(device_comm,&sharing);
+        MPI_Comm_free(&device_comm);
+        MPI_Allreduce(&sharing,&maximum,1,MPI_INT,MPI_MAX,mpi_comm_level1);
+        openmx_gpu_workers_set_sharing(sharing,maximum);
+    }
+    if (chosen_device==MPI_UNDEFINED && gpusolver3_flag) {
         if (myid0==Host_ID) fprintf(stderr,"gpusolver3 requires usable GPUs and MAGMA; GPU initialization failed.\n");
         MPI_Abort(mpi_comm_level1,1);
         exit(1);
@@ -445,7 +463,7 @@ static void DFT_ConfigureSetHamiltonianOpenMP(int myid0)
     Set_Hamiltonian_Set_OpenMP_Rank_Selected(DFT_SetHamiltonianOpenMPSelectedRank(myid0));
 }
 
-static void DFT_PrepareGpuSolverHSPackedCache(OpenMXHamiltonianCache *cache, int SCF_iter, const OpenMXElectronicViews *electronic)
+static void DFT_PrepareGpuSolverHSPackedCache_Hip(OpenMXHamiltonianCache *cache, int SCF_iter, const OpenMXElectronicViews *electronic)
 {
     /* The packed H/S cache feeds the dense-GPU band paths AND the collinear
        cluster solver (Cluster_DFT_Col consumes it whenever it is ready; a
@@ -517,7 +535,7 @@ static void DFT_ConfigureSetHamiltonianOpenACC(int myid0)
     Set_Hamiltonian_Set_OpenACC_Work_Rank_Selected(DFT_SetHamiltonianOpenACCWorkSelectedRank(myid0));
 }
 
-static void DFT_PrepareGpuSolverHSPackedCache(OpenMXHamiltonianCache *cache, const OpenMXElectronicViews *electronic)
+static void DFT_PrepareGpuSolverHSPackedCache_Cuda(OpenMXHamiltonianCache *cache, const OpenMXElectronicViews *electronic)
 {
     if (scf_eigen_lib_flag == GPUSOLVER && (Solver == 2 || Solver == 3)) {
 #endif /* OPENMX_GPU_HIP */
@@ -1375,7 +1393,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
     }
 
 #if OPENMX_GPU_HIP
-    DFT_PrepareGpuSolverHSPackedCache(hamiltonian_cache, SCF_iter, electronic);
+    DFT_PrepareGpuSolverHSPackedCache_Hip(hamiltonian_cache, SCF_iter, electronic);
 
     /* The non-collinear spinor diagonalization is extremely sensitive to
        the multi-GiB flattened orbital tables built by Set_Hamiltonian.  On
@@ -1399,7 +1417,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       }
     }
 #else
-    DFT_PrepareGpuSolverHSPackedCache(hamiltonian_cache, electronic);
+    DFT_PrepareGpuSolverHSPackedCache_Cuda(hamiltonian_cache, electronic);
 #endif /* OPENMX_GPU_HIP */
 
     if (Cnt_switch==0){

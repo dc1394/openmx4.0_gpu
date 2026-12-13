@@ -44,7 +44,7 @@
 
 
 double complex ***CWF_Guiding_MOs_NC;
-double complex ******CWF_Coef_NC;
+extern double complex ******CWF_Coef_NC;
 
 void solve_evp_real_( int *n1, int *n2, double *Cs, int *na_rows1, double *a, double *Ss, int *na_rows2, int *nblk, 
                       int *mpi_comm_rows_int, int *mpi_comm_cols_int);

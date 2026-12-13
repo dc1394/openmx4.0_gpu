@@ -36,6 +36,7 @@ code = r'''
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include "orbs_grid_gpu.h"

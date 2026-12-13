@@ -59,6 +59,8 @@ void hartree()
   const DensityQuadratureFixture rule;const GaussLegendreView quadrature(rule.nodes,rule.weights);
   double sum=0;for(double w:rule.weights)sum+=w;near(sum,2);
   const double pi=std::acos(-1.),rmin=data.radii.front(),rmax=data.radii.back();
+  near(atomic_hartree_potential(density,rmin/2,quadrature),2*pi*(rmax*rmax-rmin*rmin));
+  near(atomic_hartree_potential(density,2*rmax,quadrature),4*pi*(rmax*rmax*rmax-rmin*rmin*rmin)/(6*rmax));
   for(double R:{rmin,.3,.5,1.,2.,5.,rmax}){
     const double exact=4*pi*((R*R*R-rmin*rmin*rmin)/(3*R)+(rmax*rmax-R*R)/2);
     near(atomic_hartree_potential(density,R,quadrature),exact);
@@ -99,6 +101,17 @@ void invalid()
   bad=rule;bad.weights[0]=0;rejects([&]{(void)GaussLegendreView(bad.nodes,bad.weights);});
   const GaussLegendreView quadrature(rule.nodes,rule.weights);
   rejects([&]{(void)atomic_hartree_potential(owner.view(),0,quadrature);});
+  for (int i=0;i<7;i++) {
+    auto bad=original;
+    if(i==0) bad.logs.back()=bad.logs.front();
+    if(i==1) bad.logs.front()=std::numeric_limits<double>::quiet_NaN();
+    if(i==2) bad.logs.back()=std::numeric_limits<double>::infinity();
+    if(i==3) bad.radii[4]=0;
+    if(i>=4) bad.radii[i-1]=bad.radii[i-2];
+    const double x=i<3?0:-3;
+    require(std::isnan(openmx_basis_density_value(32,x,bad.logs.data(),bad.radii.data(),values.data())),"invalid density mesh");
+    require(std::isnan(openmx_basis_density_derivative(32,x,1,bad.logs.data(),bad.radii.data(),values.data())),"invalid derivative mesh");
+  }
   require(std::isnan(openmx_basis_density_value(5,0,original.logs.data(),original.radii.data(),values.data())),"C ABI accepted short grid");
   require(std::isnan(openmx_basis_density_value(32,0,nullptr,original.radii.data(),values.data())),"C ABI accepted null row");
   require(std::isnan(openmx_basis_density_derivative(32,0,0,original.logs.data(),original.radii.data(),values.data())),"C ABI accepted zero denominator");

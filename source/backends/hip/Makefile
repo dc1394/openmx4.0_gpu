@@ -100,6 +100,7 @@ FLANG ?= $(ROCM_LLVM)/bin/flang
 # themselves never acquire AVX-512 instructions on an AVX-512 build host.
 CLANG_HOST_TRIPLE := $(shell $(CLANG) -dumpmachine 2>/dev/null)
 ifeq ($(findstring x86_64,$(CLANG_HOST_TRIPLE)),x86_64)
+OPENMX_CPU_FLAGS ?= -mtune=native -march=native
 SDG_CPU_BASELINE_FLAGS ?= -march=x86-64-v2 -mtune=native
 else
 SDG_CPU_BASELINE_FLAGS ?=
@@ -130,8 +131,8 @@ endif
 MPI_CXXFLAGS ?= $(MPI_CFLAGS)
 HOST_INCLUDES ?= -I$(AOCL_INC)
 COMMON_INCLUDES = $(OPENMX_DEPFLAGS) -I. -I$(ROCM)/include $(HOST_INCLUDES) -I$(GEMMUL8_DIR)/include -I$(GEMMUL8_DIR)/src -I$(MAGMA_DIR)/include
-CFLAGS_COMMON = -fcommon -Werror=implicit-function-declaration -std=gnu11 -mtune=native -march=native -D__HIP_PLATFORM_AMD__ -DM_PI=3.14159265358979323846264338327950288 $(COMMON_INCLUDES)
-CPPFLAGS_COMMON = -w -fcommon -std=c++20 -mtune=native -march=native -D__HIP_PLATFORM_AMD__ $(COMMON_INCLUDES)
+CFLAGS_COMMON = -Werror=implicit-function-declaration -std=gnu11 $(OPENMX_CPU_FLAGS) -D__HIP_PLATFORM_AMD__ -DM_PI=3.14159265358979323846264338327950288 $(COMMON_INCLUDES)
+CPPFLAGS_COMMON = -w -std=c++20 $(OPENMX_CPU_FLAGS) -D__HIP_PLATFORM_AMD__ $(COMMON_INCLUDES)
 
 CC  = $(CLANG) -O3 $(MPI_CFLAGS) $(CFLAGS_COMMON) $(OMP_OFFLOAD)
 CC2 = $(CLANG) -O1 $(MPI_CFLAGS) $(CFLAGS_COMMON) $(OMP_OFFLOAD)
@@ -140,7 +141,7 @@ CC_NOACC = $(CLANG) -O1 $(MPI_CFLAGS) $(CFLAGS_COMMON) -fopenmp
 CC_NOACC_O3 = $(CLANG) -O3 $(MPI_CFLAGS) $(CFLAGS_COMMON) -fopenmp
 CC_DFTD3 = $(CLANG) -w -O0 $(MPI_CFLAGS) $(CFLAGS_COMMON) -fopenmp
 CXX = $(CPPLANG) -O3 $(MPI_CXXFLAGS) $(CPPFLAGS_COMMON) $(OMP_OFFLOAD)
-FC = $(FLANG) -O2 $(MPI_FCFLAGS) -mtune=native -march=native -fopenmp
+FC = $(FLANG) -O2 $(MPI_FCFLAGS) $(OPENMX_CPU_FLAGS) -fopenmp
 
 MPI_LIBDIR ?= $(MPI_HOME)/lib
 # AOCL's ScaLAPACK/libFLAME were built with AOCC's classic flang, so they pull
@@ -262,7 +263,7 @@ CFLAGS  = -g
 CPPFLAGS =
 
 OBJS    = openmx_grid_assembly.o openmx.o openmx_common.o Input_std.o Inputtools.o init.o LU_inverse.o ReLU_inverse.o \
-          truncation.o readfile.o FT_PAO.o FT_NLP.o FT_ProExpn_VNA.o FT_VNA.o FT_ProductPAO.o \
+          truncation.o readfile.o openmx_restart_layout.o FT_PAO.o FT_NLP.o FT_ProExpn_VNA.o FT_VNA.o FT_ProductPAO.o \
           Hamiltonian_Cluster.o Hamiltonian_Cluster_Hs.o Hamiltonian_Cluster_NC_Hs2.o Hamiltonian_Band_NC_Hs2.o \
           Overlap_Cluster_NC_Ss2.o Overlap_Band_NC_Ss2.o Overlap_Cluster.o Overlap_Cluster_Ss.o Overlap_Cluster_LNO_Ss.o \
           Set_ContMat_Cluster_LNO.o Hamiltonian_Band.o Matrix_Band_LNO.o Overlap_Band.o Hamiltonian_Cluster_NC.o \
@@ -347,51 +348,8 @@ PROG    = openmx
 DESTDIR ?= ../work
 UTIL 	= DosMain cohp jx analysis_example esp polB calB Z2FH bandgnu13 bin2txt cube2xsf intensity_map md2axsf tp kSpin BandDispersion ADenBand FermiLoop GridCalc MulPOnly MulPCalc gcube2oned cif2omx diff_gcube add_gcube diff_geo
 
-#
-# FFTW3
-#
-
-.PHONY: fftw3 fftw3-clean gemmul8-clean magma-clean gpusolver2-stack gpusolver2-clean clean
-
-fftw3: $(FFTW3_LIB)
-
-$(FFTW3_SRC_ABS):
-	@echo "FFTW3 source directory was not found: $(FFTW3_SRC_ABS)"
-	@echo "Clone $(FFTW3_REPO_URL), check out $(FFTW3_TAG), or override FFTW3_SRC_DIR."
-	@false
-
-$(FFTW3_CODELET_SENTINEL): | $(FFTW3_SRC_ABS)
-	@echo "FFTW3 git source lacks generated codelets; overlaying $(FFTW3_RELEASE_URL)."
-	mkdir -p "$(dir $(FFTW3_RELEASE_TARBALL))"
-	curl -L --fail "$(FFTW3_RELEASE_URL)" -o "$(FFTW3_RELEASE_TARBALL)"
-	tmpdir=$$(mktemp -d); \
-	  tar -xzf "$(FFTW3_RELEASE_TARBALL)" -C "$$tmpdir"; \
-	  rsync -a --ignore-existing "$$tmpdir/fftw-$(FFTW3_VERSION)/" "$(FFTW3_SRC_ABS)/"; \
-	  rm -rf "$$tmpdir"
-
-$(FFTW3_BUILD_DIR)/config.status: $(FFTW3_CODELET_SENTINEL) | $(FFTW3_SRC_ABS)
-	@if [ -d "$(FFTW3_SRC_ABS)/.git" ]; then \
-	  tag=$$(git -C "$(FFTW3_SRC_ABS)" describe --tags --exact-match 2>/dev/null || true); \
-	  if [ "$$tag" != "$(FFTW3_TAG)" ]; then \
-	    echo "FFTW3_SRC_DIR must be checked out at $(FFTW3_TAG); current tag is '$${tag:-not an exact tag}'."; \
-	    exit 1; \
-	  fi; \
-	fi
-	@if [ ! -x "$(FFTW3_SRC_ABS)/configure" ]; then \
-	  cd "$(FFTW3_SRC_ABS)" && touch ChangeLog && rm -rf autom4te.cache && autoreconf --verbose --install --symlink --force && rm -f config.cache; \
-	fi
-	@if [ -f "$(FFTW3_SRC_ABS)/config.status" ]; then \
-	  $(MAKE) -C "$(FFTW3_SRC_ABS)" distclean; \
-	fi
-	mkdir -p "$(FFTW3_BUILD_ABS)" "$(FFTW3_PREFIX)"
-	cd "$(FFTW3_BUILD_ABS)" && $(FFTW3_BUILD_ENV) CC="$(FFTW3_CC)" CXX="$(FFTW3_CXX)" FC="$(FFTW3_FC)" F77="$(FFTW3_F77)" "$(FFTW3_SRC_ABS)/configure" --build="$(FFTW3_CONFIGURE_TRIPLET)" --host="$(FFTW3_CONFIGURE_TRIPLET)" --prefix="$(FFTW3_PREFIX)" $(FFTW3_CONFIGURE_OPTIONS)
-
-$(FFTW3_LIB): $(FFTW3_BUILD_DIR)/config.status
-	$(FFTW3_BUILD_ENV) $(MAKE) -C "$(FFTW3_BUILD_ABS)"
-	$(FFTW3_BUILD_ENV) $(MAKE) -C "$(FFTW3_BUILD_ABS)" install
-
-fftw3-clean:
-	rm -rf "$(FFTW3_BUILD_ABS)" "$(FFTW3_PREFIX)"
+# FFTW is provided by AOCL or the caller's FFTW_LIBS.
+.PHONY: gemmul8-clean magma-clean gpusolver2-stack gpusolver2-clean clean
 
 gemmul8-clean:
 	rm -f "$(GEMMUL8_OPENMX_OBJ)" "$(GEMMUL8_CONFIG_OBJ)" "$(GEMMUL8_LIB)" $(GEMMUL8_DEPFILES)
@@ -468,6 +426,7 @@ $(GPUSOLVER2_STAMP): $(GPUSOLVER2_BUILD_CONFIG) $(GPUSOLVER2_HOST_CONFIG)
 
 $(MGPU_C_OBJECTS): %.o: %.c $(MGPU_HEADERS)
 	$(CC) -c $< -o $@
+openmx_mgpu_gemm.o: private HIPCC_GEMMUL8_FLAGS += -fopenmp
 $(MGPU_HIP_OBJECTS): %.o: %.cu $(MGPU_HEADERS)
 	$(HIPCC) $(HIPCC_GEMMUL8_FLAGS) $(MPI_CFLAGS) -c $< -o $@
 openmx_gpu_views.o: openmx_gpu_views.cpp openmx_gpu_views.h openmx_gpu_memory.hpp hip_runtime_compat.h
@@ -496,6 +455,23 @@ Input_std.o DFT.o Cluster_DFT_Col.o Cluster_DFT_NonCol.o Band_DFT_Col.o \
  Total_Energy_GPU.o Mixing_H.o truncation.o gemmul8_bridge.o magma_openmx.o \
  set_hip_default_device_from_local_rank.o set_openmp_device_from_local_rank.o \
  Cluster_DFT_Col_dm_hip.o Cluster_DFT_NonCol_dm_hip.o: $(MGPU_HEADERS)
+
+# The caller owns MPI. Link with the same backend libraries as openmx.
+.PHONY: openmx_api openmx_api_f08 api-clean
+openmx_api: libopenmx_api.a
+openmx_api_f08: libopenmx_api_f08.a libopenmx_api.a
+openmx_api.o: openmx_api.c openmx_api.h openmx_startup.h openmx_common.h
+	$(CC) -c $< -o $@
+openmx_api_f08.o: openmx_api_f08.f90
+	$(FC) -c $< -o $@
+libopenmx_api.a: $(filter-out openmx.o,$(OBJS)) openmx_api.o
+	rm -f $@
+	$(AR) rcs $@ $(filter %.o,$^)
+libopenmx_api_f08.a: openmx_api_f08.o
+	$(AR) rcs $@ $<
+api-clean:
+	rm -f libopenmx_api.a libopenmx_api_f08.a openmx_api_f08.mod
+clean: api-clean
 
 openmx:	$(FFTW3_LIB) $(GEMMUL8_LIB) $(MAGMA_LIB) $(OBJS)
 	$(CC) $(OBJS) $(STACK) $(MAGMA_LIB) $(GEMMUL8_LIB) $(LIB) -lm -o openmx
@@ -529,7 +505,9 @@ truncation.o: truncation.c openmx_common.h set_hip_default_device_from_local_ran
 	$(CC2) -c truncation.c
 Find_CGrids.o: Find_CGrids.c openmx_common.h
 	$(CC) -c Find_CGrids.c
-readfile.o: readfile.c openmx_common.h
+openmx_restart_layout.o: openmx_restart_layout.c openmx_restart_layout.h
+	$(CC) -c $< -o $@
+readfile.o: readfile.c openmx_common.h openmx_restart_layout.h
 	$(CC) -c readfile.c
 #
 #
@@ -963,9 +941,9 @@ $(GEMMUL8_DIR)/Makefile:
 	fi
 $(GEMMUL8_DIR)/include/gemmul8.hpp $(GEMMUL8_CONFIG_SRC): | $(GEMMUL8_DIR)/Makefile
 	@test -f "$@"
-$(GEMMUL8_OPENMX_OBJ): gemmul8_openmx.cu $(GEMMUL8_DIR)/Makefile makefile
+$(GEMMUL8_OPENMX_OBJ): gemmul8_openmx.cu $(GEMMUL8_DIR)/Makefile Makefile
 	$(HIPCC) $(HIPCC_GEMMUL8_FLAGS) -c gemmul8_openmx.cu -o $(GEMMUL8_OPENMX_OBJ)
-$(GEMMUL8_CONFIG_OBJ): $(GEMMUL8_CONFIG_SRC) $(GEMMUL8_DIR)/Makefile makefile
+$(GEMMUL8_CONFIG_OBJ): $(GEMMUL8_CONFIG_SRC) $(GEMMUL8_DIR)/Makefile Makefile
 	$(HIPCC) $(HIPCC_GEMMUL8_FLAGS) -c $(GEMMUL8_CONFIG_SRC) -o $(GEMMUL8_CONFIG_OBJ)
 $(GEMMUL8_LIB): $(GEMMUL8_OPENMX_OBJ) $(GEMMUL8_CONFIG_OBJ)
 	mkdir -p $(GEMMUL8_DIR)/lib
@@ -1021,9 +999,9 @@ LNO.o: LNO.c openmx_common.h
 MD_pac.o: MD_pac.c openmx_common.h lapack_prototypes.h openmx_geometry_opt.h openmx_md_step.h
 	$(CC_NOACC) -c MD_pac.c
 openmx_md_step.o: openmx_md_step.c openmx_md_step.h openmx_md_gpu.h openmx_atom_layout.h openmx_env_registry.h openmx_host_simd.h openmx_gpu_device.h ../core/include/openmx_core_md.h
-	$(CC_NOACC) -c $<
+	$(CC_NOACC_O3) -c $<
 openmx_geometry_opt.o: openmx_geometry_opt.c openmx_geometry_opt.h openmx_atom_layout.h openmx_common.h openmx_env_registry.h openmx_host_simd.h openmx_gpu_device.h openmx_core_native_resources.h lapack_prototypes.h
-	$(CC_NOACC) -c openmx_geometry_opt.c
+	$(CC_NOACC_O3) -c openmx_geometry_opt.c
 #
 #
 #
@@ -1157,8 +1135,8 @@ install: $(PROG)
 #
 #
 
-clean: fftw3-clean gemmul8-clean magma-clean
-	rm -f $(PROG) $(OBJS) $(OBJS_jx) $(UTIL) *.o *.d *.mod *.dbg
+clean: gemmul8-clean magma-clean
+	rm -f $(PROG) $(OBJS) $(OBJ_jx) $(UTIL) *.o *.d *.mod *.dbg
 
 #
 #
@@ -1284,7 +1262,7 @@ check_lead.o: check_lead.c Inputtools.h
 #
 #
 
-OpticalConductivityMain: OpticalConductivityMain.o \
+OpticalConductivityMain: $(OPENMX_CORE_LIBRARY) OpticalConductivityMain.o \
               Inputtools.o  malloc_multidimarray.o
 	$(CC) -o $@   OpticalConductivityMain.o  Inputtools.o  malloc_multidimarray.o $(OPENMX_IO_LIBRARY) -lstdc++ -lm 
 	cp OpticalConductivityMain $(DESTDIR)/OpticalConductivityMain
@@ -1666,7 +1644,7 @@ Total_Energy.o Stress.o: openmx_xc_workspace.h openmx_core_angular_grid.h ../cor
 Force.o Stress.o: openmx_mechanical_workspace.h openmx_core_force.h ../core/include/openmx_core_force.h
 
 openmx_hamiltonian_cache.o: openmx_hamiltonian_cache.c openmx_hamiltonian_cache.h openmx_hamiltonian_pack.h openmx_core_native_resources.h
-	$(CC) -c openmx_hamiltonian_cache.c
+	$(CC_NOACC_O3) -c openmx_hamiltonian_cache.c
 
 DFT.o: openmx_hamiltonian_pack.h
 $(OBJS): openmx_hamiltonian_cache.h

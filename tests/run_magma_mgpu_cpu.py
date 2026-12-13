@@ -16,6 +16,9 @@ cuda = r'''
 #pragma once
 #include <cstddef>
 using cudaError_t=int;
+constexpr int cudaErrorMemoryAllocation=2;
+inline int cudaPeekAtLastError() { return 0; }
+inline int cudaGetLastError() { return 0; }
 constexpr int cudaSuccess=0,cudaDevAttrSingleToDoublePrecisionPerfRatio=1;
 inline int device=3, visible=4, sync_fail=0, query_fail=0;
 inline int ratios[8]={64,64,64,64,64,64,64,64},attribute_failure=-1;
@@ -271,7 +274,7 @@ int main() {
   CHECK(a==before && w==std::vector<double>(4,-55) && device==3);
  }
  CHECK(init_count==1);
- openmx_magma_mgpu_release_cache();magma_library.release();CHECK(init_count==0);
+ openmx_magma_mgpu_shutdown();openmx_magma_mgpu_shutdown();CHECK(init_count==0);
  std::printf("PASS: MAGMA host ownership/error/policy checks (%d assertions)\n",checks);
 }
 #else
@@ -305,5 +308,5 @@ constexpr int CUBLAS_STATUS_SUCCESS=0,CUBLAS_OP_N=0,CUBLAS_OP_C=2;
         if mode == "mapped":
             command.append("-DOPENMX_TEST_DEVICE_MAP")
         binary = tmp / mode
-        subprocess.run(command + [str(tmp/"test.cpp"), "-o", str(binary)], check=True)
+        subprocess.run(command + [str(tmp/"test.cpp"), str(root/"source/openmx_env.c"), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)

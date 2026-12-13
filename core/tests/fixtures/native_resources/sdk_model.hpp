@@ -9,6 +9,7 @@
 // portable library still owns the actual registration and lifetime logic.
 #define OPENMX_GPU_BACKEND_H
 #define OPENMX_GPU_RUNTIME_H
+inline void openmx_gpu_consume_oom() {}
 #define OPENMX_GPU_BLAS_H
 #define OPENMX_GPU_SOLVER_H
 #ifndef OPENMX_GPU_HIP

@@ -58,7 +58,10 @@ def main():
     parser.add_argument('--backend', choices=('cpu', 'cuda', 'hip'), required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--launcher', default='mpirun')
+    parser.add_argument('--threads', type=int, default=1, help="OpenMP threads per MPI process")
     args = parser.parse_args()
+    if args.threads < 1:
+        parser.error("--threads must be positive")
     binary = args.binary.resolve(strict=True)
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -71,8 +74,8 @@ def main():
                 'scf.eigen.lib': 'gpusolver' if gpu else 'elpa2', 'scf.exx.gpu.min.work': '0'}
     env = {key: value for key, value in os.environ.items() if not key.startswith(('OPENMX_', 'OMP_', 'MKL_', 'KMP_'))}
     env.update(OPENMX_GPU='1' if gpu else '0', OPENMX_BAND_GPU_SWITCH_NUM='1',
-               OMP_NUM_THREADS='1', OMP_DYNAMIC='FALSE', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1')
-    command = shlex.split(args.launcher) + ['-np', '4', str(binary), 'input.dat', '-nt', '1']
+               OMP_NUM_THREADS=str(args.threads), OMP_DYNAMIC='FALSE', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1')
+    command = shlex.split(args.launcher) + ['-np', '4', str(binary), 'input.dat', '-nt', str(args.threads)]
     cases = [('summary', 1, 0, False), ('file-detail', 0, 2, False), ('stdout-detail', 2, 1, False)]
     if gpu:
         cases.extend([('cpu-exchange', 1, 1, True), ('forced-cpu', 2, 2, False)])

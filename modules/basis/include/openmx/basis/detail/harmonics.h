@@ -31,16 +31,14 @@ static inline int openmx_basis_detail_associated_legendre(int l, int m, double x
    where x=cos(theta)
   ******************************************************/
 
-  double cut0=1.0e-24,cut1=1.0e-12;
+  double cut1=1.0e-12;
   double Pm,Pm1,f,p0,p1,dP,tmp0;
   int i,ll;
 
   if (m<0 || m>l || fabs(x)>1.0){
     return 0;
   }
-  else if ((1.0-cut0)<fabs(x)){
-    x = (x<0 ? -1. : 1.)*(1.0-cut0);
-  }
+  /* Exact poles use the small-sine derivative limits below. */
 
   /* calculate Pm */
 

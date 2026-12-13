@@ -17,7 +17,7 @@ void Allocate_Arrays(int wherefrom)
 void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
 {
   int i,j,k,ii,L,ct_AN,wan,p,l,al,so,spin;
-  int Lmax,num,m,n,spe,Ndim;
+  int Lmax,num,m,n,spe;
 
   switch(wherefrom){  
 
@@ -234,16 +234,16 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
 	for (i=0; i<SpeciesNum; i++){
 	  Hund_J_Basis[i] = (double**)malloc(sizeof(double*)*(Spe_MaxL_Basis[i]+1));
 	  for (l=0; l<(Spe_MaxL_Basis[i]+1); l++){
-	    Hund_J_Basis[i][l] = (double*)malloc(sizeof(double)*Spe_Num_Basis[i][l]);
+	    Hund_J_Basis[i][l] = (double*)calloc(Spe_Num_Basis[i][l],sizeof(double));
 	  }
 	}
 
         /* Array for generating index of orbitals having nonzero Hubbard U and Hund J */
-	Nonzero_UJ =  (int***)malloc(sizeof(double**)*SpeciesNum);
+	Nonzero_UJ =  (int***)malloc(sizeof(int**)*SpeciesNum);
 	for (i=0; i<SpeciesNum; i++){
-	  Nonzero_UJ[i] = (int**)malloc(sizeof(double*)*(Spe_MaxL_Basis[i]+1));
+	  Nonzero_UJ[i] = (int**)malloc(sizeof(int*)*(Spe_MaxL_Basis[i]+1));
 	  for (l=0; l<(Spe_MaxL_Basis[i]+1); l++){
-	    Nonzero_UJ[i][l] = (int*)malloc(sizeof(double)*Spe_Num_Basis[i][l]);
+	    Nonzero_UJ[i][l] = (int*)malloc(sizeof(int)*Spe_Num_Basis[i][l]);
 	  }
 	}
       }
@@ -410,7 +410,7 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
         EGAC_Rp_f = (dcomplex*)malloc(sizeof(dcomplex)*(EGAC_Npoles+202));
         EGAC_method_f = (int*)malloc(sizeof(int)*(EGAC_Npoles+202));
 
- 	for (i=0; i<(EGAC_Npoles+2); i++){
+        for (i=0; i<(EGAC_Npoles+202); i++){
           EGAC_zp[i] = Complex(0.0,0.0);
           EGAC_Rp[i] = Complex(0.0,0.0);
           EGAC_zp_f[i] = Complex(0.0,0.0);
@@ -470,7 +470,7 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
         if (Energy_Decomposition_flag==1){
 
 	  for (i=0; i<SpeciesNum; i++){
-	    for (k=0; k<Max_TGN_EH0; k++){
+	    for (k=0; Arho_EH0_Orb[i][k]; k++){
 	      for (l=0; l<(Spe_MaxL_Basis[i]+1); l++){
 		free(Arho_EH0_Orb[i][k][l]);
 	      }
@@ -499,7 +499,8 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
 
         Arho_EH0_Orb = (double****)malloc(sizeof(double***)*SpeciesNum);
         for (i=0; i<SpeciesNum; i++){
-          Arho_EH0_Orb[i] = (double***)malloc(sizeof(double**)*Max_TGN_EH0);
+          /* A new geometry may have changed Max_TGN_EH0 before teardown. */
+          Arho_EH0_Orb[i] = (double***)calloc((size_t)Max_TGN_EH0+1,sizeof(double**));
 	  for (k=0; k<Max_TGN_EH0; k++){
             Arho_EH0_Orb[i][k] = (double**)malloc(sizeof(double*)*(Spe_MaxL_Basis[i]+1));
 	    for (l=0; l<(Spe_MaxL_Basis[i]+1); l++){
@@ -763,18 +764,6 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
       LNBO_Atoms[i] = (int*)malloc(sizeof(int)*5);
     }
 
-    break;
-
-    /* efficient exchange methods */
-    
-    case 15:
-
-      Ndim = Ng1_Rec_Coulomb*Ng1_Rec_Coulomb*Ng1_Rec_Coulomb;
-      SVals_Coulomb = (double*)malloc(sizeof(double)*Ndim);
-      SVecs_U_Coulomb = (double*)malloc(sizeof(double)*Ndim*Ndim);
-      SVecs_V_Coulomb = (double*)malloc(sizeof(double)*Ndim*Ndim);
-      qgrid_Rec_Coulomb = (double*)malloc(sizeof(double)*Ng1_Rec_Coulomb);
-      
     break;
 
   }

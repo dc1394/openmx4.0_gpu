@@ -43,7 +43,7 @@ size_t OpenMX_HostSimdDeviceBudget(size_t reserve_bytes)
   if (!gpu_rank_device_usable()) return 0;
   /* backend-neutral status: cudaSuccess / hipSuccess (HIP returns int 0) */
   if ((int)OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)!=(int)OPENMX_GPU_SUCCESS) {
-    (void)OpenMXGpuGetLastError();
+    openmx_gpu_consume_oom();
     return 0;
   }
   return free_bytes>reserve_bytes ? free_bytes-reserve_bytes : 0;

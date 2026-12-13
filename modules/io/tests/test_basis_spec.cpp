@@ -55,6 +55,10 @@ int main() {
     require(s.contracted[0] == 2 && s.contracted[1] == 1 && s.contracted[2] == 1 && s.contracted[3] == 0, "contracted counts");
     s = parsed("C6.0-s12>10p3>3", true);
     require(s.primitive[0] == 12 && s.contracted[0] == 10 && s.primitive[1] == 3 && s.contracted[1] == 3, "multi-digit contraction");
+    rejected("Fe8.0-s2147483648>1",true,"Format error");
+    rejected("Fe8.0-s2>99999999999",true,"Format error");
+    rejected("Fe8.0-s2>1>1",true,"Format error");
+    rejected("Fe8.0-s>1",true,"Format error");
     // the original reader's diagnostics
     rejected("Si7.0", false, "Format error");                 // no '-'
     rejected("Si7.0-x2", false, "Format error");              // not an angular momentum letter

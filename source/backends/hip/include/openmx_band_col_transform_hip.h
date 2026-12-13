@@ -27,7 +27,7 @@ static void BandCol_GpuSolver_Zgemm_OpenMP(BandColState *state, hipblasOperation
     }
 }
 
-static void BandCol_GpuSolver_EigenHost(BandColState *state, dcomplex *A, double *ko, int n, int maxn)
+static void BandCol_GpuSolver_EigenHost_Hip(BandColState *state, dcomplex *A, double *ko, int n, int maxn)
 {
     dcomplex *d_A = NULL;
     size_t bytes;
@@ -239,7 +239,7 @@ static int BandCol_RefineFits(BandColState *state, int base, int n, int maxn, in
         if (state->refine_x != NULL && state->refine_x_n == n) extra -= sizeof(dcomplex) * nn;
 
         /* the room the FP64 path leaves: its own budget is checked by
-           BandCol_GpuDenseFits, with the turns' FP64 buffers allocated
+           BandCol_HipDenseFits, with the turns' FP64 buffers allocated
            later, so the refinement's share comes on top of the reserve */
         if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != 0 ||
             free_bytes < extra * (size_t)turns + (size_t)5 * sizeof(dcomplex) * nn * (size_t)turns +
@@ -400,7 +400,7 @@ static hipError_t BandCol_TryDeviceMalloc(BandColState *state, void **ptr, size_
 
     if (status != hipSuccess) {
         *ptr = NULL;
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
     }
     return status;
 }

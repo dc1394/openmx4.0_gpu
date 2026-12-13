@@ -24,6 +24,8 @@
 #define OpenMXBlasFillMode hipblasFillMode_t
 #define OpenMXBlasMathMode hipblasMath_t
 #define OpenMXBlasPointerMode hipblasPointerMode_t
+#define OpenMXBlasDaxpy hipblasDaxpy
+#define OpenMXBlasZaxpy hipblasZaxpy
 #define OpenMXBlasDgemm hipblasDgemm
 #define OpenMXBlasZgemm hipblasZgemm
 #define OpenMXBlasZgemmStridedBatched hipblasZgemmStridedBatched
@@ -61,6 +63,8 @@
 #define OpenMXBlasFillMode cublasFillMode_t
 #define OpenMXBlasMathMode cublasMath_t
 #define OpenMXBlasPointerMode cublasPointerMode_t
+#define OpenMXBlasDaxpy cublasDaxpy
+#define OpenMXBlasZaxpy cublasZaxpy
 #define OpenMXBlasDgemm cublasDgemm
 #define OpenMXBlasZgemm cublasZgemm
 #define OpenMXBlasZgemmStridedBatched cublasZgemmStridedBatched

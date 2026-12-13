@@ -95,6 +95,8 @@ PREFIX = r'''
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+static int hipGetLastError(void){return 0;}
+#define openmx_gpu_device_group(comm,id,key) 2
 #include <stdlib.h>
 #include "openmx_env.h"
 #include <string.h>
@@ -147,6 +149,7 @@ static int MPI_Allreduce(const void *s, void *r, int count, MPI_Datatype t, MPI_
     memcpy(r, s, sizeof(unsigned long long)); return 0;
 }
 static int MPI_Barrier(MPI_Comm c) { event('B'); return 0; }
+#define openmx_gpu_fatal(message,file,line) MPI_Abort(MPI_COMM_WORLD,1)
 static int MPI_Abort(MPI_Comm c, int code) { fprintf(stderr, "MPI_Abort\n"); exit(4); }
 
 /* OpenMX globals */
@@ -172,7 +175,7 @@ static int hipStreamSynchronize(hipStream_t s) { return 0; }
 static int hipStreamCreateWithFlags(hipStream_t *s, int flags)
 { *s = (void *)(uintptr_t)(current_device+1); return 0; }
 static int hipStreamDestroy(hipStream_t s) { return 0; }
-static int hipGetLastError(void) { return 0; }
+static void openmx_gpu_consume_oom(void) {}
 static int hipGetDevice(int *d) { *d = current_device; return 0; }
 static int hipSetDevice(int d)
 { if (bind_failure) return 1; current_device=d; return 0; }
@@ -509,7 +512,7 @@ def make_harness(source):
     macros = ["KRYLOV_ENABLE_GPU", "KRYLOV_GPU_EIGEN_MIN", "KRYLOV_GPU_DGEMM_MIN_FLOPS"]
     state = "typedef void OpenMXNativeResources; typedef struct OpenMXKrylovState OpenMXKrylovState;\n"
     state += calculation_state_declaration(source, "KrylovState")
-    state += "\nstatic KrylovState instance={.gpu_fits=1,.gpu_device_ranks=1,.gpu_fused=1,.gpu_gemmul8=1,.gpu_eigen_min=300,.gpu_dgemm_min_flops=50000000.0,.GPU_Enabled_requested=-1,.GPU_Preflight_device_comm=MPI_COMM_NULL,.GPU_Preflight_reserve_bytes=(size_t)512*1024*1024,.ProjectedSolve_GPU_profile=-1}; static KrylovState *state=&instance;\n"
+    state += "\nstatic KrylovState instance={.gpu_fits=1,.gpu_device_ranks=1,.gpu_fused=1,.gpu_gemmul8=1,.gpu_eigen_min=300,.gpu_dgemm_min_flops=50000000.0,.GPU_Enabled_requested=-1,.GPU_Preflight_device_comm=MPI_COMM_NULL,.GPU_Preflight_reserve_bytes=(size_t)512*1024*1024,.ProjectedSolve_GPU_profile=0}; static KrylovState *state=&instance;\n"
     parts = [PREFIX, *(define(source, name) for name in macros), state,
              function(source, "Krylov_GPU_Enabled")]
     names = ["Krylov_GPU_InitOnce", "Krylov_GPU_PreparePool", "Krylov_GPU_GetWorkspace",

@@ -1,8 +1,11 @@
+#include "number.hpp"
 #include <openmx/io/atoms.h>
 #include <openmx/io/atoms.hpp>
 #include <openmx/io/species.hpp>   // openmx_io_keyword_files_current
 
 #include <cstdio>
+#include <cerrno>
+#include <limits>
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
@@ -11,20 +14,14 @@ namespace openmx::io {
 
 namespace {
 
-// sscanf("%lf") on one token: the longest numeric prefix, failure when none
-bool number(const std::string& token, double& value) noexcept
-{
-  char* end = nullptr;
-  value = std::strtod(token.c_str(), &end);
-  return end != token.c_str();
-}
-
 // sscanf("%i") on one token
 bool integer(const std::string& token, int& value) noexcept
 {
   char* end = nullptr;
+  errno=0;
   const long v = std::strtol(token.c_str(), &end, 0);
-  if (end == token.c_str()) return false;
+  if (token.empty() || end!=token.data()+token.size() || errno==ERANGE ||
+      v<std::numeric_limits<int>::min() || v>std::numeric_limits<int>::max()) return false;
   value = static_cast<int>(v);
   return true;
 }
@@ -51,7 +48,6 @@ std::optional<std::vector<AtomDefinition>> read_atom_definitions(KeywordFile& fi
     AtomDefinition a;
     std::istringstream in(line);
     std::string token;
-    // the conversion stops at the first token that does not fit, as sscanf does
     if (in >> token && integer(token, a.index)) {
       a.fields = 1;
       if (in >> a.species) {
@@ -60,16 +56,31 @@ std::optional<std::vector<AtomDefinition>> read_atom_definitions(KeywordFile& fi
                               &a.spin_angle[0], &a.spin_angle[1], &a.orbital_angle[0], &a.orbital_angle[1]};
         const int count = noncollinear ? 9 : 5;
         int k = 0;
-        for (; k < count && in >> token && number(token, *numbers[k]); ++k) a.fields = 3 + k;
+        for (; k<count && in>>token; ++k) {
+          if (token.starts_with('#')) break;
+          if (!detail::decimal(token,*numbers[k])) {
+            if (error) *error=format_error;
+            return std::nullopt;
+          }
+          a.fields=3+k;
+        }
         if (k == count) {
           bool more = true;
           if (noncollinear) {
-            more = static_cast<bool>(in >> token) && integer(token, a.constraint);
+            more=static_cast<bool>(in>>token) && !token.starts_with('#');
+            if (more && !integer(token,a.constraint)) {
+              if (error) *error=format_error;
+              return std::nullopt;
+            }
             if (more) a.fields = 12;
           }
           if (more && in >> a.orbital_polarization) a.fields = noncollinear ? 13 : 8;
         }
       }
+    }
+    else if (!token.empty() && token.find_first_of("+-0123456789")==0) {
+      if (error) *error=format_error;
+      return std::nullopt;
     }
     atoms.push_back(std::move(a));
   }

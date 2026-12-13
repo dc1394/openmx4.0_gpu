@@ -12,10 +12,6 @@ inline ModelComplex OpenMXGpuMakeComplex(double x,double y){return {x,y};}
 struct ModelDim {unsigned x;};
 inline constexpr ModelDim blockIdx{0},threadIdx{0},blockDim{1},gridDim{1};
 inline double atomicAdd(double *pointer,double value){double old=*pointer;*pointer+=value;return old;}
-inline int OpenMXGpuPeekAtLastError(){
-    using namespace gpu_views_model;
-    (void)fail(peek);return trace.pending;
-}
 inline int OpenMXGpuMemset(void *pointer,int value,size_t bytes){
     using namespace gpu_views_model;if(fail(fill))return MODEL_ERROR;
     std::lock_guard<std::mutex> lock(mutex);auto* a=find(pointer,bytes);

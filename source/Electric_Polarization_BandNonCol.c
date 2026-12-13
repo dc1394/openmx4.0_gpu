@@ -26,17 +26,17 @@
 
 #define  measure_time  0
 
-int nblk11,np_rows11,np_cols11,na_rows11,na_cols11;
-int na_rows_max11,na_cols_max11;
-int my_prow11,my_pcol11;
-int bhandle11,ictxt11;
-int desc11[9];
-int nblk12,np_rows12,np_cols12,na_rows12,na_cols12;
-int na_rows_max12,na_cols_max12;
-int my_prow12,my_pcol12;
-int bhandle12,ictxt12;
-int desc12[9];
-double ******OLPpo;
+static int nblk11,np_rows11,np_cols11,na_rows11,na_cols11;
+static int na_rows_max11,na_cols_max11;
+static int my_prow11,my_pcol11;
+static int bhandle11,ictxt11;
+static int desc11[9];
+static int nblk12,np_rows12,np_cols12,na_rows12,na_cols12;
+static int na_rows_max12,na_cols_max12;
+static int my_prow12,my_pcol12;
+static int bhandle12,ictxt12;
+static int desc12[9];
+extern double ******OLPpo;
 
 void Calc_OLPpo( double ******OLPpo );
 void Allocate_Free_Electric_Polarization(int todo_flag);

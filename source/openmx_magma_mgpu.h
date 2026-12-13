@@ -33,6 +33,7 @@ const char *openmx_magma_mgpu_last_error(void);
 /* Release retained host scratch at an input boundary. No CUDA allocations
    are retained; successful MAGMA initialization remains until process exit. */
 void openmx_magma_mgpu_release_cache(void);
+void openmx_magma_mgpu_shutdown(void);
 
 /* Host column-major symmetric/Hermitian solve using visible GPUs 0..ngpu-1.
    The caller must provide exclusive node-wide admission for those GPUs; this

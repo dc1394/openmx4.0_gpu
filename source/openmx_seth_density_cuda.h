@@ -456,7 +456,7 @@ static int SetH_density_worker(void *opaque,int worker,int phase)
         if (!openmx_gpu_read_view(&w->input[worker][11],w->dm,w->dm_count*sizeof(double))) return 0;
         if (!openmx_gpu_read_view(&w->input[worker][12],w->dmf,w->float_dm_count*sizeof(float))) return 0;
         if (!openmx_gpu_read_view(&w->input[worker][13],w->dml,w->low_dm_count*sizeof(float))) return 0;
-        if (cudaMalloc((void**)&w->output[worker],(last-first)*(size_t)w->spin_count*sizeof(double))!=cudaSuccess) return 0;
+        if (OpenMXGpuMalloc((void**)&w->output[worker],(last-first)*(size_t)w->spin_count*sizeof(double))!=cudaSuccess) return 0;
         for (int spin=0;spin<w->spin_count;spin++)
             if (!openmx_gpu_copy_device(w->output[worker]+(size_t)spin*(last-first),
                 w->tmpden+(size_t)spin*w->output_count+first,(last-first)*sizeof(double))) return 0;
@@ -678,7 +678,7 @@ int Set_Hamiltonian_OnTheFly_Density(OpenMXHamiltonianGpuState *hamiltonian_stat
     /* the accumulator is zeroed on the device (uploading the zeros cost a
        transfer of the whole output every step) */
     if (cudaMemset(d_tmpden, 0, den_bytes) != cudaSuccess) {
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
         memset(tmpden, 0, den_bytes);
         acc_memcpy_to_device(d_tmpden, tmpden, den_bytes);
     }

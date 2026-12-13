@@ -51,7 +51,7 @@ void borrowing_and_copy(){
         OpenMXGpuReadView view;check(openmx_gpu_read_view(&view,source.data,source.bytes),"peer view failed");
         check(view.pointer==source.data && !view.allocated && !trace.count[allocate],"peer view copied");
         openmx_gpu_read_view_release(&view);check(!view.pointer && trace.current==1,"borrow release changed binding");
-        check(openmx_gpu_read_view(&view,source.data,source.bytes) && !trace.pending,"existing peer mapping left an error");
+        check(openmx_gpu_read_view(&view,source.data,source.bytes) && !trace.pending && trace.count[peer_enable]==1,"existing peer mapping was not reused");
     }
     reset(3);check(openmx_gpu_copy_device(destination.data+1,source.data,source.bytes),"same-device copy from a different binding failed");
     check(trace.current==3 && trace.count[set_device]==2 && !std::memcmp(destination.data+1,source.data,source.bytes),"same-device copy did not restore its caller");
@@ -59,8 +59,13 @@ void borrowing_and_copy(){
     Buffer remote(151,1);reset(3);
     check(openmx_gpu_copy_device(remote.data,source.data,source.bytes) && trace.count[peer_copy]==1 && !trace.count[copy] && trace.current==3,"peer transfer changed policy or binding");
     reset(3);trace.fail_kind=peer_copy;trace.fail_at=1;
-    check(!openmx_gpu_copy_device(remote.data,source.data,source.bytes) && trace.current==3 && !trace.pending,"failed peer copy leaked binding/error");
+    check(!openmx_gpu_copy_device(remote.data,source.data,source.bytes) && trace.current==3 && trace.pending==MODEL_ERROR,"failed peer copy lost the SDK error");
+    openmx_gpu_views_release_thread();
     reset(1);trace.fail_kind=peer_enable;trace.fail_at=1;{
+        OpenMXGpuReadView view;check(!openmx_gpu_read_view(&view,source.data,source.bytes) &&
+            trace.pending==MODEL_ERROR && !view.pointer,"fatal peer error was hidden");
+    }
+    reset(1);trace.fail_kind=peer_enable;trace.fail_at=1;trace.fail_status=OPENMX_GPU_PEER_UNSUPPORTED;{
         OpenMXGpuReadView view;check(openmx_gpu_read_view(&view,source.data,source.bytes) && view.allocated,"failed peer enable did not recover with a private copy");
         check(!std::memcmp(view.pointer,source.data,source.bytes),"peer-enable recovery lost data");
     }
@@ -111,6 +116,11 @@ void bounded_staging_and_failures(){
         check(trace.current==1 && live==baseline && !trace.wrong_device_frees,"failed view leaked or changed the caller device");
         check(openmx::test::live_allocations()==heap,"failed staging leaked host memory");++failures;
     }
+    reset(3);openmx::test::fail_allocation_after(0);
+    const int reused=openmx_gpu_copy_device(destination.data,source.data,n);
+    openmx::test::fail_allocation_after(-1);
+    check(reused,"warm staging required another allocation");
+    openmx_gpu_views_release_thread();
     reset(3);const long heap=openmx::test::live_allocations();openmx::test::fail_allocation_after(0);
     const int ok=openmx_gpu_copy_device(destination.data,source.data,n);openmx::test::fail_allocation_after(-1);
     check(!ok && trace.current==3 && openmx::test::live_allocations()==heap,"host OOM escaped C ABI or lost device restoration");

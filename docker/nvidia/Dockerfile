@@ -33,6 +33,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates wget && \
     wget -qO /tmp/cuda-keyring.deb \
         https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb && \
+    echo "d2a6b11c096396d868758b86dab1823b25e14d70333f1dfa74da5ddaf6a06dba  /tmp/cuda-keyring.deb" | sha256sum -c - && \
     dpkg -i /tmp/cuda-keyring.deb && \
     rm -f /tmp/cuda-keyring.deb && \
     apt-get update && \
@@ -47,12 +48,19 @@ ENV NVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.9
 ENV PATH=/usr/local/cuda-13.5/bin:${PATH} \
     LD_LIBRARY_PATH=/usr/local/cuda-13.5/lib64:${LD_LIBRARY_PATH}
 
-# GPU architectures of the fat binary. The tailored Makefile expands this list
+# GPU architectures of the fat binary. The native Makefile expands this list
 # for nvcc (-gencode), nvc (-gpu=cc..), ELPA and MAGMA and leaves GPU_ARCH
 # undefined, so GEMMul8 selects its per-arch tuning from the live device. It is
 # an ENV so that `make` inside the container keeps the same configuration.
 ARG GEMMUL8_GPU_ARCHS="80 86 89 90 100 103 120"
-ENV GEMMUL8_GPU_ARCH="${GEMMUL8_GPU_ARCHS}"
+ENV GEMMUL8_GPU_ARCH="${GEMMUL8_GPU_ARCHS}" \
+    NVHPC_CUDA_VERSION=13.5 \
+    OPENMX_CPU_FLAGS="-march=x86-64-v3 -mtune=generic" \
+    NVCC_CPU_FLAGS="-Xcompiler -march=x86-64-v3,-mtune=generic" \
+    GPUSOLVER2_ELPA_KERNELS=avx2 \
+    GPUSOLVER2_ELPA_FCFLAGS="-march=x86-64-v3 -mtune=generic" \
+    MAGMA_CPU_FLAGS="-march=x86-64-v3 -mtune=generic" \
+    FFTW3_CFLAGS="-O3 -fPIC -march=x86-64-v3 -mtune=generic"
 
 ##############
 # Stage 1: build
@@ -66,36 +74,8 @@ RUN apt-get update && \
         cmake unzip python3 && \
     rm -rf /var/lib/apt/lists/*
 
-# Upstream ref (tag or branch) to build, and the commit it must point at. The
-# commit is part of the cache key of this step and of everything built from
-# the tree, in both stages, so when the tag moves, set OPENMX_COMMIT to its new
-# commit and build as usual. Left at the old value, a cached build keeps
-# producing the old commit and an uncached one stops here. --no-cache-filter
-# build is not a substitute: the runtime stage then reuses its cached layers of
-# the old tree. v4.1 is an annotated tag, so this is the commit it refers to
-# (git rev-parse 'v4.1^{commit}', or the ^{} line of git ls-remote), not the
-# hash of the tag object. The v4.0 recipe is kept in archive/v4.0/.
-ARG OPENMX_REF=v4.1
-ARG OPENMX_COMMIT=24ff03681c0015a9bd00a3f65b92d01690efb770
-
-WORKDIR /
-RUN git clone --depth 1 --branch "${OPENMX_REF}" --recurse-submodules --shallow-submodules \
-        https://github.com/dc1394/openmx4.0_gpu.git && \
-    head=$(git -C openmx4.0_gpu rev-parse HEAD) && \
-    if [ "$head" != "${OPENMX_COMMIT}" ]; then \
-        echo "${OPENMX_REF} points at $head, not OPENMX_COMMIT=${OPENMX_COMMIT}" >&2; exit 1; \
-    fi
-
-# ELPA's and MAGMA's build scripts assume one GPU architecture and the build
-# host's CPU. Unlike a sed, the patch fails loudly if upstream changes them.
 WORKDIR /openmx4.0_gpu
-COPY third_party-portable.patch /tmp/third_party-portable.patch
-RUN patch -p1 --fuzz=0 < /tmp/third_party-portable.patch && \
-    rm -f /tmp/third_party-portable.patch
-
-# Apply the NVIDIA image's portable CPU flags and fat-binary settings.
-COPY Makefile.patch /tmp/Makefile.patch
-RUN patch -p1 --fuzz=0 < /tmp/Makefile.patch && rm /tmp/Makefile.patch
+COPY . .
 WORKDIR /openmx4.0_gpu/source
 
 # One layer per expensive component, so that a failure resumes from the last one.
@@ -112,19 +92,15 @@ RUN make MAGMA_JOBS="$(nproc)" magma-stack
 RUN make -j"$(nproc)" openmx
 # All post-processing tools; `all` also copies every executable to ../work.
 RUN make -j"$(nproc)" all
-# MAGMA's object tree is 3.5 GB of the 7 GPU architectures and nothing links
-# against it: make only looks at the installed libmagma.so from here on.
-RUN rm -rf build/magma/build
+# Retain the work inputs, installed programs, data, notices and shared
+# libraries at their link-time paths. Exclude build trees and Git metadata.
+WORKDIR /openmx4.0_gpu
+RUN sh docker/stage-runtime.sh /runtime/openmx4.0_gpu
 
-##############
-# Stage 2: runtime
-##############
 FROM toolchain AS runtime
-
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        vim emacs gnuplot-qt && \
-    rm -rf /var/lib/apt/lists/*
+ARG OPENMX_COMMIT=local
+LABEL org.opencontainers.image.source=https://github.com/dc1394/openmx4.0_gpu \
+      org.opencontainers.image.revision=${OPENMX_COMMIT}
 
 ENV OMPI_ALLOW_RUN_AS_ROOT=1 \
     OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
@@ -137,10 +113,10 @@ ENV OMPI_ALLOW_RUN_AS_ROOT=1 \
 ENV CUDA_MPS_PIPE_DIRECTORY=/tmp/nvidia-mps \
     CUDA_MPS_LOG_DIRECTORY=/tmp/nvidia-mps-log
 
-# Bring over the built OpenMX tree (executables in work/, plus the source tree).
+# Keep absolute paths to installed shared libraries.
 # The executables find libopenmx_core.so and libmagma.so below source/ through
 # absolute RPATH entries, so this path must stay the same as in the build stage.
-COPY --from=build /openmx4.0_gpu /openmx4.0_gpu
+COPY --from=build /runtime/openmx4.0_gpu /openmx4.0_gpu
 
 # Python 3 for the scripts in /openmx4.0_gpu/tools, such as compare_gpu_suites.py,
 # which README uses to compare every force component with the references. They
@@ -153,6 +129,6 @@ RUN apt-get update && \
 ENV PATH=/openmx4.0_gpu/work:${PATH}
 
 WORKDIR /work
-COPY --chmod=755 entrypoint.sh /entrypoint.sh
+COPY --chmod=755 docker/nvidia/entrypoint.sh /entrypoint.sh
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["/bin/bash"]

@@ -40,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Host compilation dependencies
-        run: apt-get update && apt-get install -y python3 make libopenmpi-dev openmpi-bin libfftw3-dev
+        run: apt-get update && apt-get install -y python3 make clang libopenmpi-dev openmpi-bin libfftw3-dev libelpa-dev
       - name: NVHPC C and CUDA kernels without a GPU
         run: >-
           python3 tools/check_gpu_compilation.py --backend CUDA
@@ -49,3 +49,9 @@ jobs:
           --cxx /opt/nvidia/hpc_sdk/Linux_x86_64/26.9/cuda/13.3/bin/nvcc
           --include /opt/nvidia/hpc_sdk/Linux_x86_64/26.9/math_libs/13.3/targets/x86_64-linux/include
           --arch 80 --build build/cuda-compile --jobs 2
+      - name: Check global state in the CUDA C build
+        run: >-
+          python3 tools/audit_global_usage.py --clang clang --jobs 2
+          --make-arg NVHPC_CUDA_VERSION=13.3 --make-arg GEMMUL8_GPU_ARCH=80
+          --baseline docs/global-usage-baseline.json --check-no-new
+          --output build/cuda-compile/globals.json -- -I/usr/include/elpa $(mpicc --showme:compile)

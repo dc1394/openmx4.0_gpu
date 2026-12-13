@@ -3,6 +3,16 @@
 #include <stddef.h>
 #include <mpi.h>
 
+/* All node ranks must participate, including CPU-only ranks. Use one
+   identity scheme for the entire node so partial discovery cannot split
+   ranks sharing one physical GPU into distinct admission groups. */
+typedef struct {
+    int active;
+    unsigned char uuid[16];
+    char pci[32];
+} OpenMXGpuIdentity;
+int openmx_gpu_identity_color(MPI_Comm node, const OpenMXGpuIdentity *identity);
+
 /* Node-local rank count for this physical device, or zero without a UUID
    or when the exchange cannot be made. All ranks in comm call this.
    first, when supplied, reports whether this rank has the lowest rank

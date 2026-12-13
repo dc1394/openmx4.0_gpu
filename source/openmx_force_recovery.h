@@ -88,13 +88,22 @@ static void Force4B_capacity_host(int kind,Force4BGpuContext *g,int nitems,const
     const size_t *a,const size_t *b,const int *halo,const double *cdm,double *output)
 {
     const int np=g->num_proj,fp32=1 /* Preserve upstream float projector products. */,mode=OpenMX_HostSimdMode();
-    int max_rows=1,p;
+    int max_rows=1,p,archive_device=-1;
+    int reads_device=kind==1 ? !g->flat_host : !g->c2_host;
     for(p=0;p<nitems;p++){
+        if(kind==1 && !g->halo_host && !reads_device)
+            for(int k=items[p].k_off;k<items[p].k_off+items[p].k_n;k++) reads_device |= halo[k]!=0;
         if(max_rows<items[p].ian)max_rows=items[p].ian;
         if(max_rows<items[p].jan)max_rows=items[p].jan;
     }
+    if(reads_device && OpenMXGpuGetDevice(&archive_device)!=OPENMX_GPU_SUCCESS)
+        Force4B_gpu_abort("Force4B: cannot identify the projector device.");
 #pragma omp parallel if(!omp_in_parallel())
     {
+        int previous=-1;
+        if(reads_device && (OpenMXGpuGetDevice(&previous)!=OPENMX_GPU_SUCCESS ||
+            (previous!=archive_device && OpenMXGpuSetDevice(archive_device)!=OPENMX_GPU_SUCCESS)))
+            Force4B_gpu_abort("Force4B: cannot bind the projector device.");
         const size_t plane=(size_t)max_rows*(size_t)max_rows;
         const size_t scratch_bytes=openmx_core_force_vna_scratch(max_rows,np,2,0);
         const float **tables=(const float**)malloc(sizeof(float*)*8*(size_t)max_rows);
@@ -168,6 +177,8 @@ static void Force4B_capacity_host(int kind,Force4BGpuContext *g,int nitems,const
             }
         }
         free(scratch);free(block);free(stage);free((void*)tables);
+        if(reads_device && previous!=archive_device && OpenMXGpuSetDevice(previous)!=OPENMX_GPU_SUCCESS)
+            Force4B_gpu_abort("Force4B: cannot restore the worker device.");
     }
 }
 

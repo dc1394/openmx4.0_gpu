@@ -120,6 +120,17 @@ template<class T> hipblasStatus_t fakegemm(hipblasHandle_t h,hipblasOperation_t 
         if constexpr(std::is_same_v<T,double>)c[i+size_t(j)*ldc]=out.real();else c[i+size_t(j)*ldc]={out.real(),out.imag()};}
     return HIPBLAS_STATUS_SUCCESS;
 }
+inline hipblasStatus_t hipblasDaxpy(hipblasHandle_t,int n,const double *alpha,const double *x,int ix,double *y,int iy){
+    for (int i=0;i<n;i++) y[i*iy]+=*alpha*x[i*ix];
+    return HIPBLAS_STATUS_SUCCESS;
+}
+inline hipblasStatus_t hipblasZaxpy(hipblasHandle_t,int n,const hipDoubleComplex *alpha,const hipDoubleComplex *x,int ix,hipDoubleComplex *y,int iy){
+    for (int i=0;i<n;i++) {
+        auto z=number(y[i*iy])+number(*alpha)*number(x[i*ix]);
+        y[i*iy]={z.real(),z.imag()};
+    }
+    return HIPBLAS_STATUS_SUCCESS;
+}
 inline hipblasStatus_t hipblasDgemm(hipblasHandle_t h,hipblasOperation_t ta,hipblasOperation_t tb,int m,int n,int k,
 const double *al,const double *a,int lda,const double *b,int ldb,const double *be,double *c,int ldc){return fakegemm(h,ta,tb,m,n,k,al,a,lda,b,ldb,be,c,ldc);}
 inline hipblasStatus_t hipblasZgemm(hipblasHandle_t h,hipblasOperation_t ta,hipblasOperation_t tb,int m,int n,int k,
@@ -149,7 +160,7 @@ with tempfile.TemporaryDirectory(prefix="openmx-mgpu-cpu-") as tmp:
     subprocess.run(shlex.split(os.environ.get("CXX", "c++")) +
                    ["-std=c++17", "-O2", "-DOPENMX_MGPU_TEST_BRIDGE", "-I" + str(directory),
                     "-I" + str(root / "source"), "-x", "c++", str(directory / "check.cpp"),
-                    str(directory / "openmx_mgpu_gemm.cu"), "-o", str(binary)], check=True)
+                    str(directory / "openmx_mgpu_gemm.cu"), str(root / "source/openmx_env.c"), "-o", str(binary)], check=True)
     environment = {k: v for k, v in os.environ.items() if not k.startswith("OPENMX_MGPU_")}
     for ngpu in (2, 4):
         subprocess.run([str(binary), "--ngpu", str(ngpu)], env=environment, check=True)

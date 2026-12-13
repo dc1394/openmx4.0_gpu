@@ -203,6 +203,8 @@ OPENMX_XC_KERNEL void openmx_xc_kernel_pw92(double dens[2], int symmetrize, doub
   double c, fpp0, dum1, dum2, tmp1, tmp2, tmp12, tmp22, tmp14, tmp24, f, dfdz, dum;
   double dEcdrs, dEcdz, dEcdd[2];
   int i;
+  /* Preserve the legacy value at the density floor, including the
+     discontinuity in rs at dtot == 1e-14. */
   if (dtot<=den_min){
     rs = 6203.504908994;  /* coe*pow(1.0e-12,-1.0/3.0); */
     dens[0] = den_min_half;
@@ -214,7 +216,7 @@ OPENMX_XC_KERNEL void openmx_xc_kernel_pw92(double dens[2], int symmetrize, doub
   tmp0 = 1.0/dtot;
   zeta = tmp0*(dens[0] - dens[1]);
   if (0.99<zeta) zeta =  0.99;
-  if (zeta<-1.0) zeta = -0.99;
+  if (zeta<-0.99) zeta = -0.99;
   if (symmetrize) zeta = 0.0;
   drsdd = -0.3333333333333333333333*rs*tmp0;
   dzdd[0] = tmp0*( 1.0 - zeta);
@@ -338,7 +340,7 @@ OPENMX_XC_KERNEL void openmx_xc_kernel_pbe(double dens[2], double gdens[3][2], i
   ks = sqrt(4.0*kF/OPENMX_XC_PI);
   zeta = (dens[0] - dens[1])/dt;
   if (0.99<zeta) zeta =  0.99;
-  if (zeta<-1.0) zeta = -0.99;
+  if (zeta<-0.99) zeta = -0.99;
   if (symmetrize) zeta = 0.0;
   phi = 0.50*(pow(1.0 + zeta,TWOTHD)
             + pow(1.0 - zeta,TWOTHD));

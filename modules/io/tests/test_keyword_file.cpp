@@ -559,6 +559,14 @@ void settings() {
     require(s->coordinates_unit == openmx::io::LengthUnit::angstrom && s->unit_vectors_unit == openmx::io::LengthUnit::angstrom, "unit defaults");
   }
   {
+    for (const char* bad_text : {"Species.Number 2x\n", "level.of.stdout 9999999999999\n",
+            "Atoms.Number -1\n","<Atoms.Unitvectors\n1 0 0\n0 1 0\n0 0 inf\nAtoms.Unitvectors>\n",
+            "Species.Number 1\n<Definition.of.Atomic.Species\nH H5.0-s1 H_PBE19 nan\nDefinition.of.Atomic.Species>\n",
+            "Atoms.Number 1\n<Atoms.SpeciesAndCoordinates\n1 H 0 0 1.4x 0.5 0.5\nAtoms.SpeciesAndCoordinates>\n"}) {
+      KeywordFile invalid(dir.write("bad-setting.dat",bad_text));
+      std::string reason;
+      require(!openmx::io::read_settings(invalid,&reason) && !reason.empty(),"invalid numeric setting");
+    }
     KeywordFile bad(dir.write("bad-unit.dat", "Atoms.UnitVectors.Unit  parsec\n"));
     std::string error;
     require(!openmx::io::read_settings(bad, &error) && error.find("Atoms.UnitVectors.Unit") != std::string::npos, "unknown unit");

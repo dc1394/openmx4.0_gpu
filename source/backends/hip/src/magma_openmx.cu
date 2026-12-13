@@ -1,3 +1,5 @@
+#include "openmx_gpu_runtime.h"
+#include "openmx_gpu_error.h"
 #include "openmx_stdout_level.h"
 #include "openmx_band_kpath.h"
 #include "openmx_env.h"
@@ -14,6 +16,8 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <limits>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -263,8 +267,51 @@ bool                g_hs_host_pinned = false;
 int                 g_hs_W_n = 0;
 int                *g_hs_dinfo = nullptr;    /* [0] info, [1] non-finite flag */
 
+/* The retry copy and hipSOLVER objects are serialized by g_magma_mutex.
+   A worker can later run on another GPU. Release using the owning ordinal
+   before reusing the cache or returning from the calculation. */
+int solver_owner=-1;
+
+void release_device_cache_locked()
+{
+    if (solver_owner<0) return;
+    int current;
+    if (hipGetDevice(&current)!=hipSuccess ||
+        (current!=solver_owner && hipSetDevice(solver_owner)!=hipSuccess))
+        openmx_gpu_fatal("Cannot select the dense solver's device",__FILE__,__LINE__);
+    if ((g_hs_handle && hipsolverDnDestroy(g_hs_handle)!=HIPSOLVER_STATUS_SUCCESS) ||
+        (g_hs_work && hipFree(g_hs_work)!=hipSuccess) ||
+        (g_hs_dW && hipFree(g_hs_dW)!=hipSuccess) ||
+        (g_hs_dinfo && hipFree(g_hs_dinfo)!=hipSuccess) ||
+        (g_backup && hipFree(g_backup)!=hipSuccess) ||
+        (g_hs_host_pinned && g_hs_hW && hipHostFree(g_hs_hW)!=hipSuccess))
+        openmx_gpu_fatal("Cannot release dense solver resources",__FILE__,__LINE__);
+    if (!g_hs_host_pinned) std::free(g_hs_hW);
+    g_hs_handle=nullptr;
+    g_hs_dinfo=nullptr;
+    g_hs_work=g_backup=nullptr;
+    g_hs_dW=g_hs_hW=nullptr;
+    g_hs_host_pinned=false;
+    g_hs_work_bytes=g_backup_bytes=0;
+    g_hs_query_n=g_hs_query_lwork=g_hs_W_n=0;
+    g_hs_query_cplx=-1;
+    if (current!=solver_owner && hipSetDevice(current)!=hipSuccess)
+        openmx_gpu_fatal("Cannot restore dense solver device",__FILE__,__LINE__);
+    solver_owner=-1;
+}
+
+bool select_device_cache_locked()
+{
+    int current;
+    if (hipGetDevice(&current)!=hipSuccess) return false;
+    if (current!=solver_owner) release_device_cache_locked();
+    solver_owner=current;
+    return true;
+}
+
 int ensure_hipsolver_ready(int n)
 {
+    if (!select_device_cache_locked()) return MAGMA_ERR_UNKNOWN;
     if (g_hs_handle == nullptr) {
         if (hipsolverDnCreate(&g_hs_handle) != HIPSOLVER_STATUS_SUCCESS) {
             g_hs_handle = nullptr;
@@ -272,8 +319,8 @@ int ensure_hipsolver_ready(int n)
         }
     }
     if (g_hs_dinfo == nullptr) {
-        if (hipMalloc((void **)&g_hs_dinfo, 2 * sizeof(int)) != hipSuccess) {
-            (void)hipGetLastError();
+        if (OpenMXGpuMalloc((void **)&g_hs_dinfo, 2 * sizeof(int)) != hipSuccess) {
+            openmx_gpu_consume_oom();
             g_hs_dinfo = nullptr;
             return -1;
         }
@@ -288,8 +335,8 @@ int ensure_hipsolver_ready(int n)
         g_hs_hW = nullptr;
         g_hs_host_pinned = false;
         g_hs_W_n = 0;
-        if (hipMalloc((void **)&g_hs_dW, sizeof(double) * (size_t)n) != hipSuccess) {
-            (void)hipGetLastError();
+        if (OpenMXGpuMalloc((void **)&g_hs_dW, sizeof(double) * (size_t)n) != hipSuccess) {
+            openmx_gpu_consume_oom();
             g_hs_dW = nullptr;
             return -1;
         }
@@ -298,7 +345,7 @@ int ensure_hipsolver_ready(int n)
                the finite-value flag. Its lifetime is the cached handle's. */
             if (hipHostMalloc((void **)&g_hs_hW,sizeof(double)*(size_t)n+2*sizeof(int),
                               hipHostMallocDefault)==hipSuccess) g_hs_host_pinned=true;
-            else { (void)hipGetLastError(); g_hs_hW=nullptr; }
+            else { openmx_gpu_consume_oom(); g_hs_hW=nullptr; }
         }
         if (!g_hs_hW) g_hs_hW = (double *)std::malloc(sizeof(double) * (size_t)n);
         if (g_hs_hW == nullptr) {
@@ -314,8 +361,8 @@ size_t device_free_bytes()
 {
     size_t free_bytes = 0, total_bytes = 0;
 
-    if (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
-        (void)hipGetLastError();
+    if (OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
+        openmx_gpu_consume_oom();
         return 0;
     }
     return free_bytes;
@@ -344,11 +391,11 @@ extern "C" void openmx_magma_init_environment(void)
    including "auto", keeps the detection). */
 extern "C" int openmx_gpu_eigensolver_use_hipsolver(void)
 {
-    static int cached = -1;
-
-    if (cached >= 0) {
-        return cached;
-    }
+    static thread_local int cached=-1, owner=-1;
+    int dev;
+    if (hipGetDevice(&dev)!=hipSuccess) return 0;
+    if (cached>=0 && owner==dev) return cached;
+    owner=dev;
 
     if (eigensolver_env_choice() >= 0) {
         cached = eigensolver_env_choice();
@@ -356,10 +403,9 @@ extern "C" int openmx_gpu_eigensolver_use_hipsolver(void)
     }
 
     hipDeviceProp_t prop;
-    int dev = 0;
-    if (hipGetDevice(&dev) != hipSuccess || hipGetDeviceProperties(&prop, dev) != hipSuccess) {
-        cached = 0;
-        return cached;
+    if (hipGetDeviceProperties(&prop, dev) != hipSuccess) {
+        cached = -1;
+        return 0;
     }
     cached = (std::strncmp(prop.gcnArchName, "gfx9", 4) == 0) ? 1 : 0;
     return cached;
@@ -426,11 +472,11 @@ extern "C" size_t openmx_gpusolver_cache_limit(void)
 extern "C" int openmx_gpu_is_apu(void)
 {
     if (!openmx_gpu_run_enabled()) return 0;
-    static int cached = -1;
-
-    if (cached >= 0) {
-        return cached;
-    }
+    static thread_local int cached=-1, owner=-1;
+    int dev;
+    if (hipGetDevice(&dev)!=hipSuccess) return 0;
+    if (cached>=0 && owner==dev) return cached;
+    owner=dev;
 
     int requested = openmx_env_flag_at(OPENMX_ENV_GPU_ASSUME_APU, -1);
     if (requested >= 0) {
@@ -439,10 +485,9 @@ extern "C" int openmx_gpu_is_apu(void)
     }
 
     hipDeviceProp_t prop;
-    int dev = 0;
-    if (hipGetDevice(&dev) != hipSuccess || hipGetDeviceProperties(&prop, dev) != hipSuccess) {
-        cached = 0;
-        return cached;
+    if (hipGetDeviceProperties(&prop, dev) != hipSuccess) {
+        cached = -1;
+        return 0;
     }
     cached = (prop.integrated != 0) ? 1 : 0;
 
@@ -497,7 +542,7 @@ __global__ void k_zheevd_phase_in(double *a, int n)
             const double pr = cr * cc + sr * sc, pi = cr * sc - sr * cc;   /* conj(d_row) d_col */
             double       r2 = re * pr - im * pi, i2 = re * pi + im * pr;
 
-            if (r2 == 0.0 && i2 == 0.0 && row != col) r2 = 1.0e-100 * (double)(1 + (unsigned)(row * 7 + col * 13) % 17u);
+            if (r2 == 0.0 && i2 == 0.0 && row != col) r2 = 1.0e-100 * (double)(1 + (unsigned(row) * 7u + unsigned(col) * 13u) % 17u);
             a[2 * idx] = r2;
             a[2 * idx + 1] = i2;
         }
@@ -560,7 +605,7 @@ hipError_t eigen_check(int cplx, int phase, void *d_V, int n, int cols, const do
 {
     const size_t count = (size_t)n * (size_t)cols * (cplx ? 2u : 1u);
 
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     if (hipMemsetAsync(d_bad, 0, sizeof(int), stream) != hipSuccess) return hipGetLastError();
     if (cplx && phase)
         hipLaunchKernelGGL(k_zheevd_phase_out, dim3(zheevd_grid((size_t)n * (size_t)cols)), dim3(256), 0, stream,
@@ -586,7 +631,7 @@ extern "C" int openmx_gpu_zheevd_phase_in(void *d_A, int n, hipStream_t stream)
     if (d_A == nullptr || n <= 0) {
         return (int)hipErrorInvalidValue;
     }
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     hipLaunchKernelGGL(k_zheevd_phase_in, dim3(zheevd_grid((size_t)n * (size_t)n)), dim3(256), 0, stream,
                        (double *)d_A, n);
     return (int)hipGetLastError();
@@ -610,7 +655,7 @@ extern "C" int openmx_gpu_eigen_check_input(int cplx, const void *d_A, int n, in
     if (d_A == nullptr || d_bad == nullptr || n <= 0) {
         return (int)hipErrorInvalidValue;
     }
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     if (hipMemsetAsync(d_bad, 0, sizeof(int), stream) != hipSuccess) return (int)hipGetLastError();
     hipLaunchKernelGGL(k_flag_nonfinite_lower, dim3(zheevd_grid((size_t)n * (size_t)n)), dim3(256), 0, stream,
                        (const double *)d_A, n, cplx, d_bad);
@@ -679,8 +724,8 @@ int rocsolver_evd_locked(int cplx, int n, int maxn, void *d_A, double *w, int *m
             g_hs_work = nullptr;
             g_hs_work_bytes = 0;
         }
-        if (hipMalloc(&g_hs_work, work_bytes) != hipSuccess) {
-            (void)hipGetLastError();
+        if (OpenMXGpuMalloc(&g_hs_work, work_bytes) != hipSuccess) {
+            openmx_gpu_consume_oom();
             g_hs_work = nullptr;
             return MAGMA_ERR_DEVICE_ALLOC;
         }
@@ -698,7 +743,7 @@ int rocsolver_evd_locked(int cplx, int n, int maxn, void *d_A, double *w, int *m
 
     *touched = 1;
     if (cplx) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         hipLaunchKernelGGL(k_zheevd_phase_in, dim3(zheevd_grid((size_t)n * (size_t)n)), dim3(256), 0, 0,
                            (double *)d_A, n);
         if (hipGetLastError() != hipSuccess) {
@@ -742,7 +787,7 @@ int rocsolver_evd_locked(int cplx, int n, int maxn, void *d_A, double *w, int *m
             hipMemcpyAsync(host_info,g_hs_dinfo,2*sizeof(int),hipMemcpyDeviceToHost,nullptr)!=hipSuccess ||
             hipMemcpyAsync(g_hs_hW,g_hs_dW,sizeof(double)*(size_t)maxn,hipMemcpyDeviceToHost,nullptr)!=hipSuccess ||
             hipStreamSynchronize(nullptr)!=hipSuccess) {
-            (void)hipGetLastError();return MAGMA_ERR_UNKNOWN;
+            openmx_gpu_consume_oom();return MAGMA_ERR_UNKNOWN;
         }
         if (host_info[0]!=0) return host_info[0];
         if (host_info[1]) {
@@ -762,7 +807,7 @@ int rocsolver_evd_locked(int cplx, int n, int maxn, void *d_A, double *w, int *m
     }
 
     if (hipMemcpy(&info, g_hs_dinfo, sizeof(int), hipMemcpyDeviceToHost) != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         return MAGMA_ERR_UNKNOWN;
     }
     if (info != 0) {
@@ -776,7 +821,7 @@ int rocsolver_evd_locked(int cplx, int n, int maxn, void *d_A, double *w, int *m
     /* g_hs_dinfo[1] flags a non-finite vector element or eigenvalue */
     if (eigen_check(cplx, cplx, d_A, n, n, g_hs_dW, maxn, g_hs_dinfo + 1, 0) != hipSuccess ||
         hipMemcpy(&bad, g_hs_dinfo + 1, sizeof(int), hipMemcpyDeviceToHost) != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         return MAGMA_ERR_UNKNOWN;
     }
     if (detail) {
@@ -790,11 +835,10 @@ int rocsolver_evd_locked(int cplx, int n, int maxn, void *d_A, double *w, int *m
         return MAGMA_ERR_UNKNOWN;
     }
     if (hipMemcpy(g_hs_hW, g_hs_dW, sizeof(double) * (size_t)n, hipMemcpyDeviceToHost) != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         return MAGMA_ERR_UNKNOWN;
     }
     std::memcpy(w, g_hs_hW, sizeof(double) * (size_t)maxn);
-    hipDeviceSynchronize();
 
     if (detail) {
         const double values_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - phase_start).count();
@@ -854,7 +898,9 @@ int magma_evdx_locked(int cplx, int ozaki2, int n, int maxn, void *d_A, double *
             return static_cast<int>(info);
         }
 
-        magma_int_t lwork = static_cast<magma_int_t>(work_query);
+        if (!std::isfinite(work_query) || work_query>INT_MAX || work_query<0 || iwork_query<0)
+            return MAGMA_ERR_HOST_ALLOC;
+        magma_int_t lwork = static_cast<magma_int_t>(std::ceil(work_query));
         magma_int_t liwork = iwork_query;
         if (lwork < 1) {
             lwork = 1;
@@ -903,8 +949,11 @@ int magma_evdx_locked(int cplx, int ozaki2, int n, int maxn, void *d_A, double *
             return static_cast<int>(info);
         }
 
-        magma_int_t lwork = static_cast<magma_int_t>(MAGMA_Z_REAL(work_query));
-        magma_int_t lrwork = static_cast<magma_int_t>(rwork_query);
+        const double q=MAGMA_Z_REAL(work_query);
+        if (!std::isfinite(q) || !std::isfinite(rwork_query) || q<0 || rwork_query<0 ||
+            q>INT_MAX || rwork_query>INT_MAX || iwork_query<0) return MAGMA_ERR_HOST_ALLOC;
+        magma_int_t lwork = static_cast<magma_int_t>(std::ceil(q));
+        magma_int_t lrwork = static_cast<magma_int_t>(std::ceil(rwork_query));
         magma_int_t liwork = iwork_query;
         if (lwork < 1) {
             lwork = 1;
@@ -967,8 +1016,8 @@ int staged_host_copy(void *dst, const void *src, size_t bytes, int to_host)
     char        *stage = nullptr;
     int          ok = 1;
 
-    if (hipMalloc((void **)&stage, chunk) != hipSuccess) {
-        (void)hipGetLastError();
+    if (OpenMXGpuMalloc((void **)&stage, chunk) != hipSuccess) {
+        openmx_gpu_consume_oom();
         return -1;
     }
     for (size_t off = 0; ok && off < bytes; off += chunk) {
@@ -982,7 +1031,7 @@ int staged_host_copy(void *dst, const void *src, size_t bytes, int to_host)
                  hipMemcpy((char *)dst + off, stage, len, hipMemcpyDefault) == hipSuccess;
     }
     if (hipDeviceSynchronize() != hipSuccess) ok = 0;
-    if (!ok) (void)hipGetLastError();
+    if (!ok) openmx_gpu_consume_oom();
     (void)hipFree(stage);
     return ok ? 0 : -1;
 }
@@ -1006,10 +1055,11 @@ int backup_save(EigenBackup *b, const void *d_A, size_t bytes, size_t solver_byt
     *b = EigenBackup();
     b->bytes = bytes;
     if (hipDeviceSynchronize() != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         return 0;
     }
 
+    if (!select_device_cache_locked()) return 0;
     if (bytes <= g_backup_bytes) {
         b->ptr = g_backup;
         b->kept = 1;
@@ -1032,7 +1082,7 @@ int backup_save(EigenBackup *b, const void *d_A, size_t bytes, size_t solver_byt
                 g_backup = nullptr;
                 g_backup_bytes = 0;
             }
-            if (hipMalloc(&p, bytes) == hipSuccess) {
+            if (OpenMXGpuMalloc(&p, bytes) == hipSuccess) {
                 b->ptr = p;
                 if (keep) {
                     g_backup = p;
@@ -1041,7 +1091,7 @@ int backup_save(EigenBackup *b, const void *d_A, size_t bytes, size_t solver_byt
                 }
             }
             else {
-                (void)hipGetLastError();
+                openmx_gpu_consume_oom();
             }
         }
     }
@@ -1049,7 +1099,7 @@ int backup_save(EigenBackup *b, const void *d_A, size_t bytes, size_t solver_byt
         if (hipMemcpy(b->ptr, d_A, bytes, hipMemcpyDefault) == hipSuccess && hipDeviceSynchronize() == hipSuccess) {
             return 1;
         }
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         backup_free(b);
         b->bytes = bytes;
     }
@@ -1072,7 +1122,7 @@ int backup_restore(const EigenBackup *b, void *d_A)
         return staged_host_copy(d_A, b->ptr, b->bytes, 0);
     }
     if (hipMemcpy(d_A, b->ptr, b->bytes, hipMemcpyDefault) != hipSuccess || hipDeviceSynchronize() != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         return -1;
     }
     return 0;
@@ -1098,7 +1148,7 @@ void backup_report(const EigenBackup *b, int cplx, int n, int info, const char *
     else {
         tmp = static_cast<double *>(std::malloc(count * sizeof(double)));
         if (tmp == nullptr || hipMemcpy(tmp, b->ptr, count * sizeof(double), hipMemcpyDeviceToHost) != hipSuccess) {
-            (void)hipGetLastError();
+            openmx_gpu_consume_oom();
             std::free(tmp);
             std::fprintf(stderr, "OpenMX: %s failed too (info=%d, n=%d); the input could not be examined.\n",
                          what, info, n);
@@ -1161,8 +1211,8 @@ void *solve_copy_alloc(size_t bytes)
         g_hs_work_bytes = 0;
     }
     if (device_free_bytes() < bytes + guard) return nullptr;
-    if (hipMalloc(&p, bytes) != hipSuccess) {
-        (void)hipGetLastError();
+    if (OpenMXGpuMalloc(&p, bytes) != hipSuccess) {
+        openmx_gpu_consume_oom();
         return nullptr;
     }
     return p;
@@ -1245,7 +1295,7 @@ int dense_eigen_locked(int cplx, int first_rocsolver, int preflight, int foreign
             if (copy != nullptr && !touched &&
                 (hipMemcpy(copy, d_A, abytes, hipMemcpyDefault) != hipSuccess ||
                  hipDeviceSynchronize() != hipSuccess)) {
-                (void)hipGetLastError();
+                openmx_gpu_consume_oom();
                 (void)hipFree(copy);
                 copy = nullptr;
             }
@@ -1334,7 +1384,7 @@ int dense_eigen_locked(int cplx, int first_rocsolver, int preflight, int foreign
     if (info == 0 && on_copy &&
         (hipMemcpy(d_A, solve, abytes / static_cast<size_t>(n) * static_cast<size_t>(maxn), hipMemcpyDefault) !=
              hipSuccess || hipDeviceSynchronize() != hipSuccess)) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         std::fprintf(stderr, "OpenMX: the %s eigenvectors could not be copied back (n=%d).\n",
                      attempt_name(attempts[last], cplx), n);
         std::fflush(stderr);
@@ -1407,6 +1457,7 @@ extern "C" int openmx_hipsolver_release_workspace(void)
 {
     std::lock_guard<std::mutex> lock(g_magma_mutex);
 
+    if (solver_owner>=0 && !select_device_cache_locked()) return -1;
     if (g_hs_work != nullptr) {
         if (hipFree(g_hs_work) != hipSuccess) {
             return -1;
@@ -1450,7 +1501,7 @@ extern "C" void openmx_gpu_zheevd_selftest(const char *label)
         }
     }
 
-    if (hipMalloc((void **)&d_A, sizeof(hipDoubleComplex) * nn) != hipSuccess) {
+    if (OpenMXGpuMalloc((void **)&d_A, sizeof(hipDoubleComplex) * nn) != hipSuccess) {
         std::free(h_A);
         std::free(w);
         return;
@@ -1568,8 +1619,11 @@ extern "C" int openmx_magma_zheev_values_gpu(int n, void *d_A, double *w)
     if (n <= 0 || d_A == nullptr || w == nullptr) return MAGMA_ERR_ILLEGAL_VALUE;
     std::lock_guard<std::mutex> lock(g_magma_mutex);
     int found = 0, touched = 0;
-    const int status = magma_evdx_locked(1, use_magma_ozaki2(), n, n, d_A, w, &found,
-                                        &touched, MagmaNoVec);
+    const int reroute = openmx_gpu_eigen_backend(n, n, 1);
+    /* rocSOLVER's checked path also computes vectors. MAGMA can skip them. */
+    const int status = reroute ? dense_eigen_locked(1, 1, 1, 0, n, n, d_A, w, &found)
+                               : magma_evdx_locked(1, use_magma_ozaki2(), n, n, d_A, w, &found,
+                                                   &touched, MagmaNoVec);
     return status == 0 && found != n ? MAGMA_ERR_ILLEGAL_VALUE : status;
 }
 
@@ -1613,6 +1667,7 @@ magma_int_t         g_f_liwork = 0;
 template <class T>
 int grow_cpu(T **ptr, magma_int_t *have, magma_int_t want)
 {
+    if (want < 1 || static_cast<size_t>(want) > SIZE_MAX / sizeof(T)) return MAGMA_ERR_HOST_ALLOC;
     if (want <= *have) return MAGMA_SUCCESS;
     T *grown = nullptr;
     if (magma_malloc_cpu((void **)&grown, sizeof(T) * static_cast<size_t>(want)) != MAGMA_SUCCESS)
@@ -1635,6 +1690,7 @@ int fp32_solve(int cplx, int n, void *d_A, float *w)
     if (n <= 0 || d_A == nullptr || w == nullptr) return MAGMA_ERR_ILLEGAL_VALUE;
     err = ensure_magma_initialized();
     if (err != MAGMA_SUCCESS) return err;
+    if (host_elems > SIZE_MAX / sizeof(float) || host_elems > INT_MAX) return MAGMA_ERR_HOST_ALLOC;
     if (host_elems > g_f_host_elems) {
         float *grown = nullptr;
         if (magma_smalloc_cpu(&grown, host_elems) != MAGMA_SUCCESS) return MAGMA_ERR_HOST_ALLOC;
@@ -1666,7 +1722,7 @@ int fp32_solve(int cplx, int n, void *d_A, float *w)
         words *= cplx ? 2 : 1;
         if (words < 3 * static_cast<size_t>(n) * (static_cast<size_t>(n) / 2 + 1))
             words = 3 * static_cast<size_t>(n) * (static_cast<size_t>(n) / 2 + 1);
-        if (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
+        if (OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
             free_bytes < words * sizeof(float) + (static_cast<size_t>(512) << 20)) {
             if (OPENMX_STDOUT_LEVEL(2)) {
                 std::printf("<eigen_refine_gpu> MAGMA FP32 solve declined: %.1f MiB free, %.1f MiB needed\n",
@@ -1677,9 +1733,16 @@ int fp32_solve(int cplx, int n, void *d_A, float *w)
         }
     }
 
-    magma_int_t lwork = static_cast<magma_int_t>(work_query[0]) + 1;
-    magma_int_t lrwork = static_cast<magma_int_t>(rwork_query) + 1;
-    magma_int_t liwork = iwork_query + 1;
+    // A float workspace query may have rounded down by more than one word.
+    const float inf = std::numeric_limits<float>::infinity();
+    const double lw = std::nextafter(work_query[0], inf);
+    const double lrw = cplx ? std::nextafter(rwork_query, inf) : 1.0;
+    if (!(lw >= 1 && lw <= INT_MAX / (cplx ? 2 : 1)) ||
+        !(lrw >= 1 && lrw <= INT_MAX) || iwork_query < 1)
+        return MAGMA_ERR_HOST_ALLOC;
+    const magma_int_t lwork = static_cast<magma_int_t>(std::ceil(lw));
+    const magma_int_t lrwork = static_cast<magma_int_t>(std::ceil(lrw));
+    const magma_int_t liwork = iwork_query;
 
     if (grow_cpu(&g_f_work, &g_f_lwork, lwork * (cplx ? 2 : 1)) != MAGMA_SUCCESS ||
         (cplx && grow_cpu(&g_f_rwork, &g_f_lrwork, lrwork) != MAGMA_SUCCESS) ||
@@ -1694,7 +1757,7 @@ int fp32_solve(int cplx, int n, void *d_A, float *w)
     else
         magma_ssyevd_gpu(MagmaVec, MagmaLower, mn, reinterpret_cast<magmaFloat_ptr>(d_A), mn, w, g_f_host_matrix, mn,
                          g_f_work, lwork, g_f_iwork, liwork, &info);
-    hipDeviceSynchronize();
+    if (hipDeviceSynchronize()!=hipSuccess) return MAGMA_ERR_UNKNOWN;
     return static_cast<int>(info);
 }
 
@@ -1738,7 +1801,9 @@ namespace {
 /* the retry copy kept for small solves (dense_eigen_locked) */
 void release_backup_locked()
 {
-    if (g_backup != nullptr) (void)hipFree(g_backup);
+    if (g_backup && (!select_device_cache_locked() ||
+        (g_backup && hipFree(g_backup)!=hipSuccess)))
+        openmx_gpu_fatal("Cannot release dense solver backup",__FILE__,__LINE__);
     g_backup = nullptr;
     g_backup_bytes = 0;
 }
@@ -1779,7 +1844,7 @@ extern "C" int openmx_magma_release_d_workspace(void)
     std::lock_guard<std::mutex> lock(g_magma_mutex);
 
     magma_ozaki2_release_workspaces();
-    release_backup_locked();
+    release_device_cache_locked();
     if (g_host_matrix != nullptr) magma_free_cpu(g_host_matrix);
     if (g_work != nullptr)        magma_free_cpu(g_work);
     if (g_iwork != nullptr)       magma_free_cpu(g_iwork);

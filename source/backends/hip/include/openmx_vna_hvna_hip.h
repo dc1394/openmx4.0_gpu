@@ -17,18 +17,18 @@ static int SetPro_HVNA_GpuBegin(const OpenMXReciprocalViews *reciprocal, SetProG
   g->flat_host = local;
   g->flat_count = local_elements;
 
-  if (scf_eigen_lib_flag!=GPUSOLVER) return 0;
-  if (!SetPro_gpu_stage_enabled(OPENMX_ENV_SETPRO_HVNA_GPU)) return 0;
+  int requested=scf_eigen_lib_flag==GPUSOLVER && SetPro_gpu_stage_enabled(OPENMX_ENV_SETPRO_HVNA_GPU);
+  MPI_Allreduce(MPI_IN_PLACE,&requested,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+  if (!requested) return 0;
   /* OPENMX_SETPRO_HVNA_TURNS=0: admit the batch only when every rank of
      the node fits on the device at once (no rank turns) */
   allow_turns = openmx_env_flag_at(OPENMX_ENV_SETPRO_HVNA_TURNS,1);
 
-  MPI_Comm_split_type(mpi_comm_level1,MPI_COMM_TYPE_SHARED,0,MPI_INFO_NULL,&node_comm);
+  node_comm=openmx_gpu_bound_group(mpi_comm_level1);
   MPI_Comm_size(node_comm,&node_ranks);
   MPI_Comm_rank(node_comm,&node_rank);
   if (node_ranks<1) node_ranks = 1;
-    if (hipDeviceSynchronize()==hipSuccess){
-  }
+  const int ready=hipDeviceSynchronize()==hipSuccess;
   MPI_Barrier(node_comm);
 
   for (Mc_AN=Matomnum+1; Mc_AN<=Matomnum+MatomnumF; Mc_AN++){
@@ -40,7 +40,7 @@ static int SetPro_HVNA_GpuBegin(const OpenMXReciprocalViews *reciprocal, SetProG
 
   const size_t flat_capacity=local_elements ? local_elements : 1;
   const size_t halo_capacity=g->halo_count ? g->halo_count : 1;
-  if (OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)!=hipSuccess) free_bytes = 0;
+  if (!ready || OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)!=hipSuccess) free_bytes = 0;
   {
     const size_t reserve = (size_t)256*1024*1024;
     size_t items = 0, kslots = 0, outputs = 0;
@@ -375,7 +375,7 @@ static void SetPro_HVNA_GpuRun(SetProGpuContext *g, double ****HVNA)
     }
 
     if (!on_device){
-      (void)hipGetLastError();   /* a failed copy must not linger either */
+      openmx_gpu_consume_oom();
       if (2 <= level_stdout) {
           fprintf(stderr,"Set_ProExpn_VNA HVNA GPU: the %.1f MiB device batch could not be staged in this "
                   "rank's turn; contracting on the host.\n",(double)asz/1048576.0);

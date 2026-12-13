@@ -14,7 +14,8 @@
 #   GPUSOLVER2_HOST_CC / GPUSOLVER2_HOST_CXX
 #                        host GCC used for COSMA (C++)
 #   GPUSOLVER2_NVCC      CUDA compiler
-#   GPUSOLVER2_GPU_ARCH  GPU compute capability (90 for H100, 120 for RTX 5080)
+#   GPUSOLVER2_GPU_ARCH  GPU compute capability (90 for H100, 120 for RTX 5080),
+#                        or a ;-separated list of them for a fat binary
 #   GPUSOLVER2_MPI_BIN / GPUSOLVER2_MPI_LIBDIR
 #                        the SAME MPI openmx is built with (HPC-X wrappers)
 #   GPUSOLVER2_CUDA_HOME / GPUSOLVER2_MATH_DIR / GPUSOLVER2_COMPILER_LIB
@@ -54,6 +55,7 @@ set -u
 : "${GPUSOLVER2_SCALAPACK_SO:?set by the Makefile}"
 : "${GPUSOLVER2_ELPA_VER:=2026.02.002}"
 : "${GPUSOLVER2_ELPA_KERNELS:=auto}"
+: "${GPUSOLVER2_ELPA_FCFLAGS:=}"
 : "${GPUSOLVER2_CMAKE:=}"
 : "${GPUSOLVER2_JOBS:=$(nproc 2>/dev/null || echo 8)}"
 : "${GPUSOLVER2_TOOL_PATH:=}"
@@ -150,7 +152,11 @@ step_elpa() {
   fi
   printf '%s\n' "$GPUSOLVER2_ELPA_VER" > "$SRC/elpa/.openmx-source-version" || return 1
   SM80=""
-  [ "$GPUSOLVER2_GPU_ARCH" -ge 80 ] 2>/dev/null && SM80="--enable-nvidia-sm80-gpu"
+  ELPA_GPU_CAPS=""
+  for arch in $(printf '%s' "$GPUSOLVER2_GPU_ARCH" | tr ';' ' '); do
+    ELPA_GPU_CAPS="${ELPA_GPU_CAPS:+$ELPA_GPU_CAPS,}sm_$arch"
+    if [ "$arch" -ge 80 ] 2>/dev/null; then SM80="--enable-nvidia-sm80-gpu"; fi
+  done
   mkdir -p "$BLD/elpa" && cd "$BLD/elpa"
   # ELPA's nvcc rule does not see CPPFLAGS; the cuBLAS headers of an SDK
   # layout with separate math_libs have to reach it through NVCCFLAGS.
@@ -167,12 +173,12 @@ step_elpa() {
   esac
   "$SRC/elpa/configure" --prefix="$P" \
     FC="$GPUSOLVER2_MPI_BIN/mpif90" CC="$GPUSOLVER2_MPI_BIN/mpicc" CXX="$GPUSOLVER2_MPI_BIN/mpicxx" \
-    FCFLAGS="-O2" CFLAGS="-O2 $ELPA_SIMD_CFLAGS" CXXFLAGS="-O2 $ELPA_SIMD_CFLAGS" \
+    FCFLAGS="-O2 $GPUSOLVER2_ELPA_FCFLAGS" CFLAGS="-O2 $ELPA_SIMD_CFLAGS" CXXFLAGS="-O2 $ELPA_SIMD_CFLAGS" \
     CPPFLAGS="-I$GPUSOLVER2_MATH_DIR/include -I$GPUSOLVER2_CUDA_HOME/targets/x86_64-linux/include" \
     NVCCFLAGS="-I$GPUSOLVER2_MATH_DIR/include" \
     LDFLAGS="-L$GPUSOLVER2_MPI_LIBDIR -L$SCALAPACK_DIR -L$GPUSOLVER2_COMPILER_LIB -L$GPUSOLVER2_MATH_DIR/lib" \
     LIBS="-lscalapack_lp64 -llapack_lp64 -lblas_lp64 -lstdc++" \
-    --enable-nvidia-gpu-kernels --with-NVIDIA-GPU-compute-capability=sm_$GPUSOLVER2_GPU_ARCH $SM80 \
+    --enable-nvidia-gpu-kernels --with-NVIDIA-GPU-compute-capability=$ELPA_GPU_CAPS $SM80 \
     --with-cuda-path="$GPUSOLVER2_CUDA_HOME" --enable-openmp --disable-shared --enable-static \
     $ELPA_KERNEL_OPTS \
     --disable-c-tests --disable-cpp-tests --disable-fortran-tests --disable-Fortran-tests
@@ -183,17 +189,18 @@ step_elpa() {
   make install
 }
 # The CPU kernels of ELPA's 2-stage solver (GPUSOLVER2_ELPA_KERNELS: auto =
-# the SIMD kernels this build host can run, generic = portable kernels only).
+# the SIMD kernels this build host can run, avx2 = up to AVX2 whatever the build
+# host has, for binaries that run elsewhere; generic = portable kernels only).
 # The MPI wrapper's own C compiler builds them when it can (GCC, Clang);
 # NVHPC's nvc cannot, and the host GCC is used through OMPI_CC instead.
 ELPA_KERNEL_OPTS="--enable-generic-kernels --disable-sse-assembly-kernels"
 ELPA_SIMD_CFLAGS=""
 ELPA_KERNEL_CC=wrapper
-if [ "$GPUSOLVER2_ELPA_KERNELS" = auto ] && grep -qw avx2 /proc/cpuinfo 2>/dev/null \
-   && grep -qw fma /proc/cpuinfo 2>/dev/null; then
+if [ "$GPUSOLVER2_ELPA_KERNELS" = avx2 ] || { [ "$GPUSOLVER2_ELPA_KERNELS" = auto ] \
+   && grep -qw avx2 /proc/cpuinfo 2>/dev/null && grep -qw fma /proc/cpuinfo 2>/dev/null; }; then
   ELPA_KERNEL_OPTS="$ELPA_KERNEL_OPTS --enable-sse-kernels --enable-avx-kernels --enable-avx2-kernels"
   ELPA_SIMD_CFLAGS="-msse4.2 -mavx -mfma -mavx2"
-  if grep -qw avx512f /proc/cpuinfo && grep -qw avx512dq /proc/cpuinfo \
+  if [ "$GPUSOLVER2_ELPA_KERNELS" = auto ] && grep -qw avx512f /proc/cpuinfo && grep -qw avx512dq /proc/cpuinfo \
      && grep -qw avx512bw /proc/cpuinfo && grep -qw avx512vl /proc/cpuinfo; then
     ELPA_KERNEL_OPTS="$ELPA_KERNEL_OPTS --enable-avx512-kernels"
     ELPA_SIMD_CFLAGS="$ELPA_SIMD_CFLAGS -mavx512f -mavx512cd -mavx512dq -mavx512bw -mavx512vl"

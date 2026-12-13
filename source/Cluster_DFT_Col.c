@@ -9,6 +9,7 @@
 
 **********************************************************************************/
 
+#include "openmx_gpu_runtime.h"
 #include "mpi.h"
 #include "openmx_common.h"
 #include "openmx_env.h"
@@ -479,7 +480,7 @@ static void ClusterCol_BuildDenseIndex(const int *order_GA, int *MP, int n, int 
 #if OPENMX_GPU_HIP
 static void ClusterCol_BuildDeviceDenseFromPacked(ClusterColState *state, const double *H1, const int *dense_index,
 #else
-static void ClusterCol_BuildDeviceDenseFromPacked(const double *H1, const int *dense_index,
+static void ClusterCol_BuildDeviceDenseFromPacked_Cuda(const double *H1, const int *dense_index,
 #endif
                                                   int tnum, int n, double *d_H);
 
@@ -885,7 +886,7 @@ static cudaError_t ClusterCol_TryDeviceMalloc(ClusterColState *state, void **ptr
     for (int attempt=0; attempt<8; attempt++){
         err = OpenMX_Resource_GpuMalloc(state->resources,ptr,bytes);
         if (err == cudaSuccess) return cudaSuccess;
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
 
         double wait_time    = drand48() * WAITTIME;
         double start_time   = MPI_Wtime();
@@ -915,7 +916,7 @@ static void ClusterCol_DeviceOutOfMemoryAbort(const char *what, size_t bytes)
     char msg[512];
 
     if (OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes) != cudaSuccess){
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
     }
     snprintf(msg, sizeof(msg),
              "Cluster_DFT_Col.c: out of GPU memory while allocating %s "
@@ -987,27 +988,6 @@ static void ClusterCol_GpuSolver_Destroy(ClusterColState *state)
 void Cluster_DFT_Col_Release_GPU_Solver(ClusterColState *state)
 {
     ClusterCol_GpuSolver_Destroy(state);
-}
-
-/* Run-boundary reset (between -runtest/-runtestL inputs): additionally drop
-   the geometry-derived DM entry cache, the root DM workspace and the cached
-   dense eigenvectors, none of which may survive into a different system,
-   and return the refined eigensolver's stage to its initial state (every
-   rank calls this, so the next input configures it collectively again).
-   Idempotent; only the root rank ever owns the cached eigenvectors, and on
-   the other ranks the pointers are NULL. */
-static void ClusterCol_ReleaseCaches(ClusterColState *state)
-{
-    state->mgpu_host_dense=0;
-    ClusterCol_ResetGs2Fallback(state);
-    ClusterCol_UnionGrid_Free(state);
-    state->DistributedOverlapN = 0;
-    ClusterCol_SerialOverlapReset(state);
-    ClusterCol_DMEntryCache_Reset(state);
-    ClusterCol_RootDMWorkspace_Reset(state);
-    ClusterCol_ReleaseGpuSolverCachedEVec(state, 0);
-    ClusterCol_GpuSolver_Destroy(state);
-    ClusterCol_RefineResetStage(state);
 }
 
 /* Budget the three retained OpenMX panels, MAGMA's ~1.5-panel device
@@ -1216,7 +1196,7 @@ static int ClusterCol_NativeGpuDiagFits(ClusterColState *state, int n, int maxn,
     return fit;
 }
 
-static int ClusterCol_GpuDiagFits(ClusterColState *state, int n, int maxn, int myworld1, int myid1)
+static int ClusterCol_HipDiagFits(ClusterColState *state, int n, int maxn, int myworld1, int myid1)
 {
     int numprocs0, myid0, fit;
     MPI_Comm_size(mpi_comm_level1,&numprocs0);
@@ -1448,7 +1428,7 @@ static void ClusterCol_GpuSolver_EnsureMatrixCapacity(ClusterColState *state, in
     }
 }
 
-static void ClusterCol_GpuSolver_EigenDevice(ClusterColState *state, double *d_A, int n, int maxn, double *ko, double *detail_slot)
+static void ClusterCol_GpuSolver_EigenDevice_Hip(ClusterColState *state, double *d_A, int n, int maxn, double *ko, double *detail_slot)
 {
     int info = 0;
     int mout = 0;
@@ -1565,7 +1545,7 @@ static void ClusterCol_GpuSolver_EnsureWorkspace(ClusterColState *state, int n, 
     }
 }
 
-static void ClusterCol_GpuSolver_EigenDevice(ClusterColState *state, double *d_A, int n, int maxn, double *ko)
+static void ClusterCol_GpuSolver_EigenDevice_Cuda(ClusterColState *state, double *d_A, int n, int maxn, double *ko)
 {
     ClusterColGpuSolverCtx *ctx = &state->gpusolver_ctx;
     cusolverEigMode_t jobz = CUSOLVER_EIG_MODE_VECTOR;
@@ -1608,9 +1588,9 @@ static void ClusterCol_GpuSolver_PrepareTransformedSDevice(ClusterColState *stat
 #if OPENMX_GPU_HIP
         double stime = 0.0;
 
-        ClusterCol_GpuSolver_EigenDevice(state, ctx->d_S,n,n,ko0+1,&state->detail_timers.overlap_eig);
+        ClusterCol_GpuSolver_EigenDevice_Hip(state, ctx->d_S,n,n,ko0+1,&state->detail_timers.overlap_eig);
 #else
-        ClusterCol_GpuSolver_EigenDevice(state, ctx->d_S,n,n,ko0+1);
+        ClusterCol_GpuSolver_EigenDevice_Cuda(state, ctx->d_S,n,n,ko0+1);
 #endif
 
         for (int l=1; l<=n; l++){
@@ -1776,7 +1756,7 @@ static hipError_t ClusterCol_TryDeviceMalloc(ClusterColState *state, void **ptr,
 
     if (status != hipSuccess) {
         *ptr = NULL;
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
     }
     return status;
 }
@@ -1850,13 +1830,14 @@ static size_t ClusterCol_RefineBytes(ClusterColState *state, int n, int maxn)
     fp64_work = 2 * sizeof(double) * (size_t)n * (size_t)n;
     if (fp64_work < blocks) bytes += blocks - fp64_work;
     return bytes;
+}
 #else
 /* what the refined solve adds to the dense owner's device memory: the basis */
 static size_t ClusterCol_RefineBasisBytes(ClusterColState *state, int n)
 {
     return (0 < ClusterCol_RefineIterations(state) && openmx_eigen_refine_size_ok(n)) ? sizeof(double) * (size_t)n * (size_t)n : 0;
-#endif
 }
+#endif
 
 /* every rank, at the start of the root dense path of a solve */
 static void ClusterCol_RefineBeginSolve(ClusterColState *state, int SCF_iter, int spin_mode, int peer)
@@ -1879,7 +1860,6 @@ static void ClusterCol_RefineBeginSolve(ClusterColState *state, int SCF_iter, in
     st->peer = peer;
     st->solved[0] = st->solved[1] = 0;
     st->persistent = 0;
-#if OPENMX_GPU_HIP
     /* the occupations of the refinement are the plain Fermi function of
        one chemical potential: XANES and emptied orbitals or states keep
        the FP64 eigensolver */
@@ -1890,15 +1870,7 @@ static void ClusterCol_RefineBeginSolve(ClusterColState *state, int SCF_iter, in
                         !st->force_fp64 && Cnt_switch == 0 && SCF_iter < DFTSCF_loop && spin_mode != 2 &&
                         xanes_calc == 0 && empty_occupation_flag == 0 && empty_states_flag == 0 &&
                         state->exact_exchange == NULL);
-#else
-    /* the occupations of the refinement are the plain Fermi function of
-       one chemical potential: XANES and emptied orbitals or states keep
-       the FP64 eigensolver. So does a hybrid functional: the vectors that
-       build its exchange matrix come from an FP64 solve. */
-    st->last_refined = (st->scf_mode && 0 < ClusterCol_RefineIterations(state) && !st->final_stage && !st->force_fp64 &&
-                        Cnt_switch == 0 && SCF_iter < DFTSCF_loop && spin_mode != 2 && xanes_calc == 0 &&
-                        empty_occupation_flag == 0 && empty_states_flag == 0 && state->exact_exchange == NULL);
-#endif
+
 }
 
 /* every rank, at the end of the root dense path: the solves of the owners
@@ -2290,7 +2262,7 @@ static int ClusterCol_RefinedEigenDevice(ClusterColState *state, int spin, int n
 #include "openmx_cluster_col_dense_cuda.h"
 
 /* the state partition of a world of nw ranks (as in
-   ClusterCol_SetMaxNAndPartitions) */
+   ClusterCol_SetMaxNAndPartitions_Cuda) */
 #endif
 static void ClusterCol_PartitionStates(int MaxN, int nw, int *is2, int *ie2)
 {
@@ -2772,7 +2744,7 @@ static void ClusterCol_GpuSolverRootDensePath(ClusterColState *state, int SCF_it
     int owns_dense = (myid1==0);
 #if !OPENMX_GPU_HIP
     /* gpu_mode 2: spin world 0's owner holds the only device reservation
-       and solves both spins back to back (see ClusterCol_GpuDiagFits) */
+       and solves both spins back to back (see ClusterCol_CudaDiagFits) */
     int serialized = (gpu_mode==2 && SpinP_switch==1 && numprocs0!=1);
     int solves_dense = owns_dense && (!serialized || myworld1==0);
 #endif
@@ -2918,7 +2890,7 @@ static void ClusterCol_GpuSolverRootDensePath(ClusterColState *state, int SCF_it
                     ClusterCol_AbortWithMessage("Set_Hamiltonian packed overlap cache is missing in Cluster_DFT_Col.c.");
                 }
                 dense_index = ClusterCol_DenseIndexCache_Get(state, cache_order_GA,MP,n,tnum);
-                ClusterCol_BuildDeviceDenseFromPacked(cache_S,dense_index,tnum,n,state->gpusolver_ctx.d_S);
+                ClusterCol_BuildDeviceDenseFromPacked_Cuda(cache_S,dense_index,tnum,n,state->gpusolver_ctx.d_S);
 #endif
             }
         }
@@ -3138,7 +3110,7 @@ static void ClusterCol_GpuSolverRootDenseSerialPath(ClusterColState *state,
                         ClusterCol_AbortWithMessage("Set_Hamiltonian packed Hamiltonian cache is missing in Cluster_DFT_Col.c.");
                     }
                     dense_index = ClusterCol_DenseIndexCache_Get(state, cache_order_GA,MP,n,tnum);
-                    ClusterCol_BuildDeviceDenseFromPacked(cache_H,dense_index,tnum,n,state->gpusolver_ctx.d_H);
+                    ClusterCol_BuildDeviceDenseFromPacked_Cuda(cache_H,dense_index,tnum,n,state->gpusolver_ctx.d_H);
                 }
             }
             else {
@@ -3148,7 +3120,7 @@ static void ClusterCol_GpuSolverRootDenseSerialPath(ClusterColState *state,
             if (owns_dense){
                 ClusterCol_DenseAddExactExchange(state, spin,n);
                 ClusterCol_SampleHamiltonian(state, SCF_iter,spin,n);
-                ClusterCol_GpuSolver_SolveHamiltonianDevice(state, n,MaxN,ko[spin],C,spin);
+                ClusterCol_GpuSolver_SolveHamiltonianDevice_Cuda(state, n,MaxN,ko[spin],C,spin);
                 ClusterCol_StashDeviceEvec(state, spin,n,MaxN);
             }
             {
@@ -3197,10 +3169,10 @@ static void ClusterCol_GpuSolverRootDenseSerialPath(ClusterColState *state,
                         ClusterCol_AbortWithMessage("Set_Hamiltonian packed Hamiltonian cache is missing in Cluster_DFT_Col.c.");
                     }
                     dense_index = ClusterCol_DenseIndexCache_Get(state, cache_order_GA,MP,n,tnum);
-                    ClusterCol_BuildDeviceDenseFromPacked(cache_H,dense_index,tnum,n,state->gpusolver_ctx.d_H);
+                    ClusterCol_BuildDeviceDenseFromPacked_Cuda(cache_H,dense_index,tnum,n,state->gpusolver_ctx.d_H);
                     ClusterCol_DenseAddExactExchange(state, spin,n);
                     ClusterCol_SampleHamiltonian(state, SCF_iter,spin,n);
-                    ClusterCol_GpuSolver_SolveHamiltonianDevice(state, n,MaxN,ko[spin],C,-1);
+                    ClusterCol_GpuSolver_SolveHamiltonianDevice_Cuda(state, n,MaxN,ko[spin],C,-1);
 
                     if (spin==1){
                         MPI_Send(&ko[1][1],MaxN,MPI_DOUBLE,remote_owner,ko_tag,mpi_comm_level1);
@@ -3736,7 +3708,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
        admission counts its product blocks */
     int refine_maxn = ClusterCol_GpuPathMaxN(SCF_iter,mode,TZ,n,
                                              ClusterCol_RefineFirstStepStates(state, mode,n,TZ,SpinP_switch,numprocs0,0));
-    gpu_diag_mode = ClusterCol_GpuDiagFits(state, n,refine_maxn,myworld1,myid1);
+    gpu_diag_mode = ClusterCol_HipDiagFits(state, n,refine_maxn,myworld1,myid1);
   }
   if (gpu_diag_mode){
     ClusterCol_SetMaxNAndPartitions(SCF_iter,mode,TZ,n,numprocs1,
@@ -3774,13 +3746,13 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
     state->refine.scf_mode = (strcasecmp(mode,"scf")==0);
     /* with a hybrid functional the dense path of one device adds the
        exchange matrix to d_H (ClusterCol_DenseAddExactExchange); when the
-       device has no room, or MAGMA is requested, ClusterCol_GpuDiagFits
+       device has no room, or MAGMA is requested, ClusterCol_CudaDiagFits
        returns 0 and the exchange matrix is added to the host matrix Hs below */
     if (scf_eigen_lib_flag==GPUSOLVER && gpusolver2_flag==0 && (openmx_mgpu_host_required() || Cluster_DFT_Col_GpuSwitchNum()<=n)){
-      gpu_diag_mode = ClusterCol_GpuDiagFits(state, SCF_iter,n,myworld1,myid1,numprocs0);
+      gpu_diag_mode = ClusterCol_CudaDiagFits(state, SCF_iter,n,myworld1,myid1,numprocs0);
     }
     if (gpu_diag_mode!=0){
-      ClusterCol_SetMaxNAndPartitions(SCF_iter,mode,TZ,n,numprocs1, &MaxN,is2,ie2);
+      ClusterCol_SetMaxNAndPartitions_Cuda(SCF_iter,mode,TZ,n,numprocs1, &MaxN,is2,ie2);
       state->firsttime = 0;
       ClusterCol_GpuSolverRootDensePath(state, SCF_iter,SpinP_switch,ko,nh,CntOLP,
                                        numprocs0,myid0,myworld1,numprocs1,myid1,
@@ -3792,7 +3764,7 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
        on the grid over all ranks (see ClusterCol_UnionGrid_Ensure) */
     if (state->exact_exchange==NULL && !gpusolver2_flag && SpinP_switch==1 && numprocs0>1 &&
         state->gs2_fallback_n==n && state->ugrid.n==n){
-      ClusterCol_SetMaxNAndPartitions(SCF_iter,mode,TZ,n,numprocs1, &MaxN,is2,ie2);
+      ClusterCol_SetMaxNAndPartitions_Cuda(SCF_iter,mode,TZ,n,numprocs1, &MaxN,is2,ie2);
       state->firsttime = 0;
       ClusterCol_UnionGs2Path(state, n,MaxN,ko,nh,CntOLP,MP,myworld1,myid1,is2,ie2,
                               NPROCS_WD1,Comm_World_StartID1,EVec1);
@@ -8219,7 +8191,7 @@ static void ClusterCol_BuildDeviceDenseFromPacked(ClusterColState *state, const 
     state->detail_timers.dense_build_count++;
   }
 #else
-static void ClusterCol_BuildDeviceDenseFromPacked(const double *H1, const int *dense_index,
+static void ClusterCol_BuildDeviceDenseFromPacked_Cuda(const double *H1, const int *dense_index,
                                                   int tnum, int n, double *d_H)
 {
   size_t nn = ClusterCol_CheckedMulCount((size_t)n,(size_t)n,"device dense matrix");
@@ -8371,7 +8343,7 @@ static void Patch2Device_Cluster_Owner(ClusterColState *state, double ****RH, in
   openmx_core_native_free(state->resources,dense_index);
 #else
     dense_index = ClusterCol_DenseIndexCache_Get(state, order_GA,MP,n,tnum);
-    ClusterCol_BuildDeviceDenseFromPacked(H1,dense_index,tnum,n,d_H);
+    ClusterCol_BuildDeviceDenseFromPacked_Cuda(H1,dense_index,tnum,n,d_H);
   }
 #endif
   openmx_core_native_free(state->resources,My_NZeros);
@@ -8514,15 +8486,22 @@ static void Patch2Host_Cluster_Owner(ClusterColState *state, double ****RH, int 
   openmx_core_native_free(state->resources,H1);
 }
 
-#if !OPENMX_GPU_HIP
-/* Run-boundary reset: geometry and device state must not survive into the
-   next -runtest input, whose host allocations can reuse the same addresses.
-   Called on every rank before Free_Arrays(0) frees the current system. */
+/* Run-boundary reset. Drop cached geometry and device state before the
+   next input can reuse any host addresses. Safe to call repeatedly. */
 static void ClusterCol_ReleaseCaches(ClusterColState *state)
 {
     state->mgpu_host_dense=0;
     ClusterCol_ResetGs2Fallback(state);
     ClusterCol_UnionGrid_Free(state);
+#if OPENMX_GPU_HIP
+    state->DistributedOverlapN = 0;
+    ClusterCol_SerialOverlapReset(state);
+    ClusterCol_DMEntryCache_Reset(state);
+    ClusterCol_RootDMWorkspace_Reset(state);
+    ClusterCol_ReleaseGpuSolverCachedEVec(state, 0);
+    ClusterCol_GpuSolver_Destroy(state);
+    ClusterCol_RefineResetStage(state);
+#else
     state->cpu_overlap_n = 0;
     openmx_core_native_free(state->resources,state->dm_entry_cache.basis0);
     openmx_core_native_free(state->resources,state->dm_entry_cache.basis1);
@@ -8531,5 +8510,5 @@ static void ClusterCol_ReleaseCaches(ClusterColState *state)
     /* The next input owns a fresh refinement policy and no prior basis. */
     const ClusterColRefineState initial = {-1, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, -1, {0, 0}, 0, 0};
     state->refine = initial;
-}
 #endif
+}

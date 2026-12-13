@@ -77,16 +77,18 @@ static void BandNonColDMmu_GEMMul8Zgemm_OpenACC(OpenMXBlasOperation transa, Open
 #endif
                                                 dcomplex const * A, dcomplex const * B, dcomplex * C)
 {
+    const int lda = transa == OPENMX_BLAS_OP_N ? m : k;
+    const int ldb = transb == OPENMX_BLAS_OP_N ? k : n;
     BandNonColDMmu_GpuSolver_Init();
 #if !OPENMX_GPU_HIP
-#pragma acc data      present(A[0 : m * k], B[0 : k * n], C[0 : m * n])
+#pragma acc data      present(A[0 : (size_t)m * k], B[0 : (size_t)k * n], C[0 : (size_t)m * n])
 #pragma acc host_data use_device(A, B, C)
 #endif
     {
         OpenMXGpuComplex const alpha = OpenMXGpuMakeComplex(1.0, 0.0);
         OpenMXGpuComplex const beta  = OpenMXGpuMakeComplex(0.0, 0.0);
         OpenMXBlasWait(openmx_gemmul8Zgemm(BandNonColDMmu_gpusolver_ctx.blas, transa, transb, m, n, k, &alpha,
-                                          (OpenMXGpuComplex const *)A, m, (OpenMXGpuComplex const *)B, k, &beta,
+                                          (OpenMXGpuComplex const *)A, lda, (OpenMXGpuComplex const *)B, ldb, &beta,
                                           (OpenMXGpuComplex *)C, m));
     }
 }

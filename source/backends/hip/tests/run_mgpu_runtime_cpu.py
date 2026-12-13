@@ -47,6 +47,8 @@ inline int hipGetDeviceProperties(hipDeviceProp_t *p,int d) {
  p->pciBusID=16+d;std::strcpy(p->gcnArchName,ratio<=2?"gfx942":"gfx1200");return 0;
 }
 inline int hipGetLastError(){return 0;}
+constexpr int hipErrorOutOfMemory=2;
+inline int hipPeekAtLastError(){return 0;}
 inline int hipMalloc(void **p,size_t n){*p=std::malloc(n);return *p?0:1;}
 inline int hipFree(void *p){std::free(p);return 0;}
 inline int hipExtGetLinkTypeAndHopCount(int a,int b,uint32_t *t,uint32_t *h){

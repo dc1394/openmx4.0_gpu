@@ -1,4 +1,4 @@
-#include <hip/hip_runtime.h>
+#include "openmx_gpu_runtime.h"
 #include "openmx_gpu_transform.h"
 #include <hipblas/hipblas.h>
 #include <stddef.h>
@@ -84,6 +84,7 @@ typedef struct
 
 static hipError_t ClusterNonColCarveTake(ClusterNonColCarve *carve, size_t bytes, void **out)
 {
+    if (bytes>SIZE_MAX-255u) { *out=NULL; return hipErrorOutOfMemory; }
     size_t const padded = (bytes + 255u) / 256u * 256u;
     hipError_t   err;
 
@@ -97,7 +98,7 @@ static hipError_t ClusterNonColCarveTake(ClusterNonColCarve *carve, size_t bytes
     err = hipMalloc(out, (padded == 0) ? 256 : padded);
     if (err != hipSuccess) {
         *out = NULL;
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         return err;
     }
     carve->own[carve->owned++] = *out;
@@ -121,7 +122,7 @@ static int ClusterNonColDeviceRoom(size_t bytes, size_t margin_mib)
     size_t free_bytes = 0, total_bytes = 0;
 
     if (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         return 0;
     }
     return bytes + margin_mib * 1024 * 1024 <= free_bytes;
@@ -647,7 +648,7 @@ extern "C" int ClusterNonCol_BackTransformHost_HIP(hipblasHandle_t handle, int n
 
         if (hipMalloc((void **)&d_v, panel) != hipSuccess || hipMalloc((void **)&d_vt, panel) != hipSuccess ||
             hipMalloc((void **)&d_s, (size_t)n * (size_t)n * sizeof(double)) != hipSuccess) {
-            (void)hipGetLastError();
+            openmx_gpu_consume_oom();
             break;
         }
         /* the first maxn columns of V are contiguous */
@@ -1078,7 +1079,7 @@ extern "C" int BandNonCol_BuildDenseMsCached_HIP(void **opaque,
     cache->builds++;
     return 0;
 allocation_failed:
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     BandNonCol_BuildDenseCacheRelease_HIP(opaque);
     return 2;
 failed:

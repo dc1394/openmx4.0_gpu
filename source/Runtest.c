@@ -73,12 +73,12 @@ void Runtest(char *mode, int argc, char *argv[], OpenMXCoreContext *core)
   char fname2[YOUSO10];
   char fname_dat[YOUSO10];
   char fname_dat2[YOUSO10];
-  char fname_out1[YOUSO10];
-  char fname_out2[YOUSO10];
-  char fname_re1[YOUSO10];
-  char fname_re2[YOUSO10];
-  char fname_im1[YOUSO10];
-  char fname_im2[YOUSO10];
+  char fname_out1[2*YOUSO10+16];
+  char fname_out2[2*YOUSO10+16];
+  char fname_re1[2*YOUSO10+16];
+  char fname_re2[2*YOUSO10+16];
+  char fname_im1[2*YOUSO10+16];
+  char fname_im2[2*YOUSO10+16];
   char ftmp[YOUSO10];
   fname_type *fndat;
   char operate[800];
@@ -260,7 +260,7 @@ void Runtest(char *mode, int argc, char *argv[], OpenMXCoreContext *core)
 
       if (myid==Host_ID){
 	input_open(fname_dat);
-	input_string("System.Name",fname_dat2,"default");
+	input_string_n("System.Name",fname_dat2,sizeof(fname_dat2),"default");
 	input_close();
 	sprintf(fname_out1,"%s.out",fname_dat2);
 	remove(fname_out1);
@@ -279,7 +279,7 @@ void Runtest(char *mode, int argc, char *argv[], OpenMXCoreContext *core)
       if (myid==Host_ID){
 
 	input_open(fname_dat);
-	input_string("System.Name",fname_dat2,"default");
+	input_string_n("System.Name",fname_dat2,sizeof(fname_dat2),"default");
 	input_close();
 
 	sprintf(fname_out1,"%s.out",fname_dat2);
@@ -466,7 +466,7 @@ void Runtest(char *mode, int argc, char *argv[], OpenMXCoreContext *core)
       if (myid==Host_ID){
 
 	input_open(fname_dat);
-	input_string("System.Name",fname_dat2,"default");
+	input_string_n("System.Name",fname_dat2,sizeof(fname_dat2),"default");
 	input_close();
 
 	sprintf(fname_re1,"./%s.df_re",fname_dat2);
@@ -684,6 +684,10 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
 
   init_alloc_first();
   CompTime[myid0][1] = readfile(argv,core);
+  if (CompTime[myid0][1]<0) {
+    if (myid0==Host_ID) fprintf(stderr,"Failed to read input file %s.\n",argv[1]);
+    return EXIT_FAILURE;
+  }
   const OpenMXAtomicViews atomic_views=OpenMX_AtomicTables(core);
   const OpenMXAtomicViews *atomic=&atomic_views;
   MPI_Barrier(mpi_comm_level1);
@@ -760,9 +764,11 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
 
   } while(MD_Opt_OK==0 && MD_iter<=MD_IterNumber);
 
+  int output_status=EXIT_SUCCESS;
   if ( TRAN_output_hks ) {
     /* left is dummy */
-    TRAN_RestartFile(chemical, mpi_comm_level1, "write","left",filepath,TRAN_hksoutfilename, OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage));
+    if (TRAN_RestartFile(chemical, mpi_comm_level1, "write","left",filepath,TRAN_hksoutfilename, OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage)))
+       output_status=EXIT_FAILURE;
   }
 
   /****************************************************
@@ -859,14 +865,14 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
 
   MPI_Barrier(mpi_comm_level1);
   if (myid0==Host_ID){
-    printf("\nThe calculation was normally finished.\n");
+    printf("%s",output_status==EXIT_SUCCESS ? "\nThe calculation was normally finished.\n" : "\nHKS output failed.\n");
   }
 
 #ifdef LEAK_DETECT
   leak_detect_check();
 #endif
 
-  return 0;
+  return output_status;
 }
 
 

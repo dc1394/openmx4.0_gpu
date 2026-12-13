@@ -66,16 +66,16 @@ void Allocate_Free_Electric_Polarization(int todo_flag);
 static double EP1( double ****OLP0, double ******OLPpo, double *****CDM, 
     	           double EPol[2][3], double CPol[3], double EPol_BG[3] );
 
-int nblk11[2],np_rows11[2],np_cols11[2],na_rows11[2],na_cols11[2];
-int na_rows_max11[2],na_cols_max11[2];
-int my_prow11[2],my_pcol11[2];
-int bhandle11[2],ictxt11[2];
-int desc11[2][9];
-int nblk12[2],np_rows12[2],np_cols12[2],na_rows12[2],na_cols12[2];
-int na_rows_max12[2],na_cols_max12[2];
-int my_prow12[2],my_pcol12[2];
-int bhandle12[2],ictxt12[2];
-int desc12[2][9];
+static int nblk11[2],np_rows11[2],np_cols11[2],na_rows11[2],na_cols11[2];
+static int na_rows_max11[2],na_cols_max11[2];
+static int my_prow11[2],my_pcol11[2];
+static int bhandle11[2],ictxt11[2];
+static int desc11[2][9];
+static int nblk12[2],np_rows12[2],np_cols12[2],na_rows12[2],na_cols12[2];
+static int na_rows_max12[2],na_cols_max12[2];
+static int my_prow12[2],my_pcol12[2];
+static int bhandle12[2],ictxt12[2];
+static int desc12[2][9];
 double ******OLPpo;
 
 

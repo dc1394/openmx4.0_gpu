@@ -12,6 +12,7 @@
 /* revised by Y. Xiao for Noncollinear NEGF calculations */
 
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <mpi.h>
@@ -139,9 +140,9 @@ int TRAN_Input_HKS( MPI_Comm comm1, char *fileHKS)
 
   if (myid==Host_ID)  printf("<TRAN_Input_HKS>\n");fflush(stdout);
   /* make a filename */ 
-  if ( (fp=fopen(fileHKS,"r"))==NULL) {
+  if ( (fp=fopen(fileHKS,"rb"))==NULL) {
     printf("can not open %s\n",fileHKS);
-    exit(0);
+    return 0;
   }
 
   if (print_stdout){
@@ -152,11 +153,11 @@ int TRAN_Input_HKS( MPI_Comm comm1, char *fileHKS)
 
   /* parameter to allocate memory */
 
-  fread(i_vec,sizeof(int),2,fp);
+  if (fread(i_vec,sizeof(int),2,fp)!=2) {fclose(fp);return 0;}
   /*i_vec[i++]=1;  major version */
   /*i_vec[i++]=0;  minor version*/
 
-  fread(i_vec,sizeof(int),12,fp); 
+  if (fread(i_vec,sizeof(int),12,fp)!=12) {fclose(fp);return 0;}
 
   i=0;
   SpinP_switch_t = i_vec[i++];
@@ -171,6 +172,15 @@ int TRAN_Input_HKS( MPI_Comm comm1, char *fileHKS)
   Ngrid2_t       = i_vec[i++];
   Ngrid3_t       = i_vec[i++];
   Num_Cells0_t   = i_vec[i++];
+
+  if ((SpinP_switch_t!=0 && SpinP_switch_t!=1 && SpinP_switch_t!=3) ||
+      atomnum_t<=0 || atomnum_t>(INT_MAX-103)/3 || SpeciesNum_t<=0 ||
+      Max_FSNAN_t<0 || TCpyCell_t<0 || TCpyCell_t>=INT_MAX/4 ||
+      Ngrid1_t<=0 || Ngrid2_t<=0 || Ngrid3_t<=0 ||
+      Ngrid1_t>INT_MAX/Ngrid2_t/Ngrid3_t) {
+    fclose(fp);
+    return 0;
+  }
 
 #if 0
 
@@ -539,17 +549,8 @@ int TRAN_RestartFile(const OpenMXChemicalPotentials *chemical, MPI_Comm comm1, c
     return 1;
   }
 
-  if (strcasecmp(position,"left")==0) {
-    sprintf(fileHKS,"%s%s",filepath,filename);
-
-  }
-  else if (strcasecmp(position,"right")==0) {
-    sprintf(fileHKS,"%s%s",filepath,filename);
-  }
-  else {
-    printf("***ERROR***\n\nmode=%s position=%s, not supported\n\n\n",mode, position);
-    return 1;
-  }
+  int length=snprintf(fileHKS,sizeof(fileHKS),"%s%s",filepath,filename);
+  if (length<0 || (size_t)length>=sizeof(fileHKS)) return 1;
 
   /*******************
           write 
@@ -557,7 +558,7 @@ int TRAN_RestartFile(const OpenMXChemicalPotentials *chemical, MPI_Comm comm1, c
 
   if (strcasecmp(mode,"write")==0) {
 
-    TRAN_Output_HKS(chemical, fileHKS, electronic);
+    if (!TRAN_Output_HKS(chemical, fileHKS, electronic)) return 1;
   }
 
   /*******************
@@ -566,7 +567,7 @@ int TRAN_RestartFile(const OpenMXChemicalPotentials *chemical, MPI_Comm comm1, c
 
   else if (strcasecmp(mode,"read")==0) {
 
-    TRAN_Input_HKS(comm1, fileHKS);
+    if (!TRAN_Input_HKS(comm1, fileHKS)) return 1;
 
 #if 0
     if (strcasecmp(position,"left")==0) {

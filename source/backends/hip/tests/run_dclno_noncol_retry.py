@@ -24,7 +24,7 @@ Checked:
       5 hipSOLVER status (positive)      -> CPU retry (status)
       6 INFO 0 with a NaN eigenvalue     -> CPU retry (GPU error)
       7 MAGMA_ERR_ILLEGAL_VALUE (-104)   -> fatal
-      8 a wrong eigenpair count          -> fatal
+      8 a wrong eigenpair count          -> CPU retry
       9 another MAGMA error (-118, from the wrapper's MAGMA retry)
                                          -> CPU retry (GPU error)
      10 a LAPACK argument error (-7)     -> fatal
@@ -83,6 +83,9 @@ PREFIX = r'''
 #include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
+#define OpenMXGpuMalloc hipMalloc
+#define OpenMXGpuMemcpy hipMemcpy
+#define openmx_gpu_consume_oom() ((void)hipGetLastError())
 #include "openmx_core_chemical.h"
 static int level_stdout=3;
 #include <stdlib.h>
@@ -349,14 +352,14 @@ static void validate(int nh, int kind, int k, const dcomplex *s, const dcomplex 
     numerical_checks++;
 }
 
-static int retried(int kind) { return (kind >= 1 && kind <= 6) || kind == 9; }
+static int retried(int kind) { return (kind >= 1 && kind <= 6) || kind == 8 || kind == 9; }
 
 static int expected_status(int kind)
 {
     switch (kind) {
     case 1: return 122;
     case 2: case 3: return DCLNO_RETRY_NO_MEMORY;
-    case 4: case 6: case 9: return DCLNO_RETRY_GPU_ERROR;
+    case 4: case 6: case 8: case 9: return DCLNO_RETRY_GPU_ERROR;
     case 5: return 2;
     default: return -1;
     }

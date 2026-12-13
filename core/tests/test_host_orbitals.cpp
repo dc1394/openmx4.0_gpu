@@ -199,6 +199,7 @@ void invalid() {
   refused(&tables,&u.frame,nullptr,q.size(),out.data(),OPENMX_GRID_SCALAR,"missing points accepted");
   refused(&tables,&u.frame,q.data(),q.size(),nullptr,OPENMX_GRID_SCALAR,"missing output accepted");
   auto t=tables;t.rwf=nullptr;refused(&t,&u.frame,q.data(),q.size(),out.data(),OPENMX_GRID_SCALAR,"missing radial table accepted");
+  t=tables;t.cells=INT32_MAX;refused(&t,&u.frame,q.data(),q.size(),out.data(),OPENMX_GRID_SCALAR,"cell offset overflow");
   t=tables;t.cells=0;refused(&t,&u.frame,q.data(),q.size(),out.data(),OPENMX_GRID_SCALAR,"no cells accepted");
   auto f=u.frame;f.ng3=0;refused(&tables,&f,q.data(),q.size(),out.data(),OPENMX_GRID_SCALAR,"empty grid accepted");
   f=u.frame;f.max_no=q[0].no-1;refused(&tables,&f,q.data(),q.size(),out.data(),OPENMX_GRID_SCALAR,"short output row accepted");

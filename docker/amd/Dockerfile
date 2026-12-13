@@ -19,26 +19,11 @@ RUN apt-get update && \
         m4 patch unzip rsync wget curl && \
     rm -rf /var/lib/apt/lists/*
 
-ARG OPENMX_REF=v4.1
-# The commit OPENMX_REF must point at. It is part of the cache key of everything
-# built from the tree, in both stages, so update it whenever the tag moves.
-ARG OPENMX_COMMIT=24ff03681c0015a9bd00a3f65b92d01690efb770
 ARG OPENMX_GPU_ARCH=gfx1200
-WORKDIR /
-RUN git clone --depth 1 --branch "${OPENMX_REF}" --recurse-submodules --shallow-submodules \
-        https://github.com/dc1394/openmx4.0_gpu.git && \
-    head=$(git -C openmx4.0_gpu rev-parse HEAD) && \
-    if [ "$head" != "${OPENMX_COMMIT}" ]; then \
-        echo "${OPENMX_REF} points at $head, not OPENMX_COMMIT=${OPENMX_COMMIT}" >&2; exit 1; \
-    fi
+ENV OPENMX_CPU_FLAGS="-march=x86-64-v3 -mtune=generic" \
+    SDG_CPU_BASELINE_FLAGS="-march=x86-64-v2 -mtune=generic"
 WORKDIR /openmx4.0_gpu
-
-# The HIP makefile targets the build host. grep stops the build if a flag was missed.
-RUN sed -i -E \
-        -e '/^[[:space:]]*#/! s/-mtune=native -march=native/-march=x86-64-v3 -mtune=generic/g' \
-        -e 's/^(SDG_CPU_BASELINE_FLAGS \?= -march=x86-64-v2) -mtune=native/\1 -mtune=generic/' \
-        source/backends/hip/Makefile && \
-    ! grep -nE '^[^#]*-m(arch|tune)=native' source/backends/hip/Makefile
+COPY . .
 
 RUN cmake -S . -B build/hip \
         -DOPENMX_GPU_BACKEND=HIP -DOPENMX_GPU_ARCH="${OPENMX_GPU_ARCH}" \
@@ -58,23 +43,25 @@ RUN cmake --install build/hip
 # The post-processing tools; CMake builds only openmx.
 RUN make -C build/hip/native/source -j"$(nproc)" ${NATIVE_OPTS} ARCH="${OPENMX_GPU_ARCH}" GPUSOLVER2_JOBS="$(nproc)" DESTDIR=/openmx4.0_gpu/work all
 
+# Retain the work inputs, installed programs, data, notices and shared
+# libraries at their link-time paths. Exclude build trees and Git metadata.
+WORKDIR /openmx4.0_gpu
+RUN sh docker/stage-runtime.sh /runtime/openmx4.0_gpu
+
 FROM toolchain AS runtime
-ARG OPENMX_COMMIT=24ff03681c0015a9bd00a3f65b92d01690efb770
+ARG OPENMX_COMMIT=local
 LABEL org.opencontainers.image.source=https://github.com/dc1394/openmx4.0_gpu \
-      org.opencontainers.image.revision=${OPENMX_COMMIT} \
-      org.opencontainers.image.version=4.1-amd
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends vim emacs gnuplot-qt && \
-    rm -rf /var/lib/apt/lists/*
+      org.opencontainers.image.revision=${OPENMX_COMMIT}
+
 ENV OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
 # The settings of the Radeon validation recorded in the README.
 ENV HSA_ENABLE_SDMA=0 HSA_OVERRIDE_CPU_AFFINITY_DEBUG=0
 # Ubuntu's OpenBLAS keeps its own thread pool, sized to all CPUs in every rank
 # unless told otherwise. Raise this together with -nt.
 ENV OPENBLAS_NUM_THREADS=1
-COPY --from=build /openmx4.0_gpu /openmx4.0_gpu
+COPY --from=build /runtime/openmx4.0_gpu /openmx4.0_gpu
 ENV PATH=/openmx4.0_gpu/work:${PATH}
 WORKDIR /work
-COPY --chmod=755 entrypoint-amd.sh /entrypoint.sh
+COPY --chmod=755 docker/amd/entrypoint-amd.sh /entrypoint.sh
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["/bin/bash"]

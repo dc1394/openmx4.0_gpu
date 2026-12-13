@@ -59,6 +59,7 @@ typedef int hipblasStatus_t;
 typedef int hipblasOperation_t;
 typedef struct { double r, i; } dcomplex;
 #define HIPBLAS_STATUS_SUCCESS 0
+#define HIPBLAS_OP_N 0
 #define wait_hipfunc(x) CHECK((x)==0)
 typedef struct OpenMXNativeResources OpenMXNativeResources;
 typedef struct OpenMXHamiltonianGpuState OpenMXHamiltonianGpuState;

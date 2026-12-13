@@ -40,6 +40,10 @@ int cudaMalloc(void **out,size_t n){*out=allocate(n,1);return *out?0:1;}
 int cudaMallocHost(void **out,size_t n){*out=allocate(n,2);return *out?0:1;}
 int cudaFree(void *p){release(p,1);return 0;}
 int cudaFreeHost(void *p){release(p,2);return 0;}
+#define OpenMXGpuMalloc cudaMalloc
+inline int openmx_gpu_capacity_status(int status) {return status;}
+[[noreturn]] void openmx_gpu_fatal(const char*,const char*,int) {std::abort();}
+inline void openmx_gpu_consume_oom() {}
 int cudaGetLastError(){return 0;}
 int cudaMemcpy(void *to,const void *from,size_t n,int){
   if(copy_fail==0)return 1;
@@ -120,8 +124,12 @@ int main(){
     assert(sb->last_path==-1 && !sb->census.host);
     geometry(sa);geometry(sb);
     device_id=2;omp_device_id=7;
+#if OPENMX_GPU_HIP
+    assert(!SDG_upload_device(&sa->cache) && !SDG_local_upload(&sa->local) && !count(1));
+#endif
+    omp_device_id=2;
     assert(SDG_upload_device(&sa->cache) && SDG_local_upload(&sa->local));
-    device_id=3;omp_device_id=8;
+    device_id=3;omp_device_id=3;
     assert(SDG_upload_device(&sb->cache) && SDG_local_upload(&sb->local));
     assert(count(1)==38);
     device_id=9;omp_device_id=10;
@@ -129,7 +137,7 @@ int main(){
     assert(count(1)==33 && sa->local.ready && sb->local.ready);
     assert(device_id==9 && omp_device_id==10);
     // Service upload also handles a change of device and mapping space.
-    assert(SDG_upload_device(&sa->cache));assert(count(1)==33);
+    omp_device_id=9;assert(SDG_upload_device(&sa->cache));assert(count(1)==33);omp_device_id=10;
 #if OPENMX_GPU_HIP
     Set_Density_Grid_GPU_Release_Device_Caches(sa);
     assert(count(1)==19 && sa->cache.ready && sa->local.ready);
@@ -160,7 +168,7 @@ int main(){
     const int attempts=local?(copying?3:5):(copying?13:14);
     for(int failure=0;failure<attempts;++failure){
       auto c=calculation();auto *s=Set_Density_Grid_GPU_Bind_Resources(c.get());geometry(s);
-      device_id=2;omp_device_id=7;
+      device_id=2;omp_device_id=2;
       (copying?copy_fail:gpu_fail)=failure;
       int ok=local?SDG_local_upload(&s->local):SDG_upload_device(&s->cache);
       assert(!ok && !count(1));

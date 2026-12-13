@@ -29,9 +29,9 @@
 #define OpenMXGpuGetErrorString hipGetErrorString
 #define OpenMXGpuGetLastError hipGetLastError
 #define OpenMXGpuPeekAtLastError hipPeekAtLastError
-#define OpenMXGpuMalloc hipMalloc
-#define OpenMXGpuMemGetInfo hipMemGetInfo
-#define OpenMXGpuMemcpy hipMemcpy
+#define OPENMX_GPU_SDK_MALLOC hipMalloc
+#define OPENMX_GPU_SDK_MEM_INFO hipMemGetInfo
+#define OPENMX_GPU_SDK_MEMCPY hipMemcpy
 #define OpenMXGpuMemcpyPeer hipMemcpyPeer
 #define OpenMXGpuMemset hipMemset
 #define OpenMXGpuPointerGetAttributes hipPointerGetAttributes
@@ -90,9 +90,9 @@
 #define OpenMXGpuGetErrorString cudaGetErrorString
 #define OpenMXGpuGetLastError cudaGetLastError
 #define OpenMXGpuPeekAtLastError cudaPeekAtLastError
-#define OpenMXGpuMalloc cudaMalloc
-#define OpenMXGpuMemGetInfo cudaMemGetInfo
-#define OpenMXGpuMemcpy cudaMemcpy
+#define OPENMX_GPU_SDK_MALLOC cudaMalloc
+#define OPENMX_GPU_SDK_MEM_INFO cudaMemGetInfo
+#define OPENMX_GPU_SDK_MEMCPY cudaMemcpy
 #define OpenMXGpuMemcpyPeer cudaMemcpyPeer
 #define OpenMXGpuMemset cudaMemset
 #define OpenMXGpuPointerGetAttributes cudaPointerGetAttributes
@@ -131,5 +131,25 @@
 #else
 #error "This native adapter supports CUDA/HIP only; use the portable core for other backends"
 #endif
+
+/* Runtime errors are per host thread. Only consume the exact recoverable
+   status observed by this operation. An unrelated asynchronous failure
+   must remain visible to the next checked wait. */
+static inline void openmx_gpu_consume_oom(void)
+{
+    if (OpenMXGpuPeekAtLastError()==OPENMX_GPU_OUT_OF_MEMORY)
+        (void)OpenMXGpuGetLastError();
+}
+static inline OpenMXGpuError openmx_gpu_capacity_status(OpenMXGpuError status)
+{
+    if (status==OPENMX_GPU_OUT_OF_MEMORY) openmx_gpu_consume_oom();
+    return status;
+}
+#define OpenMXGpuMalloc(ptr,bytes) \
+    openmx_gpu_capacity_status(OPENMX_GPU_SDK_MALLOC((void **)(ptr),(bytes)))
+#define OpenMXGpuMemGetInfo(available,total) \
+    openmx_gpu_capacity_status(OPENMX_GPU_SDK_MEM_INFO((available),(total)))
+#define OpenMXGpuMemcpy(dst,src,bytes,kind) \
+    openmx_gpu_capacity_status(OPENMX_GPU_SDK_MEMCPY((dst),(src),(bytes),(kind)))
 
 #endif /* OPENMX_GPU_RUNTIME_H */

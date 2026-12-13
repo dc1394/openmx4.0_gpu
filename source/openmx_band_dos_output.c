@@ -25,7 +25,8 @@ static int solve(const OpenMXBandDosExecution *e, const OpenMXKPathMatrices *m, 
 {
     if (!count) return 1;
 #if OPENMX_GPU_CUDA || OPENMX_GPU_HIP
-    if (e->device>=0) return openmx_band_dos_gpu(e->device,m,count,points,projection,eigen,weights,atomic);
+    /* Recompute the entire tile if a device stops after a partial write. */
+    if (e->device>=0 && openmx_band_dos_gpu(e->device,m,count,points,projection,eigen,weights,atomic)) return 1;
 #endif
     return openmx_band_dos_cpu(m,count,points,projection,eigen,weights,atomic,e->simd,budget,threads);
 }
@@ -362,6 +363,7 @@ int openmx_band_dos_mesh(const OpenMXBandDosRequest *r, const OpenMXBandDosExecu
     MPI_Comm_rank(comm,&rank);
     MPI_Comm_size(comm,&ranks);
     const int host=rank==e->host, gaussian=r->gaussian_bins>0;
+    if (gaussian && r->surface_only) return 0;  /* surface-only has no orbital weights */
     const int tetra=!gaussian && !r->surface_only;
     const int spins=m->spin_channels, order=m->noncollinear ? 2*m->order : m->order;
     const int bands_per_point=spins*order;

@@ -12,6 +12,8 @@
 #include "openmx_core_native_resources.h"
 #include "openmx_env.h"
 #include "openmx_gpu_workers.h"
+#include "openmx_gpu_runtime.h"
+#include "openmx_gpu_error.h"
 #include "openmx_host_simd.h"
 #include "openmx_gpu_bilinear.h"
 #include <limits.h>
@@ -33,15 +35,15 @@ _Static_assert(sizeof(uint16_t) == sizeof(unsigned short), "uint16_t must match 
 static void *acc_copyin(void *h, size_t n)
 {
   void *d=NULL; int dev=omp_get_default_device();
-  if (hipMalloc(&d,n)!=hipSuccess) return NULL;
-  if (hipMemcpy(d,h,n,hipMemcpyHostToDevice)!=hipSuccess ||
+  if (OpenMXGpuMalloc(&d,n)!=hipSuccess) return NULL;
+  if (openmx_gpu_capacity_status(hipMemcpy(d,h,n,hipMemcpyHostToDevice))!=hipSuccess ||
       omp_target_associate_ptr(h,d,n,0,dev)!=0){ hipFree(d); return NULL; }
   return d;
 }
 static void *acc_create(void *h, size_t n)
 {
   void *d=NULL; int dev=omp_get_default_device();
-  if (hipMalloc(&d,n)!=hipSuccess) return NULL;
+  if (OpenMXGpuMalloc(&d,n)!=hipSuccess) return NULL;
   if (omp_target_associate_ptr(h,d,n,0,dev)!=0){ hipFree(d); return NULL; }
   return d;
 }
@@ -52,11 +54,20 @@ static void acc_delete(void *h,size_t n)
   int dev=omp_get_default_device(); void *d=omp_get_mapped_ptr(h,dev); (void)n;
   if (d){ omp_target_disassociate_ptr(h,dev); hipFree(d); }
 }
-static void acc_update_device(void *h,size_t n)
-{ void *d=omp_get_mapped_ptr(h,omp_get_default_device()); if(d) hipMemcpy(d,h,n,hipMemcpyHostToDevice); }
-static void acc_update_self(void *h,size_t n)
-{ void *d=omp_get_mapped_ptr(h,omp_get_default_device()); if(d) hipMemcpy(h,d,n,hipMemcpyDeviceToHost); }
-#define acc_wait_all() hipDeviceSynchronize()
+static int acc_update_device(void *h,size_t n)
+{
+  void *d=omp_get_mapped_ptr(h,omp_get_default_device());
+  return d && openmx_gpu_capacity_status(hipMemcpy(d,h,n,hipMemcpyHostToDevice))==hipSuccess;
+}
+static int acc_update_self(void *h,size_t n)
+{
+  void *d=omp_get_mapped_ptr(h,omp_get_default_device());
+  return d && openmx_gpu_capacity_status(hipMemcpy(h,d,n,hipMemcpyDeviceToHost))==hipSuccess;
+}
+static int acc_wait_all(void)
+{
+  return openmx_gpu_capacity_status(hipDeviceSynchronize())==hipSuccess;
+}
 #define acc_clear_freelists() ((void)0)
 #else
 #include "openmx_gpu_views.h"
@@ -375,9 +386,9 @@ static void *SDG_map(void *host, size_t bytes, int copy)
   if (!host) return NULL;
   device=acc_deviceptr(host);
   if (device) return device;
-  if (cudaMalloc(&device,bytes)!=cudaSuccess) {cudaGetLastError();return NULL;}
+  if (OpenMXGpuMalloc(&device,bytes)!=cudaSuccess) {openmx_gpu_consume_oom();return NULL;}
   if (copy && cudaMemcpy(device,host,bytes,cudaMemcpyHostToDevice)!=cudaSuccess) {
-    cudaFree(device);cudaGetLastError();return NULL;
+    cudaFree(device);openmx_gpu_consume_oom();return NULL;
   }
   acc_map_data(host,device,bytes);
   return device;
@@ -391,8 +402,8 @@ static void SDG_delete_device(SetDensityGpuCache *cache)
   if (!cache->device_resident) return;
 #if OPENMX_GPU_HIP
   int previous, previous_omp = omp_get_default_device();
-  if (hipGetDevice(&previous) != hipSuccess) abort();
-  if (previous != cache->device_id && hipSetDevice(cache->device_id) != hipSuccess) abort();
+  if (hipGetDevice(&previous) != hipSuccess) openmx_gpu_fatal("Density grid device selection failed",__FILE__,__LINE__);
+  if (previous != cache->device_id && hipSetDevice(cache->device_id) != hipSuccess) openmx_gpu_fatal("Density grid device selection failed",__FILE__,__LINE__);
   if (previous_omp != cache->omp_device_id) omp_set_default_device(cache->omp_device_id);
 
   /* acc_copyin can fail after only a prefix of these mappings was created.
@@ -421,7 +432,9 @@ static void SDG_delete_device(SetDensityGpuCache *cache)
   SDG_acc_delete_if_present(cache->grid_out, cache->output_count * sizeof(uint32_t));
   SDG_acc_delete_if_present(cache->cdm, cache->cdm_count * sizeof(double));
   SDG_acc_delete_if_present(cache->rho, cache->global_grid_count * (size_t)cache->spin_count * sizeof(double));
+#if !OPENMX_GPU_HIP
   acc_wait_all();
+#endif
 
   /* NVHPC keeps storage released by acc_delete in an OpenACC freelist.  The
      following Band/Cluster eigensolver uses OpenMXGpuMemGetInfo() to decide whether
@@ -433,7 +446,7 @@ static void SDG_delete_device(SetDensityGpuCache *cache)
   cache->device_resident = 0;
 #if OPENMX_GPU_HIP
   if (previous_omp != cache->omp_device_id) omp_set_default_device(previous_omp);
-  if (previous != cache->device_id && hipSetDevice(previous) != hipSuccess) abort();
+  if (previous != cache->device_id && hipSetDevice(previous) != hipSuccess) openmx_gpu_fatal("Density grid device selection failed",__FILE__,__LINE__);
 #else
   if (previous != cache->device_id)
     acc_set_device_num(previous, acc_device_nvidia);
@@ -481,7 +494,7 @@ static double *SDG_staging_reserve(SDGHostBuffer *buffer, size_t count)
   if (buffer->capacity < count) {
     SDG_staging_free(buffer);
     if (cudaMallocHost((void **)&buffer->data, sizeof(double) * count) != cudaSuccess) {
-      (void)cudaGetLastError();
+      openmx_gpu_consume_oom();
       buffer->data = (double *)SDG_malloc(count, sizeof(double));
       buffer->pageable = 1;
     }
@@ -1038,7 +1051,7 @@ static int SDG_upload_device(SetDensityGpuCache *cache)
 {
 #if OPENMX_GPU_HIP
   int device;
-  if (hipGetDevice(&device) != hipSuccess) return 0;
+  if (hipGetDevice(&device) != hipSuccess || device != omp_get_default_device()) return 0;
   if (cache->device_resident &&
       (cache->device_id != device || cache->omp_device_id != omp_get_default_device()))
 #else
@@ -1047,8 +1060,12 @@ static int SDG_upload_device(SetDensityGpuCache *cache)
 #endif
     SDG_delete_device(cache);
   if (cache->device_resident) {
+#if OPENMX_GPU_HIP
+    return acc_update_device(cache->cdm, cache->cdm_count * sizeof(double));
+#else
     acc_update_device(cache->cdm, cache->cdm_count * sizeof(double));
     return 1;
+#endif
   }
 
   /* Mark the upload as resident before the first allocation so a partial
@@ -1377,7 +1394,7 @@ static int SDG_service_worker(void *opaque,int worker,int phase)
     d->grid_out=(uint32_t*)w->input[worker][11].pointer;
     if (!openmx_gpu_read_view(&w->input[worker][12],w->source_device[12],(c->cdm_count)*sizeof(double))) return 0;
     d->cdm=(double*)w->input[worker][12].pointer;
-    return cudaMalloc((void**)&d->rho,(last-first)*(size_t)c->spin_count*sizeof(double))==cudaSuccess;
+    return OpenMXGpuMalloc((void**)&d->rho,(last-first)*(size_t)c->spin_count*sizeof(double))==cudaSuccess;
   }
   if (phase==OPENMX_GPU_WORKER_EXECUTE) SDG_run_kernel_part(d,first,last);
   else if (phase==OPENMX_GPU_WORKER_COMMIT) {
@@ -1484,11 +1501,18 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
   }
 
   reserve_bytes = openmx_env_mib_bytes_at(OPENMX_ENV_DENSITY_GRID_GPU_RESERVE_MB, 256);
-  if (myid == owner && !cache->device_resident) {
-    OpenMXGpuGetDevice(&device);
+  /* Never associate allocations from one GPU with a different target. */
+  if (myid == owner) {
+    ok=OpenMXGpuGetDevice(&device)==OPENMX_GPU_SUCCESS;
 #if OPENMX_GPU_HIP
-    omp_set_default_device(device);
-    if (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
+    if (ok && device!=omp_get_default_device()) ok=0;
+#endif
+  }
+  MPI_Bcast(&ok,1,MPI_INT,owner,mpi_comm_level1);
+  if (!ok) return 0;
+  if (myid == owner && !cache->device_resident) {
+#if OPENMX_GPU_HIP
+    if (OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
 #else
     acc_set_device_num(device, acc_device_nvidia);
     if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess ||
@@ -1503,7 +1527,13 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
        overlap matrix, and dropping it makes the next SCF diagonalize the
        overlap again.  OpenACC freelists are per MPI process, so every rank
        returns its deleted blocks before the owner retries OpenMXGpuMemGetInfo(). */
+#if OPENMX_GPU_HIP
+    ok=acc_wait_all();
+    MPI_Allreduce(&ok,&all_ok,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+    if (!all_ok) { SDG_disable_current_epoch(cache); return 0; }
+#else
     acc_wait_all();
+#endif
     openmx_gemmul8ReleaseWorkspaces();
     acc_clear_freelists();
     MPI_Barrier(mpi_comm_level1);
@@ -1511,7 +1541,7 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
     if (myid == owner) {
       need_release =
 #if OPENMX_GPU_HIP
-          (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
+          (OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
 #else
           (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess ||
 #endif
@@ -1526,14 +1556,20 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
        copy and its OpenACC freelist allocation. */
     if (cache_hooks && cache_hooks->demote_eigenvectors)
       cache_hooks->demote_eigenvectors(cache_hooks->context);
+#if OPENMX_GPU_HIP
+    ok=acc_wait_all();
+    MPI_Allreduce(&ok,&all_ok,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+    if (!all_ok) { SDG_disable_current_epoch(cache); return 0; }
+#else
     acc_wait_all();
+#endif
     acc_clear_freelists();
     MPI_Barrier(mpi_comm_level1);
   }
 
   if (myid == owner && !cache->device_resident) {
 #if OPENMX_GPU_HIP
-    if (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
+    if (OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
 #else
     if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess ||
 #endif
@@ -1572,8 +1608,12 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
     if (!SDG_upload_device(cache)) ok = 0;
     if (ok) {
       SDG_run_kernel(cache);
+#if OPENMX_GPU_HIP
+      ok=acc_wait_all() && acc_update_self(cache->rho, cache->global_grid_count * (size_t)spin_count * sizeof(double));
+#else
       acc_update_self(cache->rho, cache->global_grid_count * (size_t)spin_count * sizeof(double));
       acc_wait_all();
+#endif
     }
   }
   MPI_Bcast(&ok, 1, MPI_INT, owner, mpi_comm_level1);
@@ -1682,8 +1722,8 @@ static void SDG_local_delete_device(SDGLocalContext *c)
 #if OPENMX_GPU_HIP
   if (!c->d_out_ptr && !c->d_term_pt && !c->d_pt_pair && !c->d_dm && !c->d_tmpden) return;
   int previous;
-  if (hipGetDevice(&previous) != hipSuccess) abort();
-  if (previous != c->device_id && hipSetDevice(c->device_id) != hipSuccess) abort();
+  if (hipGetDevice(&previous) != hipSuccess) openmx_gpu_fatal("Density grid device selection failed",__FILE__,__LINE__);
+  if (previous != c->device_id && hipSetDevice(c->device_id) != hipSuccess) openmx_gpu_fatal("Density grid device selection failed",__FILE__,__LINE__);
   if (c->d_out_ptr != NULL) hipFree(c->d_out_ptr);
   if (c->d_term_pt != NULL) hipFree(c->d_term_pt);
   if (c->d_pt_pair != NULL) hipFree(c->d_pt_pair);
@@ -1691,7 +1731,7 @@ static void SDG_local_delete_device(SDGLocalContext *c)
   if (c->d_tmpden != NULL) hipFree(c->d_tmpden);
   c->d_out_ptr = c->d_term_pt = c->d_pt_pair = NULL;
   c->d_dm = c->d_tmpden = NULL;
-  if (previous != c->device_id && hipSetDevice(previous) != hipSuccess) abort();
+  if (previous != c->device_id && hipSetDevice(previous) != hipSuccess) openmx_gpu_fatal("Density grid device selection failed",__FILE__,__LINE__);
 #else
   int current_device;
 
@@ -1716,15 +1756,15 @@ static int SDG_local_upload(SDGLocalContext *c)
   int device;
   size_t terms = c->term_count ? c->term_count : 1;
   size_t dm_count = c->dm_count ? c->dm_count : 1;
-  if (hipGetDevice(&device) != hipSuccess) return 0;
+  if (hipGetDevice(&device) != hipSuccess || device != omp_get_default_device()) return 0;
   if (c->d_out_ptr != NULL && c->device_id != device) SDG_local_delete_device(c);
   if (c->d_out_ptr != NULL) return 1;
   c->device_id = device;
-  if (hipMalloc((void**)&c->d_out_ptr, sizeof(uint32_t)*(c->output_count+1)) != hipSuccess ||
-      hipMalloc((void**)&c->d_term_pt, sizeof(uint32_t)*terms) != hipSuccess ||
-      hipMalloc((void**)&c->d_pt_pair, sizeof(uint32_t)*terms) != hipSuccess ||
-      hipMalloc((void**)&c->d_dm, sizeof(double)*dm_count) != hipSuccess ||
-      hipMalloc((void**)&c->d_tmpden, sizeof(double)*c->spin_count*c->output_count) != hipSuccess ||
+  if (OpenMXGpuMalloc((void**)&c->d_out_ptr, sizeof(uint32_t)*(c->output_count+1)) != hipSuccess ||
+      OpenMXGpuMalloc((void**)&c->d_term_pt, sizeof(uint32_t)*terms) != hipSuccess ||
+      OpenMXGpuMalloc((void**)&c->d_pt_pair, sizeof(uint32_t)*terms) != hipSuccess ||
+      OpenMXGpuMalloc((void**)&c->d_dm, sizeof(double)*dm_count) != hipSuccess ||
+      OpenMXGpuMalloc((void**)&c->d_tmpden, sizeof(double)*c->spin_count*c->output_count) != hipSuccess ||
       hipMemcpy(c->d_out_ptr, c->out_ptr, sizeof(uint32_t)*(c->output_count+1), hipMemcpyHostToDevice) != hipSuccess ||
       hipMemcpy(c->d_term_pt, c->term_pt, sizeof(uint32_t)*c->term_count, hipMemcpyHostToDevice) != hipSuccess ||
       hipMemcpy(c->d_pt_pair, c->pt_pair, sizeof(uint32_t)*c->term_count, hipMemcpyHostToDevice) != hipSuccess) {
@@ -2170,7 +2210,7 @@ static int SDG_local_prepare(OpenMXDensityGpuState *density_state, const OpenMXA
 #if OPENMX_GPU_HIP
   if (c->d_out_ptr != NULL) {
     int device;
-    if (hipGetDevice(&device) != hipSuccess) return 0;
+    if (hipGetDevice(&device) != hipSuccess || device != omp_get_default_device()) return 0;
     if (device != c->device_id) SDG_local_delete_device(c);
   }
 #else
@@ -2578,7 +2618,8 @@ int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const O
 
   {
     double *dm_host=dm, *tmpden_host=tmpden;
-    int dev=omp_get_default_device();
+    int dev=omp_get_default_device(),current_device;
+    if (hipGetDevice(&current_device)!=hipSuccess || current_device!=dev) return 0;
     int keep_resident = 0;
     int status = 1;   /* 0: the double-float kernel ran, 1: the FP64 kernel runs, 2: failure */
     size_t free_bytes = 0, total_bytes = 0;

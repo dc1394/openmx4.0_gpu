@@ -58,6 +58,11 @@
 
 # CUDA may be installed separately from the SDK (26.9 bundles CUDA 13.3).
 # Override these variables to build against an older SDK/toolkit.
+# Accept a space-separated list of SM numbers for portable images.
+OPENMX_CPU_FLAGS ?= -mtune=native -march=native
+OPENMX_EMPTY :=
+OPENMX_SPACE := $(OPENMX_EMPTY) $(OPENMX_EMPTY)
+OPENMX_COMMA := ,
 NVHPC_ROOT          ?= /opt/nvidia/hpc_sdk/Linux_x86_64/26.9
 NVHPC_CUDA_VERSION  ?= 13.4
 NVHPC_CUDA_HOME     ?= $(if $(wildcard /usr/local/cuda-$(NVHPC_CUDA_VERSION)/include/cuda.h),/usr/local/cuda-$(NVHPC_CUDA_VERSION),$(NVHPC_ROOT)/cuda/$(NVHPC_CUDA_VERSION))
@@ -155,20 +160,20 @@ FFTW3_INCLUDE  ?= -I$(FFTW3_PREFIX)/include
 FFTW3_LIBS     ?= $(FFTW3_LIB)
 
 COMMON_INCLUDES = $(OPENMX_DEPFLAGS) $(FFTW3_INCLUDE) -I$(NVHPC_MATH_DIR)/include -I$(NVHPC_CUDA_TARGET)/include -I$(NVHPC_CUDA_HOME)/include
-NVHPC_GPU_FLAGS ?= $(if $(GEMMUL8_BUILD_GPU_ARCH),-gpu=cc$(GEMMUL8_BUILD_GPU_ARCH))
+NVHPC_GPU_FLAGS ?= $(if $(GEMMUL8_BUILD_GPU_ARCH),-gpu=$(subst $(OPENMX_SPACE),$(OPENMX_COMMA),$(addprefix cc,$(GEMMUL8_BUILD_GPU_ARCH))))
 # NVHPC 26.5 lowers explicit fmaf calls to an unsupported OpenACC FFMA
 # operation in double-float evaluators. Keep their explicit library calls;
 # the orbital evaluator's -gpu=nofma must also remain in effect.
 NVHPC_EXPLICIT_FMA_FLAGS := $(shell "$(NVHPC_COMPILER_BIN)/nvc" --version 2>/dev/null | awk '$$1 == "nvc" && $$2 ~ /^26[.]5(-|$$)/ {print "-Mnobuiltin"; exit}')
-COMMON_CFLAGS   = --diag_error=implicit_func_decl -Minfo=accel -acc $(NVHPC_GPU_FLAGS) -std=gnu11 -mtune=native -march=native -fopenmp $(COMMON_INCLUDES)
+COMMON_CFLAGS   = --diag_error=implicit_func_decl -Minfo=accel -acc $(NVHPC_GPU_FLAGS) -std=gnu11 $(OPENMX_CPU_FLAGS) -fopenmp $(COMMON_INCLUDES)
 
 CC  = $(MPICC) $(COMMON_CFLAGS) -O3
 CC2 = $(MPICC) $(COMMON_CFLAGS) -O1
 CC3 = $(MPICC) $(COMMON_CFLAGS) -O2
 CC_NOACC = $(filter-out -Minfo=accel -acc,$(CC2))
 CC_NOACC_O3 = $(filter-out -Minfo=accel -acc,$(CC))
-CC_DFTD3 = $(MPICC) -w -O0 -std=gnu11 -fopenmp $(COMMON_INCLUDES)
-FC = $(MPIF90) -O2 -mtune=native -march=native -fopenmp $(FFTW3_INCLUDE) -I$(NVHPC_MATH_DIR)/include
+CC_DFTD3 = $(MPICC) -w -O0 -std=gnu11 $(OPENMX_CPU_FLAGS) -fopenmp $(COMMON_INCLUDES)
+FC = $(MPIF90) -O2 $(OPENMX_CPU_FLAGS) -fopenmp $(FFTW3_INCLUDE) -I$(NVHPC_MATH_DIR)/include
 
 NVPL_SCALAPACK_LIB ?= $(NVHPC_MPI_LIBDIR)/libscalapack_lp64.a
 # The x86 NVHPC LP64 archives use the SDK's OpenMP OpenBLAS implementation.
@@ -198,12 +203,16 @@ ifeq ($(GEMMUL8_GPU_ARCH),auto)
 GEMMUL8_DETECTED_GPU_ARCH := $(shell nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | awk '/^[0-9]+[.][0-9]+$$/ {gsub(/[.]/, ""); print; exit}')
 GEMMUL8_BUILD_GPU_ARCH := $(GEMMUL8_DETECTED_GPU_ARCH)
 else
-GEMMUL8_BUILD_GPU_ARCH := $(GEMMUL8_GPU_ARCH)
+GEMMUL8_BUILD_GPU_ARCH := $(strip $(GEMMUL8_GPU_ARCH))
 endif
 NVCC ?= $(GEMMUL8_CUDA_PATH)/bin/nvcc
 NVCC_HOST ?= $(NVHPC_COMPILER_BIN)/nvc++
 NVCC_GEMMUL8_ENV = PATH="$(PATH)" CUDA_HOME="$(NVHPC_CUDA_HOME)" CPATH= C_INCLUDE_PATH= CPLUS_INCLUDE_PATH= LIBRARY_PATH= LD_LIBRARY_PATH= NVCC_PREPEND_FLAGS= NVCC_APPEND_FLAGS=
-NVCC_GEMMUL8_FLAGS = $(OPENMX_DEPFLAGS) -ccbin $(NVCC_HOST) -std=c++20 -O3 -diag-suppress 177 -DGPU_ARCH=$(GEMMUL8_BUILD_GPU_ARCH) -I$(GEMMUL8_DIR)/include -I$(GEMMUL8_DIR)/src -I$(GEMMUL8_CUDA_PATH)/include -I$(NVHPC_CUDA_TARGET)/include -I$(NVHPC_MATH_DIR)/include -gencode arch=compute_$(GEMMUL8_BUILD_GPU_ARCH),code=sm_$(GEMMUL8_BUILD_GPU_ARCH)
+# A multi-SM binary selects GEMMul8 tuning at runtime.
+GEMMUL8_ARCH_DEFINE = $(if $(word 2,$(GEMMUL8_BUILD_GPU_ARCH)),,-DGPU_ARCH=$(GEMMUL8_BUILD_GPU_ARCH))
+NVCC_GEMMUL8_GENCODE = $(foreach a,$(GEMMUL8_BUILD_GPU_ARCH),-gencode arch=compute_$(a),code=sm_$(a))
+NVCC_CPU_FLAGS ?=
+NVCC_GEMMUL8_FLAGS = $(OPENMX_DEPFLAGS) -ccbin $(NVCC_HOST) -std=c++20 -O3 -diag-suppress 177 $(GEMMUL8_ARCH_DEFINE) $(NVCC_CPU_FLAGS) -I$(GEMMUL8_DIR)/include -I$(GEMMUL8_DIR)/src -I$(GEMMUL8_CUDA_PATH)/include -I$(NVHPC_CUDA_TARGET)/include -I$(NVHPC_MATH_DIR)/include $(NVCC_GEMMUL8_GENCODE)
 
 # MAGMA: the multi-GPU dense eigensolver of the single-node Cluster and Band
 # solvers (the memory fallback of gpusolver when one GPU cannot hold a dense
@@ -271,7 +280,9 @@ GPUSOLVER2_PREFIX    ?= $(CURDIR)/third_party/gpusolver2-install
 GPUSOLVER2_HOST_CC   ?= gcc
 GPUSOLVER2_HOST_CXX  ?= g++
 GPUSOLVER2_NVCC      ?= $(NVHPC_CUDA_HOME)/bin/nvcc
-GPUSOLVER2_GPU_ARCH  ?= $(GEMMUL8_BUILD_GPU_ARCH)
+GPUSOLVER2_GPU_ARCH  ?= $(subst $(OPENMX_SPACE),;,$(strip $(GEMMUL8_BUILD_GPU_ARCH)))
+MAGMA_GPU_ARCHS ?= $(if $(word 2,$(GEMMUL8_BUILD_GPU_ARCH)),$(subst $(OPENMX_SPACE),;,$(addsuffix -real,$(GEMMUL8_BUILD_GPU_ARCH))),$(GEMMUL8_BUILD_GPU_ARCH))
+GPUSOLVER2_ELPA_FCFLAGS ?=
 GPUSOLVER2_MPI_BIN   ?= $(NVHPC_MPI_BIN)
 GPUSOLVER2_MPI_LIBDIR ?= $(NVHPC_MPI_LIBDIR)
 # HPC SDK's mpi/bin is a selector; ../include is not its active MPI tree.
@@ -307,7 +318,7 @@ CFLAGS  = -g
 CPPFLAGS =
 
 OBJS    = openmx_grid_assembly.o openmx.o openmx_common.o Input_std.o Inputtools.o init.o LU_inverse.o ReLU_inverse.o \
-          truncation.o readfile.o FT_PAO.o FT_NLP.o FT_ProExpn_VNA.o FT_VNA.o FT_ProductPAO.o \
+          truncation.o readfile.o openmx_restart_layout.o FT_PAO.o FT_NLP.o FT_ProExpn_VNA.o FT_VNA.o FT_ProductPAO.o \
           Hamiltonian_Cluster.o Hamiltonian_Cluster_Hs.o Hamiltonian_Cluster_NC_Hs2.o Hamiltonian_Band_NC_Hs2.o \
           Overlap_Cluster_NC_Ss2.o Overlap_Band_NC_Ss2.o Overlap_Cluster.o Overlap_Cluster_Ss.o Overlap_Cluster_LNO_Ss.o \
           Set_ContMat_Cluster_LNO.o Hamiltonian_Band.o Matrix_Band_LNO.o Overlap_Band.o Hamiltonian_Cluster_NC.o \
@@ -495,7 +506,7 @@ OPENMX_BUILD_CONFIG := $(CURDIR)/build/openmx-toolchain.conf
 $(OPENMX_BUILD_CONFIG): openmx-toolchain-force
 	@test -n "$(GEMMUL8_BUILD_GPU_ARCH)" || { echo "GPU architecture unavailable; set GEMMUL8_GPU_ARCH (e.g. 120 for RTX 5080, 90 for H100)."; exit 1; }
 	@mkdir -p "$(dir $(OPENMX_BUILD_CONFIG))"
-	@printf '%s\n' '$(NVHPC_ROOT)' '$(NVHPC_CUDA_HOME)' '$(NVHPC_MATH_DIR)' '$(NVHPC_MPI_BIN)' '$(NVHPC_MPI_LIBDIR)' '$(GEMMUL8_BUILD_GPU_ARCH)' '$(GEMMUL8_COMMIT)' '$(OPENMX_DEP_OPTIONS)' '$(CC)' '$(FC)' '$(NVCC)' '$(NVCC_HOST)' '$(CC2)' '$(CC3)' '$(subst $(MAGMA_LIBS),,$(LIB))' '$(GPUSOLVER2_PREFIX)' '$(GPUSOLVER2_COMPILER_BIN)' '$(GPUSOLVER2_SCALAPACK_SO)' '$(GPUSOLVER2_ELPA_VER)' > "$@.tmp"
+	@printf '%s\n' '$(NVHPC_ROOT)' '$(NVHPC_CUDA_HOME)' '$(NVHPC_MATH_DIR)' '$(NVHPC_MPI_BIN)' '$(NVHPC_MPI_LIBDIR)' '$(GEMMUL8_BUILD_GPU_ARCH)' '$(GEMMUL8_COMMIT)' '$(NVCC_CPU_FLAGS)' '$(OPENMX_DEP_OPTIONS)' '$(CC)' '$(FC)' '$(NVCC)' '$(NVCC_HOST)' '$(CC2)' '$(CC3)' '$(subst $(MAGMA_LIBS),,$(LIB))' '$(GPUSOLVER2_PREFIX)' '$(GPUSOLVER2_COMPILER_BIN)' '$(GPUSOLVER2_SCALAPACK_SO)' '$(GPUSOLVER2_ELPA_VER)' > "$@.tmp"
 	@cmp -s "$@.tmp" "$@" && rm -f "$@.tmp" || mv "$@.tmp" "$@"
 
 $(OBJS) $(GEMMUL8_OPENMX_OBJ) $(FFTW3_BUILD_DIR)/config.status: $(OPENMX_BUILD_CONFIG)
@@ -519,7 +530,7 @@ GPUSOLVER2_BUILD_CONFIG := $(GPUSOLVER2_BUILD)/make-toolchain.conf
 $(GPUSOLVER2_BUILD_CONFIG): gpusolver2-toolchain-force
 	@test -n "$(GPUSOLVER2_GPU_ARCH)" || { echo "GPU architecture unavailable; set GEMMUL8_GPU_ARCH or GPUSOLVER2_GPU_ARCH."; exit 1; }
 	@mkdir -p "$(dir $(GPUSOLVER2_BUILD_CONFIG))"
-	@printf '%s\n' '$(GPUSOLVER2_COMPILER_LIB)' '$(GPUSOLVER2_MPI_BIN)' '$(GPUSOLVER2_MPI_LIBDIR)' '$(GPUSOLVER2_CUDA_HOME)' '$(GPUSOLVER2_MATH_DIR)' '$(GPUSOLVER2_NVCC)' '$(GPUSOLVER2_GPU_ARCH)' '$(GPUSOLVER2_ELPA_VER)' '$(GPUSOLVER2_HOST_CC)' '$(GPUSOLVER2_HOST_CXX)' '$(GPUSOLVER2_PREFIX)' '$(GPUSOLVER2_COMPILER_BIN)' '$(GPUSOLVER2_SCALAPACK_SO)' > "$@.tmp"
+	@printf '%s\n' '$(GPUSOLVER2_COMPILER_LIB)' '$(GPUSOLVER2_MPI_BIN)' '$(GPUSOLVER2_MPI_LIBDIR)' '$(GPUSOLVER2_CUDA_HOME)' '$(GPUSOLVER2_MATH_DIR)' '$(GPUSOLVER2_NVCC)' '$(GPUSOLVER2_GPU_ARCH)' '$(GPUSOLVER2_ELPA_KERNELS)' '$(GPUSOLVER2_ELPA_FCFLAGS)' '$(GPUSOLVER2_ELPA_VER)' '$(GPUSOLVER2_HOST_CC)' '$(GPUSOLVER2_HOST_CXX)' '$(GPUSOLVER2_PREFIX)' '$(GPUSOLVER2_COMPILER_BIN)' '$(GPUSOLVER2_SCALAPACK_SO)' > "$@.tmp"
 	@cmp -s "$@.tmp" "$@" && rm -f "$@.tmp" || mv "$@.tmp" "$@"
 
 $(GPUSOLVER2_STAMP): $(GPUSOLVER2_BUILD_CONFIG)
@@ -544,6 +555,23 @@ $(GPUSOLVER2_STAMP): $(GPUSOLVER2_BUILD_CONFIG)
 # All of OpenMX's kernels fit the driver's default 1 KiB frame at present,
 # so the step is idle.
 CUOBJDUMP ?= $(NVHPC_CUDA_HOME)/bin/cuobjdump
+
+# The caller owns MPI. Link with the same backend libraries as openmx.
+.PHONY: openmx_api openmx_api_f08 api-clean
+openmx_api: libopenmx_api.a
+openmx_api_f08: libopenmx_api_f08.a libopenmx_api.a
+openmx_api.o: openmx_api.c openmx_api.h openmx_startup.h openmx_common.h
+	$(CC) -c $< -o $@
+openmx_api_f08.o: openmx_api_f08.f90
+	$(FC) -c $< -o $@
+libopenmx_api.a: $(filter-out openmx.o,$(OBJS)) openmx_api.o
+	rm -f $@
+	$(AR) rcs $@ $(filter %.o,$^)
+libopenmx_api_f08.a: openmx_api_f08.o
+	$(AR) rcs $@ $<
+api-clean:
+	rm -f libopenmx_api.a libopenmx_api_f08.a openmx_api_f08.mod
+clean: api-clean
 
 openmx:	$(FFTW3_LIB) $(GEMMUL8_LIB) $(OBJS) force_rpath
 	$(CC) $(OBJS) $(STACK) $(GEMMUL8_LIB) $(LIB) -lm -o openmx
@@ -605,7 +633,9 @@ truncation.o: truncation.c openmx_common.h tran_prototypes.h
 	$(CC2) -c truncation.c
 Find_CGrids.o: Find_CGrids.c openmx_common.h
 	$(CC) -c Find_CGrids.c
-readfile.o: readfile.c openmx_common.h
+openmx_restart_layout.o: openmx_restart_layout.c openmx_restart_layout.h
+	$(CC) -c $< -o $@
+readfile.o: readfile.c openmx_common.h openmx_restart_layout.h
 	$(CC) -c readfile.c
 #
 #
@@ -714,9 +744,9 @@ Band_DFT_kpath_parallel.o: Band_DFT_kpath_parallel.c openmx_band_kpath.h openmx_
 openmx_band_dos_output.o: openmx_band_dos_output.c openmx_band_dos_output.h openmx_common.h
 	$(CC_NOACC_O3) -c $<
 openmx_band_kpath_cpu.o: openmx_band_kpath_cpu.cpp openmx_band_kpath.h openmx_band_dos.h openmx_core_host_simd.h openmx_host_buffer.hpp openmx_dense_cpu.h openmx_exact_exchange_host.h f77func.h
-	$(NVHPC_COMPILER_BIN)/nvc++ -O3 -std=c++17 -fPIC -fopenmp -Mnofma $(OPENMX_DEPFLAGS) -c $< -o $@
+	$(NVHPC_COMPILER_BIN)/nvc++ -O3 -std=c++17 -fPIC -fopenmp -Mnofma $(OPENMX_CPU_FLAGS) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_mo_grid.o: openmx_mo_grid.cpp openmx_mo_grid.h openmx_mo_device.h openmx_core_host_simd.h
-	$(NVHPC_COMPILER_BIN)/nvc++ -O3 -std=c++17 -fopenmp -Mnofma $(shell $(MPICC) --showme:compile) $(OPENMX_DEPFLAGS) -c $< -o $@
+	$(NVHPC_COMPILER_BIN)/nvc++ -O3 -std=c++17 -fopenmp -Mnofma $(OPENMX_CPU_FLAGS) $(shell $(MPICC) --showme:compile) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_mo_device.o: openmx_mo_device.cu openmx_mo_device.h openmx_gpu_memory.hpp
 	$(NVCC_GEMMUL8_ENV) $(NVCC) $(NVCC_GEMMUL8_FLAGS) -c $< -o $@
 openmx_md_gpu.o: openmx_md_gpu.cu openmx_md_gpu.h openmx_gpu_memory.hpp ../core/include/openmx_core_md.h ../core/include/openmx_md_integrator.hpp
@@ -811,7 +841,7 @@ Set_Orbitals_Grid.o: openmx_host_simd.h openmx_core_orbitals_simd.h ../core/incl
 Set_Density_Grid.o: Set_Density_Grid.c openmx_common.h
 	$(CC) -c Set_Density_Grid.c
 Set_Density_Grid_GPU.o: Set_Density_Grid_GPU.c openmx_common.h grid_precision.h
-	$(CC) $(NVHPC_EXPLICIT_FMA_FLAGS) -c Set_Density_Grid_GPU.c
+	$(CC) $(NVHPC_EXPLICIT_FMA_FLAGS) -gpu=nofma -c Set_Density_Grid_GPU.c
 Set_Aden_Grid.o: Set_Aden_Grid.c openmx_common.h
 	$(CC) -c Set_Aden_Grid.c
 
@@ -965,7 +995,7 @@ Set_CoreHoleMatrix.o: Set_CoreHoleMatrix.c openmx_common.h
 Set_OLP_p.o: Set_OLP_p.c openmx_common.h 
 	$(CC) -c Set_OLP_p.c
 Set_Hamiltonian.o: Set_Hamiltonian.c openmx_common.h grid_precision.h orbs_grid_gpu.h openmx_precision.h
-	$(CC) $(NVHPC_EXPLICIT_FMA_FLAGS) -c Set_Hamiltonian.c
+	$(CC) $(NVHPC_EXPLICIT_FMA_FLAGS) -gpu=nofma -c Set_Hamiltonian.c
 set_hamiltonian_gpu.o: set_hamiltonian_gpu.cu openmx_stdout_level.h
 	$(NVCC_GEMMUL8_ENV) $(NVCC) $(NVCC_GEMMUL8_FLAGS) -c set_hamiltonian_gpu.cu -o set_hamiltonian_gpu.o
 Set_Vpot.o: Set_Vpot.c openmx_common.h
@@ -1047,7 +1077,7 @@ ifneq ($(strip $(filter 1,$(WITH_MAGMA)) $(filter magma-stack,$(MAKECMDGOALS))),
 MAGMA_BUILD_CONFIG := $(MAGMA_BUILD)/make-toolchain.conf
 $(MAGMA_BUILD_CONFIG): openmx-toolchain-force
 	@mkdir -p "$(dir $@)"
-	@printf '%s\n' '$(NVHPC_CUDA_HOME)' '$(NVHPC_MATH_DIR)' '$(GEMMUL8_BUILD_GPU_ARCH)' '$(MAGMA_HOST_CC)' '$(MAGMA_HOST_CXX)' '$(MAGMA_HOST_LIBDIR)' '$(MAGMA_PREFIX)' '$(MAGMA_LAPACK_LIBRARIES)' > "$@.tmp"
+	@printf '%s\n' '$(NVHPC_CUDA_HOME)' '$(NVHPC_MATH_DIR)' '$(MAGMA_GPU_ARCHS)' '$(MAGMA_CPU_FLAGS)' '$(NVCC_CPU_FLAGS)' '$(MAGMA_HOST_CC)' '$(MAGMA_HOST_CXX)' '$(MAGMA_HOST_LIBDIR)' '$(MAGMA_PREFIX)' '$(MAGMA_LAPACK_LIBRARIES)' > "$@.tmp"
 	@cmp -s "$@.tmp" "$@" && rm -f "$@.tmp" || mv "$@.tmp" "$@"
 MAGMA_LIBRARY_PREREQS = third_party/build_magma.sh third_party/magma-device-map.patch third_party/magma_device_map.h $(MAGMA_BUILD_CONFIG)
 endif
@@ -1056,7 +1086,8 @@ $(MAGMA_LIBRARY): $(MAGMA_LIBRARY_PREREQS)
 	MAGMA_BUILD="$(MAGMA_BUILD)" MAGMA_PREFIX="$(MAGMA_PREFIX)" \
 	MAGMA_ARCHIVE="$(MAGMA_ARCHIVE)" \
 	MAGMA_CUDA_HOME="$(NVHPC_CUDA_HOME)" MAGMA_MATH_DIR="$(NVHPC_MATH_DIR)" \
-	MAGMA_GPU_ARCH="$(GEMMUL8_BUILD_GPU_ARCH)" MAGMA_CC="$(MAGMA_HOST_CC)" MAGMA_CXX="$(MAGMA_HOST_CXX)" \
+	MAGMA_CPU_FLAGS="$(MAGMA_CPU_FLAGS)" MAGMA_CUDA_CPU_FLAGS="$(NVCC_CPU_FLAGS)" \
+	MAGMA_GPU_ARCH="$(MAGMA_GPU_ARCHS)" MAGMA_CC="$(MAGMA_HOST_CC)" MAGMA_CXX="$(MAGMA_HOST_CXX)" \
 	MAGMA_HOST_LIBDIR="$(MAGMA_HOST_LIBDIR)" \
 	MAGMA_CMAKE="$(MAGMA_CMAKE)" MAGMA_JOBS="$(MAGMA_JOBS)" \
 	MAGMA_LAPACK_LIBRARIES="$(MAGMA_LAPACK_LIBRARIES)" MAGMA_RUNTIME_DIRS="$(NVHPC_COMPILER_LIB)" \
@@ -1075,6 +1106,7 @@ $(GPUSOLVER2_STAMP): third_party/build_gpusolver2_stack.sh third_party/tiledmm-o
 	GPUSOLVER2_CUDA_HOME="$(GPUSOLVER2_CUDA_HOME)" GPUSOLVER2_MATH_DIR="$(GPUSOLVER2_MATH_DIR)" \
 	GPUSOLVER2_COMPILER_LIB="$(GPUSOLVER2_COMPILER_LIB)" GPUSOLVER2_COMPILER_BIN="$(GPUSOLVER2_COMPILER_BIN)" \
 	GPUSOLVER2_SCALAPACK_SO="$(GPUSOLVER2_SCALAPACK_SO)" \
+	GPUSOLVER2_ELPA_FCFLAGS="$(GPUSOLVER2_ELPA_FCFLAGS)" \
 	GPUSOLVER2_ELPA_VER="$(GPUSOLVER2_ELPA_VER)" GPUSOLVER2_ELPA_KERNELS="$(GPUSOLVER2_ELPA_KERNELS)" \
 	GPUSOLVER2_CMAKE="$(GPUSOLVER2_CMAKE)" GPUSOLVER2_JOBS="$(GPUSOLVER2_JOBS)" \
 	sh third_party/build_gpusolver2_stack.sh
@@ -1299,7 +1331,7 @@ install: $(PROG)
 #
 
 clean: fftw3-clean gemmul8-clean
-	rm -f $(PROG) $(OBJS) $(OBJS_jx) $(UTIL) force_rpath *.o *.d *.mod *.dbg gpu_kernel_stack.max
+	rm -f $(PROG) $(OBJS) $(OBJ_jx) $(UTIL) force_rpath *.o *.d *.mod *.dbg gpu_kernel_stack.max
 
 #
 #
@@ -1425,7 +1457,7 @@ check_lead.o: check_lead.c Inputtools.h
 #
 #
 
-OpticalConductivityMain: OpticalConductivityMain.o \
+OpticalConductivityMain: $(OPENMX_CORE_LIBRARY) OpticalConductivityMain.o \
               Inputtools.o  malloc_multidimarray.o
 	$(CC) -o $@   OpticalConductivityMain.o  Inputtools.o  malloc_multidimarray.o $(OPENMX_IO_LIBRARY) -lstdc++ -lm 
 	cp OpticalConductivityMain $(DESTDIR)/OpticalConductivityMain

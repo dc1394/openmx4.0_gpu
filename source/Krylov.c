@@ -18,6 +18,8 @@
 #include <time.h>
 #include "mpi.h"
 #include "openmx_common.h"
+#include "openmx_gpu_topology.h"
+#include "openmx_gpu_error.h"
 #include "openmx_env.h"
 #include "openmx_solver_workspace.h"
 #include "openmx_native_resources.h"
@@ -351,6 +353,7 @@ static void Krylov_GPU_InitOnce(KrylovState *state)
     if (flops >= 0) state->gpu_dgemm_min_flops = flops;
     if (eigen > 0) state->gpu_eigen_min = eigen > INT_MAX ? INT_MAX : (int)eigen;
     state->gpu_fused = openmx_env_flag_at(OPENMX_ENV_KRYLOV_GPU_FUSED, state->gpu_fused);
+    state->ProjectedSolve_GPU_profile = openmx_env_flag_at(OPENMX_ENV_KRYLOV_GPU_PROFILE, 0);
     state->gpu_gemmul8 = openmx_env_flag_at(OPENMX_ENV_KRYLOV_GEMMUL8, state->gpu_gemmul8);
     if (Krylov_GPU_Enabled(state)){
       wait_hipfunc(OpenMX_Resource_GpuFree(state->resources, 0));
@@ -406,8 +409,7 @@ static void Krylov_GPU_PreparePool(KrylovState *state, int nthrds)
   Krylov_GPU_Workspace *new_pool =
     (Krylov_GPU_Workspace*)openmx_core_native_realloc(state->resources,state->gpu_ws_pool,sizeof(Krylov_GPU_Workspace)*(size_t)nthrds);
   if (new_pool == NULL){
-    fprintf(stderr,"Krylov: could not allocate GPU workspace pool.\n");
-    MPI_Abort(MPI_COMM_WORLD,1);
+    openmx_gpu_fatal("Krylov: could not allocate GPU workspace pool.",__FILE__,__LINE__);
   }
 
   state->gpu_ws_pool = new_pool;
@@ -429,7 +431,7 @@ static Krylov_GPU_Workspace *Krylov_GPU_GetWorkspace(KrylovState *state, int thr
      start on device 0 or retain a device from an earlier region. Bind every
      entry before creating a stream or using the rank's resident KU cache. */
   if (hipSetDevice(state->GPU_Preflight_hip_device) != hipSuccess){
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     return NULL;
   }
 #else
@@ -451,8 +453,7 @@ static Krylov_GPU_Workspace *Krylov_GPU_GetWorkspace(KrylovState *state, int thr
 #if OPENMX_GPU_HIP
 static void Krylov_GPU_ReportAllocFailure(KrylovState *state, const char *what, size_t bytes, const char *reason)
 {
-  if (state->gpu_alloc_failure_reported) return;
-  state->gpu_alloc_failure_reported = 1;
+  if (__atomic_exchange_n(&state->gpu_alloc_failure_reported,1,__ATOMIC_RELAXED)) return;
   if (bytes != 0)
     fprintf(stderr,
             "Krylov: %s of %.3f MiB on the GPU failed (%s); "
@@ -478,9 +479,9 @@ static int Krylov_GPU_EnsureDouble(KrylovState *state, double **ptr, size_t *cap
     *capacity = 0;
     err = OpenMX_Resource_GpuMalloc(state->resources,(void**)ptr,sizeof(double)*count);
     if (err != hipSuccess){
-      (void)hipGetLastError();
+      openmx_gpu_consume_oom();
       *ptr = NULL;
-      state->gpu_fits = 0;
+      __atomic_store_n(&state->gpu_fits,0,__ATOMIC_RELAXED);
       Krylov_GPU_ReportAllocFailure(state, "hipMalloc", sizeof(double)*count, hipGetErrorString(err));
       return 0;
     }
@@ -491,7 +492,7 @@ static int Krylov_GPU_EnsureDouble(KrylovState *state, double **ptr, size_t *cap
 
 static int Krylov_GPU_Usable(KrylovState *state, const Krylov_GPU_Workspace *ws)
 {
-  return ws != NULL && ws->active && state->gpu_fits;
+  return ws != NULL && ws->active && __atomic_load_n(&state->gpu_fits,__ATOMIC_RELAXED);
 #else
 static void Krylov_GPU_EnsureDouble(KrylovState *state, double **ptr, size_t *capacity, size_t count)
 {
@@ -529,8 +530,7 @@ static void Krylov_GPU_EnsureHostWork(KrylovState *state, Krylov_GPU_Workspace *
     if (ws->h_work != NULL) openmx_core_native_free(state->resources,ws->h_work);
     ws->h_work = (bytes == 0) ? NULL : openmx_core_native_malloc(state->resources,1,bytes,0);
     if (bytes != 0 && ws->h_work == NULL){
-      fprintf(stderr,"Krylov: could not allocate gpuSOLVER host workspace.\n");
-      MPI_Abort(MPI_COMM_WORLD,1);
+      openmx_gpu_fatal("Krylov: could not allocate gpuSOLVER host workspace.",__FILE__,__LINE__);
     }
     ws->h_work_bytes = bytes;
   }
@@ -542,8 +542,7 @@ static void Krylov_GPU_EnsureHostMatrix(KrylovState *state, Krylov_GPU_Workspace
   if (ws->h_A_count < count){
     double *p = (double*)openmx_core_native_realloc(state->resources,ws->h_A,sizeof(double)*count);
     if (p == NULL){
-      fprintf(stderr,"Krylov: could not allocate host staging matrix.\n");
-      MPI_Abort(MPI_COMM_WORLD,1);
+      openmx_gpu_fatal("Krylov: could not allocate host staging matrix.",__FILE__,__LINE__);
     }
     ws->h_A = p;
     ws->h_A_count = count;
@@ -586,8 +585,8 @@ static int Krylov_GPU_EnsureHipblas(KrylovState *state, Krylov_GPU_Workspace *ws
     /* the handle owns the BLAS workspace pool, so this is where a full
        device shows up first */
     if (status != HIPBLAS_STATUS_SUCCESS){
-      (void)hipGetLastError();
-      state->gpu_fits = 0;
+      openmx_gpu_consume_oom();
+      __atomic_store_n(&state->gpu_fits,0,__ATOMIC_RELAXED);
       Krylov_GPU_ReportAllocFailure(state, "hipblasCreate", 0, "hipBLAS handle creation failed");
       return 0;
     }
@@ -626,9 +625,9 @@ static void Krylov_GPU_GemmFailed(KrylovState *state, Krylov_GPU_Workspace *ws, 
 {
   char reason[96];
 
-  (void)hipStreamSynchronize(ws->stream);
-  (void)hipGetLastError();
-  state->gpu_fits = 0;
+  wait_hipfunc(hipStreamSynchronize(ws->stream));
+  openmx_gpu_consume_oom();
+  __atomic_store_n(&state->gpu_fits,0,__ATOMIC_RELAXED);
   snprintf(reason, sizeof(reason), "%s status %d, m=%d n=%d k=%d",
            state->gpu_gemmul8 ? "GPU GEMM bridge" : "native hipBLAS FP64", (int)status, m, n, k);
   Krylov_GPU_ReportAllocFailure(state, "DGEMM", 0, reason);

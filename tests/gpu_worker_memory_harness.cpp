@@ -3,6 +3,7 @@
 #include "openmx_gpu_dm.h"
 #include "openmx_gpu_transform.h"
 #include "openmx_gpu_workers.h"
+#include "openmx_gpu_views.h"
 #include "allocation_faults.hpp"
 #include <cmath>
 #include <iostream>
@@ -131,6 +132,7 @@ struct TransformCase {
     bool unchanged()const{for(int i=0;i<48;++i)if(output.get()[i]!=-643.5)return false;return true;}
 };
 template<class Case> void failures(Case& test,const char *label){
+    openmx_gpu_views_release_thread();
     const int base=live;const long heap=openmx::test::live_allocations();
     test.clear();reset(3);commits=0;before_commit={};
     openmx::test::fail_allocation_after(10000);const int passed=test.run();
@@ -138,11 +140,13 @@ template<class Case> void failures(Case& test,const char *label){
     // earlier chunks. Inject recoverable failures only before publication.
     const long allocations=10000-host_before_commit;openmx::test::fail_allocation_after(-1);
     check(passed && commits==group && live==base && trace.current==3,"control worker execution failed");
+    openmx_gpu_views_release_thread();
     const auto observed=before_commit;
     int sdk_failures=0;
     for(Call kind:{allocate,copy,fill,peek})for(int at=1;at<=observed[kind];++at){
         test.clear();reset(3);trace.fail_kind=kind;trace.fail_at=at;commits=0;
         const int result=test.run();
+        openmx_gpu_views_release_thread();
         check(!result && !commits && test.unchanged(),"failed worker published incomplete results");
         check(live==base && trace.current==3 && !trace.wrong_device_frees,"failed worker leaked GPU storage or binding");
         check(openmx::test::live_allocations()==heap,"failed worker leaked host storage");++sdk_failures;
@@ -150,11 +154,13 @@ template<class Case> void failures(Case& test,const char *label){
     for(long at=0;at<allocations;++at){
         test.clear();reset(3);commits=0;openmx::test::fail_allocation_after(at);
         const int result=test.run();openmx::test::fail_allocation_after(-1);
+        openmx_gpu_views_release_thread();
         check(!result && !commits && test.unchanged(),"host OOM published incomplete results");
         check(live==base && trace.current==3 && openmx::test::live_allocations()==heap,"host OOM leaked worker storage");
     }
     test.clear();reset(3);commits=0;omit_release=true;
     const int early=test.run();omit_release=false;
+    openmx_gpu_views_release_thread();
     check(!early && !commits && test.unchanged() && live==base && trace.current==3,"early executor return bypassed batch ownership");
     check(openmx::test::live_allocations()==heap,"early executor return leaked host storage");
     std::cout<<"PASS: "<<label<<"; "<<sdk_failures<<" SDK failures, "<<allocations<<" host allocation failures, omitted RELEASE phase\n";

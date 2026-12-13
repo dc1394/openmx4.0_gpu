@@ -477,7 +477,8 @@ void invalid_case() {
   require(!openmx_core_vna_bessel(&b,99),"bessel accepted an unknown mode");
   b.lmax=31;require(!openmx_core_vna_bessel(&b,OPENMX_GRID_SCALAR),"bessel accepted lmax above the table");
   b.lmax=2;b.stride=2;require(!openmx_core_vna_bessel(&b,OPENMX_GRID_SCALAR),"bessel accepted a short stride");
-  b.stride=3;b.transposed=d;require(!openmx_core_vna_bessel(&b,OPENMX_GRID_SCALAR),"bessel accepted a lone transposed output");
+  b.stride=3;d[0]=1.e200;require(!openmx_core_vna_bessel(&b,OPENMX_GRID_SCALAR),"bessel recurrence overflow");
+  d[0]=0.;b.transposed=d;require(!openmx_core_vna_bessel(&b,OPENMX_GRID_SCALAR),"bessel accepted a lone transposed output");
   OpenMXVnaQuadrature q={2,2,2,d,d,d,d,d,d,1.0,d+8,d+10};
   require(!openmx_core_vna_quadrature(&q,99),"quadrature accepted an unknown mode");
   q.table_stride=1;require(!openmx_core_vna_quadrature(&q,OPENMX_GRID_SCALAR),"quadrature accepted a short stride");

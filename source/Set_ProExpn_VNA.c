@@ -12,6 +12,7 @@
 
 #define  measure_time   0
 
+#include "openmx_gpu_runtime.h"
 #include "openmx_gpu_backend.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "openmx_common.h"
+#include "openmx_gpu_topology.h"
 #include "openmx_env.h"
 #if OPENMX_GPU_HIP
 #include "openmx_vna_status.h"
@@ -239,13 +241,13 @@ static void *SetPro_device_try(size_t bytes)
   void *ptr = NULL;
 
   if (bytes==0) bytes = 1;
-  if (hipMalloc(&ptr,bytes)==hipSuccess && ptr!=NULL) return ptr;
+  if (OpenMXGpuMalloc(&ptr,bytes)==hipSuccess && ptr!=NULL) return ptr;
   (void)hipDeviceSynchronize();
   ptr = NULL;
-  if (hipMalloc(&ptr,bytes)==hipSuccess && ptr!=NULL) return ptr;
+  if (OpenMXGpuMalloc(&ptr,bytes)==hipSuccess && ptr!=NULL) return ptr;
   /* the caller contracts on the host: do not leave the failure as HIP's
      sticky last error for a later kernel-launch check elsewhere */
-  (void)hipGetLastError();
+  openmx_gpu_consume_oom();
   return NULL;
 }
 
@@ -253,43 +255,17 @@ static void *SetPro_device_try(size_t bytes)
    are read back when an archive pointer is NULL); defined after the CPU
    headers below. Rank-local. */
 static void SetPro_HVNA_HostArchives(SetProGpuContext *g,double ****HVNA);
-#else
-/* PCI identities remain comparable when each rank has a different visible
-   CUDA ordinal. No GPU admission lock is held across these collectives. */
-static int SetPro_GpuSharing(MPI_Comm node_comm)
-{
-  enum {identity_bytes=64};
-  int ranks=1,device,sharing=0;
-  char identity[identity_bytes]={0};
-  MPI_Comm_size(node_comm,&ranks);
-  if(ranks<1)return 1;
-  if(gpu_rank_device_usable()){
-    if(cudaGetDevice(&device)==cudaSuccess &&
-       cudaDeviceGetPCIBusId(identity,sizeof(identity),device)!=cudaSuccess)
-      identity[0]='\0';
-    (void)cudaGetLastError();
-  }
-  char *identities=SetPro_checked_malloc((size_t)ranks*identity_bytes);
-  MPI_Allgather(identity,identity_bytes,MPI_CHAR,identities,identity_bytes,MPI_CHAR,node_comm);
-  if(identity[0])for(int rank=0;rank<ranks;rank++)
-    sharing+=strcmp(identity,identities+(size_t)rank*identity_bytes)==0;
-  free(identities);
-  return sharing>0?sharing:ranks;
-}
+#endif
 
+/* Charge the same physical-device share for every architecture. */
 static size_t SetPro_GpuBatchBudget(int sharing)
 {
-  int device;
-  size_t available=0,total=0;
   const size_t reserve=(size_t)256*1024*1024;
-  /* Keep native-FP64 A100/H100 batch sizes. On GeForce, fit simultaneous
-     MPS preparations instead of making large batches evict their peers. */
-  if(!gpu_rank_device_usable() || cudaGetDevice(&device)!=cudaSuccess ||
-     !openmx_gpu_device_weak_fp64(device) ||
-     OpenMX_GpuMemGetInfo(&available,&total)!=cudaSuccess)return SIZE_MAX;
+  size_t available=0,total=0;
+  if (!gpu_rank_device_usable() ||
+      OpenMX_GpuMemGetInfo(&available,&total)!=OPENMX_GPU_SUCCESS) return 0;
   return available>reserve?(available-reserve)/(size_t)(sharing>0?sharing:1):0;
 }
-#endif /* OPENMX_GPU_HIP */
 
 /* This rank's (Mc_AN, h_AN) pairs, the list every DS_VNA / HVNA2/3 batch walks. */
 static int SetPro_LocalPairs(void)
@@ -299,30 +275,22 @@ static int SetPro_LocalPairs(void)
   return pairs;
 }
 
-#if OPENMX_GPU_HIP
-/* The device memory one rank's pair batch may use: free memory minus the
-   usual reserve, shared by the ranks of one device (0 when unusable). */
-static size_t SetPro_HostSimdBatchBudget(void)
-{
-  int sharing=openmx_gpu_ranks_per_device_noncollective();
-  if (sharing<1) sharing=1;
-  return OpenMX_HostSimdDeviceBudget((size_t)256*1024*1024)/(size_t)sharing;
-}
-#endif
 /* One device attempt of a pair batch. Under the host SIMD policy a failure
    is not completed by the capacity task (whose host body is the serial
    device kernel): every rank learns whether any rank failed (one Allreduce,
    all ranks), and the caller hands each rank's unfinished pairs to the host
    SIMD assembly. OPENMX_HOST_SIMD=legacy keeps the capacity task. Returns
    this rank's completion; *all_done is the collective verdict. */
-static int SetPro_BatchAttempt(OpenMXGpuTask *task,const char *label,int *all_done)
+static int SetPro_BatchAttempt(OpenMXGpuTask *task,const char *label,int *all_done,int *used_gpu)
 {
   if (OpenMX_HostSimdMode()==OPENMX_HOST_SIMD_LEGACY) {
-    openmx_gpu_task_execute(mpi_comm_level1,task,1,label);
+    const int gpu=openmx_gpu_task_execute(mpi_comm_level1,task,1,label);
+    if (gpu && task->count) *used_gpu=1;
     *all_done=1;
     return 1;
   }
   const int done=!task->count || (gpu_rank_device_usable() && openmx_gpu_task_local(task,label));
+  if (done && task->count) *used_gpu=1;
   *all_done=done;
   MPI_Allreduce(MPI_IN_PLACE,all_done,1,MPI_INT,MPI_MIN,mpi_comm_level1);
   return done;
@@ -405,14 +373,15 @@ static int SetPro_HVNA_GpuBegin(const OpenMXReciprocalViews *reciprocal, SetProG
   g->flat_host = local;
   g->flat_count = local_elements;
 
-  MPI_Allreduce(MPI_IN_PLACE,&requested,1,MPI_INT,MPI_MIN,mpi_comm_level1);
 #if OPENMX_GPU_HIP
-  if (!requested || !SetPro_gpu_stage_enabled(OPENMX_ENV_SETPRO_HVNA_GPU)) return 0;
+  requested = requested && SetPro_gpu_stage_enabled(OPENMX_ENV_SETPRO_HVNA_GPU);
 #else
-  if (!requested || !openmx_env_flag_at(OPENMX_ENV_SETPRO_GPU,1)) return 0;
+  requested = requested && openmx_env_flag_at(OPENMX_ENV_SETPRO_GPU,1);
 #endif
+  MPI_Allreduce(MPI_IN_PLACE,&requested,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+  if (!requested) return 0;
 
-  MPI_Comm_split_type(mpi_comm_level1,MPI_COMM_TYPE_SHARED,0,MPI_INFO_NULL,&node_comm);
+  node_comm=openmx_gpu_bound_group(mpi_comm_level1);
   MPI_Comm_size(node_comm,&node_ranks);
   if (node_ranks<1) node_ranks = 1;
 #if OPENMX_GPU_HIP
@@ -569,7 +538,9 @@ static int SetPro_HVNA_GpuBegin(const OpenMXReciprocalViews *reciprocal, SetProG
 #endif
       g->flat_dev=g->halo_dev=NULL;g->host_archive=1;
       unsigned long long room=openmx_host_mem_available();
-      if (!room || halo_capacity*sizeof(float)<=room/(2ULL*node_ranks))
+      int ranks=openmx_gpu_local_size_noncollective();
+      if (ranks<1) ranks=1;
+      if (!room || halo_capacity<=room/(2ULL*ranks*sizeof(float)))
         g->halo_host=malloc(halo_capacity*sizeof(float));
     }
     int allocated = g->host_archive ? g->halo_host!=NULL : g->flat_dev && g->halo_dev;
@@ -793,7 +764,7 @@ static int SetPro_HVNA_GpuRun_Part(int first,int last,SetProGpuContext *g,double
       int *l2p1=(int*)dev[10];
       double *out=(double*)dev[11];
 #if OPENMX_GPU_HIP
-#pragma omp target teams distribute parallel for thread_limit(128) firstprivate(fp32) is_device_ptr(flat,halo,item_koff,item_kn,item_tnoC,item_tnoH,item_out,krowA,krowB,krow_halo,krow_ene,ene,l2p1,out)
+#pragma omp target teams distribute thread_limit(128) firstprivate(fp32) is_device_ptr(flat,halo,item_koff,item_kn,item_tnoC,item_tnoH,item_out,krowA,krowB,krow_halo,krow_ene,ene,l2p1,out)
 #else
 #pragma acc parallel loop gang vector_length(128) \
     firstprivate(fp32) deviceptr(flat,halo,item_koff,item_kn,item_tnoC,item_tnoH,item_out,krowA,krowB,krow_halo,krow_ene,ene,l2p1,out)
@@ -806,7 +777,9 @@ static int SetPro_HVNA_GpuRun_Part(int first,int last,SetProGpuContext *g,double
         const size_t out_off = item_out[pp];
         const int mn = tnoC*tnoH;
 
-#if !OPENMX_GPU_HIP
+#if OPENMX_GPU_HIP
+#pragma omp parallel for
+#else
 #pragma acc loop vector
 #endif
         for (int idx=0; idx<mn; idx++){
@@ -866,10 +839,11 @@ static int SetPro_HVNA_GpuRun_Part(int first,int last,SetProGpuContext *g,double
     }
   }
 
+  if (out_count) g->used_gpu=1;
   ok=1;
 hvna_cleanup:
   if(arena)OpenMXGpuFree(arena);
-  (void)OpenMXGpuGetLastError();
+  openmx_gpu_consume_oom();
   free(out);
   free(krow_ene);
   free(krow_halo);
@@ -994,8 +968,8 @@ static int SetPro_HVNA_GpuRun_Archived(SetProGpuContext *g,double ****HVNA)
       free_bytes<=reserve || g->device_bytes>free_bytes-reserve)
     goto archived_cleanup;
 
-  if (cudaMalloc((void**)&staged.flat_dev,(g->flat_count ? g->flat_count : 1)*sizeof(float))!=cudaSuccess ||
-      cudaMalloc((void**)&staged.halo_dev,(g->halo_count ? g->halo_count : 1)*sizeof(float))!=cudaSuccess)
+  if (OpenMXGpuMalloc((void**)&staged.flat_dev,(g->flat_count ? g->flat_count : 1)*sizeof(float))!=cudaSuccess ||
+      OpenMXGpuMalloc((void**)&staged.halo_dev,(g->halo_count ? g->halo_count : 1)*sizeof(float))!=cudaSuccess)
     goto archived_cleanup;
   if ((g->flat_count && cudaMemcpy(staged.flat_dev,g->flat_host,g->flat_count*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess) ||
       (g->halo_count && cudaMemcpy(staged.halo_dev,g->halo_host,g->halo_count*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess))
@@ -1008,7 +982,7 @@ static int SetPro_HVNA_GpuRun_Archived(SetProGpuContext *g,double ****HVNA)
 archived_cleanup:
   if (staged.halo_dev) cudaFree(staged.halo_dev);
   if (staged.flat_dev) cudaFree(staged.flat_dev);
-  (void)cudaGetLastError();
+  openmx_gpu_consume_oom();
   openmx_mgpu_release_devices(admission);
   return ok;
 #endif /* OPENMX_GPU_HIP */
@@ -1097,7 +1071,7 @@ static int SetPro_HVNA_GpuRun(SetProGpuContext *g, double ****HVNA)
     task.view[3]=(OpenMXGpuTaskView){g->ene,(size_t)SpeciesNum*p.num_rvna*sizeof(double),0};
     task.view[4]=(OpenMXGpuTaskView){g->l2p1,(size_t)p.num_rvna*sizeof(int),0};
     task.view[5]=(OpenMXGpuTaskView){damp,0,sizeof(double)};task.view[6]=(OpenMXGpuTaskView){out,0,sizeof(double)};
-    openmx_gpu_task_execute(mpi_comm_level1,&task,1,"VNA-contraction-capacity");
+    if (openmx_gpu_task_execute(mpi_comm_level1,&task,1,"VNA-contraction-capacity") && task.count) g->used_gpu=1;
     for(size_t i=0;i<n;i++)HVNA[mc][j][(row+i)/nh][(row+i)%nh]=out[i];
     free(offset);free(species_offset);free(a);free(b);free(species);free(damp);free(out);
     if(remaining){
@@ -1350,33 +1324,24 @@ static int SetPro_DSVNA_GpuBegin(const OpenMXReciprocalViews *reciprocal, const 
   const double *Bessel_Pro01 = preparation->weighted[1];
 
   int spe,L0,Mul0,L,i,k,c;
-  size_t free_bytes = 0,total_bytes = 0;
-#if OPENMX_GPU_HIP
-  int node_ranks = 1,node_rank = 0;
-#else
-  int node_ranks = 1,node_rank = 0,device_ranks;
-#endif
-  MPI_Comm node_comm = MPI_COMM_NULL;
 
   memset(g,0,sizeof(*g));
 
   int requested=scf_eigen_lib_flag==GPUSOLVER;
+  /* sb[lfi_max+1] is also written for the derivative. Check the
+     angular bounds before doubling them or allocating any device state. */
+  for (spe=0; spe<species; ++spe)
+    if (preparation->maximum_angular[spe]>(SETPRO_BES_LMAX-2)/2) requested=0;
+  for (L=0; L<Num_RVNA; ++L)
+    if (VNA_List[L]>(SETPRO_BES_LMAX-2)/2) requested=0;
+#if OPENMX_GPU_HIP
+  requested = requested && SetPro_gpu_stage_enabled(OPENMX_ENV_SETPRO_DSVNA_GPU);
+#else
+  requested = requested && openmx_env_flag_at(OPENMX_ENV_SETPRO_GPU,1);
+#endif
   MPI_Allreduce(MPI_IN_PLACE,&requested,1,MPI_INT,MPI_MIN,mpi_comm_level1);
   if (!requested) return 0;
-#if OPENMX_GPU_HIP
-  if (!SetPro_gpu_stage_enabled(OPENMX_ENV_SETPRO_DSVNA_GPU)) return 0;
-#else
-  if (!openmx_env_flag_at(OPENMX_ENV_SETPRO_GPU,1)) return 0;
-#endif
 
-  MPI_Comm_split_type(mpi_comm_level1,MPI_COMM_TYPE_SHARED,0,MPI_INFO_NULL,&node_comm);
-  MPI_Comm_size(node_comm,&node_ranks);
-  MPI_Comm_rank(node_comm,&node_rank);
-  if (node_ranks<1) node_ranks = 1;
-#if !OPENMX_GPU_HIP
-  device_ranks=SetPro_GpuSharing(node_comm);
-#endif
-  MPI_Comm_free(&node_comm);
 
   g->num_proj = preparation->projector_components;
   g->num_rvna = Num_RVNA;
@@ -1513,10 +1478,13 @@ static int SetPro_DSVNA_GpuBegin(const OpenMXReciprocalViews *reciprocal, const 
     size_t pos = 0;
     int Lc,M;
 
-    g->c2r_off = (int*)SetPro_checked_malloc(sizeof(int)*(lc+2));
+    if (lc<0 || lc>(INT_MAX-1)/2) SetPro_gpu_abort("Invalid real-harmonic degree");
+    g->c2r_off = (int*)SetPro_checked_malloc(sizeof(int)*((size_t)lc+2));
     for (Lc=0; Lc<=lc; Lc++){
+      const size_t width=(size_t)2*Lc+1;
+      if (width>((size_t)INT_MAX-pos)/width) SetPro_gpu_abort("Real-harmonic offset exceeds INT_MAX");
       g->c2r_off[Lc] = (int)pos;
-      pos += (size_t)(2*Lc+1)*(2*Lc+1);
+      pos += width*width;
     }
     g->c2r_off[lc+1] = (int)pos;
     g->c2r = (double*)SetPro_checked_malloc(sizeof(double)*2*pos);
@@ -1534,32 +1502,13 @@ static int SetPro_DSVNA_GpuBegin(const OpenMXReciprocalViews *reciprocal, const 
   /* The common task allocator selects owner, local peers, remote nodes,
      then CPU from the exact batch footprint. Keep host lookup tables. */
   g->chunk = SETPRO_DSVNA_CHUNK;
-#if OPENMX_GPU_HIP
+  const size_t batch_budget=SetPro_GpuBatchBudget(openmx_gpu_device_sharing());
   {
-    /* Host SIMD vote (every rank, same point): the footprint of one full
-       batch (at most this rank's own pairs) against this rank's share of
-       its device. Splitting it more than OPENMX_HOST_SIMD_MAX_PIECES times
-       over (e.g. batches of one pair), or an unusable device, moves DS_VNA
-       to the host SIMD assembly on every rank; otherwise unchanged. */
-#else
-  const size_t batch_budget=SetPro_GpuBatchBudget(device_ranks);
-  {
-    /* Host SIMD vote (every rank, same point): the footprint of one full
-       batch (at most this rank's own pairs) against the same per-rank budget
-       the halving below uses. Halving it more than OPENMX_HOST_SIMD_MAX_PIECES
-       times over (e.g. "batches of 1"), or an unusable device, moves DS_VNA to
-       the host SIMD assembly on every rank; otherwise the admission below is
-       unchanged. */
-#endif
     const int pairs=SetPro_LocalPairs();
     g->chunk = pairs<SETPRO_DSVNA_CHUNK ? (pairs>0 ? pairs : 1) : SETPRO_DSVNA_CHUNK;
     const size_t need=pairs>0 ? SetPro_DSVNA_DeviceBytes(g) : 0;
     g->chunk = SETPRO_DSVNA_CHUNK;
-#if OPENMX_GPU_HIP
-    if (OpenMX_HostSimdStageOnHost("Set_ProExpn_VNA: DS_VNA",need,SetPro_HostSimdBatchBudget())) {
-#else
     if (OpenMX_HostSimdStageOnHost("Set_ProExpn_VNA: DS_VNA",need,batch_budget)) {
-#endif
       SetPro_note("DS_VNA GPU batch","one batch of %d pairs needs %.0f MiB: host SIMD DS_VNA",
                   pairs<SETPRO_DSVNA_CHUNK ? pairs : SETPRO_DSVNA_CHUNK,(double)need/1048576.0);
       g->enabled = 1;
@@ -1567,12 +1516,10 @@ static int SetPro_DSVNA_GpuBegin(const OpenMXReciprocalViews *reciprocal, const 
       return 0;
     }
   }
-#if !OPENMX_GPU_HIP
   while(g->chunk>1 && SetPro_DSVNA_DeviceBytes(g)>batch_budget)g->chunk/=2;
   /* Every rank must make the same number of collective task calls, including
      mixed devices, nodes with different memory, and ranks without a GPU. */
   MPI_Allreduce(MPI_IN_PLACE,&g->chunk,1,MPI_INT,MPI_MIN,mpi_comm_level1);
-#endif
   g->enabled = 1;
   return 1;
 }
@@ -2110,7 +2057,7 @@ static void SetPro_DSVNA_GpuRun_Part(Type_DS_VNA *****DS_VNA, int OneD_Nloop, co
       task.view[27]=(OpenMXGpuTaskView){NULL,0,((size_t)nLL*cmb_max*num_rvna)*sizeof(double)};
       task.view[28]=(OpenMXGpuTaskView){NULL,0,(elem_per_pair*8)*sizeof(double)};
       int all_done;
-      const int done=SetPro_BatchAttempt(&task,"SetPro_DSVNA",&all_done);
+      const int done=SetPro_BatchAttempt(&task,"SetPro_DSVNA",&all_done,&g->used_gpu);
       if (!all_done) {
         /* a late device failure on some rank: from here every rank's
            unfinished pairs go to the host SIMD DS_VNA assembly */
@@ -2236,34 +2183,19 @@ static size_t SetPro_VNA23_DeviceBytes(const SetProGpu3Context *g)
 static int SetPro_VNA23_GpuBegin(const OpenMXReciprocalViews *reciprocal, const dcomplex *conversion, size_t conversion_width, SetProGpu3Context *g)
 {
   int spe,L0,Mul0,L1,Mul1,LL,i,c0,c1,k;
-  size_t free_bytes = 0,total_bytes = 0;
-#if OPENMX_GPU_HIP
-  int node_ranks = 1,node_rank = 0;
-#else
-  int node_ranks = 1,node_rank = 0,device_ranks;
-#endif
-  MPI_Comm node_comm = MPI_COMM_NULL;
 
   memset(g,0,sizeof(*g));
   g->chunk = SETPRO_VNA23_CHUNK;
 
   int requested=scf_eigen_lib_flag==GPUSOLVER;
+#if OPENMX_GPU_HIP
+  requested = requested && SetPro_gpu_stage_enabled(OPENMX_ENV_SETPRO_VNA23_GPU);
+#else
+  requested = requested && openmx_env_flag_at(OPENMX_ENV_SETPRO_GPU,1);
+#endif
   MPI_Allreduce(MPI_IN_PLACE,&requested,1,MPI_INT,MPI_MIN,mpi_comm_level1);
   if (!requested) return 0;
-#if OPENMX_GPU_HIP
-  if (!SetPro_gpu_stage_enabled(OPENMX_ENV_SETPRO_VNA23_GPU)) return 0;
-#else
-  if (!openmx_env_flag_at(OPENMX_ENV_SETPRO_GPU,1)) return 0;
-#endif
 
-  MPI_Comm_split_type(mpi_comm_level1,MPI_COMM_TYPE_SHARED,0,MPI_INFO_NULL,&node_comm);
-  MPI_Comm_size(node_comm,&node_ranks);
-  MPI_Comm_rank(node_comm,&node_rank);
-  if (node_ranks<1) node_ranks = 1;
-#if !OPENMX_GPU_HIP
-  device_ranks=SetPro_GpuSharing(node_comm);
-#endif
-  MPI_Comm_free(&node_comm);
 
   g->sp_lfi = (int*)SetPro_checked_malloc(sizeof(int)*SpeciesNum);
   g->sp_ncmb = (int*)SetPro_checked_malloc(sizeof(int)*SpeciesNum);
@@ -2390,10 +2322,13 @@ static int SetPro_VNA23_GpuBegin(const OpenMXReciprocalViews *reciprocal, const 
     size_t pos = 0;
     int Lc,M;
 
-    g->c2r_off = (int*)SetPro_checked_malloc(sizeof(int)*(lc+2));
+    if (lc<0 || lc>(INT_MAX-1)/2) SetPro_gpu_abort("Invalid real-harmonic degree");
+    g->c2r_off = (int*)SetPro_checked_malloc(sizeof(int)*((size_t)lc+2));
     for (Lc=0; Lc<=lc; Lc++){
+      const size_t width=(size_t)2*Lc+1;
+      if (width>((size_t)INT_MAX-pos)/width) SetPro_gpu_abort("Real-harmonic offset exceeds INT_MAX");
       g->c2r_off[Lc] = (int)pos;
-      pos += (size_t)(2*Lc+1)*(2*Lc+1);
+      pos += width*width;
     }
     g->c2r_off[lc+1] = (int)pos;
     g->c2r = (double*)SetPro_checked_malloc(sizeof(double)*2*pos);
@@ -2411,24 +2346,13 @@ static int SetPro_VNA23_GpuBegin(const OpenMXReciprocalViews *reciprocal, const 
   /* The common task allocator selects owner, local peers, remote nodes,
      then CPU from the exact batch footprint. Keep host lookup tables. */
   g->chunk = SETPRO_VNA23_CHUNK;
-#if OPENMX_GPU_HIP
+  const size_t batch_budget=SetPro_GpuBatchBudget(openmx_gpu_device_sharing());
   {
-    /* Host SIMD vote, as for DS_VNA: one full batch against this rank's
-       share of its device. */
-#else
-  const size_t batch_budget=SetPro_GpuBatchBudget(device_ranks);
-  {
-    /* Host SIMD vote, as for DS_VNA: one full batch against the batch budget. */
-#endif
     const int pairs=SetPro_LocalPairs();
     g->chunk = pairs<SETPRO_VNA23_CHUNK ? (pairs>0 ? pairs : 1) : SETPRO_VNA23_CHUNK;
     const size_t need=pairs>0 ? SetPro_VNA23_DeviceBytes(g) : 0;
     g->chunk = SETPRO_VNA23_CHUNK;
-#if OPENMX_GPU_HIP
-    if (OpenMX_HostSimdStageOnHost("Set_ProExpn_VNA: HVNA2/3",need,SetPro_HostSimdBatchBudget())) {
-#else
     if (OpenMX_HostSimdStageOnHost("Set_ProExpn_VNA: HVNA2/3",need,batch_budget)) {
-#endif
       SetPro_note("HVNA2/3 GPU batch","one batch of %d pairs needs %.0f MiB: host SIMD HVNA2/3",
                   pairs<SETPRO_VNA23_CHUNK ? pairs : SETPRO_VNA23_CHUNK,(double)need/1048576.0);
       g->enabled = 1;
@@ -2436,10 +2360,8 @@ static int SetPro_VNA23_GpuBegin(const OpenMXReciprocalViews *reciprocal, const 
       return 0;
     }
   }
-#if !OPENMX_GPU_HIP
   while(g->chunk>1 && SetPro_VNA23_DeviceBytes(g)>batch_budget)g->chunk/=2;
   MPI_Allreduce(MPI_IN_PLACE,&g->chunk,1,MPI_INT,MPI_MIN,mpi_comm_level1);
-#endif
   g->enabled = 1;
   return 1;
 }
@@ -2993,7 +2915,7 @@ static void SetPro_VNA23_GpuRun_Part(double *****HVNA23, int mirror, int OneD_Nl
       task.view[24]=(OpenMXGpuTaskView){NULL,0,((size_t)nLL*cmb_max*cmb_max)*sizeof(double)};
       task.view[25]=(OpenMXGpuTaskView){NULL,0,(elem_per_pair*8)*sizeof(double)};
       int all_done;
-      const int done=SetPro_BatchAttempt(&task,"SetPro_VNA23",&all_done);
+      const int done=SetPro_BatchAttempt(&task,"SetPro_VNA23",&all_done,&g->used_gpu);
       if (!all_done) {
         /* a late device failure on some rank: every rank's unfinished pairs,
            and the rest of HVNA2/3, go to the host SIMD assembly */
@@ -3003,9 +2925,6 @@ static void SetPro_VNA23_GpuRun_Part(double *****HVNA23, int mirror, int OneD_Nl
                     mirror ? 3 : 2,done ? "another rank" : "this rank",g->host_first,OneD_Nloop-1);
       }
 
-#if OPENMX_GPU_HIP
-      if (np > 0 && done) g->used_gpu = 1;
-#endif
       /* host: scatter into HVNA2 or HVNA3 (none after a failure here) */
 
       const int np_done = done ? np : 0;
@@ -3169,8 +3088,9 @@ static int SetPro_HVNA_DispatchRun(SetProHvnaDispatch *g,double ****h)
     if (failed) SetPro_HVNA_HostArchives(g,h);
     else if (any) SetPro_note("HVNA GPU batch","another rank recovers its HVNA on the host SIMD path");
   }
+  const int used_gpu=g->used_gpu;
   SetPro_HVNA_GpuEnd(g);
-  return 1;
+  return used_gpu;
 }
 #endif /* OPENMX_GPU_HIP */
 #include "openmx_vna_assembly.h"
@@ -3193,20 +3113,11 @@ static inline void Spherical_Bessel2( double x, int lmax, double *sb, double *ds
   double invx,vsb0,vsb1,vsb2,vsbi;
   double j0,j1,j0p,j1p,sf,tmp,si,co,ix,ix2;
 
-  if (x<0.0){
-    printf("minus x is invalid for Spherical_Bessel\n");
-    exit(0);
-  }
-
-  /* find an appropriate nmax */
+  if (lmax<0 || lmax>=asize_lmax || !(x>=0.0) || x>(INT_MAX-lmax-21)/3.0)
+    SetPro_gpu_abort("Invalid argument or recurrence size in Spherical_Bessel2.");
 
   nmax = lmax + 3*x + 20;
   if (nmax<100) nmax = 100;
-
-  if (asize_lmax<(lmax+1)){
-    printf("asize_lmax should be larger than %d in Spherical_Bessel.c\n",lmax+1);
-    exit(0);
-  }
 
   /* if x is larger than xmin */
 

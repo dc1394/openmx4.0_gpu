@@ -11,6 +11,7 @@
 /* revised by Y. Xiao for Noncollinear NEGF calculations */
 
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -26,9 +27,8 @@
 int OrbPol2int(char OrbPol[YOUSO10]);
 
 
-void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
+int TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
 {
-  int po=0;
   int idim=1;
   int myid;
 
@@ -47,19 +47,18 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
   double mx,my,mz,tmp,S_coordinate[3];
 /*until here by Y. Xiao for Noncollinear NEGF calculations */
 
-  if (Solver!=4) return; 
+  if (Solver!=4) return 1;
 
   MPI_Comm_rank(comm1,&myid);
 
   /* center */
   input_int("Atoms.Number",&Catomnum,0);
-  if (Catomnum<=0){
+  if (Catomnum<=0 || Catomnum==INT_MAX){
 
     if (myid==Host_ID){
       printf("Atoms.Number may be wrong.\n");
     }
-    MPI_Finalize();
-    exit(1);
+    return 0;
   }
 
   if (TRAN_SCF_skip==2){
@@ -79,8 +78,7 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
       if (myid==Host_ID){
 	printf("LeftLeadAtoms.Number may be wrong.\n");
       }
-      MPI_Finalize();
-      exit(1);
+      return 0;
     }
 
     /* right */
@@ -90,10 +88,11 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
       if (myid==Host_ID){
 	printf("RightLeadAtoms.Number may be wrong.\n");
       }
-      MPI_Finalize();
-      exit(1);
+      return 0;
     }
 
+    if (Latomnum>atomnum_e[0] || Ratomnum>atomnum_e[1] ||
+        Latomnum>=INT_MAX-Catomnum || Ratomnum>=INT_MAX-Catomnum-Latomnum) return 0;
     atomnum = Catomnum + Latomnum + Ratomnum;
     List_YOUSO[1] = atomnum + 1;
   }
@@ -114,18 +113,18 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
   if ( (fp=input_find("<Atoms.SpeciesAndCoordinates")) != NULL ) {
     for (i=1; i<=Catomnum; i++){
 
-      fgets(buf,MAXBUF,fp);
+      if (!fgets(buf,MAXBUF,fp)) return 0;
       /* spin non-collinear */
       if (SpinP_switch==3){
 
-	sscanf(buf,"%i %s %lf %lf %lf %lf %lf %lf %lf %lf %lf %d %s",
+	if (sscanf(buf,"%i %499s %lf %lf %lf %lf %lf %lf %lf %lf %lf %d %499s",
 	       &j, Species,
 	       &Gxyz[Latomnum+i][1],&Gxyz[Latomnum+i][2],&Gxyz[Latomnum+i][3],
 	       &InitN_USpin[Latomnum+i],&InitN_DSpin[Latomnum+i],
 	       &Angle0_Spin[Latomnum+i], &Angle1_Spin[Latomnum+i],
 	       &Angle0_Orbital[Latomnum+i], &Angle1_Orbital[Latomnum+i],
 	       &Constraint_SpinAngle[Latomnum+i],
-	       OrbPol );
+	       OrbPol )<(12+(Hub_U_switch==1))) return 0;
 
 	if (fabs(Angle0_Spin[Latomnum+i])<1.0e-10){
 	  Angle0_Spin[Latomnum+i] = Angle0_Spin[Latomnum+i] + rnd(1.0e-5);
@@ -181,30 +180,30 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
       /* spin collinear */
       else {
 
-	sscanf(buf,"%i %s %lf %lf %lf %lf %lf %s",
+	if (sscanf(buf,"%i %499s %lf %lf %lf %lf %lf %499s",
 	       &j,Species,
 	       &Gxyz[Latomnum+i][1],
 	       &Gxyz[Latomnum+i][2],
 	       &Gxyz[Latomnum+i][3],
 	       &InitN_USpin[Latomnum+i],
 	       &InitN_DSpin[Latomnum+i], 
-	       OrbPol);
+	       OrbPol)<(7+(Hub_U_switch==1))) return 0;
 
       }
 
       WhatSpecies[Latomnum+i] = Species2int(Species);
+      if (WhatSpecies[Latomnum+i]<0) return 0;
       TRAN_region[Latomnum+i]= 1;
       TRAN_Original_Id[Latomnum+i]= j;
 
-      if (Hub_U_switch==1) OrbPol_flag[Latomnum+i] = OrbPol2int(OrbPol);
+      if (Hub_U_switch==1 && (OrbPol_flag[Latomnum+i] = OrbPol2int(OrbPol))<0) return 0;
 
       if (i!=j){
 
         if (myid==Host_ID){
 	  printf("Error of sequential number %i in <Atoms.SpeciesAndCoordinates\n",j);
         }
-        MPI_Finalize();
-        exit(1);
+        return 0;
       }
 
       if (2<=level_stdout && myid==Host_ID){
@@ -220,8 +219,7 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
       if (myid==Host_ID){
         printf("Format error for Atoms.SpeciesAndCoordinates\n");
       }
-      MPI_Finalize();
-      exit(1);
+      return 0;
  
     }
   }
@@ -240,12 +238,12 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
     if ( (fp=input_find("<Atoms.Unitvectors")) != NULL ) {
 
       for (i=1; i<=3; i++){
-        fscanf(fp,"%lf %lf %lf",&tv[i][1],&tv[i][2],&tv[i][3]);
+        if (fscanf(fp,"%lf %lf %lf",&tv[i][1],&tv[i][2],&tv[i][3])!=3) return 0;
       }
       if ( ! input_last("Atoms.Unitvectors>") ) {
         /* format error */
         printf("Format error for Atoms.Unitvectors\n");
-        po++;
+        return 0;
       }
 
       /* Ang to AU */
@@ -268,20 +266,20 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
 
       for (i=1; i<=Latomnum; i++){
 
-	fgets(buf,MAXBUF,fp);
+	if (!fgets(buf,MAXBUF,fp)) return 0;
 
         /* revised by Y. Xiao for Noncollinear NEGF calculations */
         /* spin non-collinear */
         if (SpinP_switch==3){
 
-          sscanf(buf,"%i %s %lf %lf %lf %lf %lf %lf %lf %lf %lf %d %s",
+          if (sscanf(buf,"%i %499s %lf %lf %lf %lf %lf %lf %lf %lf %lf %d %499s",
                  &j, Species,
                  &Gxyz[i][1],&Gxyz[i][2],&Gxyz[i][3],
                  &InitN_USpin[i],&InitN_DSpin[i],
                  &Angle0_Spin[i], &Angle1_Spin[i],
                  &Angle0_Orbital[i], &Angle1_Orbital[i],
                  &Constraint_SpinAngle[i],
-                 OrbPol );
+                 OrbPol )<(12+(Hub_U_switch==1))) return 0;
 
           if (fabs(Angle0_Spin[i])<1.0e-10){
             Angle0_Spin[i] = Angle0_Spin[i] + rnd(1.0e-5);
@@ -336,17 +334,18 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
 	/* spin collinear */
 	else {
 
-	  sscanf(buf,"%i %s %lf %lf %lf %lf %lf %s",&j,Species,
+	  if (sscanf(buf,"%i %499s %lf %lf %lf %lf %lf %499s",&j,Species,
 		 &Gxyz[i][1],&Gxyz[i][2],&Gxyz[i][3],
-		 &InitN_USpin[i],&InitN_DSpin[i], OrbPol);
+		 &InitN_USpin[i],&InitN_DSpin[i], OrbPol)<(7+(Hub_U_switch==1))) return 0;
 
 	}
 
 	WhatSpecies[i] = Species2int(Species);
+	if (WhatSpecies[i]<0) return 0;
 	TRAN_region[i]=2;
 	TRAN_Original_Id[i]=j;
 
-	if (Hub_U_switch==1) OrbPol_flag[i] = OrbPol2int(OrbPol);
+	if (Hub_U_switch==1 && (OrbPol_flag[i] = OrbPol2int(OrbPol))<0) return 0;
 
 	/* check the consistency of basis set */
 
@@ -358,8 +357,7 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
 	  if (myid==Host_ID){
 	    printf("Error of sequential number %i in <LeftLeadAtoms.SpeciesAndCoordinates\n",j);
 	  }
-	  MPI_Finalize();
-	  exit(1);
+	  return 0;
 	}
 
 	if (2<=level_stdout && myid==Host_ID){
@@ -380,8 +378,7 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
 	if (myid==Host_ID){
 	  printf("Format error for LeftLeadAtoms.SpeciesAndCoordinates\n");
 	}
-	MPI_Finalize();
-	exit(1);
+	return 0;
       }
     }
 
@@ -391,18 +388,18 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
 
       for (i=1; i<=Ratomnum; i++){
 
-	fgets(buf,MAXBUF,fp);
+	if (!fgets(buf,MAXBUF,fp)) return 0;
         /* spin non-collinear */
         if (SpinP_switch==3){
 
-          sscanf(buf,"%i %s %lf %lf %lf %lf %lf %lf %lf %lf %lf %d %s",
+          if (sscanf(buf,"%i %499s %lf %lf %lf %lf %lf %lf %lf %lf %lf %d %499s",
                  &j, Species,
                  &Gxyz[Catomnum+Latomnum+i][1],&Gxyz[Catomnum+Latomnum+i][2],&Gxyz[Catomnum+Latomnum+i][3],
                  &InitN_USpin[Catomnum+Latomnum+i],&InitN_DSpin[Catomnum+Latomnum+i],
                  &Angle0_Spin[Catomnum+Latomnum+i], &Angle1_Spin[Catomnum+Latomnum+i],
                  &Angle0_Orbital[Catomnum+Latomnum+i], &Angle1_Orbital[Catomnum+Latomnum+i],
                  &Constraint_SpinAngle[Catomnum+Latomnum+i],
-                 OrbPol );
+                 OrbPol )<(12+(Hub_U_switch==1))) return 0;
 
           if (fabs(Angle0_Spin[Catomnum+Latomnum+i])<1.0e-10){
             Angle0_Spin[Catomnum+Latomnum+i] = Angle0_Spin[Catomnum+Latomnum+i] + rnd(1.0e-5);
@@ -456,29 +453,29 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
 
 	/* spin collinear */
 	else {
-	  sscanf(buf,"%i %s %lf %lf %lf %lf %lf %s",
+	  if (sscanf(buf,"%i %499s %lf %lf %lf %lf %lf %499s",
 		 &j,Species,
 		 &Gxyz[Catomnum+Latomnum+i][1],
 		 &Gxyz[Catomnum+Latomnum+i][2],
 		 &Gxyz[Catomnum+Latomnum+i][3],
 		 &InitN_USpin[Catomnum+Latomnum+i],
-		 &InitN_DSpin[Catomnum+Latomnum+i], OrbPol);
+		 &InitN_DSpin[Catomnum+Latomnum+i], OrbPol)<(7+(Hub_U_switch==1))) return 0;
 
 	}
 
 	WhatSpecies[Catomnum+Latomnum+i] = Species2int(Species);
+	if (WhatSpecies[Catomnum+Latomnum+i]<0) return 0;
 
 	TRAN_region[Catomnum+Latomnum+i]= 3;
 	TRAN_Original_Id[Catomnum+Latomnum+i]= j;
 
-	if (Hub_U_switch==1) OrbPol_flag[Catomnum+Latomnum+i] = OrbPol2int(OrbPol);
+	if (Hub_U_switch==1 && (OrbPol_flag[Catomnum+Latomnum+i] = OrbPol2int(OrbPol))<0) return 0;
 
 	if (i!=j){
 	  if (myid==Host_ID){
 	    printf("Error of sequential number %i in <RightLeadAtoms.SpeciesAndCoordinates\n",j);
 	  }
-	  MPI_Finalize();
-	  exit(1);
+	  return 0;
 	}
 
 	if (2<=level_stdout && myid==Host_ID){
@@ -498,8 +495,7 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
 	if (myid==Host_ID){
 	  printf("Format error for RightLeadAtoms.SpeciesAndCoordinates\n");
 	}
-	MPI_Finalize();
-	exit(1);
+	return 0;
 
       }
     }
@@ -528,8 +524,7 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
 	  printf("Check your atomic coordinates of the LEFT lead.\n\n");
 	}
 
-	MPI_Finalize();
-	exit(1);
+	return 0;
       }
     }
 
@@ -547,8 +542,7 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
 	  printf("Check your atomic coordinates of the RIGHT lead.\n\n");
 	}
 
-	MPI_Finalize();
-	exit(1);
+	return 0;
       }
     }
 
@@ -608,5 +602,5 @@ void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
       }
     }
   }
-
+  return 1;
 }

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -102,8 +103,14 @@ std::vector<std::vector<Site>> neighbour_lists(const Structure& structure, std::
         if (!(reach < 1e6)) throw std::invalid_argument("a cutoff distance spans too many cells");
         // The margin lets rounding of the bounds add candidates, never lose
         // one; the distance decides below.
-        low[i] = static_cast<int>(std::ceil(-reach-fraction-1e-8));
-        high[i] = static_cast<int>(std::floor(reach-fraction+1e-8));
+        const double lo=std::ceil(-reach-fraction-1e-8);
+        const double hi=std::floor(reach-fraction+1e-8);
+        // Leave room for the final loop increment and inversion of a cell.
+        constexpr double bound=std::numeric_limits<int>::max();
+        if (!(std::abs(lo)<bound && std::abs(hi)<bound))
+          throw std::invalid_argument("an atomic position is too far from the reference cell");
+        low[i]=static_cast<int>(lo);
+        high[i]=static_cast<int>(hi);
       }
       for (int n1 = low[0]; n1 <= high[0]; ++n1)
         for (int n2 = low[1]; n2 <= high[1]; ++n2)

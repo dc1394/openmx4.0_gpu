@@ -12,6 +12,9 @@ helper = source[source.index('typedef struct { void *host; size_t bytes; int cre
 prefix = r'''
 #include <assert.h>
 #include <stdio.h>
+#define OpenMXGpuMalloc cudaMalloc
+#define OpenMXGpuMemcpy cudaMemcpy
+#define openmx_gpu_consume_oom() ((void)cudaGetLastError())
 #include <stdlib.h>
 #include <string.h>
 #define cudaSuccess 0

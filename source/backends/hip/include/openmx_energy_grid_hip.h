@@ -114,11 +114,11 @@ void AMD_TotalEnergy_Dipole_Grid_OpenMP(int GNs, double *My_E_dpx, double *My_E_
   {
 #pragma omp target teams distribute parallel for num_teams(128) thread_limit(256) reduction(+:local_E_dpx,local_E_dpy,local_E_dpz,local_E_dpx_BG,local_E_dpy_BG,local_E_dpz_BG) map(tofrom:local_E_dpx,local_E_dpy,local_E_dpz,local_E_dpx_BG,local_E_dpy_BG,local_E_dpz_BG)
     for (BN=0; BN<grid_count; BN++){
-      int GN,n1,n2,n3;
+      size_t GN,n1,n2,n3;
       double x,y,z,den;
 
-      GN = BN + GNs;
-      n1 = GN/(Ngrid2*Ngrid3);
+      GN = (size_t)BN + GNs;
+      n1 = GN/((size_t)Ngrid2*Ngrid3);
       n2 = (GN - n1*Ngrid2*Ngrid3)/Ngrid3;
       n3 = GN - n1*Ngrid2*Ngrid3 - n2*Ngrid3;
 
@@ -394,7 +394,7 @@ static void AMD_TotalEnergy_EH0_TwoCenter_Batch_Run(const OpenMXNeutralGridTable
       vps_xv_flat==NULL || vps_rv_flat==NULL || vh_atom_flat==NULL){
     printf("AMD_TotalEnergy_EH0_TwoCenter_Batch_OpenMP: malloc failed.\n");
     fflush(stdout);
-    exit(1);
+    openmx_gpu_fatal("Total energy host allocation failed",__FILE__,__LINE__);
   }
 
   for (spe=0; spe<species_count; spe++){
@@ -476,7 +476,7 @@ static void AMD_TotalEnergy_EH0_TwoCenter_Batch_Run(const OpenMXNeutralGridTable
         z2 = z - dis;
         r2 = x*x + y*y + z2*z2;
         r = sqrt(r2);
-        xx = 0.5*log(r2);
+        xx = r2>0.0 ? 0.5*log(r2) : -INFINITY;
 
         if (r<1.0e-10) r = 1.0e-10;
 
@@ -547,7 +547,7 @@ void AMD_TotalEnergy_EH0_TwoCenter_Batch_OpenMP(const OpenMXNeutralGridTables *t
   MPI_Comm_rank(node,&node_rank);
   MPI_Comm_size(node,&node_size);
   buses = (char*)calloc((size_t)node_size,sizeof(bus));
-  if (buses==NULL) MPI_Abort(mpi_comm_level1,1);
+  if (buses==NULL) openmx_gpu_fatal("Energy: cannot allocate device identifiers",__FILE__,__LINE__);
   if (hipGetDevice(&device)==hipSuccess)
     (void)hipDeviceGetPCIBusId(bus,sizeof(bus),device);
   MPI_Allgather(bus,sizeof(bus),MPI_CHAR,buses,sizeof(bus),MPI_CHAR,node);
@@ -859,7 +859,7 @@ void AMD_TotalEnergy_Exc0_Batch_OpenMP(const OpenMXAtomicViews *atomic, const Op
       pref==NULL){
     printf("AMD_TotalEnergy_Exc0_Batch_OpenMP: malloc failed.\n");
     fflush(stdout);
-    exit(1);
+    openmx_gpu_fatal("Total energy host allocation failed",__FILE__,__LINE__);
   }
 
   for (spe=0; spe<SpeciesNum; spe++){
@@ -910,6 +910,34 @@ void AMD_TotalEnergy_Exc0_Batch_OpenMP(const OpenMXAtomicViews *atomic, const Op
 
   energy_sum = 0.0;
 
+    {
+      int nitems = nb_total - Matomnum; /* h_AN != 0 entries */
+      int nitems_alloc = nitems==0 ? 1 : nitems;
+      int *item_mc,*item_k;
+      double *item_fx,*item_fy,*item_fz;
+      int p;
+
+      item_mc = (int*)malloc(sizeof(int)*nitems_alloc);
+      item_k = (int*)malloc(sizeof(int)*nitems_alloc);
+      item_fx = (double*)malloc(sizeof(double)*nitems_alloc);
+      item_fy = (double*)malloc(sizeof(double)*nitems_alloc);
+      item_fz = (double*)malloc(sizeof(double)*nitems_alloc);
+
+      if (item_mc==NULL || item_k==NULL || item_fx==NULL || item_fy==NULL || item_fz==NULL){
+        printf("AMD_TotalEnergy_Exc0_Batch_OpenMP: malloc failed (pass 2).\n");
+        fflush(stdout);
+        openmx_gpu_fatal("Total energy host allocation failed",__FILE__,__LINE__);
+      }
+
+      p = 0;
+      for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
+        for (h_AN=1; h_AN<=at_fnan[Mc_AN]; h_AN++){
+          item_mc[p] = Mc_AN;
+          item_k[p] = h_AN;
+          p++;
+        }
+      }
+
 #pragma omp target data map(to:pao_n_flat[0:SpeciesNum], \
                         pao_xv_flat[0:(size_t)SpeciesNum*pao_stride], \
                         pao_rv_flat[0:(size_t)SpeciesNum*pao_stride], \
@@ -920,7 +948,9 @@ void AMD_TotalEnergy_Exc0_Batch_OpenMP(const OpenMXAtomicViews *atomic, const Op
                         nb_wan[0:nb_total], nb_x[0:nb_total], nb_y[0:nb_total], \
                         nb_z[0:nb_total], nb_rcut2[0:nb_total], \
                         leb_x[0:na], leb_y[0:na], leb_z[0:na], leb_w[0:na], \
-                        abscissa[0:nr], weight[0:nr]) map(from:pref[0:npt_total])
+                        abscissa[0:nr], weight[0:nr]) map(alloc:pref[0:npt_total]) \
+        map(to:item_mc[0:nitems_alloc], item_k[0:nitems_alloc]) \
+        map(from:item_fx[0:nitems_alloc], item_fy[0:nitems_alloc], item_fz[0:nitems_alloc])
   {
 
     /* pass 1: energy and per-point force prefactors */
@@ -960,7 +990,7 @@ void AMD_TotalEnergy_Exc0_Batch_OpenMP(const OpenMXAtomicViews *atomic, const Op
           int wan = nb_wan[koff+k];
           double contrib;
 
-          contrib = AMD_TotalEnergy_Exc0_KumoF_flat(pao_n_flat[wan], 0.5*log(r2),
+          contrib = AMD_TotalEnergy_Exc0_KumoF_flat(pao_n_flat[wan], r2>0.0 ? 0.5*log(r2) : -INFINITY,
                                                 pao_xv_flat + (size_t)wan*pao_stride,
                                                 pao_rv_flat + (size_t)wan*pao_stride,
                                                 den2_flat + (size_t)wan*den_stride)
@@ -978,51 +1008,7 @@ void AMD_TotalEnergy_Exc0_Batch_OpenMP(const OpenMXAtomicViews *atomic, const Op
       pref[pt] = wpt*den0*dexc0;
       energy_sum += 2.0*PI*dr_atom*wpt*den0*exc0;
     }
-  }
-
-  /* pass 2: contract the prefactors with the neighbour gradients.
-     Keep this in a separate target data region.  ROCm clang 18 can emit
-     invalid LLVM IR when this region is nested in the pass-1 target-data
-     region and uses present mappings for the shared arrays. */
-
-    {
-      int nitems = nb_total - Matomnum; /* h_AN != 0 entries */
-      int nitems_alloc = nitems==0 ? 1 : nitems;
-      int *item_mc,*item_k;
-      double *item_fx,*item_fy,*item_fz;
-      int p;
-
-      item_mc = (int*)malloc(sizeof(int)*nitems_alloc);
-      item_k = (int*)malloc(sizeof(int)*nitems_alloc);
-      item_fx = (double*)malloc(sizeof(double)*nitems_alloc);
-      item_fy = (double*)malloc(sizeof(double)*nitems_alloc);
-      item_fz = (double*)malloc(sizeof(double)*nitems_alloc);
-
-      if (item_mc==NULL || item_k==NULL || item_fx==NULL || item_fy==NULL || item_fz==NULL){
-        printf("AMD_TotalEnergy_Exc0_Batch_OpenMP: malloc failed (pass 2).\n");
-        fflush(stdout);
-        exit(1);
-      }
-
-      p = 0;
-      for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
-        for (h_AN=1; h_AN<=at_fnan[Mc_AN]; h_AN++){
-          item_mc[p] = Mc_AN;
-          item_k[p] = h_AN;
-          p++;
-        }
-      }
-
-#pragma omp target data map(to:item_mc[0:nitems_alloc], item_k[0:nitems_alloc], \
-            pao_n_flat[0:SpeciesNum], pao_xv_flat[0:(size_t)SpeciesNum*pao_stride], \
-            pao_rv_flat[0:(size_t)SpeciesNum*pao_stride], den2_flat[0:(size_t)SpeciesNum*den_stride], \
-            at_fnan[0:Matomnum+1], nb_off[0:Matomnum+1], \
-            at_cx[0:Matomnum+1], at_cy[0:Matomnum+1], at_cz[0:Matomnum+1], at_dr[0:Matomnum+1], \
-            nb_wan[0:nb_total], nb_x[0:nb_total], nb_y[0:nb_total], nb_z[0:nb_total], \
-            nb_rcut2[0:nb_total], leb_x[0:na], leb_y[0:na], leb_z[0:na], leb_w[0:na], \
-            abscissa[0:nr], weight[0:nr], pref[0:npt_total]) \
-        map(from:item_fx[0:nitems_alloc], item_fy[0:nitems_alloc], item_fz[0:nitems_alloc])
-      {
+    /* pass 2: consume device-resident prefactors and radial tables. */
 #pragma omp target teams distribute thread_limit(128)
         for (int pp=0; pp<nitems; pp++){
           const int mc = item_mc[pp];
@@ -1059,7 +1045,7 @@ void AMD_TotalEnergy_Exc0_Batch_OpenMP(const OpenMXAtomicViews *atomic, const Op
             dz = hz - z0;
             r2 = dx*dx + dy*dy + dz*dz;
 
-            if (r2<rcut2){
+            if (r2>0.0 && r2<rcut2){
               double r1,gden0,gscale;
 
               r1 = sqrt(r2);

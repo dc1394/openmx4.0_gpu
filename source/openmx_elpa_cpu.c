@@ -284,9 +284,9 @@ static void cpu_eigenvectors(int solver, int is_complex,
     }
 
     /* ELPA exposes one leading dimension for both matrices; OpenMX's
-       original ABI exposes two.  Repack only when they differ or a rank
-       has empty local storage. */
-    packed = lda != ldq || lda == 0 || local_cols == 0 || a == NULL || q == NULL;
+       original ABI exposes two. ELPA local_nrows must not include
+       padding, even when the two padded strides are equal. */
+    packed = lda != local_rows || ldq != local_rows || lda == 0 || local_cols == 0 || a == NULL || q == NULL;
     ld = packed ? (local_rows > 0 ? local_rows : 1) : lda;
     element_bytes = is_complex ? sizeof(double complex) : sizeof(double);
     error = (size_t)ld <= SIZE_MAX / (size_t)(local_cols > 0 ? local_cols : 1) /

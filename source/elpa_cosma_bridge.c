@@ -212,11 +212,11 @@ static int gs2_ranks_on_device(MPI_Comm comm)
         census_ok = devices != NULL && mydev >= 0 &&
 #if OPENMX_GPU_HIP
                     openmx_gpu_physical_uuid(mydev, uuid);
-        if (!census_ok) (void)OpenMXGpuGetLastError();
+        if (!census_ok) openmx_gpu_consume_oom();
 #else
                     cudaGetDeviceProperties(&prop, mydev) == OPENMX_GPU_SUCCESS;
         if (census_ok) memcpy(uuid, prop.uuid.bytes, sizeof(uuid));
-        else (void)OpenMXGpuGetLastError();
+        else openmx_gpu_consume_oom();
 #endif
         /* All peers must either gather or use the conservative bound. A
            malloc/query failure on just one rank must not strand the rest. */
@@ -245,7 +245,7 @@ static int gs2_ranks_on_device(MPI_Comm comm)
             }
         }
         else {
-            (void)OpenMXGpuGetLastError();
+            openmx_gpu_consume_oom();
             est = ls;
         }
     }
@@ -498,7 +498,9 @@ static gs2_handle_slot *gs2_get_handle(int ictxt, int n, int nev, int is_complex
        central GPUSOLVER initialization (shared rank map, scf.Gpu.Num).
        When the preflight above found too little free device memory, run
        this configuration on ELPA's CPU kernels instead. */
+#if !OPENMX_GPU_HOST
     if (err == ELPA_OK) elpa_set_integer(h, OPENMX_ELPA_GPU_OPTION, want_gpu ? 1 : 0, &err);
+#endif
     if (err == ELPA_OK && want_gpu) {
         int dev = 0, seterr = ELPA_OK;
         if (OpenMXGpuGetDevice(&dev) == OPENMX_GPU_SUCCESS) {

@@ -98,7 +98,10 @@ void policy(ClusterColState* a,ClusterColState* b){
     openmx_set_fp32_enabled(1);policy_iterations=2;ClusterCol_RefineConfigure(a);
     policy_iterations=1;ClusterCol_RefineConfigure(b);
     check(ClusterCol_RefineIterations(a)==2 && ClusterCol_RefineIterations(b)==1,"contexts share refinement policy");
-    a->refine.scf_mode=1;ClusterCol_RefineBeginSolve(a,1,0,-1);
+    a->refine.scf_mode=1;
+    Solver=12;ClusterCol_RefineBeginSolve(a,1,0,-1);
+    check(!a->refine.last_refined,"Cluster-LNO final diagonalization must use FP64");
+    Solver=2;ClusterCol_RefineBeginSolve(a,1,0,-1);
     check(Cluster_DFT_Col_RefineLastRefined(a)==1 && !Cluster_DFT_Col_RefineLastRefined(b),"refinement solve controls leaked");
     a->refine.solved[0]=1;ClusterCol_RefineEndSolve(a);Cluster_DFT_Col_RefineAfterMixing(a,1e-6);
     check(a->refine.final_stage && !b->refine.final_stage,"mixing stage affected another calculation");

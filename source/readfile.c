@@ -16,35 +16,34 @@
 #include "openmx_common.h"
 #include "mpi.h"
 #include "tran_prototypes.h"
+#include "openmx_restart_layout.h"
 
 
 double readfile(char *argv[], OpenMXCoreContext *core)
 { 
   double time0;
   double TStime,TEtime;
-  FILE *fp;
-  int numprocs,myid; 
-  char fileMemory[YOUSO10]; 
-  char buf[fp_bsize];          /* setvbuf */
-
   dtime(&TStime);
 
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
+  /* Input_std opens the file through the keyword reader. Do not open a
+     second unused stream or reserve a full I/O buffer on the stack. */
+  if (!Input_std(argv[1],core)) return -1.0;
 
-  /****************************************************
-           Read a input file or restart file.
-  ****************************************************/
-
-  if ((fp = fopen(argv[1],"r")) != NULL){
-
-    setvbuf(fp,buf,_IOFBF,fp_bsize);  /* setvbuf */
-    Input_std(argv[1],core);
-    fclose(fp);
-  }
-  else{
-    printf("Failure of reading the input file.\n");
-    exit(0);
+  if (Scf_RestartFromFile==1) {
+    int rank,ranks,state[2]={0,0};
+    MPI_Comm_rank(mpi_comm_level1,&rank);
+    MPI_Comm_size(mpi_comm_level1,&ranks);
+    if (rank==Host_ID) {
+      char prefix[YOUSO10];
+      int len=snprintf(prefix,sizeof(prefix),"%s%s_rst/%s",filepath,restart_filename,restart_filename);
+      state[0]=(len<0 || (size_t)len>=sizeof(prefix)) ? -1 :
+          openmx_restart_layout(prefix,ranks,Extrapolated_Charge_History,&state[1],Use_of_Collinear_Restart);
+      if (state[0]<0 || (!state[0] && Use_of_Collinear_Restart))
+        fprintf(stderr,"Could not validate or repartition restart %s.\n",prefix);
+    }
+    MPI_Bcast(state,2,MPI_INT,Host_ID,mpi_comm_level1);
+    if (state[0]<0 || (!state[0] && Use_of_Collinear_Restart)) return -1.0;
+    if (state[0]) SpinP_switch_RestartFiles=state[1];
   }
 
   Allocate_Arrays_with_context(2,core);
@@ -53,15 +52,13 @@ double readfile(char *argv[], OpenMXCoreContext *core)
 
   if ( TRAN_Check_Region_Lead(atomnum, WhatSpecies, Spe_Atom_Cut1, Gxyz, tv)==0 ) {
     printf("\n\nERROR: PAOs of lead atoms can overlap only to the next nearest region.\n\n");
-    MPI_Finalize();
-    exit(1);
+    return -1.0;
   }
 
   if ( Solver==4 ) {
     if ( TRAN_Check_Region(atomnum, WhatSpecies, Spe_Atom_Cut1, Gxyz)==0 ) {
       printf("\n\nERROR: PAOs of atoms of L|C|R can overlap only to the next nearest region.\n\n");
-      MPI_Finalize();
-      exit(1);
+      return -1.0;
     }
   }
 

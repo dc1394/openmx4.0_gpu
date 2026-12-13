@@ -499,7 +499,7 @@ static int SOG_tile_worker(void *opaque,int worker,int phase)
         offsets[p-first]=w->host_ooff[p]-obase;
         offsets[n+p-first]=w->host_goff[p]-gfirst;
       }
-      int ok=cudaMalloc((void**)&w->device[worker].ooff,2*n*sizeof(size_t))==cudaSuccess;
+      int ok=OpenMXGpuMalloc((void**)&w->device[worker].ooff,2*n*sizeof(size_t))==cudaSuccess;
       if (ok) {
         w->device[worker].goff=w->device[worker].ooff+n;
         ok=cudaMemcpy(w->device[worker].ooff,offsets,2*n*sizeof(size_t),cudaMemcpyHostToDevice)==cudaSuccess;
@@ -522,7 +522,7 @@ static int SOG_tile_worker(void *opaque,int worker,int phase)
     w->device[worker].gfirst=gfirst;w->device[worker].glast=glast;
     if (!openmx_gpu_read_view(&w->device[worker].view[5],w->gla+gfirst,(glast-gfirst)*sizeof(int)) ||
         !openmx_gpu_read_view(&w->device[worker].view[6],w->cla+gfirst,(glast-gfirst)*sizeof(int))) return 0;
-    return cudaMalloc((void**)&w->device[worker].out,((oend>obase)?oend-obase:1)*sizeof(float))==cudaSuccess;
+    return OpenMXGpuMalloc((void**)&w->device[worker].out,((oend>obase)?oend-obase:1)*sizeof(float))==cudaSuccess;
   }
   if (phase==OPENMX_GPU_WORKER_EXECUTE) {
     const SOG_DeviceTables *t=&w->device[worker].table;

@@ -1,3 +1,4 @@
+#include "openmx_gpu_runtime.h"
 #include <limits.h>
 #include "hipblas_compat.h"
 #include "openmx_env.h"
@@ -50,7 +51,8 @@ struct WorkspaceKeyHash {
 using Workspace=openmx::gpu::DeviceBuffer<unsigned char>;
 
 std::mutex g_workspace_mutex;
-std::unordered_map<WorkspaceKey, Workspace, WorkspaceKeyHash> g_workspaces;
+openmx::gpu::ProcessCache<std::unordered_map<WorkspaceKey, Workspace, WorkspaceKeyHash>> g_workspaces_cache;
+auto &g_workspaces = g_workspaces_cache.value;
 
 /* scf.gemmul8.enable from the input file; written once per input parse
    (Input_std.c, before any GEMM runs) via openmx_gemmul8SetEnabled().
@@ -286,7 +288,10 @@ try {
         return HIPBLAS_STATUS_INTERNAL_ERROR;
     }
 
-    size_t required = gemmul8::workSize<is_complex, gemmul8::Backend::INT8>(m, n, k, num_moduli);
+    const bool fastmode = is_complex
+        ? openmx_env_flag_at(OPENMX_ENV_GEMMUL8_FASTMODE_Z, openmx_env_flag_at(OPENMX_ENV_EXT_GEMMUL8_FASTMODE_Z, false))
+        : openmx_env_flag_at(OPENMX_ENV_GEMMUL8_FASTMODE_D, openmx_env_flag_at(OPENMX_ENV_EXT_GEMMUL8_FASTMODE_D, false));
+    size_t required = gemmul8::workSize<is_complex, gemmul8::Backend::INT8>(m, n, k, num_moduli, false, false, nullptr, nullptr, fastmode);
     /* with the memory-saving cap the GEMM runs blocked inside cap bytes, so
        that is all the workspace it will touch */
     const size_t ms_cap = memory_saving_cap_bytes();
@@ -311,7 +316,7 @@ try {
 
     size_t free_bytes  = 0;
     size_t total_bytes = 0;
-    hip_status        = hipMemGetInfo(&free_bytes, &total_bytes);
+    hip_status        = OpenMXGpuMemGetInfo(&free_bytes, &total_bytes);
     if (hip_status == hipSuccess && report != nullptr) {
         report->free_bytes  = free_bytes;
         report->total_bytes = total_bytes;
@@ -335,7 +340,7 @@ try {
             return HIPBLAS_STATUS_INTERNAL_ERROR;
         }
 
-        hip_status = hipMemGetInfo(&free_bytes, &total_bytes);
+        hip_status = OpenMXGpuMemGetInfo(&free_bytes, &total_bytes);
         if (hip_status == hipSuccess && report != nullptr) {
             report->free_bytes  = free_bytes;
             report->total_bytes = total_bytes;
@@ -422,10 +427,10 @@ try {
         size_t free_bytes = 0, total_bytes = 0;
 
         if (release_workspace(workspace) != hipSuccess) return HIPBLAS_STATUS_INTERNAL_ERROR;
-        if (hipMemGetInfo(&free_bytes, &total_bytes) == hipSuccess && free_bytes < required + reserve)
+        if (OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) == hipSuccess && (free_bytes < required || free_bytes - required < reserve))
             return HIPBLAS_STATUS_ALLOC_FAILED;
         if (workspace.allocate_status(required) != hipSuccess) {
-            (void)hipGetLastError();
+            openmx_gpu_consume_oom();
             return HIPBLAS_STATUS_ALLOC_FAILED;
         }
     }
@@ -538,6 +543,7 @@ extern "C" hipblasStatus_t openmx_gemmul8Dgemm(hipblasHandle_t handle, hipblasOp
                                                hipblasOperation_t transb, int m, int n, int k, const double *alpha,
                                                const double *A, int lda, const double *B, int ldb, const double *beta,
                                                double *C, int ldc)
+try
 {
     if (m <= 0 || n <= 0 || k <= 0) return HIPBLAS_STATUS_SUCCESS;
     hipblasStatus_t mgpu_status;
@@ -548,6 +554,8 @@ extern "C" hipblasStatus_t openmx_gemmul8Dgemm(hipblasHandle_t handle, hipblasOp
         return dgemm_capped(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, general_reserve(),
                             native);
     });
+} catch (...) {
+    return HIPBLAS_STATUS_INTERNAL_ERROR;
 }
 
 /* scf.gemmul8.enable: -1 automatic, 0 off, 1 on; reset at every input. */
@@ -561,7 +569,8 @@ extern "C" size_t openmx_gemmul8ZWorkspaceSize(int m, int n, int k)
     if (m<=0 || n<=0 || k<=0 || !g_input_enabled ||
         gemmul8_disabled(OPENMX_ENV_GEMMUL8_DISABLE_Z,OPENMX_ENV_EXT_GEMMUL8_DISABLE_Z)) return 0;
     const unsigned num_moduli=gemmul8_num_moduli(OPENMX_ENV_GEMMUL8_NUM_MOD_Z,OPENMX_ENV_EXT_GEMMUL8_NUM_MOD_Z);
-    size_t size = gemmul8::workSize<true,gemmul8::Backend::INT8>((size_t)m,(size_t)n,(size_t)k,num_moduli);
+    const bool fastmode = openmx_env_flag_at(OPENMX_ENV_GEMMUL8_FASTMODE_Z, openmx_env_flag_at(OPENMX_ENV_EXT_GEMMUL8_FASTMODE_Z, false));
+    size_t size = gemmul8::workSize<true,gemmul8::Backend::INT8>((size_t)m,(size_t)n,(size_t)k,num_moduli, false, false, nullptr, nullptr, fastmode);
     const size_t ms_cap = memory_saving_cap_bytes();
     if (ms_cap != 0 && ms_cap < size) size = ms_cap;
     return size;
@@ -572,7 +581,8 @@ extern "C" size_t openmx_gemmul8DWorkspaceSize(int m, int n, int k)
     if (m<=0 || n<=0 || k<=0 || !g_input_enabled ||
         gemmul8_disabled(OPENMX_ENV_GEMMUL8_DISABLE_D,OPENMX_ENV_EXT_GEMMUL8_DISABLE_D)) return 0;
     const unsigned num_moduli=gemmul8_num_moduli(OPENMX_ENV_GEMMUL8_NUM_MOD_D,OPENMX_ENV_EXT_GEMMUL8_NUM_MOD_D);
-    size_t size = gemmul8::workSize<false,gemmul8::Backend::INT8>((size_t)m,(size_t)n,(size_t)k,num_moduli);
+    const bool fastmode = openmx_env_flag_at(OPENMX_ENV_GEMMUL8_FASTMODE_D, openmx_env_flag_at(OPENMX_ENV_EXT_GEMMUL8_FASTMODE_D, false));
+    size_t size = gemmul8::workSize<false,gemmul8::Backend::INT8>((size_t)m,(size_t)n,(size_t)k,num_moduli, false, false, nullptr, nullptr, fastmode);
     const size_t ms_cap = memory_saving_cap_bytes();
     if (ms_cap != 0 && ms_cap < size) size = ms_cap;
     return size;
@@ -666,6 +676,7 @@ extern "C" hipblasStatus_t openmx_gemmul8Zgemm(hipblasHandle_t handle, hipblasOp
                                                const hipDoubleComplex *alpha, const hipDoubleComplex *A, int lda,
                                                const hipDoubleComplex *B, int ldb, const hipDoubleComplex *beta,
                                                hipDoubleComplex *C, int ldc)
+try
 {
     if (m <= 0 || n <= 0 || k <= 0) return HIPBLAS_STATUS_SUCCESS;
     hipblasStatus_t mgpu_status;
@@ -676,6 +687,8 @@ extern "C" hipblasStatus_t openmx_gemmul8Zgemm(hipblasHandle_t handle, hipblasOp
         return zgemm_capped(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, general_reserve(),
                             native);
     });
+} catch (...) {
+    return HIPBLAS_STATUS_INTERNAL_ERROR;
 }
 
 /* 1 when openmx_gemmul8Zgemm takes the GEMMul8 path at all: explicit on or
@@ -725,6 +738,7 @@ extern "C" hipblasStatus_t openmx_gemmul8ZgemmSolve(hipblasHandle_t handle, hipb
                                                     const hipDoubleComplex *alpha, const hipDoubleComplex *A, int lda,
                                                     const hipDoubleComplex *B, int ldb, const hipDoubleComplex *beta,
                                                     hipDoubleComplex *C, int ldc)
+try
 {
     if (m <= 0 || n <= 0 || k <= 0) return HIPBLAS_STATUS_SUCCESS;
     hipblasStatus_t mgpu_status;
@@ -735,6 +749,8 @@ extern "C" hipblasStatus_t openmx_gemmul8ZgemmSolve(hipblasHandle_t handle, hipb
         return zgemm_capped(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, solve_reserve(),
                             native);
     });
+} catch (...) {
+    return HIPBLAS_STATUS_INTERNAL_ERROR;
 }
 
 /* the same for real products */
@@ -742,6 +758,7 @@ extern "C" hipblasStatus_t openmx_gemmul8DgemmSolve(hipblasHandle_t handle, hipb
                                                     hipblasOperation_t transb, int m, int n, int k, const double *alpha,
                                                     const double *A, int lda, const double *B, int ldb,
                                                     const double *beta, double *C, int ldc)
+try
 {
     if (m <= 0 || n <= 0 || k <= 0) return HIPBLAS_STATUS_SUCCESS;
     hipblasStatus_t mgpu_status;
@@ -752,6 +769,8 @@ extern "C" hipblasStatus_t openmx_gemmul8DgemmSolve(hipblasHandle_t handle, hipb
         return dgemm_capped(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, solve_reserve(),
                             native);
     });
+} catch (...) {
+    return HIPBLAS_STATUS_INTERNAL_ERROR;
 }
 
 /* openmx_gemmul8Zgemm for the products of a dense eigensolve, with the full
@@ -768,6 +787,7 @@ extern "C" hipblasStatus_t openmx_gemmul8ZgemmUnblocked(hipblasHandle_t handle, 
                                                         const hipDoubleComplex *alpha, const hipDoubleComplex *A,
                                                         int lda, const hipDoubleComplex *B, int ldb,
                                                         const hipDoubleComplex *beta, hipDoubleComplex *C, int ldc)
+try
 {
     if (m <= 0 || n <= 0 || k <= 0) return HIPBLAS_STATUS_SUCCESS;
     hipblasStatus_t mgpu_status;
@@ -781,7 +801,7 @@ extern "C" hipblasStatus_t openmx_gemmul8ZgemmUnblocked(hipblasHandle_t handle, 
         const unsigned num_moduli = gemmul8_num_moduli(OPENMX_ENV_GEMMUL8_NUM_MOD_Z, OPENMX_ENV_EXT_GEMMUL8_NUM_MOD_Z);
         const bool     fastmode   = openmx_env_flag_at(OPENMX_ENV_GEMMUL8_FASTMODE_Z, openmx_env_flag_at(OPENMX_ENV_EXT_GEMMUL8_FASTMODE_Z, false));
         const size_t   sm = static_cast<size_t>(m), sn = static_cast<size_t>(n), sk = static_cast<size_t>(k);
-        const size_t   total = gemmul8::workSize<true, gemmul8::Backend::INT8>(sm, sn, sk, num_moduli);
+        const size_t   total = gemmul8::workSize<true, gemmul8::Backend::INT8>(sm, sn, sk, num_moduli, false, false, nullptr, nullptr, fastmode);
         void          *work = nullptr;
         hipblasStatus_t status = ensure_scratch(handle, total, &work, solve_reserve());
 
@@ -796,6 +816,8 @@ extern "C" hipblasStatus_t openmx_gemmul8ZgemmUnblocked(hipblasHandle_t handle, 
         return zgemm_capped(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, solve_reserve(),
                             native);
     });
+} catch (...) {
+    return HIPBLAS_STATUS_INTERNAL_ERROR;
 }
 
 /* the same for real products (openmx_gemmul8Dgemm) */
@@ -804,6 +826,7 @@ extern "C" hipblasStatus_t openmx_gemmul8DgemmUnblocked(hipblasHandle_t handle, 
                                                         const double *alpha, const double *A, int lda,
                                                         const double *B, int ldb, const double *beta, double *C,
                                                         int ldc)
+try
 {
     if (m <= 0 || n <= 0 || k <= 0) return HIPBLAS_STATUS_SUCCESS;
     hipblasStatus_t mgpu_status;
@@ -819,7 +842,7 @@ extern "C" hipblasStatus_t openmx_gemmul8DgemmUnblocked(hipblasHandle_t handle, 
         const hipblasOperation_t ta = (transa == HIPBLAS_OP_C) ? HIPBLAS_OP_T : transa;
         const hipblasOperation_t tb = (transb == HIPBLAS_OP_C) ? HIPBLAS_OP_T : transb;
         const size_t   sm = static_cast<size_t>(m), sn = static_cast<size_t>(n), sk = static_cast<size_t>(k);
-        const size_t   total = gemmul8::workSize<false, gemmul8::Backend::INT8>(sm, sn, sk, num_moduli);
+        const size_t   total = gemmul8::workSize<false, gemmul8::Backend::INT8>(sm, sn, sk, num_moduli, false, false, nullptr, nullptr, fastmode);
         void          *work = nullptr;
         hipblasStatus_t status = ensure_scratch(handle, total, &work, solve_reserve());
 
@@ -835,6 +858,8 @@ extern "C" hipblasStatus_t openmx_gemmul8DgemmUnblocked(hipblasHandle_t handle, 
         return dgemm_capped(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, solve_reserve(),
                             native);
     });
+} catch (...) {
+    return HIPBLAS_STATUS_INTERNAL_ERROR;
 }
 
 /* OPENMX_GEMMUL8_TIMING=1: the totals of the general GEMMs since the last

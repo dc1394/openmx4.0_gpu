@@ -51,7 +51,8 @@ typedef int cudaStream_t;
 typedef int cusolverDnHandle_t;
 typedef int cusolverMathMode_t;
 typedef struct { double x,y; } cuDoubleComplex;
-enum { cudaSuccess=0, CUSOLVER_STATUS_SUCCESS=0, CUSOLVER_STATUS_INVALID_VALUE=3,
+enum { cudaSuccess=0, cudaDevAttrMemoryPoolsSupported=99, cudaErrorMemoryAllocation=2,
+       CUSOLVER_STATUS_ALLOC_FAILED=2, CUSOLVER_STATUS_SUCCESS=0, CUSOLVER_STATUS_INVALID_VALUE=3,
        CUSOLVER_STATUS_INTERNAL_ERROR=7, CUSOLVER_STATUS_EXECUTION_FAILED=8,
        CUDA_R_64F=10, CUDA_C_64F=11, cudaMemcpyHostToDevice=12,
        cudaMemcpyDeviceToHost=13, cudaMemcpyDeviceToDevice=14,
@@ -81,6 +82,8 @@ static int cudaMalloc(void **p,size_t n) {
     *p=malloc(n); CHECK(*p); allocations++; return 0;
 }
 static int cudaFree(void *p) { free(p); allocations--; return 0; }
+#define OpenMXGpuMalloc cudaMalloc
+static void openmx_gpu_consume_oom(void) {}
 static int cudaGetLastError(void) { return 0; }
 static int cudaStreamSynchronize(int s) {
     if (pending_dst) { memcpy(pending_dst,pending_src,pending_bytes); pending_dst=NULL; }
@@ -96,6 +99,19 @@ static int cudaMemcpyAsync(void *d,const void *s,size_t n,int kind,int stream) {
         CHECK(!pending_dst); pending_dst=d; pending_src=s; pending_bytes=n;
     } else memcpy(d,s,n);
     return 0;
+}
+static int pools;
+static int cudaGetDevice(int *dev) { *dev=0; return 0; }
+static int cudaDeviceGetAttribute(int *value,int which,int device) {
+    CHECK(which==cudaDevAttrMemoryPoolsSupported); *value=pools; return 0;
+}
+static int cudaMallocAsync(void **p,size_t n,int stream) { CHECK(stream==23); return cudaMalloc(p,n); }
+static int cudaFreeAsync(void *p,int stream) { CHECK(stream==23); return cudaFree(p); }
+static int cudaMemcpy2D(void *d,size_t dp,const void *s,size_t sp,size_t width,size_t n,int kind) {
+    CHECK(dp==width && sp==width);return cudaMemcpy(d,s,n*width,kind);
+}
+static int cudaMemcpy2DAsync(void *d,size_t dp,const void *s,size_t sp,size_t width,size_t n,int kind,int stream) {
+    CHECK(dp==width && sp==width);return cudaMemcpyAsync(d,s,n*width,kind,stream);
 }
 static int openmx_solver_retry_test(void) { return forced; }
 static void openmx_solver_report_matrix(const void *p,int host,int type,int64_t lda,int64_t n,int info) {
@@ -156,6 +172,7 @@ static void one(int width,int host,int fault) {
     checks++;
 }
 int main(void) {
+    for (pools=0;pools<=1;pools++)
     for (int w=1;w<=2;w++) for (int h=0;h<=1;h++) for(int f=0;f<=14;f++) one(w,h,f);
     for (int f=0;f<4;f++) {
         size_t db=64,hb=128;
@@ -208,7 +225,9 @@ static void refine_check_blas(int s,const char *what) { CHECK(!s); }
 static int cudaFree(void *p) { free(p); return 0; }
 static int cudaMemcpy(void *d,const void *s,size_t n,int k) { memcpy(d,s,n); return 0; }
 static int cudaDeviceSynchronize(void) { synchronize_calls++; return 0; }
-static long long openmx_gemmul8NativeCalls(int c) { return 0; }
+static void refine_products_wait(const EigenRefineDevice *dev) { (void)dev; synchronize_calls++; }
+static int native_after;
+static long long openmx_gemmul8NativeCalls(int c) { return native_after && gemm_calls>=native_after; }
 static int refine_blocks_ensure(EigenRefineState *s,EigenRefineDevice *d,const EigenRefineProblem *p,EigenRefineReport *r) {
     CHECK(0); return 0;
 }
@@ -301,6 +320,8 @@ static void one(int cplx,int fault) {
     if(fault==4) f[2]=NAN;
     if(fault==5) { fault_call=3; fault_value=0; }
     if(fault==6) { fault_call=8; fault_value=INFINITY; }
+    native_after=fault==8 ? 8 : 0;
+    pb.defaulted=(fault==8);
     if(fault==7) {
         a[width*5]=lam[1]=1; x[0]=1.00000001; rr_fault=1;
     }
@@ -313,7 +334,7 @@ static void one(int cplx,int fault) {
     int ok=openmx_eigen_refine_finish(&st,&dev,&pb,f,&rep);
     CHECK(ok==(fault==0)); CHECK(!st.own && !st.b1 && !st.b2);
     if(fault) {
-        CHECK(!st.basis_valid && rep.persistent==1);
+        CHECK(!st.basis_valid && rep.persistent==(fault==8?2:1));
         CHECK(!memcmp(a,saved,sizeof(a)));
         for(int i=0;i<n;i++) CHECK(out[i]==-999);
     } else {
@@ -344,7 +365,7 @@ int main(void) {
     }
 #endif
     for(int c=0;c<=1;c++) for(int w=0;w<=1;w++) prepare_disabled(c,w);
-    for(int c=0;c<=1;c++) for(int f=0;f<=7;f++) one(c,f);
+    for(int c=0;c<=1;c++) for(int f=0;f<=8;f++) one(c,f);
 #ifdef TEST_NATIVE_RESOURCES
     CHECK(!openmx_core_native_resource_count(resources));
     openmx_core_destroy(core);

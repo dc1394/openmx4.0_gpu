@@ -63,8 +63,7 @@ static void ExactExchange_Device_Call_Clear(OpenMXExactExchangeDevice *device)
   device->call_downloaded = 0;
   device->call_stream_set = 0;
   device->call_stream = NULL;
-  device->call_cached = 0;
-  device->call_next_buffer = 0;
+  device->call_offset = 0;
   device->call_stream_before = NULL;
   device->call_bytes = 0;
   device->call_products_now = 0;
@@ -107,13 +106,6 @@ static void ExactExchange_Device_Free_Buffers(OpenMXExactExchangeBuffer *buffers
   }
 }
 
-static size_t ExactExchange_Device_Buffer_Bytes(const OpenMXExactExchangeBuffer *buffers, int count)
-{
-  size_t bytes=0;
-  for (int i=0; i<count; i++) bytes += buffers[i].bytes;
-  return bytes;
-}
-
 static OpenMXGpuError ExactExchange_Device_Reserve_Buffer(OpenMXExactExchangeBuffer *buffer, size_t bytes)
 {
   if (bytes<=buffer->bytes) return OPENMX_GPU_SUCCESS;
@@ -124,25 +116,32 @@ static OpenMXGpuError ExactExchange_Device_Reserve_Buffer(OpenMXExactExchangeBuf
   return status;
 }
 
-void Exact_Exchange_Device_Release(OpenMXExactExchangeDevice *device)
+static OpenMXGpuError ExactExchange_Device_Release_Bound(OpenMXExactExchangeDevice *device)
 {
   if (device->blas!=NULL) {
     /* A handle goes back on the device that made it. The process is bound
        to that device unless the binding changed since the last product. */
     int current=-1;
-    const int moved=OpenMXGpuGetDevice(&current)==OPENMX_GPU_SUCCESS && current!=device->blas_device
-                    && OpenMXGpuSetDevice(device->blas_device)==OPENMX_GPU_SUCCESS;
+    OpenMXGpuError status=OpenMXGpuGetDevice(&current);
+    if (status!=OPENMX_GPU_SUCCESS) return status;
+    const int moved=current!=device->blas_device;
+    if (moved && (status=OpenMXGpuSetDevice(device->blas_device))!=OPENMX_GPU_SUCCESS)
+      return status;
     ExactExchange_Device_Free_Buffers(device->product_buffers,3);
-    ExactExchange_Device_Free_Buffers(device->call_buffers,OPENMX_EXACT_EXCHANGE_CALL_BUFFERS);
+    ExactExchange_Device_Free_Buffers(&device->arena,1);
     (void)OpenMXBlasDestroy((OpenMXBlasHandle)device->blas);
     if (device->product_stream!=NULL) (void)OpenMXGpuStreamDestroy((OpenMXGpuStream)device->product_stream);
-    if (moved) (void)OpenMXGpuSetDevice(current);
-    /* a handle that outlived its device leaves an error behind */
-    (void)OpenMXGpuGetLastError();
+    device->blas = NULL;
+    device->product_stream = NULL;
+    device->blas_device = -1;
+    if (moved) return OpenMXGpuSetDevice(current);
   }
-  device->blas = NULL;
-  device->product_stream = NULL;
-  device->blas_device = -1;
+  return OPENMX_GPU_SUCCESS;
+}
+
+void Exact_Exchange_Device_Release(OpenMXExactExchangeDevice *device)
+{
+  if (device) (void)ExactExchange_Device_Release_Bound(device);
 }
 
 /* The device has no room for this product: the host computes it, and the
@@ -150,7 +149,7 @@ void Exact_Exchange_Device_Release(OpenMXExactExchangeDevice *device)
 static int ExactExchange_Device_Decline(OpenMXExactExchangeDevice *device)
 {
   ExactExchange_Device_Free_Buffers(device->product_buffers,3);
-  (void)OpenMXGpuGetLastError();
+  openmx_gpu_consume_oom();
   device->declined_products++;
   return 0;
 }
@@ -159,7 +158,10 @@ static int ExactExchange_Device_Decline(OpenMXExactExchangeDevice *device)
    further product. */
 static void ExactExchange_Device_Note_Failure(OpenMXExactExchangeDevice *device, int failure, int status)
 {
-  (void)OpenMXGpuGetLastError();
+  /* A handled runtime failure is recorded on the EXX state. Never
+     consume a different, asynchronous failure or a BLAS status code. */
+  if (failure!=OPENMX_EXACT_EXCHANGE_DEVICE_PRODUCT && status>0 &&
+      (int)OpenMXGpuPeekAtLastError()==status) (void)OpenMXGpuGetLastError();
   if (!device->disabled) {
     device->disabled = 1;
     device->failure = failure;
@@ -179,7 +181,7 @@ static OpenMXGpuError ExactExchange_Device_Current(OpenMXExactExchangeDevice *de
 {
   const OpenMXGpuError status=OpenMXGpuGetDevice(current);
   if (status==OPENMX_GPU_SUCCESS && device->blas!=NULL && device->blas_device!=*current)
-    Exact_Exchange_Device_Release(device);
+    return ExactExchange_Device_Release_Bound(device);
   return status;
 }
 
@@ -253,9 +255,11 @@ int Exact_Exchange_Device_Dgemm(OpenMXExactExchangeDevice *device, char transa, 
   ExactExchange_Device_Stream_Back(device);
   int current=-1;
   OpenMXGpuError done=ExactExchange_Device_Current(device,&current);
-  if (done!=OPENMX_GPU_SUCCESS)
-    return ExactExchange_Device_Fail(device,OPENMX_EXACT_EXCHANGE_DEVICE_HANDLE,(int)done);
-  ExactExchange_Device_Free_Buffers(device->call_buffers,OPENMX_EXACT_EXCHANGE_CALL_BUFFERS);
+  if (done!=OPENMX_GPU_SUCCESS) {
+    ExactExchange_Device_Note_Failure(device,OPENMX_EXACT_EXCHANGE_DEVICE_HANDLE,(int)done);
+    return 0;
+  }
+  ExactExchange_Device_Free_Buffers(&device->arena,1);
   if (bytes>device->retain_bytes) ExactExchange_Device_Free_Buffers(device->product_buffers,3);
 
   /* Room first: a product that does not fit is an ordinary case. */
@@ -327,7 +331,7 @@ int Exact_Exchange_Device_Dgemm(OpenMXExactExchangeDevice *device, char transa, 
   if (waited!=OPENMX_GPU_SUCCESS)
     return ExactExchange_Device_Fail(device,OPENMX_EXACT_EXCHANGE_DEVICE_WAIT,(int)waited);
 
-  if (device->retain_bytes<ExactExchange_Device_Buffer_Bytes(buffers,3))
+  if (device->retain_bytes<buffers[0].bytes+buffers[1].bytes+buffers[2].bytes)
     ExactExchange_Device_Free_Buffers(buffers,3);
   device->device_products++;
   if (by_gemmul8) device->gemmul8_products++;
@@ -368,9 +372,8 @@ int Exact_Exchange_Device_Call_End(OpenMXExactExchangeDevice *device)
       on_device = 1;
     }
   }
-  if (device->call_without_room || device->call_failed || device->retain_bytes <
-      ExactExchange_Device_Buffer_Bytes(device->call_buffers,OPENMX_EXACT_EXCHANGE_CALL_BUFFERS))
-    ExactExchange_Device_Free_Buffers(device->call_buffers,OPENMX_EXACT_EXCHANGE_CALL_BUFFERS);
+  if (device->call_accepted && (device->call_without_room || device->call_failed || device->retain_bytes<device->arena.bytes))
+    ExactExchange_Device_Free_Buffers(&device->arena,1);
   ExactExchange_Device_Call_Clear(device);
   return on_device;
 }
@@ -396,7 +399,7 @@ static int ExactExchange_Device_Accept(void *context, double multiplications, si
   OpenMXExactExchangeDevice *device=(OpenMXExactExchangeDevice*)context;
   ExactExchange_Device_Stream_Back(device);
   ExactExchange_Device_Call_Clear(device);
-  if (device->disabled || multiplications<device->minimum_work) return 0;
+  if (!bytes || bytes==SIZE_MAX || device->disabled || multiplications<device->minimum_work) return 0;
   if (!gpu_rank_device_usable()) return 0;
 
   int current=-1;
@@ -406,9 +409,8 @@ static int ExactExchange_Device_Accept(void *context, double multiplications, si
     return 0;
   }
   ExactExchange_Device_Free_Buffers(device->product_buffers,3);
-  device->call_cached = bytes!=0 && bytes<=device->retain_bytes;
-  if (!device->call_cached)
-    ExactExchange_Device_Free_Buffers(device->call_buffers,OPENMX_EXACT_EXCHANGE_CALL_BUFFERS);
+  if (bytes==0 || bytes>device->retain_bytes)
+    ExactExchange_Device_Free_Buffers(&device->arena,1);
 
   size_t free_bytes=0,total_bytes=0;
   const OpenMXGpuError queried=OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes);
@@ -416,16 +418,16 @@ static int ExactExchange_Device_Accept(void *context, double multiplications, si
     (void)ExactExchange_Device_Call_Fail(device,OPENMX_EXACT_EXCHANGE_DEVICE_MEMORY_QUERY,(int)queried);
     return 0;
   }
-  const size_t cached=ExactExchange_Device_Buffer_Bytes(device->call_buffers,OPENMX_EXACT_EXCHANGE_CALL_BUFFERS);
+  const size_t cached=device->arena.bytes;
   if (!ExactExchange_Device_Fits(bytes,cached,free_bytes,device->reserve_bytes)) {
-    ExactExchange_Device_Free_Buffers(device->call_buffers,OPENMX_EXACT_EXCHANGE_CALL_BUFFERS);
+    ExactExchange_Device_Free_Buffers(&device->arena,1);
     device->declined_calls++;
     return 0;
   }
 
   const OpenMXBlasStatus handled=ExactExchange_Device_Handle(device,current);
   if (handled==OPENMX_BLAS_ALLOC_FAILED) {
-    (void)OpenMXGpuGetLastError();
+    openmx_gpu_consume_oom();
     device->declined_calls++;
     return 0;
   }
@@ -455,7 +457,7 @@ static int ExactExchange_Device_Accept(void *context, double multiplications, si
   int stream_status=0;
   const int prepared=ExactExchange_Device_Private_Stream(device,&stream_status);
   if (prepared==EXX_STREAM_NO_ROOM) {
-    (void)OpenMXGpuGetLastError();
+    openmx_gpu_consume_oom();
     device->declined_calls++;
     return 0;
   }
@@ -470,36 +472,38 @@ static int ExactExchange_Device_Accept(void *context, double multiplications, si
   return 1;
 }
 
-/* NULL without room, as when another process took the memory after the
-   query, and after a failure. */
+/* The build and derivative layouts differ. Keep one allocation sized to
+   the largest admitted call instead of accumulating per-position maxima.
+   DeviceArrays requests 8-byte scalars and a final int array. */
 static void *ExactExchange_Device_Allocate(void *context, size_t bytes)
 {
   OpenMXExactExchangeDevice *device=(OpenMXExactExchangeDevice*)context;
-  void *pointer=NULL;
-  OpenMXGpuError done;
-  if (device->call_cached) {
-    if (device->call_next_buffer>=OPENMX_EXACT_EXCHANGE_CALL_BUFFERS) {
-      device->call_without_room = 1;
+  if (!device->call_accepted || device->call_failed || device->call_without_room) return NULL;
+  const size_t alignment=sizeof(double);
+  const size_t pad=(alignment-device->call_offset%alignment)%alignment;
+  const size_t remaining=device->call_bytes-device->call_offset;
+  if (!bytes || pad>remaining || bytes>remaining-pad) {
+    device->call_without_room=1;
+    return NULL;
+  }
+  if (!device->call_offset) {
+    const OpenMXGpuError status=ExactExchange_Device_Reserve_Buffer(&device->arena,device->call_bytes);
+    if (status!=OPENMX_GPU_SUCCESS) {
+      if (status==OPENMX_GPU_OUT_OF_MEMORY) device->call_without_room=1;
+      else (void)ExactExchange_Device_Call_Fail(device,OPENMX_EXACT_EXCHANGE_DEVICE_ALLOCATION,(int)status);
       return NULL;
     }
-    OpenMXExactExchangeBuffer *buffer=&device->call_buffers[device->call_next_buffer++];
-    done = ExactExchange_Device_Reserve_Buffer(buffer,bytes);
-    pointer = buffer->pointer;
   }
-  else done = OpenMXGpuMalloc(&pointer,bytes);
-  if (done==OPENMX_GPU_SUCCESS) return pointer;
-  if (done==OPENMX_GPU_OUT_OF_MEMORY) {
-    (void)OpenMXGpuGetLastError();
-    device->call_without_room = 1;
-  }
-  else (void)ExactExchange_Device_Call_Fail(device,OPENMX_EXACT_EXCHANGE_DEVICE_ALLOCATION,(int)done);
-  return NULL;
+  const size_t start=device->call_offset+pad;
+  device->call_offset=start+bytes;
+  return (unsigned char*)device->arena.pointer+start;
 }
 
 static void ExactExchange_Device_Release_Block(void *context, void *pointer)
 {
-  const OpenMXExactExchangeDevice *device=(const OpenMXExactExchangeDevice*)context;
-  if (!device->call_cached && OpenMXGpuFree(pointer)!=OPENMX_GPU_SUCCESS) (void)OpenMXGpuGetLastError();
+  /* All slices expire together, after DeviceWork drains its stream. */
+  (void)context;
+  (void)pointer;
 }
 
 /* The caller retains the input through finish. Put the copy ahead of its
@@ -545,7 +549,7 @@ static int ExactExchange_Device_Call_Dgemm(void *context, char transa, char tran
                           ldc)
     : OpenMXBlasDgemm((OpenMXBlasHandle)device->blas,operation_a,operation_b,m,n,k,&alpha,a,lda,b,ldb,&beta,c,ldc);
   if (multiplied==OPENMX_BLAS_ALLOC_FAILED) {
-    (void)OpenMXGpuGetLastError();
+    openmx_gpu_consume_oom();
     device->call_without_room = 1;
     return 1;
   }

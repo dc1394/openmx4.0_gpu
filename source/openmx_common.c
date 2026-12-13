@@ -15,7 +15,10 @@
 #include <string.h>
 #include <math.h>
 #include <ctype.h>
+#define OPENMX_DEFINE_TRAN_VARIABLES
 #include "openmx_common.h"
+#include "tran_variables.h"
+#undef OPENMX_DEFINE_TRAN_VARIABLES
 #include "mpi.h"
 #include "lapack_prototypes.h"
 #include "openmx_basis_harmonics.h"

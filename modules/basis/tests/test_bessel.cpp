@@ -94,6 +94,11 @@ void values()
 void derivatives()
 {
   for (int order : {0,1,4,12,29}) {
+    for (double tiny : {1.e-300,1.e-20,1.e-10,1.e-6}) {
+      const SphericalBesselSample sample(tiny,order);
+      require(std::abs(sample.derivatives()[0]/tiny+1./3.)<1.e-12,"small-x derivative lost precision");
+      for (const auto value:sample.values()) require(std::isfinite(value),"nonfinite Bessel value");
+    }
     const SphericalBesselSample origin(0,order);
     for (int l=0;l<=order;++l) near(origin.derivatives()[l],l==1 ? 1./3 : 0.);
     for (double x : {.01,.2,1.,4.2,8.,70.}) {

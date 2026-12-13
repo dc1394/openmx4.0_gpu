@@ -41,7 +41,6 @@
 #define OPENMX_GPU_RUNTIME_NAME "Host"
 #define OPENMX_GPU_BLAS_NAME "CPU BLAS"
 #define OPENMX_GPU_SOLVER_NAME "CPU ELPA"
-#define OPENMX_ELPA_GPU_OPTION "nvidia-gpu"
 #else
 #error "Unknown OPENMX_GPU_BACKEND"
 #endif

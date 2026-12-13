@@ -1,3 +1,4 @@
+#include "number.hpp"
 #include <openmx/io/settings.h>
 #include <openmx/io/settings.hpp>
 
@@ -23,9 +24,8 @@ std::optional<std::array<std::array<double, 3>, 3>> read_unit_vectors(KeywordFil
     std::istringstream in((*lines)[i]);
     std::string token;
     while (read < 9 && in >> token) {
-      char* end = nullptr;
-      const double value = std::strtod(token.c_str(), &end);
-      if (end == token.c_str()) { if (error) *error = format_error; return std::nullopt; }
+      double value=0;
+      if (!detail::decimal(token,value)) { if (error) *error = format_error; return std::nullopt; }
       vectors[static_cast<std::size_t>(read / 3)][static_cast<std::size_t>(read % 3)] = value;
       ++read;
       last_line = i;
@@ -42,10 +42,22 @@ std::optional<Settings> read_settings(KeywordFile& file, std::string* error)
 {
   if (error) error->clear();
   Settings s;
-  file.string("System.CurrrentDirectory", s.current_directory, "./");
-  file.string("System.Name", s.system_name, "default");
-  file.string("DATA.PATH", s.data_path, "../DFT_DATA19");
-  file.integer("level.of.stdout", s.stdout_level, 1);
+  if (file.string("System.CurrrentDirectory", s.current_directory, "./") == Lookup::invalid) {
+    if (error) *error="System.CurrrentDirectory: invalid value\n";
+    return std::nullopt;
+  }
+  if (file.string("System.Name", s.system_name, "default") == Lookup::invalid) {
+    if (error) *error="System.Name: invalid value\n";
+    return std::nullopt;
+  }
+  if (file.string("DATA.PATH", s.data_path, "../DFT_DATA19") == Lookup::invalid) {
+    if (error) *error="DATA.PATH: invalid value\n";
+    return std::nullopt;
+  }
+  if (file.integer("level.of.stdout", s.stdout_level, 1) == Lookup::invalid) {
+    if (error) *error="level.of.stdout: invalid value\n";
+    return std::nullopt;
+  }
   int value = 0;
   static constexpr Choice spin_choices[] = {{"off", 0}, {"on", 1}, {"nc", 3}};
   if (file.choice("scf.SpinPolarization", value, spin_choices) == Lookup::invalid) {
@@ -53,7 +65,10 @@ std::optional<Settings> read_settings(KeywordFile& file, std::string* error)
     return std::nullopt;
   }
   s.spin_polarization = static_cast<SpinPolarization>(value);
-  file.integer("Species.Number", s.species_count, 0);
+  if (file.integer("Species.Number", s.species_count, 0) == Lookup::invalid || s.species_count<0) {
+    if (error) *error="Species.Number: invalid value\n";
+    return std::nullopt;
+  }
   static constexpr Choice coordinate_units[] = {{"Ang", 0}, {"AU", 1}, {"FRAC", 2}};
   if (file.choice("Atoms.SpeciesAndCoordinates.Unit", value, coordinate_units) == Lookup::invalid) {
     if (error) *error = "Atoms.SpeciesAndCoordinates.Unit: unknown value\n";
@@ -66,7 +81,10 @@ std::optional<Settings> read_settings(KeywordFile& file, std::string* error)
     return std::nullopt;
   }
   s.unit_vectors_unit = static_cast<LengthUnit>(value);
-  file.integer("Atoms.Number", s.atom_count, 0);
+  if (file.integer("Atoms.Number", s.atom_count, 0) == Lookup::invalid || s.atom_count<0) {
+    if (error) *error="Atoms.Number: invalid value\n";
+    return std::nullopt;
+  }
 
   std::string message;
   if (auto species = read_species_definitions(file, s.species_count, &message)) s.species = std::move(*species);

@@ -1,3 +1,4 @@
+#include "openmx_gpu_runtime.h"
 #include "openmx_band_kpath.h"
 #include "openmx_band_dos.h"
 #include "openmx_gpu_memory.hpp"
@@ -266,7 +267,7 @@ struct BatchCapture {
     {
         if (enabled && OpenMXGpuStreamCreateWithFlags(&stream, OPENMX_GPU_STREAM_NONBLOCKING) != OPENMX_GPU_SUCCESS) {
             stream = nullptr;
-            (void)OpenMXGpuGetLastError();
+            openmx_gpu_consume_oom();
         }
     }
     ~BatchCapture() { if (stream) (void)OpenMXGpuStreamDestroy(stream); }
@@ -300,7 +301,7 @@ struct BatchGraph {
                 }
             }
             if (OpenMXSolverSetStream(solver, nullptr) != OPENMX_SOLVER_SUCCESS) return false;
-            if (!executable) (void)OpenMXGpuGetLastError();
+            if (!executable) openmx_gpu_consume_oom();
         }
         if (!executable) return enqueue(nullptr);
         if (OpenMXKPathLaunchGraph(executable, nullptr) != OPENMX_GPU_SUCCESS) return false;
@@ -338,14 +339,17 @@ struct NativeEigensolver {
         }
         int &required = work_size[vectors];
         if (previous_order[vectors] != order) {
+            int queried = 0;
             if (OpenMXKPathZheevdBufferSize(handle, job, OPENMX_BLAS_FILL_LOWER, order, matrix,
-                                          order, eigenvalues.get(), &required) != OPENMX_SOLVER_SUCCESS ||
-                required < 0) return false;
-            if (work.size() < (size_t)required) {
-                work.reset();
-                if (!work.allocate(required)) return false;
-            }
+                                          order, eigenvalues.get(), &queried) != OPENMX_SOLVER_SUCCESS ||
+                queried < 0) return false;
+            required = queried;
             previous_order[vectors] = order;
+        }
+        // Query results belong to the order, allocation belongs to both jobs.
+        if (work.size() < (size_t)required) {
+            work.reset();
+            if (!work.allocate(required)) return false;
         }
         if (OpenMXKPathZheevd(handle, job, OPENMX_BLAS_FILL_LOWER, order, matrix, order,
                             eigenvalues.get(), work.get(), required, info.get()) != OPENMX_SOLVER_SUCCESS)
@@ -382,7 +386,7 @@ struct Workspace {
         if (blas) (void)OpenMXBlasDestroy(blas);
     }
 
-    bool prepare(const OpenMXKPathMatrices &m, int order)
+    bool prepare(const OpenMXKPathMatrices &m, int order, const OpenMXBandDosProjection *dos)
     {
         const size_t n2 = (size_t)m.order * m.order, order2 = (size_t)order * order;
         if (order2 > std::numeric_limits<int>::max() / 4) return false;
@@ -390,9 +394,13 @@ struct Workspace {
         size_t free = 0, total = 0;
         const size_t dense = (n2 + 2 * order2) * sizeof(Z);
         const size_t solver_room = 2 * order2 * sizeof(Z);
+        const size_t projection = dos ? n2*sizeof(Z) + (size_t)order*dos->count*sizeof(float)
+            + (size_t)dos->atoms*dos->count*sizeof(double)
+            + (dos->atoms ? ((size_t)dos->atoms+1)*sizeof(int) : 0)
+            + (dos->spin ? (size_t)m.order*sizeof(*dos->spin) : 0) : 0;
         if (openmx_gpu_capacity_test_recovery() ||
             OpenMXGpuMemGetInfo(&free, &total) != OPENMX_GPU_SUCCESS ||
-            free < dense + solver_room + device_reserve) return false;
+            free < dense + solver_room + projection + device_reserve) return false;
 
         std::vector<OpenMXKPathBlock> ordered(m.blocks, m.blocks + m.block_count);
         std::sort(ordered.begin(), ordered.end(), [](const auto &a, const auto &b) {
@@ -614,7 +622,7 @@ bool batch_product(OpenMXBlasHandle handle, OpenMXBlasOperation adjoint, int m, 
         a,lda,stride_a,b,ldb,stride_b,&zero,c,ldc,stride_c,count)==OPENMX_BLAS_SUCCESS;
 }
 
-bool transform_dos_batch(const Workspace &w, int n, int order, int count, const Z *s, Z *h, Z *scratch)
+bool transform_batch(const Workspace &w, int n, int order, int count, const Z *s, Z *h, Z *scratch)
 {
     const size_t ss=w.s.size(), hs=w.h.size();
     for (int col=0; col<order; col+=n) {
@@ -727,8 +735,8 @@ bool solve_batched(Workspace &w, const OpenMXKPathMatrices &m, int order, int po
     const size_t weight_count=weights ? (size_t)order*dos->orbital_count : 0;
     const size_t atom_count=atomic ? (size_t)dos->atoms*dos->count : 0;
     const size_t projection_bytes=project_bands
-        ? (w.s.size()+w.h.size())*sizeof(Z)+projected_count*sizeof(float)+atom_count*sizeof(double) : 0;
-    const size_t per_point = (w.phases.size() + w.s.size() + w.h.size()) * sizeof(Z) + projection_bytes +
+        ? w.s.size()*sizeof(Z)+projected_count*sizeof(float)+atom_count*sizeof(double) : 0;
+    const size_t per_point = (w.phases.size() + w.s.size() + 2*w.h.size()) * sizeof(Z) + projection_bytes +
         (size_t)(n + order) * sizeof(double) + (size_t)n + sizeof(OpenMXKPathPoint) + sizeof(int);
     size_t free = 0, total = 0;
     if (OpenMXGpuMemGetInfo(&free, &total) != OPENMX_GPU_SUCCESS || free <= device_reserve)
@@ -753,7 +761,8 @@ bool solve_batched(Workspace &w, const OpenMXKPathMatrices &m, int order, int po
         !discard.allocate((size_t)capacity * n) ||
         !solver.prepare(n, order, capacity, s.get(), h.get(), overlap_values.get(), eigenvalues.get(),
                         budget - (size_t)capacity * per_point, project_bands) ||
-        (project_bands && (!original.allocate(s.size()) || !scratch.allocate(h.size()) ||
+        !scratch.allocate(h.size()) ||
+        (project_bands && (!original.allocate(s.size()) ||
                           !projected.allocate((size_t)capacity*projected_count))) ||
         (atomic && !projected_atoms.allocate((size_t)capacity*atom_count)))
         return false;
@@ -802,13 +811,7 @@ bool solve_batched(Workspace &w, const OpenMXKPathMatrices &m, int order, int po
                 if (OpenMXGpuGetLastError() != OPENMX_GPU_SUCCESS) return false;
             }
 
-            if (project_bands) {
-                if (!transform_dos_batch(w,n,order,count,s.get(),h.get(),scratch.get())) return false;
-            } else {
-                for (int k = 0; k < count; ++k)
-                    if (!w.transform(n, order, h.get() + (size_t)k * w.h.size(),
-                                     s.get() + (size_t)k * w.s.size(), false)) return false;
-            }
+            if (!transform_batch(w,n,order,count,s.get(),h.get(),scratch.get())) return false;
             const auto solve_hamiltonian = [&](OpenMXGpuStream stream) {
                 return (!penalized || penalize_overlap(n, order, m.overlap_cutoff, count,
                             overlap_values.get(), h.get(), discard.get(), stream)) &&
@@ -849,7 +852,7 @@ bool solve_points(Workspace &w, const OpenMXKPathMatrices &m, int point_count,
     const bool penalized = !m.lno && !(dos && dos->unregularized_overlap);
     const bool project_bands=weights || atomic;
     *stage = "device workspace allocation";
-    if (!w.prepare(m, order) || (project_bands && !w.prepare_projection(n,order,*dos))) return false;
+    if (!w.prepare(m, order, project_bands ? dos : nullptr) || (project_bands && !w.prepare_projection(n,order,*dos))) return false;
 
     if (!ao && order <= jacobi_max_order && point_count >= min_batched_points) {
         *stage = "batched eigensolve";
@@ -859,7 +862,7 @@ bool solve_points(Workspace &w, const OpenMXKPathMatrices &m, int point_count,
             // Optional batch buffers are gone before the per-point retry.
         }
         if (OpenMXGpuStreamSynchronize(nullptr) != OPENMX_GPU_SUCCESS) return false;
-        (void)OpenMXGpuGetLastError();
+        openmx_gpu_consume_oom();
     }
 
     std::vector<double> overlap(n);
@@ -941,7 +944,7 @@ int solve_gpu(int device, const OpenMXKPathMatrices *matrices, int point_count,
     openmx_mgpu_release_devices(admission);
     openmx_mgpu_scope_leave(previous);
     if (!success) {
-        (void)OpenMXGpuGetLastError();
+        openmx_gpu_consume_oom();
         if (OPENMX_STDOUT_LEVEL(2)) {
             const char *label = dos ? "Band_DFT_Dosout" : (ao ? "Band_DFT_MO" : "Band_DFT_kpath");
             std::fprintf(stderr,"<%s> GPU %d failed in %s\n",label,device,stage);

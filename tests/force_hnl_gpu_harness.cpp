@@ -8,6 +8,7 @@
 #include <omp.h>
 
 // SDK-independent model; the production adapters and C++ owner are real.
+static int openmx_gpu_device_sharing(void){return 1;}
 static int usable=1,recovery=0,adoption_failure=0,requested=1,collective=1;
 static unsigned long long host_room=1ULL<<40;
 static int waits=0,clears=0,communicators=0;

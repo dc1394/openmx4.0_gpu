@@ -13,7 +13,7 @@ using OpenMXGpuError=int;
 enum { OPENMX_GPU_SUCCESS=0,OPENMX_GPU_DEVICE_MEMORY=1,
        OPENMX_GPU_OUT_OF_MEMORY=2,
        OPENMX_GPU_INVALID_VALUE=11,
-       OPENMX_GPU_PEER_ALREADY_ENABLED=3,MODEL_ERROR=7,
+       OPENMX_GPU_PEER_UNSUPPORTED=4,OPENMX_GPU_PEER_ALREADY_ENABLED=3,MODEL_ERROR=7,
        OPENMX_GPU_COPY_DEVICE_TO_DEVICE=0,OPENMX_GPU_COPY_DEVICE_TO_HOST=1,
        OPENMX_GPU_COPY_HOST_TO_DEVICE=2 };
 struct OpenMXGpuPointerAttributes { int device,type; };
@@ -53,6 +53,10 @@ inline int OpenMXGpuSetDevice(int device) {
     using namespace gpu_views_model;if(fail(set_device))return MODEL_ERROR;
     if(device<0 || device>=4)return error();trace.current=device;return 0;
 }
+inline int OpenMXGpuPeekAtLastError(){
+    using namespace gpu_views_model;
+    (void)fail(peek);return trace.pending;
+}
 inline int OpenMXGpuGetLastError() { auto& t=gpu_views_model::trace;int e=t.pending;t.pending=0;return e; }
 inline int OpenMXGpuPointerGetAttributes(OpenMXGpuPointerAttributes *out,const void *pointer) {
     using namespace gpu_views_model;if(fail(attributes))return MODEL_ERROR;
@@ -91,7 +95,7 @@ inline int OpenMXGpuDeviceCanAccessPeer(int *out,int,int) {
     using namespace gpu_views_model;if(fail(peer_possible))return MODEL_ERROR;*out=possible;return 0;
 }
 inline int OpenMXGpuDeviceEnablePeerAccess(int source,unsigned) {
-    using namespace gpu_views_model;if(fail(peer_enable))return MODEL_ERROR;
+    using namespace gpu_views_model;if(fail(peer_enable))return trace.fail_status;
     if(enabled[trace.current][source]){trace.pending=OPENMX_GPU_PEER_ALREADY_ENABLED;return OPENMX_GPU_PEER_ALREADY_ENABLED;}
     enabled[trace.current][source]=true;return 0;
 }

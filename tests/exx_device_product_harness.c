@@ -116,11 +116,17 @@ static int model_fails(int kind, int usual)
   return model.failed_status;
 }
 
+#include <stdint.h>
 static int model_slot(const void *pointer)
 {
   for (int i=0; i<LIVE_SLOTS; i++)
-    if (model.live[i]!=NULL && model.live[i]==pointer) return i;
+    if (model.live[i] && (uintptr_t)pointer-(uintptr_t)model.live[i]<model.live_bytes[i]) return i;
   return -1;
+}
+
+static size_t room_in_slot(int slot,const void *pointer)
+{
+  return model.live_bytes[slot]-((uintptr_t)pointer-(uintptr_t)model.live[slot]);
 }
 
 int gpu_rank_device_usable(void)
@@ -157,7 +163,7 @@ cudaError_t cudaGetDevice(int *device)
 
 cudaError_t cudaSetDevice(int device)
 {
-  model.count[CALL_SET_DEVICE]++;
+  if (model_fails(CALL_SET_DEVICE,cudaErrorNoDevice)) return cudaErrorNoDevice;
   model.current_device = device;
   return cudaSuccess;
 }
@@ -196,7 +202,7 @@ cudaError_t cudaFree(void *pointer)
   if (model.pending) model.wrong++;
   if (pointer==NULL) return cudaSuccess;
   const int slot=model_slot(pointer);
-  if (slot<0) {
+  if (slot<0 || model.live[slot]!=pointer) {
     model.wrong++;
     return cudaErrorInvalidValue;
   }
@@ -223,7 +229,7 @@ cudaError_t cudaMemcpyAsync(void *destination, const void *source, size_t bytes,
   const int device_slot=model_slot(to_device ? destination : source);
   const int host_slot=model_slot(to_device ? source : destination);
   if ((kind!=cudaMemcpyHostToDevice && kind!=cudaMemcpyDeviceToHost) || device_slot<0 || 0<=host_slot
-      || model.live_bytes[device_slot]<bytes) {
+      || room_in_slot(device_slot,to_device ? destination : source)<bytes) {
     model.count[CALL_COPY]++;
     model.wrong++;
     return cudaErrorInvalidValue;
@@ -276,6 +282,8 @@ void *acc_get_cuda_stream(int async)
   if (async!=OPENMX_EXACT_EXCHANGE_DEVICE_QUEUE) model.wrong++;
   return &queue_stream;
 }
+
+cudaError_t cudaPeekAtLastError(void) {return model.latched ? model.failed_status : cudaSuccess;}
 
 cudaError_t cudaGetLastError(void)
 {
@@ -370,9 +378,9 @@ static cublasStatus_t model_product(int kind, cublasHandle_t handle, cublasOpera
   if (handle==NULL || handle->device!=model.current_device || slot_a<0 || slot_b<0 || slot_c<0
       || (transa!=CUBLAS_OP_N && transa!=CUBLAS_OP_T) || (transb!=CUBLAS_OP_N && transb!=CUBLAS_OP_T)
       || lda<rows_a || ldb<rows_b || ldc<m
-      || model.live_bytes[slot_a]<sizeof(double)*(size_t)lda*(size_t)columns_a
-      || model.live_bytes[slot_b]<sizeof(double)*(size_t)ldb*(size_t)columns_b
-      || model.live_bytes[slot_c]<sizeof(double)*(size_t)ldc*(size_t)n) {
+      || room_in_slot(slot_a,a)<sizeof(double)*(size_t)lda*(size_t)columns_a
+      || room_in_slot(slot_b,b)<sizeof(double)*(size_t)ldb*(size_t)columns_b
+      || room_in_slot(slot_c,c)<sizeof(double)*(size_t)ldc*(size_t)n) {
     model.count[kind]++;
     model.wrong++;
     return CUBLAS_STATUS_INVALID_VALUE;
@@ -579,7 +587,7 @@ static void products_on_the_device(void)
     product_free(&p);
   }
 
-  /* the release cannot read the binding: the handle still goes back */
+  /* A failed query or switch leaves ownership intact until a safe retry. */
   {
     Product p;
     product_make(&p,'N','N',4,4,4,6u);
@@ -587,8 +595,15 @@ static void products_on_the_device(void)
     model.fail_kind = CALL_GET_DEVICE;
     model.fail_at = model.count[CALL_GET_DEVICE]+1;
     Exact_Exchange_Device_Release(&device);
-    check(device.blas==NULL && model.handles==0 && model.wrong==0 && !model.latched,
-          "a release that cannot read the binding kept the handle or an error");
+    check(device.blas && model.handles==1 && !model.wrong && model.latched,"unknown device freed storage");
+    (void)cudaGetLastError();
+    model.current_device=1;
+    model.fail_kind=CALL_SET_DEVICE;
+    model.fail_at=model.count[CALL_SET_DEVICE]+1;
+    Exact_Exchange_Device_Release(&device);
+    check(device.blas && model.handles==1 && !model.wrong,"failed switch freed another device's handle");
+    Exact_Exchange_Device_Release(&device);
+    check(!device.blas && !model.handles && !model.wrong && model.current_device==1,"retry lost ownership");
     product_free(&p);
   }
 }
@@ -788,7 +803,7 @@ static void device_calls_that_fail(void)
     check(device.disabled && device.failure==sites[site].failure && device.failure_status==model.failed_status
           && device.failure_status!=0,"the failed call is not recorded as it happened");
     check(model.live_count==0 && model.wrong==0,"a failed product left device memory or broke the model");
-    check(!model.latched && 0<model.count[CALL_LAST_ERROR],"a failed product left the error of the runtime behind");
+    check(!model.latched,"a failed product left the error of the runtime behind");
     check(device.device_products==0 && device.declined_products==0 && device.largest_bytes==0,
           "a failed product was counted");
     if (sites[site].failure==OPENMX_EXACT_EXCHANGE_DEVICE_MEMORY_QUERY
@@ -1082,6 +1097,8 @@ static void call_clean(const OpenMXExactExchangeDevice *device, cudaStream_t str
   check(handle_stream(device)==stream,message);
 }
 
+static int result_untouched_call(const CallData *d);
+
 static void calls_on_the_device(void)
 {
   OpenMXExactExchangeDevice device;
@@ -1111,9 +1128,9 @@ static void calls_on_the_device(void)
   check(device.device_products==0 && device.declined_products==0,"a call counted products of its own");
   check(model.queue_products==2 && model.default_products==0 && model.count[CALL_DGEMM]==2
         && model.count[CALL_BRIDGE]==0,"the products of a call did not go to the BLAS on the queue");
-  check(model.count[CALL_MALLOC]==CALL_BLOCKS && model.count[CALL_FREE]==CALL_BLOCKS
+  check(model.count[CALL_MALLOC]==1 && model.count[CALL_FREE]==1
         && model.count[CALL_COPY]==CALL_UPLOADS+2 && model.peak_total==d.bytes,
-        "a call did not allocate, copy and release its blocks once each");
+        "a call did not use exactly one arena of the admitted size");
   check(model.count[CALL_SYNCHRONIZE]==3,
         "a call did not wait once for the products and once for each download");
   check(model.count[CALL_ACC_STREAM]==1 && model.count[CALL_GET_STREAM]==1 && model.count[CALL_SET_STREAM]==2
@@ -1129,15 +1146,17 @@ static void calls_on_the_device(void)
     product_free(&p);
   }
 
-  /* a smaller call: the largest memory of a call stays; a handle that had
-     another stream gets that one back. The call tells accept 8 bytes less
-     than it allocates: the unit uses the number for the room and for the
-     counter only. */
+  /* An underreported footprint cannot spill into a neighbouring buffer.
+     A subsequent correctly sized call can still use the device. */
   {
     const size_t largest=device.largest_call_bytes;
     ((struct OpenMXTestBlasContext*)device.blas)->stream = &other_stream;
     call_make(&d,79u);
     d.bytes = largest-8;
+    check(!call_run(t,&d,60.0) && !Exact_Exchange_Device_Call_End(&device) &&
+          result_untouched_call(&d) && !model.pending && model.live_count==0 && !model.wrong,
+          "an undersized arena was overrun");
+    d.bytes = largest;
     check(call_run(t,&d,60.0)==1 && call_matches(&d),"the second call is wrong");
     check(Exact_Exchange_Device_Call_End(&device)==1,"the end of the second call did not report it");
     call_clean(&device,&other_stream,"the second call did not give the handle its stream back");
@@ -1255,7 +1274,7 @@ static void calls_without_room(void)
   call_make(&d,97u);
   const size_t room=d.bytes+device.reserve_bytes;
 
-  /* the first, the fifth or the last allocation runs out */
+  /* A competing process leaves only a prefix of the requested footprint. */
   {
     const int at[3]={0,4,CALL_BLOCKS-1};
     for (int i=0; i<3; i++) {
@@ -1265,7 +1284,7 @@ static void calls_without_room(void)
       model.capacity_bytes = room;
       model.taken_after_query = room-before-1;
       check(call_run(t,&d,60.0)==0,"a call was computed although the device ran out of memory");
-      check(model.count[CALL_MALLOC]==allocations+at[i]+1 && model.failed_status==cudaErrorMemoryAllocation,
+      check(model.count[CALL_MALLOC]==allocations+1 && model.failed_status==cudaErrorMemoryAllocation,
             "the device did not run out of memory at the allocation of the case");
       check(Exact_Exchange_Device_Call_End(&device)==0 && device.declined_calls==i+1 && device.device_calls==0,
             "a call without room was not counted as one left to the host");
@@ -1331,7 +1350,6 @@ static void calls_that_fail(void)
     {CALL_GET_STREAM,1,OPENMX_EXACT_EXCHANGE_DEVICE_STREAM,0},
     {CALL_SET_STREAM,1,OPENMX_EXACT_EXCHANGE_DEVICE_STREAM,0},
     {CALL_MALLOC,1,OPENMX_EXACT_EXCHANGE_DEVICE_ALLOCATION,0},
-    {CALL_MALLOC,CALL_BLOCKS,OPENMX_EXACT_EXCHANGE_DEVICE_ALLOCATION,0},
     {CALL_COPY,1,OPENMX_EXACT_EXCHANGE_DEVICE_UPLOAD,0},
     {CALL_COPY,CALL_UPLOADS,OPENMX_EXACT_EXCHANGE_DEVICE_UPLOAD,0},
     {CALL_DGEMM,1,OPENMX_EXACT_EXCHANGE_DEVICE_PRODUCT,0},
@@ -1355,7 +1373,6 @@ static void calls_that_fail(void)
     check(device.disabled && device.failure==sites[site].failure && device.failure_status!=0
           && device.failure_status==(sites[site].status!=0 ? sites[site].status : model.failed_status),
           "the failed call of the device is not recorded as it happened");
-    check(0<model.count[CALL_LAST_ERROR],"a call that failed did not take the error of the runtime");
     call_clean(&device,NULL,"a call that failed left something behind");
     check(device.device_calls==0 && device.declined_calls==0 && device.call_products==0 && device.largest_call_bytes==0
           && device.device_products==0,"a call that failed was counted");
@@ -1439,9 +1456,21 @@ static void retained_workspaces(void)
     call_make(&d,157u+(unsigned)i);
     check(call_run(t,&d,60.0)==1 && call_matches(&d) && Exact_Exchange_Device_Call_End(&device)==1,
           "a call with retained buffers computed the wrong result");
-    check(model.count[CALL_MALLOC]==CALL_BLOCKS && model.live_count==CALL_BLOCKS && !model.pending,
+    check(model.count[CALL_MALLOC]==1 && model.live_count==1 && model.live_total==d.bytes && !model.pending,
           "the next call did not reuse the same device buffers");
   }
+  /* Omit K and move the largest array to another position, as in
+     half-derivatives. There is no room for an additional allocation. */
+  model.capacity_bytes=model.live_total+device.reserve_bytes;
+  check(t->accept(t->context,60.0,d.bytes)==1,"changed layout was refused");
+  for (int i=CALL_BLOCKS-2;i>=0;--i) {
+    void *slice=t->allocate(t->context,call_sizes[i]);
+    check(slice && (uintptr_t)slice%sizeof(double)==0,"arena alignment or capacity");
+    t->release(t->context,slice);
+  }
+  check(t->allocate(t->context,call_sizes[CALL_BLOCKS-1]) && model.count[CALL_MALLOC]==1 &&
+        model.peak_total==d.bytes,"a changed layout retained two sets of buffers");
+  check(!Exact_Exchange_Device_Call_End(&device),"uncomputed invocation was counted");
   model.capacity_bytes = model.live_total+device.reserve_bytes-1;
   check(call_run(t,&d,60.0)==0 && Exact_Exchange_Device_Call_End(&device)==0 &&
         device.declined_calls==1 && model.live_count==0,"memory pressure did not evict the call's buffers");
@@ -1451,7 +1480,7 @@ static void retained_workspaces(void)
     Product p;
     product_make(&p,'N','T',6,5,4,163u+(unsigned)i);
     check(product_run(&device,&p,0.0)==1 && product_matches(&p),"a product with retained buffers was incorrect");
-    check(model.count[CALL_MALLOC]==CALL_BLOCKS+3 && model.live_count==3 && !model.pending,
+    check(model.count[CALL_MALLOC]==4 && model.live_count==3 && !model.pending,
           "the next product did not reuse the buffers or left work pending");
     product_free(&p);
   }

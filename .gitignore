@@ -39,6 +39,7 @@ libtool
 *.md
 !docs/PERFORMANCE_REGRESSION.md
 !docs/CODE_REVIEW_20261020.md
+!docs/CODE_REVIEW_20261213_RESPONSE.md
 !docs/GEMMUL8_3.5.4_VALIDATION.md
 *.md2
 *.xyz
@@ -117,3 +118,6 @@ __pycache__/
 /work/share/
 !/docs/CGHELGEO_STRICT_SCF.md
 !/docs/CGHELGEO_COLDSTART.md
+
+# Patch backups
+*.orig

@@ -3,8 +3,7 @@
 
   Device evaluation of the GGA-PBE branch of Set_XC_Grid (XC_switch 4,
   XC_P_switch 0 to 3, without the LDA+U cFLL rotation): the 27-point
-  gradient stencil, the per-point PBE functional (device transcriptions
-  of XC_PBE, XC_PW92C and XC_EX), the divergence stencil and the
+  gradient stencil, the shared per-point PBE functional, the divergence stencil and the
   non-collinear rotation, as four kernels on the rank's D grid, in FP64
   as on the host and in the host's order of every sum (HIP port of the
   NVIDIA version's OpenACC kernels).  The results agree with the host
@@ -13,6 +12,7 @@
   outputs are written only when every kernel has completed, so a
   failure leaves them to the host loops.
 ***********************************************************************/
+#include "openmx_gpu_runtime.h"
 #include <hip/hip_runtime.h>
 
 #define OPENMX_XC_KERNELS_HIP_DEVICE 1
@@ -25,213 +25,7 @@
 namespace {
 
 constexpr double kDenMin = 1.0e-14;
-constexpr double kPi = 3.1415926535897932384626;
 constexpr int kXcThreads = 128;
-
-__device__ inline double sxg_largest(double a, double b)
-{
-    return (b <= a) ? a : b;
-}
-
-/* XC_EX with NSP == 1 */
-__device__ void sxg_xc_ex1(double DS0, double *EX, double *VX)
-{
-    const double TRD = 0.333333333333333;
-    const double COE1 = 0.6203504908994;
-    const double COE2 = 0.610887057710857;
-    double RS, VXP;
-
-    if (DS0 <= kDenMin) RS = COE1 * pow(kDenMin, -1.0 / 3.0);
-    else RS = COE1 * pow(DS0, -TRD);
-    VXP = -COE2 / RS;
-    *VX = VXP;
-    *EX = 0.750 * VXP;
-}
-
-/* XC_PW92C without the LDA+U cFLL branch; dens may be clamped as there */
-__device__ void sxg_xc_pw92c(double *dens, double *Ec, double *Vc)
-{
-    const double A[3] = {0.0310910, 0.0155450, 0.0168870};
-    const double alpha1[3] = {0.2137000, 0.2054800, 0.1112500};
-    const double beta1[3] = {7.5957000, 14.1189000, 10.3570000};
-    const double beta2[3] = {3.5876000, 6.1977000, 3.6231000};
-    const double beta3[3] = {1.6382000, 3.3662000, 0.8802600};
-    const double beta4[3] = {0.4929400, 0.6251700, 0.4967100};
-    double dtot, rs, srs, zeta, coe;
-    double dum, dum1, dum2, b, c, dbdrs, dcdrs;
-    double tmp0, tmp1, tmp2, tmp12, tmp14, tmp22, tmp24;
-    double fpp0, f, dfdz;
-    double G[3], dGdrs[3];
-    double dEcdd[2];
-    double dEcdrs, dEcdz;
-    double drsdd, dzdd[2];
-
-    coe = 0.6203504908994;
-    dtot = dens[0] + dens[1];
-    if (dtot <= kDenMin) {
-        rs = 6203.504908994;
-        dens[0] = 0.5 * 1.0e-14;
-        dens[1] = 0.5 * 1.0e-14;
-        dtot = kDenMin;
-    }
-    else
-        rs = coe * pow(dtot, -0.33333333333333333333333);
-    tmp0 = 1.0 / dtot;
-    zeta = tmp0 * (dens[0] - dens[1]);
-    if (0.99 < zeta) zeta = 0.99;
-    if (zeta < -1.0) zeta = -0.99;
-    drsdd = -0.3333333333333333333333 * rs * tmp0;
-    dzdd[0] = tmp0 * (1.0 - zeta);
-    dzdd[1] = tmp0 * (-1.0 - zeta);
-    srs = sqrt(rs);
-    for (int i = 0; i <= 2; i++) {
-        b = beta1[i] * srs + rs * (beta2[i] + beta3[i] * srs + beta4[i] * rs);
-        dbdrs = beta1[i] * 0.50 / srs + beta2[i] + beta3[i] * 1.50 * srs + beta4[i] * 2.0 * rs;
-        c = 1.0 + 1.0 / (2.0 * A[i] * b);
-        dcdrs = -(c - 1.0) * dbdrs / b;
-        dum = log(c);
-        dum1 = 1.0 + alpha1[i] * rs;
-        G[i] = -2.0 * A[i] * dum1 * dum;
-        dGdrs[i] = -2.0 * A[i] * (alpha1[i] * dum + dum1 * dcdrs / c);
-    }
-    c = 1.92366105093154;
-    fpp0 = 1.70992093416137;
-    dum1 = 1.0 + zeta;
-    dum2 = 1.0 - zeta;
-    tmp1 = pow(dum1, 0.333333333333333333);
-    tmp2 = pow(dum2, 0.333333333333333333);
-    tmp12 = tmp1 * tmp1;
-    tmp22 = tmp2 * tmp2;
-    tmp14 = tmp12 * tmp12;
-    tmp24 = tmp22 * tmp22;
-    f = (tmp14 + tmp24 - 2.0) * c;
-    dfdz = 1.333333333333333333 * (tmp1 - tmp2) * c;
-    dum1 = zeta * zeta * zeta;
-    dum = dum1 * zeta;
-    Ec[0] = G[0] - G[2] * f / fpp0 * (1.0 - dum) + (G[1] - G[0]) * f * dum;
-    dEcdrs = dGdrs[0] - dGdrs[2] * f / fpp0 * (1.0 - dum) + (dGdrs[1] - dGdrs[0]) * f * dum;
-    dEcdz = -G[2] / fpp0 * (dfdz * (1.0 - dum) - f * 4.0 * dum1) + (G[1] - G[0]) * (dfdz * dum + f * 4.0 * dum1);
-    dum = dEcdrs * drsdd;
-    dEcdd[0] = dum + dEcdz * dzdd[0];
-    dEcdd[1] = dum + dEcdz * dzdd[1];
-    Vc[0] = Ec[0] + dtot * dEcdd[0];
-    Vc[1] = Ec[0] + dtot * dEcdd[1];
-}
-
-/* XC_PBE without the LDA+U cFLL branch */
-__device__ void sxg_xc_pbe(double *dens, double GDENS[3][2], double *Exc, double *DEXDD, double *DECDD,
-                           double DEXDGD[3][2], double DECDGD[3][2])
-{
-    const double HALF = 0.50, THD = (1.0 / 3.0), TWO = 2.0, TWOTHD = (2.0 / 3.0);
-    const double beta = 0.06672455060314922, kappa = 0.8040;
-    double Ec_unif[1], Vc_unif[2];
-    double dt, rs, zeta;
-    double den_min, gd_min, phi, t, ks, kF, f1, f2, f3, f4;
-    double A, H, Fc, Fx;
-    double GDMT, GDT[3];
-    double DKFDD, DKSDD, DZDD[2], DPDZ;
-    double DECUDD, DPDD, DTDD, DF1DD, DF2DD, DF3DD, DF4DD, DADD;
-    double DHDD, DFCDD[2], DTDGD, DF3DGD, DF4DGD, DHDGD, DFCDGD[3][2];
-    double DS[2], GDMS, KFS, s, f, DFDD, DFXDD[2], Vx_unif[2], Ex_unif[1];
-    double GDS, DSDGD, DSDD, DF1DGD, DFDGD, DFXDGD[3][2];
-    double D[2], GD[3][2], GDM[2];
-    double gamma, mu;
-
-    gamma = (1.0 - log(TWO)) / (kPi * kPi);
-    mu = beta * kPi * kPi / 3.0;
-    den_min = 1.0e-14;
-    gd_min = 1.0e-14;
-    dens[0] = sxg_largest(0.5 * den_min, dens[0]);
-    dens[1] = sxg_largest(0.5 * den_min, dens[1]);
-    D[0] = dens[0];
-    D[1] = dens[1];
-    dt = dens[0] + dens[1];
-    for (int IX = 0; IX <= 2; IX++) {
-        GD[IX][0] = GDENS[IX][0];
-        GD[IX][1] = GDENS[IX][1];
-        GDT[IX] = GDENS[IX][0] + GDENS[IX][1];
-    }
-    GDM[0] = sqrt(GD[0][0] * GD[0][0] + GD[1][0] * GD[1][0] + GD[2][0] * GD[2][0]);
-    GDM[1] = sqrt(GD[0][1] * GD[0][1] + GD[1][1] * GD[1][1] + GD[2][1] * GD[2][1]);
-    GDMT = sqrt(GDT[0] * GDT[0] + GDT[1] * GDT[1] + GDT[2] * GDT[2]);
-    GDMT = sxg_largest(gd_min, GDMT);
-    sxg_xc_pw92c(dens, Ec_unif, Vc_unif);
-    rs = pow(3.0 / (4.0 * kPi * dt), THD);
-    kF = pow(3.0 * kPi * kPi * dt, THD);
-    ks = sqrt(4.0 * kF / kPi);
-    zeta = (dens[0] - dens[1]) / dt;
-    if (0.99 < zeta) zeta = 0.99;
-    if (zeta < -1.0) zeta = -0.99;
-    phi = 0.50 * (pow(1.0 + zeta, TWOTHD) + pow(1.0 - zeta, TWOTHD));
-    t = GDMT / (2.0 * phi * ks * dt);
-    f1 = Ec_unif[0] / (gamma * phi * phi * phi);
-    f2 = exp(-f1);
-    A = beta / gamma / (f2 - 1.0);
-    f3 = t * t + A * t * t * t * t;
-    f4 = beta / gamma * f3 / (1.0 + A * f3);
-    H = gamma * phi * phi * phi * log(1.0 + f4);
-    Fc = Ec_unif[0] + H;
-    (void)rs;
-    DKFDD = THD * kF / dt;
-    DKSDD = HALF * ks * DKFDD / kF;
-    DZDD[0] = 1.0 / dt - zeta / dt;
-    DZDD[1] = -(1.0 / dt) - zeta / dt;
-    DPDZ = HALF * TWOTHD * (1.0 / pow(1.0 + zeta, THD) - 1.0 / pow(1.0 - zeta, THD));
-    for (int IS = 0; IS <= 1; IS++) {
-        DECUDD = (Vc_unif[IS] - Ec_unif[0]) / dt;
-        DPDD = DPDZ * DZDD[IS];
-        DTDD = (-t) * (DPDD / phi + DKSDD / ks + 1.0 / dt);
-        DF1DD = f1 * (DECUDD / Ec_unif[0] - 3.0 * DPDD / phi);
-        DF2DD = (-f2) * DF1DD;
-        DADD = (-A) * DF2DD / (f2 - 1.0);
-        DF3DD = (2.0 * t + 4.0 * A * t * t * t) * DTDD + DADD * t * t * t * t;
-        DF4DD = f4 * (DF3DD / f3 - (DADD * f3 + A * DF3DD) / (1.0 + A * f3));
-        DHDD = 3.0 * H * DPDD / phi;
-        DHDD = DHDD + gamma * phi * phi * phi * DF4DD / (1.0 + f4);
-        DFCDD[IS] = Vc_unif[IS] + H + dt * DHDD;
-        for (int IX = 0; IX <= 2; IX++) {
-            DTDGD = (t / GDMT) * GDT[IX] / GDMT;
-            DF3DGD = DTDGD * (2.0 * t + 4.0 * A * t * t * t);
-            DF4DGD = f4 * DF3DGD * (1.0 / f3 - A / (1.0 + A * f3));
-            DHDGD = gamma * phi * phi * phi * DF4DGD / (1.0 + f4);
-            DFCDGD[IX][IS] = dt * DHDGD;
-        }
-    }
-    Fx = 0.0;
-    for (int IS = 0; IS <= 1; IS++) {
-        DS[IS] = sxg_largest(den_min, 2.0 * D[IS]);
-        GDMS = sxg_largest(gd_min, 2.0 * GDM[IS]);
-        KFS = pow(3.0 * kPi * kPi * DS[IS], THD);
-        s = GDMS / (2.0 * KFS * DS[IS]);
-        f1 = 1.0 + mu * s * s / kappa;
-        f = 1.0 + kappa - kappa / f1;
-        sxg_xc_ex1(DS[IS], Ex_unif, Vx_unif);
-        Fx = Fx + DS[IS] * Ex_unif[0] * f;
-        DKFDD = THD * KFS / DS[IS];
-        DSDD = s * (-(DKFDD / KFS) - 1.0 / DS[IS]);
-        DF1DD = 2.0 * (f1 - 1.0) * DSDD / s;
-        DFDD = kappa * DF1DD / (f1 * f1);
-        DFXDD[IS] = Vx_unif[0] * f + DS[IS] * Ex_unif[0] * DFDD;
-        for (int IX = 0; IX <= 2; IX++) {
-            GDS = 2.0 * GD[IX][IS];
-            DSDGD = (s / GDMS) * GDS / GDMS;
-            DF1DGD = 2.0 * mu * s * DSDGD / kappa;
-            DFDGD = kappa * DF1DGD / (f1 * f1);
-            DFXDGD[IX][IS] = DS[IS] * Ex_unif[0] * DFDGD;
-        }
-    }
-    Fx = HALF * Fx / dt;
-    Exc[0] = Fx;
-    Exc[1] = Fc;
-    for (int IS = 0; IS <= 1; IS++) {
-        DEXDD[IS] = DFXDD[IS];
-        DECDD[IS] = DFCDD[IS];
-        for (int IX = 0; IX <= 2; IX++) {
-            DEXDGD[IX][IS] = DFXDGD[IX][IS];
-            DECDGD[IX][IS] = DFCDGD[IX][IS];
-        }
-    }
-}
 
 /* 1. dDen_Grid: the 27-point interpolation (dDen_Grid_calc_method 2) */
 __global__ __launch_bounds__(kXcThreads) void sxg_gradient(int n, int Ng1, int Ng2, int Ng3, int pcc,
@@ -327,7 +121,7 @@ __global__ __launch_bounds__(kXcThreads) void sxg_pbe(int n, int XC_P_switch, in
         else
             openmx_xc_kernel_pbe_screened_hybrid(ED, GDENS, 0, alpha, omega, Exc, DEXDD, DECDD, DEXDGD, DECDGD);
     } else {
-        sxg_xc_pbe(ED, GDENS, Exc, DEXDD, DECDD, DEXDGD, DECDGD);
+        openmx_xc_kernel_pbe(ED, GDENS, 0, Exc, DEXDD, DECDD, DEXDGD, DECDGD);
     }
     if (XC_P_switch == 0) {
         vxc0[MN] = Exc[0] + Exc[1];
@@ -447,7 +241,7 @@ extern "C" int Set_XC_Grid_HIP(int n, int Ng1, int Ng2, int Ng3, int XC_P_switch
     int ok = 0;
 
     if (n <= 0) return 1;
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     const std::size_t o_den0 = arena_off(&pos, nb);
     const std::size_t o_den1 = arena_off(&pos, nb);
     const std::size_t o_den2 = rotate ? arena_off(&pos, nb) : 0;
@@ -463,13 +257,13 @@ extern "C" int Set_XC_Grid_HIP(int n, int Ng1, int Ng2, int Ng3, int XC_P_switch
     const std::size_t o_inv = arena_off(&pos, sizeof(double) * 27 * 27);
 
     /* leave room for the other ranks sharing the device */
-    if (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
+    if (OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess ||
         free_bytes < pos + (static_cast<std::size_t>(256) << 20)) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         return 0;
     }
-    if (hipMalloc(reinterpret_cast<void **>(&arena), pos) != hipSuccess) {
-        (void)hipGetLastError();
+    if (OpenMXGpuMalloc(reinterpret_cast<void **>(&arena), pos) != hipSuccess) {
+        openmx_gpu_consume_oom();
         return 0;
     }
     double *d_den0 = reinterpret_cast<double *>(arena + o_den0);
@@ -546,6 +340,6 @@ extern "C" int Set_XC_Grid_HIP(int n, int Ng1, int Ng2, int Ng3, int XC_P_switch
 
 done:
     hipFree(arena);
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     return ok;
 }

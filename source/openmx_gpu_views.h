@@ -39,6 +39,8 @@ struct OpenMXGpuReadView {
     }
 #endif
 };
+/* Discard host scratch and the current thread's peer mappings cache. */
+void openmx_gpu_views_release_thread(void) OPENMX_GPU_VIEW_NOEXCEPT;
 int openmx_gpu_read_view(OpenMXGpuReadView *view,const void *source,size_t bytes) OPENMX_GPU_VIEW_NOEXCEPT;
 /* Explicit cross-device transfer, with bounded host staging when necessary.
    Call only after producer kernels complete. Neither CUDA nor OpenACC

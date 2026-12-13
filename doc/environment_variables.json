@@ -881,6 +881,14 @@
   {
    "group": "other",
    "names": [
+    "OPENMX_CORE_VERBOSE"
+   ],
+   "en": "Report the reason for each Kokkos host fallback once per context when nonzero.",
+   "ja": "0 以外で Kokkos がホスト処理に切り替えた理由をコンテキストごとに各 1 回報告します。"
+  },
+  {
+   "group": "other",
+   "names": [
     "OPENMX_SETNL_OPENACC"
    ],
    "en": "The Set_Nonlocal GPU batch (0 = CPU path)",

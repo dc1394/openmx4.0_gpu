@@ -37,7 +37,6 @@ static inline int openmx_gpu_device_is_mi300a(void)
         int device = 0;
 
         if (hipGetDevice(&device) != hipSuccess || hipGetDeviceProperties(&prop, device) != hipSuccess) {
-            (void)hipGetLastError();
             return 0;
         }
         choice = openmx_gpu_is_mi300a_arch(prop.gcnArchName, prop.integrated);

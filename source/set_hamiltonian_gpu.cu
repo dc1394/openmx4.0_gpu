@@ -1,3 +1,4 @@
+#include "openmx_gpu_runtime.h"
 #include <cuda_runtime.h>
 #include "openmx_env.h"
 
@@ -75,18 +76,17 @@ __global__ void matrix_elements_kernel(
 
     if (output_count <= static_cast<std::size_t>(blockIdx.y) * blockDim.x) return;
 
-    extern __shared__ unsigned char shared_bytes[];
+    extern __shared__ __align__(8) unsigned char shared_bytes[];
     const std::size_t weighted_count =
         static_cast<std::size_t>(spin_count) * static_cast<std::size_t>(grid_tile) * static_cast<std::size_t>(max_no);
     double *weighted0 = reinterpret_cast<double *>(shared_bytes);
     float *weighted0f = reinterpret_cast<float *>(shared_bytes);
     float2 *weighted0d = reinterpret_cast<float2 *>(shared_bytes);
+    // Keep both float2 arrays aligned even for an odd grid_tile * max_no.
+    float2 *vtile = (MODE == 2) ? weighted0d + weighted_count : nullptr;
     float *tile1 = (MODE == 1) ? (weighted0f + weighted_count)
-                 : (MODE == 2) ? reinterpret_cast<float *>(weighted0d + weighted_count)
+                 : (MODE == 2) ? reinterpret_cast<float *>(vtile + static_cast<std::size_t>(grid_tile) * spin_count)
                  : reinterpret_cast<float *>(weighted0 + weighted_count);
-    /* MODE 2: grid_vol * vpot of the tile's points per spin as (hi, lo) */
-    float2 *vtile = (MODE == 2) ? reinterpret_cast<float2 *>(tile1 + static_cast<std::size_t>(grid_tile) * max_no)
-                                : nullptr;
 
     const bool active = e < output_count;
     int spin = 0;
@@ -236,12 +236,12 @@ __global__ void matrix_elements_kernel_df2(
 
     if (static_cast<int>(blockIdx.y) * static_cast<int>(blockDim.x) >= tile_count) return;
 
-    extern __shared__ unsigned char shared_bytes[];
+    extern __shared__ __align__(8) unsigned char shared_bytes[];
     const std::size_t weighted_count =
         static_cast<std::size_t>(spin_count) * static_cast<std::size_t>(grid_tile) * static_cast<std::size_t>(max_no);
     float2 *weighted0d = reinterpret_cast<float2 *>(shared_bytes);
-    float *tile1 = reinterpret_cast<float *>(weighted0d + weighted_count);
-    float2 *vtile = reinterpret_cast<float2 *>(tile1 + static_cast<std::size_t>(grid_tile) * max_no);
+    float2 *vtile = weighted0d + weighted_count;
+    float *tile1 = reinterpret_cast<float *>(vtile + static_cast<std::size_t>(grid_tile) * spin_count);
 
     const bool active = q < tile_count;
     int spin = 0, i0 = 0, i1 = 0, j0 = 0, j1 = 0;
@@ -527,7 +527,7 @@ static int density_launch(int pair_count, int spin_count, int max_nolg, std::siz
     if (shared_bytes > 48 * 1024) {
         if (cudaFuncSetAttribute(density_kernel<NMAX>, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                  static_cast<int>(shared_bytes)) != cudaSuccess) {
-            (void)cudaGetLastError();
+            openmx_gpu_consume_oom();
             return 1;
         }
     }
@@ -619,7 +619,7 @@ static int density_fp64_launch(int pair_count, int spin_count, int max_nolg, std
     if (shared_bytes > 48 * 1024 &&
         cudaFuncSetAttribute(split_spin ? density_fp64_kernel<NMAX, true> : density_fp64_kernel<NMAX, false>,
                              cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(shared_bytes)) != cudaSuccess) {
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
         return 1;
     }
     const dim3 grid(static_cast<unsigned>(pair_count),
@@ -651,8 +651,8 @@ extern "C" int Set_Hamiltonian_Cuda_Density_Range(
 {
     if (output_first > output_last || output_last > output_count) return 1;
     if (pair_count <= 0 || spin_count <= 0 || max_no <= 0 || max_nolg <= 0 || output_first == output_last) return 0;
-    if (max_no > 48) return 1;
-    (void)cudaGetLastError();
+    if (max_no > 48 || spin_count > 4 || max_nolg > 65535 * 128) return 1;
+    openmx_gpu_consume_oom();
     const std::size_t shared_bytes = static_cast<std::size_t>(spin_count) * static_cast<std::size_t>(max_no) *
                                      static_cast<std::size_t>(max_no) * sizeof(float2);
     int device = 0, max_shared = 0;
@@ -685,8 +685,8 @@ extern "C" int Set_Hamiltonian_Cuda_Density_FP64_Range(
     if (output_first > output_last || output_last > output_count) return 1;
     if (pair_count <= 0 || spin_count <= 0 || max_no <= 0 || max_nolg <= 0 || output_first == output_last) return 0;
     if (!openmx_env_flag_at(OPENMX_ENV_SETDEN_FP64_CUDA, 1)) return 1;
-    if (max_no > 48 || spin_count > 4) return 1;
-    (void)cudaGetLastError();
+    if (max_no > 48 || spin_count > 4 || max_nolg > 65535 * 128) return 1;
+    openmx_gpu_consume_oom();
     /* A100 measurements favor splitting the 48-orbital kernel tier:
        48 orbitals with 2/4 spins took 0.556/1.598 ms unsplit and
        0.474/0.914 ms split.  A four-spin DM then uses 18 rather than
@@ -770,24 +770,8 @@ static int Set_Hamiltonian_Cuda_MatrixElements_Single(
 
     if (pair_count <= 0 || spin_count <= 0 || max_no <= 0 || max_output_count <= 0) return 0;
 
-    /* cudaGetLastError() reports the last unconsumed error of the whole host
-       thread, not of the launch below.  A library that attempted a device
-       allocation, failed, and recovered by falling back (e.g. the GEMMul8
-       cuBLAS hook under memory pressure) leaves that error latched; pop it
-       here so it cannot be misattributed to this kernel. */
-    {
-        cudaError_t stale = cudaGetLastError();
-        if (stale != cudaSuccess) {
-            static thread_local int stale_reports = 0;
-            if (stale_reports < 3 && OPENMX_STDOUT_LEVEL(2)) {
-                stale_reports++;
-                fprintf(stderr,
-                        "Set_Hamiltonian_Cuda_MatrixElements: cleared stale CUDA error \"%s\" left by an earlier recovered failure; continuing.\n",
-                        cudaGetErrorString(stale));
-                fflush(stderr);
-            }
-        }
-    }
+    openmx_gpu_consume_oom();
+    if (cudaPeekAtLastError()!=cudaSuccess) return -static_cast<int>(cudaPeekAtLastError());
 
     if (cudaGetDevice(&device) != cudaSuccess) return -1;
     if (cudaDeviceGetAttribute(&max_shared, cudaDevAttrMaxSharedMemoryPerBlock, device) != cudaSuccess) return -1;
@@ -813,6 +797,7 @@ static int Set_Hamiltonian_Cuda_MatrixElements_Single(
     while (1 < grid_tile && static_cast<std::size_t>(max_shared) < shared_size(grid_tile)) grid_tile /= 2;
     if (static_cast<std::size_t>(max_shared) < shared_size(grid_tile)) return 1;
 
+    if (max_output_count > 65535 * kThreads) return 1;
     const dim3 block(kThreads, 1u, 1u);
     const dim3 grid(static_cast<unsigned>(pair_count),
                     static_cast<unsigned>((max_output_count + kThreads - 1) / kThreads), 1u);
@@ -865,7 +850,7 @@ static int Set_Hamiltonian_Cuda_MatrixElements_Single(
        either way.  Distinguish a transient failure (context still usable ->
        the caller restores the H blocks and redoes this batch with the
        OpenACC kernel) from a sticky, context-poisoning one. */
-    (void)cudaGetLastError();
+    openmx_gpu_consume_oom();
     if (cudaDeviceSynchronize() == cudaSuccess) {
         static thread_local int recover_reports = 0;
         if (recover_reports < 3 && OPENMX_STDOUT_LEVEL(2)) {
@@ -877,7 +862,7 @@ static int Set_Hamiltonian_Cuda_MatrixElements_Single(
         }
         return 2;
     }
-    (void)cudaGetLastError();
+    openmx_gpu_consume_oom();
     return -static_cast<int>(status);
 }
 
@@ -909,7 +894,7 @@ struct MatrixGpuWork {
 };
 
 template<class T> bool matrix_upload(T **device,const std::vector<T>& data) {
-    if(cudaMalloc(reinterpret_cast<void**>(device),data.size()*sizeof(T))!=cudaSuccess)return false;
+    if(OpenMXGpuMalloc(reinterpret_cast<void**>(device),data.size()*sizeof(T))!=cudaSuccess)return false;
     return cudaMemcpy(*device,data.data(),data.size()*sizeof(T),cudaMemcpyHostToDevice)==cudaSuccess;
 }
 template<class T> bool matrix_download(std::vector<T>& host,const T *device,std::size_t n) {
@@ -955,7 +940,7 @@ int matrix_worker(void *opaque,int worker,int phase) {
            !openmx_gpu_read_view(&d.inputs[3],w.orb1+o1first,(o1last-o1first)*sizeof(float)) ||
            !openmx_gpu_read_view(&d.inputs[4],w.potential,static_cast<std::size_t>(w.spins)*w.vpot_len*sizeof(double)))return 0;
         const std::size_t bytes=(d.hlast-d.hfirst)*sizeof(double);
-        if(cudaMalloc(reinterpret_cast<void**>(&d.output),bytes?bytes:sizeof(double))!=cudaSuccess)return 0;
+        if(OpenMXGpuMalloc(reinterpret_cast<void**>(&d.output),bytes?bytes:sizeof(double))!=cudaSuccess)return 0;
         if(w.split_points) {
             d.result.resize(d.hlast-d.hfirst);
             return cudaMemset(d.output,0,bytes)==cudaSuccess;
@@ -1058,9 +1043,9 @@ struct StreamWorkspace {
 int stream_status(cudaError_t status)
 {
     if (status == cudaSuccess) return 0;
-    (void)cudaGetLastError();
+    openmx_gpu_consume_oom();
     if (cudaDeviceSynchronize() == cudaSuccess) return 2;
-    (void)cudaGetLastError();
+    openmx_gpu_consume_oom();
     return -static_cast<int>(status);
 }
 
@@ -1104,14 +1089,14 @@ extern "C" void *Set_Hamiltonian_Cuda_StreamCreate(std::size_t workspace_bytes,
     auto *work = static_cast<StreamWorkspace *>(std::calloc(1, sizeof(StreamWorkspace)));
     if (!work) return nullptr;
     work->bytes = workspace_bytes;
-    cudaError_t status = cudaMalloc(reinterpret_cast<void **>(&work->arena), workspace_bytes);
+    cudaError_t status = OpenMXGpuMalloc(reinterpret_cast<void **>(&work->arena), workspace_bytes);
     if (status == cudaSuccess && vpot_count)
-        status = cudaMalloc(reinterpret_cast<void **>(&work->potential), vpot_count * sizeof(double));
+        status = OpenMXGpuMalloc(reinterpret_cast<void **>(&work->potential), vpot_count * sizeof(double));
     if (status == cudaSuccess && vpot_count)
         status = cudaMemcpy(work->potential, vpotgrid, vpot_count * sizeof(double), cudaMemcpyHostToDevice);
     if (status != cudaSuccess) {
         Set_Hamiltonian_Cuda_StreamDestroy(work);
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
         return nullptr;
     }
     return work;

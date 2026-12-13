@@ -2331,6 +2331,7 @@ void Calc_EXC_EH1(OpenMXSolverInvocation *scratch, const OpenMXAtomicViews *atom
         double *partial_z=OpenMX_Energy_XCForceRow(&xc_partials,2,OMPID);
         double *xc_scratch=(xc_nx!=NULL)?(double*)malloc(sizeof(double)*(xc_scratch_count?xc_scratch_count:1)):NULL;
         double den0_carry=0.0;
+        den0=0.0;
 
 	for (ir=(OMPID*CoarseGL_Mesh/Nthrds); ir<((OMPID+1)*CoarseGL_Mesh/Nthrds); ir++){
 
@@ -2399,7 +2400,7 @@ void Calc_EXC_EH1(OpenMXSolverInvocation *scratch, const OpenMXAtomicViews *atom
 
 	      if (r2<rcutH2){
 
-		x = 0.5*log(r2);
+		x = r2>0.0 ? 0.5*log(r2) : -INFINITY;
 
 		/* calculate density */
 
@@ -2410,9 +2411,9 @@ void Calc_EXC_EH1(OpenMXSolverInvocation *scratch, const OpenMXAtomicViews *atom
 
 		/* calculate gradient of density */
 
-		if (h_AN!=0){
+		if (h_AN!=0 && r2>0.0){
 
-		  r1 = sqrt(dx*dx + dy*dy + dz*dz);
+		  r1 = sqrt(r2);
 		  gden0 = Dr_KumoF( atomic->species.pao_mesh[Hwan], x, r1,
 				    openmx_radial_row2(&atomic->pao_log_radii,Hwan), openmx_radial_row2(&atomic->pao_radii,Hwan), openmx_radial_row2(&atomic->density_backup,Hwan))*F_Vxc_flag;
 

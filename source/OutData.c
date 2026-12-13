@@ -34,7 +34,7 @@
 
 #define system_call_flag   0
 
-double complex ******CWF_Coef_NC;
+extern double complex ******CWF_Coef_NC;
 
 char CUBE_EXTENSION[20];
 char NCCUBE_EXTENSION[20];
@@ -99,7 +99,7 @@ static int out_MO_Parallel(const OpenMXChemicalPotentials *chemical)
 #if OPENMX_GPU_CUDA || OPENMX_GPU_HIP
   if (scf_eigen_lib_flag==GPUSOLVER && gpu_rank_device_usable() && !openmx_gpu_capacity_test_recovery() &&
       !OpenMX_HostSimdPreferred("MO_Grid") && OpenMXGpuGetDevice(&device)!=OPENMX_GPU_SUCCESS) {
-    (void)OpenMXGpuGetLastError();
+    openmx_gpu_consume_oom();
     device=-1;
   }
 #endif

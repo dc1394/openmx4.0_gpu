@@ -2265,6 +2265,7 @@ input_int("scf.Gpu.Num", &amp;SCF_Gpu_Num, 30);</code></pre>
 <tr><td><code>OPENMX_HOST_SIMD_PREFER</code></td><td>（空）</td><td>デバイスに収まっていてもホストの SIMD 経路で実行する段階: 段階名の一部（大文字小文字を区別しない、<code>UCell_Box</code>、<code>Set_Orbitals_Grid</code>、<code>Set_ProExpn_VNA</code>、<code>Set_Nonlocal</code>、<code>Set_OLP_Kin</code>、<code>Set_Hamiltonian</code>、<code>Set_Density_Grid</code>、<code>Force3</code>、<code>Force4B</code>、<code>Force_HNL</code>、<code>Total_Energy</code>、<code>density matrix</code>。項目中の空白はそのまま使う）のカンマ区切り、または <code>all</code>。ホストの SIMD 経路がデバイスより速い機械向けで、RTX 5080 と 18 コア AVX-512 の機械では <code>UCell_Box,Set_ProExpn_VNA</code> で sidia333 の 1 MD ステップが 3〜4 s 短くなる（52.5 s から 48.3〜49.5 s）。<code>OPENMX_HOST_SIMD=legacy</code> では無視する。</td></tr>
 <tr><td><code>OPENMX_SETHAM_SIMD_TRACE</code> / <code>OPENMX_DENSITY_GRID_COL_SIMD_TRACE</code> / <code>_NC_SIMD_TRACE</code></td><td>0</td><td>それぞれのカーネルで選ばれた SIMD バックエンドを rank 0 が一度出力する。</td></tr>
 <tr><td colspan="3" style="background:#f0f4fa;"><b>その他の行列要素構築</b></td></tr>
+<tr><td><code>OPENMX_CORE_VERBOSE</code></td><td>0</td><td>0 以外で Kokkos がホスト処理に切り替えた理由をコンテキストごとに各 1 回報告します。</td></tr>
 <tr><td><code>OPENMX_SETNL_OPENACC</code></td><td>1</td><td>Set_Nonlocal の GPU バッチ(0 で CPU パス)</td></tr>
 <tr><td><code>OPENMX_SETPRO_GPU</code></td><td>—</td><td>Set_ProExpn_VNA の 3 バッチ(0 で CPU)</td></tr>
 <tr><td><code>OPENMX_SETPRO_VERBOSE</code></td><td>0</td><td>Set_ProExpn_VNA のデバイス段ごとにランク 1 行を stderr へ: 採用判定の数値(必要量、予算、空き、ペアバッチ、ランクターン)、バッチの大きさ、所要時間、その時点のデバイス空き容量</td></tr>

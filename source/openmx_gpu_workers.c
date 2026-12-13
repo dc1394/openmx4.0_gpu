@@ -25,7 +25,18 @@
 extern void acc_clear_freelists(void);
 #endif
 
-static int worker_rank=0, worker_ranks=1, mapped_count=0;
+static struct {
+    int rank, ranks, mapped, sharing, maximum;
+} placement={0,1,0,1,1};
+
+void openmx_gpu_workers_set_sharing(int ranks, int maximum)
+{
+    placement.sharing=ranks>0 ? ranks : placement.ranks;
+    placement.maximum=maximum>0 ? maximum : placement.sharing;
+}
+
+int openmx_gpu_max_device_sharing(void) { return placement.maximum; }
+int openmx_gpu_device_sharing(void) { return placement.sharing; }
 static int device_ready[OPENMX_GPU_WORKERS_MAX];
 static _Thread_local int worker_device=-1;
 
@@ -33,9 +44,10 @@ int openmx_gpu_worker_device(void) { return worker_device; }
 
 void openmx_gpu_workers_configure(int local_rank, int local_size, int mapped_devices)
 {
-    worker_rank=local_rank;
-    worker_ranks=local_size>0 ? local_size : 1;
-    mapped_count=mapped_devices;
+    placement.rank=local_rank;
+    placement.ranks=local_size>0 ? local_size : 1;
+    placement.mapped=mapped_devices;
+    placement.maximum=placement.sharing=placement.ranks;
 }
 
 /* =1 requests performance distribution even when one GPU has enough room.
@@ -172,13 +184,13 @@ static void worker_pool(OpenMXGpuWorkers *pool, size_t items, int kind)
             const int device=permitted[i];
             if (device==owner) continue;
             int assigned=0;
-            for (int rank=0;rank<worker_ranks;rank++) {
-                if (rank!=worker_rank && openmx_gpu_map_rank_to_device(rank,worker_ranks,mapped_count)==device) {
+            for (int rank=0;rank<placement.ranks;rank++) {
+                if (rank!=placement.rank && openmx_gpu_map_rank_to_device(rank,placement.ranks,placement.mapped)==device) {
                     assigned=1; break;
                 }
             }
-            if (!assigned && (device%worker_ranks==worker_rank ||
-                openmx_gpu_map_rank_to_device(worker_rank,worker_ranks,mapped_count)==device))
+            if (!assigned && (device%placement.ranks==placement.rank ||
+                openmx_gpu_map_rank_to_device(placement.rank,placement.ranks,placement.mapped)==device))
                 pool->devices[pool->count++]=device;
         }
     }
@@ -358,9 +370,7 @@ static int run_workers(const OpenMXGpuWorkers *pool,
             if (bind_worker(pool->devices[i],&saved)) {
                 if (phase==OPENMX_GPU_WORKER_PREPARE) started[i]=1;
                 if (!callback(context,i,phase)) success=0;
-#if OPENMX_GPU_HIP
-                openmx_target_wait();
-#else
+#if !OPENMX_GPU_HIP
                 acc_wait_all();
 #endif
                 if (OpenMXGpuDeviceSynchronize()!=OPENMX_GPU_SUCCESS) success=0;

@@ -46,6 +46,9 @@ int main(void)
   CHECK(openmx_io_int(files, "SCF.MAXITER", &i, 1) == 1 && i == 40);
   CHECK(openmx_io_double(files, "scf.EnergyCutoff", &d, 1.0) == 1 && d == 150.5);
   CHECK(openmx_io_logical(files, "scf.SpinPolarization", &flag, 0) == 1 && flag == 1);
+  const char *broken[]={"GGA-PBE",NULL};
+  CHECK(openmx_io_string2int(files,"scf.XcType",&kind,2,broken,xc_values)==-1);
+  CHECK(openmx_io_cmpstring("GGA-PBE",&kind,2,broken,xc_values)==0);
   CHECK(openmx_io_string2int(files, "scf.XcType", &kind, 3, xc_names, xc_values) == 1 && kind == 4);
   CHECK(openmx_io_intv(files, "scf.Kgrid", 3, grid, three) == 1 && grid[0] == 4 && grid[2] == 1);
   CHECK(openmx_io_doublev(files, "Dos.Erange", 2, range, zero2) == 1 && range[0] == -10.0 && range[1] == 10.0);

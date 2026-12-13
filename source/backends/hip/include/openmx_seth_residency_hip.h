@@ -90,16 +90,16 @@ static void Set_Hamiltonian_OTF_Check(OpenMXHamiltonianGpuState *hamiltonian_sta
     h1 = (float *)malloc(sizeof(float) * (total_orbs1 ? total_orbs1 : 1));
 
 #define OTF_CK(call) do { if ((call) != hipSuccess) goto cleanup; } while (0)
-    OTF_CK(hipMalloc(&d_atoms, sizeof(OTF_Atom) * (size_t)((Matomnum > pair_count) ? Matomnum : pair_count) + 64));
-    OTF_CK(hipMalloc(&d_npts, sizeof(int) * (size_t)((Matomnum > pair_count) ? Matomnum : pair_count) + 64));
-    OTF_CK(hipMalloc(&d_idx_off, sizeof(size_t) * (size_t)((Matomnum > pair_count) ? Matomnum : pair_count) + 64));
-    OTF_CK(hipMalloc(&d_out_off, sizeof(size_t) * (size_t)((Matomnum > pair_count) ? Matomnum : pair_count) + 64));
-    OTF_CK(hipMalloc(&d_sph_off, sizeof(size_t) * (size_t)((Matomnum > pair_count) ? Matomnum : pair_count) + 64));
-    OTF_CK(hipMalloc(&d_gla, sizeof(int) * (sph_total ? sph_total : 1)));
-    OTF_CK(hipMalloc(&d_cla, sizeof(int) * (sph_total ? sph_total : 1)));
-    OTF_CK(hipMalloc(&d_nc, sizeof(int) * (total_nolg ? total_nolg : 1)));
-    OTF_CK(hipMalloc(&d_o0, sizeof(float) * (total_orbs0 ? total_orbs0 : 1)));
-    OTF_CK(hipMalloc(&d_o1, sizeof(float) * (total_orbs1 ? total_orbs1 : 1)));
+    OTF_CK(OpenMXGpuMalloc(&d_atoms, sizeof(OTF_Atom) * (size_t)((Matomnum > pair_count) ? Matomnum : pair_count) + 64));
+    OTF_CK(OpenMXGpuMalloc(&d_npts, sizeof(int) * (size_t)((Matomnum > pair_count) ? Matomnum : pair_count) + 64));
+    OTF_CK(OpenMXGpuMalloc(&d_idx_off, sizeof(size_t) * (size_t)((Matomnum > pair_count) ? Matomnum : pair_count) + 64));
+    OTF_CK(OpenMXGpuMalloc(&d_out_off, sizeof(size_t) * (size_t)((Matomnum > pair_count) ? Matomnum : pair_count) + 64));
+    OTF_CK(OpenMXGpuMalloc(&d_sph_off, sizeof(size_t) * (size_t)((Matomnum > pair_count) ? Matomnum : pair_count) + 64));
+    OTF_CK(OpenMXGpuMalloc(&d_gla, sizeof(int) * (sph_total ? sph_total : 1)));
+    OTF_CK(OpenMXGpuMalloc(&d_cla, sizeof(int) * (sph_total ? sph_total : 1)));
+    OTF_CK(OpenMXGpuMalloc(&d_nc, sizeof(int) * (total_nolg ? total_nolg : 1)));
+    OTF_CK(OpenMXGpuMalloc(&d_o0, sizeof(float) * (total_orbs0 ? total_orbs0 : 1)));
+    OTF_CK(OpenMXGpuMalloc(&d_o1, sizeof(float) * (total_orbs1 ? total_orbs1 : 1)));
     OTF_CK(hipMemcpy(d_gla, gla, sizeof(int) * sph_total, hipMemcpyHostToDevice));
     OTF_CK(hipMemcpy(d_cla, cla, sizeof(int) * sph_total, hipMemcpyHostToDevice));
     OTF_CK(hipMemcpy(d_nc, nolg_Nc, sizeof(int) * total_nolg, hipMemcpyHostToDevice));
@@ -183,7 +183,7 @@ cleanup:
     }
     hipFree(d_atoms); hipFree(d_npts); hipFree(d_idx_off); hipFree(d_out_off); hipFree(d_sph_off);
     hipFree(d_gla); hipFree(d_cla); hipFree(d_nc); hipFree(d_o0); hipFree(d_o1);
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     free(atoms); free(npts); free(idx_off); free(out_off); free(sph_off); free(atom_sph); free(atom_o0);
     free(gla); free(cla); free(h0); free(h1);
 }
@@ -195,7 +195,7 @@ static int Set_Hamiltonian_ME_Associate(OpenMXHamiltonianGpuState *hamiltonian_s
     int ompdev = omp_get_default_device();
     if (bytes == 0) return 1;
     OpenMX_GridDeviceCapture(&hamiltonian_state->affinity);
-    if (hipMalloc(&dev, bytes) != hipSuccess) return 0;
+    if (OpenMXGpuMalloc(&dev, bytes) != hipSuccess) return 0;
     if (hipMemcpy(dev, host, bytes, hipMemcpyHostToDevice) != hipSuccess ||
         omp_target_associate_ptr(host, dev, bytes, 0, ompdev) != 0) {
         hipFree(dev);

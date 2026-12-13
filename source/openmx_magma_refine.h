@@ -22,24 +22,24 @@ template<class T> struct LowPrecision { using Type=float; };
 template<> struct LowPrecision<Complex> { using Type=std::complex<float>; };
 
 template<class T>
-int refine_product(int ngpu,const int *devices,cublasOperation_t ta,
+int refine_product(int ngpu,const int *devices,OpenMXBlasOperation ta,
                    int m,int n,int k,const T *a,int lda,const T *b,int ldb,T *c,int ldc)
 {
-    cublasStatus_t status=CUBLAS_STATUS_SUCCESS;
+    OpenMXBlasStatus status=OPENMX_BLAS_SUCCESS;
     int handled;
     if (sizeof(T)==8) {
         const double one=1,zero=0;
-        handled=openmx_mgpuDgemmHostTry(ngpu,devices,ta,CUBLAS_OP_N,m,n,k,&one,
+        handled=openmx_mgpuDgemmHostTry(ngpu,devices,ta,OPENMX_BLAS_OP_N,m,n,k,&one,
             reinterpret_cast<const double*>(a),lda,reinterpret_cast<const double*>(b),ldb,
             &zero,reinterpret_cast<double*>(c),ldc,&status);
     } else {
-        const cuDoubleComplex one={1,0},zero={0,0};
-        handled=openmx_mgpuZgemmHostTry(ngpu,devices,ta,CUBLAS_OP_N,m,n,k,&one,
-            reinterpret_cast<const cuDoubleComplex*>(a),lda,reinterpret_cast<const cuDoubleComplex*>(b),ldb,
-            &zero,reinterpret_cast<cuDoubleComplex*>(c),ldc,&status);
+        const OpenMXGpuComplex one={1,0},zero={0,0};
+        handled=openmx_mgpuZgemmHostTry(ngpu,devices,ta,OPENMX_BLAS_OP_N,m,n,k,&one,
+            reinterpret_cast<const OpenMXGpuComplex*>(a),lda,reinterpret_cast<const OpenMXGpuComplex*>(b),ldb,
+            &zero,reinterpret_cast<OpenMXGpuComplex*>(c),ldc,&status);
     }
-    if (handled && status==CUBLAS_STATUS_SUCCESS) return 0;
-    return fail(handled?OPENMX_MAGMA_CUDA_ERROR:OPENMX_MAGMA_RESOURCES,
+    if (handled && status==OPENMX_BLAS_SUCCESS) return 0;
+    return fail(handled?OPENMX_MAGMA_GPU_ERROR:OPENMX_MAGMA_RESOURCES,
                 "bounded FP64 refinement product failed");
 }
 
@@ -135,15 +135,15 @@ int refine_cluster(int ngpu,const int *devices,int n,int begin,int size,int stri
             reinterpret_cast<magmaDoubleComplex*>(hc.data()),size,reinterpret_cast<magmaDoubleComplex*>(gc.data()),size,
             values.data(),reinterpret_cast<magmaDoubleComplex*>(work.data()),lwork,rwork.data(),int(rwork.size()),iwork.data(),iq,&info);
         for(int j=0;j<ngpu;++j)
-            if(cudaSetDevice(devices[j])!=cudaSuccess || cudaDeviceSynchronize()!=cudaSuccess)
-                return fail(OPENMX_MAGMA_CUDA_ERROR,"GPU Rayleigh-Ritz execution failed");
+            if(OpenMXGpuSetDevice(devices[j])!=OPENMX_GPU_SUCCESS || OpenMXGpuDeviceSynchronize()!=OPENMX_GPU_SUCCESS)
+                return fail(OPENMX_MAGMA_GPU_ERROR,"GPU Rayleigh-Ritz execution failed");
         if(rc || info) return fail(OPENMX_MAGMA_LIBRARY_ERROR,"GPU Rayleigh-Ritz eigensolver failed");
         if(cluster_session.mapped) {
             if(openmx_magma_device_map_v1(0,nullptr))
                 return fail(OPENMX_MAGMA_LIBRARY_ERROR,"Rayleigh-Ritz device map cleanup failed");
             cluster_session.mapped=false;
         }
-        rc=refine_product(ngpu,devices,CUBLAS_OP_N,n,size,size,
+        rc=refine_product(ngpu,devices,OPENMX_BLAS_OP_N,n,size,size,
             x.data()+size_t(begin)*n,n,hc.data(),size,tmp.data(),n);
         if(rc) return rc;
         std::fprintf(stderr,"<OpenMX_MAGMA> Rayleigh-Ritz GPU cluster begin=%d size=%d gpus=%d\n",begin,size,ngpu);
@@ -197,10 +197,10 @@ int refined_solve(int ngpu,const int *devices,int lower,int n,int first,int last
     if (!valid || !std::isfinite(norm)) return fail(OPENMX_MAGMA_INVALID,"nonfinite input triangle/norm");
     rc=fp32_basis(ngpu,n,a,norm>0?norm:1,x,w);
     for (int j=0;j<ngpu;++j)
-        if (cudaSetDevice(devices[j])!=cudaSuccess || cudaDeviceSynchronize()!=cudaSuccess)
-            return fail(OPENMX_MAGMA_CUDA_ERROR,"FP32 MAGMA device execution failed");
+        if (OpenMXGpuSetDevice(devices[j])!=OPENMX_GPU_SUCCESS || OpenMXGpuDeviceSynchronize()!=OPENMX_GPU_SUCCESS)
+            return fail(OPENMX_MAGMA_GPU_ERROR,"FP32 MAGMA device execution failed");
     if (rc) return rc;
-    /* MAGMA logical device mapping must not affect the CUDA GEMM workers. */
+    /* MAGMA logical device mapping must not affect the GPU GEMM workers. */
     if (session.mapped) {
         if (openmx_magma_device_map_v1(0,nullptr)) return fail(OPENMX_MAGMA_LIBRARY_ERROR,"device map cleanup failed");
         session.mapped=false;
@@ -220,13 +220,13 @@ int refined_solve(int ngpu,const int *devices,int lower,int n,int first,int last
     auto project=[&](int end) -> int {
         if(resident.p) {
             if(openmx_mgpuRefineProject(resident.p,a.data(),x.data(),end,h.data(),g.data()))
-                return fail(OPENMX_MAGMA_CUDA_ERROR,"resident refinement projection failed");
+                return fail(OPENMX_MAGMA_GPU_ERROR,"resident refinement projection failed");
             return 0;
         }
         int result;
-        if((result=refine_product(ngpu,devices,CUBLAS_OP_N,n,end,n,a.data(),n,x.data(),n,y.data(),n)) ||
-           (result=refine_product(ngpu,devices,CUBLAS_OP_C,end,end,n,x.data(),n,y.data(),n,h.data(),end)) ||
-           (result=refine_product(ngpu,devices,CUBLAS_OP_C,end,end,n,x.data(),n,x.data(),n,g.data(),end))) return result;
+        if((result=refine_product(ngpu,devices,OPENMX_BLAS_OP_N,n,end,n,a.data(),n,x.data(),n,y.data(),n)) ||
+           (result=refine_product(ngpu,devices,OPENMX_BLAS_OP_C,end,end,n,x.data(),n,y.data(),n,h.data(),end)) ||
+           (result=refine_product(ngpu,devices,OPENMX_BLAS_OP_C,end,end,n,x.data(),n,x.data(),n,g.data(),end))) return result;
         return 0;
     };
     struct StagingScope {
@@ -299,9 +299,9 @@ int refined_solve(int ngpu,const int *devices,int lower,int n,int first,int last
         }
         if(resident.p) {
             if(openmx_mgpuRefineUpdate(resident.p,g.data(),x.data()))
-                return fail(OPENMX_MAGMA_CUDA_ERROR,"resident refinement update failed");
+                return fail(OPENMX_MAGMA_GPU_ERROR,"resident refinement update failed");
         } else {
-            if ((rc=refine_product(ngpu,devices,CUBLAS_OP_N,n,n,n,x.data(),n,g.data(),n,y.data(),n))) return rc;
+            if ((rc=refine_product(ngpu,devices,OPENMX_BLAS_OP_N,n,n,n,x.data(),n,g.data(),n,y.data(),n))) return rc;
             #pragma omp parallel for schedule(static)
             for (size_t i=0;i<nn;++i) x[i]+=y[i];
         }
@@ -315,7 +315,7 @@ int refined_solve(int ngpu,const int *devices,int lower,int n,int first,int last
     if ((rc=project(end))) return rc;
     if(resident.p) {
         rc=openmx_mgpuRefineRelease(resident.p);resident.p=nullptr;
-        if(rc) return fail(OPENMX_MAGMA_CUDA_ERROR,"resident refinement workspace cleanup failed");
+        if(rc) return fail(OPENMX_MAGMA_GPU_ERROR,"resident refinement workspace cleanup failed");
     }
     orth=off=0;valid=1;
     #pragma omp parallel for schedule(static) reduction(max:orth,off) reduction(min:valid)
@@ -349,8 +349,8 @@ int refined_solve(int ngpu,const int *devices,int lower,int n,int first,int last
        it must pass every returned residual and every Gram-matrix entry.
        Reuse the projection workspaces and bounded GPU products. This also
        catches errors confined to unsampled, nearly degenerate eigenvectors. */
-    if((rc=refine_product(ngpu,devices,CUBLAS_OP_N,n,count,n,a.data(),n,x.data(),n,h.data(),n)) ||
-       (rc=refine_product(ngpu,devices,CUBLAS_OP_C,count,count,n,x.data(),n,x.data(),n,g.data(),count))) return rc;
+    if((rc=refine_product(ngpu,devices,OPENMX_BLAS_OP_N,n,count,n,a.data(),n,x.data(),n,h.data(),n)) ||
+       (rc=refine_product(ngpu,devices,OPENMX_BLAS_OP_C,count,count,n,x.data(),n,x.data(),n,g.data(),count))) return rc;
     double residual=0,gram_error=0;
     valid=1;
     #pragma omp parallel for schedule(static) reduction(max:residual) reduction(min:valid)
@@ -377,7 +377,7 @@ int refined_solve(int ngpu,const int *devices,int lower,int n,int first,int last
     if(!valid || residual>1e-10 || gram_error>1e-10)
         return fail(OPENMX_MAGMA_VALIDATION_ERROR,"all-vector refinement residual/orthogonality validation failed");
     if (!validate<T>(A,lda,lower!=0,n,count,x,w,true,norm)) return OPENMX_MAGMA_VALIDATION_ERROR;
-    if (cudaSetDevice(session.previous)!=cudaSuccess) return fail(OPENMX_MAGMA_CUDA_ERROR,"restore device after refinement failed");
+    if (OpenMXGpuSetDevice(session.previous)!=OPENMX_GPU_SUCCESS) return fail(OPENMX_MAGMA_GPU_ERROR,"restore device after refinement failed");
     for (int j=0;j<count;++j)
         std::memcpy(static_cast<unsigned char*>(A)+size_t(j)*lda*sizeof(T),x.data()+size_t(j)*n,size_t(n)*sizeof(T));
     std::memcpy(W,w.data(),size_t(count)*sizeof(double));

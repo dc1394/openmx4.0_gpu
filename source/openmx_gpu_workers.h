@@ -30,6 +30,11 @@ enum {
 
 /* Initialize after input has trimmed the Band GPU pool. No communication
    occurs in a worker. The rank map stays identical to the original binding. */
+/* Published at the collective device binding barrier, read by noncollective
+   budget queries. The fallback before binding is the full node rank count. */
+void openmx_gpu_workers_set_sharing(int ranks, int maximum);
+int openmx_gpu_device_sharing(void);
+int openmx_gpu_max_device_sharing(void);
 void openmx_gpu_workers_configure(int local_rank, int local_size, int mapped_devices);
 
 /* Local work keeps each rank's established GPU and assigns otherwise idle

@@ -10,6 +10,17 @@
 #include <utility>
 
 namespace openmx::gpu {
+/* Process caches own SDK resources only until the explicit run teardown.
+   No unordered_map element may call a driver after its DSO has unloaded,
+   even if an earlier explicit free failed or a standalone probe exited. */
+template<class T> union ProcessCache {
+    T value;
+    ProcessCache() : value{} {}
+    ~ProcessCache() {}
+    ProcessCache(const ProcessCache&)=delete;
+    ProcessCache& operator=(const ProcessCache&)=delete;
+};
+
 /* SDK bindings are thread state. Every temporary switch is paired on all
    exits, including host allocation failure. OpenACC/OpenMP bindings are not
    changed by this transport layer. */
@@ -28,7 +39,6 @@ class DeviceBinding {
     explicit operator bool() const noexcept { return valid_; }
     bool select(int device,OpenMXGpuError *error=nullptr) noexcept {
         if(current_==device){if(error)*error=OPENMX_GPU_SUCCESS;return true;}
-        changed_=true;
         const auto status=OpenMXGpuSetDevice(device);
         if(error)*error=status;
         if(status!=OPENMX_GPU_SUCCESS)return false;

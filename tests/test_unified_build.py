@@ -7,6 +7,7 @@ are syntax checked; no dependency downloads or builds are made.
 """
 
 import hashlib
+import re
 import json
 import os
 from pathlib import Path
@@ -54,6 +55,17 @@ class UnifiedBuildTest(unittest.TestCase):
              "--build-root", str(build), "--backend", backend],
             capture_output=True, text=True, check=False,
         )
+
+    def test_driver_cache_teardown_is_shared(self):
+        # Count definitions in the shared, unpreprocessed source. A passing
+        # build alone cannot detect two backend-specific teardown functions.
+        for solver in ("Band", "Cluster"):
+            for spin in ("Col", "NonCol"):
+                filename = f"{solver}_DFT_{spin}.c"
+                text = (ROOT / "source" / filename).read_text()
+                name = f"{solver}{spin}_ReleaseCaches"
+                with self.subTest(source=filename):
+                    self.assertEqual(len(re.findall(rf"\bvoid\s+{name}\s*\([^;{{]*\)\s*{{", text)), 1)
 
     def test_import_manifest_preserves_all_amd_sources(self):
         self.assertEqual(self.manifest["backend"], "HIP")

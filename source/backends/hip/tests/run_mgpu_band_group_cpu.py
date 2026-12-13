@@ -135,6 +135,26 @@ int main() {
  openmx_mgpu_configure(0,8,1);CHECK(openmx_mgpu_band_used_gpus(3)==0);
  openmx_mgpu_configure(1,8,0);CHECK(openmx_mgpu_band_used_gpus(3)==0);
  configure(8);CHECK(openmx_mgpu_band_used_gpus(0)==0 && openmx_mgpu_band_used_gpus(INT_MAX)==0);
+ setenv("OPENMX_MGPU_BAND_SHARED","1",1);
+ configure(2);
+ CHECK(openmx_mgpu_band_used_gpus(8)==2);
+ for(int point=0;point<8;++point) {
+   auto old=openmx_mgpu_band_scope_enter(1,8,point);
+   CHECK(dispatch()==1 && dispatch(true)==1);
+   CHECK(actual==std::vector<int>({0,1}) && device==0);
+   openmx_mgpu_band_scope_leave(old);
+ }
+ configure(4);
+ CHECK(openmx_mgpu_band_used_gpus(8)==4);
+ for(int point=0;point<8;++point) {
+   auto old=openmx_mgpu_band_scope_enter(1,8,point);
+   CHECK(dispatch()==1);
+   CHECK(actual==std::vector<int>({(point%2)*2,(point%2)*2+1}));
+   openmx_mgpu_band_scope_leave(old);
+ }
+ configure(2,1);
+ CHECK(openmx_mgpu_band_used_gpus(8)==0);
+ unsetenv("OPENMX_MGPU_BAND_SHARED");
  // Only this process's fake-device lock inodes are removed, after admission.
  for(int d=0;d<16;++d) {
    hipDeviceProp_t prop{};hipGetDeviceProperties(&prop,d);char path[128];

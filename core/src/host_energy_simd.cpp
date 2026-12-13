@@ -176,14 +176,15 @@ template<bool Store> void neutral_impl(const OpenMXEnergyNeutralPoints& s,double
     const Mask undecided=(!(r2>outer2))&&(!(r2<inner2));
     const Mask below=r<rv0;
     const Mask need_log=active&&(undecided||((!surely_beyond)&&(!below)));
-    const Vector xx=half*lane_log(r2,need_log);
+    const Vector xx=half*lane_log(r2,need_log&&(r2>zero));
+    const Vector divisor=select(r>zero,r,Vector(1.0));
     const Mask beyond=surely_beyond||(undecided&&(xmax<=xx));
     const Mask near=(!beyond)&&below;
     const Mask tab=active&&(!beyond)&&(!near);
     Vector va0=zero,dr=zero;
     if(any(active&&beyond)) {
-      va0=select(beyond,charge/r,va0);
-      if(derivative)dr=select(beyond,(negative_charge/r)/r,dr);
+      va0=select(beyond,charge/divisor,va0);
+      if(derivative)dr=select(beyond,(negative_charge/divisor)/divisor,dr);
     }
     if(any(active&&near)) {
       va0=select(near,(a*r)*r+b,va0);
@@ -192,14 +193,14 @@ template<bool Store> void neutral_impl(const OpenMXEnergyNeutralPoints& s,double
     if(any(tab)) {
       const Interpolated p=interpolate(t,select(xx>xmin,xx,xmin),tab,derivative);
       va0=select(tab,p.value,va0);
-      if(derivative)dr=select(tab,p.derivative/r,dr);
+      if(derivative)dr=select(tab,p.derivative/divisor,dr);
     }
     simd::simd_unchecked_store((wt*va0)*rho,values);
     if(Store)for(int k=0;k<n;++k)s.values[first+k]=values[k];
     else for(int k=0;k<n;++k)total+=values[k];
     if(derivative) {
       const Mask far=active&&(Vector(1.0e-14)<r);
-      const Vector d=(((wt*rho)*dr)*z2)/r;
+      const Vector d=(((wt*rho)*dr)*z2)/divisor;
       simd::simd_unchecked_store(select(far,d,zero),derivatives);
       if(Store)for(int k=0;k<n;++k)s.derivatives[first+k]=derivatives[k];
       else for(int k=0;k<n;++k)total_r-=derivatives[k];
@@ -218,7 +219,7 @@ Xc ceperley_alder(Vector den,Mask active) {
   const Vector zero(0.0);
   const Mask live=active&&(!(den<=Vector(1.0e-15)));
   const double coe=0.6203504908994;
-  const Vector rs=Vector(coe)*lane_call(den,live,[](double d){return std::pow(d,-0.3333333333333333333);});
+  const Vector rs=select(live,Vector(coe)*lane_call(den,live,[](double d){return std::pow(d,-0.3333333333333333333);}),Vector(1.0));
   const Vector tmp0=Vector(0.458165293632163)/rs;
   const Vector Ex=-tmp0;
   const Vector dEx=tmp0/rs;
@@ -269,10 +270,11 @@ void xc_shell(const OpenMXEnergyXcShell& s) {
       Vector gx=zero,gy=zero,gz=zero;
       if(any(inside)) {
         const Table t=cached_table(consts+size_t(h)*table_doubles,s.mesh[h],s.log_radii[h],s.radii[h],s.density[h]);
-        const Vector x=half*lane_log(r2,inside);
+        const Mask positive=inside&&(r2>zero);
+        const Vector x=select(positive,half*lane_log(r2,positive),Vector(-INFINITY));
         const Mask below=inside&&(x<Vector(t.xmin));   // x<xv[0]
         const Mask tab=inside&&(!below);
-        const Vector r1=Kokkos::sqrt(r2);              // sqrt(dx*dx + dy*dy + dz*dz)
+        const Vector r1=Kokkos::sqrt(select(positive,r2,Vector(1.0)));              // sqrt(dx*dx + dy*dy + dz*dz)
         Vector value=zero,slope=zero;
         if(any(tab)) {
           const Vector clamped_high=select(x<Vector(t.xmax),x,Vector(t.xmax));          // MIN(x,xmax)

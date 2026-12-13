@@ -13,6 +13,7 @@ from run_dclno_solver_retry import function
 PREFIX = r'''
 #include <assert.h>
 #include <stdio.h>
+#define openmx_gpu_node_color(node,id) (id)
 #include <stdlib.h>
 
 typedef int MPI_Comm;

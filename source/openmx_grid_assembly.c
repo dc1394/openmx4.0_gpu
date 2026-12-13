@@ -114,12 +114,19 @@ void OpenMX_Grid_Density_CPU(OpenMXGridWorkspace *grid,const OpenMXAtomicViews *
       SpinP_switch==3?"Set_Density_Grid: NC":"Set_Density_Grid: collinear",mode,rank);
   /* Use the caller's OpenMP runtime, including dynamic and nested teams. The
      core receives the actual team and never creates a second runtime team. */
-#pragma omp parallel if (omp_get_max_threads()>1)
+  int failed=0;
+  error[0]=0;
+#pragma omp parallel if (omp_get_max_threads()>1) reduction(|:failed)
   {
     char worker_error[256];
-    grid_check(openmx_core_grid_density_worker(grid,(size_t)omp_get_thread_num(),(size_t)omp_get_num_threads(),
-        time_per_atom,dtime,worker_error,sizeof(worker_error)),worker_error);
+    if (!openmx_core_grid_density_worker(grid,(size_t)omp_get_thread_num(),(size_t)omp_get_num_threads(),
+        time_per_atom,dtime,worker_error,sizeof(worker_error))){
+      failed=1;
+#pragma omp critical(openmx_grid_error)
+      if (!error[0]) snprintf(error,sizeof(error),"%s",worker_error);
+    }
   }
+  grid_check(!failed,error);
 }
 
 void OpenMX_Grid_Hamiltonian_CPU(OpenMXGridWorkspace *grid,int Cnt_kind,const OpenMXElectronicViews *electronic)
@@ -156,12 +163,19 @@ void OpenMX_Grid_Hamiltonian_CPU(OpenMXGridWorkspace *grid,int Cnt_kind,const Op
     }
   }
   grid_trace(OPENMX_ENV_SETHAM_SIMD_TRACE,"Set_Hamiltonian",mode,rank);
-#pragma omp parallel if (omp_get_max_threads()>1)
+  int failed=0;
+  error[0]=0;
+#pragma omp parallel if (omp_get_max_threads()>1) reduction(|:failed)
   {
     char worker_error[256];
-    grid_check(openmx_core_grid_hamiltonian_worker(grid,(size_t)omp_get_thread_num(),(size_t)omp_get_num_threads(),
-        worker_error,sizeof(worker_error)),worker_error);
+    if (!openmx_core_grid_hamiltonian_worker(grid,(size_t)omp_get_thread_num(),(size_t)omp_get_num_threads(),
+        worker_error,sizeof(worker_error))){
+      failed=1;
+#pragma omp critical(openmx_grid_error)
+      if (!error[0]) snprintf(error,sizeof(error),"%s",worker_error);
+    }
   }
+  grid_check(!failed,error);
 }
 
 void OpenMX_Grid_Hamiltonian_CPU_Ranges(OpenMXGridWorkspace *grid,int Cnt_kind,
@@ -207,12 +221,19 @@ void OpenMX_Grid_Hamiltonian_CPU_Ranges(OpenMXGridWorkspace *grid,int Cnt_kind,
       pairs[k].matrix[s]=matrix[s][a][h];pairs[k].potential[s]=Vpot_Grid[s];
     }
   }
-#pragma omp parallel if (omp_get_max_threads()>1)
+  int failed=0;
+  error[0]=0;
+#pragma omp parallel if (omp_get_max_threads()>1) reduction(|:failed)
   {
     char worker_error[256];
-    grid_check(openmx_core_grid_hamiltonian_worker(grid,(size_t)omp_get_thread_num(),(size_t)omp_get_num_threads(),
-        worker_error,sizeof(worker_error)),worker_error);
+    if (!openmx_core_grid_hamiltonian_worker(grid,(size_t)omp_get_thread_num(),(size_t)omp_get_num_threads(),
+        worker_error,sizeof(worker_error))){
+      failed=1;
+#pragma omp critical(openmx_grid_error)
+      if (!error[0]) snprintf(error,sizeof(error),"%s",worker_error);
+    }
   }
+  grid_check(!failed,error);
 }
 
 OpenMXGridExchange OpenMX_Grid_Exchange(OpenMXGridWorkspace *grid,int kind,

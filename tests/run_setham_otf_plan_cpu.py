@@ -42,6 +42,9 @@ prefix = r'''
 #include <stdint.h>
 #include <limits.h>
 #include <stdio.h>
+#define OpenMXGpuMalloc cudaMalloc
+#define OpenMXGpuMemcpy cudaMemcpy
+#define openmx_gpu_consume_oom() ((void)cudaGetLastError())
 #include <stdlib.h>
 #include <string.h>
 #include "openmx_env.h"

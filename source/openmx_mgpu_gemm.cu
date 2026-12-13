@@ -2,6 +2,8 @@
 #include "openmx_env.h"
 #include "openmx_mgpu_gemm.h"
 #include "openmx_gpu_runtime.h"
+#include "openmx_gpu_memory.hpp"
+#include <thread>
 #include <algorithm>
 #include <chrono>
 #include <climits>
@@ -27,9 +29,7 @@ extern "C" __attribute__((weak)) OpenMXBlasStatus openmx_gemmul8Zgemm(
 namespace {
 constexpr size_t MiB = size_t(1024)*1024;
 thread_local bool in_worker = false;
-#if !OPENMX_GPU_HIP
 thread_local unsigned staging_depth = 0;
-#endif
 thread_local openmx_mgpu_gemm_report report = {};
 
 bool product(size_t a,size_t b,size_t *out)
@@ -53,25 +53,30 @@ struct Context {
     int device;
     OpenMXGpuStream stream=nullptr;
     OpenMXBlasHandle blas=nullptr;
-#if !OPENMX_GPU_HIP
     void *staging=nullptr;
     size_t staging_bytes=0;
-#endif
     explicit Context(int id):device(id) {}
     ~Context() {
-        int saved=-1;OpenMXGpuGetDevice(&saved);OpenMXGpuSetDevice(device);
+        int saved=-1;
+        if (OpenMXGpuGetDevice(&saved)!=OPENMX_GPU_SUCCESS ||
+            OpenMXGpuSetDevice(device)!=OPENMX_GPU_SUCCESS) return;
         if(stream) OpenMXGpuStreamSynchronize(stream);
-#if !OPENMX_GPU_HIP
         if(staging) OpenMXGpuFreeHost(staging);
-#endif
         if(blas) OpenMXBlasDestroy(blas);
         if(stream) OpenMXGpuStreamDestroy(stream);
         if(saved>=0) OpenMXGpuSetDevice(saved);
     }
 };
-thread_local std::vector<std::unique_ptr<Context>> contexts;
+/* A worker thread may disappear before the input finishes. Its handles
+   remain reachable for teardown on the owning devices at the run boundary. */
+using Contexts = std::vector<std::unique_ptr<Context>>;
+openmx::gpu::ProcessCache<std::unordered_map<std::thread::id,Contexts>> registry;
+std::mutex registry_mutex;
+
 Context *context(int device)
 {
+    std::lock_guard<std::mutex> guard(registry_mutex);
+    auto &contexts = registry.value[std::this_thread::get_id()];
     for(auto &c:contexts) if(c->device==device) return c.get();
     if(OpenMXGpuSetDevice(device)!=OPENMX_GPU_SUCCESS) return nullptr;
     auto c=std::make_unique<Context>(device);
@@ -84,21 +89,13 @@ struct Worker {
     Context *ctx=nullptr;
     void *buffer=nullptr,*host=nullptr;
     size_t bytes=0;
-#if OPENMX_GPU_HIP
-    bool peer=false,used=false;
-#else
     bool peer=false,used=false,cached_host=false;
-#endif
     int cached_row=-1,cached_m=-1,cached_col=-1,cached_n=-1;
     int row=0,col=0,m=0,n=0;
 };
 struct Operation {
     int origin=-1;
-#if OPENMX_GPU_HIP
-    bool host_matrices=false,host_result=false;
-#else
     bool host_matrices=false,host_result=false,pageable=false,async_gather=true;
-#endif
     OpenMXGpuStream copy_stream=nullptr;
     OpenMXGpuEvent ready=nullptr;
     void *result=nullptr;
@@ -120,11 +117,7 @@ struct Operation {
         }
         for(auto &w:workers) {
             if(w.buffer && (OpenMXGpuSetDevice(w.ctx->device)!=OPENMX_GPU_SUCCESS || OpenMXGpuFree(w.buffer)!=OPENMX_GPU_SUCCESS)) clean=false;
-#if OPENMX_GPU_HIP
-            if(w.host && OpenMXGpuFreeHost(w.host)!=OPENMX_GPU_SUCCESS) clean=false;
-#else
             if(w.host && !w.cached_host && OpenMXGpuFreeHost(w.host)!=OPENMX_GPU_SUCCESS) clean=false;
-#endif
             w.buffer=w.host=nullptr;
         }
         if(OpenMXGpuSetDevice(origin)!=OPENMX_GPU_SUCCESS) clean=false;
@@ -156,14 +149,12 @@ bool input_copy(Operation &op,Worker &w,void *dst,const void *src,size_t spitch,
 {
     if(OpenMXGpuSetDevice(w.ctx->device)!=OPENMX_GPU_SUCCESS) return false;
     if(op.host_matrices) {
-#if !OPENMX_GPU_HIP
         if(op.pageable) {
             if(OpenMXGpuMemcpy2DAsync(dst,width,src,spitch,width,height,OPENMX_GPU_COPY_HOST_TO_DEVICE,w.ctx->stream)!=OPENMX_GPU_SUCCESS)
                 return false;
             ++report.host_transfers;return true;
         }
         #pragma omp parallel for schedule(static) if(width*height>16*MiB)
-#endif
         for(size_t j=0;j<height;++j)
             std::memcpy(static_cast<char *>(host)+j*width,static_cast<const char *>(src)+j*spitch,width);
         if(OpenMXGpuMemcpyAsync(dst,host,width*height,OPENMX_GPU_COPY_HOST_TO_DEVICE,w.ctx->stream)!=OPENMX_GPU_SUCCESS) return false;
@@ -186,24 +177,18 @@ bool output_copy(Operation &op,Worker &w,void *dst,size_t dpitch,const void *src
 {
     if(OpenMXGpuSetDevice(w.ctx->device)!=OPENMX_GPU_SUCCESS) return false;
     if(op.host_result) {
-#if !OPENMX_GPU_HIP
         if(op.pageable) {
             if(OpenMXGpuMemcpy2DAsync(dst,dpitch,src,width,width,height,OPENMX_GPU_COPY_DEVICE_TO_HOST,w.ctx->stream)!=OPENMX_GPU_SUCCESS)
                 return false;
             ++report.host_transfers;return true;
         }
-#endif
         if(OpenMXGpuMemcpyAsync(host,src,width*height,OPENMX_GPU_COPY_DEVICE_TO_HOST,w.ctx->stream)!=OPENMX_GPU_SUCCESS)
             return false;
-#if !OPENMX_GPU_HIP
         // Queue every device's download before waiting on any of them. The
         // pinned output tile remains private until the wave's completion loop.
         if(op.async_gather) {++report.host_transfers;return true;}
-#endif
         if(OpenMXGpuStreamSynchronize(w.ctx->stream)!=OPENMX_GPU_SUCCESS) return false;
-#if !OPENMX_GPU_HIP
         #pragma omp parallel for schedule(static) if(width*height>16*MiB)
-#endif
         for(size_t j=0;j<height;++j)
             std::memcpy(static_cast<char *>(dst)+j*dpitch,static_cast<const char *>(host)+j*width,width);
         ++report.host_transfers;return true;
@@ -305,10 +290,8 @@ template<class T> int gemm(OpenMXBlasHandle handle,int ngpu,const int *devices,O
     }
     Operation op;
     op.host_matrices=host_matrices;
-#if !OPENMX_GPU_HIP
     op.pageable=host_matrices && openmx_env_flag_at(OPENMX_ENV_MGPU_GEMM_PAGEABLE, 0);
     op.async_gather=openmx_env_flag_at(OPENMX_ENV_MGPU_GEMM_ASYNC_GATHER, 1)!=0;
-#endif
     if(OpenMXGpuGetDevice(&op.origin)!=OPENMX_GPU_SUCCESS) {report.reason="current device unavailable";return 0;}
     auto finish=[&](int handled,const char *reason) {
         op.cleanup();
@@ -420,7 +403,6 @@ template<class T> int gemm(OpenMXBlasHandle handle,int ngpu,const int *devices,O
     const size_t tile_rows=(size_t(m)+tile_m-1)/tile_m,tile_cols=(size_t(n)+tile_n-1)/tile_n;
     if(tile_rows*tile_cols<size_t(ngpu)) return finish(0,"too few output tiles");
     bool column_tiles=false;
-#if !OPENMX_GPU_HIP
     if(host_matrices) {
         // Each worker retains its last A row and B column. With round-robin
         // workers, the fast tile index is reused only when its count divides
@@ -435,7 +417,6 @@ template<class T> int gemm(OpenMXBlasHandle handle,int ngpu,const int *devices,O
         column_tiles=order && std::strcmp(order,"column")==0 ? true :
             order && std::strcmp(order,"row")==0 ? false : col_cost<row_cost;
     }
-#endif
     report.transaction_bytes=result_bytes;report.worker_bytes=worker_bytes;
     if(OpenMXGpuSetDevice(op.origin)!=OPENMX_GPU_SUCCESS) return finish(0,"origin device selection failed");
     if(OpenMXGpuStreamCreateWithFlags(&op.copy_stream,OPENMX_GPU_STREAM_NONBLOCKING)!=OPENMX_GPU_SUCCESS ||
@@ -446,9 +427,6 @@ template<class T> int gemm(OpenMXBlasHandle handle,int ngpu,const int *devices,O
         if(OpenMXGpuSetDevice(w.ctx->device)!=OPENMX_GPU_SUCCESS || !available(worker_bytes,reserve) ||
            OpenMXGpuMalloc(&w.buffer,worker_bytes)!=OPENMX_GPU_SUCCESS) return finish(0,"worker allocation failed");
         w.bytes=worker_bytes;
-#if OPENMX_GPU_HIP
-        if((!w.peer || op.host_result) && OpenMXGpuHostAlloc(&w.host,worker_bytes,OPENMX_GPU_HOST_ALLOC_PORTABLE)!=OPENMX_GPU_SUCCESS)
-#else
         if((!w.peer || op.host_result) && !op.pageable) {
             if(staging_depth && host_matrices) {
                 /* Reuse registration only inside an explicitly bounded host
@@ -462,16 +440,13 @@ template<class T> int gemm(OpenMXBlasHandle handle,int ngpu,const int *devices,O
                 }
                 if(!ctx.staging) {
                     if(OpenMXGpuHostAlloc(&ctx.staging,worker_bytes,OPENMX_GPU_HOST_ALLOC_PORTABLE)!=OPENMX_GPU_SUCCESS)
-#endif
                         return finish(0,"pinned staging allocation failed");
-#if !OPENMX_GPU_HIP
                     ctx.staging_bytes=worker_bytes;
                 }
                 w.host=ctx.staging;w.cached_host=true;
             } else if(OpenMXGpuHostAlloc(&w.host,worker_bytes,OPENMX_GPU_HOST_ALLOC_PORTABLE)!=OPENMX_GPU_SUCCESS)
                 return finish(0,"pinned staging allocation failed");
         }
-#endif
         if(OpenMXGpuStreamWaitEvent(w.ctx->stream,op.ready,0)!=OPENMX_GPU_SUCCESS ||
            OpenMXBlasSetPointerMode(w.ctx->blas,OPENMX_BLAS_POINTER_HOST)!=OPENMX_BLAS_SUCCESS ||
            OpenMXBlasSetMathMode(w.ctx->blas,math_mode)!=OPENMX_BLAS_SUCCESS ||
@@ -528,7 +503,6 @@ template<class T> int gemm(OpenMXBlasHandle handle,int ngpu,const int *devices,O
             Worker &w=op.workers[i];
             if(OpenMXGpuSetDevice(w.ctx->device)!=OPENMX_GPU_SUCCESS || OpenMXGpuStreamSynchronize(w.ctx->stream)!=OPENMX_GPU_SUCCESS)
                 return finish(0,"worker synchronization failed before commit");
-#if !OPENMX_GPU_HIP
             if(op.host_result && !op.pageable && op.async_gather) {
                 // Each stream has finished its copy into this worker's pinned
                 // tile. Scatter it while other devices continue downloading;
@@ -539,7 +513,6 @@ template<class T> int gemm(OpenMXBlasHandle handle,int ngpu,const int *devices,O
                 for(int j=0;j<w.n;++j)
                     std::memcpy(dst+size_t(j)*m,hc+size_t(j)*w.m,size_t(w.m)*sizeof(T));
             }
-#endif
         }
     }
     if(OpenMXGpuSetDevice(op.origin)!=OPENMX_GPU_SUCCESS || OpenMXGpuStreamSynchronize(op.copy_stream)!=OPENMX_GPU_SUCCESS)
@@ -547,9 +520,7 @@ template<class T> int gemm(OpenMXBlasHandle handle,int ngpu,const int *devices,O
     // The only write to caller C. Preserve all padding and make beta retries
     // unambiguous by treating every commit error as handled, never declined.
     if(host_matrices) {
-#if !OPENMX_GPU_HIP
         #pragma omp parallel for schedule(static) if(result_bytes>16*MiB)
-#endif
         for(int j=0;j<n;++j)
             std::memcpy(c+size_t(j)*ldc,static_cast<T *>(op.result)+size_t(j)*m,size_t(m)*sizeof(T));
     } else if(OpenMXGpuMemcpy2DAsync(c,size_t(ldc)*sizeof(T),op.result,size_t(m)*sizeof(T),size_t(m)*sizeof(T),n,
@@ -562,19 +533,28 @@ template<class T> int gemm(OpenMXBlasHandle handle,int ngpu,const int *devices,O
 
 extern "C" int openmx_mgpuGemmInWorker(void) { return in_worker?1:0; }
 extern "C" void openmx_mgpuGemmLastReport(openmx_mgpu_gemm_report *out) { if(out) *out=report; }
-extern "C" void openmx_mgpuGemmRelease(void) { if(!in_worker) contexts.clear(); }
-#if !OPENMX_GPU_HIP
+extern "C" void openmx_mgpuGemmRelease(void) {
+    if (in_worker) return;
+    std::lock_guard<std::mutex> guard(registry_mutex);
+    registry.value.erase(std::this_thread::get_id());
+}
+extern "C" void openmx_mgpuGemmReleaseAll(void) {
+    std::lock_guard<std::mutex> guard(registry_mutex);
+    registry.value.clear();
+}
 extern "C" void openmx_mgpuGemmStagingBegin(void) { ++staging_depth; }
 extern "C" void openmx_mgpuGemmStagingEnd(void) {
     if(!staging_depth || --staging_depth) return;
-    for(auto &ctx:contexts) if(ctx->staging) {
+    std::lock_guard<std::mutex> guard(registry_mutex);
+    auto it = registry.value.find(std::this_thread::get_id());
+    if (it == registry.value.end()) return;
+    for(auto &ctx:it->second) if(ctx->staging) {
         /* Try has synchronized every worker before returning. */
         if(OpenMXGpuFreeHost(ctx->staging)==OPENMX_GPU_SUCCESS) {
             ctx->staging=nullptr;ctx->staging_bytes=0;
         }
     }
 }
-#endif
 extern "C" int openmx_mgpuDgemmHostTry(int ngpu,const int *devices,OpenMXBlasOperation ta,
     OpenMXBlasOperation tb,int m,int n,int k,const double *alpha,const double *a,int lda,const double *b,int ldb,
     const double *beta,double *c,int ldc,OpenMXBlasStatus *status)
@@ -603,7 +583,6 @@ extern "C" int openmx_mgpuZgemmTry(OpenMXBlasHandle h,int ngpu,const int *device
     try {return gemm(h,ngpu,devices,ta,tb,m,n,k,alpha,a,lda,b,ldb,beta,c,ldc,status);}
     catch(const std::bad_alloc &) {report.reason="host metadata allocation failed";if(status)*status=OPENMX_BLAS_SUCCESS;return 0;}
 }
-#if !OPENMX_GPU_HIP
 
 namespace {
 struct RefineWorkspace {
@@ -715,8 +694,8 @@ template<class T> struct ResidentRefine:RefineWorkspace {
                           &beta,da,n)!=OPENMX_BLAS_SUCCESS) return 1;
             OpenMXBlasStatus status;
             if constexpr(std::is_same_v<T,double>)
-                status=cublasDaxpy(w.ctx->blas,int(count),&alpha,da,1,dx+offset,1);
-            else status=cublasZaxpy(w.ctx->blas,int(count),&alpha,da,1,dx+offset,1);
+                status=OpenMXBlasDaxpy(w.ctx->blas,int(count),&alpha,da,1,dx+offset,1);
+            else status=OpenMXBlasZaxpy(w.ctx->blas,int(count),&alpha,da,1,dx+offset,1);
             if(status!=OPENMX_BLAS_SUCCESS) return 1;
         }
         for(auto &w:workers) {
@@ -780,4 +759,3 @@ extern "C" int openmx_mgpuRefineRelease(void *p) {
     delete workspace;
     return error;
 }
-#endif

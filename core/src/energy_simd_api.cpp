@@ -1,12 +1,22 @@
 #include "openmx_core_energy_simd.h"
 #include "host_energy_kernels.hpp"
+#include <cmath>
+#include <cstdint>
+
+namespace {
+bool valid_table(int n,const double* log_r,const double* r) {
+  return n>=6 && log_r && r && std::isfinite(log_r[0]) && std::isfinite(log_r[n-1]) &&
+         log_r[n-1]>log_r[0] && std::isfinite(log_r[n-1]-log_r[0]) &&
+         r[2]<r[3] && r[3]<r[4] && r[4]>0 && r[4]<r[5] && std::isfinite(r[5]);
+}
+}
 
 extern "C" int openmx_core_energy_neutral_points(const OpenMXEnergyNeutralPoints* s,int mode) {
   const auto* kernels=openmx::core::host::openmx_host_energy_kernels(mode);
   if(!kernels || !s || s->count<0)return 0;
   if(!s->count)return 1;
   // The extrapolation inside the first mesh point reads radii[2..5].
-  if(s->mesh<6 || !s->log_radii || !s->radii || !s->hartree)return 0;
+  if(!valid_table(s->mesh,s->log_radii,s->radii) || !s->hartree)return 0;
   if(!s->x || !s->y || !s->z || !s->density || !s->weight || !s->values)return 0;
   if(s->derivative && !s->derivatives)return 0;
   kernels->neutral_points(*s);
@@ -16,7 +26,7 @@ extern "C" int openmx_core_energy_neutral_sum(const OpenMXEnergyNeutralPoints* s
   const auto* kernels=openmx::core::host::openmx_host_energy_kernels(mode);
   if(!kernels || !s || s->count<0 || !sum || (s->derivative && !sumr))return 0;
   if(!s->count)return 1;
-  if(s->mesh<6 || !s->log_radii || !s->radii || !s->hartree)return 0;
+  if(!valid_table(s->mesh,s->log_radii,s->radii) || !s->hartree)return 0;
   if(!s->x || !s->y || !s->z || !s->density || !s->weight)return 0;
   kernels->neutral_sum(*s,sum,sumr);
   return 1;
@@ -32,10 +42,10 @@ extern "C" int openmx_core_energy_xc_shell(const OpenMXEnergyXcShell* s,int mode
   if(!s->den0 || !s->sumt || !s->sum_gx || !s->sum_gy || !s->sum_gz)return 0;
   if(!s->nx || !s->ny || !s->nz || !s->cutoff2 || !s->mesh || !s->log_radii || !s->radii || !s->density)return 0;
   for(int h=0;h<s->neighbors;++h)
-    if(s->mesh[h]<6 || !s->log_radii[h] || !s->radii[h] || !s->density[h])return 0;
+    if(!valid_table(s->mesh[h],s->log_radii[h],s->radii[h]) || !s->density[h])return 0;
   if(!s->scratch || s->scratch_count<openmx_core_energy_xc_shell_scratch(s->neighbors))return 0;
   if(!s->points)return 1;
-  if(!s->lebedev || s->lebedev_stride<4)return 0;
+  if(!s->lebedev || s->lebedev_stride<4 || size_t(s->points)>PTRDIFF_MAX/sizeof(double)/s->lebedev_stride)return 0;
   kernels->xc_shell(*s);
   return 1;
 }

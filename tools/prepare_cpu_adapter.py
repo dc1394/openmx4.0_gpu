@@ -34,6 +34,54 @@ UNAVAILABLE_ZERO = {
 }
 
 
+# Tokenize the flat C export boundary, skipping directives, comments and
+# literal contents. In particular a ')' in a comment, a function-try-block,
+# or an export mentioned in sample code must not change the CPU ABI.
+_TOKEN = re.compile(
+    r'(?P<skip>\s+|//[^\n]*|/\*[\s\S]*?\*/|\#(?:\\\n|[^\n])*)'
+    r'|(?P<string>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+    r'|\w+|::|\.\.\.|.', re.DOTALL)
+
+
+def exports(source):
+    tokens = [t.group() for t in _TOKEN.finditer(source) if t.lastgroup != 'skip']
+
+    def after_group(i):
+        depth = 0
+        for j in range(i, len(tokens)):
+            depth += (tokens[j] == '(') - (tokens[j] == ')')
+            if not depth:
+                return j + 1
+        raise ValueError('unbalanced argument list in C export')
+
+    for start, token in enumerate(tokens):
+        if token != 'extern' or tokens[start+1:start+2] != ['"C"']:
+            continue
+        i = start + 2
+        while tokens[i] == '__attribute__':
+            i = after_group(i + 1)
+        begin = i
+        while i < len(tokens) and tokens[i] not in ('(', '{', ';'):
+            i += 1
+        if i >= len(tokens) or tokens[i] != '(' or i < begin + 2:
+            continue
+        name = tokens[i-1]
+        kind = ' '.join(tokens[begin:i-1]).replace(' :: ', '::').replace(' *', '*')
+        end = after_group(i)
+        body = end
+        if tokens[body:body+1] == ['noexcept']:
+            body += 1
+            if tokens[body:body+1] == ['(']:
+                body = after_group(body)
+        if tokens[body:body+1] == ['try']:
+            body += 1
+        if tokens[body:body+1] != ['{']:
+            continue
+        args = tokens[i+1:end-1]
+        signature = 'extern "C" ' + ' '.join(tokens[begin:body-(tokens[body-1] == 'try')])
+        yield kind, name, args, signature
+
+
 def prepare(paths):
     result = ['// Generated from the canonical native GPU C interfaces.\n',
               '#include <cstddef>\n#include <cstdint>\n#include <cstring>\n',
@@ -43,27 +91,10 @@ def prepare(paths):
               '#include "openmx_gpu_dm.h"\n']
     seen = set()
     for path in paths:
-        source = path.read_text()
-        # Export declarations are flat C interfaces; argument lists may contain
-        # callback types, so balance parentheses instead of stopping at the first.
-        for match in re.finditer(r'extern\s+"C"\s+(?!__attribute__)([\w :]+?)(\s*\*\s*|\s+)(\w+)\s*\(', source):
-            kind = match.group(1).strip() + ('*' if '*' in match.group(2) else '')
-            name = match.group(3)
-            start = match.end()
-            end, level = start, 1
-            while level:
-                if source[end] == '(':
-                    level += 1
-                elif source[end] == ')':
-                    level -= 1
-                end += 1
-            # A backend conditional may select the implementation body after
-            # the common signature. Only the signature is needed by the host.
-            body_start = re.match(r'(?:\s|\#[^\n]*\n|//[^\n]*\n|/\*[\s\S]*?\*/)*\{', source[end:])
-            if not body_start or name in seen:
+        for kind, name, args, signature in exports(path.read_text()):
+            if name in seen:
                 continue
             seen.add(name)
-            signature = source[match.start():end]
             if kind == 'void':
                 body = ''
             elif '*' in kind:
@@ -82,7 +113,9 @@ def prepare(paths):
                 elif name in UNAVAILABLE_ZERO:
                     body = 'return 0;'
                 elif name == 'openmx_mgpuRefineRelease':
-                    body = 'return p != nullptr;'
+                    if len(args) != 3 or args[:2] != ['void', '*'] or not args[2].isidentifier():
+                        raise ValueError(f'unexpected release signature: {signature}')
+                    body = f'return {args[2]} != nullptr;'
                 else:
                     raise ValueError(f'unknown device status convention: {name}')
             elif kind in ('long long', 'size_t', 'std::size_t'):
@@ -90,6 +123,11 @@ def prepare(paths):
             else:
                 raise ValueError(f'unsupported accelerator return type: {kind} {name}')
             result.append(signature + ' { ' + body + ' }\n')
+    missing = (UNAVAILABLE_ZERO | UNAVAILABLE_STATUS | {
+        'openmx_mgpuRefineRelease', 'openmx_gemmul8Dgemm', 'openmx_gemmul8Zgemm',
+        'openmx_gemmul8DgemmFixedOwned'}) - seen
+    if missing:
+        raise ValueError(f'missing CPU accelerator exports: {sorted(missing)}')
     if len(seen) < 40:
         raise ValueError(f'incomplete CPU accelerator boundary: {len(seen)} functions')
     return ''.join(result)

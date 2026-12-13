@@ -43,8 +43,8 @@
 
 static void allocate_arrays();
 static void free_arrays();
-static void read_input(char *file);
-static void generate_input_files(char *file, int iter);
+static int read_input(char *file);
+static int generate_input_files(char *file, int iter);
 static void Calc_NEB_Gradients(double ***neb_atom_coordinates);
 static void Update_Coordinates(int iter, double ***neb_atom_coordinates);
 static void Make_XYZ_File(char fname[YOUSO10], double ***neb_atom_coordinates);
@@ -78,7 +78,15 @@ int PN;
 
 
 
-void neb(int argc, char *argv[], OpenMXCoreContext *core)
+/* All images complete one solve per wave, on different communicators.
+   Propagate any error to the parent before exchanging coordinates. */
+static int neb_failed(int local)
+{
+  int failed=1;
+  return MPI_Allreduce(&local,&failed,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD1)!=MPI_SUCCESS || failed;
+}
+
+int neb(int argc, char *argv[], OpenMXCoreContext *core)
 { 
   int iter,index_images;
   int po,i,j,k,p,h;
@@ -123,9 +131,7 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 
   if (argc==1){
     printf("\nCould not find an input file.\n\n");
-    openmx_core_finish(core);
-    MPI_Finalize(); 
-    return;
+    return EXIT_FAILURE;
   } 
 
   /****************************************************
@@ -148,7 +154,8 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
                   read the input file 
   ****************************************************/
 
-  read_input(argv[1]);
+  if (strlen(argv[1])+16>=sizeof(fname_original)) return EXIT_FAILURE;
+  if (neb_failed(read_input(argv[1]))) return EXIT_FAILURE;
 
   fnjoint(filepath,filename,fileXYZ);
   fnjoint(filepath,filename,fileMD);
@@ -264,7 +271,7 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 
 	/* generate input files */
 
-	generate_input_files(fname_original,1);
+	if (generate_input_files(fname_original,1)) return EXIT_FAILURE;
 
 	/* In case of parallel2_flag==1 */
      
@@ -278,8 +285,8 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 	  sprintf(fname1,"%s_%i",fname_original,index_images);
 	  argv[1] = fname1;
 	
-	  neb_run( core,argv,MPI_CommWD2[myworld2],index_images,neb_atom_coordinates,
-		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB );
+	  if (neb_failed(neb_run(core,argv,MPI_CommWD2[myworld2],index_images,neb_atom_coordinates,
+		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
 	
 	  /* find a representative ID in the top world for ID=0 in the world2 */
       
@@ -322,15 +329,15 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 	  index_images = 0;
 	  sprintf(fname1,"%s_%i",fname_original,index_images);
 	  argv[1] = fname1;
-	  neb_run( core,argv,MPI_COMM_WORLD1,index_images,neb_atom_coordinates,
-		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB );
+	  if (neb_failed(neb_run(core,argv,MPI_COMM_WORLD1,index_images,neb_atom_coordinates,
+		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
 
 	  /* SCF calculation of a terminal with the index of (NEB_Num_Images + 1) */
 	  index_images = NEB_Num_Images + 1;
 	  sprintf(fname1,"%s_%i",fname_original,index_images);
 	  argv[1] = fname1;
-	  neb_run( core,argv,MPI_COMM_WORLD1,index_images,neb_atom_coordinates,
-		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB );
+	  if (neb_failed(neb_run(core,argv,MPI_COMM_WORLD1,index_images,neb_atom_coordinates,
+		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
 	}
 
         // save *_0_rst/*.neb.utot in binary mode
@@ -371,7 +378,7 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
       
 	/* generate input files */
 
-	generate_input_files(fname_original,iter);
+	if (generate_input_files(fname_original,iter)) return EXIT_FAILURE;
       
 	/* In case of parallel1_mode==1 */
       
@@ -380,8 +387,8 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 	  sprintf(fname1,"%s_%i",fname_original,myworld1+1);
 	  argv[1] = fname1;
 	  dtime(&flatstime);
-	  neb_run( core,argv,MPI_CommWD1[myworld1],myworld1+1,neb_atom_coordinates,
-		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB );
+	  if (neb_failed(neb_run(core,argv,MPI_CommWD1[myworld1],myworld1+1,neb_atom_coordinates,
+		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
 	  dtime(&flatetime);
 	  sumtime += (flatetime-flatstime);	
 	  /* MPI: All_Grid_Origin */
@@ -441,8 +448,8 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 	    
 	    sprintf(fname1,"%s_%i",fname_original,p);
 	    argv[1] = fname1;
-	    neb_run( core,argv,MPI_COMM_WORLD1,p,neb_atom_coordinates,
-		     WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB );
+	    if (neb_failed(neb_run(core,argv,MPI_COMM_WORLD1,p,neb_atom_coordinates,
+		     WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
 	    
 	    /* store Grid_Origin */
 	    All_Grid_Origin[p][1] = Grid_Origin[1];
@@ -526,10 +533,7 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
      leak_detect_check();
 #endif
 
-      openmx_core_finish(core);
-
-      MPI_Finalize();
-      return;
+      return EXIT_SUCCESS;
 
     } /* if ( NEB_Num_Images<=numprocs || numprocs==1 ) */
 
@@ -619,7 +623,7 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 	
 	/* generate input files */
 
-	generate_input_files(fname_original,1);
+	if (generate_input_files(fname_original,1)) return EXIT_FAILURE;
 	
 	/* In case of parallel2_flag==1 */
     
@@ -633,8 +637,8 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 	  sprintf(fname1,"%s_%i",fname_original,index_images);
 	  argv[1] = fname1;
       
-	  neb_run( core,argv,MPI_CommWD2[myworld2],index_images,neb_atom_coordinates,
-		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB );
+	  if (neb_failed(neb_run(core,argv,MPI_CommWD2[myworld2],index_images,neb_atom_coordinates,
+		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
 
 	  /* find a representative ID in the top world for ID=0 in the world2 */
       
@@ -727,7 +731,7 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 
 	/* generate input files */
 	
-	generate_input_files(fname_original,iter);
+	if (generate_input_files(fname_original,iter)) return EXIT_FAILURE;
 	
 	for(h=1;h<=g;h++){
 	  if(h==g && g==syou+1){
@@ -738,8 +742,8 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 	  }
 	  argv[1] = fname1;
 	  if((h==g) && (g==syou+1)){
-	    neb_run( core,argv,MPI_CommWD3[myworld3],myworld3+1+(h-1)*numprocs,neb_atom_coordinates,
-		     WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB );
+	    if (neb_failed(neb_run(core,argv,MPI_CommWD3[myworld3],myworld3+1+(h-1)*numprocs,neb_atom_coordinates,
+		     WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
 	    
 	    if (myid3==Host_ID){
 	      Tmp_Grid_Origin[myworld3+1+(h-1)*numprocs][1] = Grid_Origin[1];
@@ -748,8 +752,8 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 	    }
 	  }
 	  else{
-	    neb_run( core,argv,MPI_CommWD1[myworld1],myworld1+1+(h-1)*numprocs,neb_atom_coordinates,
-		     WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB );
+	    if (neb_failed(neb_run(core,argv,MPI_CommWD1[myworld1],myworld1+1+(h-1)*numprocs,neb_atom_coordinates,
+		     WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
 	    
 	    if(h==1){
 	      for (i=0; i<=(NEB_Num_Images+1); i++){
@@ -902,10 +906,7 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
      leak_detect_check();
 #endif
 
-      openmx_core_finish(core);
-
-      MPI_Finalize();
-      return;
+      return EXIT_SUCCESS;
     } 
 
   } /* if (PN==0) */
@@ -932,10 +933,7 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 
       if (myid==Host_ID) printf("PN is larger than the number of MPI processes.\n");
 
-      openmx_core_finish(core);
-
-      MPI_Finalize();
-      return;
+      return EXIT_FAILURE;
     }
     
     parallel1_flag = 1; 
@@ -1006,7 +1004,7 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 
       /* generate input files */
 
-      generate_input_files(fname_original,1);
+      if (generate_input_files(fname_original,1)) return EXIT_FAILURE;
 
       /***********************************
                 if (PN==1)
@@ -1022,8 +1020,8 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 	  sprintf(fname1,"%s_%i",fname_original,index_images);
 	  argv[1] = fname1;
 
-          neb_run( core,argv,MPI_COMM_WORLD1,index_images,neb_atom_coordinates,
-    	           WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB );
+          if (neb_failed(neb_run(core,argv,MPI_COMM_WORLD1,index_images,neb_atom_coordinates,
+                   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
 	}
       }
 
@@ -1041,8 +1039,8 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 	sprintf(fname1,"%s_%i",fname_original,index_images);
 	argv[1] = fname1;
       
-	neb_run( core,argv,MPI_CommWD2[myworld2],index_images,neb_atom_coordinates,
-		 WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB );
+	if (neb_failed(neb_run(core,argv,MPI_CommWD2[myworld2],index_images,neb_atom_coordinates,
+		 WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
 
 	/* find a representative ID in the top world for ID=0 in the world2 */
       
@@ -1138,7 +1136,7 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 
       /* generate input files */
 	
-      generate_input_files(fname_original,iter);
+      if (generate_input_files(fname_original,iter)) return EXIT_FAILURE;
       
       for (h=1; h<=g; h++){
 
@@ -1153,8 +1151,8 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 
 	if ( h==g && g==(syou+1) ){
 
-	  neb_run( core,argv,MPI_CommWD3[myworld3],myworld3+1+(h-1)*PN,neb_atom_coordinates,
-		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB );
+	  if (neb_failed(neb_run(core,argv,MPI_CommWD3[myworld3],myworld3+1+(h-1)*PN,neb_atom_coordinates,
+		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
 	  
 	  if (myid3==Host_ID){
 	    Tmp_Grid_Origin[myworld3+1+(h-1)*PN][1] = Grid_Origin[1];
@@ -1165,8 +1163,8 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
 
 	else{
 
-	  neb_run( core,argv,MPI_CommWD1[myworld1],myworld1+1+(h-1)*PN,neb_atom_coordinates,
-		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB );
+	  if (neb_failed(neb_run(core,argv,MPI_CommWD1[myworld1],myworld1+1+(h-1)*PN,neb_atom_coordinates,
+		   WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
 
 	  if(h==1){
 	    for (i=0; i<=(NEB_Num_Images+1); i++){
@@ -1318,10 +1316,7 @@ void neb(int argc, char *argv[], OpenMXCoreContext *core)
      leak_detect_check();
 #endif
 
-    openmx_core_finish(core);
-
-    MPI_Finalize();
-    return;
+    return EXIT_SUCCESS;
   }
 }
 
@@ -2644,7 +2639,7 @@ void Calc_NEB_Gradients(double ***neb_atom_coordinates)
 
 
 
-void generate_input_files(char *file, int iter)
+int generate_input_files(char *file, int iter)
 {
   int i,p,Gc_AN,c,n1,k;
   int restart_flag,fixed_flag;
@@ -2667,13 +2662,15 @@ void generate_input_files(char *file, int iter)
 
   /* get system.name */
 
-  if (input_open(file)==0){
-    MPI_Finalize(); 
-    exit(0);
+  int opened=input_open(file);
+  if (neb_failed(!opened)) {
+    if (opened) input_close();
+    return EXIT_FAILURE;
   }
+  int failed=0;
 
-  input_string("System.CurrrentDirectory",filepath,"./");
-  input_string("System.Name",filename,"default");
+  input_string_n("System.CurrrentDirectory",filepath,sizeof(filepath),"./");
+  input_string_n("System.Name",filename,sizeof(filename),"default");
 
   input_close();
 
@@ -2694,11 +2691,12 @@ void generate_input_files(char *file, int iter)
 
       sprintf(fname1,"%s_%i",file,p);
       fp1 = fopen(fname1,"w");
-      fseek(fp1,0,SEEK_END);
+      if (!fp1) { failed=1; break; }
 
       /* the original input file */    
 
       fp2 = fopen(file,"r");
+      if (!fp2) { fclose(fp1); failed=1; break; }
 
       if (fp2!=NULL){
 
@@ -2877,18 +2875,17 @@ void generate_input_files(char *file, int iter)
       }
 
       /* fclose */
-      fclose(fp1); 
+      if (fclose(fp1)) { failed=1; break; }
 
     } /* p */
   } /* if (myid==Host_ID) */
 
-  MPI_Barrier(MPI_COMM_WORLD1);
-
+  return neb_failed(failed);
 }
 
 
 
-void read_input(char *file)
+int read_input(char *file)
 {
   int i,j,k,p;
   int SpinP_switch;
@@ -2918,13 +2915,10 @@ void read_input(char *file)
 
   /* open the input file */
 
-  if (input_open(file)==0){
-    MPI_Finalize(); 
-    exit(0);
-  }
+  if (!input_open(file)) return EXIT_FAILURE;
 
-  input_string("System.CurrrentDirectory",filepath,"./");
-  input_string("System.Name",filename,"default");
+  input_string_n("System.CurrrentDirectory",filepath,sizeof(filepath),"./");
+  input_string_n("System.Name",filename,sizeof(filename),"default");
   sprintf(system_name,"%s",filename);
 
   /**************************************************************
@@ -2947,7 +2941,11 @@ void read_input(char *file)
 
   input_int("MD.Opt.DIIS.History",&M_GDIIS_HISTORY,3);
 
-  /* allocate arrays */
+  if (atomnum<1 || SpeciesNum<1 || NEB_Num_Images<1 || MD_IterNumber<1 ||
+      PN<0 || M_GDIIS_HISTORY<1 || strlen(filepath)+strlen(filename)+32>=YOUSO10) {
+    input_close();
+    return EXIT_FAILURE;
+  }
   allocate_arrays();
 
   /*********************************************************
@@ -2972,8 +2970,8 @@ void read_input(char *file)
       if (myid==Host_ID){
         printf("Format error for Atoms.Unitvectors\n");
       }
-      MPI_Finalize();
-      exit(0);
+      input_close();
+      return EXIT_FAILURE;
     }
 
     /* Ang to AU */
@@ -2990,8 +2988,8 @@ void read_input(char *file)
     if (myid==Host_ID){
       printf("A common unit cell for two terminal structures has to be specified.\n");fflush(stdout);
     }
-    MPI_Finalize();
-    exit(0);
+    input_close();
+      return EXIT_FAILURE;
   }  
 
   /* scf.fixed.grid */
@@ -3075,8 +3073,8 @@ void read_input(char *file)
         if (myid==Host_ID){
    	  printf("Format error of the sequential number %i in <Atoms.SpeciesAndCoordinates\n",j);
 	}
-        MPI_Finalize();
-        exit(0);
+        input_close();
+      return EXIT_FAILURE;
       }
 
     }
@@ -3088,8 +3086,8 @@ void read_input(char *file)
         printf("Format error for Atoms.SpeciesAndCoordinates\n");fflush(stdout);
       }
 
-      MPI_Finalize();
-      exit(0);
+      input_close();
+      return EXIT_FAILURE;
     }
 
     /* Ang to AU */
@@ -3227,8 +3225,8 @@ void read_input(char *file)
         if (myid==Host_ID){
   	  printf("Format error of the sequential number %i in <NEB.Atoms.SpeciesAndCoordinates\n",j);
 	}
-        MPI_Finalize();
-        exit(0);
+        input_close();
+      return EXIT_FAILURE;
       }
 
     }
@@ -3239,8 +3237,8 @@ void read_input(char *file)
       if (myid==Host_ID){
         printf("Format error for NEB.Atoms.SpeciesAndCoordinates\n");
       }
-      MPI_Finalize();
-      exit(0);
+      input_close();
+      return EXIT_FAILURE;
     }
 
     /* Ang to AU */
@@ -3388,8 +3386,8 @@ void read_input(char *file)
 	    if (myid==Host_ID){
 	      printf("Format error of the sequential number %i in <NEB%i.Atoms.SpeciesAndCoordinates\n",j,p);
 	    }
-	    MPI_Finalize();
-	    exit(0);
+	    input_close();
+      return EXIT_FAILURE;
 	  }
         }
 
@@ -3401,8 +3399,8 @@ void read_input(char *file)
 	  if (myid==Host_ID){
 	    printf("Format error for NEB%d.Atoms.SpeciesAndCoordinates\n",p);
 	  }
-	  MPI_Finalize();
-	  exit(0);
+	  input_close();
+      return EXIT_FAILURE;
 	}
 
 	/* Added by N. Yamaguchi ***/
@@ -3535,15 +3533,15 @@ void read_input(char *file)
       if (myid==Host_ID){
         printf("Format error for MD.Fixed.XYZ\n");
       }
-      MPI_Finalize();
-      exit(0);
+      input_close();
+      return EXIT_FAILURE;
     }
   }
 
   /* close the input file */
 
   input_close();
-
+  return EXIT_SUCCESS;
 }
 
 
@@ -3565,8 +3563,7 @@ void allocate_arrays()
   for (i=0; i<(NEB_Num_Images+2); i++){
     tmp_neb_atom_coordinates[i] = (double**)malloc(sizeof(double*)*(atomnum+1));
     for (j=0; j<(atomnum+1); j++){
-      tmp_neb_atom_coordinates[i][j] = (double*)malloc(sizeof(double)*20);
-      for (k=0; k<20; k++) neb_atom_coordinates[i][j][k] = 0.0;
+      tmp_neb_atom_coordinates[i][j] = (double*)calloc(20,sizeof(double));
     }
   }
 

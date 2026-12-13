@@ -35,6 +35,7 @@ inline int cudaDeviceGetAttribute(int *v,int attr,int d) {
     return mock_attr_error;
 }
 inline int cudaGetDeviceCount(int *n) {*n=4;return 0;}
+inline int cudaPeekAtLastError(){return 0;}
 inline int cudaGetLastError() {return 0;}
 inline const char *cudaGetErrorString(int) {return "mock";}
 inline int cudaMemGetInfo(size_t *f,size_t *t) {

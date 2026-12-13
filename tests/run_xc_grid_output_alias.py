@@ -18,6 +18,7 @@ end = source.index("  if (work->dden != NULL)", start)
 code = r'''
 #include <assert.h>
 #include <stdio.h>
+static int XC_P_switch=1;
 #include <string.h>
 static void acc_memcpy_from_device(void *out,const void *in,size_t bytes) {
   assert(out && in); memcpy(out,in,bytes);

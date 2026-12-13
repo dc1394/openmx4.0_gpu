@@ -339,6 +339,20 @@ bool is_difference(double value, double a, double fraction, double b) {
 // minus the fraction times the short-range exchange otherwise.  The global hybrid: pbe() at the
 // fraction 0, and the exchange of pbe() times 1 - fraction otherwise.
 void hybrid() {
+  {
+    double densities[2]={0.3,0.4}, gradient[3][2]={}, ex[1]={42.0}, dd[2], dg[3][2];
+    require(!openmx_xc_wpbeh_short_range(densities,gradient,0,-1.0,ex,dd,dg) && ex[0]==42.0,
+            "negative screening parameter accepted");
+    for (double w : {0.11, 100.0, 1.e10, 1.e200}) {
+      const auto r=detail::wpbeh_channel_energy(0.3,1.e300,w);
+      require(std::isfinite(r.energy) && std::isfinite(r.denergy_ddensity) &&
+              std::isfinite(r.denergy_dgradient), "extreme gradient or screening gave nonfinite exchange");
+    }
+    const auto a=detail::wpbeh_channel_energy(0.3,0.2,1.e9);
+    const auto b=detail::wpbeh_channel_energy(0.3,0.2,2.e9);
+    require(a.energy<0.0 && std::abs(a.energy/b.energy-4.0)<1.e-12 &&
+            std::abs(a.denergy_ddensity/b.denergy_ddensity-4.0)<1.e-12,"large omega inverse-square limit");
+  }
   const double densities[] = {-1e-13, 0.0, 4e-15, 5e-15, 1e-14, 1e-9, 4.4e-8, 1e-6, 1e-4, 2.5e-3, 0.0331, 0.2387, 1.0, 7.0};
   const double directions[][3] = {{0.0, 0.0, 0.0}, {0.6, -0.48, 0.64}, {-0.28, 0.96, 0.0}};
   const double reduced_gradients[] = {0.0, 0.05, 0.9, 1.7, 9.0, 20.0};

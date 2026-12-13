@@ -3,7 +3,7 @@
 
 /* Explicit HIP allocations associated with the calling OpenMP device.
    Allocation failure is returned to capacity planners, before publication. */
-#include "hip_runtime_compat.h"
+#include "openmx_gpu_runtime.h"
 #include <omp.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -12,8 +12,7 @@
 static inline void *openmx_target_alloc(size_t bytes)
 {
     void *p = NULL;
-    if (hipMalloc(&p, bytes ? bytes : 1) != hipSuccess) {
-        (void)hipGetLastError();
+    if (OpenMXGpuMalloc(&p, bytes ? bytes : 1) != hipSuccess) {
         return NULL;
     }
     return p;

@@ -201,9 +201,6 @@ static int BandCol_CompareUllDesc(const void *a, const void *b)
     return (va < vb) ? 1 : ((vb < va) ? -1 : 0);
 }
 
-/* Shared verdict of BandCol_GpuDenseFits, consulted by Construct_Band_CsHs so
-   every helper takes the same GPU-vs-CPU branch as the diagonalization. */
-
 /* GPU/CPU crossover of the collinear band dense eigensolver path.  The CPU
    fallback of this path solves every k point twice with a serial ELPA per
    k-point world, so the GPU-dense path pays off well below the global
@@ -234,7 +231,7 @@ int Band_DFT_Col_GpuSwitchNum(void)
    of the matrix size.
    OPENMX_BAND_GPU_DIAG=0 explicitly selects the legacy CPU branch;
    neither =1 nor forced MAGMA bypasses memory admission. */
-static int BandCol_GpuDenseFits(BandColState *state, int SCF_iter, int n, int maxn, int size_H1, int myid0)
+static int BandCol_CudaDenseFits(BandColState *state, int SCF_iter, int n, int maxn, int size_H1, int myid0)
 {
 
     unsigned long long my_required = 0ULL, req_max = 0ULL;
@@ -243,7 +240,7 @@ static int BandCol_GpuDenseFits(BandColState *state, int SCF_iter, int n, int ma
     int fit = 0;
 
     if (openmx_env_flag_at(OPENMX_ENV_BAND_GPU_DIAG, -1)==0 && !openmx_mgpu_host_required()) {
-        state->gpu_dense_verdict=0; return 0;
+        return 0;
     }
     if (SCF_iter==1 || state->GpuDenseFits_verdict_n!=n) state->mgpu_host_dense=0;
     if (state->exact_exchange != NULL && openmx_mgpu_host_required()) {
@@ -256,13 +253,12 @@ static int BandCol_GpuDenseFits(BandColState *state, int SCF_iter, int n, int ma
                                " the CPU eigensolver.\n",n);
         }
         state->mgpu_host_dense=0;
-        state->GpuDenseFits_verdict=0; state->GpuDenseFits_verdict_n=n; state->gpu_dense_verdict=0;
+        state->GpuDenseFits_verdict=0; state->GpuDenseFits_verdict_n=n;
         return 0;
     }
     if (openmx_mgpu_host_required()) goto host_capacity;
 
     if (state->GpuDenseFits_verdict != -1 && state->GpuDenseFits_verdict_n == n && 1 < SCF_iter) {
-        state->gpu_dense_verdict = state->GpuDenseFits_verdict;
         return state->GpuDenseFits_verdict;
     }
 
@@ -287,7 +283,7 @@ static int BandCol_GpuDenseFits(BandColState *state, int SCF_iter, int n, int ma
 
             if (required == 0U || required == SIZE_MAX ||
                 OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) {
-                (void)cudaGetLastError();
+                openmx_gpu_consume_oom();
                 my_fit = 0;
             }
             else {
@@ -299,7 +295,7 @@ static int BandCol_GpuDenseFits(BandColState *state, int SCF_iter, int n, int ma
             }
         }
         else {
-            (void)cudaGetLastError();
+            openmx_gpu_consume_oom();
             my_fit = 0;
         }
     }
@@ -312,7 +308,7 @@ static int BandCol_GpuDenseFits(BandColState *state, int SCF_iter, int n, int ma
        its exchange matrix) */
     if (!fit && (gpusolver2_flag || state->exact_exchange != NULL)) {
         if (myid0==Host_ID) printf("<BandCol> GPU dense memory admission declined; falling back to ELPA/ScaLAPACK.\n");
-        state->GpuDenseFits_verdict=0; state->GpuDenseFits_verdict_n=n; state->gpu_dense_verdict=0;
+        state->GpuDenseFits_verdict=0; state->GpuDenseFits_verdict_n=n;
         return 0;
     }
     if (!fit) {
@@ -337,7 +333,6 @@ host_capacity:
 
     state->GpuDenseFits_verdict = fit;
     state->GpuDenseFits_verdict_n = n;
-    state->gpu_dense_verdict = fit;
     return state->GpuDenseFits_verdict;
 }
 

@@ -10,9 +10,11 @@
 
 ***********************************************************************/
 
+#include "openmx_gpu_runtime.h"
 #include "mpi.h"
 #include "lapack_prototypes.h"
 #include "openmx_common.h"
+#include "openmx_gpu_topology.h"
 #include "openmx_env.h"
 #include "openmx_solver_workspace.h"
 #include "openmx_native_resources.h"
@@ -103,9 +105,9 @@ typedef struct
     dcomplex *         h_scale;
     dcomplex *         h_evec;
     int                h_evec_dim;
+    size_t             h_evec_count;
 #if OPENMX_GPU_HIP
     int                h_evec_stride;
-    size_t             h_evec_count;
     int                d_evec_dim;
     int                d_evec_stride;
     size_t             d_evec_count;
@@ -116,6 +118,7 @@ typedef struct
 #endif
     dcomplex *         h_transformed_s;
     int                h_transformed_s_dim;
+    size_t             h_transformed_s_count;
 } BandColGpuSolverCtx;
 
 #if !OPENMX_GPU_HIP
@@ -281,7 +284,6 @@ struct OpenMXBandColState {
   OpenMXHamiltonianCache *hamiltonian_cache; /* borrowed from this calculation */
   struct OpenMXExactExchangeState *exact_exchange; /* borrowed from this calculation; NULL without a hybrid functional */
   int initialized;
-  int gpu_dense_verdict;
   int last_construct_on_device;
   BandColConstructCache construct_cache;
   BandColDMEntryCache dm_entry_cache;
@@ -394,7 +396,6 @@ OpenMXBandColState *Band_DFT_Col_Bind_Resources(OpenMXCoreContext *core)
     state->density_state = Set_Density_Grid_GPU_Bind_Resources(core);
 #else
     state->hamiltonian_cache = Set_Hamiltonian_Cache_Bind_Resources(core);
-    state->gpu_dense_verdict = 1;
 #endif
     const BandColRefineState initial_refine = {-1, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     state->refine = initial_refine;
@@ -487,14 +488,10 @@ extern hipblasStatus_t openmx_gemmul8ZgemmSolve(hipblasHandle_t handle, hipblasO
                                                 const hipDoubleComplex *B, int ldb, const hipDoubleComplex *beta,
                                                 hipDoubleComplex *C, int ldc);
 
+#endif
 static void Construct_Band_CsHs(BandColState *state, int spin, int SCF_iter, int all_knum, int * order_GA, int * MP, double * S1, double * H1,
                                 double k1, double k2, double k3, dcomplex * Cs, dcomplex * Hs, int n,
                                 int use_gpusolver_dense, int owns_global_dense_rank);
-#else
-static void Construct_Band_CsHs(BandColState *state, int SCF_iter, int all_knum, int * order_GA, int * MP, double * S1, double * H1,
-                                double k1, double k2, double k3, dcomplex * Cs, dcomplex * Hs, int n,
-                                int owns_global_dense_rank);
-#endif
 static int  BandCol_LastConstructOnDevice(BandColState *state);
 
 static double get_max_value(double localValue);
@@ -540,6 +537,7 @@ static void BandCol_RefineDropBasis(BandColState *state)
     state->refine_x = NULL;
     state->refine_x_n = 0;
     state->refine_state.basis_valid = 0;
+    state->kref_state.basis_valid = 0;
 }
 
 static void BandCol_RefineRelease(BandColState *state)
@@ -963,7 +961,7 @@ static int BandCol_GpuPersistentDecide(BandColState *state)
             size_t      min_free = openmx_env_mib_bytes_at(OPENMX_ENV_BAND_GPU_PERSISTENT_MIN_FREE_MB, 2048);
 
 #if OPENMX_GPU_HIP
-            if (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
+            if (OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
 #else
             if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) {
 #endif
@@ -1051,7 +1049,7 @@ static size_t BandCol_GpuLibraryReserveBytes(BandColState *state)
 }
 
 /* Ranks of mpi_comm_level1 that share this rank's GPU.  Collective on the
-   first call; every rank reaches BandCol_GpuDenseFits together. */
+   first call; every rank reaches BandCol_HipDenseFits together. */
 
 static int BandCol_DeviceRanks(BandColState *state)
 {
@@ -1062,7 +1060,7 @@ static int BandCol_DeviceRanks(BandColState *state)
 
         MPI_Comm_split_type(mpi_comm_level1,MPI_COMM_TYPE_SHARED,0,MPI_INFO_NULL,&node_comm);
         if (hipGetDevice(&hip_device)!=hipSuccess) hip_device = 0;
-        MPI_Comm_split(node_comm,hip_device,0,&device_comm);
+        device_comm=openmx_gpu_device_group(node_comm,hip_device,0);
         MPI_Comm_size(device_comm,&device_ranks);
         MPI_Comm_free(&device_comm);
         MPI_Comm_free(&node_comm);
@@ -1072,7 +1070,7 @@ static int BandCol_DeviceRanks(BandColState *state)
 }
 
 /* non-collective: for the per-k-point paths, which not every rank reaches
-   the same number of times (BandCol_GpuDenseFits fills the cache first) */
+   the same number of times (BandCol_HipDenseFits fills the cache first) */
 static int BandCol_DeviceRanksCached(BandColState *state)
 {
     return (state->device_ranks_cached<1) ? 1 : state->device_ranks_cached;
@@ -1112,7 +1110,7 @@ static int BandCol_NativeGpuDenseFits(BandColState *state, int n, int owns_dense
            and 1 fits. Only memory pressure should evict reusable caches. */
         local_fit=(has_budget && (openmx_env_flag_at(OPENMX_ENV_BAND_GPU_DIAG, 1))) ? 1 : -1;
         if (local_fit==1 && owns_dense &&
-            (hipMemGetInfo(&free_bytes,&total_bytes)!=hipSuccess || free_bytes<required))
+            (OpenMXGpuMemGetInfo(&free_bytes,&total_bytes)!=hipSuccess || free_bytes<required))
             local_fit=0;
         MPI_Allreduce(&local_fit,&fit,1,MPI_INT,MPI_MIN,mpi_comm_level1);
         if (fit!=0 || attempt==1) break;
@@ -1146,7 +1144,7 @@ static int BandCol_NativeGpuDenseFits(BandColState *state, int n, int owns_dense
     return fit==1;
 }
 
-static int BandCol_GpuDenseFits(BandColState *state, int n,int owns_dense)
+static int BandCol_HipDenseFits(BandColState *state, int n,int owns_dense)
 {
 
     state->mgpu_host_dense=0;
@@ -2102,8 +2100,8 @@ static dcomplex *BandCol_FallbackDMUpload(BandColState *state, const dcomplex *h
     size_t free_bytes = 0, total_bytes = 0;
     void  *device = NULL;
 
-    if (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
-        (void)hipGetLastError();
+    if (OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
+        openmx_gpu_consume_oom();
         return NULL;
     }
     /* Every rank sharing the device uploads its own panel and launches its
@@ -2113,13 +2111,13 @@ static dcomplex *BandCol_FallbackDMUpload(BandColState *state, const dcomplex *h
     if (bytes > SIZE_MAX / (size_t)BandCol_DeviceRanksCached(state) ||
         free_bytes < (bytes + BandCol_GpuLibraryReserveBytes(state)) * (size_t)BandCol_DeviceRanksCached(state)) return NULL;
     if (OpenMX_Resource_GpuMalloc(state->resources,&device,bytes) != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         return NULL;
     }
     if (hipMemcpy(device, host, bytes, hipMemcpyHostToDevice) != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         if (OpenMX_Resource_GpuFree(state->resources,device) != hipSuccess)
-            (void)hipGetLastError();
+            openmx_gpu_consume_oom();
         return NULL;
     }
     return (dcomplex *)device;
@@ -2221,32 +2219,12 @@ static void BandCol_GpuSolver_Destroy(BandColState *state)
     openmx_core_native_free(state->resources,ctx->h_transformed_s);
     ctx->h_evec      = NULL;
     ctx->h_evec_dim  = 0;
+    ctx->h_evec_count = 0;
 #if OPENMX_GPU_HIP
     ctx->h_evec_stride = 0;
-    ctx->h_evec_count = 0;
     ctx->h_transformed_s     = NULL;
     ctx->h_transformed_s_dim = 0;
-}
-
-/* Hard reset for a run boundary (between -runtest/-runtestL inputs every
-   host array of the previous system is freed and reallocated, so a device
-   cache validated through a host address or a matrix size could accept
-   stale data once malloc reuses an address).  Idempotent; every branch is
-   a no-op when the corresponding path never ran. */
-static void BandCol_ReleaseCaches(BandColState *state)
-{
-    openmx_core_native_free(state->resources,state->host_s); openmx_core_native_free(state->resources,state->host_h); openmx_core_native_free(state->resources,state->host_tmp);
-    state->host_s=state->host_h=state->host_tmp=NULL;
-    state->host_n=state->host_stride=state->mgpu_host_dense=0;
-    BandCol_KOverlapReset(state);
-    (void)BandCol_ReleaseDMDeviceWorkspace_HIP();
-    BandCol_ConstructCache_Reset(state);
-    BandCol_DMWorkspace_Reset(state);
-    BandCol_DMEntryCache_Reset(state);
-    BandCol_GpuSolver_Destroy(state);
-    /* the refinement's stage (iterations, a cycle or run turned to FP64)
-       starts over with the next input, read again by every rank */
-    BandCol_RefineResetStage(state);
+    ctx->h_transformed_s_count = 0;
 }
 
 static dcomplex *BandCol_GpuSolver_SaveDeviceEigenvectors(BandColState *state, dcomplex *evec_device, int n, int stride)
@@ -2266,6 +2244,7 @@ static dcomplex *BandCol_GpuSolver_SaveDeviceEigenvectors(BandColState *state, d
     ctx->h_evec_cols = 0;
     ctx->h_transformed_s     = NULL;
     ctx->h_transformed_s_dim = 0;
+    ctx->h_transformed_s_count = 0;
 }
 
 /* Only the first maxn states of the (basis-major, stride n) eigenvector
@@ -2287,7 +2266,7 @@ static dcomplex *BandCol_GpuSolver_SaveDeviceEigenvectors(BandColState *state, d
 
     panel_count = (size_t)n * (size_t)maxn;
 
-    if (ctx->h_evec_dim < n || ctx->h_evec_cols != maxn) {
+    if (ctx->h_evec_count < panel_count) {
         dcomplex *new_evec = (dcomplex *)openmx_core_native_realloc(state->resources,ctx->h_evec,sizeof(dcomplex) * panel_count);
 #endif /* OPENMX_GPU_HIP */
         if (new_evec == NULL) {
@@ -2303,9 +2282,10 @@ static dcomplex *BandCol_GpuSolver_SaveDeviceEigenvectors(BandColState *state, d
     if (state->mgpu_host_dense) memcpy(ctx->h_evec,evec_device,sizeof(dcomplex)*evec_count);
     else wait_hipfunc(hipMemcpy(ctx->h_evec, evec_device, sizeof(dcomplex) * evec_count, hipMemcpyDeviceToHost));
 #else
-        ctx->h_evec_dim  = n;
-        ctx->h_evec_cols = maxn;
+        ctx->h_evec_count = panel_count;
     }
+    ctx->h_evec_dim = n;
+    ctx->h_evec_cols = maxn;
 
     if (state->mgpu_host_dense) {
         for (int j=0;j<n;++j) memcpy(ctx->h_evec+(size_t)j*maxn,evec_device+(size_t)j*n,(size_t)maxn*sizeof(dcomplex));
@@ -2325,7 +2305,7 @@ static dcomplex *BandCol_GpuSolver_HostEigenvectors(BandColState *state)
 }
 
 #if OPENMX_GPU_HIP
-static dcomplex *BandCol_GpuSolver_UploadHostEigenvectors(BandColState *state, int n)
+static dcomplex *BandCol_GpuSolver_UploadHostEigenvectors_Hip(BandColState *state, int n)
 {
     if (state->mgpu_host_dense) return state->gpusolver_ctx.h_evec;
     BandColGpuSolverCtx *ctx = &state->gpusolver_ctx;
@@ -2371,7 +2351,7 @@ static int BandCol_GpuSolver_EigenvectorStride(BandColState *state)
 #else
 /* Re-uploads the n x maxn panel saved above; the consumer must index it with
    stride maxn, not n. */
-static dcomplex *BandCol_GpuSolver_UploadHostEigenvectors(BandColState *state, int n, int maxn,int *host)
+static dcomplex *BandCol_GpuSolver_UploadHostEigenvectors_Cuda(BandColState *state, int n, int maxn,int *host)
 {
     *host=state->mgpu_host_dense;
     if (*host) return state->gpusolver_ctx.h_evec;
@@ -2381,7 +2361,7 @@ static dcomplex *BandCol_GpuSolver_UploadHostEigenvectors(BandColState *state, i
     if (n <= 0 || maxn <= 0) {
         BandCol_AbortWithMessage("Invalid eigenvector dimension in Band_DFT_Col.c.");
     }
-    if (ctx->h_evec == NULL || ctx->h_evec_dim < n || ctx->h_evec_cols != maxn) {
+    if (ctx->h_evec == NULL || ctx->h_evec_dim != n || ctx->h_evec_cols != maxn) {
         BandCol_AbortWithMessage("GPUSOLVER host eigenvectors are not available in Band_DFT_Col.c.");
     }
 
@@ -2393,7 +2373,7 @@ static dcomplex *BandCol_GpuSolver_UploadHostEigenvectors(BandColState *state, i
         }
         ctx->d_evec=NULL;ctx->d_evec_dim=ctx->d_evec_cols=0;
         if(OpenMX_Resource_GpuMalloc(state->resources,(void**)&ctx->d_evec,sizeof(dcomplex)*panel_count)!=cudaSuccess){
-            (void)cudaGetLastError();*host=1;return ctx->h_evec;
+            openmx_gpu_consume_oom();*host=1;return ctx->h_evec;
         }
         ctx->d_evec_dim  = n;
         ctx->d_evec_cols = maxn;
@@ -2430,23 +2410,20 @@ static void BandCol_GpuSolver_SaveTransformedS(BandColState *state, int n)
 
     matrix_count = (size_t)n * (size_t)n;
 
-    if (ctx->h_transformed_s_dim < n) {
+    if (ctx->h_transformed_s_count < matrix_count) {
         dcomplex *new_s = (dcomplex *)openmx_core_native_realloc(state->resources,ctx->h_transformed_s,sizeof(dcomplex) * matrix_count);
         if (new_s == NULL) {
             BandCol_AbortWithMessage("Failed to allocate host transformed-overlap buffer in Band_DFT_Col.c.");
         }
-        ctx->h_transformed_s     = new_s;
+        ctx->h_transformed_s = new_s;
+        ctx->h_transformed_s_count = matrix_count;
+    }
 #if OPENMX_GPU_HIP
-    }
-
     wait_hipfunc(hipMemcpy(ctx->h_transformed_s, ctx->d_S, sizeof(dcomplex) * matrix_count, hipMemcpyDeviceToHost));
-    ctx->h_transformed_s_dim = n;
 #else
-        ctx->h_transformed_s_dim = n;
-    }
-
     wait_cudafunc(cudaMemcpy(ctx->h_transformed_s, ctx->d_S, sizeof(dcomplex) * matrix_count, cudaMemcpyDeviceToHost));
 #endif
+    ctx->h_transformed_s_dim = n;
 }
 
 static void BandCol_GpuSolver_LoadTransformedS(BandColState *state, int n)
@@ -2489,9 +2466,9 @@ static void BandCol_GpuSolver_ClearHostEigenvectors(BandColState *state)
     openmx_core_native_free(state->resources,ctx->h_evec);
     ctx->h_evec      = NULL;
     ctx->h_evec_dim  = 0;
+    ctx->h_evec_count = 0;
 #if OPENMX_GPU_HIP
     ctx->h_evec_stride = 0;
-    ctx->h_evec_count = 0;
 #else
     ctx->h_evec_cols = 0;
 #endif
@@ -2569,7 +2546,7 @@ static void BandCol_GpuSolver_EnsureMatrixCapacity(BandColState *state, int n)
 }
 
 #if OPENMX_GPU_HIP
-static void BandCol_GpuSolver_Eigen(BandColState *state, dcomplex * d_A, int m, int maxn, double * W_host)
+static void BandCol_GpuSolver_Eigen_Hip(BandColState *state, dcomplex * d_A, int m, int maxn, double * W_host)
 {
     int  info;
     int  mout = 0;
@@ -2645,7 +2622,7 @@ static void BandCol_GpuSolver_EnsureWorkspace(BandColState *state, int m, int ma
     }
 }
 
-static void BandCol_GpuSolver_Eigen(BandColState *state, dcomplex * d_A, int m, int maxn, double * W_host, int want_vectors)
+static void BandCol_GpuSolver_Eigen_Cuda(BandColState *state, dcomplex * d_A, int m, int maxn, double * W_host, int want_vectors)
 {
     BandColGpuSolverCtx * ctx  = &state->gpusolver_ctx;
     cusolverEigMode_t    jobz = want_vectors ? CUSOLVER_EIG_MODE_VECTOR : CUSOLVER_EIG_MODE_NOVECTOR;
@@ -2734,9 +2711,9 @@ static void BandCol_GpuSolver_PrepareTransformedS(BandColState *state, int build
             OpenMXGpuWait(OpenMXGpuMemcpy(ctx->d_S, Ss, matrix_bytes, OPENMX_GPU_COPY_HOST_TO_DEVICE));
         }
 #if OPENMX_GPU_HIP
-        BandCol_GpuSolver_Eigen(state, ctx->d_S, n, n, ko + 1);
+        BandCol_GpuSolver_Eigen_Hip(state, ctx->d_S, n, n, ko + 1);
 #else
-        BandCol_GpuSolver_Eigen(state, ctx->d_S, n, n, ko + 1, 1);
+        BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_S, n, n, ko + 1, 1);
 #endif
 
         if (n > ctx->scale_dim) {
@@ -2882,7 +2859,7 @@ static void BandCol_GpuSolver_Zgemm_OpenACC(BandColState *state, cublasOperation
     }
 }
 
-static void BandCol_GpuSolver_EigenHost(dcomplex *A, double *ko, int n, int maxn)
+static void BandCol_GpuSolver_EigenHost_Cuda(dcomplex *A, double *ko, int n, int maxn)
 {
     int info;
 
@@ -2904,7 +2881,7 @@ static cudaError_t BandCol_TryDeviceMalloc(BandColState *state, void **ptr, size
 
     if (status != cudaSuccess) {
         *ptr = NULL;
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
     }
     return status;
 }
@@ -2923,7 +2900,7 @@ static void *BandCol_MallocArray(BandColState *state, size_t count, size_t elem_
 }
 
 /* C = (vectors in d_H)^T S^T to d_tmp, basis-major with stride n */
-static void BandCol_GpuSolver_BackTransformDevice(BandColState *state, int n)
+static void BandCol_GpuSolver_BackTransformDevice_Cuda(BandColState *state, int n)
 {
     BandColGpuSolverCtx *ctx = &state->gpusolver_ctx;
     cuDoubleComplex      alpha = make_cuDoubleComplex(1.0, 0.0);
@@ -2941,7 +2918,7 @@ static void BandCol_GpuSolver_BackTransformDevice(BandColState *state, int n)
    workspace goes, and the eigenvectors stay on the device or go to the
    host with the device buffers released (the memory model of the path);
    the refined eigensolver's basis stays only for a warm start. */
-static void BandCol_AfterDenseSolve(BandColState *state, dcomplex *evec_device, int n, int maxn)
+static void BandCol_AfterDenseSolve_Cuda(BandColState *state, dcomplex *evec_device, int n, int maxn)
 {
     double prof_t0 = 0.0;
 
@@ -3029,7 +3006,7 @@ static void BandCol_GpuSolver_BackTransformGemm(BandColState *state, int n, int 
 
 /* The back transform of the first maxn vectors in d_H: C^T = (S V)^T, state-
    major with stride maxn, into the eigenvector buffer */
-static dcomplex *BandCol_GpuSolver_BackTransformDevice(BandColState *state, int n, int maxn)
+static dcomplex *BandCol_GpuSolver_BackTransformDevice_Hip(BandColState *state, int n, int maxn)
 {
     dcomplex *evec_t = BandCol_GpuSolver_EnsureEigenvectorCapacity(state, n, maxn);
 
@@ -3261,11 +3238,7 @@ static int BandCol_KDenseRefinedSolve(BandColState *state, int n, int maxn, doub
     pb.region = sizeof(dcomplex) * nn;
     pb.x = state->refine_x;
     pb.transient = 0;
-#if OPENMX_GPU_HIP
     pb.warm = (warm_allowed && slot->valid && slot->basis != NULL && ks->lam != NULL && ks->capacity >= n);
-#else
-    pb.warm = (warm_allowed && slot->valid && slot->basis != NULL && ks->lam != NULL);
-#endif
     pb.defaulted = st->defaulted;
     pb.occupation = BandCol_RefineFermi;
     pb.occupation_ctx = &state->refine_occ;
@@ -3351,7 +3324,7 @@ static int BandCol_KDenseRefinedPass1(BandColState *state, int n, int maxn, cons
     slot->refined = BandCol_KDenseRefinedSolve(state, n, maxn, ko, slot,
                                                openmx_eigen_refine_warm_band_step(state->refine.scf_iter), state->chemical->chemical_potential, 1);
     if (!slot->refined) {
-        BandCol_GpuSolver_Eigen(state, ctx->d_H, n, maxn, ko + 1);
+        BandCol_GpuSolver_Eigen_Hip(state, ctx->d_H, n, maxn, ko + 1);
     }
     return 1;
 }
@@ -3369,7 +3342,7 @@ static int BandCol_KDenseRefinedPass1(BandColState *state, int n, int maxn, cons
     slot->refined = BandCol_KDenseRefinedSolve(state, n, maxn, ko, slot, openmx_eigen_refine_warm_band_step(state->refine.scf_iter),
                                                state->chemical->chemical_potential, 1);
     if (!slot->refined) {
-        BandCol_GpuSolver_Eigen(state, ctx->d_H, n, maxn, ko + 1, !BandCol_EigenvaluesOnlyNoVectors());
+        BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_H, n, maxn, ko + 1, !BandCol_EigenvaluesOnlyNoVectors());
     }
     BANDCOL_PROF_ADD(syevdx, prof_t0);
     return 1;
@@ -3401,9 +3374,9 @@ static dcomplex *BandCol_KDenseRefinedPass2(BandColState *state, int n, int maxn
     }
     if (!ok) {
 #if OPENMX_GPU_HIP
-        BandCol_GpuSolver_Eigen(state, ctx->d_H, n, maxn, ko + 1);
+        BandCol_GpuSolver_Eigen_Hip(state, ctx->d_H, n, maxn, ko + 1);
     }
-    return BandCol_GpuSolver_BackTransformDevice(state, n, maxn);
+    return BandCol_GpuSolver_BackTransformDevice_Hip(state, n, maxn);
 }
 
 /* The first half of a refined solve of this rank's k-point (every owner
@@ -3413,10 +3386,10 @@ static dcomplex *BandCol_KDenseRefinedPass2(BandColState *state, int n, int maxn
    potential is known), or, when the refinement is not possible, the device
    eigenvectors of an FP64 solve done instead (stride maxn). */
 #else
-        BandCol_GpuSolver_Eigen(state, ctx->d_H, n, maxn, ko + 1, 1);
+        BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_H, n, maxn, ko + 1, 1);
     }
     BANDCOL_PROF_ADD(syevdx, prof_t0);
-    BandCol_GpuSolver_BackTransformDevice(state, n);
+    BandCol_GpuSolver_BackTransformDevice_Cuda(state, n);
     return ctx->d_tmp;
 }
 
@@ -3538,8 +3511,8 @@ static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, 
     /* FP64 after all: d_H still holds the Hermitian matrix */
     state->refine_state.basis_valid = 0;
 #if OPENMX_GPU_HIP
-    BandCol_GpuSolver_Eigen(state, ctx->d_H, n, maxn, ko + 1);
-    return BandCol_GpuSolver_BackTransformDevice(state, n, maxn);
+    BandCol_GpuSolver_Eigen_Hip(state, ctx->d_H, n, maxn, ko + 1);
+    return BandCol_GpuSolver_BackTransformDevice_Hip(state, n, maxn);
 }
 
 /* The second half: the refinement with the occupations at mu, the refined
@@ -3547,9 +3520,9 @@ static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, 
    eigenvectors (stride maxn), of an FP64 solve when the refinement failed. */
 #else
     BANDCOL_PROF_T0(prof_t0);
-    BandCol_GpuSolver_Eigen(state, ctx->d_H, n, maxn, ko + 1, 1);
+    BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_H, n, maxn, ko + 1, 1);
     BANDCOL_PROF_ADD(syevdx, prof_t0);
-    BandCol_GpuSolver_BackTransformDevice(state, n);
+    BandCol_GpuSolver_BackTransformDevice_Cuda(state, n);
     return ctx->d_tmp;
 }
 
@@ -3594,9 +3567,9 @@ static dcomplex *BandCol_RefinedSecondHalf(BandColState *state, int n, int maxn,
         /* d_H still holds the Hermitian matrix */
         state->refine_state.basis_valid = 0;
 #if OPENMX_GPU_HIP
-        BandCol_GpuSolver_Eigen(state, ctx->d_H, n, maxn, ko + 1);
+        BandCol_GpuSolver_Eigen_Hip(state, ctx->d_H, n, maxn, ko + 1);
     }
-    return BandCol_GpuSolver_BackTransformDevice(state, n, maxn);
+    return BandCol_GpuSolver_BackTransformDevice_Hip(state, n, maxn);
 }
 
 /* ------------------------------------------------------------------ */
@@ -3622,7 +3595,7 @@ static void BandCol_AfterStagedTurn(BandColState *state)
    eigenvectors: the GEMMul8 workspace goes, and the eigenvectors stay on the
    device or go to the host with the device buffers released, as after the
    FP64 solve */
-static void BandCol_AfterDenseSolve(BandColState *state, dcomplex *evec_device, int n)
+static void BandCol_AfterDenseSolve_Hip(BandColState *state, dcomplex *evec_device, int n)
 {
     if (state->mgpu_host_dense) return;
     if (BandCol_GemmWorkspaceTurnRelease()) {
@@ -3639,10 +3612,10 @@ static void BandCol_AfterDenseSolve(BandColState *state, dcomplex *evec_device, 
         BandCol_GpuSolver_ReleaseDeviceMemory(state);
     }
 #else
-        BandCol_GpuSolver_Eigen(state, ctx->d_H, n, maxn, ko + 1, 1);
+        BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_H, n, maxn, ko + 1, 1);
     }
     BANDCOL_PROF_ADD(syevdx, prof_t0);
-    BandCol_GpuSolver_BackTransformDevice(state, n);
+    BandCol_GpuSolver_BackTransformDevice_Cuda(state, n);
     return ctx->d_tmp;
 #endif /* OPENMX_GPU_HIP */
 }
@@ -3707,7 +3680,7 @@ static dcomplex *BandCol_GpuSolver_SolveHamiltonianImpl(BandColState *state, int
 
     if (tdbg) { wait_hipfunc(hipDeviceSynchronize()); dtime(&tt3); }
 
-    BandCol_GpuSolver_Eigen(state, ctx->d_H, n, maxn, ko + 1);
+    BandCol_GpuSolver_Eigen_Hip(state, ctx->d_H, n, maxn, ko + 1);
 
     if (tdbg) { wait_hipfunc(hipDeviceSynchronize()); dtime(&tt4); }
 
@@ -3755,7 +3728,7 @@ static dcomplex *BandCol_GpuSolver_SolveHamiltonianImpl(BandColState *state, int
     BANDCOL_PROF_ADD(gemm_fwd, prof_t0);
     BANDCOL_PROF_T0(prof_t0);
 
-    BandCol_GpuSolver_Eigen(state, ctx->d_H, n, maxn, ko + 1, want_vectors);
+    BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_H, n, maxn, ko + 1, want_vectors);
 
     BANDCOL_PROF_ADD(syevdx, prof_t0);
 
@@ -3763,7 +3736,7 @@ static dcomplex *BandCol_GpuSolver_SolveHamiltonianImpl(BandColState *state, int
         return NULL;
     }
 
-    BandCol_GpuSolver_BackTransformDevice(state, n);
+    BandCol_GpuSolver_BackTransformDevice_Cuda(state, n);
 
     if (C_out != NULL) {
         wait_cudafunc(cudaMemcpy(C_out, ctx->d_tmp, matrix_bytes, cudaMemcpyDeviceToHost));
@@ -3887,7 +3860,7 @@ static void BandCol_DenseCollectExactExchange(BandColState *state, int n, int st
         stride = states;
     }
     Exact_Exchange_Collect_K(state->exact_exchange, spin, k1,k2,k3,weight_sum, n,states,stride,
-                             (const double*)evec, occupation);
+                             evec, occupation);
 #else
     OpenMXGpuWorkers construct_workers;
     openmx_gpu_workers_scope(&construct_workers,(size_t)n);
@@ -4023,7 +3996,7 @@ static void BandCol_DenseAddExactExchange(BandColState *state, int spin, double 
     exchange = (dcomplex *)BandCol_MallocArray(state, (size_t)matrix_count, sizeof(dcomplex), "exchange matrix of a k point");
     BandCol_ZeroComplex(exchange, (size_t)matrix_count);
     /* one process holds the whole matrix: a 1 x 1 grid with one block of n */
-    Exact_Exchange_Add_Band_Hs(state->exact_exchange, spin, k1, k2, k3, n, (double *)exchange, n, n, n, 1, 1, 0, 0);
+    Exact_Exchange_Add_Band_Hs(state->exact_exchange, spin, k1, k2, k3, n, exchange, n, n, n, 1, 1, 0, 0);
 
     start = MPI_Wtime();
     wait_cudafunc(cudaMemcpy(d_K, exchange, sizeof(dcomplex) * (size_t)matrix_count, cudaMemcpyHostToDevice));
@@ -4064,7 +4037,7 @@ static void BandCol_DenseCollectExactExchange(BandColState *state, int n, int ma
         evec = panel;
         stride = maxn;
     }
-    Exact_Exchange_Collect_K(state->exact_exchange, spin, k1, k2, k3, weight_sum, n, maxn, stride, (const double *)evec,
+    Exact_Exchange_Collect_K(state->exact_exchange, spin, k1, k2, k3, weight_sum, n, maxn, stride, evec,
                              occ_weight);
 #endif /* OPENMX_GPU_HIP */
     openmx_core_native_free(state->resources, panel);
@@ -4351,11 +4324,11 @@ static double Band_DFT_Col_owned(BandColState *state, int SCF_iter, int knum_i, 
 #if OPENMX_GPU_HIP
     BandCol_RefineConfigure(state);
     use_gpusolver_dense = (scf_eigen_lib_flag == GPUSOLVER && (openmx_mgpu_host_required() || Band_DFT_Col_GpuSwitchNum() <= n) &&
-                           BandCol_GpuDenseFits(state, n,myid1==0));
+                           BandCol_HipDenseFits(state, n,myid1==0));
 #else
     /* with a hybrid functional the dense path of one device adds the
        exchange matrix to d_H (BandCol_DenseAddExactExchange); when the device
-       has no room, or MAGMA is requested, BandCol_GpuDenseFits returns 0 and
+       has no room, or MAGMA is requested, BandCol_CudaDenseFits returns 0 and
        the exchange matrix is added to the host matrix Hs below */
     use_gpusolver_dense = (scf_eigen_lib_flag == GPUSOLVER &&
                            (openmx_mgpu_host_required() || Band_DFT_Col_GpuSwitchNum() <= n));
@@ -4401,12 +4374,7 @@ static double Band_DFT_Col_owned(BandColState *state, int SCF_iter, int knum_i, 
            Get_OneD_HS_Col(1, ...) packing calls do */
         int probe_size_H1 = Get_OneD_HS_Col(0, nh[0], &tmp, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
 
-        use_gpusolver_dense = BandCol_GpuDenseFits(state, SCF_iter, n, MaxN, probe_size_H1, myid0);
-    }
-    else {
-        /* not a GPU-dense run; keep the shared verdict neutral so
-           Construct_Band_CsHs follows its other conditions unchanged */
-        state->gpu_dense_verdict = 1;
+        use_gpusolver_dense = BandCol_CudaDenseFits(state, SCF_iter, n, MaxN, probe_size_H1, myid0);
     }
 #endif
     /***********************************************
@@ -5304,21 +5272,12 @@ diagonalize1:
 
                 /* make S and H */
 
-#if OPENMX_GPU_HIP
                 Construct_Band_CsHs(state, spin, SCF_iter, all_knum, use_setham_packed_cache ? setham_order_GA : order_GA, MP,
                                     use_setham_packed_cache ? setham_S1 : S1,
                                     use_setham_packed_cache ? setham_H1 : H1, k1, k2, k3, Ss, Hs, n,
                                     use_gpusolver_dense, owns_global_dense_rank);
                 construct_on_device = BandCol_LastConstructOnDevice(state);
-#else
-                // #pragma acc kernels
-                // #pragma acc loop independent
-                Construct_Band_CsHs(state, SCF_iter, all_knum, use_setham_packed_cache ? setham_order_GA : order_GA, MP,
-                                    use_setham_packed_cache ? setham_S1 : S1,
-                                    use_setham_packed_cache ? setham_H1 : H1, k1, k2, k3, Ss, Hs, n,
-                                    owns_global_dense_rank);
-                construct_on_device = BandCol_LastConstructOnDevice(state);
-
+#if !OPENMX_GPU_HIP
                 /* the exchange matrix of a hybrid functional at this k point */
                 BandCol_DenseAddExactExchange(state, spin, k1, k2, k3, n);
 #endif
@@ -5522,10 +5481,10 @@ diagonalize1:
 	                        const int build_s = (SCF_iter == 1) || !BandCol_GpuSolver_HasHostTransformedS(state, n);
                         const int construct_scf_iter = build_s ? 1 : SCF_iter;
 
-                        Construct_Band_CsHs(state, construct_scf_iter, all_knum, use_setham_packed_cache ? setham_order_GA : order_GA, MP,
+                        Construct_Band_CsHs(state, spin, construct_scf_iter, all_knum, use_setham_packed_cache ? setham_order_GA : order_GA, MP,
                                             use_setham_packed_cache ? setham_S1 : S1,
                                             use_setham_packed_cache ? setham_H1 : H1, k1, k2, k3, Ss, Hs,
-                                            n, owns_global_dense_rank);
+                                            n, use_gpusolver_dense, owns_global_dense_rank);
                         const int construct_on_device = BandCol_LastConstructOnDevice(state);
 
                         /* the exchange matrix of a hybrid functional at this k point */
@@ -5660,7 +5619,7 @@ diagonalize1:
                             evec_device = BandCol_GpuSolver_SolveHamiltonianDeviceOnly(state, n, MaxN, Hs, ko);
                         }
                         if (evec_device != NULL) {
-                            BandCol_AfterDenseSolve(state, evec_device, n, MaxN);
+                            BandCol_AfterDenseSolve_Cuda(state, evec_device, n, MaxN);
 #endif /* OPENMX_GPU_HIP */
                         }
 
@@ -5709,19 +5668,13 @@ diagonalize1:
 
                 /* make S and H */
 
-#if OPENMX_GPU_HIP
                 Construct_Band_CsHs(state, spin, SCF_iter, all_knum, use_setham_packed_cache ? setham_order_GA : order_GA, MP,
                                     use_setham_packed_cache ? setham_S1 : S1,
                                     use_setham_packed_cache ? setham_H1 : H1, k1, k2, k3, Cs, Hs, n,
                                     use_gpusolver_dense, owns_global_dense_rank);
-#else
-                Construct_Band_CsHs(state, SCF_iter, all_knum, use_setham_packed_cache ? setham_order_GA : order_GA, MP,
-                                    use_setham_packed_cache ? setham_S1 : S1,
-                                    use_setham_packed_cache ? setham_H1 : H1, k1, k2, k3, Cs, Hs, n,
-                                    owns_global_dense_rank);
-
+#if !OPENMX_GPU_HIP
                 /* the exchange matrix of a hybrid functional at this k point */
-                Exact_Exchange_Add_Band_Hs(state->exact_exchange, spin, k1, k2, k3, n, (double *)Hs, na_rows, na_cols,
+                Exact_Exchange_Add_Band_Hs(state->exact_exchange, spin, k1, k2, k3, n, Hs, na_rows, na_cols,
                                            nblk, np_rows, np_cols, my_prow, my_pcol);
 #endif
 
@@ -6140,7 +6093,7 @@ diagonalize1:
                     } else {
                         evec_device = BandCol_GpuSolver_SolveHamiltonianDeviceOnly(state, n, MaxN, Hs, ko);
                     }
-                    BandCol_AfterDenseSolve(state, evec_device, n);
+                    BandCol_AfterDenseSolve_Hip(state, evec_device, n);
                     BandCol_RefineDropBasis(state);
                     for (l = 1; l <= MaxN; l++) {
                         EIGEN[my_spin][my_kloop][l] = ko[l];
@@ -6153,7 +6106,7 @@ diagonalize1:
             if (owns_global_dense_rank && state->refine.pending) {
                 dcomplex *evec_device = BandCol_RefinedSecondHalf(state, n, MaxN, ko, refine_mu);
 
-                BandCol_AfterDenseSolve(state, evec_device, n);
+                BandCol_AfterDenseSolve_Hip(state, evec_device, n);
                 /* the basis stays only for a warm start of the next step */
                 if (!openmx_eigen_refine_warm_band_enabled()) BandCol_RefineDropBasis(state);
                 for (l = 1; l <= MaxN; l++) {
@@ -6198,10 +6151,10 @@ diagonalize1:
                 k1 = T_KGrids1[kloop];
                 k2 = T_KGrids2[kloop];
                 k3 = T_KGrids3[kloop];
-                Construct_Band_CsHs(state, SCF_iter, all_knum, use_setham_packed_cache ? setham_order_GA : order_GA, MP,
+                Construct_Band_CsHs(state, spin, SCF_iter, all_knum, use_setham_packed_cache ? setham_order_GA : order_GA, MP,
                                     use_setham_packed_cache ? setham_S1 : S1,
                                     use_setham_packed_cache ? setham_H1 : H1, k1, k2, k3, Ss, Hs, n,
-                                    owns_global_dense_rank);
+                                    use_gpusolver_dense, owns_global_dense_rank);
                 construct_on_device = BandCol_LastConstructOnDevice(state);
                 if (!(BandCol_GpuPersistentDecide(state) && BandCol_GpuSolver_HasDeviceTransformedS(state, n))) {
                     BandCol_GpuSolver_LoadTransformedS(state, n);
@@ -6213,7 +6166,7 @@ diagonalize1:
                 } else {
                     evec_device = BandCol_GpuSolver_SolveHamiltonianDeviceOnly(state, n, MaxN, Hs, ko);
                 }
-                BandCol_AfterDenseSolve(state, evec_device, n, MaxN);
+                BandCol_AfterDenseSolve_Cuda(state, evec_device, n, MaxN);
                 /* the host slot keeps the basis for the next step's warm start */
                 BandCol_RefineDropBasis(state);
                 for (l = 1; l <= MaxN; l++) {
@@ -6246,7 +6199,7 @@ diagonalize1:
             spin = myworld1;
             kloop = S_knum;
             evec_device = BandCol_RefinedSecondHalf(state, n, MaxN, ko, mu);
-            BandCol_AfterDenseSolve(state, evec_device, n, MaxN);
+            BandCol_AfterDenseSolve_Cuda(state, evec_device, n, MaxN);
             for (l = 1; l <= MaxN; l++) {
                 EIGEN[spin][kloop][l] = ko[l];
             }
@@ -6646,7 +6599,7 @@ diagonalize1:
                             if (dm_persistent) {
                                 evec_device = BandCol_GpuSolver_DeviceEigenvectors(state);
                             } else {
-                                evec_device = BandCol_GpuSolver_UploadHostEigenvectors(state, n);
+                                evec_device = BandCol_GpuSolver_UploadHostEigenvectors_Hip(state, n);
                             }
 
                             dm_done = BandCol_AccumulateDenseTransposedDM_Device(state, n, MaxN, spin, kloop, k1, k2, k3, evec_device,
@@ -6720,7 +6673,7 @@ diagonalize1:
                             /* the round-tripped panel holds only the maxn
                                consumed states, stride MaxN */
                             BANDCOL_PROF_T0(prof_t0);
-                            evec_device = BandCol_GpuSolver_UploadHostEigenvectors(state, n, MaxN,&dm_host);
+                            evec_device = BandCol_GpuSolver_UploadHostEigenvectors_Cuda(state, n, MaxN,&dm_host);
                             evec_stride = MaxN;
                             BANDCOL_PROF_ADD(evec_h2d, prof_t0);
                         }
@@ -6814,7 +6767,7 @@ diagonalize1:
             if (kmin <= kmax)
                 Exact_Exchange_Collect_K(state->exact_exchange, spin, k1,k2,k3, sum_weights,
                     n, kmax-kmin+1, ie2[myid2]-is2[myid2]+1,
-                    (const double*)&EVec1[spin][kmin-is2[myid2]], NULL);
+                    &EVec1[spin][kmin-is2[myid2]], NULL);
 
             int gpu_dm_done = 0;
 
@@ -6835,7 +6788,7 @@ diagonalize1:
             if (state->exact_exchange != NULL && kmin <= kmax) {
                 Exact_Exchange_Collect_K(state->exact_exchange, spin, k1, k2, k3, sum_weights, n, kmax - kmin + 1,
                                          ie2[myid2] - is2[myid2] + 1,
-                                         (const double *)&EVec1[spin][(size_t)(kmin - is2[myid2])], NULL);
+                                         &EVec1[spin][(size_t)(kmin - is2[myid2])], NULL);
             }
 
             int gpu_dm_done = 0;
@@ -7467,10 +7420,10 @@ diagonalize1:
                     } else {
                         /* make S and H */
 
-                        Construct_Band_CsHs(state, SCF_iter, all_knum, use_setham_packed_cache ? setham_order_GA : order_GA, MP,
+                        Construct_Band_CsHs(state, spin, SCF_iter, all_knum, use_setham_packed_cache ? setham_order_GA : order_GA, MP,
                                             use_setham_packed_cache ? setham_S1 : S1,
                                             use_setham_packed_cache ? setham_H1 : H1, k1, k2, k3, Ss, Hs, n,
-                                            owns_global_dense_rank);
+                                            use_gpusolver_dense, owns_global_dense_rank);
                         construct_on_device = BandCol_LastConstructOnDevice(state);
 
                         /* the exchange matrix of a hybrid functional at this k point */
@@ -7684,19 +7637,13 @@ diagonalize1:
 
                 /* make S and H */
 
-#if OPENMX_GPU_HIP
                 Construct_Band_CsHs(state, spin, SCF_iter, all_knum, use_setham_packed_cache ? setham_order_GA : order_GA, MP,
                                     use_setham_packed_cache ? setham_S1 : S1,
                                     use_setham_packed_cache ? setham_H1 : H1, k1, k2, k3, Cs, Hs, n,
                                     use_gpusolver_dense, owns_global_dense_rank);
-#else
-                Construct_Band_CsHs(state, SCF_iter, all_knum, use_setham_packed_cache ? setham_order_GA : order_GA, MP,
-                                    use_setham_packed_cache ? setham_S1 : S1,
-                                    use_setham_packed_cache ? setham_H1 : H1, k1, k2, k3, Cs, Hs, n,
-                                    owns_global_dense_rank);
-
+#if !OPENMX_GPU_HIP
                 /* the exchange matrix of a hybrid functional at this k point */
-                Exact_Exchange_Add_Band_Hs(state->exact_exchange, spin, k1, k2, k3, n, (double *)Hs, na_rows, na_cols,
+                Exact_Exchange_Add_Band_Hs(state->exact_exchange, spin, k1, k2, k3, n, Hs, na_rows, na_cols,
                                            nblk, np_rows, np_cols, my_prow, my_pcol);
 
                 // #pragma acc update device(Hs[0 : na_rows * na_cols], Cs[0 : na_rows * na_cols])
@@ -7914,7 +7861,7 @@ diagonalize1:
 
 #if OPENMX_GPU_HIP
                 Exact_Exchange_Collect_K(state->exact_exchange, spin, k1,k2,k3, sum_weights,
-                                         n, MaxN, na_rows, (const double*)Hs, occ_weight);
+                                         n, MaxN, na_rows, Hs, occ_weight);
                 {
                     int gpu_dm_done = 0;
 
@@ -7928,7 +7875,7 @@ diagonalize1:
                    point from the same vectors and weights */
                 if (state->exact_exchange != NULL) {
                     Exact_Exchange_Collect_K(state->exact_exchange, spin, k1, k2, k3, sum_weights, n, MaxN, na_rows,
-                                             (const double *)Hs, occ_weight);
+                                             Hs, occ_weight);
                 }
 
                 {
@@ -8409,6 +8356,7 @@ diagonalize1:
        ~1-GiB workspaces simultaneously on the next ZGEMM. */
     if (BandCol_GemmWorkspaceScfRelease()) {
         openmx_gemmul8ReleaseWorkspaces();
+    }
 #else
     if (BandCol_ProfileEnabled()) {
         BandColProfileCounters *pf = &state->prof;
@@ -8420,45 +8368,41 @@ diagonalize1:
                 pf->load_s_h2d, pf->gemm_fwd, pf->syevdx, pf->gemm_back, pf->evec_d2h, pf->release1, pf->eig_bcast,
                 pf->chemp, pf->occw, pf->evec_h2d, pf->dm_kernel, pf->release2, pf->allreduce_dm, pf->store_dm);
         memset(&state->prof, 0, sizeof(state->prof));
-#endif
     }
+#endif
 
     MPI_Barrier(mpi_comm_level1);
     dtime(&TEtime);
     time0 = TEtime - TStime;
 #if OPENMX_GPU_HIP
     openmx_mgpu_band_scope_close(&input_scope);
-    return time0;
-}
-
-void Construct_Band_CsHs(BandColState *state, int spin, int SCF_iter, int all_knum, int * order_GA, int * MP, double * S1, double * H1, double k1,
-                         double k2, double k3, dcomplex * Cs, dcomplex * Hs, int n, int use_gpusolver_dense,
-                         int owns_global_dense_rank)
-{
-    const int need_s = (SCF_iter == 1 || all_knum != 1);
-    /* Honor the caller's memory-based fallback, including host matrix construction. */
-#else
-    return time0;
-}
-
-void Construct_Band_CsHs(BandColState *state, int SCF_iter, int all_knum, int * order_GA, int * MP, double * S1, double * H1, double k1,
-                         double k2, double k3, dcomplex * Cs, dcomplex * Hs, int n, int owns_global_dense_rank)
-{
-    const int need_s = (SCF_iter == 1 || all_knum != 1);
-    const int use_gpusolver_dense =
-        (scf_eigen_lib_flag == GPUSOLVER &&
-         (openmx_mgpu_host_required() || Band_DFT_Col_GpuSwitchNum() <= n) && state->gpu_dense_verdict);
 #endif
-    const int dense_gpusolver_owner =
-        (use_gpusolver_dense &&
-         ((all_knum == 1 && owns_global_dense_rank) ||
+    return time0;
+}
+
+static int BandCol_OwnsDenseMatrix(int all_knum, int owns_global_dense_rank)
+{
+    if (all_knum==1) return owns_global_dense_rank;
 #if OPENMX_GPU_HIP
-          (all_knum != 1 && Set_Hamiltonian_OpenMP_Rank_Is_Selected())));
+    return Set_Hamiltonian_OpenMP_Rank_Is_Selected();
 #else
-          (all_knum != 1 && Set_Hamiltonian_OpenACC_Rank_Is_Selected())));
-    double prof_t0 = 0.0;
+    return Set_Hamiltonian_OpenACC_Rank_Is_Selected();
 #endif
+}
 
+/* Use the same collective capacity decision as the diagonalization.
+   Recomputing it here can disagree with an earlier host fallback. */
+static void Construct_Band_CsHs(BandColState *state, int spin, int SCF_iter, int all_knum, int *order_GA,
+                                int *MP, double *S1, double *H1, double k1, double k2, double k3,
+                                dcomplex *Cs, dcomplex *Hs, int n, int use_gpusolver_dense,
+                                int owns_global_dense_rank)
+{
+    const int need_s = (SCF_iter == 1 || all_knum != 1);
+    const int dense_gpusolver_owner = use_gpusolver_dense && BandCol_OwnsDenseMatrix(all_knum,owns_global_dense_rank);
+#if !OPENMX_GPU_HIP
+    double prof_t0 = 0.0;
+    (void)spin; /* CUDA adds exchange after construction. */
+#endif
     state->last_construct_on_device = 0;
 
     if (use_gpusolver_dense && !dense_gpusolver_owner) {
@@ -8499,7 +8443,7 @@ void Construct_Band_CsHs(BandColState *state, int SCF_iter, int all_knum, int * 
         }
 #if OPENMX_GPU_HIP
         Exact_Exchange_Add_Band_Hs(state->exact_exchange, spin, k1,k2,k3,n,
-                                   (double*)Hs,n,n,n,1,1,0,0);
+                                   Hs,n,n,n,1,1,0,0);
         return;
     }
 
@@ -8513,7 +8457,7 @@ void Construct_Band_CsHs(BandColState *state, int SCF_iter, int all_knum, int * 
             dcomplex *exchange = BandCol_MallocArray(state, count, sizeof(*exchange), "dense exchange matrix");
             BandCol_ZeroComplex(exchange, count);
             Exact_Exchange_Add_Band_Hs(state->exact_exchange, spin, k1,k2,k3,n,
-                                      (double*)exchange,n,n,n,1,1,0,0);
+                                      exchange,n,n,n,1,1,0,0);
             const double start = MPI_Wtime();
             wait_hipfunc(Exact_Exchange_HIP_Add(NULL, 2*n, n, (double*)ctx->d_H,
                                                (double*)ctx->d_tmp, (const double*)exchange));
@@ -8570,7 +8514,7 @@ void Construct_Band_CsHs(BandColState *state, int SCF_iter, int all_knum, int * 
         }
     }
 #if OPENMX_GPU_HIP
-    Exact_Exchange_Add_Band_Hs(state->exact_exchange, spin,k1,k2,k3,n,(double*)Hs,
+    Exact_Exchange_Add_Band_Hs(state->exact_exchange, spin,k1,k2,k3,n,Hs,
                                na_rows,na_cols,nblk,np_rows,np_cols,my_prow,my_pcol);
 #endif
 }
@@ -8580,7 +8524,6 @@ static double get_max_value(double local_value)
     double global_max;
     MPI_Allreduce(&local_value, &global_max, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
     return global_max;
-#if !OPENMX_GPU_HIP
 }
 
 /* Run-boundary reset: geometry and device state must not survive into the
@@ -8592,10 +8535,17 @@ static void BandCol_ReleaseCaches(BandColState *state)
     state->host_s=state->host_h=state->host_tmp=NULL; state->host_n=0;
     state->mgpu_host_dense=0;
     BandCol_KOverlapReset(state);
+#if OPENMX_GPU_HIP
+    state->host_stride=0;
+    (void)BandCol_ReleaseDMDeviceWorkspace_HIP();
+#endif
     BandCol_ConstructCache_Reset(state);
     BandCol_DMWorkspace_Reset(state);
     BandCol_DMEntryCache_Reset(state);
     BandCol_GpuSolver_Destroy(state);
+#if OPENMX_GPU_HIP
+    BandCol_RefineResetStage(state);
+#else
     /* The next input owns a fresh refinement policy and no prior basis. */
     const BandColRefineState initial = {-1, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     state->refine = initial;

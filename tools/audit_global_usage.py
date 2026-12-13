@@ -13,7 +13,7 @@ provenance of SSA values and -O0 allocas is enough for that; it never claims a
 callee does not write what it receives.
 
 Translation units default to the C sources of the Makefile's object list; the
-CUDA/HIP .cu/.cpp units and the Fortran units are not covered.  The compiler
+CUDA/HIP, C++ and Fortran units get a separate lexical reference inventory.  The compiler
 flags default to the Makefile's include directories plus the few NVHPC headers
 (omp.h, openacc.h, accel.h) the sources include; pass --nvhpc-include to point
 at another SDK, or extra flags after --.
@@ -304,6 +304,39 @@ def default_units(make_args, directory=SOURCE):
         if obj.endswith(".o") and (directory / (obj[:-2] + ".c")).is_file():
             units.append(directory / (obj[:-2] + ".c"))
     return sorted(set(units))
+
+
+def non_c_references(make_args, directory, common):
+    """Conservative identifier inventory, separate from C IR access edges.
+
+    Include only active native object-list sources. Do not count comments,
+    string literals or vendored SDKs. Fortran identifiers are case-insensitive.
+    A lexical hit may shadow a global, so it is not a read/write assertion.
+    """
+    refs = []
+    names = {name for name in common if len(name) > 2}
+    folded = defaultdict(set)
+    for name in names:
+        folded[name.casefold()].add(name)
+    files = set()
+    for obj in make_variable('OBJS', make_args, directory).split():
+        if not obj.endswith('.o') or '/' in obj:
+            continue
+        for suffix in ('.cpp', '.cu', '.f', '.f90', '.F90'):
+            path = directory / (obj[:-2] + suffix)
+            if path.is_file():
+                files.add(path)
+    for path in sorted(files):
+        source = path.read_text(errors='replace')
+        if path.suffix.lower().startswith('.f'):
+            source = re.sub(r"(?m)!.*$|'[^'\n]*'|\"[^\"\n]*\"", ' ', source)
+            identifiers = set(re.findall(r'[a-z_]\w*', source.casefold()))
+            found = {name for word in identifiers for name in folded.get(word, ())}
+        else:
+            source = re.sub(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', ' ', source)
+            found = names.intersection(re.findall(r'[A-Za-z_]\w*', source))
+        refs.extend(f'{path.name}:{name}' for name in sorted(found))
+    return [p.name for p in sorted(files)], refs
 
 
 def default_flags(make_args, nvhpc_include, tempdir):
@@ -604,6 +637,8 @@ def build_report(units, common, globals_index, revision, hip=False):
 def gate(report, baseline):
     """Lists of what the report adds beyond the baseline."""
     added = {}
+    if "non_c_references" in baseline and "non_c_references" in report:
+        added["non_c_references"] = sorted(set(report["non_c_references"]) - set(baseline["non_c_references"]))
     before_edges = set(baseline.get("edges", []))
     added["edges"] = sorted(set(report["edges"]) - before_edges)
     key = lambda st: f"{st['unit']}:{st['name']}"
@@ -671,6 +706,12 @@ def main():
     if not common:
         parser.exit(1, f"{GLOBALS_TU} was not analysed; cannot classify the common-header objects\n")
     report = build_report(results, common, globals_index, revision, hip=bool(args.hip_source))
+    if not args.units:
+        files, references = non_c_references(args.make_arg, stage if args.hip_source else SOURCE, common)
+        report["non_c_units"] = files
+        report["non_c_references"] = references
+        report["summary"]["non-C units (lexical)"] = len(files)
+        report["summary"]["non-C identifiers matching common globals"] = len(references)
     failed = [u for u in results if u.error]
     for u in failed:
         print(f"not analysed: {u.source}: {u.error}", file=sys.stderr)
@@ -690,6 +731,8 @@ def main():
     if args.baseline_output:
         lean = {k: report[k] for k in ("scope", "revision", "summary", "classes", "edges", "file_statics",
                                        "function_statics", "env", "other_defined", "direct_getenv", "unregistered_env")}
+        if "non_c_references" in report:
+            lean.update(non_c_units=report["non_c_units"], non_c_references=report["non_c_references"])
         args.baseline_output.parent.mkdir(parents=True, exist_ok=True)
         args.baseline_output.write_text(json.dumps(lean, indent=0, sort_keys=False) + "\n")
     if args.markdown:

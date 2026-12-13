@@ -17,25 +17,28 @@
 #include "openmx_electronic.h"
 #include "openmx_local_basis.h"
 #include "mpi.h"
+#include "openmx_api.h"
+#include "openmx_startup.h"
+#include <pthread.h>
 #include <omp.h>
 #include "tran_prototypes.h"
 #include "tran_variables.h"
 
 
-int openmx_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_threadN) 
+/* The legacy driver and its calculation tables are process-wide. */
+static pthread_mutex_t api_mutex=PTHREAD_MUTEX_INITIALIZER;
+
+static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_threadN,
+                   OpenMXCoreContext *core)
 {
   int i,j,k,MD_iter,argc;
   int numprocs,myid;
-  char *argv[2];
+  char *argv[3]={NULL,NULL,NULL};
   OpenMXElectronicViews electronic_storage;
   OpenMXLocalBasisViews local_basis_storage;
   double TStime,TEtime;
-  char fileMemory[YOUSO10];
+  char fileMemory[2*YOUSO10+32];
   char input_file_buf[YOUSO10];
-  char core_error[256];
-  OpenMXCoreContext *core=openmx_core_create_host(core_error,sizeof(core_error));
-  if (!core) { fprintf(stderr,"OpenMX core: %s\n",core_error); return 1; }
-
   /* MPI set-up */
 
   mpi_comm_level1 = mpi_commWD;
@@ -46,6 +49,8 @@ int openmx_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_threadN)
   MYID_MPI_COMM_WORLD = myid;
   Num_Procs = numprocs;
 
+  if (openmx_start_environment(mpi_commWD,myid)<0) return EXIT_FAILURE;
+
   /* OMP set-up */
 
   openmp_threads_num = OMP_threadN;
@@ -54,7 +59,7 @@ int openmx_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_threadN)
   /* set argc and argv */
 
   argc = 2;
-  strcpy(input_file_buf, omp_input_file);
+  memcpy(input_file_buf,omp_input_file,strlen(omp_input_file)+1);
   argv[0] = "openmx_api";
   argv[1] = input_file_buf;
 
@@ -67,17 +72,20 @@ int openmx_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_threadN)
     the NEB calculation.
   *******************************************************/
 
-  if (neb_check(argv)) { neb(argc,argv,core); openmx_core_destroy(core); return 0; }
+  const int is_neb=neb_check(argv);
+  if (is_neb!=0) return is_neb<0 ? EXIT_FAILURE : neb(argc,argv,core);
 
   /*******************************************************
    allocation of CompTime and show the greeting message 
   *******************************************************/
 
-  CompTime = (double**)malloc(sizeof(double*)*numprocs); 
-  for (i=0; i<numprocs; i++){
-    CompTime[i] = (double*)malloc(sizeof(double)*30); 
-    for (j=0; j<30; j++) CompTime[i][j] = 0.0;
+  CompTime = (double**)calloc((size_t)numprocs,sizeof(*CompTime));
+  i=0;
+  if (CompTime) for (;i<numprocs;i++) {
+    CompTime[i]=(double*)calloc(30,sizeof(double));
+    if (!CompTime[i]) break;
   }
+  if (!openmx_all_ok(mpi_commWD,i==numprocs)) goto failed;
 
   if (myid==Host_ID){  
     printf("\n*******************************************************\n"); 
@@ -107,6 +115,13 @@ int openmx_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_threadN)
      its host radial mode never owns a Kokkos runtime. It survives matrix
      topology rebuilds and is destroyed after calculation array teardown. */
   CompTime[myid][1] = readfile(argv,core);
+  if (CompTime[myid][1]<0) {
+    if (myid==Host_ID) fprintf(stderr,"Failed to read input file %s.\n",argv[1]);
+    for (i=0; i<numprocs; ++i) free(CompTime[i]);
+    free(CompTime);
+    CompTime=NULL;
+    return EXIT_FAILURE;
+  }
   const OpenMXAtomicViews atomic_views=OpenMX_AtomicTables(core);
   const OpenMXAtomicViews *atomic=&atomic_views;
   MPI_Barrier(MPI_COMM_WORLD1);
@@ -123,29 +138,17 @@ int openmx_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_threadN)
 
 
   OpenMXChemicalPotentials *chemical=NULL;
-  char chemical_error[256];
-  if(!openmx_core_chemical_potentials(core,&chemical,chemical_error,sizeof(chemical_error))) {
-    fprintf(stderr,"OpenMX chemical potentials: %s\n",chemical_error);
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
-  }
   OpenMXDynamicsState *dynamics=NULL;
-  char dynamics_error[256];
-  if(!openmx_core_dynamics(core,&dynamics,dynamics_error,sizeof(dynamics_error))) {
-    fprintf(stderr,"OpenMX dynamics state: %s\n",dynamics_error);
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
-  }
-
-
   OpenMXThermodynamicEnergies *thermo=NULL;
-  char thermodynamic_error[256];
-  if(!openmx_core_thermodynamic_energies(core,&thermo,thermodynamic_error,sizeof(thermodynamic_error))) {
-    fprintf(stderr,"OpenMX thermodynamic energies: %s\n",thermodynamic_error);
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
+  char error[256];
+  const int ready=openmx_core_chemical_potentials(core,&chemical,error,sizeof(error))
+               && openmx_core_dynamics(core,&dynamics,error,sizeof(error))
+               && openmx_core_thermodynamic_energies(core,&thermo,error,sizeof(error));
+  if (!ready) fprintf(stderr,"OpenMX API: %s\n",error);
+  if (!openmx_all_ok(mpi_commWD,ready)) {
+    Free_Arrays_with_context(0,core);
+    goto failed;
   }
-
 
   /****************************************************
       SCF-DFT calculations, MD and geometrical
@@ -194,9 +197,11 @@ int openmx_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_threadN)
 
   } while(MD_Opt_OK==0 && (MD_iter+MD_Current_Iter)<=MD_IterNumber);
 
+  int output_status=EXIT_SUCCESS;
   if ( TRAN_output_hks ) {
      /* left is dummy */
-     TRAN_RestartFile(chemical, mpi_comm_level1, "write","left",filepath,TRAN_hksoutfilename, OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage));
+     if (TRAN_RestartFile(chemical, mpi_comm_level1, "write","left",filepath,TRAN_hksoutfilename, OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage)))
+       output_status=EXIT_FAILURE;
   }
 
   /****************************************************
@@ -290,6 +295,7 @@ int openmx_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_threadN)
     free(CompTime[i]);
   }
   free(CompTime);
+  CompTime=NULL;
 
   /* merge log files */
   Merge_LogFile(argv[1]);
@@ -313,17 +319,60 @@ int openmx_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_threadN)
 
   MPI_Barrier(MPI_COMM_WORLD1);
   if (myid==Host_ID){
-    printf("\nThe calculation was normally finished.\n");fflush(stdout);
+    printf("%s",output_status==EXIT_SUCCESS ? "\nThe calculation was normally finished.\n" : "\nHKS output failed.\n");fflush(stdout);
   }
 
-  openmx_core_destroy(core);
-  return 0;
+  return output_status;
+
+failed:
+  if (CompTime) for (i=0;i<numprocs;i++) free(CompTime[i]);
+  free(CompTime);
+  CompTime=NULL;
+  return EXIT_FAILURE;
 }
 
+static int mpi_running(void)
+{
+  int initialized=0,finalized=0;
+  return MPI_Initialized(&initialized)==MPI_SUCCESS && initialized &&
+         MPI_Finalized(&finalized)==MPI_SUCCESS && !finalized;
+}
+
+int openmx_api(MPI_Comm comm, const char *input, int threads)
+{
+  int status=EXIT_FAILURE, support=MPI_THREAD_SINGLE, inter=0;
+  if (pthread_mutex_trylock(&api_mutex)) return EXIT_FAILURE;
+  if (!mpi_running() || comm==MPI_COMM_NULL ||
+      MPI_Comm_test_inter(comm,&inter)!=MPI_SUCCESS || inter) goto done;
+  const int valid=MPI_Query_thread(&support)==MPI_SUCCESS && support>=MPI_THREAD_SERIALIZED &&
+                  threads>0 && input && *input && strlen(input)<YOUSO10;
+  if (!openmx_all_ok(comm,valid)) {
+    fprintf(stderr,"OpenMX API requires MPI_THREAD_SERIALIZED, a valid input path and a positive thread count.\n");
+    goto done;
+  }
+  Raise_Stack_Limit();
+  char error[256];
+  OpenMXCoreContext *core=openmx_core_create_host(error,sizeof(error));
+  if (!core) fprintf(stderr,"OpenMX core: %s\n",error);
+  if (openmx_all_ok(comm,core!=NULL)) {
+    const int saved_threads=omp_get_max_threads();
+    const MPI_Comm saved_level=mpi_comm_level1, saved_world=MPI_COMM_WORLD1;
+    status=run_api(comm,input,threads,core);
+    openmx_gs2_finalize();
+    omp_set_num_threads(saved_threads);
+    mpi_comm_level1=saved_level;
+    MPI_COMM_WORLD1=saved_world;
+  }
+  if (core) openmx_core_destroy(core);
+done:
+  pthread_mutex_unlock(&api_mutex);
+  return status;
+}
 
 int openmx_api_f(MPI_Fint fcomm, const char *omp_input_file, int OMP_threadN)
 {
   MPI_Comm ccomm;
+  if (!mpi_running()) return EXIT_FAILURE;
   ccomm = MPI_Comm_f2c(fcomm);
   return openmx_api(ccomm, omp_input_file, OMP_threadN);
 }

@@ -6,6 +6,7 @@
  * Licensed under the Apache License, Version 2.0 (LICENSES/Apache-2.0.txt).
  * OpenMX uses its own rank selection, buffer ownership and backend policies.
  */
+#include "openmx_gpu_runtime.h"
 #include "openmx_common.h"
 #include "openmx_env.h"
 #include <stdint.h>
@@ -43,7 +44,7 @@ static _Thread_local GpusolverContext solver_ctx;
 static int solver_error(const char *operation, int status)
 {
 #if OPENMX_GPU_HIP
-    (void)OpenMXGpuGetLastError();
+    openmx_gpu_consume_oom();
 #endif
     fprintf(stderr, "OpenMX GPU eigensolver: %s failed (status=%d).\n", operation, status);
     fflush(stderr);
@@ -87,7 +88,7 @@ static int solver_release(GpusolverContext *c)
     solver_close(c);
     if (change) SOLVER_CHECK(OpenMXGpuSetDevice(current));
 #if OPENMX_GPU_HIP
-    (void)OpenMXGpuGetLastError();
+    openmx_gpu_consume_oom();
 #endif
     return 0;
 }
@@ -186,6 +187,9 @@ static int solver_solve(void *a, double *w, int n, int wanted, int cplx, int map
 #endif
     ) {
         (void)solver_release(c);
+#if OPENMX_GPU_CUDA
+        openmx_cusolver_policy_release();
+#endif
         return result;
     }
 #if OPENMX_GPU_HIP

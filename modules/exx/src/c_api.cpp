@@ -589,7 +589,7 @@ int openmx_exx_add_position_gradient_gamma(const OpenMXExxState* state, int firs
     if (first_atom < 0 || last_atom < first_atom || last_atom > static_cast<int>(atoms))
       throw std::out_of_range("the range of centre atoms is not inside the unit cell");
     const std::size_t n = state->offset.back();
-    const DenseBackend products(backend,state->host_add_rows);
+    const DenseBackend products(backend,state->host_add_rows,state->minimum_device_work);
     const PositionGradient derivative(state->structure,state->tables->species,state->tables->reciprocal,state->options,
                                       *system);
     // Summed aside, so that a failure adds nothing.
@@ -612,7 +612,7 @@ int openmx_exx_add_position_gradient_blocks(const OpenMXExxState* state, int fir
     const std::size_t atoms = system.orbital_count.size();
     if (first_atom < 0 || last_atom < first_atom || last_atom > static_cast<int>(atoms))
       throw std::out_of_range("the range of centre atoms is not inside the unit cell");
-    const DenseBackend products(backend,state->host_add_rows);
+    const DenseBackend products(backend,state->host_add_rows,state->minimum_device_work);
     const PositionGradient derivative(state->structure,state->tables->species,state->tables->reciprocal,state->options,
                                       system);
     std::vector<double> sum(3*atoms,0.0);

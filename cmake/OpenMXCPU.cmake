@@ -189,19 +189,29 @@ foreach(kind sources kernels)
 endforeach()
 list(LENGTH _cpu_sources _cpu_source_count)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_cpu_kernels})
-add_executable(openmx_cpu_application ${_cpu_sources} "${_cpu_adapter}" "${_cpu_backend}/device.c" "${_cpu_backend}/fortran_runtime.f90")
-set_target_properties(openmx_cpu_application PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON
+set(_cpu_objects ${_cpu_sources} "${_cpu_adapter}" "${_cpu_backend}/device.c" "${_cpu_backend}/fortran_runtime.f90")
+if(OPENMX_BUILD_API)
+  list(REMOVE_ITEM _cpu_objects "${CMAKE_SOURCE_DIR}/source/openmx.c")
+  add_library(openmx_api STATIC ${_cpu_objects} "${CMAKE_SOURCE_DIR}/source/openmx_api.c")
+  set_target_properties(openmx_api PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  set(_cpu_target openmx_api)
+  add_executable(openmx_cpu_application "${CMAKE_SOURCE_DIR}/source/openmx.c")
+  set_target_properties(openmx_cpu_application PROPERTIES LINKER_LANGUAGE CXX)
+  target_link_libraries(openmx_cpu_application PRIVATE openmx_api)
+else()
+  add_executable(openmx_cpu_application ${_cpu_objects})
+  set(_cpu_target openmx_cpu_application)
+endif()
+set_target_properties(${_cpu_target} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON
   CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON LINKER_LANGUAGE CXX)
-target_compile_definitions(openmx_cpu_application PRIVATE OPENMX_GPU_BACKEND=0)
-target_compile_definitions(openmx_cpu_application PRIVATE
+target_compile_definitions(${_cpu_target} PUBLIC OPENMX_GPU_BACKEND=0)
+target_compile_definitions(${_cpu_target} PUBLIC
   OPENMX_CPU_SCALAPACK_BLOCK_SIZE=${OPENMX_CPU_SCALAPACK_BLOCK_SIZE})
-target_include_directories(openmx_cpu_application PRIVATE "${_cpu_backend}/include" "${CMAKE_SOURCE_DIR}/source"
+target_include_directories(${_cpu_target} PUBLIC "${_cpu_backend}/include" "${CMAKE_SOURCE_DIR}/source"
   "${OPENMX_CPU_FFTW_INCLUDE_DIR}" "${OPENMX_CPU_ELPA_INCLUDE_DIR}")
-target_compile_options(openmx_cpu_application PRIVATE
-  # The original TRAN headers contain tentative definitions. Match the native
-  # compiler until those legacy globals get explicit owners in a later task.
-  "$<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-fcommon;-Wno-unknown-pragmas;-Wno-unused-parameter;-ffp-contract=off>"
-  "$<$<COMPILE_LANG_AND_ID:C,IntelLLVM>:-fcommon;-Wno-unknown-pragmas;-Wno-unused-parameter;-fp-model=precise;-ffp-contract=off>"
+target_compile_options(${_cpu_target} PUBLIC
+  "$<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wno-unknown-pragmas;-Wno-unused-parameter;-ffp-contract=off>"
+  "$<$<COMPILE_LANG_AND_ID:C,IntelLLVM>:-Wno-unknown-pragmas;-Wno-unused-parameter;-fp-model=precise;-ffp-contract=off>"
   "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-Wno-unused-parameter;-ffp-contract=off>")
 # The unit of the host products of the exact exchange asks whether the
 # program has the thread functions of OpenBLAS. A build that chose OpenBLAS
@@ -220,20 +230,20 @@ foreach(_cpu_source IN LISTS _cpu_sources)
     set_property(SOURCE "${_cpu_source}" APPEND PROPERTY COMPILE_OPTIONS ${CMAKE_CXX_COMPILE_OPTIONS_PIC})
   endif()
 endforeach()
-target_link_libraries(openmx_cpu_application PRIVATE OpenMX::core MPI::MPI_C MPI::MPI_CXX MPI::MPI_Fortran
-  OpenMP::OpenMP_C OpenMP::OpenMP_CXX "${OPENMX_CPU_ELPA_LIBRARY}"
-  "${OPENMX_CPU_FFTW_LIBRARY}" ${OPENMX_CPU_LINALG_LIBRARIES} ${CMAKE_DL_LIBS} m)
+target_link_libraries(${_cpu_target} PUBLIC OpenMX::core
+  "${OPENMX_CPU_ELPA_LIBRARY}" "${OPENMX_CPU_FFTW_LIBRARY}" ${OPENMX_CPU_LINALG_LIBRARIES}
+  MPI::MPI_C MPI::MPI_CXX MPI::MPI_Fortran OpenMP::OpenMP_C OpenMP::OpenMP_CXX ${CMAKE_DL_LIBS} m)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # Include indirect compiler-runtime dependencies and prefer the selected
   # MPI/OpenMP libraries over aliases from another loaded SDK. Keep this
   # after MPI's link options, which may explicitly enable new dtags.
-  target_link_libraries(openmx_cpu_application PRIVATE "-Wl,--disable-new-dtags")
+  target_link_libraries(${_cpu_target} PUBLIC "-Wl,--disable-new-dtags")
 endif()
 if(TARGET openmx_cpu_elpa_build)
-  add_dependencies(openmx_cpu_application openmx_cpu_elpa_build)
+  add_dependencies(${_cpu_target} openmx_cpu_elpa_build)
 endif()
 if(TARGET openmx_cpu_scalapack_build)
-  add_dependencies(openmx_cpu_application openmx_cpu_scalapack_build)
+  add_dependencies(${_cpu_target} openmx_cpu_scalapack_build)
 endif()
 # Compiler/MPI environments can advertise non-system library directories as
 # implicit link paths. CMake then omits their RPATH, even though a clean login
@@ -289,6 +299,51 @@ set_property(TARGET openmx_cpu_application APPEND PROPERTY BUILD_RPATH
   "${_cpu_loader}/lib" "${_cpu_loader}/../lib" ${_cpu_runtime_dirs})
 openmx_compiler_runtime_rpath(openmx_cpu_application CXX)
 openmx_compiler_runtime_rpath(openmx_cpu_application Fortran)
+if(OPENMX_BUILD_API)
+  # mpi_f08.mod must match the compiler that produced it. A working mpif.h
+  # interface does not imply binary-compatible module files (HPC-X + GNU).
+  include(CheckFortranSourceCompiles)
+  include(CMakePushCheckState)
+  cmake_push_check_state(RESET)
+  set(CMAKE_REQUIRED_LIBRARIES MPI::MPI_Fortran)
+  check_fortran_source_compiles("program probe
+    use mpi_f08
+    type(MPI_Comm) :: comm
+    comm = MPI_COMM_WORLD
+    end program" OPENMX_HAVE_MPI_F08 SRC_EXT F90)
+  cmake_pop_check_state()
+  set(_api_f08 "${CMAKE_SOURCE_DIR}/source/openmx_api_f08.f90")
+  if(OPENMX_HAVE_MPI_F08)
+    add_library(openmx_api_f08 STATIC "${_api_f08}")
+  else()
+    message(STATUS "Compiling the mpi_f08 interface with the MPI installation's ${OPENMX_CPU_RAW_MPI_Fortran}")
+    set(_f08_obj "${CMAKE_CURRENT_BINARY_DIR}/openmx_api_f08.o")
+    add_custom_command(OUTPUT "${_f08_obj}" "${CMAKE_CURRENT_BINARY_DIR}/openmx_api_f08.mod"
+      COMMAND "${OPENMX_CPU_RAW_MPI_Fortran}" -c "${_api_f08}" -o "${_f08_obj}"
+      DEPENDS "${_api_f08}" VERBATIM)
+    add_library(openmx_api_f08 STATIC "${_f08_obj}")
+    set_target_properties(openmx_api_f08 PROPERTIES LINKER_LANGUAGE Fortran)
+  endif()
+  target_link_libraries(openmx_api_f08 PUBLIC openmx_api MPI::MPI_Fortran)
+  target_include_directories(openmx_api_f08 INTERFACE "${CMAKE_BINARY_DIR}")
+  if(OPENMX_BUILD_PYTHON_API)
+    Python3_add_library(pyopenmx_api MODULE "${CMAKE_SOURCE_DIR}/source/pyopenmx_api.c")
+    target_link_libraries(pyopenmx_api PRIVATE openmx_api)
+    set_target_properties(pyopenmx_api PROPERTIES LINKER_LANGUAGE CXX BUILD_RPATH "${_cpu_runtime_dirs}")
+  endif()
+  if(BUILD_TESTING)
+    add_executable(openmx_api_smoke "${CMAKE_SOURCE_DIR}/tests/test_external_api.c")
+    target_link_libraries(openmx_api_smoke PRIVATE openmx_api)
+    set_target_properties(openmx_api_smoke PROPERTIES LINKER_LANGUAGE CXX BUILD_RPATH "${_cpu_runtime_dirs}")
+    add_test(NAME cpu-api-host-lifecycle COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2
+      ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:openmx_api_smoke>" ${MPIEXEC_POSTFLAGS})
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/bad-species.dat" CONTENT "Species.Number -1\n")
+    add_test(NAME cpu-api-collective-input COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2
+      ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:openmx_api_smoke>" ${MPIEXEC_POSTFLAGS}
+      "${CMAKE_CURRENT_BINARY_DIR}/bad-species.dat" "${CMAKE_SOURCE_DIR}/work/input_example/H2O.dat")
+    set_tests_properties(cpu-api-host-lifecycle cpu-api-collective-input PROPERTIES TIMEOUT 60 PROCESSORS 2)
+  endif()
+endif()
 if(BUILD_TESTING)
   # openmx_elpa_cpu.c reads ELPA's kernel override through the environment
   # registry, so the registry module links here as in the application.

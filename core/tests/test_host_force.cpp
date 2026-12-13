@@ -453,6 +453,10 @@ void nl() {
   require(!openmx_core_force_nl_block(&rel,&b,nullptr,0,OPENMX_GRID_SCALAR),"relativistic species accepted");
 }
 void invalid() {
+  require(!openmx_core_force_grid_scratch(INT32_MAX,INT32_MAX,4),"wrapped grid scratch");
+  require(!openmx_core_force_grid_density_bytes(INT32_MAX,INT32_MAX,4,INT32_MAX),"wrapped grid density");
+  require(!openmx_core_force_vna_lanes_bytes(INT32_MAX,INT32_MAX,4),"wrapped VNA lanes");
+  require(!openmx_core_force_nl_scratch(32,SIZE_MAX,2),"wrapped nonlocal scratch");
   std::mt19937 rng(5u);
   Rows r(rng,2,3,1);
   OpenMXForceVnaBlock b{};b.rows=2;b.columns=2;b.projectors=3;b.terms=1;

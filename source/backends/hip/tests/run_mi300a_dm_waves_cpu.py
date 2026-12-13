@@ -20,6 +20,9 @@ prefix = r'''
 #define _XOPEN_SOURCE 700
 #include <pthread.h>
 #include <stdio.h>
+#define OpenMXGpuMalloc hipMalloc
+#define OpenMXGpuMemcpy hipMemcpy
+#define openmx_gpu_consume_oom() ((void)hipGetLastError())
 #include <stdlib.h>
 #include <string.h>
 #include "openmx_gpu_k_waves.h"

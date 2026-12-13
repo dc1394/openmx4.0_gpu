@@ -2,6 +2,7 @@
 #include <openmx/io/basis_spec.hpp>
 
 #include <cstdio>
+#include <limits>
 #include <cstring>
 
 namespace openmx::io {
@@ -42,7 +43,7 @@ std::optional<BasisSpec> parse_basis_spec(std::string_view spec, bool allow_cont
   result.contraction = false;
 
   int l = -1;           // the current angular momentum
-  int digits = 0;       // digits read since the letter or the last '>'
+  std::size_t digits = 0;       // digits read since the letter or the last '>'
   int value = 0;        // their value
   bool after_arrow = false;
   auto finish_pending = [&]() {
@@ -63,7 +64,7 @@ std::optional<BasisSpec> parse_basis_spec(std::string_view spec, bool allow_cont
     }
     if (l < 0) return fail(error, format_error);
     if (c == '>') {
-      if (!allow_contraction) return fail(error, format_error);
+      if (!allow_contraction || after_arrow || !digits) return fail(error, format_error);
       result.primitive[l] = value;
       result.contraction = true;
       after_arrow = true;
@@ -73,6 +74,7 @@ std::optional<BasisSpec> parse_basis_spec(std::string_view spec, bool allow_cont
     }
     if (c < '0' || c > '9') return fail(error, format_error);
     if (!allow_contraction && digits == 3) return fail(error, format_error);
+    if (value>(std::numeric_limits<int>::max()-(c-'0'))/10) return fail(error, format_error);
     value = 10 * value + (c - '0');
     ++digits;
     if (!allow_contraction) result.primitive[l] = value;

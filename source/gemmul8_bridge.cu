@@ -1,3 +1,4 @@
+#include "openmx_gpu_runtime.h"
 #include <cublas_v2.h>
 #include "openmx_env.h"
 #include "openmx_gpu_memory.hpp"
@@ -12,7 +13,7 @@ extern "C" __attribute__((weak)) int openmx_gpu_local_size_noncollective(void);
 static inline cudaError_t device_mem_get_info(size_t *free_bytes, size_t *total_bytes)
 {
     return OpenMX_GpuMemGetInfo != nullptr ? OpenMX_GpuMemGetInfo(free_bytes, total_bytes)
-                                           : cudaMemGetInfo(free_bytes, total_bytes);
+                                           : OpenMXGpuMemGetInfo(free_bytes, total_bytes);
 }
 #include <cuComplex.h>
 
@@ -74,7 +75,8 @@ struct WorkspaceKeyHash {
 using Workspace=openmx::gpu::DeviceBuffer<unsigned char>;
 
 std::mutex g_workspace_mutex;
-std::unordered_map<WorkspaceKey, Workspace, WorkspaceKeyHash> g_workspaces;
+openmx::gpu::ProcessCache<std::unordered_map<WorkspaceKey, Workspace, WorkspaceKeyHash>> g_workspaces_cache;
+auto &g_workspaces = g_workspaces_cache.value;
 
 /* scf.gemmul8.enable from the input file; written once per input parse
    (Input_std.c, before any GEMM runs) via openmx_gemmul8SetEnabled().
@@ -416,7 +418,7 @@ try {
                 if (report != nullptr) report->reason = "cudaMalloc failure";
                 if (!elevated) break;
                 if (cuda_status != cudaErrorMemoryAllocation) return CUBLAS_STATUS_INTERNAL_ERROR;
-                (void)cudaGetLastError();
+                openmx_gpu_consume_oom();
                 continue;
             }
         }
@@ -551,6 +553,7 @@ extern "C" cublasStatus_t openmx_gemmul8Dgemm(cublasHandle_t handle,
                                                const double *beta,
                                                double *C,
                                                int ldc)
+try
 {
     if (m <= 0 || n <= 0 || k <= 0) {
         return CUBLAS_STATUS_SUCCESS;
@@ -564,6 +567,8 @@ extern "C" cublasStatus_t openmx_gemmul8Dgemm(cublasHandle_t handle,
     return timed_general_gemm(handle, 0, 2.0 * m * n * k, [&](bool *native) {
         return general_dgemm(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, native);
     });
+} catch (...) {
+    return CUBLAS_STATUS_INTERNAL_ERROR;
 }
 
 extern "C" void openmx_gemmul8ReleaseWorkspaces(void)
@@ -723,6 +728,7 @@ extern "C" cublasStatus_t openmx_gemmul8Zgemm(cublasHandle_t handle,
                                                const cuDoubleComplex *beta,
                                                cuDoubleComplex *C,
                                                int ldc)
+try
 {
     if (m <= 0 || n <= 0 || k <= 0) {
         return CUBLAS_STATUS_SUCCESS;
@@ -736,6 +742,8 @@ extern "C" cublasStatus_t openmx_gemmul8Zgemm(cublasHandle_t handle,
     return timed_general_gemm(handle, 1, 8.0 * m * n * k, [&](bool *native) {
         return general_zgemm(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, native);
     });
+} catch (...) {
+    return CUBLAS_STATUS_INTERNAL_ERROR;
 }
 
 /* ------------------------------------------------------------------------
@@ -828,7 +836,8 @@ struct ForwardCounters {
 ForwardStage    g_forward_stage;
 bool            g_forward_stage_set = false;
 ForwardCounters g_forward_counters;
-std::unordered_map<PreparedKey, Prepared, PreparedKeyHash> g_prepared;
+openmx::gpu::ProcessCache<std::unordered_map<PreparedKey, Prepared, PreparedKeyHash>> g_prepared_cache;
+auto &g_prepared = g_prepared_cache.value;
 
 ForwardStage forward_stage()
 {
@@ -890,10 +899,10 @@ try {
         if (release_workspace(workspace) != cudaSuccess) return CUBLAS_STATUS_INTERNAL_ERROR;
         const cudaError_t memory_status = device_mem_get_info(&free_bytes, &total_bytes);
         if ((automatic_forward && memory_status != cudaSuccess) ||
-            (memory_status == cudaSuccess && free_bytes < required + reserve))
+            (memory_status == cudaSuccess && (free_bytes < required || free_bytes - required < reserve)))
             return CUBLAS_STATUS_ALLOC_FAILED;
         if (workspace.allocate_status(required) != cudaSuccess) {
-            (void)cudaGetLastError();
+            openmx_gpu_consume_oom();
             return CUBLAS_STATUS_ALLOC_FAILED;
         }
     }
@@ -917,9 +926,9 @@ try {
 
         if (entry.buffer.try_reset() != cudaSuccess) {entry.valid=false;return nullptr;}
         entry = Prepared{};
-        if (device_mem_get_info(&free_bytes, &total_bytes) == cudaSuccess && free_bytes < bytes + reserve) return nullptr;
+        if (device_mem_get_info(&free_bytes, &total_bytes) == cudaSuccess && (free_bytes < bytes || free_bytes - bytes < reserve)) return nullptr;
         if (entry.buffer.allocate_status(bytes) != cudaSuccess) {
-            (void)cudaGetLastError();
+            openmx_gpu_consume_oom();
             return nullptr;
         }
     }
@@ -976,6 +985,18 @@ cublasStatus_t forward_gemm(cublasHandle_t handle, bool x_is_left, cublasOperati
     if (timing && cudaStreamSynchronize(stream) != cudaSuccess) return CUBLAS_STATUS_INTERNAL_ERROR;
     const auto start = std::chrono::steady_clock::now();
 
+    const auto finish_product = [&](cublasStatus_t status) -> cublasStatus_t {
+        if (status != CUBLAS_STATUS_SUCCESS) return status;
+
+        if (timing && cudaStreamSynchronize(stream) != cudaSuccess) return CUBLAS_STATUS_INTERNAL_ERROR;
+        std::lock_guard<std::mutex> lock(g_workspace_mutex);
+        ++g_forward_counters.calls[x_is_left ? 1 : 0];
+        if (timing)
+            g_forward_counters.seconds[x_is_left ? 1 : 0] +=
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        return CUBLAS_STATUS_SUCCESS;
+    };
+
     /* the default stage follows the settings of openmx_gemmul8{D,Z}gemm */
     const bool default_stage = stage.mode == kForwardDefault;
     const bool reuse_stage   = !default_stage && stage.reuse;
@@ -990,11 +1011,11 @@ cublasStatus_t forward_gemm(cublasHandle_t handle, bool x_is_left, cublasOperati
         if constexpr (is_complex) {
             if (openmx_mgpu_dispatch_zgemm && openmx_mgpu_dispatch_zgemm(handle,
                     transa, transb, m, n, k, &one, A, lda, B, ldb, &zero, C, ldc, &status))
-                return status;
+                return finish_product(status);
         } else {
             if (openmx_mgpu_dispatch_dgemm && openmx_mgpu_dispatch_dgemm(handle,
                     transa, transb, m, n, k, &one, A, lda, B, ldb, &zero, C, ldc, &status))
-                return status;
+                return finish_product(status);
         }
     }
     unsigned   num_moduli    = stage.num_moduli;
@@ -1108,15 +1129,7 @@ cublasStatus_t forward_gemm(cublasHandle_t handle, bool x_is_left, cublasOperati
             }
         }
     }
-    if (status != CUBLAS_STATUS_SUCCESS) return status;
-
-    if (timing && cudaStreamSynchronize(stream) != cudaSuccess) return CUBLAS_STATUS_INTERNAL_ERROR;
-    std::lock_guard<std::mutex> lock(g_workspace_mutex);
-    ++g_forward_counters.calls[x_is_left ? 1 : 0];
-    if (timing)
-        g_forward_counters.seconds[x_is_left ? 1 : 0] +=
-            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    return CUBLAS_STATUS_SUCCESS;
+    return finish_product(status);
 }
 
 template<class T> cublasStatus_t forward_tile(cublasHandle_t handle,cublasOperation_t ta,cublasOperation_t tb,
@@ -1158,10 +1171,13 @@ extern "C" cublasStatus_t openmx_tiledmm_dgemm(cublasHandle_t handle, cublasOper
                                                 const double *alpha, const double *A, int lda,
                                                 const double *B, int ldb, const double *beta,
                                                 double *C, int ldc)
+try
 {
     if (!cosma_products_through_bridge())
         return cublasDgemm(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
     return openmx_gemmul8Dgemm(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+} catch (...) {
+    return CUBLAS_STATUS_INTERNAL_ERROR;
 }
 
 extern "C" cublasStatus_t openmx_tiledmm_zgemm(cublasHandle_t handle, cublasOperation_t transa,
@@ -1169,18 +1185,24 @@ extern "C" cublasStatus_t openmx_tiledmm_zgemm(cublasHandle_t handle, cublasOper
                                                 const cuDoubleComplex *alpha, const cuDoubleComplex *A,
                                                 int lda, const cuDoubleComplex *B, int ldb,
                                                 const cuDoubleComplex *beta, cuDoubleComplex *C, int ldc)
+try
 {
     if (!cosma_products_through_bridge())
         return cublasZgemm(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
     return openmx_gemmul8Zgemm(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+} catch (...) {
+    return CUBLAS_STATUS_INTERNAL_ERROR;
 }
 
 extern "C" cublasStatus_t openmx_gemmul8DgemmFixed(cublasHandle_t handle, int x_is_left, cublasOperation_t op_x,
                                                     int m, int n, int k, const double *X, int ldx, const double *V,
                                                     int ldv, double *C, int ldc, int x_id,
                                                     unsigned long long x_version)
+try
 {
     return forward_gemm<double>(handle, x_is_left != 0, op_x, m, n, k, X, ldx, V, ldv, C, ldc, x_id, x_version);
+} catch (...) {
+    return CUBLAS_STATUS_INTERNAL_ERROR;
 }
 
 /* An explicit calculation can use a local generation counter. Distinct
@@ -1190,9 +1212,12 @@ extern "C" cublasStatus_t openmx_gemmul8DgemmFixedOwned(const void *owner,
     cublasHandle_t handle, int x_is_left, cublasOperation_t op_x, int m, int n, int k,
     const double *X, int ldx, const double *V, int ldv, double *C, int ldc, int x_id,
     unsigned long long x_version)
+try
 {
     return forward_gemm<double>(handle, x_is_left != 0, op_x, m, n, k, X, ldx, V, ldv,
                                 C, ldc, x_id, x_version, owner);
+} catch (...) {
+    return CUBLAS_STATUS_INTERNAL_ERROR;
 }
 
 extern "C" void openmx_gemmul8ReleasePreparedOwner(const void *owner)
@@ -1208,9 +1233,12 @@ extern "C" cublasStatus_t openmx_gemmul8ZgemmFixed(cublasHandle_t handle, int x_
                                                     int m, int n, int k, const cuDoubleComplex *X, int ldx,
                                                     const cuDoubleComplex *V, int ldv, cuDoubleComplex *C, int ldc,
                                                     int x_id, unsigned long long x_version)
+try
 {
     return forward_gemm<cuDoubleComplex>(handle, x_is_left != 0, op_x, m, n, k, X, ldx, V, ldv, C, ldc, x_id,
                                          x_version);
+} catch (...) {
+    return CUBLAS_STATUS_INTERNAL_ERROR;
 }
 
 /* mode: 0 default, 1 fp64, 2 gemmul8 (see the block comment above) */
@@ -1226,6 +1254,7 @@ extern "C" cublasStatus_t openmx_gemmul8ZgemmUnblocked(cublasHandle_t handle, cu
                                                        const cuDoubleComplex *alpha, const cuDoubleComplex *A, int lda,
                                                        const cuDoubleComplex *B, int ldb, const cuDoubleComplex *beta,
                                                        cuDoubleComplex *C, int ldc)
+try
 {
     if (m <= 0 || n <= 0 || k <= 0) return CUBLAS_STATUS_SUCCESS;
     cublasStatus_t mgpu_status;
@@ -1253,6 +1282,8 @@ extern "C" cublasStatus_t openmx_gemmul8ZgemmUnblocked(cublasHandle_t handle, cu
         if (status != CUBLAS_STATUS_ALLOC_FAILED) return status;
         return general_zgemm(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, native);
     });
+} catch (...) {
+    return CUBLAS_STATUS_INTERNAL_ERROR;
 }
 
 /* the same for real products (openmx_gemmul8Dgemm) */
@@ -1260,6 +1291,7 @@ extern "C" cublasStatus_t openmx_gemmul8DgemmUnblocked(cublasHandle_t handle, cu
                                                        cublasOperation_t transb, int m, int n, int k,
                                                        const double *alpha, const double *A, int lda, const double *B,
                                                        int ldb, const double *beta, double *C, int ldc)
+try
 {
     if (m <= 0 || n <= 0 || k <= 0) return CUBLAS_STATUS_SUCCESS;
     cublasStatus_t mgpu_status;
@@ -1289,6 +1321,8 @@ extern "C" cublasStatus_t openmx_gemmul8DgemmUnblocked(cublasHandle_t handle, cu
         if (status != CUBLAS_STATUS_ALLOC_FAILED) return status;
         return general_dgemm(handle, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, native);
     });
+} catch (...) {
+    return CUBLAS_STATUS_INTERNAL_ERROR;
 }
 
 extern "C" void openmx_gemmul8SetForwardStage(int mode, int num_moduli, int fastmode, int reuse, int unblocked)

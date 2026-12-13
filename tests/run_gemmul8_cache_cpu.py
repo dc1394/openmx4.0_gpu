@@ -25,6 +25,7 @@ inline int cudaGetDevice(int *out){return OpenMXGpuGetDevice(out);}
 inline int cudaSetDevice(int device){return OpenMXGpuSetDevice(device);}
 inline int cudaMalloc(void **out,size_t bytes){return OpenMXGpuMalloc(out,bytes);}
 inline int cudaFree(void *pointer){return OpenMXGpuFree(pointer);}
+inline int cudaPeekAtLastError(){return gpu_views_model::trace.pending;}
 inline int cudaGetLastError(){return OpenMXGpuGetLastError();}
 inline const char *cudaGetErrorString(int){return "SDK cache model error";}
 inline int cudaGetDeviceCount(int *out){*out=4;return 0;}
@@ -53,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix='openmx-gemmul8-cache-') as directory:
             (folder/'cublas_v2.h').write_text(text)
             bridge=ROOT/'source/gemmul8_bridge.cu'
         else:
-            (folder/'hip_runtime_compat.h').write_text(runtime.replace('cuda','hip'))
+            (folder/'hip_runtime_compat.h').write_text(runtime.replace('cuda','hip').replace('hipErrorMemoryAllocation','hipErrorOutOfMemory'))
             (folder/'hipblas_compat.h').write_text(headers['cublas_v2.h'].replace('cuda_runtime.h','hip_runtime_compat.h')
                 .replace('cuComplex.h','hip_complex_compat.h').replace('cuDoubleComplex','hipDoubleComplex')
                 .replace('cublas','hipblas').replace('CUBLAS','HIPBLAS').replace('*s=nullptr','*s=mock_stream'))

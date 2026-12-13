@@ -119,6 +119,9 @@ extern "C" void OpenMX_MD_GPU_Destroy(OpenMXMDGPU *gpu)
 
 extern "C" void *OpenMX_MD_GPU_Workspace(OpenMXMDGPU *gpu, size_t bytes)
 {
+  if (!gpu || !bytes) return nullptr;
+  openmx::gpu::DeviceBinding binding(gpu->device);
+  if (!binding) return nullptr;
   if (gpu->host_bytes<bytes) {
     gpu->host.reset();
     gpu->host_bytes=0;

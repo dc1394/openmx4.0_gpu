@@ -16,6 +16,7 @@ using MPI_Comm=int;
 constexpr int MPI_COMM_NULL=-17,MPI_COMM_TYPE_SHARED=1,MPI_INFO_NULL=0;
 constexpr int MPI_INT=1,MPI_UNSIGNED_LONG_LONG=2,MPI_BYTE=3,MPI_MIN=1,MPI_MAX=2,MPI_SUM=3,MPI_UNDEFINED=-1;
 #define MPI_IN_PLACE ((void*)1)
+static int openmx_gpu_device_sharing(void){return 1;}
 static MPI_Comm mpi_comm_level1=1;
 static int communicators=0,barriers=0,peer_enabled=0,waits=0,clears=0;
 static int usable=1,recovery=0,adoption_failure=0,weak_fp64=0,properties_failure=0;

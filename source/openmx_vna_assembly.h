@@ -70,6 +70,7 @@ static double SetPro_Separable(const OpenMXVnaMatrixViews *matrices,const OpenMX
   if (SetPro_DSVNA_GpuBegin(reciprocal, tables->conversion,tables->conversion_width, &gpu2,&preparation)) {
     SetPro_DSVNA_GpuRun(DS_VNA,pairs->count,pairs->local,pairs->neighbor,wavevectors,&gpu2);
     const int host_route=gpu2.host_route,host_first=gpu2.host_first;
+    *used_gpu|=gpu2.used_gpu;
     SetPro_DSVNA_GpuEnd(&gpu2);
     /* a late device failure leaves this rank's remaining pairs to the host
        SIMD assembly (rank-local; the failure verdict was collective) */

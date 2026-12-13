@@ -44,8 +44,8 @@
 #define  measure_time  0
 
 
-double complex ***CWF_Guiding_MOs_NC;
-double complex ******CWF_Coef_NC;
+extern double complex ***CWF_Guiding_MOs_NC;
+extern double complex ******CWF_Coef_NC;
 
 void Save_Projection_Matrix(char *mode,
 			    char *fn,

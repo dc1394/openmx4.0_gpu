@@ -117,7 +117,7 @@ static int SetH_Fallback_worker(void *opaque,int worker,int phase)
         if (!openmx_gpu_read_view(&w->input[worker][9],w->orbs0buf,(w->total_orbs0)*sizeof(Type_Orbs_Grid))) return 0;
         if (!openmx_gpu_read_view(&w->input[worker][10],w->orbs1buf,(w->total_orbs1)*sizeof(Type_Orbs_Grid))) return 0;
         if (!openmx_gpu_read_view(&w->input[worker][11],w->vpotgrid,(w->vpot_count)*sizeof(double))) return 0;
-        if (cudaMalloc((void**)&w->output[worker],(last-first)*sizeof(double))!=cudaSuccess) return 0;
+        if (OpenMXGpuMalloc((void**)&w->output[worker],(last-first)*sizeof(double))!=cudaSuccess) return 0;
         return openmx_gpu_copy_device(w->output[worker],w->target+first,(last-first)*sizeof(double));
     } else if (phase==OPENMX_GPU_WORKER_EXECUTE) {
     const int pair_count=w->pair_count;

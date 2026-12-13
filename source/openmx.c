@@ -87,19 +87,7 @@
 #include "tran_variables.h"
 #include "elpa_cosma_bridge.h"
 
-static void Raise_Stack_Limit(void)
-{
-#ifdef RLIMIT_STACK
-  struct rlimit limit;
-
-  if (getrlimit(RLIMIT_STACK,&limit)!=0) return;
-  if (limit.rlim_cur==RLIM_INFINITY) return;
-  if (limit.rlim_max==0 || limit.rlim_cur==limit.rlim_max) return;
-
-  limit.rlim_cur = limit.rlim_max;
-  setrlimit(RLIMIT_STACK,&limit);
-#endif
-}
+#include "openmx_startup.h"
 
 static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core);
 
@@ -182,37 +170,13 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
   MYID_MPI_COMM_WORLD = myid;
   Num_Procs = numprocs;
 
-  /* the environment settings of this run, read once (openmx_env.h); a
-     misspelt OPENMX_* name is reported by rank 0 instead of being ignored */
-  openmx_env_init();
-  /* rank 0's values of the global-scope settings reach every rank, so a
-     variable the launcher passed to some ranks only (mpirun without -x, a
-     per-node job script) cannot make the ranks disagree */
-  {
-    char *packed = NULL;
-    long packed_length = 0;
-
-    if (myid==0) packed_length = (long)openmx_env_pack(&packed);
-    MPI_Bcast(&packed_length,1,MPI_LONG,0,MPI_COMM_WORLD1);
-    if (0<packed_length){
-      if (myid!=0) packed = (char*)malloc((size_t)packed_length);
-      if (packed==NULL){
-        fprintf(stderr,"<OpenMX> rank %d: could not allocate %ld bytes for the environment settings\n",myid,packed_length);
-        MPI_Abort(MPI_COMM_WORLD1,1);
-      }
-      MPI_Bcast(packed,(int)packed_length,MPI_CHAR,0,MPI_COMM_WORLD1);
-      if (myid!=0) env_synchronized = openmx_env_unpack(packed,(size_t)packed_length);
-    }
-    free(packed);
+  env_synchronized = openmx_start_environment(MPI_COMM_WORLD1,myid);
+  if (env_synchronized<0) {
+    if (!myid) fprintf(stderr,"OpenMX: cannot synchronize environment settings.\n");
+    openmx_core_finish(core);
+    MPI_Finalize();
+    return EXIT_FAILURE;
   }
-  if (myid==0) openmx_env_report(stderr,1);
-#if OPENMX_GPU_HIP
-
-  {
-    extern void openmx_magma_init_environment(void);
-    if (openmx_env_flag_at(OPENMX_ENV_GPU, 1)) openmx_magma_init_environment();
-  }
-#endif
 
   /* initialize for detecting memory leak */
 #ifdef LEAK_DETECT
@@ -656,7 +620,14 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
     the NEB calculation.
   *******************************************************/
 
-  if (neb_check(argv)) { neb(argc,argv,core); return 0; }
+  const int is_neb=neb_check(argv);
+  if (is_neb!=0) {
+    const int status=is_neb<0 ? EXIT_FAILURE : neb(argc,argv,core);
+    openmx_gs2_finalize();
+    openmx_core_finish(core);
+    MPI_Finalize();
+    return status;
+  }
 
   /*******************************************************
    allocation of CompTime and show the greeting message 
@@ -691,6 +662,12 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
   init_alloc_first();
 
   CompTime[myid][1] = readfile(argv,core);
+  if (CompTime[myid][1]<0) {
+    if (myid==Host_ID) fprintf(stderr,"Failed to read input file %s.\n",argv[1]);
+    openmx_core_finish(core);
+    MPI_Finalize();
+    return EXIT_FAILURE;
+  }
   if (myid==Host_ID && 2<=level_stdout) openmx_env_report(stdout,0);
   if (3<=level_stdout && 0<env_synchronized){
     printf("<OpenMX> rank %d: %d environment setting(s) taken from rank 0\n",myid,env_synchronized);
@@ -884,9 +861,11 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
 
   } while(MD_Opt_OK==0 && (MD_iter+MD_Current_Iter)<=MD_IterNumber);
 
+  int output_status=EXIT_SUCCESS;
   if ( TRAN_output_hks ) {
      /* left is dummy */
-     TRAN_RestartFile(chemical, mpi_comm_level1, "write","left",filepath,TRAN_hksoutfilename, OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage));
+     if (TRAN_RestartFile(chemical, mpi_comm_level1, "write","left",filepath,TRAN_hksoutfilename, OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage)))
+       output_status=EXIT_FAILURE;
   }
 
   /****************************************************
@@ -1010,7 +989,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
 
   MPI_Barrier(MPI_COMM_WORLD1);
   if (myid==Host_ID){
-    printf("\nThe calculation was normally finished.\n");fflush(stdout);
+    printf("%s",output_status==EXIT_SUCCESS ? "\nThe calculation was normally finished.\n" : "\nHKS output failed.\n");fflush(stdout);
   }
 
   /* shut down the ELPA library of gpusolver2 (no-op otherwise) */
@@ -1019,5 +998,5 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
   openmx_core_finish(core);
 
   MPI_Finalize();
-  return 0;
+  return output_status;
 }

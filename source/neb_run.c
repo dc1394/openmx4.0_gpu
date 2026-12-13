@@ -24,13 +24,13 @@
 
 
 
-void neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int index_images, double ***neb_atom_coordinates,
+int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int index_images, double ***neb_atom_coordinates,
              int *WhatSpecies_NEB, int *Spe_WhatAtom_NEB, char **SpeName_NEB) 
 {
   int i,j,k,MD_iter; 
   int numprocs,myid;
   double TStime,TEtime;
-  char fileMemory[YOUSO10];
+  char fileMemory[2*YOUSO10+32];
 
   mpi_comm_level1 = mpi_commWD;
   MPI_Comm_size(mpi_comm_level1,&numprocs);
@@ -65,29 +65,10 @@ void neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int ind
 
   init_alloc_first();
   CompTime[myid][1] = readfile(argv,core);
-
-  /*
-  if (index_images==8){
-    int ct_AN = 1;
-    int ID = G2ID[ct_AN];
-    printf("FFF2 myid=%2d index_images=%2d ct_AN=%2d ID=%2d\n",
-            myid,index_images,ct_AN,ID);
-
-    MPI_Finalize();
-    exit(0);
-  }  
-
-  if (index_images==7 || index_images==8){
-
-    int ct_AN = 1;
-    int ID = G2ID[ct_AN];
-    printf("FFF2 myid=%2d index_images=%2d ct_AN=%2d ID=%2d\n",
-            myid,index_images,ct_AN,ID);
-
-    MPI_Finalize();
-    exit(0);
-  }  
-  */
+  if (CompTime[myid][1]<0) {
+    if (myid==Host_ID) fprintf(stderr,"Failed to read input file %s.\n",argv[1]);
+    goto failed;
+  }
 
   MPI_Barrier(mpi_comm_level1);
 
@@ -103,12 +84,14 @@ void neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int ind
 
   OpenMXThermodynamicEnergies *thermo=NULL;
   char thermodynamic_error[256];
-  if(!openmx_core_thermodynamic_energies(core,&thermo,thermodynamic_error,sizeof(thermodynamic_error))) {
-    fprintf(stderr,"OpenMX thermodynamic energies: %s\n",thermodynamic_error);
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
+  int ready=openmx_core_thermodynamic_energies(core,&thermo,thermodynamic_error,sizeof(thermodynamic_error));
+  if (!ready) fprintf(stderr,"OpenMX thermodynamic energies: %s\n",thermodynamic_error);
+  int all_ready=0;
+  MPI_Allreduce(&ready,&all_ready,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+  if (!all_ready) {
+    Free_Arrays_with_context(0,core);
+    goto failed;
   }
-
 
   /* for DFTD-vdW by okuno */
   /* for version_dftD by Ellner*/
@@ -217,4 +200,11 @@ void neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int ind
   /* free arrays */
 
   Free_Arrays_with_context(0,core);
+  return EXIT_SUCCESS;
+
+failed:
+  for (i=0; i<numprocs; ++i) free(CompTime[i]);
+  free(CompTime);
+  CompTime=NULL;
+  return EXIT_FAILURE;
 }

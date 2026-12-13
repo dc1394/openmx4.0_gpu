@@ -44,6 +44,8 @@ inline int cudaGetDeviceProperties(cudaDeviceProp *p,int d) {
  std::memcpy(p->uuid.bytes,&uuid_namespace,sizeof(uuid_namespace));p->uuid.bytes[8]=duplicate_uuid?0:char(d);
  p->pciBusID=16+d;return 0;
 }
+constexpr int cudaErrorMemoryAllocation=2;
+inline cudaError_t cudaPeekAtLastError(){return last_error;}
 inline cudaError_t cudaGetLastError() {
  const cudaError_t status=last_error;last_error=cudaSuccess;return status;
 }
@@ -238,7 +240,8 @@ int main() {
  reset();
  unsigned char uuid[16]={};
  property_fail=1;
- CHECK(!openmx_gpu_physical_uuid(1,uuid) && last_error==cudaSuccess);
+ CHECK(!openmx_gpu_physical_uuid(1,uuid) && last_error==1);
+ cudaGetLastError();
  property_fail=0;
  CHECK(openmx_gpu_physical_uuid(1,uuid) && uuid[8]==1);
 

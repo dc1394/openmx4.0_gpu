@@ -1,3 +1,4 @@
+#include "number.hpp"
 #include <openmx/io/keyword_file.hpp>
 
 #include <cerrno>
@@ -29,12 +30,7 @@ bool parse_number(const std::string& token, int& value)
 
 bool parse_number(const std::string& token, double& value)
 {
-  char* end = nullptr;
-  errno = 0;
-  const double parsed = std::strtod(token.c_str(), &end);
-  if (token.empty() || end != token.data() + token.size() || errno == ERANGE || !std::isfinite(parsed)) return false;
-  value = parsed;
-  return true;
+  return detail::decimal(token,value);
 }
 
 // sscanf("%s") applied to `text`: the first whitespace-delimited token

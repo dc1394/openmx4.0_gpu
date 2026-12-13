@@ -55,6 +55,7 @@ void host() {
   require(!openmx_core_native_realloc(g,grown,SIZE_MAX) && grown[111]==29 &&
       openmx_core_native_resource_count(g)==1,"failed realloc lost previous storage");
   require(!openmx_core_native_malloc(g,SIZE_MAX,2,0),"multiplication overflow accepted");
+  require(!openmx_core_native_realloc(nullptr,std::malloc(8),0),"ownerless zero realloc");
   require(!openmx_core_native_realloc(g,grown,0) && !openmx_core_native_resource_count(g),"zero realloc did not release");
   auto* p=openmx_core_native_malloc(g,1,32,0);require(p,"host allocation");
   openmx_core_native_free(g,p);require(!openmx_core_native_resource_count(g),"host free retained ownership");
@@ -128,6 +129,10 @@ void concurrent() {
   auto c=context();auto* g=group(c.get());std::array<int,4> ok{};std::vector<std::thread> workers;event_count=0;
   for(int t=0;t<4;t++)workers.emplace_back([&,t] {
     for(int n=0;n<50;n++) {
+      if(group(c.get())!=g)return;
+      OpenMXNativeResources* owner=nullptr;void* view=nullptr;char why[128];
+      if(!openmx_core_native_resources_state(c.get(),"shared",32,nullptr,&owner,&view,why,sizeof why) ||
+          !owner || !view)return;
       auto* p=static_cast<int*>(openmx_core_native_malloc(g,1,sizeof(int),0));if(!p)return;
       *p=t*100+n;auto* q=static_cast<int*>(openmx_core_native_realloc(g,p,32));if(!q)return;
       if(*q!=t*100+n)return;openmx_core_native_free(g,q);

@@ -633,8 +633,8 @@ static int SetH_MapBatch(SetHGpuMapping *maps, int count, int copy)
         void *device = NULL;
         maps[i].created = 0;
         if (!maps[i].bytes || acc_deviceptr(maps[i].host)) continue;
-        if (cudaMalloc(&device, maps[i].bytes) != cudaSuccess) {
-            cudaGetLastError();
+        if (OpenMXGpuMalloc(&device, maps[i].bytes) != cudaSuccess) {
+            openmx_gpu_consume_oom();
             SetH_UnmapBatch(maps, i);
             return 0;
         }

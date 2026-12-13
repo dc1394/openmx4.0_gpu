@@ -1,3 +1,4 @@
+#include "number.hpp"
 #include <openmx/io/species.h>
 #include <openmx/io/species.hpp>
 
@@ -31,11 +32,12 @@ std::optional<std::vector<SpeciesDefinition>> read_species_definitions(KeywordFi
       return std::nullopt;
     }
     std::string mass;
-    if (in >> mass) {
-      // sscanf("%lf") semantics: a leading number is taken, the rest ignored
-      char* end = nullptr;
-      const double value = std::strtod(mass.c_str(), &end);
-      if (end != mass.c_str()) { s.mass = value; s.mass_given = true; }
+    if (in >> mass && !mass.starts_with('#')) {
+      if (!detail::decimal(mass,s.mass)) {
+        if (error) *error=format_error;
+        return std::nullopt;
+      }
+      s.mass_given=true;
     }
     species.push_back(std::move(s));
   }

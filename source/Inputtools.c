@@ -15,7 +15,7 @@
 #include "openmx_io.h"
 
 #define MAXNEST 14
-#define BUFSIZE 4096   /* the longest value the original reader could hold */
+#define LEGACY_STRING_CAPACITY 500 /* YOUSO10 in the native application */
 
 static OpenMXKeywordFiles *files = NULL;
 
@@ -78,7 +78,12 @@ int input_double(const char *key, double *ret, const double defval)
 
 int input_string(const char *key, char *ret, const char *defval)
 {
-  return openmx_io_string(stack(), key, ret, BUFSIZE, defval);
+  return input_string_n(key,ret,LEGACY_STRING_CAPACITY,defval);
+}
+
+int input_string_n(const char *key, char *ret, size_t capacity, const char *defval)
+{
+  return openmx_io_string(stack(), key, ret, capacity, defval);
 }
 
 int input_string2int(const char *key, int *ret, int nvals, char **strval, int *ivals)
@@ -88,7 +93,12 @@ int input_string2int(const char *key, int *ret, int nvals, char **strval, int *i
 
 int input_stringv(const char *key, const int nret, char **ret, char **defval)
 {
-  return openmx_io_stringv(stack(), key, nret, ret, BUFSIZE, (const char *const *)defval);
+  return input_stringv_n(key,nret,ret,LEGACY_STRING_CAPACITY,defval);
+}
+
+int input_stringv_n(const char *key, int nret, char **ret, size_t capacity, char **defval)
+{
+  return openmx_io_stringv(stack(), key, nret, ret, capacity, (const char *const *)defval);
 }
 
 int input_doublev(const char *key, const int nret, double *ret, double *defval)

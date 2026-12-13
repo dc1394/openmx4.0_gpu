@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <exception>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -115,6 +116,7 @@ struct Plan {
   std::vector<OpenMXGridPair> pairs;
   std::vector<Worker> workers;
   size_t split_workers=0;               // workers with private densities (0: whole atoms only)
+  std::atomic<bool> failed{false};
   std::atomic<size_t> finished{0};      // workers done with the current split density call
   Plan(int s,size_t a,size_t p,size_t n,size_t w,int selected):spins(s),mode(selected),kernels(openmx_host_grid_kernels(selected)),orbitals(n),atoms(a),pairs(p) {
     workers.reserve(w);for(size_t i=0;i<w;i++)workers.emplace_back(n,s);
@@ -182,12 +184,20 @@ void prepare_split(Plan& plan,const Density* density) {
   plan.split_workers=0;
   const size_t values=density?density->values.size():0;
   const size_t workers=split_team(plan.atoms.size(),plan.workers.size(),values);
-  for(size_t t=0;t<workers;t++) {
-    auto& worker=plan.workers[t];
-    if(worker.partial_values!=values) {worker.partial.reset(new double[values]);worker.partial_values=values;}
-    if(worker.seconds.size()!=plan.atoms.size())worker.seconds.assign(plan.atoms.size(),0.0);
+  try {
+    for(size_t t=0;t<workers;t++) {
+      auto& worker=plan.workers[t];
+      if(worker.partial_values!=values) {worker.partial.reset(new double[values]);worker.partial_values=values;}
+      if(worker.seconds.size()!=plan.atoms.size())worker.seconds.assign(plan.atoms.size(),0.0);
+    }
+    plan.split_workers=workers;
+  } catch(const std::bad_alloc&) {
+    for(auto& worker:plan.workers) {
+      worker.partial.reset();
+      worker.partial_values=0;
+      std::vector<double>().swap(worker.seconds);
+    }
   }
-  plan.split_workers=workers;
 }
 bool active(const OpenMXGridPair& p) {return p.points>0 && p.rows>0 && p.columns>0;}
 uint64_t weight(const OpenMXGridPair& p) {return uint64_t(p.rows)*uint64_t(p.columns);}
@@ -209,7 +219,8 @@ OpenMXGridPair cut(const OpenMXGridPair& pair,size_t first,size_t count,std::vec
   }
   return q;
 }
-void density_split(Plan& p,Density& d,size_t worker,size_t team,size_t workers,double* seconds,void (*clock)(double*)) {
+void density_partial(Plan& p,Density& d,size_t worker,size_t workers,double* seconds,void (*clock)(double*)) {
+  require(openmx_host_simd_usable(p.mode),"grid SIMD mode is unavailable on this worker thread");
   // Every worker validates every pair: the same errors as whole atoms.
   for(const auto& atom:p.atoms) {
     require(atom.first<=p.pairs.size() && atom.count<=p.pairs.size()-atom.first,"invalid grid atom pair range");
@@ -262,9 +273,24 @@ void density_split(Plan& p,Density& d,size_t worker,size_t team,size_t workers,d
       }
     }
   }
+}
+void density_split(Plan& p,Density& d,size_t worker,size_t team,size_t workers,double* seconds,void (*clock)(double*)) {
+  std::exception_ptr error;
+  try {
+    density_partial(p,d,worker,workers,seconds,clock);
+  } catch(...) {
+    error=std::current_exception();
+    p.failed.store(true,std::memory_order_relaxed);
+  }
   // The release/acquire chain of the counter makes every private density
   // visible to the last worker, which adds them in worker order.
   if(p.finished.fetch_add(1,std::memory_order_acq_rel)+1==team) {
+    p.finished.store(0,std::memory_order_relaxed);
+    if(p.failed.exchange(false,std::memory_order_relaxed)) {
+      if(error)std::rethrow_exception(error);
+      throw std::runtime_error("another split density worker failed");
+    }
+    const size_t values=d.values.size();
     double* const density=d.values.data();
     for(size_t t=0;t<workers;t++) {
       const double* const partial=p.workers[t].partial.get();
@@ -274,8 +300,8 @@ void density_split(Plan& p,Density& d,size_t worker,size_t team,size_t workers,d
       double sum=0;for(size_t t=0;t<workers;t++)sum+=p.workers[t].seconds[a];
       seconds[p.atoms[a].global_atom]+=sum;
     }
-    p.finished.store(0,std::memory_order_relaxed);
   }
+  if(error)std::rethrow_exception(error);
 }
 }
 
@@ -320,6 +346,7 @@ extern "C" int openmx_core_grid_plan(OpenMXGridWorkspace* w,int stage,int spins,
       plan=std::move(fresh);
     }
     else if(stage==OPENMX_GRID_DENSITY)prepare_split(*plan,w->density.get());
+    plan->failed.store(false,std::memory_order_relaxed);
     plan->finished.store(0,std::memory_order_relaxed);
     plan->mode=simd;plan->kernels=openmx_host_grid_kernels(simd);*atom_out=plan->atoms.data();*pair_out=plan->pairs.data();
   });
@@ -329,7 +356,6 @@ extern "C" int openmx_core_grid_density_worker(OpenMXGridWorkspace* w,size_t wor
   return checked(error,capacity,[&] {
     require(w && w->density && w->plans[OPENMX_GRID_DENSITY],"density grid not prepared");
     auto& p=*w->plans[OPENMX_GRID_DENSITY];auto& d=*w->density;
-    require(openmx_host_simd_usable(p.mode),"grid SIMD mode is unavailable on this worker thread");
     require(team && worker<team && team<=p.workers.size() && p.spins==d.spins,"invalid density worker team");
     // The decision depends only on the plan, the density and the team, so every
     // worker of a call takes the same schedule.
@@ -338,6 +364,7 @@ extern "C" int openmx_core_grid_density_worker(OpenMXGridWorkspace* w,size_t wor
     for(size_t t=0;ready && t<split;t++)
       ready=p.workers[t].partial_values==d.values.size() && p.workers[t].seconds.size()==p.atoms.size();
     if(ready) {density_split(p,d,worker,team,split,seconds,clock);return;}
+    require(openmx_host_simd_usable(p.mode),"grid SIMD mode is unavailable on this worker thread");
     const size_t n=p.atoms.size(),base=n/team,tail=n%team;
     const size_t first=worker*base+std::min(worker,tail),count=base+(worker<tail);
     auto& worker_scratch=p.workers[worker];

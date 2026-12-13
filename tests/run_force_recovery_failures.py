@@ -38,6 +38,8 @@ static int MPI_Allreduce(const void *in,void *out,int,int,int,int){*(int*)out=*(
 int openmx_gpu_task_execute(MPI_Comm,OpenMXGpuTask*,int,const char*){std::abort();}
 static void Force4B_capacity_kernel(size_t,size_t,const void*,void *const[],int){}
 static void Force_HNL_capacity_kernel(size_t,size_t,const void*,void *const[],int){}
+static int OpenMXGpuGetDevice(int*){std::abort();}
+static int OpenMXGpuSetDevice(int){std::abort();}
 static int OpenMXGpuMemcpy(void*,const void*,size_t,int){std::abort();}
 enum {OPENMX_GPU_COPY_DEVICE_TO_HOST,OPENMX_GPU_SUCCESS};
 typedef OpenMXForceHnlRecoveryItem ForceHNLCapacityItem;

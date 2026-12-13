@@ -31,9 +31,12 @@ clang で `-O0 -emit-llvm` にコンパイルし、LLVM IR を関数ごとに走
 実際には読み取りです。分類では escape を書き込みに数えません。
 
 既定では CUDA ビルドを、`--hip-source` 指定時には HIP ビルドを解析します。
-共有ファイルも、それぞれのビルドで有効な分岐を検査します。どちらも `.cu` / `.cpp` と Fortran の本体は解析しません。
-ただし「どの関数からも参照されない」オブジェクトの判定では、これらのソースを
-文字列で検索し、参照があるものを削除候補から外します。
+共有ファイルではバックエンドごとに有効な分岐を検査します。
+`OBJS` と同じベース名の `.cu`、`.cpp`、Fortran も補助的に検査します。
+コメントや文字列を除いて共通大域変数と一致する長さ 3 以上の識別子を探し、
+ファイルと識別子の組が増えた場合にゲートを失敗させます。Fortran は大文字小文字を区別しません。
+同名の局所変数や無効な分岐も含み得るため、C の読み書き件数とは別集計です。
+削除候補の判定には、ビルド外のファイルやヘッダーも検索します。
 
 ```sh
 # 現状の一覧と JSON（Makefile の include 設定と NVHPC の omp.h/openacc.h を自動で使う）
@@ -53,13 +56,17 @@ CMake の隔離ビルドを使う場合は、実際の ELPA の include ディ�
 `-- -I/path/to/include/elpa_openmp-<version>` として末尾に加えます。
 翻訳に失敗した単位がある場合は監査も失敗します。
 
-### HIP ビルドとソースの重複検査
+### GPU ビルドとソースの重複検査
 
-`gpu-compile.yml` は ROCm 7.2 コンテナで HIP のビルド用ディレクトリを生成し、
-`gfx942` のジョブで HIP Makefile の `OBJS` に対応する C ファイルを検査します。
-CI での実行例を示します。ELPA は Ubuntu の `libelpa-dev` を使用します。
+`gpu-compile.yml` は NVIDIA HPC SDK 26.9 と ROCm 7.2 の各コンテナで
+C の読み書きと非 C ファイルの識別子を検査します。HIP は `gfx942` のジョブで
+生成済みソースを使います。CI の ELPA は Ubuntu の `libelpa-dev` です。
 
 ```sh
+python3 tools/audit_global_usage.py --clang clang --jobs 2 \
+    --make-arg NVHPC_CUDA_VERSION=13.3 --make-arg GEMMUL8_GPU_ARCH=80 \
+    --baseline docs/global-usage-baseline.json --check-no-new \
+    --output build/cuda-compile/globals.json -- -I/usr/include/elpa $(mpicc --showme:compile)
 python3 tools/audit_global_usage.py --clang /opt/rocm/llvm/bin/clang \
     --hip-source build/hip-compile/native/source --jobs 2 --make-arg GEMMUL8_GPU_ARCH=gfx942 \
     --baseline docs/global-usage-hip-baseline.json --check-no-new \
@@ -73,26 +80,27 @@ python3 tools/check_backend_drift.py
 `source/` と `source/backends/hip/src/` に同名の C ファイルがあれば失敗します。
 `tests/test_unified_build.py` で両ビルドが共有元を参照していることも確認します。
 
-## 現状（2026-12-13、`b16c11e3` を基にした共通化後）
+## 現状（2026-12-13、`0a340abb` を基にしたレビュー対応後）
 
-HIP の監査範囲を個別実装と定義元の 22 単位から 294 単位に拡張しました。
-同名ファイルの統合前後で、ファイルの移動、力の集約関数の改名、OpenMP の自動採番を
-そろえて比較したところ、従来から監査していた範囲で関数と共通大域変数の参照関係は
-両ビルドとも変わりませんでした。共有ソースを両方で集計するため、列を合算しません。
+分極計算などの作業変数を翻訳単位に閉じ込め、ヘッダーの仮定義を解消しました。
+そのため外部リンケージの定義は双方で 353 から 328 に減り、ファイル内の
+`static` は増えています。再起動データの変換は独立した C ファイルに移しました。
+二つのビルドで共通ソースを個別に集計しているため、列を合算しません。
 
 | 項目 | CUDA | HIP |
 | --- | ---: | ---: |
-| 解析した翻訳単位 / 関数 | 295 / 3,811 | 294 / 4,040 |
+| 解析した C 翻訳単位 / 関数 | 296 / 3,905 | 295 / 4,149 |
 | 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 935 | 935 |
-| うち、どこかの関数が参照するもの | 926 | 926 |
-| うち、どこかの関数が書くもの（直接または中身） | 697 | 697 |
-| (関数, オブジェクト) の組 | 12,517 | 12,575 |
-| 共通ヘッダー外で外部リンケージを持つ定義 | 353 | 353 |
-| ファイルスコープ `static` | 295 | 281 |
-| 関数内 `static` | 277 | 276 |
-| 環境変数名（id 経由の読み取りを含む） | 258 | 291 |
+| うち、どこかの関数が参照するもの | 921 | 921 |
+| うち、どこかの関数が書くもの（直接または中身） | 693 | 693 |
+| (関数, オブジェクト) の組 | 12,504 | 12,563 |
+| 共通ヘッダー外で外部リンケージを持つ定義 | 328 | 328 |
+| ファイルスコープ `static` | 344 | 330 |
+| 関数内 `static` | 273 | 272 |
+| 環境変数名（id 経由の読み取りを含む） | 259 | 293 |
 | `getenv` を直接呼ぶ関数（`openmx_env.c` 以外） | 0 | 0 |
 | レジストリに無い環境変数名 | 0 | 0 |
+| 非 C ファイル / 一致した識別子の組 | 20 / 0 | 27 / 2 |
 
 ### 以前の移行記録
 
@@ -370,25 +378,24 @@ hopping要素20/44組の不一致と以前のDIIS反復数差は保持してい�
 128組の収束比較と18 MPIの計時を確認してから一覧とベースラインを更新しました。
 CWF分解値・hoppingの再現性と以前のDIIS反復数差は解決済みとは扱いません。
 
-最も多くの関数が触るのは `mpi_comm_level1`（613 関数、154 翻訳単位）、`WhatSpecies`（514）、
-`natn`（372）、`FNAN`（359）、`M2G`（357）、`Matomnum`（353）、`atomnum`（329）、
-`Spe_Total_CNO`（310）、`SpinP_switch`（274）、`List_YOUSO`（213）です。
-関数側では `Input_std`（421 オブジェクト）、`Free_Arrays` の `array0`（414）、
-`Allocate_Arrays_with_context`（219）、`DFT`（110）、`truncation`（108）が突出しています。
+CUDA の C 翻訳単位で最も多くの関数が参照するのは `mpi_comm_level1`（618 関数、156 翻訳単位）、
+`WhatSpecies`（539）、`natn`（397）です。関数側では `Input_std`（414 オブジェクト）、
+`Free_Arrays` の `array0`（408）、`Allocate_Arrays_with_context`（207）、
+`DFT`（113）、`truncation`（108）が上位にあります。
 
 ## 書き手による分類
 
 | 分類 | 個数 | 意味と、所有権の行き先 |
 | --- | ---: | --- |
-| input-configuration | 294 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
-| allocated-array/contents-fixed | 278 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
-| allocated-array/contents-mutable | 95 | 確保は確保側だが、中身を他のモジュールが書く（`Gxyz`、`FNAN`、`time_per_atom` など）。計算状態オブジェクト |
+| input-configuration | 284 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
+| allocated-array/contents-fixed | 283 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
+| allocated-array/contents-mutable | 86 | 確保は確保側だが、中身を他のモジュールが書く（`Gxyz`、`FNAN`、`time_per_atom` など）。計算状態オブジェクト |
 | shared-mutable | 153 | 複数の翻訳単位が書く。個別に判断が要る。`filename` / `filepath`（60 翻訳単位から `sprintf` される作業バッファ）、`List_YOUSO`、`Matomnum` など |
-| single-writer:*.c | 1 翻訳単位だけが書く。その翻訳単位の所有物にできる（`DFTD3vdW_init.c` 16、`DFT.c` 5 …） |
-| read-only | 13 | 解析対象の C からは書かれない。C++/CUDA 側か定数 |
-| unused | 9 | C の関数から参照されない。`T` / `W`（1 文字名で検索できず保留）、HIP 版 `DFT.c` だけが使う `UH2` / `Uxc` / `command`、`exx` 用の `g_exx`、試作用のハイブリッド入力の削除で参照がなくなった `xmin_Rec_Coulomb` / `xmax_Rec_Coulomb` / `Nrank_Rec_Coulomb` |
+| single-writer:*.c | 103 | 1 翻訳単位だけが書く。その翻訳単位の所有物にできる（`DFTD3vdW_init.c` 16、`DFT.c` 5 …） |
+| read-only | 12 | 解析対象の C からは書かれない。C++/CUDA 側か定数 |
+| unused | 14 | 解析した C の関数から参照されない。[利用一覧](GLOBAL_STATE_INVENTORY.md) で他のソースの参照も確認する |
 
-上位 2 分類（572 個、61%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
+上位 2 分類（567 個、61%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
 変えるだけで共通ヘッダーから外せます。移行作業の順序としては、この 2 分類を
 設定オブジェクトと構造表オブジェクトへ一括で移すのが、関数ごとの改修より少ない手数で
 最大の削減になります。

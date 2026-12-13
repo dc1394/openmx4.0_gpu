@@ -49,7 +49,7 @@ static int TotalEnergy_NativeAdmit(size_t required)
         openmx_env_long_at(OPENMX_ENV_GPU_WORKERS, 0)!=1;
     size_t free_bytes=0,total=0;
     if(ok){
-        int sharing=openmx_gpu_local_size_noncollective();if(sharing<1)sharing=1;
+        const int sharing=openmx_gpu_device_sharing();
         ok=gpu_rank_device_usable() && OpenMX_GpuMemGetInfo(&free_bytes,&total)==hipSuccess &&
             free_bytes>((size_t)512<<20) && required<=(free_bytes-((size_t)512<<20))/(size_t)sharing;
     }
@@ -168,7 +168,7 @@ void TotalEnergy_EXC_EH1_Grid_OpenMP(int spinmax,double *My_Ena,double *My_Eef,d
 void TotalEnergy_Dipole_Grid_OpenMP(int GNs,double *My_E_dpx,double *My_E_dpy,double *My_E_dpz,
     double *My_E_dpx_BG,double *My_E_dpy_BG,double *My_E_dpz_BG)
 {
-  if(TotalEnergy_NativeAdmit((size_t)My_NumGridB_AB*11*sizeof(double))){AMD_TotalEnergy_Dipole_Grid_OpenMP(GNs,My_E_dpx,My_E_dpy,My_E_dpz,My_E_dpx_BG,My_E_dpy_BG,My_E_dpz_BG);return;}
+  if(TotalEnergy_NativeAdmit((size_t)My_NumGridB_AB*2*sizeof(double))){AMD_TotalEnergy_Dipole_Grid_OpenMP(GNs,My_E_dpx,My_E_dpy,My_E_dpz,My_E_dpx_BG,My_E_dpy_BG,My_E_dpz_BG);return;}
 #else
 void TotalEnergy_EXC_EH1_Grid_OpenACC(int spinmax,double *My_Ena,double *My_Eef,double *My_EH1,double My_EXC[2])
 {
@@ -188,7 +188,7 @@ void TotalEnergy_Dipole_Grid_OpenACC(int GNs,double *My_E_dpx,double *My_E_dpy,d
 #if OPENMX_GPU_HIP
 void TotalEnergy_CWF_Dc_Grid_OpenMP(int spinmax,double My_dcEH1[2],double My_dcEXC[2])
 {
-  if(TotalEnergy_NativeAdmit((size_t)My_NumGridB_AB*11*sizeof(double))){AMD_TotalEnergy_CWF_Dc_Grid_OpenMP(spinmax,My_dcEH1,My_dcEXC);return;}
+  if(TotalEnergy_NativeAdmit((size_t)My_NumGridB_AB*6*sizeof(double))){AMD_TotalEnergy_CWF_Dc_Grid_OpenMP(spinmax,My_dcEH1,My_dcEXC);return;}
 
   double sums[6];TotalEnergy_Grid_Capacity(2,spinmax,0,sums);
   for (int spin=0;spin<2;spin++) {My_dcEH1[spin]+=sums[spin];My_dcEXC[spin]+=sums[2+spin];}
@@ -457,7 +457,7 @@ static void TotalEnergy_EH0_Kernel(size_t first,size_t count,const void *paramet
   double *out2=view[21];
   double *out3=view[22];
 #if OPENMX_GPU_HIP
-#pragma omp target teams distribute parallel for is_device_ptr(pair_ban,pair_wan2,pair_has_deriv,pair_dis,pair_dirx,pair_diry,pair_dirz,tgn_flat,vps_n_flat,dv_flat,core_charge_flat,gridx_flat,gridy_flat,gridz_flat,arho_flat,wt_flat,vps_xv_flat,vps_rv_flat,vh_atom_flat,out0,out1,out2,out3) if(use_gpu)
+#pragma omp target teams distribute thread_limit(256) is_device_ptr(pair_ban,pair_wan2,pair_has_deriv,pair_dis,pair_dirx,pair_diry,pair_dirz,tgn_flat,vps_n_flat,dv_flat,core_charge_flat,gridx_flat,gridy_flat,gridz_flat,arho_flat,wt_flat,vps_xv_flat,vps_rv_flat,vh_atom_flat,out0,out1,out2,out3) if(use_gpu)
 #else
 #pragma acc parallel loop gang deviceptr(pair_ban,pair_wan2,pair_has_deriv,pair_dis,pair_dirx,pair_diry,pair_dirz,tgn_flat,vps_n_flat,dv_flat,core_charge_flat,gridx_flat,gridy_flat,gridz_flat,arho_flat,wt_flat,vps_xv_flat,vps_rv_flat,vh_atom_flat,out0,out1,out2,out3) if(use_gpu)
 #endif
@@ -477,7 +477,9 @@ static void TotalEnergy_EH0_Kernel(size_t first,size_t count,const void *paramet
       sum = 0.0;
       sumr = 0.0;
 
-#if !OPENMX_GPU_HIP
+#if OPENMX_GPU_HIP
+#pragma omp parallel for reduction(+:sum,sumr)
+#else
 #pragma acc loop vector reduction(+:sum,sumr)
 #endif
       for (n1=0; n1<tgn; n1++){
@@ -493,7 +495,7 @@ static void TotalEnergy_EH0_Kernel(size_t first,size_t count,const void *paramet
         z2 = z - dis;
         r2 = x*x + y*y + z2*z2;
         r = sqrt(r2);
-        xx = 0.5*log(r2);
+        xx = r2>0.0 ? 0.5*log(r2) : -INFINITY;
 
         if (r<1.0e-10) r = 1.0e-10;
 
@@ -576,7 +578,7 @@ void TotalEnergy_EH0_TwoCenter_Batch_OpenACC(const OpenMXNeutralGridTables *tabl
     printf("TotalEnergy_EH0_TwoCenter_Batch_OpenACC: malloc failed.\n");
 #endif
     fflush(stdout);
-    exit(1);
+    openmx_gpu_fatal("Total energy host allocation failed",__FILE__,__LINE__);
   }
 
   for (spe=0; spe<species_count; spe++){
@@ -1010,9 +1012,10 @@ static void TotalEnergy_Exc0_Kernel(size_t first,size_t count,const void *parame
   double *pref=view[22];
 
 #if OPENMX_GPU_HIP
-#pragma omp target teams distribute parallel for is_device_ptr(at_fnan,at_cx,at_cy,at_cz,at_dr,nb_wan,nb_x,nb_y,nb_z,nb_rcut2,pao_n_flat,pao_xv_flat,pao_rv_flat,den2_flat,leb_x,leb_y,leb_z,leb_w,abscissa,weight,energy,force_pairs,pref) if(use_gpu)
+#pragma omp target teams distribute thread_limit(256) is_device_ptr(at_fnan,at_cx,at_cy,at_cz,at_dr,nb_wan,nb_x,nb_y,nb_z,nb_rcut2,pao_n_flat,pao_xv_flat,pao_rv_flat,den2_flat,leb_x,leb_y,leb_z,leb_w,abscissa,weight,energy,force_pairs,pref) if(use_gpu)
   for (size_t mc=0;mc<count;mc++) {
     double energy_sum=0;
+#pragma omp parallel for reduction(+:energy_sum)
 #else
 #pragma acc parallel loop gang deviceptr(at_fnan,at_cx,at_cy,at_cz,at_dr,nb_wan,nb_x,nb_y,nb_z,nb_rcut2,pao_n_flat,pao_xv_flat,pao_rv_flat,den2_flat,leb_x,leb_y,leb_z,leb_w,abscissa,weight,energy,force_pairs,pref) if(use_gpu)
   for (size_t mc=0;mc<count;mc++) {
@@ -1047,7 +1050,7 @@ static void TotalEnergy_Exc0_Kernel(size_t first,size_t count,const void *parame
           int wan = nb_wan[koff+k];
           double contrib;
 
-          contrib = TotalEnergy_Exc0_KumoF_flat(pao_n_flat[wan], 0.5*log(r2),
+          contrib = TotalEnergy_Exc0_KumoF_flat(pao_n_flat[wan], r2>0.0 ? 0.5*log(r2) : -INFINITY,
                                                 pao_xv_flat + (size_t)wan*pao_stride,
                                                 pao_rv_flat + (size_t)wan*pao_stride,
                                                 den2_flat + (size_t)wan*den_stride)
@@ -1067,7 +1070,7 @@ static void TotalEnergy_Exc0_Kernel(size_t first,size_t count,const void *parame
     energy[mc]=energy_sum;
   }
 #if OPENMX_GPU_HIP
-#pragma omp target teams distribute parallel for is_device_ptr(at_fnan,at_cx,at_cy,at_cz,at_dr,nb_wan,nb_x,nb_y,nb_z,nb_rcut2,pao_n_flat,pao_xv_flat,pao_rv_flat,den2_flat,leb_x,leb_y,leb_z,leb_w,abscissa,weight,energy,force_pairs,pref) if(use_gpu)
+#pragma omp target teams distribute thread_limit(256) is_device_ptr(at_fnan,at_cx,at_cy,at_cz,at_dr,nb_wan,nb_x,nb_y,nb_z,nb_rcut2,pao_n_flat,pao_xv_flat,pao_rv_flat,den2_flat,leb_x,leb_y,leb_z,leb_w,abscissa,weight,energy,force_pairs,pref) if(use_gpu)
 #else
 #pragma acc parallel loop gang deviceptr(at_fnan,at_cx,at_cy,at_cz,at_dr,nb_wan,nb_x,nb_y,nb_z,nb_rcut2,pao_n_flat,pao_xv_flat,pao_rv_flat,den2_flat,leb_x,leb_y,leb_z,leb_w,abscissa,weight,energy,force_pairs,pref) if(use_gpu)
 #endif
@@ -1089,7 +1092,9 @@ static void TotalEnergy_Exc0_Kernel(size_t first,size_t count,const void *parame
           const size_t pt0 = (size_t)mc*(size_t)npt_atom;
           double sx = 0.0, sy = 0.0, sz = 0.0;
 
-#if !OPENMX_GPU_HIP
+#if OPENMX_GPU_HIP
+#pragma omp parallel for reduction(+:sx,sy,sz)
+#else
 #pragma acc loop vector reduction(+:sx,sy,sz)
 #endif
           for (int pt2=0; pt2<npt_atom; pt2++){
@@ -1109,7 +1114,7 @@ static void TotalEnergy_Exc0_Kernel(size_t first,size_t count,const void *parame
             dz = hz - z0;
             r2 = dx*dx + dy*dy + dz*dz;
 
-            if (r2<rcut2){
+            if (r2>0.0 && r2<rcut2){
               double r1,gden0,gscale;
 
               r1 = sqrt(r2);
@@ -1176,7 +1181,7 @@ void TotalEnergy_Exc0_Batch_OpenACC(const OpenMXAtomicViews *atomic, const OpenM
   for (int i=0;i<22;i++) {
     size_t bytes=t.view[i].item_bytes?t.count*t.view[i].item_bytes:t.view[i].bytes;
     t.view[i].data=calloc(bytes?bytes:1,1);
-    if (!t.view[i].data) {fprintf(stderr,"Exc0: host table allocation failed.\n");MPI_Abort(mpi_comm_level1,1);}
+    if (!t.view[i].data) openmx_gpu_fatal("Exc0: host table allocation failed.",__FILE__,__LINE__);
   }
   int *at_fnan=t.view[0].data;
   double *at_cx=t.view[1].data;

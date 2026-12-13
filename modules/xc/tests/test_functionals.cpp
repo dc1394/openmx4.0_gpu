@@ -81,8 +81,13 @@ void legacy() {
         ++checks;
       }
       {
+        // Legacy fixtures clamp only positive polarization. Use their
+        // spin-reversed solution in the corrected negative tail.
+        const bool flip = down > 0 && up < 0.006 * down && up + down > 1e-14;
         double dens[2] = {up, down}, Ec[1], Vc[2];
+        if (flip) std::swap(dens[0], dens[1]);
         XC_PW92C(m.scf_iter, dens, Ec, Vc);
+        if (flip) { std::swap(dens[0], dens[1]); std::swap(Vc[0], Vc[1]); }
         const Pw92Result r = pw92_correlation({up, down}, m.symmetrize);
         if (!same_bits(r.energy_density, Ec[0]) || !same_bits(r.potential[0], Vc[0]) || !same_bits(r.potential[1], Vc[1]) ||
             !same_bits(r.density_used.up, dens[0]) || !same_bits(r.density_used.down, dens[1]))
@@ -98,7 +103,20 @@ void legacy() {
           grad.component[d][s] = GDENS[d][s];
         }
         double dens[2] = {up, down}, Exc[2], DEXDD[2], DECDD[2], DEXDGD[3][2], DECDGD[3][2];
+        const bool flip = down > 0 && up < 0.006 * down;
+        if (flip) {
+          std::swap(dens[0], dens[1]);
+          for (auto& row : GDENS) std::swap(row[0], row[1]);
+        }
         XC_PBE(m.scf_iter, dens, GDENS, Exc, DEXDD, DECDD, DEXDGD, DECDGD);
+        if (flip) {
+          std::swap(dens[0], dens[1]);
+          std::swap(DEXDD[0], DEXDD[1]);
+          std::swap(DECDD[0], DECDD[1]);
+          for (auto& row : GDENS) std::swap(row[0], row[1]);
+          for (auto& row : DEXDGD) std::swap(row[0], row[1]);
+          for (auto& row : DECDGD) std::swap(row[0], row[1]);
+        }
         const PbeResult r = pbe({up, down}, grad, m.symmetrize);
         bool ok = same_bits(r.exchange_energy_density, Exc[0]) && same_bits(r.correlation_energy_density, Exc[1]) &&
                   same_bits(r.density_used.up, dens[0]) && same_bits(r.density_used.down, dens[1]);
@@ -121,6 +139,11 @@ void legacy() {
 }
 
 void analytic() {
+  SpinGradient grad{};
+  grad.component[0][0] = 1.0;
+  const auto polarized = pbe({0.0, 200.0}, grad, false);
+  for (int s=0;s<2;++s)
+    require(std::isfinite(polarized.dcorrelation_ddensity[s]), "nonfinite fully polarized PBE potential");
   const double PI = 3.1415926535897932384626;
   // Slater exchange of the uniform gas: eps_x = -(3/4)(3/pi)^{1/3} rho^{1/3}, mu_x = (4/3) eps_x
   for (double rho : {1e-6, 1e-3, 0.01, 0.1, 1.0, 10.0}) {

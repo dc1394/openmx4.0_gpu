@@ -51,7 +51,7 @@ struct Species {
   std::int32_t seed[max_bins];  // first interval whose radius bounds each bin's lower edge
 };
 void setup(Species& s,const OpenMXOrbitalsTables& t,int wan) {
-  s.mesh=t.mesh[wan];s.maxl=t.maxl[wan];s.nb=t.nb+size_t(wan)*size_t(t.l0max+1);
+  s.mesh=t.mesh[wan];s.maxl=t.maxl[wan];s.nb=t.nb+size_t(wan)*(size_t(t.l0max)+1);
   s.rv=t.rv+t.rv_off[wan];s.rwf_base=t.rwf_base[wan];
   s.rv0=s.rv[0];s.rvlast=s.rv[s.mesh-1];s.rv3=s.rv[3];s.rm=s.rv[4];
   s.no=0;for(int l=0;l<=s.maxl;++l)s.no+=s.nb[l]*(2*l+1);
@@ -60,7 +60,7 @@ void setup(Species& s,const OpenMXOrbitalsTables& t,int wan) {
   // finishes the search. Two bins per mesh point keep the setup cheap for
   // small calls; a mesh denser than the bins costs iterations only next to
   // the nucleus.
-  s.bins=std::min(max_bins,std::max(64,2*s.mesh));
+  s.bins=std::min(max_bins,std::max(64,2*std::min(max_bins,s.mesh)));
   const double width=s.rvlast/double(s.bins);
   s.seed_scale=1.0/width;
   for(int k=0,m=1;k<s.bins;++k) {

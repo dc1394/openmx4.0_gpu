@@ -59,6 +59,7 @@ elseif(OPENMX_BUILD_APPLICATION AND _backend STREQUAL "HIP")
 endif()
 # Resolve the architecture before CUDA language / Kokkos configuration, so
 # cross-compilation on a login node never needs a device to infer its target.
+set(OPENMX_BUILD_JOBS "4" CACHE STRING "Parallel jobs in the native build")
 add_subdirectory(core)
 if(NOT OPENMX_BUILD_APPLICATION)
   return()
@@ -70,8 +71,16 @@ endif()
 
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 find_program(OPENMX_MAKE_EXECUTABLE NAMES gmake make REQUIRED)
-set(OPENMX_BUILD_JOBS "4" CACHE STRING "Parallel jobs in the native build")
 set(OPENMX_MAKE_OPTIONS "" CACHE STRING "Native make variable assignments separated by semicolons")
+option(OPENMX_BUILD_API "Build the C and Fortran 2008 MPI library interfaces" OFF)
+option(OPENMX_BUILD_PYTHON_API "Build the Python extension against the CPU library" OFF)
+if(OPENMX_BUILD_PYTHON_API)
+  if(NOT _backend STREQUAL "CPU")
+    message(FATAL_ERROR "OPENMX_BUILD_PYTHON_API requires OPENMX_GPU_BACKEND=CPU")
+  endif()
+  set(OPENMX_BUILD_API ON)
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter Development.Module)
+endif()
 option(OPENMX_COPY_TO_WORK "Copy the successful application build to OPENMX_WORK_DIR" ON)
 
 set(_prepare "${CMAKE_SOURCE_DIR}/tools/prepare_build.py")
@@ -124,6 +133,18 @@ else()
   add_dependencies(openmx openmx_core)
   if(TARGET openmx_hip_scalapack_build)
     add_dependencies(openmx openmx_hip_scalapack_build)
+  endif()
+  if(OPENMX_BUILD_API)
+    add_custom_target(openmx_api ALL
+      COMMAND "${OPENMX_MAKE_EXECUTABLE}" -C "${_native}" -j${OPENMX_BUILD_JOBS}
+          ${_native_options} openmx_api openmx_api_f08
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_native}/libopenmx_api.a" "${CMAKE_BINARY_DIR}/libopenmx_api.a"
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_native}/libopenmx_api_f08.a" "${CMAKE_BINARY_DIR}/libopenmx_api_f08.a"
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_native}/openmx_api_f08.mod" "${CMAKE_BINARY_DIR}/openmx_api_f08.mod"
+      BYPRODUCTS "${CMAKE_BINARY_DIR}/libopenmx_api.a" "${CMAKE_BINARY_DIR}/libopenmx_api_f08.a"
+                 "${CMAKE_BINARY_DIR}/openmx_api_f08.mod"
+      DEPENDS openmx USES_TERMINAL VERBATIM)
+    add_custom_target(openmx_api_f08 DEPENDS openmx_api)
   endif()
   add_custom_target(native-clean
       COMMAND "${OPENMX_MAKE_EXECUTABLE}" -C "${_native}" ${_native_options} clean
@@ -203,6 +224,24 @@ if(BUILD_TESTING)
   add_test(NAME gpu-view-resource-lifecycle
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run_gpu_views_cpu.py")
   set_tests_properties(gpu-view-resource-lifecycle PROPERTIES LABELS "unit;gpu" TIMEOUT 180)
+  if(CMAKE_C_COMPILER_LOADED)
+    add_executable(openmx_test_restart_layout tests/test_restart_layout.c source/openmx_restart_layout.c)
+    target_include_directories(openmx_test_restart_layout PRIVATE source)
+    add_test(NAME restart-layout COMMAND openmx_test_restart_layout)
+    add_executable(openmx_test_gpu_probe_lock tests/test_gpu_probe_lock.c)
+    target_include_directories(openmx_test_gpu_probe_lock PRIVATE source)
+    add_test(NAME gpu-probe-lock COMMAND openmx_test_gpu_probe_lock)
+    set_tests_properties(restart-layout gpu-probe-lock PROPERTIES LABELS "unit" TIMEOUT 30)
+    add_executable(openmx_test_wannier_rotation tests/test_wannier_rotation.c)
+    target_include_directories(openmx_test_wannier_rotation PRIVATE source)
+    target_link_libraries(openmx_test_wannier_rotation PRIVATE m)
+    add_test(NAME wannier-rotations COMMAND openmx_test_wannier_rotation)
+    add_executable(openmx_test_exx_anderson tests/test_exx_anderson.c)
+    target_include_directories(openmx_test_exx_anderson PRIVATE source)
+    target_link_libraries(openmx_test_exx_anderson PRIVATE m)
+    add_test(NAME exx-anderson-qr COMMAND openmx_test_exx_anderson)
+    set_tests_properties(exx-anderson-qr PROPERTIES LABELS "unit;exx" TIMEOUT 30)
+  endif()
   add_test(NAME exx-device-product
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run_exx_device_product.py")
   set_tests_properties(exx-device-product PROPERTIES LABELS "unit;gpu" TIMEOUT 180)
@@ -438,10 +477,19 @@ if(BUILD_TESTING)
       set_tests_properties(hip-krylov-gpu-fallback PROPERTIES
         ENVIRONMENT "LAPACK_LIBS=${_hip_rpaths} ${_hip_lapack_link}")
     endif()
+    # The driver scripts need the projected source overlay next to them.
+    # Refresh that projection once per test run, including ctest -R.
+    add_test(NAME hip-refresh-test-projection COMMAND ${_prepare_command})
+    set_tests_properties(hip-refresh-test-projection PROPERTIES
+      FIXTURES_SETUP hip_projection RUN_SERIAL TRUE TIMEOUT 120)
+    set(_overlay_tests dense-kernel-indexing gpu-worker-admission integral-threading
+      hip-vna-archive hip-krylov-gpu-fallback)
     foreach(_test IN ITEMS mi300a_k_waves_cpu mi300a_build_cache_cpu mi300a_dm_waves_cpu gemmul8_arch_policy nc_mi300a_policy_cpu band_noncol_refine_flow_cpu mi300a_rank_launcher runtest_paths_cpu rocm_runtime_paths_cpu elpa_cptr_interop_cpu deviceless_cleanup_cpu)
       add_test(NAME "hip-${_test}"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_BINARY_DIR}/native/tests/run_${_test}.py")
+      list(APPEND _overlay_tests "hip-${_test}")
     endforeach()
+    set_tests_properties(${_overlay_tests} PROPERTIES FIXTURES_REQUIRED hip_projection)
   endif()
 endif()
 message(STATUS "OpenMX backend: ${_backend}; native build: ${_native}")

@@ -1,42 +1,44 @@
 {
 "scope": "global-state usage of the C translation units of the HIP build",
-"revision": "b16c11e3",
+"revision": "0a340abb",
 "summary": {
-"translation units analysed": 294,
+"translation units analysed": 295,
 "translation units not analysed": 0,
-"functions": 4040,
+"functions": 4149,
 "common-header objects (defined in openmx_globals.c)": 935,
-"common-header objects referenced by some function": 926,
-"common-header objects written by some function (direct or through)": 697,
-"function-object edges (common header)": 12575,
-"objects with external linkage defined outside openmx_globals.c": 353,
-"file-scope statics": 281,
-"function-local statics": 276,
-"environment variables (names read, every unit)": 291,
+"common-header objects referenced by some function": 921,
+"common-header objects written by some function (direct or through)": 693,
+"function-object edges (common header)": 12563,
+"objects with external linkage defined outside openmx_globals.c": 328,
+"file-scope statics": 330,
+"function-local statics": 272,
+"environment variables (names read, every unit)": 293,
 "functions calling getenv directly (outside openmx_env.c)": 0,
-"environment names missing from the registry": 0
+"environment names missing from the registry": 0,
+"non-C units (lexical)": 27,
+"non-C identifiers matching common globals": 2
 },
 "classes": {
-"shared-mutable": 150,
+"shared-mutable": 153,
 "single-writer:openmx.c": 8,
-"allocated-array/contents-fixed": 278,
+"allocated-array/contents-fixed": 283,
 "allocated-array/contents-mutable": 86,
 "single-writer:Coulomb_Interaction.c": 13,
-"input-configuration": 294,
+"input-configuration": 284,
 "single-writer:Cluster_DFT_Col_CWF.c": 3,
 "single-writer:Generating_MP_Special_Kpt.c": 5,
 "single-writer:SetPara_DFT.c": 8,
 "single-writer:Cluster_DFT_NonCol_CWF.c": 1,
-"read-only": 13,
-"unused": 9,
+"read-only": 12,
+"unused": 14,
 "single-writer:Mulliken_Charge.c": 3,
 "single-writer:Orbital_Moment.c": 6,
 "single-writer:MD_pac.c": 3,
+"single-writer:readfile.c": 1,
 "single-writer:DFT.c": 5,
 "single-writer:neb.c": 3,
 "single-writer:truncation.c": 2,
 "single-writer:init.c": 6,
-"single-writer:Calc_LNAO.c": 3,
 "single-writer:NBO_Krylov.c": 6,
 "single-writer:DFTDvdW_init.c": 4,
 "single-writer:DFTD3vdW_init.c": 16,
@@ -193,7 +195,6 @@
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->NAO_Nkpoint",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->NAO_kpoint",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->NBO_FCenter",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->Ng1_Rec_Coulomb",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Nonzero_UJ",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Num_NBO_FCenter",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Num_NHOs",
@@ -242,9 +243,6 @@
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->SNAN_DCLNO",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->SO_factor",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->SO_switch",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->SVals_Coulomb",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->SVecs_U_Coulomb",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->SVecs_V_Coulomb",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->S_G2M",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->S_G2M_NAO",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->S_Rcv_Num",
@@ -318,7 +316,6 @@
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->num_AtGr",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->orderN_FNAN",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->orderN_SNAN",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->qgrid_Rec_Coulomb",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->rlmax_EC2_NAO",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->rlmax_EC_NAO",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->time_per_atom",
@@ -605,16 +602,16 @@
 "BandCol_DM_Panels@source/Band_DFT_Col.c->WhatSpecies",
 "BandCol_DM_Panels@source/Band_DFT_Col.c->atomnum",
 "BandCol_DeviceRanks@source/Band_DFT_Col.c->mpi_comm_level1",
-"BandCol_GpuDenseFits@source/Band_DFT_Col.c->Kspace_grid1",
-"BandCol_GpuDenseFits@source/Band_DFT_Col.c->Kspace_grid2",
-"BandCol_GpuDenseFits@source/Band_DFT_Col.c->Kspace_grid3",
-"BandCol_GpuDenseFits@source/Band_DFT_Col.c->SpinP_switch",
-"BandCol_GpuDenseFits@source/Band_DFT_Col.c->gpusolver2_flag",
-"BandCol_GpuDenseFits@source/Band_DFT_Col.c->level_stdout",
-"BandCol_GpuDenseFits@source/Band_DFT_Col.c->mpi_comm_level1",
-"BandCol_GpuDenseFits@source/Band_DFT_Col.c->num_non_eq_kpt",
-"BandCol_GpuDenseFits@source/Band_DFT_Col.c->way_of_kpoint",
 "BandCol_GpuPersistentDecide@source/Band_DFT_Col.c->level_stdout",
+"BandCol_HipDenseFits@source/Band_DFT_Col.c->Kspace_grid1",
+"BandCol_HipDenseFits@source/Band_DFT_Col.c->Kspace_grid2",
+"BandCol_HipDenseFits@source/Band_DFT_Col.c->Kspace_grid3",
+"BandCol_HipDenseFits@source/Band_DFT_Col.c->SpinP_switch",
+"BandCol_HipDenseFits@source/Band_DFT_Col.c->gpusolver2_flag",
+"BandCol_HipDenseFits@source/Band_DFT_Col.c->level_stdout",
+"BandCol_HipDenseFits@source/Band_DFT_Col.c->mpi_comm_level1",
+"BandCol_HipDenseFits@source/Band_DFT_Col.c->num_non_eq_kpt",
+"BandCol_HipDenseFits@source/Band_DFT_Col.c->way_of_kpoint",
 "BandCol_KDenseRefinedSolve@source/Band_DFT_Col.c->level_stdout",
 "BandCol_NativeGpuDenseFits@source/Band_DFT_Col.c->mpi_comm_level1",
 "BandCol_RefineBeginStep@source/Band_DFT_Col.c->Cnt_switch",
@@ -682,17 +679,17 @@
 "BandNonCol_DenseGpuEigen@source/Band_DFT_NonCol.c->mpi_comm_level1",
 "BandNonCol_DeviceRanks@source/Band_DFT_NonCol.c->mpi_comm_level1",
 "BandNonCol_DistributeDenseEvecGlobal@source/Band_DFT_NonCol.c->mpi_comm_level1",
-"BandNonCol_GpuDiagFits@source/Band_DFT_NonCol.c->Kspace_grid1",
-"BandNonCol_GpuDiagFits@source/Band_DFT_NonCol.c->Kspace_grid2",
-"BandNonCol_GpuDiagFits@source/Band_DFT_NonCol.c->Kspace_grid3",
-"BandNonCol_GpuDiagFits@source/Band_DFT_NonCol.c->SpinP_switch",
-"BandNonCol_GpuDiagFits@source/Band_DFT_NonCol.c->gpusolver2_flag",
-"BandNonCol_GpuDiagFits@source/Band_DFT_NonCol.c->level_stdout",
-"BandNonCol_GpuDiagFits@source/Band_DFT_NonCol.c->mpi_comm_level1",
-"BandNonCol_GpuDiagFits@source/Band_DFT_NonCol.c->num_non_eq_kpt",
-"BandNonCol_GpuDiagFits@source/Band_DFT_NonCol.c->way_of_kpoint",
 "BandNonCol_GpuFallbackDMRequested@source/Band_DFT_NonCol.c->scf_eigen_lib_flag",
 "BandNonCol_GpuSolver_DenseZheevx@source/Band_DFT_NonCol.c->mpi_comm_level1",
+"BandNonCol_HipDiagFits@source/Band_DFT_NonCol.c->Kspace_grid1",
+"BandNonCol_HipDiagFits@source/Band_DFT_NonCol.c->Kspace_grid2",
+"BandNonCol_HipDiagFits@source/Band_DFT_NonCol.c->Kspace_grid3",
+"BandNonCol_HipDiagFits@source/Band_DFT_NonCol.c->SpinP_switch",
+"BandNonCol_HipDiagFits@source/Band_DFT_NonCol.c->gpusolver2_flag",
+"BandNonCol_HipDiagFits@source/Band_DFT_NonCol.c->level_stdout",
+"BandNonCol_HipDiagFits@source/Band_DFT_NonCol.c->mpi_comm_level1",
+"BandNonCol_HipDiagFits@source/Band_DFT_NonCol.c->num_non_eq_kpt",
+"BandNonCol_HipDiagFits@source/Band_DFT_NonCol.c->way_of_kpoint",
 "BandNonCol_MI300AKWaves@source/Band_DFT_NonCol.c->mpi_comm_level1",
 "BandNonCol_MaxConcurrentKGpuTurns@source/Band_DFT_NonCol.c->mpi_comm_level1",
 "BandNonCol_NativeGpuDiagFits@source/Band_DFT_NonCol.c->mpi_comm_level1",
@@ -717,11 +714,11 @@
 "BandNonCol_RefineFermi@source/Band_DFT_NonCol.c->Beta",
 "BandNonCol_RefineFinishH2@source/Band_DFT_NonCol.c->level_stdout",
 "BandNonCol_RefineFits@source/Band_DFT_NonCol.c->mpi_comm_level1",
-"BandNonCol_UseDenseGpuMatrix@source/Band_DFT_NonCol.c->na_cols",
-"BandNonCol_UseDenseGpuMatrix@source/Band_DFT_NonCol.c->na_cols2",
-"BandNonCol_UseDenseGpuMatrix@source/Band_DFT_NonCol.c->na_rows",
-"BandNonCol_UseDenseGpuMatrix@source/Band_DFT_NonCol.c->na_rows2",
-"BandNonCol_UseDenseGpuMatrix@source/Band_DFT_NonCol.c->scf_eigen_lib_flag",
+"BandNonCol_UseDenseGpuMatrix_Hip@source/Band_DFT_NonCol.c->na_cols",
+"BandNonCol_UseDenseGpuMatrix_Hip@source/Band_DFT_NonCol.c->na_cols2",
+"BandNonCol_UseDenseGpuMatrix_Hip@source/Band_DFT_NonCol.c->na_rows",
+"BandNonCol_UseDenseGpuMatrix_Hip@source/Band_DFT_NonCol.c->na_rows2",
+"BandNonCol_UseDenseGpuMatrix_Hip@source/Band_DFT_NonCol.c->scf_eigen_lib_flag",
 "Band_DFT_Col_CWF_owned@source/Band_DFT_Col_CWF.c->CWF_Guiding_Orbital",
 "Band_DFT_Col_CWF_owned@source/Band_DFT_Col_CWF.c->CWF_WindowF_switch",
 "Band_DFT_Col_CWF_owned@source/Band_DFT_Col_CWF.c->CWF_disentangling_Erange",
@@ -2545,10 +2542,6 @@
 "ClusterCol_EnterUnionGridGlobals@source/Cluster_DFT_Col.c->np_rows",
 "ClusterCol_ExchangeAndStoreOtherSpinDM@source/Cluster_DFT_Col.c->cal_partial_charge",
 "ClusterCol_ExchangeAndStoreOtherSpinDM@source/Cluster_DFT_Col.c->mpi_comm_level1",
-"ClusterCol_GpuDiagFits@source/Cluster_DFT_Col.c->SpinP_switch",
-"ClusterCol_GpuDiagFits@source/Cluster_DFT_Col.c->ictxt1",
-"ClusterCol_GpuDiagFits@source/Cluster_DFT_Col.c->mpi_comm_level1",
-"ClusterCol_GpuDiagFits@source/Cluster_DFT_Col.c->nblk",
 "ClusterCol_GpuDiagFitsOnce@source/Cluster_DFT_Col.c->SpinP_switch",
 "ClusterCol_GpuDiagFitsOnce@source/Cluster_DFT_Col.c->level_stdout",
 "ClusterCol_GpuDiagFitsOnce@source/Cluster_DFT_Col.c->mpi_comm_level1",
@@ -2557,6 +2550,10 @@
 "ClusterCol_GpuSolverRootDenseSerialPath@source/Cluster_DFT_Col.c->SpinP_switch",
 "ClusterCol_GpuSolverRootDenseSerialPath@source/Cluster_DFT_Col.c->mpi_comm_level1",
 "ClusterCol_GpuSolver_SolveHamiltonianDevice@source/Cluster_DFT_Col.c->mpi_comm_level1",
+"ClusterCol_HipDiagFits@source/Cluster_DFT_Col.c->SpinP_switch",
+"ClusterCol_HipDiagFits@source/Cluster_DFT_Col.c->ictxt1",
+"ClusterCol_HipDiagFits@source/Cluster_DFT_Col.c->mpi_comm_level1",
+"ClusterCol_HipDiagFits@source/Cluster_DFT_Col.c->nblk",
 "ClusterCol_LeaveUnionGridGlobals@source/Cluster_DFT_Col.c->my_pcol",
 "ClusterCol_LeaveUnionGridGlobals@source/Cluster_DFT_Col.c->my_prow",
 "ClusterCol_LeaveUnionGridGlobals@source/Cluster_DFT_Col.c->na_cols",
@@ -2630,13 +2627,13 @@
 "ClusterNonCol_DMEntryFingerprint@source/Cluster_DFT_NonCol.c->WhatSpecies",
 "ClusterNonCol_DMEntryFingerprint@source/Cluster_DFT_NonCol.c->atomnum",
 "ClusterNonCol_DMEntryFingerprint@source/Cluster_DFT_NonCol.c->natn",
-"ClusterNonCol_GpuDiagFits@source/Cluster_DFT_NonCol.c->ictxt1_2",
-"ClusterNonCol_GpuDiagFits@source/Cluster_DFT_NonCol.c->mpi_comm_level1",
-"ClusterNonCol_GpuDiagFits@source/Cluster_DFT_NonCol.c->nblk2",
 "ClusterNonCol_GpuSolverRootDensePath@source/Cluster_DFT_NonCol.c->level_stdout",
 "ClusterNonCol_GpuSolverRootDensePath@source/Cluster_DFT_NonCol.c->mpi_comm_level1",
-"ClusterNonCol_GpuSolver_DenseDsyevx@source/Cluster_DFT_NonCol.c->mpi_comm_level1",
-"ClusterNonCol_GpuSolver_DenseZheevx@source/Cluster_DFT_NonCol.c->mpi_comm_level1",
+"ClusterNonCol_GpuSolver_DenseDsyevx_Hip@source/Cluster_DFT_NonCol.c->mpi_comm_level1",
+"ClusterNonCol_GpuSolver_DenseZheevx_Hip@source/Cluster_DFT_NonCol.c->mpi_comm_level1",
+"ClusterNonCol_HipDiagFits@source/Cluster_DFT_NonCol.c->ictxt1_2",
+"ClusterNonCol_HipDiagFits@source/Cluster_DFT_NonCol.c->mpi_comm_level1",
+"ClusterNonCol_HipDiagFits@source/Cluster_DFT_NonCol.c->nblk2",
 "ClusterNonCol_MagmaRootDensePath@source/Cluster_DFT_NonCol.c->mpi_comm_level1",
 "ClusterNonCol_NativeGpuDiagFits@source/Cluster_DFT_NonCol.c->mpi_comm_level1",
 "ClusterNonCol_PackLocalSegment@source/Cluster_DFT_NonCol.c->FNAN",
@@ -3528,8 +3525,8 @@
 "CurrentOpt_Cluster@source/Cluster_DFT_Dosout.c->Spe_Total_CNO",
 "CurrentOpt_Cluster@source/Cluster_DFT_Dosout.c->WhatSpecies",
 "CurrentOpt_Cluster@source/Cluster_DFT_Dosout.c->atomnum",
-"DCCol_SCache_Prepare@source/Divide_Conquer.c->level_stdout",
-"DCCol_SCache_Prepare@source/Divide_Conquer.c->mpi_comm_level1",
+"DCCol_SCache_Prepare_Hip@source/Divide_Conquer.c->level_stdout",
+"DCCol_SCache_Prepare_Hip@source/Divide_Conquer.c->mpi_comm_level1",
 "DCLNO_GPUProxy_BaseComm@source/Divide_Conquer_LNO.c->mpi_comm_level1",
 "DCLNO_GPUProxy_Init@source/Divide_Conquer_LNO.c->SCF_Gpu_Num",
 "DCLNO_NonColGpuCallFailed@source/Divide_Conquer_LNO.c->level_stdout",
@@ -3927,18 +3924,18 @@
 "DFT_GPU_EigensolverActive@source/DFT.c->scf_eigen_lib_flag",
 "DFT_GPU_StageLabel@source/DFT.c->mpi_comm_level1",
 "DFT_GPU_StageLabel@source/DFT.c->scf_eigen_lib_flag",
-"DFT_PrepareGpuSolverHSPackedCache@source/DFT.c->Cnt_switch",
-"DFT_PrepareGpuSolverHSPackedCache@source/DFT.c->FNAN",
-"DFT_PrepareGpuSolverHSPackedCache@source/DFT.c->M2G",
-"DFT_PrepareGpuSolverHSPackedCache@source/DFT.c->Matomnum",
-"DFT_PrepareGpuSolverHSPackedCache@source/DFT.c->Solver",
-"DFT_PrepareGpuSolverHSPackedCache@source/DFT.c->Spe_Total_CNO",
-"DFT_PrepareGpuSolverHSPackedCache@source/DFT.c->SpinP_switch",
-"DFT_PrepareGpuSolverHSPackedCache@source/DFT.c->WhatSpecies",
-"DFT_PrepareGpuSolverHSPackedCache@source/DFT.c->atomnum",
-"DFT_PrepareGpuSolverHSPackedCache@source/DFT.c->mpi_comm_level1",
-"DFT_PrepareGpuSolverHSPackedCache@source/DFT.c->natn",
-"DFT_PrepareGpuSolverHSPackedCache@source/DFT.c->scf_eigen_lib_flag",
+"DFT_PrepareGpuSolverHSPackedCache_Hip@source/DFT.c->Cnt_switch",
+"DFT_PrepareGpuSolverHSPackedCache_Hip@source/DFT.c->FNAN",
+"DFT_PrepareGpuSolverHSPackedCache_Hip@source/DFT.c->M2G",
+"DFT_PrepareGpuSolverHSPackedCache_Hip@source/DFT.c->Matomnum",
+"DFT_PrepareGpuSolverHSPackedCache_Hip@source/DFT.c->Solver",
+"DFT_PrepareGpuSolverHSPackedCache_Hip@source/DFT.c->Spe_Total_CNO",
+"DFT_PrepareGpuSolverHSPackedCache_Hip@source/DFT.c->SpinP_switch",
+"DFT_PrepareGpuSolverHSPackedCache_Hip@source/DFT.c->WhatSpecies",
+"DFT_PrepareGpuSolverHSPackedCache_Hip@source/DFT.c->atomnum",
+"DFT_PrepareGpuSolverHSPackedCache_Hip@source/DFT.c->mpi_comm_level1",
+"DFT_PrepareGpuSolverHSPackedCache_Hip@source/DFT.c->natn",
+"DFT_PrepareGpuSolverHSPackedCache_Hip@source/DFT.c->scf_eigen_lib_flag",
 "DFT_SetHamiltonianOpenMPSelectedRank@source/DFT.c->Solver",
 "DFT_SetHamiltonianOpenMPSelectedRank@source/DFT.c->SpinP_switch",
 "DFT_SetHamiltonianOpenMPSelectedRank@source/DFT.c->scf_eigen_lib_flag",
@@ -5110,20 +5107,20 @@
 "Force@source/Force.c->Zeeman_NCS_switch",
 "Force@source/Force.c->atomnum",
 "Force@source/Force.c->natn",
-"Force_CoreHole.omp_outlined.237@source/Force.c->Constraint_NCS_switch",
-"Force_CoreHole.omp_outlined.237@source/Force.c->F_G2M",
-"Force_CoreHole.omp_outlined.237@source/Force.c->F_U_flag",
-"Force_CoreHole.omp_outlined.237@source/Force.c->Hub_U_switch",
-"Force_CoreHole.omp_outlined.237@source/Force.c->List_YOUSO",
-"Force_CoreHole.omp_outlined.237@source/Force.c->RMI1",
-"Force_CoreHole.omp_outlined.237@source/Force.c->SO_switch",
-"Force_CoreHole.omp_outlined.237@source/Force.c->Solver",
-"Force_CoreHole.omp_outlined.237@source/Force.c->Spe_Total_CNO",
-"Force_CoreHole.omp_outlined.237@source/Force.c->SpinP_switch",
-"Force_CoreHole.omp_outlined.237@source/Force.c->WhatSpecies",
-"Force_CoreHole.omp_outlined.237@source/Force.c->Zeeman_NCO_switch",
-"Force_CoreHole.omp_outlined.237@source/Force.c->Zeeman_NCS_switch",
-"Force_CoreHole.omp_outlined.237@source/Force.c->natn",
+"Force_CoreHole.omp_outlined.240@source/Force.c->Constraint_NCS_switch",
+"Force_CoreHole.omp_outlined.240@source/Force.c->F_G2M",
+"Force_CoreHole.omp_outlined.240@source/Force.c->F_U_flag",
+"Force_CoreHole.omp_outlined.240@source/Force.c->Hub_U_switch",
+"Force_CoreHole.omp_outlined.240@source/Force.c->List_YOUSO",
+"Force_CoreHole.omp_outlined.240@source/Force.c->RMI1",
+"Force_CoreHole.omp_outlined.240@source/Force.c->SO_switch",
+"Force_CoreHole.omp_outlined.240@source/Force.c->Solver",
+"Force_CoreHole.omp_outlined.240@source/Force.c->Spe_Total_CNO",
+"Force_CoreHole.omp_outlined.240@source/Force.c->SpinP_switch",
+"Force_CoreHole.omp_outlined.240@source/Force.c->WhatSpecies",
+"Force_CoreHole.omp_outlined.240@source/Force.c->Zeeman_NCO_switch",
+"Force_CoreHole.omp_outlined.240@source/Force.c->Zeeman_NCS_switch",
+"Force_CoreHole.omp_outlined.240@source/Force.c->natn",
 "Force_CoreHole.omp_outlined@source/Force.c->Constraint_NCS_switch",
 "Force_CoreHole.omp_outlined@source/Force.c->FNAN",
 "Force_CoreHole.omp_outlined@source/Force.c->F_G2M",
@@ -5182,17 +5179,17 @@
 "Force_CoreHole@source/Force.c->mpi_comm_level1",
 "Force_CoreHole@source/Force.c->natn",
 "Force_CoreHole@source/Force.c->time_per_atom",
-"Force_HNL.omp_outlined.192@source/Force.c->Constraint_NCS_switch",
-"Force_HNL.omp_outlined.192@source/Force.c->F_G2M",
-"Force_HNL.omp_outlined.192@source/Force.c->F_U_flag",
-"Force_HNL.omp_outlined.192@source/Force.c->Hub_U_switch",
-"Force_HNL.omp_outlined.192@source/Force.c->List_YOUSO",
-"Force_HNL.omp_outlined.192@source/Force.c->RMI1",
-"Force_HNL.omp_outlined.192@source/Force.c->Solver",
-"Force_HNL.omp_outlined.192@source/Force.c->WhatSpecies",
-"Force_HNL.omp_outlined.192@source/Force.c->Zeeman_NCO_switch",
-"Force_HNL.omp_outlined.192@source/Force.c->Zeeman_NCS_switch",
-"Force_HNL.omp_outlined.192@source/Force.c->natn",
+"Force_HNL.omp_outlined.195@source/Force.c->Constraint_NCS_switch",
+"Force_HNL.omp_outlined.195@source/Force.c->F_G2M",
+"Force_HNL.omp_outlined.195@source/Force.c->F_U_flag",
+"Force_HNL.omp_outlined.195@source/Force.c->Hub_U_switch",
+"Force_HNL.omp_outlined.195@source/Force.c->List_YOUSO",
+"Force_HNL.omp_outlined.195@source/Force.c->RMI1",
+"Force_HNL.omp_outlined.195@source/Force.c->Solver",
+"Force_HNL.omp_outlined.195@source/Force.c->WhatSpecies",
+"Force_HNL.omp_outlined.195@source/Force.c->Zeeman_NCO_switch",
+"Force_HNL.omp_outlined.195@source/Force.c->Zeeman_NCS_switch",
+"Force_HNL.omp_outlined.195@source/Force.c->natn",
 "Force_HNL.omp_outlined@source/Force.c->Constraint_NCS_switch",
 "Force_HNL.omp_outlined@source/Force.c->FNAN",
 "Force_HNL.omp_outlined@source/Force.c->F_G2M",
@@ -5801,7 +5798,6 @@
 "Get_Cnt_dOrbitals@source/Get_Cnt_dOrbitals.c->F_M2G",
 "Get_Cnt_dOrbitals@source/Get_Cnt_dOrbitals.c->Spe_Specified_Num",
 "Get_Cnt_dOrbitals@source/Get_Cnt_dOrbitals.c->WhatSpecies",
-"Get_Euler_Rotation_Angle@source/Input_std.c->mpi_comm_level1",
 "Get_Grid_XYZ@source/openmx_common.c->Grid_Origin",
 "Get_Grid_XYZ@source/openmx_common.c->Ngrid2",
 "Get_Grid_XYZ@source/openmx_common.c->Ngrid3",
@@ -5822,8 +5818,6 @@
 "Get_OneD_OLPexp_Col@source/CWF2W90.c->atomnum",
 "Get_OneD_OLPexp_Col@source/CWF2W90.c->mpi_comm_level1",
 "Get_OneD_OLPexp_Col@source/CWF2W90.c->natn",
-"Get_Rotational_Matrix@source/Input_std.c->level_stdout",
-"Get_Rotational_Matrix@source/Input_std.c->mpi_comm_level1",
 "Get_Value_inReal1D@source/TRAN_Poisson.c->My_NumGridB_AB",
 "Get_Value_inReal2D@source/TRAN_Poisson.c->My_Max_NumGridB",
 "Get_Value_inReal2D@source/TRAN_Poisson.c->My_NumGridB_AB",
@@ -6358,7 +6352,6 @@
 "Input_std@source/Input_std.c->Spe_OpenCore_flag",
 "Input_std@source/Input_std.c->SpeciesNum",
 "Input_std@source/Input_std.c->SpinP_switch",
-"Input_std@source/Input_std.c->SpinP_switch_RestartFiles",
 "Input_std@source/Input_std.c->TNum_CWFs",
 "Input_std@source/Input_std.c->T_switch",
 "Input_std@source/Input_std.c->TempNum",
@@ -8436,11 +8429,6 @@
 "Read_VPS@source/SetPara_DFT.c->SO_factor_flag",
 "Read_VPS@source/SetPara_DFT.c->SO_switch",
 "Read_VPS@source/SetPara_DFT.c->level_stdout",
-"Remake_RestartFile@source/Input_std.c->Extrapolated_Charge_History",
-"Remake_RestartFile@source/Input_std.c->SpinP_switch",
-"Remake_RestartFile@source/Input_std.c->filepath",
-"Remake_RestartFile@source/Input_std.c->mpi_comm_level1",
-"Remake_RestartFile@source/Input_std.c->restart_filename",
 "RestartFileDFT@source/RestartFileDFT.c->Cnt_switch",
 "RestartFileDFT@source/RestartFileDFT.c->Extrapolated_Charge_History",
 "RestartFileDFT@source/RestartFileDFT.c->ML_flag",
@@ -8488,8 +8476,6 @@
 "SDG_build_cache@source/Set_Density_Grid_GPU.c->level_stdout",
 "SDG_build_cache@source/Set_Density_Grid_GPU.c->mpi_comm_level1",
 "SDG_build_cache@source/Set_Density_Grid_GPU.c->natn",
-"SDG_checked_alloc@source/Set_Density_Grid.c->mpi_comm_level1",
-"SDG_checked_mul@source/Set_Density_Grid.c->mpi_comm_level1",
 "SDG_compute_local_counts@source/Set_Density_Grid_GPU.c->FNAN",
 "SDG_compute_local_counts@source/Set_Density_Grid_GPU.c->GridN_Atom",
 "SDG_compute_local_counts@source/Set_Density_Grid_GPU.c->M2G",
@@ -8546,16 +8532,16 @@
 "SOG_capacity_recover@source/Set_Orbitals_Grid.c->mpi_comm_level1",
 "SOG_capacity_recover@source/Set_Orbitals_Grid.c->natn",
 "SOG_capacity_recover@source/Set_Orbitals_Grid.c->ncn",
-"SOG_device_need@source/Set_Orbitals_Grid.c->FNAN",
-"SOG_device_need@source/Set_Orbitals_Grid.c->G2ID",
-"SOG_device_need@source/Set_Orbitals_Grid.c->GridN_Atom",
-"SOG_device_need@source/Set_Orbitals_Grid.c->M2G",
-"SOG_device_need@source/Set_Orbitals_Grid.c->Matomnum",
-"SOG_device_need@source/Set_Orbitals_Grid.c->NumOLG",
-"SOG_device_need@source/Set_Orbitals_Grid.c->SpeciesNum",
-"SOG_device_need@source/Set_Orbitals_Grid.c->TCpyCell",
-"SOG_device_need@source/Set_Orbitals_Grid.c->WhatSpecies",
-"SOG_device_need@source/Set_Orbitals_Grid.c->natn",
+"SOG_device_need_Hip@source/Set_Orbitals_Grid.c->FNAN",
+"SOG_device_need_Hip@source/Set_Orbitals_Grid.c->G2ID",
+"SOG_device_need_Hip@source/Set_Orbitals_Grid.c->GridN_Atom",
+"SOG_device_need_Hip@source/Set_Orbitals_Grid.c->M2G",
+"SOG_device_need_Hip@source/Set_Orbitals_Grid.c->Matomnum",
+"SOG_device_need_Hip@source/Set_Orbitals_Grid.c->NumOLG",
+"SOG_device_need_Hip@source/Set_Orbitals_Grid.c->SpeciesNum",
+"SOG_device_need_Hip@source/Set_Orbitals_Grid.c->TCpyCell",
+"SOG_device_need_Hip@source/Set_Orbitals_Grid.c->WhatSpecies",
+"SOG_device_need_Hip@source/Set_Orbitals_Grid.c->natn",
 "SOG_gpu_requested@source/Set_Orbitals_Grid.c->scf_eigen_lib_flag",
 "SOG_host_rows@source/Set_Orbitals_Grid.c->CellListAtom",
 "SOG_host_rows@source/Set_Orbitals_Grid.c->FNAN",
@@ -8788,8 +8774,8 @@
 "SetH_capacity_recover@source/Set_Hamiltonian.c->mpi_comm_level1",
 "SetH_capacity_recover@source/Set_Hamiltonian.c->natn",
 "SetH_capacity_recover@source/Set_Hamiltonian.c->scf_eigen_lib_flag",
-"SetH_stage_figures@source/Set_Hamiltonian.c->Matomnum",
-"SetH_stage_figures@source/Set_Hamiltonian.c->SpinP_switch",
+"SetH_stage_figures_Hip@source/Set_Hamiltonian.c->Matomnum",
+"SetH_stage_figures_Hip@source/Set_Hamiltonian.c->SpinP_switch",
 "SetNonlocalUseDevice@source/Set_Nonlocal.c->scf_eigen_lib_flag",
 "SetNonlocal_CalcDSNL_CPU.omp_outlined@source/Set_Nonlocal.c->Gxyz",
 "SetNonlocal_CalcDSNL_CPU.omp_outlined@source/Set_Nonlocal.c->List_YOUSO",
@@ -9226,8 +9212,11 @@
 "Set_Hamiltonian.omp_outlined@source/Set_Hamiltonian.c->Matomnum",
 "Set_Hamiltonian.omp_outlined@source/Set_Hamiltonian.c->ProExpn_VNA",
 "Set_Hamiltonian.omp_outlined@source/Set_Hamiltonian.c->WhatSpecies",
+"Set_Hamiltonian.omp_outlined@source/Set_Hamiltonian.c->Zeeman_NCO_switch",
+"Set_Hamiltonian.omp_outlined@source/Set_Hamiltonian.c->Zeeman_NCS_switch",
 "Set_Hamiltonian.omp_outlined@source/Set_Hamiltonian.c->core_hole_state_flag",
 "Set_Hamiltonian.omp_outlined@source/Set_Hamiltonian.c->natn",
+"Set_Hamiltonian.omp_outlined@source/Set_Hamiltonian.c->xmcd_calc",
 "Set_Hamiltonian@source/Set_Hamiltonian.c->SO_switch",
 "Set_Hamiltonian@source/Set_Hamiltonian.c->SpinP_switch",
 "Set_Hamiltonian@source/Set_Hamiltonian.c->level_stdout",
@@ -9309,7 +9298,10 @@
 "Set_Hamiltonian_OTF_Ensure@source/Set_Hamiltonian.c->M2G",
 "Set_Hamiltonian_OTF_Ensure@source/Set_Hamiltonian.c->MGridListAtom",
 "Set_Hamiltonian_OTF_Ensure@source/Set_Hamiltonian.c->Matomnum",
+"Set_Hamiltonian_OpenMP_Enabled@source/Set_Hamiltonian.c->Zeeman_NCO_switch",
+"Set_Hamiltonian_OpenMP_Enabled@source/Set_Hamiltonian.c->Zeeman_NCS_switch",
 "Set_Hamiltonian_OpenMP_Enabled@source/Set_Hamiltonian.c->scf_eigen_lib_flag",
+"Set_Hamiltonian_OpenMP_Enabled@source/Set_Hamiltonian.c->xmcd_calc",
 "Set_Hamiltonian_Stream_PairCPU@source/Set_Hamiltonian.c->F_G2M",
 "Set_Hamiltonian_Stream_PairCPU@source/Set_Hamiltonian.c->G2ID",
 "Set_Hamiltonian_Stream_PairCPU@source/Set_Hamiltonian.c->GListTAtoms1",
@@ -10702,11 +10694,6 @@
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->SpeName",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->Spe_Num_CBasis",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->Spe_Total_CNO",
-"Unfolding_Bands_Col@source/Unfolding_Bands.c->UnfoldBand_N_perpath",
-"Unfolding_Bands_Col@source/Unfolding_Bands.c->UnfoldBand_Nkpath",
-"Unfolding_Bands_Col@source/Unfolding_Bands.c->UnfoldBand_kname",
-"Unfolding_Bands_Col@source/Unfolding_Bands.c->UnfoldBand_kpath",
-"Unfolding_Bands_Col@source/Unfolding_Bands.c->UnfoldBand_path_flag",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->WhatSpecies",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->atomnum",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->atv_ijk",
@@ -10717,10 +10704,7 @@
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->natn",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->ncn",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->rtv",
-"Unfolding_Bands_Col@source/Unfolding_Bands.c->unfold_Nkpoint",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->unfold_abc",
-"Unfolding_Bands_Col@source/Unfolding_Bands.c->unfold_kpoint",
-"Unfolding_Bands_Col@source/Unfolding_Bands.c->unfold_kpoint_name",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->unfold_lbound",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->unfold_mapN2n",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->unfold_origin",
@@ -10741,11 +10725,6 @@
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->SpeName",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->Spe_Num_CBasis",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->Spe_Total_CNO",
-"Unfolding_Bands_NonCol@source/Unfolding_Bands.c->UnfoldBand_N_perpath",
-"Unfolding_Bands_NonCol@source/Unfolding_Bands.c->UnfoldBand_Nkpath",
-"Unfolding_Bands_NonCol@source/Unfolding_Bands.c->UnfoldBand_kname",
-"Unfolding_Bands_NonCol@source/Unfolding_Bands.c->UnfoldBand_kpath",
-"Unfolding_Bands_NonCol@source/Unfolding_Bands.c->UnfoldBand_path_flag",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->WhatSpecies",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->Zeeman_NCO_switch",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->Zeeman_NCS_switch",
@@ -10758,10 +10737,7 @@
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->natn",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->ncn",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->rtv",
-"Unfolding_Bands_NonCol@source/Unfolding_Bands.c->unfold_Nkpoint",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->unfold_abc",
-"Unfolding_Bands_NonCol@source/Unfolding_Bands.c->unfold_kpoint",
-"Unfolding_Bands_NonCol@source/Unfolding_Bands.c->unfold_kpoint_name",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->unfold_lbound",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->unfold_mapN2n",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->unfold_origin",
@@ -11045,13 +11021,11 @@
 "array0@source/Free_Arrays.c->L2L_ONAN",
 "array0@source/Free_Arrays.c->LNAO_Atoms",
 "array0@source/Free_Arrays.c->LNAO_H",
-"array0@source/Free_Arrays.c->LNAO_calc_flag",
 "array0@source/Free_Arrays.c->LNAO_coes",
 "array0@source/Free_Arrays.c->LNAO_num",
 "array0@source/Free_Arrays.c->LNAO_pops",
 "array0@source/Free_Arrays.c->LNBO_Atoms",
 "array0@source/Free_Arrays.c->LNBO_H",
-"array0@source/Free_Arrays.c->LNBO_calc_flag",
 "array0@source/Free_Arrays.c->LNBO_coes",
 "array0@source/Free_Arrays.c->LNBO_num",
 "array0@source/Free_Arrays.c->LNBO_pops",
@@ -11076,7 +11050,6 @@
 "array0@source/Free_Arrays.c->MatomnumF",
 "array0@source/Free_Arrays.c->Matomnum_DM_Snd_EGAC",
 "array0@source/Free_Arrays.c->Matomnum_EGAC",
-"array0@source/Free_Arrays.c->Max_TGN_EH0",
 "array0@source/Free_Arrays.c->Mixing_switch",
 "array0@source/Free_Arrays.c->NAO_Nkpoint",
 "array0@source/Free_Arrays.c->NAO_kpoint",
@@ -11161,9 +11134,6 @@
 "array0@source/Free_Arrays.c->SNAN",
 "array0@source/Free_Arrays.c->SNAN_DCLNO",
 "array0@source/Free_Arrays.c->SO_factor",
-"array0@source/Free_Arrays.c->SVals_Coulomb",
-"array0@source/Free_Arrays.c->SVecs_U_Coulomb",
-"array0@source/Free_Arrays.c->SVecs_V_Coulomb",
 "array0@source/Free_Arrays.c->S_G2M",
 "array0@source/Free_Arrays.c->S_G2M_NAO",
 "array0@source/Free_Arrays.c->S_M2G",
@@ -11216,6 +11186,11 @@
 "array0@source/Free_Arrays.c->Temp_AtGr",
 "array0@source/Free_Arrays.c->Top_Index_GA_EGAC",
 "array0@source/Free_Arrays.c->Top_Index_HS_EGAC",
+"array0@source/Free_Arrays.c->UnfoldBand_N_perpath",
+"array0@source/Free_Arrays.c->UnfoldBand_Nkpath",
+"array0@source/Free_Arrays.c->UnfoldBand_kname",
+"array0@source/Free_Arrays.c->UnfoldBand_kpath",
+"array0@source/Free_Arrays.c->UnfoldBand_path_flag",
 "array0@source/Free_Arrays.c->VEF_Grid",
 "array0@source/Free_Arrays.c->VEF_Grid_B",
 "array0@source/Free_Arrays.c->VNA_Grid",
@@ -11242,7 +11217,6 @@
 "array0@source/Free_Arrays.c->Wannier_X_Direction",
 "array0@source/Free_Arrays.c->Wannier_Z_Direction",
 "array0@source/Free_Arrays.c->WhatSpecies",
-"array0@source/Free_Arrays.c->XC_switch",
 "array0@source/Free_Arrays.c->Zeeman_NCO_switch",
 "array0@source/Free_Arrays.c->Zeeman_NCS_switch",
 "array0@source/Free_Arrays.c->alloc_first",
@@ -11276,7 +11250,6 @@
 "array0@source/Free_Arrays.c->orderN_FNAN",
 "array0@source/Free_Arrays.c->orderN_SNAN",
 "array0@source/Free_Arrays.c->pre_spin_moment",
-"array0@source/Free_Arrays.c->qgrid_Rec_Coulomb",
 "array0@source/Free_Arrays.c->r0ab_dftD",
 "array0@source/Free_Arrays.c->r2r4ab_dftD",
 "array0@source/Free_Arrays.c->rcovab_dftD",
@@ -11288,6 +11261,12 @@
 "array0@source/Free_Arrays.c->scale_rc_EKC",
 "array0@source/Free_Arrays.c->scf_coulomb_cutoff_CoreHole",
 "array0@source/Free_Arrays.c->time_per_atom",
+"array0@source/Free_Arrays.c->unfold_Nkpoint",
+"array0@source/Free_Arrays.c->unfold_abc",
+"array0@source/Free_Arrays.c->unfold_kpoint",
+"array0@source/Free_Arrays.c->unfold_kpoint_name",
+"array0@source/Free_Arrays.c->unfold_mapN2n",
+"array0@source/Free_Arrays.c->unfold_origin",
 "array0@source/Free_Arrays.c->version_dftD",
 "array0@source/Free_Arrays.c->xmcd_calc",
 "array0@source/Free_Arrays.c->zp",
@@ -11430,8 +11409,8 @@
 "defaultMassBarostat@source/MD_pac.c->Matomnum",
 "defaultMassBarostat@source/MD_pac.c->mpi_comm_level1",
 "determine_kpts@source/Unfolding_Bands.c->unfold_nkpts",
-"diagonalize_nc_density.omp_outlined.26@source/Set_Density_Grid.c->Density_Grid_D",
-"diagonalize_nc_density.omp_outlined.26@source/Set_Density_Grid.c->My_NumGridD",
+"diagonalize_nc_density.omp_outlined.34@source/Set_Density_Grid.c->Density_Grid_D",
+"diagonalize_nc_density.omp_outlined.34@source/Set_Density_Grid.c->My_NumGridD",
 "diagonalize_nc_density.omp_outlined@source/Set_Density_Grid.c->My_NumGridB_AB",
 "free_Hcol_all_matrix_elements@source/SCF2File.c->FNAN",
 "free_Hcol_all_matrix_elements@source/SCF2File.c->H_all",
@@ -11676,6 +11655,8 @@
 "iterout_md@source/iterout_md.c->tv",
 "kpath_changeunit@source/Input_std.c->mpi_comm_level1",
 "kpoint_changeunit@source/Input_std.c->mpi_comm_level1",
+"local_neb_check@source/neb_check.c->MD_switch",
+"local_neb_check@source/neb_check.c->neb_type_switch",
 "make_NC_v_eff@source/Occupation_Number_LDA_U.c->AMF_Array",
 "make_NC_v_eff@source/Occupation_Number_LDA_U.c->Constraint_NCS_V",
 "make_NC_v_eff@source/Occupation_Number_LDA_U.c->Constraint_NCS_switch",
@@ -11742,8 +11723,8 @@
 "neb@source/neb.c->atomnum",
 "neb@source/neb.c->filename",
 "neb@source/neb.c->filepath",
-"neb_check@source/neb_check.c->MD_switch",
-"neb_check@source/neb_check.c->neb_type_switch",
+"neb_check@source/neb_check.c->MPI_COMM_WORLD1",
+"neb_failed@source/neb.c->MPI_COMM_WORLD1",
 "neb_run@source/neb_run.c->Angle0_Spin",
 "neb_run@source/neb_run.c->Angle1_Spin",
 "neb_run@source/neb_run.c->CompTime",
@@ -11828,9 +11809,11 @@
 "occupation_onsite@source/Occupation_Number_LDA_U.c->time_per_atom",
 "openmx_cluster_gs2_admit@source/openmx_cluster_capacity.c->level_stdout",
 "openmx_gpu_collective_retry@source/openmx_gpu_collective.c->level_stdout",
-"openmx_gpu_ranks_per_device_noncollective@source/backends/hip/src/set_hip_default_device_from_local_rank.c->SCF_Gpu_Num",
+"openmx_gpu_local_rank_noncollective@source/backends/hip/src/set_hip_default_device_from_local_rank.c->mpi_comm_level1",
+"openmx_gpu_local_size_noncollective@source/backends/hip/src/set_hip_default_device_from_local_rank.c->mpi_comm_level1",
 "openmx_gpu_run_enabled@source/DFT.c->scf_eigen_lib_flag_input",
 "openmx_gpu_run_enabled@source/Input_std.c->scf_eigen_lib_flag_input",
+"openmx_gpu_run_enabled@source/Set_Orbitals_Grid.c->scf_eigen_lib_flag_input",
 "openmx_gpu_run_enabled@source/backends/hip/src/set_hip_default_device_from_local_rank.c->scf_eigen_lib_flag_input",
 "openmx_gpu_run_enabled@source/backends/hip/src/set_openmp_device_from_local_rank.c->scf_eigen_lib_flag_input",
 "openmx_gpu_run_enabled@source/openmx_gpu_workers.c->scf_eigen_lib_flag_input",
@@ -12422,13 +12405,19 @@
 "read_input@source/neb.c->rtv",
 "read_input@source/neb.c->scf_fixed_origin",
 "read_input@source/neb.c->tv",
+"readfile@source/readfile.c->Extrapolated_Charge_History",
 "readfile@source/readfile.c->Gxyz",
 "readfile@source/readfile.c->MPI_COMM_WORLD1",
+"readfile@source/readfile.c->Scf_RestartFromFile",
 "readfile@source/readfile.c->Solver",
 "readfile@source/readfile.c->Spe_Atom_Cut1",
+"readfile@source/readfile.c->SpinP_switch_RestartFiles",
+"readfile@source/readfile.c->Use_of_Collinear_Restart",
 "readfile@source/readfile.c->WhatSpecies",
 "readfile@source/readfile.c->atomnum",
+"readfile@source/readfile.c->filepath",
 "readfile@source/readfile.c->mpi_comm_level1",
+"readfile@source/readfile.c->restart_filename",
 "readfile@source/readfile.c->tv",
 "rtv_c_by_rtv@source/Unfolding_Bands.c->rtv",
 "run_main_with_context@source/Runtest.c->CellListAtom",
@@ -12547,6 +12536,7 @@
 "set_atv_for_conceptual_cell@source/Unfolding_Bands.c->mpi_comm_level1",
 "set_atv_for_conceptual_cell@source/Unfolding_Bands.c->tv",
 "set_hip_default_device_from_local_rank@source/backends/hip/src/set_hip_default_device_from_local_rank.c->SCF_Gpu_Num",
+"set_hip_default_device_from_local_rank@source/backends/hip/src/set_hip_default_device_from_local_rank.c->mpi_comm_level1",
 "set_hip_default_device_from_local_rank_noncollective@source/backends/hip/src/set_hip_default_device_from_local_rank.c->SCF_Gpu_Num",
 "set_kpath@source/Unfolding_Bands.c->UnfoldBand_kname",
 "set_kpath@source/Unfolding_Bands.c->UnfoldBand_kpath",
@@ -12693,6 +12683,12 @@
 "const": false
 },
 {
+"unit": "source/CWF2W90.c",
+"name": "r_latt",
+"type": "[3 x [3 x double]] zeroinitializer",
+"const": false
+},
+{
 "unit": "source/Cluster_DFT_Col.c",
 "name": "NBLK",
 "type": "i32 128",
@@ -12723,9 +12719,303 @@
 "const": false
 },
 {
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "bhandle11",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "bhandle12",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "desc11",
+"type": "[2 x [9 x i32]] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "desc12",
+"type": "[2 x [9 x i32]] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "ictxt11",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "ictxt12",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "my_pcol11",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "my_pcol12",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "my_prow11",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "my_prow12",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "na_cols11",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "na_cols12",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "na_cols_max11",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "na_cols_max12",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "na_rows11",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "na_rows12",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "na_rows_max11",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "na_rows_max12",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "nblk11",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "nblk12",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "np_cols11",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "np_cols12",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "np_rows11",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandCol.c",
+"name": "np_rows12",
+"type": "[2 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "bhandle11",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "bhandle12",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "desc11",
+"type": "[9 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "desc12",
+"type": "[9 x i32] zeroinitializer",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "ictxt11",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "ictxt12",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "my_pcol11",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "my_pcol12",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "my_prow11",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "my_prow12",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "na_cols11",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "na_cols12",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "na_cols_max11",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "na_cols_max12",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "na_rows11",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "na_rows12",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "na_rows_max11",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "na_rows_max12",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "nblk11",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "nblk12",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "np_cols11",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "np_cols12",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "np_rows11",
+"type": "i32 0",
+"const": false
+},
+{
+"unit": "source/Electric_Polarization_BandNonCol.c",
+"name": "np_rows12",
+"type": "i32 0",
+"const": false
+},
+{
 "unit": "source/Force_test.c",
 "name": "mbit",
 "type": "[9 x [7 x i32]] [[7 x i32] [i32 1",
+"const": false
+},
+{
+"unit": "source/Generate_Wannier.c",
+"name": "r_latt",
+"type": "[3 x [3 x double]] zeroinitializer",
 "const": false
 },
 {
@@ -14325,6 +14615,12 @@
 "const": false
 },
 {
+"unit": "source/openmx_env.c",
+"name": "writer",
+"type": "%union.pthread_mutex_t zeroinitializer",
+"const": false
+},
+{
 "unit": "source/openmx_gpu_workers.c",
 "name": "device_ready",
 "type": "[64 x i32] zeroinitializer",
@@ -14332,26 +14628,14 @@
 },
 {
 "unit": "source/openmx_gpu_workers.c",
-"name": "mapped_count",
-"type": "i32 0",
+"name": "placement",
+"type": "%struct.anon { i32 0",
 "const": false
 },
 {
 "unit": "source/openmx_gpu_workers.c",
 "name": "worker_device",
 "type": "i32 -1",
-"const": false
-},
-{
-"unit": "source/openmx_gpu_workers.c",
-"name": "worker_rank",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/openmx_gpu_workers.c",
-"name": "worker_ranks",
-"type": "i32 1",
 "const": false
 },
 {
@@ -15547,44 +15831,16 @@
 },
 {
 "unit": "source/Set_Density_Grid.c",
-"function": "Data_Grid_Copy_B2C_2",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Set_Density_Grid.c",
-"function": "Data_Grid_Copy_B2C_2",
-"variable": "rcv_cap",
-"type": "i64 0",
-"const": false
-},
-{
-"unit": "source/Set_Density_Grid.c",
-"function": "Data_Grid_Copy_B2C_2",
-"variable": "rcv_keep",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Set_Density_Grid.c",
-"function": "Data_Grid_Copy_B2C_2",
-"variable": "snd_cap",
-"type": "i64 0",
-"const": false
-},
-{
-"unit": "source/Set_Density_Grid.c",
-"function": "Data_Grid_Copy_B2C_2",
-"variable": "snd_keep",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Set_Density_Grid.c",
 "function": "Density_Grid_Copy_B2D",
 "variable": "firsttime",
 "type": "i32 1",
+"const": false
+},
+{
+"unit": "source/Set_Density_Grid.c",
+"function": "SDG_exchange",
+"variable": "storage",
+"type": "%struct.SDGExchange zeroinitializer",
 "const": false
 },
 {
@@ -16841,7 +17097,8 @@
 "source/openmx.c",
 "source/openmx_gpu_policy.h",
 "source/openmx_gpu_workers.c",
-"source/openmx_host_simd.c"
+"source/openmx_host_simd.c",
+"source/openmx_startup.h"
 ],
 "OPENMX_GPUSOLVER_CACHE_MB": [
 "source/backends/hip/src/magma_openmx.cu"
@@ -16898,9 +17155,15 @@
 "source/openmx.c"
 ],
 "OPENMX_GPU_LOCK_DIR": [
+"source/Set_Hamiltonian.c",
+"source/backends/hip/src/set_hip_default_device_from_local_rank.c",
+"source/openmx_gpu_probe_lock.h",
 "source/openmx_mgpu_runtime.cu"
 ],
 "OPENMX_GPU_LOCK_TIMEOUT_MS": [
+"source/Set_Hamiltonian.c",
+"source/backends/hip/src/set_hip_default_device_from_local_rank.c",
+"source/openmx_gpu_probe_lock.h",
 "source/openmx_mgpu_runtime.cu"
 ],
 "OPENMX_GPU_PROBE_RESERVE_MB": [
@@ -17009,8 +17272,7 @@
 "source/backends/hip/include/openmx_krylov_projected_hip.h"
 ],
 "OPENMX_KRYLOV_GPU_PROFILE": [
-"source/Krylov.c",
-"source/backends/hip/include/openmx_krylov_projected_hip.h"
+"source/Krylov.c"
 ],
 "OPENMX_KRYLOV_GPU_RESERVE_MB": [
 "source/Krylov.c",
@@ -17043,6 +17305,12 @@
 ],
 "OPENMX_MAGMA_REFINE_RESIDENT_MB": [
 "source/openmx_mgpu_gemm.cu"
+],
+"OPENMX_MAGMA_REFINE_STEPS": [
+"source/openmx_magma_refine.h"
+],
+"OPENMX_MAGMA_RR_GPU_MIN": [
+"source/openmx_magma_refine.h"
 ],
 "OPENMX_MAGMA_VALIDATE_FULL": [
 "source/openmx_magma_mgpu.cpp"
@@ -17388,19 +17656,19 @@
 },
 {
 "name": "CWF_Guiding_MOs_NC",
-"defined_in": "source/Free_Arrays.c",
+"defined_in": "source/Cluster_DFT_NonCol_CWF.c",
 "type": "ptr null",
 "units": 3
 },
 {
 "name": "Catomnum",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 6
 },
 {
 "name": "ChemP_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x double] zeroinitializer",
 "units": 11
 },
@@ -17466,67 +17734,67 @@
 },
 {
 "name": "DM_KGrids1",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "ptr null",
 "units": 0
 },
 {
 "name": "DM_KGrids2",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "ptr null",
 "units": 0
 },
 {
 "name": "DM_KGrids3",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "ptr null",
 "units": 0
 },
 {
 "name": "DM_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 2
 },
 {
 "name": "DM_energy_broadening",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "double 0.000000e+00",
 "units": 1
 },
 {
 "name": "DM_energy_broadening_lower",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "double 0.000000e+00",
 "units": 1
 },
 {
 "name": "DM_energy_broadening_upper",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "double 0.000000e+00",
 "units": 1
 },
 {
 "name": "DM_energy_range",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "[2 x double] zeroinitializer",
 "units": 6
 },
 {
 "name": "DM_tilde_Beta_lower",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "double 0.000000e+00",
 "units": 5
 },
 {
 "name": "DM_tilde_Beta_upper",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "double 0.000000e+00",
 "units": 5
 },
 {
 "name": "DMmu",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "ptr null",
 "units": 2
 },
@@ -17574,19 +17842,19 @@
 },
 {
 "name": "ElectrodeADensity_Grid",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 3
 },
 {
 "name": "ElectrodeDensity_Grid",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 3
 },
 {
 "name": "ElectrodedVHart_Grid",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 2
 },
@@ -17598,43 +17866,43 @@
 },
 {
 "name": "FNAN_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 4
 },
 {
 "name": "Grid_Origin_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x [4 x double]] zeroinitializer",
 "units": 2
 },
 {
 "name": "Gxyz_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 3
 },
 {
 "name": "H00_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 5
 },
 {
 "name": "H00_nc_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 5
 },
 {
 "name": "H01_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 5
 },
 {
 "name": "H01_nc_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 5
 },
@@ -17646,37 +17914,37 @@
 },
 {
 "name": "HCC",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "HCC_nc",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "HCL",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "HCL_nc",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "HCR",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "HCR_nc",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
@@ -17688,7 +17956,7 @@
 },
 {
 "name": "H_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 4
 },
@@ -17808,7 +18076,7 @@
 },
 {
 "name": "IntNgrid1_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 1
 },
@@ -17820,7 +18088,7 @@
 },
 {
 "name": "Latomnum",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 6
 },
@@ -17850,25 +18118,25 @@
 },
 {
 "name": "MatomnumF_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 1
 },
 {
 "name": "MatomnumS_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 1
 },
 {
 "name": "Matomnum_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 1
 },
 {
 "name": "Max_FSNAN_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 2
 },
@@ -17910,37 +18178,37 @@
 },
 {
 "name": "NUM_c",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 7
 },
 {
 "name": "NUM_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 7
 },
 {
 "name": "Ngrid1_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 3
 },
 {
 "name": "Ngrid2_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 2
 },
 {
 "name": "Ngrid3_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 2
 },
 {
 "name": "Num_Cells0_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 1
 },
@@ -17964,7 +18232,7 @@
 },
 {
 "name": "OLP_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 4
 },
@@ -17976,13 +18244,13 @@
 },
 {
 "name": "OLPpo",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
+"defined_in": "source/Electric_Polarization_BandCol.c",
 "type": "ptr null",
 "units": 2
 },
 {
 "name": "Order_Lead_Side",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 3
 },
@@ -18012,7 +18280,7 @@
 },
 {
 "name": "Ratomnum",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 4
 },
@@ -18054,25 +18322,25 @@
 },
 {
 "name": "S00_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 5
 },
 {
 "name": "S00_nc_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 5
 },
 {
 "name": "S01_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 5
 },
 {
 "name": "S01_nc_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 5
 },
@@ -18084,37 +18352,37 @@
 },
 {
 "name": "SCC",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "SCC_nc",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "SCL",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "SCL_nc",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "SCR",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "SCR_nc",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
@@ -18162,7 +18430,7 @@
 },
 {
 "name": "ScaleSize_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x double] zeroinitializer",
 "units": 2
 },
@@ -18186,13 +18454,13 @@
 },
 {
 "name": "Spe_Total_CNO_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 11
 },
 {
 "name": "Spe_Total_NO_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 3
 },
@@ -18204,13 +18472,13 @@
 },
 {
 "name": "SpeciesNum_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 2
 },
 {
 "name": "SpinP_switch_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 2
 },
@@ -18246,7 +18514,7 @@
 },
 {
 "name": "TCpyCell_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 2
 },
@@ -18270,169 +18538,169 @@
 },
 {
 "name": "TRAN_Band2NEGF_Hartree",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 2
 },
 {
 "name": "TRAN_ChemP_Band",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 5
 },
 {
 "name": "TRAN_FFTE_CpyNum",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 2
 },
 {
 "name": "TRAN_GL_Abs",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 1
 },
 {
 "name": "TRAN_GL_Wgt",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 1
 },
 {
 "name": "TRAN_Kspace_grid2",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 3
 },
 {
 "name": "TRAN_Kspace_grid3",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 3
 },
 {
 "name": "TRAN_Original_Id",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 9
 },
 {
 "name": "TRAN_Poisson_Gpara_Scaling",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "double 0.000000e+00",
 "units": 3
 },
 {
 "name": "TRAN_Poisson_flag",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 5
 },
 {
 "name": "TRAN_SCF_Iter_Band",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 4
 },
 {
 "name": "TRAN_SCF_iter",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 1
 },
 {
 "name": "TRAN_SCF_skip",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 4
 },
 {
 "name": "TRAN_TKspace_grid2",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 1
 },
 {
 "name": "TRAN_TKspace_grid3",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 1
 },
 {
 "name": "TRAN_analysis",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 3
 },
 {
 "name": "TRAN_dos_Kspace_grid2",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 2
 },
 {
 "name": "TRAN_dos_Kspace_grid3",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 2
 },
 {
 "name": "TRAN_grid_bound",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 4
 },
 {
 "name": "TRAN_grid_bound_diff",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x double] zeroinitializer",
 "units": 0
 },
 {
 "name": "TRAN_grid_bound_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 0
 },
 {
 "name": "TRAN_hksfilename",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x [500 x i8]] zeroinitializer",
 "units": 1
 },
 {
 "name": "TRAN_hksoutfilename",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[500 x i8] zeroinitializer",
 "units": 3
 },
 {
 "name": "TRAN_integration",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 2
 },
 {
 "name": "TRAN_mixweight_H_at_boundary",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "double 0.000000e+00",
 "units": 3
 },
 {
 "name": "TRAN_output_TranMain",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 3
 },
 {
 "name": "TRAN_output_hks",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 4
 },
 {
 "name": "TRAN_region",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 10
 },
@@ -18498,49 +18766,49 @@
 },
 {
 "name": "Tran_bias_neq_cutoff",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "double 0.000000e+00",
 "units": 2
 },
 {
 "name": "Tran_bias_neq_energy_step",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "double 0.000000e+00",
 "units": 2
 },
 {
 "name": "Tran_bias_neq_im_energy",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "double 0.000000e+00",
 "units": 2
 },
 {
 "name": "Tran_bias_neq_lower_bound",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "double 0.000000e+00",
 "units": 1
 },
 {
 "name": "Tran_bias_neq_num_energy_step",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 1
 },
 {
 "name": "Tran_bias_neq_upper_bound",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "double 0.000000e+00",
 "units": 1
 },
 {
 "name": "VHart_Boundary",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 3
 },
 {
 "name": "VHart_Boundary_G",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 1
 },
@@ -18582,7 +18850,7 @@
 },
 {
 "name": "WhatSpecies_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 13
 },
@@ -18606,26 +18874,14 @@
 },
 {
 "name": "atomnum_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
-"units": 5
+"units": 6
 },
 {
 "name": "atv_ijk_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
-"units": 2
-},
-{
-"name": "bhandle11",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "bhandle12",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
 "units": 2
 },
 {
@@ -18666,33 +18922,21 @@
 },
 {
 "name": "dDen_Grid_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 2
 },
 {
 "name": "dDen_IntBoundary",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 2
 },
 {
 "name": "dVHart_Grid_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 4
-},
-{
-"name": "desc11",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "[9 x i32] zeroinitializer",
-"units": 2
-},
-{
-"name": "desc12",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "[9 x i32] zeroinitializer",
-"units": 2
 },
 {
 "name": "df_tensor",
@@ -18756,13 +19000,13 @@
 },
 {
 "name": "flag_energy_range_DM",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "i32 0",
 "units": 7
 },
 {
 "name": "flag_export_DM",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "i32 0",
 "units": 6
 },
@@ -18780,7 +19024,7 @@
 },
 {
 "name": "gtv_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x [4 x [4 x double]]] zeroinitializer",
 "units": 1
 },
@@ -18792,13 +19036,13 @@
 },
 {
 "name": "iDMmu",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "ptr null",
 "units": 2
 },
 {
 "name": "iHNL_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 2
 },
@@ -18822,21 +19066,9 @@
 },
 {
 "name": "iLB_AN_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 0
-},
-{
-"name": "ictxt11",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "ictxt12",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
 },
 {
 "name": "ie2",
@@ -18917,30 +19149,6 @@
 "units": 1
 },
 {
-"name": "my_pcol11",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "my_pcol12",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "my_prow11",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "my_prow12",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
 "name": "myid2",
 "defined_in": "source/Calc_optical.c",
 "type": "i32 0",
@@ -18977,54 +19185,6 @@
 "units": 1
 },
 {
-"name": "na_cols11",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "na_cols12",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "na_cols_max11",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "na_cols_max12",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "na_rows11",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "na_rows12",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "na_rows_max11",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "na_rows_max12",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
 "name": "natn_WP",
 "defined_in": "source/Generate_Wannier.c",
 "type": "ptr null",
@@ -19032,21 +19192,9 @@
 },
 {
 "name": "natn_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 4
-},
-{
-"name": "nblk11",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "nblk12",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
 },
 {
 "name": "ncn_WP",
@@ -19056,7 +19204,7 @@
 },
 {
 "name": "ncn_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 3
 },
@@ -19067,32 +19215,8 @@
 "units": 1
 },
 {
-"name": "np_cols11",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "np_cols12",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "np_rows11",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
-"name": "np_rows12",
-"defined_in": "source/Electric_Polarization_BandNonCol.c",
-"type": "i32 0",
-"units": 2
-},
-{
 "name": "num_kpt_DM",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "i32 0",
 "units": 0
 },
@@ -19143,12 +19267,6 @@
 "defined_in": "source/DFT.c",
 "type": "ptr null",
 "units": 1
-},
-{
-"name": "r_latt",
-"defined_in": "source/Generate_Wannier.c",
-"type": "[3 x [3 x double]] zeroinitializer",
-"units": 2
 },
 {
 "name": "range_Ha",
@@ -19224,211 +19342,211 @@
 },
 {
 "name": "tran_NonSCF_bias",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 3
 },
 {
 "name": "tran_bias_apply",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 3
 },
 {
 "name": "tran_biasvoltage_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x double] zeroinitializer",
 "units": 4
 },
 {
 "name": "tran_dos_energydiv",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 2
 },
 {
 "name": "tran_dos_energyrange",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[3 x double] zeroinitializer",
 "units": 2
 },
 {
 "name": "tran_gate_voltage",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x double] zeroinitializer",
 "units": 2
 },
 {
 "name": "tran_integ_method_scf",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "tran_line_path_div",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 0
 },
 {
 "name": "tran_line_path_string",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 0
 },
 {
 "name": "tran_num_poles",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 2
 },
 {
 "name": "tran_omega_n_scf",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 3
 },
 {
 "name": "tran_omega_scf",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "tran_omega_weight_scf",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
 },
 {
 "name": "tran_square_path_bias_div",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 0
 },
 {
 "name": "tran_square_path_bias_expandenergy",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "double 0.000000e+00",
 "units": 0
 },
 {
 "name": "tran_square_path_div",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[4 x i32] zeroinitializer",
 "units": 0
 },
 {
 "name": "tran_square_path_ene",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[4 x double] zeroinitializer",
 "units": 0
 },
 {
 "name": "tran_square_path_ene_fix",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[4 x i32] zeroinitializer",
 "units": 0
 },
 {
 "name": "tran_surfgreen_eps",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "double 0.000000e+00",
 "units": 4
 },
 {
 "name": "tran_surfgreen_iteration_max",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 4
 },
 {
 "name": "tran_thermalarc_path_bias_div",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 0
 },
 {
 "name": "tran_thermalarc_path_bias_expandenergy",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "double 0.000000e+00",
 "units": 0
 },
 {
 "name": "tran_thermalarc_path_div",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[3 x i32] zeroinitializer",
 "units": 0
 },
 {
 "name": "tran_thermalarc_path_ene",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[5 x double] zeroinitializer",
 "units": 0
 },
 {
 "name": "tran_thermalarc_path_ene_fix",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[5 x i32] zeroinitializer",
 "units": 0
 },
 {
 "name": "tran_transmission",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 0
 },
 {
 "name": "tran_transmission_energydiv",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 0
 },
 {
 "name": "tran_transmission_energyrange",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[3 x double] zeroinitializer",
 "units": 0
 },
 {
 "name": "tran_transmission_iv",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 0
 },
 {
 "name": "tran_transmission_iv_energydiv",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 0
 },
 {
 "name": "tran_transmission_iv_energyrange",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[3 x double] zeroinitializer",
 "units": 0
 },
 {
 "name": "tran_transmission_iv_on",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 0
 },
 {
 "name": "tran_transmission_on",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 0
 },
 {
 "name": "tv_e",
-"defined_in": "source/openmx.c",
+"defined_in": "source/openmx_common.c",
 "type": "[2 x [4 x [4 x double]]] zeroinitializer",
 "units": 1
 },
 {
 "name": "way_of_kpoint_DM",
-"defined_in": "source/out_openmx_lpq.c",
+"defined_in": "source/DFT.c",
 "type": "i32 0",
 "units": 0
 },
@@ -19440,5 +19558,38 @@
 }
 ],
 "direct_getenv": [],
-"unregistered_env": []
+"unregistered_env": [],
+"non_c_units": [
+"Cluster_DFT_Col_dm_hip.cu",
+"Cluster_DFT_NonCol_dm_hip.cu",
+"eigen_refine_gpu.cu",
+"elpa_cosma_memory.cpp",
+"exact_exchange_device_hip.cu",
+"gemmul8_bridge.cu",
+"magma_openmx.cu",
+"openmx_band_kpath_cpu.cpp",
+"openmx_band_kpath_gpu.cu",
+"openmx_gpu_bilinear_pack.cpp",
+"openmx_gpu_dm.cu",
+"openmx_gpu_task_cpu.cpp",
+"openmx_gpu_task_packet.cpp",
+"openmx_gpu_task_worker.cpp",
+"openmx_gpu_transform.cu",
+"openmx_gpu_vector_packet.cpp",
+"openmx_gpu_vector_worker.cpp",
+"openmx_gpu_views.cpp",
+"openmx_magma_mgpu.cpp",
+"openmx_md_gpu.cu",
+"openmx_mgpu_gemm.cu",
+"openmx_mgpu_runtime.cu",
+"openmx_mo_device.cu",
+"openmx_mo_grid.cpp",
+"orbs_otf_hip.cu",
+"set_hamiltonian_hip.cu",
+"set_xc_grid_hip.cu"
+],
+"non_c_references": [
+"magma_openmx.cu:MYID_MPI_COMM_WORLD",
+"orbs_otf_hip.cu:atv"
+]
 }

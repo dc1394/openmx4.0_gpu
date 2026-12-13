@@ -107,11 +107,9 @@ void core_hole_trace(const OpenMXCoreHoleView& hole,const OpenMXCoreHoleTrace& i
           element(sum,2,2).r += fugou * (d32_m12 * a(2,L) * b(L + 2) - d32_p12 * a(2,L + 2) * b(L));
 
           /* imaginary contribution of l+1/2 to off-diagonal up-down matrix */
-          element(sum,2,0).i += fugou * (-d32_m12 * a(0,L + 1) * b(L + 2) + d32_p12 * a(0,L + 2) * b(L + 1));
-
-          element(sum,2,0).i += fugou * (-d32_m12 * a(1,L + 1) * b(L + 2) + d32_p12 * a(1,L + 2) * b(L + 1));
-
-          element(sum,2,0).i += fugou * (-d32_m12 * a(2,L + 1) * b(L + 2) + d32_p12 * a(2,L + 2) * b(L + 1));
+          for (int axis = 0; axis < 3; ++axis)
+              element(sum,2,axis).i += fugou * (-d32_m12 * a(axis,L + 1) * b(L + 2)
+                                               + d32_p12 * a(axis,L + 2) * b(L + 1));
 
           /* real contribution of l-1/2 for to off-diagonal up-down matrix */
           element(sum,2,0).r -= fugou * (d12_m12 * a(0,L) * b(L + 2) - d12_p12 * a(0,L + 2) * b(L));

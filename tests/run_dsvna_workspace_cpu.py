@@ -205,7 +205,7 @@ int main(void)
 
 with tempfile.TemporaryDirectory(prefix="openmx-dsvna-workspace-") as folder:
     src, exe = Path(folder) / "check.c", Path(folder) / "check"
-    src.write_text('#include <assert.h>\n#include <math.h>\n#include <stdio.h>\n#include <stdlib.h>\n'
+    src.write_text('#include <assert.h>\n#include <limits.h>\n#include <math.h>\n#include <stdio.h>\n#include <stdlib.h>\n'
                    '#include <string.h>\n#include <omp.h>\n#include "openmx_core_dsvna.h"\n'
                    + HARNESS + bessel + '\n#include "openmx_dsvna_cpu.h"\n'
                    + REFERENCE_HEAD + reference + '\n}\n' + '\n#include \"vna_pair_fixture.h\"\n' + '\n#include "block_matrix_fixture.h"\n' + MAIN)

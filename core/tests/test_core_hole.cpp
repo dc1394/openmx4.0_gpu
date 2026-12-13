@@ -33,6 +33,17 @@ void coefficients()
     for(int i=0;i<OPENMX_CH_WEIGHTS;i++){sum+=view.weights[i];opposite+=view.opposite_weights[i];}
     near(sum,state==0?3.5:1.75/width);near(opposite,-sum);
   }
+  // Isolate j=3/2, m=1/2 with a single nonzero Cartesian derivative.
+  for (int axis=0;axis<3;++axis) {
+    Input in; in.input.state=2;
+    CoreHole owner(in.input); const auto view=owner.view();
+    std::array<double,41> v{},a[3]{};
+    v[view.offset+1]=3; a[axis][view.offset+2]=2;
+    OpenMXCoreHoleTrace trace{{a[0].data(),a[1].data(),a[2].data()},v.data(),41,1,0};
+    std::array<dcomplex,9> sum{};
+    core_hole_trace(view,trace,sum);
+    for (int d=0;d<3;++d) near(sum[6+d].i,d==axis?2*in.input.penalty:0);
+  }
   Input in;in.basis[1]=0;in.input.orbitals-=6;
   CoreHole absent(in.input);require(!absent.view().active,"absent shell became active");
   OpenMXCoreHoleTrace empty{};empty.sign=1;std::array<dcomplex,9> result{};

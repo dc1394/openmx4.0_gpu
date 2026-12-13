@@ -160,7 +160,7 @@ static void *ForceGpu_PinnedHost(OpenMXNativeResources *resources,size_t bytes,i
         }
         (void)OpenMXGpuFreeHost(pointer);
     }
-    (void)OpenMXGpuGetLastError();
+    openmx_gpu_consume_oom();
 #endif
     return ForceGpu_Host(resources,1,bytes,1);
 }

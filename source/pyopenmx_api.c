@@ -13,7 +13,13 @@ static PyObject *py_run(PyObject *self, PyObject *args)
     return NULL;
   }
 
+  if ((long long)(MPI_Fint)fcomm_ll!=fcomm_ll) {
+    PyErr_SetString(PyExc_OverflowError,"communicator does not fit MPI_Fint");
+    return NULL;
+  }
+  Py_BEGIN_ALLOW_THREADS
   ierr = openmx_api_f((MPI_Fint)fcomm_ll, input_file, nth);
+  Py_END_ALLOW_THREADS
 
   return PyLong_FromLong((long)ierr);
 }

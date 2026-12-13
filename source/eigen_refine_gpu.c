@@ -154,7 +154,6 @@ int openmx_eigen_refine_configure(int cplx, int verbose, int *ratio)
                 fflush(stdout);
             }
         }
-        (void)cudaGetLastError();
     }
     return iterations;
 }
@@ -258,6 +257,15 @@ void openmx_eigen_refine_device_release(EigenRefineDevice *dev)
 /* The products: GEMMul8 with the full workspace when the device has room
    for it, else the blocked product; OPENMX_EIGEN_REFINE_UNBLOCKED=0 takes
    the blocked product always.  C = op(A) op(B) + beta C. */
+/* GEMMul8 returns its result to the caller's BLAS stream. Wait for that
+   stream before the synchronous OpenACC consumer, not unrelated work. */
+static void refine_products_wait(const EigenRefineDevice *dev)
+{
+    cudaStream_t stream;
+    refine_check_blas(cublasGetStream(dev->cublas,&stream),"query product stream");
+    refine_check(cudaStreamSynchronize(stream),"wait for products");
+}
+
 static cublasStatus_t refine_gemm(const EigenRefineDevice *dev, int cplx, cublasOperation_t transa,
                                   cublasOperation_t transb, int m, int n, int k, const void *A, int lda, const void *B,
                                   int ldb, double beta, void *C, int ldc)
@@ -573,6 +581,7 @@ int openmx_eigen_refine_prepare(EigenRefineState *st, EigenRefineDevice *dev, co
         st->resources = dev->resources;
         if (openmx_eigen_refine_malloc(dev, (void **)&st->lam, (size_t)n * sizeof(double)) != cudaSuccess ||
             openmx_eigen_refine_malloc(dev, (void **)&st->occ, (size_t)n * sizeof(double)) != cudaSuccess) {
+            openmx_eigen_refine_state_release(st);
             if (OPENMX_STDOUT_LEVEL(2)) {
                 printf("<eigen_refine_gpu> no room for the refinement eigenvalues; FP64 eigensolver%s\n",
                        pb->transient ? "" : " for the rest of the SCF cycle");
@@ -604,7 +613,7 @@ int openmx_eigen_refine_prepare(EigenRefineState *st, EigenRefineDevice *dev, co
         refine_check_blas(refine_gemm(dev, cplx, CUBLAS_OP_N, CUBLAS_OP_N, n, kc, n, a, n, x, n, 0.0, yb, n), "A X1");
         refine_check_blas(refine_gemm(dev, cplx, CUBLAS_OP_C, CUBLAS_OP_N, n, kc, n, x, n, yb, n, 0.0, b2, n), "X^H Y");
         refine_check_blas(refine_gemm(dev, cplx, CUBLAS_OP_C, CUBLAS_OP_N, n, kc, n, x, n, x, n, 0.0, b1, n), "X^H X1");
-        refine_check(cudaDeviceSynchronize(), "synchronize");
+        refine_products_wait(dev);
         if (pb->defaulted && openmx_gemmul8NativeCalls(cplx) != native0) {
             if (OPENMX_STDOUT_LEVEL(2)) {
                 printf("<eigen_refine_gpu> the refinement products fell back to plain cuBLAS FP64 (GEMMul8 workspace "
@@ -690,7 +699,7 @@ static int refine_rayleigh_ritz(EigenRefineDevice *dev, int cplx, const void *a,
     refine_check_blas(mid ? refine_gemm(dev, cplx, CUBLAS_OP_C, CUBLAS_OP_N, m, m, n, xc, n, xc, n, 0.0, nc, m)
                           : native_gemm(dev, cplx, CUBLAS_OP_C, CUBLAS_OP_N, m, m, n, xc, n, xc, n, nc, m),
                       "X_c^H X_c");
-    refine_check(cudaDeviceSynchronize(), "synchronize");
+    refine_products_wait(dev);
 
     if (m < 256) {
         double *h = (double *)openmx_eigen_refine_host_malloc(dev, 2 * width * mm, sizeof(double), "cluster Rayleigh-Ritz");
@@ -762,7 +771,7 @@ static int refine_rayleigh_ritz(EigenRefineDevice *dev, int cplx, const void *a,
     refine_check_blas(mid ? refine_gemm(dev, cplx, CUBLAS_OP_N, CUBLAS_OP_N, n, m, m, xc, n, hc, m, 0.0, z, n)
                           : native_gemm(dev, cplx, CUBLAS_OP_N, CUBLAS_OP_N, n, m, m, xc, n, hc, m, z, n),
                       "X_c Y");
-    refine_check(cudaDeviceSynchronize(), "synchronize");
+    refine_products_wait(dev);
     {
         size_t const count = width * nm;
 
@@ -813,7 +822,7 @@ int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, con
             refine_check_blas(refine_gemm(dev, cplx, CUBLAS_OP_N, CUBLAS_OP_N, n, kc, n, a, n, x, n, 0.0, yb, n), "A X1");
             refine_check_blas(refine_gemm(dev, cplx, CUBLAS_OP_C, CUBLAS_OP_N, n, kc, n, x, n, yb, n, 0.0, b2, n), "X^H Y");
             refine_check_blas(refine_gemm(dev, cplx, CUBLAS_OP_C, CUBLAS_OP_N, n, kc, n, x, n, x, n, 0.0, b1, n), "X^H X1");
-            refine_check(cudaDeviceSynchronize(), "synchronize");
+            refine_products_wait(dev);
         }
         if (pb->defaulted && openmx_gemmul8NativeCalls(cplx) != native0) {
             /* plain FP64 products cost more than the FP64 eigensolver on the
@@ -899,7 +908,7 @@ int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, con
                               "Y^H X_c");
             refine_check_blas(refine_gemm(dev, cplx, CUBLAS_OP_C, CUBLAS_OP_N, kc, nc, n, x, n, xc, n, 0.0, b3, kc),
                               "X_r^H X_c");
-            refine_check(cudaDeviceSynchronize(), "synchronize");
+            refine_products_wait(dev);
 #pragma acc parallel loop collapse(2) deviceptr(b2, b3, lam, occ)
             for (int jc = 0; jc < nc; jc++) {
                 for (int i = 0; i < kc; i++) {
@@ -920,7 +929,7 @@ int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, con
             }
             refine_check_blas(refine_gemm(dev, cplx, CUBLAS_OP_N, CUBLAS_OP_N, n, nc, kc, x, n, b3, kc, 1.0, xc, n),
                               "X_c + X_r E_rc");
-            refine_check(cudaDeviceSynchronize(), "synchronize");
+            refine_products_wait(dev);
         }
 
         /* X1 + X E, through b2 */
@@ -932,7 +941,13 @@ int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, con
         }
         refine_check_blas(refine_gemm(dev, cplx, CUBLAS_OP_N, CUBLAS_OP_N, n, kc, n, x, n, b1, n, 1.0, b2, n),
                           "X1 + X E");
-        refine_check(cudaDeviceSynchronize(), "synchronize");
+        refine_products_wait(dev);
+        if (pb->defaulted && openmx_gemmul8NativeCalls(cplx)!=native0) {
+            refine_blocks_release(st);
+            st->basis_valid=0;
+            report->persistent=2;
+            return 0;
+        }
         {
             size_t const count = width * nk;
 
@@ -1009,7 +1024,7 @@ int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, con
 
             refine_check_blas(native_gemm(dev, cplx, CUBLAS_OP_N, CUBLAS_OP_N, n, kc, n, a, n, x, n, b1, n),
                               "check A X");
-            refine_check(cudaDeviceSynchronize(), "synchronize");
+            refine_products_wait(dev);
 #pragma acc parallel loop deviceptr(b1, x, lam, occ)
             for (int j = 0; j < kc; j++) {
                 double num = 0.0, den = 0.0;
@@ -1025,7 +1040,6 @@ int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, con
                 }
                 occ[j] = sqrt(num / den);
             }
-            refine_check(cudaDeviceSynchronize(), "synchronize");
             refine_check(cudaMemcpy(rh, occ, (size_t)kc * sizeof(double), cudaMemcpyDeviceToHost), "download check");
             for (int j = 0; j < kc; j++) {
                 if (0.5 < fh[j]) {
@@ -1042,7 +1056,7 @@ int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, con
             }
             refine_check_blas(native_gemm(dev, cplx, CUBLAS_OP_C, CUBLAS_OP_N, n, kc, n, x, n, x, n, b2, n),
                               "check X^H X");
-            refine_check(cudaDeviceSynchronize(), "synchronize");
+            refine_products_wait(dev);
 #pragma acc parallel loop deviceptr(b2, occ)
             for (int j = 0; j < kc; j++) {
                 double worst = 0.0;
@@ -1056,7 +1070,6 @@ int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, con
                 }
                 occ[j] = worst;
             }
-            refine_check(cudaDeviceSynchronize(), "synchronize");
             refine_check(cudaMemcpy(rh, occ, (size_t)kc * sizeof(double), cudaMemcpyDeviceToHost), "download check");
             for (int j = 0; j < kc; j++) orth = fmax(orth, rh[j]);
             printf("<eigen_refine_gpu> check: %d columns; residual max occupied %.1e (column %d), partial %.1e (%d "
@@ -1070,11 +1083,17 @@ int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, con
         openmx_core_native_free(dev->resources,c0s);
         openmx_core_native_free(dev->resources,ms);
     }
+    if (pb->defaulted && openmx_gemmul8NativeCalls(cplx)!=native0) {
+        refine_blocks_release(st);
+        st->basis_valid=0;
+        report->persistent=2;
+        return 0;
+    }
     if (!rr_ok) {
         /* a still holds the symmetric matrix: the caller solves it in FP64 */
         refine_blocks_release(st);
         st->basis_valid = 0;
-        report->persistent = 1;
+        report->persistent = pb->transient ? 0 : 1;
         return 0;
     }
 

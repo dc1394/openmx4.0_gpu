@@ -216,7 +216,7 @@ int main(void)
 
 with tempfile.TemporaryDirectory(prefix="openmx-vna-workspace-") as folder:
     src, exe = Path(folder) / "check.c", Path(folder) / "check"
-    src.write_text('#define _POSIX_C_SOURCE 200809L\n#include <assert.h>\n#include <math.h>\n'
+    src.write_text('#define _POSIX_C_SOURCE 200809L\n#include <assert.h>\n#include <limits.h>\n#include <math.h>\n'
                    '#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <omp.h>\n'
                    '#include "openmx_core_vna.h"\n#include "openmx_vna_gpu_context.h"\n'
                    '#define xmin 0.0\n#define asize_lmax 30\n'

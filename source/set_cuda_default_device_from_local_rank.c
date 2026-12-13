@@ -1,5 +1,8 @@
+#include "openmx_gpu_runtime.h"
 #include "openmx_common.h"
 #include "openmx_env.h"
+#include "openmx_gpu_probe_lock.h"
+#include "openmx_mgpu_runtime.h"
 #include "openmx_gpu_workers.h"
 #include <omp.h>
 #include "set_cuda_default_device_from_local_rank.h"
@@ -42,7 +45,7 @@ int openmx_gpu_local_rank_noncollective(void)
 
     {
         int rank = 0;
-        MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+        MPI_Comm_rank(mpi_comm_level1, &rank);
         return rank;
     }
 }
@@ -62,7 +65,7 @@ int openmx_gpu_local_size_noncollective(void)
 
     {
         int size = 0;
-        MPI_Comm_size(MPI_COMM_WORLD, &size);
+        MPI_Comm_size(mpi_comm_level1, &size);
         return size;
     }
 }
@@ -155,7 +158,7 @@ static int gpu_meminfo_nvml_device(int dev, nvmlDevice_t *handle)
     if (known[dev] == 0) {
         known[dev] = (cudaDeviceGetPCIBusId(bus_id, (int)sizeof(bus_id), dev) == cudaSuccess &&
                       gpu_meminfo_nvmlDeviceGetHandleByPciBusId(bus_id, &handles[dev]) == NVML_SUCCESS) ? 1 : -1;
-        if (known[dev] < 0) (void)cudaGetLastError();
+        if (known[dev] < 0) openmx_gpu_consume_oom();
     }
     if (known[dev] < 0) return 0;
     *handle = handles[dev];
@@ -167,7 +170,7 @@ static cudaError_t gpu_meminfo_locked(size_t *free_bytes, size_t *total_bytes)
     static int announced = 0;
     const size_t gap_min = (size_t)256 * 1024 * 1024;
     size_t cuda_free = 0, cuda_total = 0;
-    cudaError_t status = cudaMemGetInfo(&cuda_free, &cuda_total);
+    cudaError_t status = OpenMXGpuMemGetInfo(&cuda_free, &cuda_total);
     nvmlDevice_t handle;
     nvmlMemory_t memory;
     int dev = -1;
@@ -177,7 +180,7 @@ static cudaError_t gpu_meminfo_locked(size_t *free_bytes, size_t *total_bytes)
     if (total_bytes != NULL) *total_bytes = cuda_total;
     if (!gpu_meminfo_nvml_enabled() || free_bytes == NULL) return cudaSuccess;
     if (cudaGetDevice(&dev) != cudaSuccess) {
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
         return cudaSuccess;
     }
     if (!gpu_meminfo_nvml_device(dev, &handle)) return cudaSuccess;
@@ -193,7 +196,7 @@ static cudaError_t gpu_meminfo_locked(size_t *free_bytes, size_t *total_bytes)
                another allocation may have landed after the NVML query. */
             size_t again_free = 0, again_total = 0;
 
-            if (cudaMemGetInfo(&again_free, &again_total) == cudaSuccess) {
+            if (OpenMXGpuMemGetInfo(&again_free, &again_total) == cudaSuccess) {
                 if (again_free < capped_free) capped_free = again_free;
                 if ((size_t)memory.free < again_free &&
                     gap_min < again_free - (size_t)memory.free) {
@@ -256,13 +259,13 @@ void OpenMX_GpuPresizeKernelStack(void)
 
     if (wanted <= 0) return;
     if (cudaDeviceGetLimit(&current, cudaLimitStackSize) != cudaSuccess) {
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
         return;
     }
     if ((size_t)wanted <= current) return;
     (void)OpenMX_GpuMemGetInfo(&free_before, &total);
     if (cudaDeviceSetLimit(cudaLimitStackSize, (size_t)wanted) != cudaSuccess) {
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
         fprintf(stderr,
                 "<GPU> could not raise the kernel stack limit to %ld bytes per thread;"
                 " the first launch of a kernel with a larger frame takes the memory instead.\n",
@@ -303,12 +306,11 @@ int gpu_rank_device_usable(void)
     int cuda_devices = 0, acc_devices = 0, device_count, dev;
     int lock_fd = -1, devices_seen = 0;
     size_t free_bytes = 0, total_bytes = 0;
-    char lock_path[64];
     if (checked) return usable;
     checked = 1;
 
     if (cudaGetDeviceCount(&cuda_devices) != cudaSuccess || cuda_devices <= 0) {
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
         acc_set_device_type(acc_device_host);
         return usable;
     }
@@ -330,7 +332,7 @@ int gpu_rank_device_usable(void)
                                         device_count);
 
     if (cudaSetDevice(dev) != cudaSuccess) {
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
         acc_set_device_type(acc_device_host);
         fprintf(stderr,
                 "gpu_rank_device_usable: cudaSetDevice(%d) failed on this rank; using host paths.\n",
@@ -339,14 +341,11 @@ int gpu_rank_device_usable(void)
         return usable;
     }
 
-    snprintf(lock_path, sizeof(lock_path), "/tmp/.openmx_gpu_probe.%ld",
-             (long)getuid());
-    lock_fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    if (0 <= lock_fd) {
-        while (flock(lock_fd, LOCK_EX) != 0 && errno == EINTR);
-    }
+    unsigned char uuid[16];
+    lock_fd = openmx_gpu_probe_lock_for(openmx_gpu_physical_uuid(dev,uuid) ? uuid : NULL);
+    if (lock_fd < 0) perror("GPU probe lock unavailable, using host paths");
 
-    if (cudaFree(0) == cudaSuccess &&                   /* context creation */
+    if (lock_fd >= 0 && cudaFree(0) == cudaSuccess &&                   /* context creation */
         OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) == cudaSuccess &&
         gpu_probe_reserve_bytes() <= free_bytes) {
 
@@ -368,7 +367,7 @@ int gpu_rank_device_usable(void)
     }
 
     if (!usable) {
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
         /* release whatever context the failed probe created; this rank
            never touches the device again */
         (void)cudaDeviceReset();
@@ -390,10 +389,10 @@ int gpu_rank_device_usable(void)
 int set_cuda_default_device_from_local_rank()
 {
     if (!openmx_gpu_run_enabled()) return -1;
-    // MPI_COMM_WORLD 内でノード共有 communicator を作り、ノード内 local rank を得る。
-    // この関数は MPI_COMM_WORLD 上の全 rank が collective に呼ぶ前提。
+    // mpi_comm_level1 内でノード共有 communicator を作り、ノード内 local rank を得る。
+    // この関数は mpi_comm_level1 上の全 rank が collective に呼ぶ前提。
     MPI_Comm shmcomm;
-    MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &shmcomm);
+    MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &shmcomm);
 
     int deviceCount;
     wait_cudafunc(cudaGetDeviceCount(&deviceCount));

@@ -121,7 +121,7 @@
     X(CLUSTER_PROFILE, "OPENMX_CLUSTER_PROFILE", "flag", "global", "0", "Cluster_DFT_Col.c,backends/hip/include/openmx_cluster_nc_dense_hip.h,openmx_cluster_nc_cache_cuda.h", "") \
     X(COPY_TO_WORK, "OPENMX_COPY_TO_WORK", "tool", "tool", "", "build/tools", "tools/copy_openmx.py") \
     X(CORE_LIBRARY, "OPENMX_CORE_LIBRARY", "tool", "tool", "", "build/tools", "tests and CMake: path of libopenmx_core.so to load") \
-    X(CORE_VERBOSE, "OPENMX_CORE_VERBOSE", "tool", "tool", "", "build/tools", "C++ core: report once why a transform ran on the host (external Kokkos owner, device change, FP64)") \
+    X(CORE_VERBOSE, "OPENMX_CORE_VERBOSE", "int", "global", "0", "core/src/radial.cpp", "C++ core: report once why a transform ran on the host (external Kokkos owner, device change, FP64)") \
     X(CUBLAS_MIN_FREE_AFTER_MB, "OPENMX_CUBLAS_MIN_FREE_AFTER_MB", "mib", "global", "", "Divide_Conquer.c", "default —: Same for cuBLAS") \
     X(CUSOLVER_ALGORITHM, "OPENMX_CUSOLVER_ALGORITHM", "string", "global", "auto", "openmx_cusolver_compat.c", "") \
     X(CUSOLVER_CACHE_MB, "OPENMX_CUSOLVER_CACHE_MB", "mib", "global", "64", "backends/hip/src/magma_openmx.cu,gpusolver_Syevdx.c", "") \
@@ -209,7 +209,7 @@
     X(GEMM_SAMPLE_ITERS, "OPENMX_GEMM_SAMPLE_ITERS", "string", "global", "1", "Cluster_DFT_Col.c,backends/hip/include/openmx_cluster_col_dense_hip.h,openmx_cluster_nc_cache_cuda.h", "") \
     X(GEMM_VERBOSE, "OPENMX_GEMM_VERBOSE", "flag", "global", "", "backends/hip/src/gemmul8_bridge.cu,backends/hip/src/my_hipblasDgemm.c,backends/hip/src/my_hipblasZgemm.c,gemmul8_bridge.cu", "") \
     X(GEOMETRY_GPU_MIN, "OPENMX_GEOMETRY_GPU_MIN", "int", "global", "1000", "openmx_geometry_opt.c", "Minimum Hessian dimension for a GPU geometry eigensolve.") \
-    X(GPU, "OPENMX_GPU", "flag", "global", "1", "Band_DFT_kpath_parallel.c,Input_std.c,Set_Density_Grid_GPU.c,Set_Hamiltonian.c,Set_Orbitals_Grid.c,Set_XC_Grid.c,Total_Energy_GPU.c,backends/hip/include/openmx_gpu_arch_policy.h,backends/hip/include/openmx_seth_dispatch_hip.h,openmx.c,openmx_gpu_policy.h", "") \
+    X(GPU, "OPENMX_GPU", "flag", "global", "1", "Band_DFT_kpath_parallel.c,Input_std.c,Set_Density_Grid_GPU.c,Set_Hamiltonian.c,Set_Orbitals_Grid.c,Set_XC_Grid.c,Total_Energy_GPU.c,backends/hip/include/openmx_gpu_arch_policy.h,backends/hip/include/openmx_seth_dispatch_hip.h,openmx_gpu_policy.h,openmx_startup.h", "") \
     X(GPUSOLVER_CACHE_MB, "OPENMX_GPUSOLVER_CACHE_MB", "mib", "global", "64", "backends/hip/src/magma_openmx.cu", "HIP solver scratch/retry-copy cache cap in MiB; overrides the CUSOLVER_CACHE_MB alias.") \
     X(GPUSOLVER_MIN_FREE_AFTER_MB, "OPENMX_GPUSOLVER_MIN_FREE_AFTER_MB", "mib", "global", "", "Divide_Conquer.c,backends/hip/include/openmx_dc_noncol_hip.h", "") \
     X(GPUSOLVER_PARTIAL_EVD_MIN_N, "OPENMX_GPUSOLVER_PARTIAL_EVD_MIN_N", "int", "global", "0", "backends/hip/src/magma_openmx.cu", "Minimum order for partial HIP eigensolves; 0 keeps the default policy.") \
@@ -224,8 +224,8 @@
     X(GPU_EIGENSOLVER_PROFILE, "OPENMX_GPU_EIGENSOLVER_PROFILE", "flag", "global", "0", "backends/hip/src/magma_openmx.cu", "Print dense HIP eigensolver backend/stage timings.") \
     X(GPU_FP32_FP64_RATIO, "OPENMX_GPU_FP32_FP64_RATIO", "int", "global", "0", "backends/hip/src/eigen_refine_gpu.cu", "Override FP32/FP64 throughput ratio; nonpositive or auto keeps hardware detection.") \
     X(GPU_HEAP_REEXEC, "OPENMX_GPU_HEAP_REEXEC", "string", "local", "", "openmx.c", "") \
-    X(GPU_LOCK_DIR, "OPENMX_GPU_LOCK_DIR", "string", "global", "/tmp", "openmx_mgpu_runtime.cu", "") \
-    X(GPU_LOCK_TIMEOUT_MS, "OPENMX_GPU_LOCK_TIMEOUT_MS", "int", "global", "300000", "openmx_mgpu_runtime.cu", "") \
+    X(GPU_LOCK_DIR, "OPENMX_GPU_LOCK_DIR", "string", "global", "/tmp", "openmx_gpu_probe_lock.h,openmx_mgpu_runtime.cu", "") \
+    X(GPU_LOCK_TIMEOUT_MS, "OPENMX_GPU_LOCK_TIMEOUT_MS", "int", "global", "300000", "openmx_gpu_probe_lock.h,openmx_mgpu_runtime.cu", "") \
     X(GPU_MEMINFO_NVML, "OPENMX_GPU_MEMINFO_NVML", "flag", "global", "1", "set_cuda_default_device_from_local_rank.c", "default 1: Every device-memory budget of the GPU paths starts from OpenMX_GpuMemGetInfo(): cudaMemGetInfo() with the free figure capped at the memory that is...") \
     X(GPU_PROBE_RESERVE_MB, "OPENMX_GPU_PROBE_RESERVE_MB", "mib", "global", "256", "backends/hip/src/set_hip_default_device_from_local_rank.c,set_cuda_default_device_from_local_rank.c", "") \
     X(GPU_RANK_MAP, "OPENMX_GPU_RANK_MAP", "string", "global", "block", "backends/hip/src/set_hip_default_device_from_local_rank.c,set_cuda_default_device_from_local_rank.c", "") \
@@ -260,7 +260,7 @@
     X(KRYLOV_GPU_FUSED, "OPENMX_KRYLOV_GPU_FUSED", "flag", "global", "1", "Krylov.c", "default 1: Fused per-atom pipeline (0 = per-call sequence)") \
     X(KRYLOV_GPU_KU_CACHE, "OPENMX_KRYLOV_GPU_KU_CACHE", "flag", "global", "1", "Krylov.c,backends/hip/include/openmx_krylov_projected_hip.h", "") \
     X(KRYLOV_GPU_KU_RESERVE_MB, "OPENMX_KRYLOV_GPU_KU_RESERVE_MB", "mib", "global", "", "Krylov.c,backends/hip/include/openmx_krylov_projected_hip.h", "") \
-    X(KRYLOV_GPU_PROFILE, "OPENMX_KRYLOV_GPU_PROFILE", "flag", "global", "0", "backends/hip/include/openmx_krylov_projected_hip.h,openmx_krylov_projected_cuda.h", "default 0: Fused-path breakdown (KRYFUSE lines)") \
+    X(KRYLOV_GPU_PROFILE, "OPENMX_KRYLOV_GPU_PROFILE", "flag", "global", "0", "Krylov.c,openmx_krylov_projected_cuda.h", "default 0: Fused-path breakdown (KRYFUSE lines)") \
     X(KRYLOV_GPU_RESERVE_MB, "OPENMX_KRYLOV_GPU_RESERVE_MB", "mib", "global", "", "backends/hip/include/openmx_krylov_projected_hip.h", "Free-device-memory reserve in MiB for Krylov dense workspaces.") \
     X(KRYLOV_MEASURE_TIME, "OPENMX_KRYLOV_MEASURE_TIME", "flag", "global", "0", "Krylov.c", "Print detailed Krylov stage timings.") \
     X(MAGMA_FAILURE_DUMP, "OPENMX_MAGMA_FAILURE_DUMP", "string", "global", "unset", "openmx_magma_mgpu.cpp", "") \

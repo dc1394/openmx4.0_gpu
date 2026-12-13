@@ -10,6 +10,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include <limits.h>
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
@@ -23,7 +24,7 @@
 
 
 
-void TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
+int TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
   MPI_Comm comm1, 
   int Solver,          /* input */
   int SpinP_switch,  
@@ -56,23 +57,25 @@ void TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
   *output_hks = TRAN_output_hks;
 
   /* printf("NEGF.OutputHKS=%d\n",TRAN_output_hks); */
-  input_string("NEGF.filename.HKS",TRAN_hksoutfilename,"NEGF.hks");
+  input_string_n("NEGF.filename.HKS",TRAN_hksoutfilename,sizeof(TRAN_hksoutfilename),"NEGF.hks");
   /* printf("TRAN_hksoutfilename=%s\n",TRAN_hksoutfilename); */
 
   input_logical("NEGF.Output.for.TranMain",&TRAN_output_TranMain,0);
 
-  if ( Solver!=4 ) { return; }
+  if ( Solver!=4 ) { return 1; }
 
   /**** show transport credit ****/
   TRAN_Credit(comm1);
 
-  input_string("NEGF.filename.hks.l",TRAN_hksfilename[0],"NEGF.hks.l");
-  input_string("NEGF.filename.hks.r",TRAN_hksfilename[1],"NEGF.hks.r");
+  input_string_n("NEGF.filename.hks.l",TRAN_hksfilename[0],sizeof(TRAN_hksfilename[0]),"NEGF.hks.l");
+  input_string_n("NEGF.filename.hks.r",TRAN_hksfilename[1],sizeof(TRAN_hksfilename[1]),"NEGF.hks.r");
 
   /* read data of leads */
 
-  TRAN_RestartFile(chemical, comm1, "read","left", filepath,TRAN_hksfilename[0], electronic);
-  TRAN_RestartFile(chemical, comm1, "read","right",filepath,TRAN_hksfilename[1], electronic);
+  if (input_errorCount() ||
+      TRAN_RestartFile(chemical,comm1,"read","left",filepath,TRAN_hksfilename[0],electronic) ||
+      TRAN_RestartFile(chemical,comm1,"read","right",filepath,TRAN_hksfilename[1],electronic))
+    return 0;
 
   /* check b-, and c-axes of the unit cell of leads. */
 
@@ -89,8 +92,7 @@ void TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
       printf("Warning: The b- or c-axis of the unit cell for the left lead is not same as that for the right lead.\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    return 0;
   }
 
   /* show chemical potentials */
@@ -110,8 +112,7 @@ void TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
       printf ("scf.SpinPolarization conflicts between leads or lead and center.\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    return 0;
   }
 
   input_int(   "NEGF.Surfgreen.iterationmax", &tran_surfgreen_iteration_max, 600);
@@ -131,8 +132,7 @@ void TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
       printf("NEGF.scf.Kgrid should be over 1\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    return 0;
   } 
   if (TRAN_Kspace_grid3<=0){
 
@@ -140,8 +140,7 @@ void TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
       printf("NEGF.scf.Kgrid should be over 1\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    return 0;
   } 
 
   /* Poisson solver */
@@ -243,8 +242,7 @@ void TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
       printf("NEGF.tran.Kgrid should be over 1\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    return 0;
   } 
   if (TRAN_TKspace_grid3<=0){
 
@@ -252,8 +250,7 @@ void TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
       printf("NEGF.tran.Kgrid should be over 1\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    return 0;
   } 
 
   /**** source and drain bias voltage ****/
@@ -344,17 +341,15 @@ void TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
   input_double("NEGF.bias.neq.im.energy", &Tran_bias_neq_im_energy, 1.0e-2);  /* in eV */
   if (Tran_bias_neq_im_energy<0.0) {
     if (myid==Host_ID)  printf("NEGF.bias.neq.im.energy should be positive.\n");
-    MPI_Finalize();
-    exit(0);
+    return 0;
   }
   /* change the unit from eV to Hartree */
   Tran_bias_neq_im_energy /= TRAN_eV2Hartree; 
 
   input_double("NEGF.bias.neq.energy.step", &Tran_bias_neq_energy_step, 0.02);  /* in eV */
-  if (Tran_bias_neq_energy_step<0.0) {
+  if (Tran_bias_neq_energy_step<=0.0) {
     if (myid==Host_ID)  printf("NEGF.bias.neq.energy.step should be positive.\n");
-    MPI_Finalize();
-    exit(0);
+    return 0;
   }
   /* change the unit from eV to Hartree */
   Tran_bias_neq_energy_step /= TRAN_eV2Hartree; 
@@ -368,8 +363,12 @@ void TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
 
   input_int("NEGF.Num.Poles", &tran_num_poles,150);
 
+  if (input_errorCount() ||
+      (TRAN_integration==0 && (tran_num_poles<=0 || tran_num_poles>INT_MAX/2)) ||
+      (TRAN_integration==1 && fabs(tran_biasvoltage_e[1])>1.0e-8)) {
+    if (myid==Host_ID) fprintf(stderr,"Invalid NEGF integration settings, pole count or bias.\n");
+    return 0;
+  }
   TRAN_Set_IntegPath( comm1, TRAN_eV2Hartree, kBvalue, Electronic_Temperature );
+  return 1;
 }
-
-
-

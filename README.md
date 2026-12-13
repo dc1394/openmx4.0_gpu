@@ -631,10 +631,14 @@ on the owner GPU. Sufficient host RAM is still required. Native FP64 is
 the default. `OPENMX_MAGMA_FP32=1` with `scf.fp32.enable on` enables a
 MAGMA FP32 basis followed by FP64 eigenvector correction and residual
 checks for all four Cluster/Band spin paths. The correction products use
-GEMMul8 when enabled. FP32 requires every CUDA-visible GPU to have a known
-FP32:FP64 throughput ratio of at least 8. Mixed H100/GeForce allocations
-retain native FP64, including when H100 is outside the current Band group;
-the FP32 request cannot override this guard.
+GEMMul8 when enabled. The precision check covers all visible devices,
+including devices outside the current Band group. On CUDA each device
+must have a known FP32:FP64 throughput ratio of at least 8. Mixed
+H100/GeForce allocations therefore retain native FP64. On HIP the
+experimental FP32 path requires every visible device to be RDNA
+(`gfx10*`, `gfx11*` or `gfx12*`). CDNA and unknown devices retain FP64.
+The HIP policy has been tested with simulated devices. Hardware validation
+of this multi-GPU path is still pending.
 See [two RTX 5090 GPUs](doc/rtx5090_magma_fp32.txt)
 for the controls, memory requirements and reproducible tests.
 
@@ -991,13 +995,38 @@ kept with the FP64 eigensolver for that SCF cycle.
 ## Build and install
 Building and installing is more difficult than with standard OpenMX. The NVIDIA build requires the [NVIDIA HPC SDK](https://developer.nvidia.com/hpc-sdk) with its Open MPI, and the AMD build requires ROCm, OpenMPI or Intel MPI, and AOCL, MKL or OpenBLAS; [Dependencies](#dependencies) below lists the requirements. The Makefile contains build examples for several supercomputer systems, and a ready-made site makefile is included for System C "Kugui" at ISSP, Univ. of Tokyo (`Makefile.kugui`, which includes the stock Makefile and builds with the NVHPC 24.7 / CUDA 12.5 that Kugui offers; its header lists the two nvc 24.x code-generation problems it works around, one of them reproduced by `tests/nvc_diag_vectorizer_bug.c`); please refer to it. `Makefile.pegasus` also includes the shared Makefile, with Pegasus H100 defaults (NVHPC 26.5 / CUDA 13.2 and GCC 12 for the C++20 components). `Makefile.bunshiken` is an older standalone copy that does not list the sources added since early October 2026. The first `make` also builds the bundled ELPA/COSMA stack, used by the CPU eigensolvers and "gpusolver2", and MAGMA when it is selected; this adds some time to the first build. A detailed implementation document (English and Japanese, including the list of GPU-related environment variables) is available under [doc/](doc/). If you're unsure about the build and installation process, feel free to ask in English via GitHub issues or [my X account](https://x.com/dc1394) (Japanese is also acceptable on my X account). I'll assist you as much as I can.
 
+### Embedding OpenMX in an MPI application
+
+Add `-DOPENMX_BUILD_API=ON` to the CMake options for the selected backend.
+The default build then produces `libopenmx_api.a`, `libopenmx_api_f08.a`
+and `openmx_api_f08.mod` in the build directory. Include
+[openmx_api.h](source/openmx_api.h) for C or C++. Fortran callers can
+`use openmx_api_f08` and call `openmx_run`. Link with the same MPI,
+numerical libraries and backend dependencies as the OpenMX executable.
+The native CUDA and HIP Makefiles also provide the targets `openmx_api`
+and `openmx_api_f08`.
+
+Initialize MPI with at least `MPI_THREAD_SERIALIZED`. Call
+`openmx_api(comm, input_path, threads)` collectively on a live
+intracommunicator, with the same input available to every rank and a
+positive thread count. Serialize calls within each process. The host
+application owns MPI and calls `MPI_Finalize` after OpenMX returns.
+Check the return value on every call. Zero means success.
+
+For the CPU build, `-DOPENMX_BUILD_PYTHON_API=ON` also builds the
+`pyopenmx_api` extension. With the build directory on `PYTHONPATH`
+and an initialized mpi4py communicator `comm`, call
+`pyopenmx_api.run(comm.py2f(), input_path, threads)`. The extension
+releases the GIL during the calculation. The MPI threading and collective
+call requirements still apply.
+
 ### Dependencies
 
 Installed on the build machine:
 
 - **NVIDIA build**: the NVIDIA HPC SDK (nvc, nvc++ and nvfortran, its Open MPI, and its LP64 ScaLAPACK, LAPACK and BLAS) with a CUDA toolkit. The default is HPC SDK 26.9 with CUDA 13.4; CUDA 12.3 or later is supported.
 - **AMD build**: ROCm (clang, hipcc, flang and OpenMP offload), OpenMPI or Intel MPI, LP64 numerical libraries (AOCL, MKL or OpenBLAS with matching ScaLAPACK), and FFTW3. See [GPU backend build instructions](docs/GPU_BACKENDS.md).
-- **Both**: GNU make, a C++20 compiler and standard library for the new core, Python 3.8 or later, and CMake 3.25.2 or later (also used by direct make to build the core). The bundled ELPA needs autoconf 2.71 or later, automake, libtool, m4, python3 and unzip. MAGMA's build needs `patch`, and in the NVIDIA build also CMake with CUDA support. The NVIDIA build of FFTW3 needs `rsync`.
+- **Both**: GNU make, a C++20 compiler and standard library for the new core, Python 3.8 or later, and CMake 3.25.2 or later (also used by direct make to build the core). Building the optional ScaLAPACK 2.2.3 dependency from source requires CMake 3.26 or later. With 3.25.2, use an installed ScaLAPACK library. The bundled ELPA needs autoconf 2.71 or later, automake, libtool, m4, python3 and unzip. MAGMA's build needs `patch`, and in the NVIDIA build also CMake with CUDA support. The NVIDIA build of FFTW3 needs `rsync`.
 
 Built during configuration or the first build:
 
@@ -1393,15 +1422,21 @@ From v4.0 on, use the full tag for your GPU vendor:
 | AMD | `dc1394/openmx-4.0_gpu-ubuntu24.04:4.1-amd` | [4.1-amd](https://hub.docker.com/r/dc1394/openmx-4.0_gpu-ubuntu24.04/tags?name=4.1-amd) |
 
 Both [NVIDIA](docker/nvidia/Dockerfile) and [AMD](docker/amd/Dockerfile)
-build recipes pin OpenMX to the v4.1 release commit. Run these commands
-from the repository root. The NVIDIA patches target the pinned source.
-The [AMD build notes](docker/amd/README.md) describe the reconstructed
-build stage and the GPU architecture setting.
+build recipes use the local checkout. The build script sends the working
+copies of tracked files and initialized submodules to Docker. Stage new
+source files before building. Changes to tracked files, including input
+data, are included. Check them before sharing an image.
 
 ```sh
-docker build -t openmx:local-nvidia docker/nvidia
-docker build -t openmx:local-amd docker/amd
+git submodule update --init --recursive
+docker/build.sh nvidia -t openmx:local-nvidia
+docker/build.sh amd -t openmx:local-amd
 ```
+
+Use `--build-arg GEMMUL8_GPU_ARCHS="80 90 120"` for a smaller NVIDIA
+architecture list. See the [AMD build notes](docker/amd/README.md) for
+ROCm targets. Both runtime stages retain the inputs, data, tools and
+shared libraries used by OpenMX.
 
 ### NVIDIA image
 

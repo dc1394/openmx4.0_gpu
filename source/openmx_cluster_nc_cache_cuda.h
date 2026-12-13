@@ -229,7 +229,7 @@ static int ClusterNonCol_EigenWorkspace_TryEnsure(ClusterNonColState *state, voi
    maxn columns of A and ko[1..maxn] receives the eigenvalues shifted by one,
    exactly like EigenBand_lapack_openacc.  Workspace sizes are re-queried only
    when the problem size changes. */
-static void ClusterNonCol_ZheevdxPresent(ClusterNonColState *state, dcomplex *A, double *W, int n, int maxn)
+static int ClusterNonCol_ZheevdxPresent(ClusterNonColState *state, dcomplex *A, double *W, int n, int maxn)
 {
     ClusterNonColGpuEigenCtx *ctx = ClusterNonCol_GpuEigenCtx_Get(state);
     cusolverEigMode_t const   jobz = CUSOLVER_EIG_MODE_VECTOR;
@@ -245,36 +245,31 @@ static void ClusterNonCol_ZheevdxPresent(ClusterNonColState *state, dcomplex *A,
         size_t need_bytes = 0;
 
         if (!ClusterNonCol_EigenWorkspace_TryEnsure(state, A, W, n, maxn, &need_bytes)) {
-            char msg[256];
-            snprintf(msg, sizeof(msg),
-                     "Cluster_DFT_NonCol.c: out of GPU memory for the %.1f MiB eigensolver workspace; "
-                     "reduce the MPI ranks sharing the device.",
-                     (double)need_bytes / (1024.0 * 1024.0));
-            ClusterNonCol_AbortWithMessage(msg);
+            info=1;
+        } else {
+            OpenMXSolverWait(cusolverDnXsyevdx(ctx->handle, NULL, jobz, range, uplo, n, CUDA_C_64F, A, n, &vl, &vu,
+                                   1L, (int64_t)maxn, &h_meig, CUDA_R_64F, W, CUDA_C_64F, ctx->d_work,
+                                   ctx->d_work_bytes, ctx->h_work, ctx->h_work_bytes, ctx->d_info));
+            wait_cudafunc(cudaMemcpyAsync(&info,ctx->d_info,sizeof(info),cudaMemcpyDeviceToHost,ctx->stream));
+            wait_cudafunc(cudaStreamSynchronize(ctx->stream));
         }
-
-        OpenMXSolverWait(cusolverDnXsyevdx(ctx->handle, NULL, jobz, range, uplo, n, CUDA_C_64F, A, n, &vl, &vu, 1L,
-                                        (int64_t)maxn, &h_meig, CUDA_R_64F, W, CUDA_C_64F, ctx->d_work,
-                                        ctx->d_work_bytes, ctx->h_work, ctx->h_work_bytes, ctx->d_info));
-
-        wait_cudafunc(cudaMemcpyAsync(&info, ctx->d_info, sizeof(int32_t), cudaMemcpyDeviceToHost, ctx->stream));
-        wait_cudafunc(cudaStreamSynchronize(ctx->stream));
     }
 
-    if (info != 0) {
-        char msg[256];
-        snprintf(msg, sizeof(msg), "cusolverDnXsyevdx failed in Cluster_DFT_NonCol.c: info=%d", (int)info);
-        ClusterNonCol_AbortWithMessage(msg);
+    if (info<0) ClusterNonCol_AbortWithMessage("Invalid argument to ClusterNonCol_ZheevdxPresent.");
+    if (info!=0 || h_meig!=maxn) return 0;
+    int bad=0;
+    const size_t count=(size_t)n*maxn;
+#pragma acc parallel loop present(W[0:n+1], A[0:count]) reduction(max:bad)
+    for (size_t k=0;k<count;k++) {
+        if (!isfinite(A[k].r) || !isfinite(A[k].i) || (k<(size_t)maxn && !isfinite(W[k]))) bad=1;
     }
-
-#pragma acc data present(W[0 : n + 1])
+    if (bad) return 0;
+#pragma acc serial present(W[0:n+1])
     {
-#pragma acc kernels
-#pragma acc loop seq
-        for (int i = n; i >= 1; i--) {
-            W[i] = W[i - 1];
-        }
+        for (int i=maxn;i>=1;i--) W[i]=W[i-1];
+        for (int i=maxn+1;i<=n;i++) W[i]=1.0e5;
     }
+    return 1;
 }
 
 /* The refined FP32 eigensolver (eigen_refine_gpu.c) in the root dense path.
@@ -350,7 +345,7 @@ static void ClusterNonCol_RefineBeginSolve(ClusterNonColState *state, int SCF_it
         st->cycle_refined = 0;
         state->refine_state.basis_valid = 0;   /* a new cycle may come with a new geometry */
     }
-    st->last_refined = (0 < ClusterNonCol_RefineIterations(state) && !st->final_stage && Cnt_switch == 0 &&
+    st->last_refined = (Solver == 2 && 0 < ClusterNonCol_RefineIterations(state) && !st->final_stage && Cnt_switch == 0 &&
                         SCF_iter < DFTSCF_loop && openmx_eigen_refine_size_ok(n2));
 }
 
@@ -495,31 +490,35 @@ static int ClusterNonCol_RefinedEigenPresent(ClusterNonColState *state, dcomplex
 static void ClusterNonCol_GEMMul8Dgemm_OpenACC(ClusterNonColState *state, cublasOperation_t transa, cublasOperation_t transb, int m, int n,
                                                int k, double const * A, double const * B, double * C)
 {
+    const int lda = transa == CUBLAS_OP_N ? m : k;
+    const int ldb = transb == CUBLAS_OP_N ? k : n;
     cublasHandle_t handle = ClusterNonCol_CublasHandle(state);
 
-#pragma acc data      present(A[0 : m * k], B[0 : k * n], C[0 : m * n])
+#pragma acc data      present(A[0 : (size_t)m * k], B[0 : (size_t)k * n], C[0 : (size_t)m * n])
 #pragma acc host_data use_device(A, B, C)
     {
         double const alpha = 1.0;
         double const beta  = 0.0;
 
-        OpenMXBlasWait(openmx_gemmul8Dgemm(handle, transa, transb, m, n, k, &alpha, A, m, B, k, &beta, C, m));
+        OpenMXBlasWait(openmx_gemmul8Dgemm(handle, transa, transb, m, n, k, &alpha, A, lda, B, ldb, &beta, C, m));
     }
 }
 
 static void ClusterNonCol_GEMMul8Zgemm_OpenACC(ClusterNonColState *state, cublasOperation_t transa, cublasOperation_t transb, int m, int n,
                                                int k, dcomplex const * A, dcomplex const * B, dcomplex * C)
 {
+    const int lda = transa == CUBLAS_OP_N ? m : k;
+    const int ldb = transb == CUBLAS_OP_N ? k : n;
     cublasHandle_t handle = ClusterNonCol_CublasHandle(state);
 
-#pragma acc data      present(A[0 : m * k], B[0 : k * n], C[0 : m * n])
+#pragma acc data      present(A[0 : (size_t)m * k], B[0 : (size_t)k * n], C[0 : (size_t)m * n])
 #pragma acc host_data use_device(A, B, C)
     {
         cuDoubleComplex const alpha = make_cuDoubleComplex(1.0, 0.0);
         cuDoubleComplex const beta  = make_cuDoubleComplex(0.0, 0.0);
 
-        OpenMXBlasWait(openmx_gemmul8Zgemm(handle, transa, transb, m, n, k, &alpha, (cuDoubleComplex const *)A, m,
-                                          (cuDoubleComplex const *)B, k, &beta, (cuDoubleComplex *)C, m));
+        OpenMXBlasWait(openmx_gemmul8Zgemm(handle, transa, transb, m, n, k, &alpha, (cuDoubleComplex const *)A, lda,
+                                          (cuDoubleComplex const *)B, ldb, &beta, (cuDoubleComplex *)C, m));
     }
 }
 

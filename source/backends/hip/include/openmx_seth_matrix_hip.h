@@ -392,17 +392,17 @@ static void Calc_MatrixElements_dVH_Vxc_VNA_OpenMP(OpenMXHamiltonianGpuState *ha
 
         if (keep_device_resident) {
             resident_ok = 1;
-            resident_ok &= Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_NO0,sizeof(int)*(size_t)pair_count);
-            resident_ok &= Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_NO1,sizeof(int)*(size_t)pair_count);
-            resident_ok &= Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_NOLG,sizeof(int)*(size_t)pair_count);
-            resident_ok &= Set_Hamiltonian_ME_Associate(hamiltonian_state, nolg_MN,sizeof(int)*total_nolg_all);
-            resident_ok &= Set_Hamiltonian_ME_Associate(hamiltonian_state, nolg_Nc,sizeof(int)*total_nolg_all);
-            resident_ok &= Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_h_offset,sizeof(size_t)*(size_t)pair_count);
-            resident_ok &= Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_nolg_offset,sizeof(size_t)*(size_t)pair_count);
-            resident_ok &= Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_orbs0_offset,sizeof(size_t)*(size_t)pair_count);
-            resident_ok &= Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_orbs1_offset,sizeof(size_t)*(size_t)pair_count);
-            resident_ok &= Set_Hamiltonian_ME_Associate(hamiltonian_state, orbs0buf,sizeof(Type_Orbs_Grid)*packed_total_orbs0);
-            resident_ok &= Set_Hamiltonian_ME_Associate(hamiltonian_state, orbs1buf,sizeof(Type_Orbs_Grid)*packed_total_orbs1);
+            resident_ok = resident_ok && Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_NO0,sizeof(int)*(size_t)pair_count);
+            resident_ok = resident_ok && Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_NO1,sizeof(int)*(size_t)pair_count);
+            resident_ok = resident_ok && Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_NOLG,sizeof(int)*(size_t)pair_count);
+            resident_ok = resident_ok && Set_Hamiltonian_ME_Associate(hamiltonian_state, nolg_MN,sizeof(int)*total_nolg_all);
+            resident_ok = resident_ok && Set_Hamiltonian_ME_Associate(hamiltonian_state, nolg_Nc,sizeof(int)*total_nolg_all);
+            resident_ok = resident_ok && Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_h_offset,sizeof(size_t)*(size_t)pair_count);
+            resident_ok = resident_ok && Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_nolg_offset,sizeof(size_t)*(size_t)pair_count);
+            resident_ok = resident_ok && Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_orbs0_offset,sizeof(size_t)*(size_t)pair_count);
+            resident_ok = resident_ok && Set_Hamiltonian_ME_Associate(hamiltonian_state, pair_orbs1_offset,sizeof(size_t)*(size_t)pair_count);
+            resident_ok = resident_ok && Set_Hamiltonian_ME_Associate(hamiltonian_state, orbs0buf,sizeof(Type_Orbs_Grid)*packed_total_orbs0);
+            resident_ok = resident_ok && Set_Hamiltonian_ME_Associate(hamiltonian_state, orbs1buf,sizeof(Type_Orbs_Grid)*packed_total_orbs1);
         }
         c->t.meta_resident=resident_ok; c->t.nolg_resident=resident_ok;
         c->t.orbs0_resident=resident_ok; c->t.orbs1_resident=resident_ok;

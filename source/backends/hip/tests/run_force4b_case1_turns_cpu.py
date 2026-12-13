@@ -25,6 +25,7 @@ import run_force4b_stream_cpu as common
 
 
 TURN_STUBS = r'''
+#define openmx_gpu_consume_oom() ((void)0)
 #define MPI_MIN 0
 #define MPI_BYTE 3
 #define MPI_UNDEFINED (-1)

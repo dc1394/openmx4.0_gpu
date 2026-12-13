@@ -76,13 +76,13 @@ typedef struct {
 
   /* Late device failure: when host_route is set, this rank's pairs from
      host_first on are left to the host SIMD assembly (zero = none). */
-  int host_route, host_first;
+  int host_route, host_first, used_gpu;
 } SetProGpu2Context;
 
 /* VNA2/VNA3 pair batches. */
 typedef struct {
   int enabled;
-  int used_gpu;         /* invocation-local HIP stage diagnostic */
+  int used_gpu;         /* invocation-local stage diagnostic */
   int chunk;            /* admitted pair batch, shared by sizing and execution */
   int l0max;            /* max Spe_MaxL_Basis                          */
   int lfi_max;          /* 2*l0max                                     */

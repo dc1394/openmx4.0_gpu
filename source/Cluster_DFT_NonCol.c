@@ -10,6 +10,7 @@
 
 ***********************************************************************/
 
+#include "openmx_gpu_runtime.h"
 #include "mpi.h"
 #include "openmx_common.h"
 #include "openmx_env.h"
@@ -457,7 +458,7 @@ static cudaError_t ClusterNonCol_TryDeviceMalloc(ClusterNonColState *state, void
     for (int attempt = 0; attempt < 8; attempt++) {
         err = OpenMX_Resource_GpuMalloc(state->resources,ptr,bytes);
         if (err == cudaSuccess) return cudaSuccess;
-        (void)cudaGetLastError();
+        openmx_gpu_consume_oom();
 
         double wait_time = drand48() * WAITTIME;
         double start_time = MPI_Wtime();
@@ -643,7 +644,7 @@ static void *ClusterNonCol_HostAlloc(ClusterNonColState *state, size_t bytes, in
         *pinned = 1;
         return ptr;
     }
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     return openmx_core_native_malloc(state->resources,1,(bytes == 0) ? 1 : bytes,0);
 }
 
@@ -1346,27 +1347,6 @@ void Cluster_DFT_NonCol_Release_GPU_Solver(ClusterNonColState *state)
     ClusterNonCol_DeviceSolveRelease(state);
 }
 
-/* Run-boundary reset (between -runtest/-runtestL inputs): the cached dense
-   eigenvectors and the geometry-derived DM tables must not survive into a
-   different system, nor the stage of the refined eigensolver (a native
-   fallback that ended the refinement for the rest of a run would otherwise
-   end it for every later input).  Idempotent; only the host rank owns the
-   cached eigenvectors and the other ranks hold NULL. */
-static void ClusterNonCol_ReleaseCaches(ClusterNonColState *state)
-{
-    state->mgpu_host_dense=0;
-    state->cpu_fallback_n2=0;
-    ClusterNonCol_ResetGs2Fallback(state);
-    state->elpa_ss_ready = 0;
-    state->root_s_stale = 1;
-    ClusterNonCol_DMEntryCache_Reset(state);
-    ClusterNonCol_RootDMWorkspace_Reset(state);
-    ClusterNonCol_ReleaseGpuSolverCachedEVec(state, Host_ID);
-    ClusterNonCol_DeviceSolveRelease(state);
-    ClusterNonCol_HostStagingRelease(state);
-    ClusterNonCol_RefineStageReset(state);
-}
-
 static int ClusterNonCol_NativeGpuDiagFits(ClusterNonColState *state, int n2, int myid)
 {
 
@@ -1415,7 +1395,7 @@ static int ClusterNonCol_NativeGpuDiagFits(ClusterNonColState *state, int n2, in
     return fit;
 }
 
-static int ClusterNonCol_GpuDiagFits(ClusterNonColState *state, int n2,int myid)
+static int ClusterNonCol_HipDiagFits(ClusterNonColState *state, int n2,int myid)
 {
     int fit;
     state->mgpu_host_dense=0;
@@ -1508,7 +1488,7 @@ static void ClusterNonCol_GEMMul8Zgemm_OpenMP(hipblasOperation_t transa, hipblas
     my_hipblasZgemm_openmp(transa, transb, m, n, k, A, B, C);
 }
 
-static void ClusterNonCol_GpuSolver_DenseDsyevx(ClusterNonColState *state, double *A, double *Z, double *ko, int n, int maxn,
+static void ClusterNonCol_GpuSolver_DenseDsyevx_Hip(ClusterNonColState *state, double *A, double *Z, double *ko, int n, int maxn,
                                                const char *where)
 {
     int info,l,copy_cols,mout;
@@ -1560,7 +1540,7 @@ static void ClusterNonCol_StashGpuSolverDenseEVec(ClusterNonColState *state, int
 
 #include "openmx_cluster_nc_cache_cuda.h"
 
-static void ClusterNonCol_GpuSolver_DenseDsyevx(double *A, double *Z, double *ko, int n, int maxn,
+static void ClusterNonCol_GpuSolver_DenseDsyevx_Cuda(double *A, double *Z, double *ko, int n, int maxn,
                                                const char *where)
 {
     int info,l,copy_cols;
@@ -1583,7 +1563,7 @@ static void ClusterNonCol_GpuSolver_DenseDsyevx(double *A, double *Z, double *ko
 }
 
 #if OPENMX_GPU_HIP
-static void ClusterNonCol_GpuSolver_DenseZheevx(ClusterNonColState *state, dcomplex *A, dcomplex *Z, double *ko, int n, int maxn,
+static void ClusterNonCol_GpuSolver_DenseZheevx_Hip(ClusterNonColState *state, dcomplex *A, dcomplex *Z, double *ko, int n, int maxn,
                                                const char *where)
 {
     int info,l,copy_cols,mout;
@@ -1605,7 +1585,7 @@ static void ClusterNonCol_GpuSolver_DenseZheevx(ClusterNonColState *state, dcomp
     if (mout!=maxn){
         fprintf(stderr,"%s: magma_zheevdx_gpu returned %d eigenpairs, expected %d\n",where,mout,maxn);
 #else
-static void ClusterNonCol_GpuSolver_DenseZheevx(dcomplex *A, dcomplex *Z, double *ko, int n, int maxn,
+static void ClusterNonCol_GpuSolver_DenseZheevx_Cuda(dcomplex *A, dcomplex *Z, double *ko, int n, int maxn,
                                                const char *where)
 {
     int info,l,copy_cols;
@@ -2037,7 +2017,7 @@ static void ClusterNonCol_BuildDenseOnDevice(ClusterNonColState *state, const do
 
 /* the dense matrix of a Set_Hamiltonian cache entry into H: the host
    (device 0, through the OpenMP build) or the device of the root solve */
-static void ClusterNonCol_LoadDeviceDenseFromSetHamCache(ClusterNonColState *state, const double *H1, int *MP, int n, double *H, int device)
+static void ClusterNonCol_LoadDeviceDenseFromSetHamCache_Hip(ClusterNonColState *state, const double *H1, int *MP, int n, double *H, int device)
 {
     int tnum = Set_Hamiltonian_GpuSolver_Packed_Size(state->hamiltonian_cache);
     int *order_GA = Set_Hamiltonian_GpuSolver_Packed_OrderGA(state->hamiltonian_cache);
@@ -2176,7 +2156,7 @@ if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((voi
     }
 }
 
-static void ClusterNonCol_LoadDeviceDenseFromSetHamCache(ClusterNonColState *state, const double *H1, int *MP, int n, double *H)
+static void ClusterNonCol_LoadDeviceDenseFromSetHamCache_Cuda(ClusterNonColState *state, const double *H1, int *MP, int n, double *H)
 {
     int tnum = Set_Hamiltonian_GpuSolver_Packed_Size(state->hamiltonian_cache);
     int *order_GA = Set_Hamiltonian_GpuSolver_Packed_OrderGA(state->hamiltonian_cache);
@@ -2654,7 +2634,7 @@ static void ClusterNonCol_GpuSolverRootDensePath(ClusterNonColState *state, int 
                     ClusterNonCol_AbortWithMessage("Set_Hamiltonian packed overlap cache is not owned by this rank.");
                 }
 #if OPENMX_GPU_HIP
-                ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_Overlap(state->hamiltonian_cache), MP, n, S, 0);
+                ClusterNonCol_LoadDeviceDenseFromSetHamCache_Hip(state, Set_Hamiltonian_GpuSolver_Packed_Overlap(state->hamiltonian_cache), MP, n, S, 0);
             }
         }
         else {
@@ -2662,7 +2642,7 @@ static void ClusterNonCol_GpuSolverRootDensePath(ClusterNonColState *state, int 
         }
 
         if (owns_dense) {
-            ClusterNonCol_GpuSolver_DenseDsyevx(state, S, NULL, ko, n, n,
+            ClusterNonCol_GpuSolver_DenseDsyevx_Hip(state, S, NULL, ko, n, n,
                                                "Cluster_DFT_NonCol root overlap");
             for (int l = 1; l <= n; l++) {
                 if (ko[l] < 1.0e-10) ko[l] = 1.0e-10;
@@ -2714,7 +2694,7 @@ static void ClusterNonCol_GpuSolverRootDensePath(ClusterNonColState *state, int 
 
     if (profile) ClusterNonCol_ProfileLap(state, NCPROF_OVERLAP, &t0);
 #else
-                ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_Overlap(state->hamiltonian_cache), MP, n, S);
+                ClusterNonCol_LoadDeviceDenseFromSetHamCache_Cuda(state, Set_Hamiltonian_GpuSolver_Packed_Overlap(state->hamiltonian_cache), MP, n, S);
             }
         }
         else {
@@ -2734,7 +2714,7 @@ if (!openmx_gpu_transform(OPENMX_GPU_INVSQRT,0,1,n,(double*)acc_deviceptr((void*
 }
 
 if (!openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,0,n,n,acc_deviceptr((void*)(S)),n,(double*)acc_deviceptr((void*)(ko))+1,0,acc_deviceptr((void*)(S)),n,0,0.0)) {
-#pragma acc parallel loop collapse(2) present(S[0 : n * n], ko[0 : n2 + 1])
+#pragma acc parallel loop collapse(2) present(S[0 : (size_t)n * n], ko[0 : n2 + 1])
             for (int col = 0; col < n; col++) {
                 for (int row = 0; row < n; row++) {
                     S[(size_t)row + (size_t)col * (size_t)n] *= ko[col + 1];
@@ -2767,15 +2747,15 @@ if (!openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,0,n,n,acc_deviceptr((void*)(S
                 ClusterNonCol_AbortWithMessage("Set_Hamiltonian packed Hamiltonian cache is not owned by this rank.");
             }
 #if OPENMX_GPU_HIP
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 0), MP, n, mats[0], device);
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 1), MP, n, mats[2], device);
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 2), MP, n, mats[1], device);
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 3), MP, n, mats[4], device);
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_ImNL(state->hamiltonian_cache, 0), MP, n, mats[3],
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Hip(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 0), MP, n, mats[0], device);
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Hip(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 1), MP, n, mats[2], device);
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Hip(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 2), MP, n, mats[1], device);
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Hip(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 3), MP, n, mats[4], device);
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Hip(state, Set_Hamiltonian_GpuSolver_Packed_ImNL(state->hamiltonian_cache, 0), MP, n, mats[3],
                                                          device);
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_ImNL(state->hamiltonian_cache, 1), MP, n, mats[5],
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Hip(state, Set_Hamiltonian_GpuSolver_Packed_ImNL(state->hamiltonian_cache, 1), MP, n, mats[5],
                                                          device);
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_ImNL(state->hamiltonian_cache, 2), MP, n, mats[6],
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Hip(state, Set_Hamiltonian_GpuSolver_Packed_ImNL(state->hamiltonian_cache, 2), MP, n, mats[6],
                                                          device);
         }
     }
@@ -2855,12 +2835,8 @@ if (!openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,0,n,n,acc_deviceptr((void*)(S
             }
             info = openmx_magma_zheevdx_gpu(n2, MaxN, ds->d_A, ko, &mout);
 
-            if (info != 0 || mout != MaxN) {
-                fprintf(stderr, "Cluster_DFT_NonCol root Hamiltonian: magma_zheevdx_gpu failed (info=%d, "
-                        "%d of %d eigenpairs)\n", info, mout, MaxN);
-                fflush(stderr);
-                MPI_Abort(mpi_comm_level1, 1);
-            }
+            if (info != 0 || mout != MaxN) goto invalid_dense_solve;
+            for (l=0;l<MaxN;l++) if (!isfinite(ko[l])) goto invalid_dense_solve;
             for (l = MaxN; 1 <= l; l--) ko[l] = ko[l - 1];
             state->refine_state.basis_valid = 0;
         }
@@ -2925,7 +2901,7 @@ if (!openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,0,n,n,acc_deviceptr((void*)(S
         if (profile) ClusterNonCol_ProfileLap(state, NCPROF_FORWARD, &t0);
 
         state->refine_state.basis_valid = 0;
-        ClusterNonCol_GpuSolver_DenseZheevx(state, Hs2, NULL, ko, n2, MaxN,
+        ClusterNonCol_GpuSolver_DenseZheevx_Hip(state, Hs2, NULL, ko, n2, MaxN,
                                            "Cluster_DFT_NonCol root Hamiltonian");
 
         if (profile) ClusterNonCol_ProfileLap(state, NCPROF_EIGEN, &t0);
@@ -2938,13 +2914,13 @@ if (!openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,0,n,n,acc_deviceptr((void*)(S
 
         if (profile) ClusterNonCol_ProfileLap(state, NCPROF_BACK, &t0);
 #else
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 0), MP, n, rHs11);
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 1), MP, n, rHs22);
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 2), MP, n, rHs12);
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 3), MP, n, iHs12);
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_ImNL(state->hamiltonian_cache, 0), MP, n, iHs11);
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_ImNL(state->hamiltonian_cache, 1), MP, n, iHs22);
-            ClusterNonCol_LoadDeviceDenseFromSetHamCache(state, Set_Hamiltonian_GpuSolver_Packed_ImNL(state->hamiltonian_cache, 2), MP, n, Cs);
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Cuda(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 0), MP, n, rHs11);
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Cuda(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 1), MP, n, rHs22);
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Cuda(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 2), MP, n, rHs12);
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Cuda(state, Set_Hamiltonian_GpuSolver_Packed_H(state->hamiltonian_cache, 3), MP, n, iHs12);
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Cuda(state, Set_Hamiltonian_GpuSolver_Packed_ImNL(state->hamiltonian_cache, 0), MP, n, iHs11);
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Cuda(state, Set_Hamiltonian_GpuSolver_Packed_ImNL(state->hamiltonian_cache, 1), MP, n, iHs22);
+            ClusterNonCol_LoadDeviceDenseFromSetHamCache_Cuda(state, Set_Hamiltonian_GpuSolver_Packed_ImNL(state->hamiltonian_cache, 2), MP, n, Cs);
         }
     }
     else {
@@ -2961,7 +2937,7 @@ if (!openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,0,n,n,acc_deviceptr((void*)(S
 
     if (owns_dense) {
 if (!openmx_gpu_transform(OPENMX_GPU_ADD,0,n,n,acc_deviceptr((void*)(iHs12)),n,acc_deviceptr((void*)(Cs)),n,acc_deviceptr((void*)(iHs12)),n,0,0.0)) {
-#pragma acc parallel loop present(iHs12[0 : n * n], Cs[0 : n * n])
+#pragma acc parallel loop present(iHs12[0 : (size_t)n * n], Cs[0 : (size_t)n * n])
         for (size_t i = 0; i < nn; i++) {
             iHs12[i] += Cs[i];
         }
@@ -2971,79 +2947,79 @@ if (!openmx_gpu_transform(OPENMX_GPU_ADD,0,n,n,acc_deviceptr((void*)(iHs12)),n,a
            device from the rebuild step. */
 
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(Cs)),n,0,0.0)) {
-#pragma acc parallel loop present(Cs[0 : n * n])
-        for (int i = 0; i < n * n; i++) Cs[i] = 0.0;
+#pragma acc parallel loop present(Cs[0 : (size_t)n * n])
+        for (size_t i = 0; i < (size_t)n * n; i++) Cs[i] = 0.0;
 }
 
         ClusterNonCol_GEMMul8Dgemm_OpenACC(state, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, rHs11, S, Cs);
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(rHs11)),n,0,0.0)) {
-#pragma acc parallel loop present(rHs11[0 : n * n])
-        for (int i = 0; i < n * n; i++) rHs11[i] = 0.0;
+#pragma acc parallel loop present(rHs11[0 : (size_t)n * n])
+        for (size_t i = 0; i < (size_t)n * n; i++) rHs11[i] = 0.0;
 }
 
         ClusterNonCol_GEMMul8Dgemm_OpenACC(state, CUBLAS_OP_T, CUBLAS_OP_N, n, n, n, S, Cs, rHs11);
 
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(Cs)),n,0,0.0)) {
-#pragma acc parallel loop present(Cs[0 : n * n])
-        for (int i = 0; i < n * n; i++) Cs[i] = 0.0;
+#pragma acc parallel loop present(Cs[0 : (size_t)n * n])
+        for (size_t i = 0; i < (size_t)n * n; i++) Cs[i] = 0.0;
 }
 
         ClusterNonCol_GEMMul8Dgemm_OpenACC(state, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, rHs12, S, Cs);
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(rHs12)),n,0,0.0)) {
-#pragma acc parallel loop present(rHs12[0 : n * n])
-        for (int i = 0; i < n * n; i++) rHs12[i] = 0.0;
+#pragma acc parallel loop present(rHs12[0 : (size_t)n * n])
+        for (size_t i = 0; i < (size_t)n * n; i++) rHs12[i] = 0.0;
 }
 
         ClusterNonCol_GEMMul8Dgemm_OpenACC(state, CUBLAS_OP_T, CUBLAS_OP_N, n, n, n, S, Cs, rHs12);
 
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(Cs)),n,0,0.0)) {
-#pragma acc parallel loop present(Cs[0 : n * n])
-        for (int i = 0; i < n * n; i++) Cs[i] = 0.0;
+#pragma acc parallel loop present(Cs[0 : (size_t)n * n])
+        for (size_t i = 0; i < (size_t)n * n; i++) Cs[i] = 0.0;
 }
 
         ClusterNonCol_GEMMul8Dgemm_OpenACC(state, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, rHs22, S, Cs);
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(rHs22)),n,0,0.0)) {
-#pragma acc parallel loop present(rHs22[0 : n * n])
-        for (int i = 0; i < n * n; i++) rHs22[i] = 0.0;
+#pragma acc parallel loop present(rHs22[0 : (size_t)n * n])
+        for (size_t i = 0; i < (size_t)n * n; i++) rHs22[i] = 0.0;
 }
 
         ClusterNonCol_GEMMul8Dgemm_OpenACC(state, CUBLAS_OP_T, CUBLAS_OP_N, n, n, n, S, Cs, rHs22);
 
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(Cs)),n,0,0.0)) {
-#pragma acc parallel loop present(Cs[0 : n * n])
-        for (int i = 0; i < n * n; i++) Cs[i] = 0.0;
+#pragma acc parallel loop present(Cs[0 : (size_t)n * n])
+        for (size_t i = 0; i < (size_t)n * n; i++) Cs[i] = 0.0;
 }
 
         ClusterNonCol_GEMMul8Dgemm_OpenACC(state, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, iHs11, S, Cs);
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(iHs11)),n,0,0.0)) {
-#pragma acc parallel loop present(iHs11[0 : n * n])
-        for (int i = 0; i < n * n; i++) iHs11[i] = 0.0;
+#pragma acc parallel loop present(iHs11[0 : (size_t)n * n])
+        for (size_t i = 0; i < (size_t)n * n; i++) iHs11[i] = 0.0;
 }
 
         ClusterNonCol_GEMMul8Dgemm_OpenACC(state, CUBLAS_OP_T, CUBLAS_OP_N, n, n, n, S, Cs, iHs11);
 
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(Cs)),n,0,0.0)) {
-#pragma acc parallel loop present(Cs[0 : n * n])
-        for (int i = 0; i < n * n; i++) Cs[i] = 0.0;
+#pragma acc parallel loop present(Cs[0 : (size_t)n * n])
+        for (size_t i = 0; i < (size_t)n * n; i++) Cs[i] = 0.0;
 }
 
         ClusterNonCol_GEMMul8Dgemm_OpenACC(state, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, iHs12, S, Cs);
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(iHs12)),n,0,0.0)) {
-#pragma acc parallel loop present(iHs12[0 : n * n])
-        for (int i = 0; i < n * n; i++) iHs12[i] = 0.0;
+#pragma acc parallel loop present(iHs12[0 : (size_t)n * n])
+        for (size_t i = 0; i < (size_t)n * n; i++) iHs12[i] = 0.0;
 }
 
         ClusterNonCol_GEMMul8Dgemm_OpenACC(state, CUBLAS_OP_T, CUBLAS_OP_N, n, n, n, S, Cs, iHs12);
 
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(Cs)),n,0,0.0)) {
-#pragma acc parallel loop present(Cs[0 : n * n])
-        for (int i = 0; i < n * n; i++) Cs[i] = 0.0;
+#pragma acc parallel loop present(Cs[0 : (size_t)n * n])
+        for (size_t i = 0; i < (size_t)n * n; i++) Cs[i] = 0.0;
 }
 
         ClusterNonCol_GEMMul8Dgemm_OpenACC(state, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, iHs22, S, Cs);
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(iHs22)),n,0,0.0)) {
-#pragma acc parallel loop present(iHs22[0 : n * n])
-        for (int i = 0; i < n * n; i++) iHs22[i] = 0.0;
+#pragma acc parallel loop present(iHs22[0 : (size_t)n * n])
+        for (size_t i = 0; i < (size_t)n * n; i++) iHs22[i] = 0.0;
 }
 
         ClusterNonCol_GEMMul8Dgemm_OpenACC(state, CUBLAS_OP_T, CUBLAS_OP_N, n, n, n, S, Cs, iHs22);
@@ -3053,8 +3029,8 @@ if (!openmx_gpu_transform(OPENMX_GPU_ZERO,0,n,n,NULL,0,NULL,0,acc_deviceptr((voi
         ClusterNonCol_ArenaMap(state, ko, arena->o_ko, (size_t)(n2 + 1) * sizeof(double));
 
 if (!openmx_gpu_spinor(n,1,acc_deviceptr((void*)(rHs11)),acc_deviceptr((void*)(rHs22)),acc_deviceptr((void*)(rHs12)),acc_deviceptr((void*)(iHs11)),acc_deviceptr((void*)(iHs22)),acc_deviceptr((void*)(iHs12)),acc_deviceptr((void*)(Hs2)))) {
-#pragma acc parallel loop collapse(2) present(Hs2[0 : n2 * n2], rHs11[0 : n * n], rHs12[0 : n * n], rHs22[0 : n * n], \
-                                             iHs11[0 : n * n], iHs12[0 : n * n], iHs22[0 : n * n])
+#pragma acc parallel loop collapse(2) present(Hs2[0 : (size_t)n2 * n2], rHs11[0 : (size_t)n * n], rHs12[0 : (size_t)n * n], rHs22[0 : (size_t)n * n], \
+                                             iHs11[0 : (size_t)n * n], iHs12[0 : (size_t)n * n], iHs22[0 : (size_t)n * n])
         for (int col = 0; col < n2; col++) {
             for (int row = 0; row < n2; row++) {
                 if (row < n && col < n) {
@@ -3122,11 +3098,11 @@ if (!openmx_gpu_spinor(n,1,acc_deviceptr((void*)(rHs11)),acc_deviceptr((void*)(r
                 solve_state[0] = 1;
             }
             else {
-                ClusterNonCol_ZheevdxPresent(state, Hs2, ko, n2, MaxN);
+                if (!ClusterNonCol_ZheevdxPresent(state,Hs2,ko,n2,MaxN)) goto invalid_dense_solve;
             }
         }
         else {
-            ClusterNonCol_ZheevdxPresent(state, Hs2, ko, n2, MaxN);
+            if (!ClusterNonCol_ZheevdxPresent(state,Hs2,ko,n2,MaxN)) goto invalid_dense_solve;
         }
         if (profile) ClusterNonCol_ProfileLap(state, NCPROF_EIGEN, &t0);
 
@@ -3163,14 +3139,35 @@ if (!openmx_gpu_spinor(n,1,acc_deviceptr((void*)(rHs11)),acc_deviceptr((void*)(r
         *dense_evec_out = dense_evec;
         *dense_evec_on_device_out = 1;
 #endif /* OPENMX_GPU_HIP */
-    }
+        goto dense_solve_finished;
 
-    MPI_Bcast(ko, n2 + 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
+invalid_dense_solve:
+#if !OPENMX_GPU_HIP
+        ClusterNonCol_ArenaUnmap(Hs2);
+        ClusterNonCol_ArenaUnmap(ko);
+#endif
+        state->refine_state.basis_valid=0;
+        solve_state[0]=-1;
+        fprintf(stderr,"Cluster_DFT_NonCol: invalid GPU eigensolve, retrying on CPU.\n");
+    }
+dense_solve_finished:
 
     /* every rank learns how the root solved, for the stop test of DFT.c: an
        FP64 fallback is no refined step, and a persistent reason for it ends
        the refined stage of this SCF cycle */
     MPI_Bcast(solve_state, 2, MPI_INT, Host_ID, mpi_comm_level1);
+    if (solve_state[0]<0) {
+        state->cpu_fallback_n2=n2;
+#if OPENMX_GPU_HIP
+        state->elpa_ss_ready=0;
+        openmx_core_native_free(state->resources,host_blocks);
+        openmx_core_native_free(state->resources,Hs2);
+#else
+        state->cpu_overlap_n2=0;
+#endif
+        return;
+    }
+    MPI_Bcast(ko, n2 + 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
     if (0 < ClusterNonCol_RefineIterations(state)) {
         state->refine.last_refined = solve_state[0];
         if (solve_state[0]) state->refine.cycle_refined = 1;
@@ -3496,7 +3493,7 @@ static double Cluster_DFT_NonCol_owned(ClusterNonColState *state, const OpenMXAt
 
   use_gpusolver_direct_cluster_dm =
     (scf_eigen_lib_flag == GPUSOLVER && gpusolver2_flag == 0 && (openmx_mgpu_host_required() || Cluster_DFT_NonCol_GpuSwitchNum() <= n2) &&
-     ClusterNonCol_GpuDiagFits(state, n2,myid) &&
+     ClusterNonCol_HipDiagFits(state, n2,myid) &&
      openmx_env_flag_at(OPENMX_ENV_CLUSTER_GPU_ROOT_DENSE, 1) &&
      (strcasecmp(mode,"scf") == 0 || strcasecmp(mode,"fp64") == 0) &&
      MO_fileout != 1 && xanes_calc != 1 && xanes_gs_fileout != 1 &&
@@ -3516,7 +3513,7 @@ static double Cluster_DFT_NonCol_owned(ClusterNonColState *state, const OpenMXAt
      (strcasecmp(mode,"scf") == 0 || strcasecmp(mode,"fp64") == 0) &&
      MO_fileout != 1 && xanes_calc != 1 && xanes_gs_fileout != 1 &&
      !cal_partial_charge && !Dos_fileout && !DosGauss_fileout &&
-     ClusterNonCol_GpuDiagFits(state, SCF_iter,n,n2,myid));
+     ClusterNonCol_CudaDiagFits(state, SCF_iter,n,n2,myid));
 #endif /* OPENMX_GPU_HIP */
 
   /****************************************************
@@ -3692,13 +3689,17 @@ static double Cluster_DFT_NonCol_owned(ClusterNonColState *state, const OpenMXAt
                                         &gpusolver_dense_evec,&gpusolver_direct_evec_on_device);
 #endif
     state->refine.force_fp64 = 0;
+    if (state->cpu_fallback_n2==n2) {
+      use_gpusolver_direct_cluster_dm=0;
+      for (i1=0;i1<=n2;i1++) ko[i1]=1.0e5;
+    }
 
     if (measure_time){
       dtime(&etime);
       time3 += etime - stime;
     }
   }
-  else {
+  if (!use_gpusolver_direct_cluster_dm) {
 
 #if OPENMX_GPU_HIP
   /* the ELPA path solves in FP64: nothing of this cycle is refined */
@@ -3761,11 +3762,11 @@ static double Cluster_DFT_NonCol_owned(ClusterNonColState *state, const OpenMXAt
 #if OPENMX_GPU_HIP
     else if (scf_eigen_lib_flag==GPUSOLVER && Cluster_DFT_NonCol_GpuSwitchNum()<=n2 &&
             state->cpu_fallback_n2!=n2 && !state->mgpu_host_dense && na_rows==n && na_cols==n){
-      ClusterNonCol_GpuSolver_DenseDsyevx(state, Cs,Ss,ko,n,n,"Cluster_DFT_NonCol overlap");
+      ClusterNonCol_GpuSolver_DenseDsyevx_Hip(state, Cs,Ss,ko,n,n,"Cluster_DFT_NonCol overlap");
 #else
     else if (scf_eigen_lib_flag==GPUSOLVER && state->cpu_fallback_n2!=n2 &&
              Cluster_DFT_NonCol_GpuSwitchNum()<=n2 && na_rows==n && na_cols==n){
-      ClusterNonCol_GpuSolver_DenseDsyevx(Cs,Ss,ko,n,n,"Cluster_DFT_NonCol overlap");
+      ClusterNonCol_GpuSolver_DenseDsyevx_Cuda(Cs,Ss,ko,n,n,"Cluster_DFT_NonCol overlap");
 #endif
     }
     else if (scf_eigen_lib_flag==2 || scf_eigen_lib_flag==GPUSOLVER){
@@ -4012,11 +4013,11 @@ static double Cluster_DFT_NonCol_owned(ClusterNonColState *state, const OpenMXAt
 #if OPENMX_GPU_HIP
   else if (scf_eigen_lib_flag==GPUSOLVER && Cluster_DFT_NonCol_GpuSwitchNum()<=n2 &&
            state->cpu_fallback_n2!=n2 && !state->mgpu_host_dense && na_rows2==n2 && na_cols2==n2){
-    ClusterNonCol_GpuSolver_DenseZheevx(state, Hs2,Cs2,ko,n2,MaxN,"Cluster_DFT_NonCol Hamiltonian");
+    ClusterNonCol_GpuSolver_DenseZheevx_Hip(state, Hs2,Cs2,ko,n2,MaxN,"Cluster_DFT_NonCol Hamiltonian");
 #else
   else if (scf_eigen_lib_flag==GPUSOLVER && state->cpu_fallback_n2!=n2 &&
            Cluster_DFT_NonCol_GpuSwitchNum()<=n2 && na_rows2==n2 && na_cols2==n2){
-    ClusterNonCol_GpuSolver_DenseZheevx(Hs2,Cs2,ko,n2,MaxN,"Cluster_DFT_NonCol Hamiltonian");
+    ClusterNonCol_GpuSolver_DenseZheevx_Cuda(Hs2,Cs2,ko,n2,MaxN,"Cluster_DFT_NonCol Hamiltonian");
 #endif
   }
   else if (scf_eigen_lib_flag==2 || scf_eigen_lib_flag==GPUSOLVER){
@@ -6553,21 +6554,27 @@ dcomplex Lapack_LU_Zinverse(ClusterNonColState *state, int n, dcomplex *A)
     openmx_core_native_free(state->resources,work); openmx_core_native_free(state->resources,ipiv);
 
     return det;
-#if !OPENMX_GPU_HIP
 }
 
-/* Run-boundary reset: geometry and device state must not survive into the
-   next -runtest input, whose host allocations can reuse the same addresses.
-   Called on every rank before Free_Arrays(0) frees the current system. */
+/* Run-boundary reset. Drop cached geometry and device state before the
+   next input can reuse any host addresses. Safe to call repeatedly. */
 static void ClusterNonCol_ReleaseCaches(ClusterNonColState *state)
 {
     state->mgpu_host_dense=0;
-    state->cpu_overlap_n2=0;
     ClusterNonCol_ResetGs2Fallback(state);
     ClusterNonCol_DMEntryCache_Reset(state);
     ClusterNonCol_RootDMWorkspace_Reset(state);
-    /* Discard the completed input's vectors before returning its arena. */
     ClusterNonCol_ReleaseGpuSolverCachedEVec(state, Host_ID);
+#if OPENMX_GPU_HIP
+    state->root_s_stale = 1;
+    state->elpa_ss_ready = 0;
+    state->cpu_fallback_n2=0;
+    ClusterNonCol_DeviceSolveRelease(state);
+    ClusterNonCol_HostStagingRelease(state);
+    openmx_eigen_refine_device_release(NULL); /* HIP solver handle outlives the per-solve view. */
+    ClusterNonCol_RefineStageReset(state);
+#else
+    state->cpu_overlap_n2=0;
     Cluster_DFT_NonCol_Release_GPU_Solver(state);
     openmx_core_native_free(state->resources,state->dense_index_cache.dense_index);
     memset(&state->dense_index_cache, 0, sizeof(state->dense_index_cache));

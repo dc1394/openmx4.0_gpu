@@ -1,6 +1,6 @@
 /* Private to Cluster_DFT_Col.c. Included after the shared declarations. */
 
-static void ClusterCol_GpuSolver_SolveHamiltonianDevice(ClusterColState *state, int n, int maxn, double *ko_spin, double *C, int spin)
+static void ClusterCol_GpuSolver_SolveHamiltonianDevice_Cuda(ClusterColState *state, int n, int maxn, double *ko_spin, double *C, int spin)
 {
 
     const int profile = ClusterCol_ProfileEnabled();
@@ -37,7 +37,7 @@ static void ClusterCol_GpuSolver_SolveHamiltonianDevice(ClusterColState *state, 
     if (profile) state->profile_seconds[0] += ClusterCol_ProfileLap(state, &t0);
 
     if (!(0 <= spin && state->refine.last_refined && ClusterCol_RefinedEigenDevice(state, spin,n,maxn,ko_spin))){
-        ClusterCol_GpuSolver_EigenDevice(state, ctx->d_H,n,maxn,ko_spin+1);
+        ClusterCol_GpuSolver_EigenDevice_Cuda(state, ctx->d_H,n,maxn,ko_spin+1);
     }
     if (profile) state->profile_seconds[1] += ClusterCol_ProfileLap(state, &t0);
 
@@ -68,7 +68,7 @@ static void ClusterCol_GpuSolver_SolveHamiltonian(ClusterColState *state, int n,
 
     ClusterCol_GpuSolver_EnsureMatrixCapacity(state, n);
     wait_cudafunc(cudaMemcpyAsync(ctx->d_H,H,matrix_bytes,cudaMemcpyHostToDevice,ctx->stream));
-    ClusterCol_GpuSolver_SolveHamiltonianDevice(state, n,maxn,ko_spin,C,-1);
+    ClusterCol_GpuSolver_SolveHamiltonianDevice_Cuda(state, n,maxn,ko_spin,C,-1);
 }
 
 static void ClusterCol_InvalidateDeviceEvecStash(ClusterColState *state)
@@ -192,8 +192,8 @@ static void ClusterCol_GEMMul8Dgemm_OpenACC(ClusterColState *state, cublasOperat
     const int ldb = (transb==CUBLAS_OP_N) ? k : n;
 
     ClusterCol_GpuSolver_Init(state);
-#pragma acc data      present(A[0 : lda * ((transa==CUBLAS_OP_N) ? k : m)], \
-                              B[0 : ldb * ((transb==CUBLAS_OP_N) ? n : k)], C[0 : m * n])
+#pragma acc data      present(A[0 : (size_t)lda * ((transa==CUBLAS_OP_N) ? k : m)], \
+                              B[0 : (size_t)ldb * ((transb==CUBLAS_OP_N) ? n : k)], C[0 : (size_t)m * n])
 #pragma acc host_data use_device(A, B, C)
     {
         ClusterCol_GEMMul8Dgemm_Device(state, transa,transb,m,n,k,A,lda,B,ldb,C,m);
@@ -458,7 +458,7 @@ static int ClusterCol_OwnerReserveProbe(ClusterColState *state, int n, int mywor
            cusolver internals, the optional GEMMul8 workspace and
            eigenvector stash degrade gracefully) — keep a margin free */
         if (OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)!=cudaSuccess){
-            (void)cudaGetLastError();
+            openmx_gpu_consume_oom();
             my_fit = 0;
         }
         else{
@@ -495,7 +495,7 @@ static int ClusterCol_OwnerReserveProbe(ClusterColState *state, int n, int mywor
         size_t total_bytes = 0;
 
         if (OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)!=cudaSuccess){
-            (void)cudaGetLastError();
+            openmx_gpu_consume_oom();
         }
         printf("<Cluster_DFT_Col> The dense owner of spin world %d could not reserve its GPU"
                " diagonalization buffers%s (%.1f MiB of %.1f MiB free).\n",
@@ -508,7 +508,7 @@ static int ClusterCol_OwnerReserveProbe(ClusterColState *state, int n, int mywor
     return my_fit;
 }
 
-static int ClusterCol_GpuDiagFits(ClusterColState *state, int SCF_iter, int n, int myworld1, int myid1, int numprocs0)
+static int ClusterCol_CudaDiagFits(ClusterColState *state, int SCF_iter, int n, int myworld1, int myid1, int numprocs0)
 {
 
     int serial_knob = (int)openmx_env_long_at(OPENMX_ENV_CLUSTER_GPU_DIAG_SERIAL, 1);
@@ -661,7 +661,7 @@ host_capacity:
     return state->diag_verdict;
 }
 
-static void ClusterCol_SetMaxNAndPartitions(int SCF_iter, const char *mode, double TZ, int n, int numprocs1,
+static void ClusterCol_SetMaxNAndPartitions_Cuda(int SCF_iter, const char *mode, double TZ, int n, int numprocs1,
                                             int *MaxN, int *is2, int *ie2)
 {
     int ID;

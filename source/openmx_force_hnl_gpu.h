@@ -218,20 +218,20 @@ static int Force_HNL_GpuBegin(const OpenMXAtomicViews *atomic, double****** DS_N
         int fit=!room || need<=room/(2ULL*node_ranks),all_fit;
         MPI_Allreduce(&fit,&all_fit,1,MPI_INT,MPI_MIN,mpi_comm_level1);
         if(!all_fit){Force_HNL_GpuEnd(g);return 0;}
-        size_t reserve=Force_gpu_node_reserve(node_ranks);
+        size_t reserve=Force_gpu_node_reserve(openmx_gpu_device_sharing());
         /* Host SIMD policy (every rank reaches this point): need = the archives
            plus the 128 MiB transient margin of the residency test, budget = the
            per-rank share of the free memory above the node reserve. A host vote
            keeps the CPU dHNL traces (SIMD nonlocal blocks) on every rank. The
            capacity test forces the recovery: it does not vote. */
         {
-            const size_t budget=resident && free_bytes>reserve ? (free_bytes-reserve)/(size_t)node_ranks : 0;
+            const size_t budget=resident && free_bytes>reserve ? (free_bytes-reserve)/(size_t)openmx_gpu_device_sharing() : 0;
             if(OpenMX_HostSimdStageOnHost("Force_HNL",openmx_gpu_capacity_test_recovery() ? 0 : need+134217728,budget)){
                 Force_HNL_GpuEnd(g);
                 return 0;
             }
         }
-        resident=resident && free_bytes>reserve && (free_bytes-reserve)/(size_t)node_ranks>need+134217728;
+        resident=resident && free_bytes>reserve && (free_bytes-reserve)/(size_t)openmx_gpu_device_sharing()>need+134217728;
     }
 
     g->flat = (double*)Force_HNL_GpuHost(g,sizeof(double) * (g->flat_stride == 0 ? 4 : 4U * g->flat_stride));

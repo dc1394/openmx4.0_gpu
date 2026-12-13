@@ -217,8 +217,8 @@ static void ClusterNonCol_ProfileReport(ClusterNonColState *state, int myid, int
    capped workspace of the transforms and the density matrix does not hold
    the shared device through the grid stages of the step either; 0 keeps
    the capped workspace for the next solve and frees only the full-size
-   scratch of the unblocked products.  Default: release, except on an APU,
-   whose device memory is the host's (as BandCol_GemmWorkspaceTurnRelease). */
+   scratch of the unblocked products.  Default: release on all devices. The
+   cluster override takes precedence over the band setting. */
 static int ClusterNonCol_GemmWorkspaceTurnRelease(void)
 {
     return openmx_env_flag_at(OPENMX_ENV_CLUSTER_GEMMUL8_TURN_RELEASE, openmx_env_flag_at(OPENMX_ENV_BAND_GEMMUL8_TURN_RELEASE, 1));
@@ -336,7 +336,7 @@ static hipError_t ClusterNonCol_TryDeviceMalloc(ClusterNonColState *state, void 
 
     if (status != hipSuccess) {
         *ptr = NULL;
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
     }
     return status;
 }
@@ -646,7 +646,9 @@ static hipblasStatus_t ClusterNonCol_TryDeviceDgemmSolve(ClusterNonColState *sta
     hipblasStatus_t status;
     const long long native_before = openmx_gemmul8NativeCalls(0);
 
-    status = openmx_gemmul8DgemmSolve(handle, transa, transb, m, n, k, &alpha, A, m, B, k, &beta, C, m);
+    const int lda = transa == HIPBLAS_OP_N ? m : k;
+    const int ldb = transb == HIPBLAS_OP_N ? k : n;
+    status = openmx_gemmul8DgemmSolve(handle, transa, transb, m, n, k, &alpha, A, lda, B, ldb, &beta, C, m);
     if (status == HIPBLAS_STATUS_SUCCESS) {
         ClusterNonCol_LogGemmBackendOnce(state, "D", openmx_gemmul8NativeCalls(0) == native_before ?
                                        "GEMMul8" : "native hipBLAS", m, n, k);
@@ -654,7 +656,7 @@ static hipblasStatus_t ClusterNonCol_TryDeviceDgemmSolve(ClusterNonColState *sta
     }
 
     ClusterNonCol_LogGemmRetry(where, "D", status, m, n, k);
-    status = hipblasDgemm(handle, transa, transb, m, n, k, &alpha, A, m, B, k, &beta, C, m);
+    status = hipblasDgemm(handle, transa, transb, m, n, k, &alpha, A, lda, B, ldb, &beta, C, m);
     if (status == HIPBLAS_STATUS_SUCCESS) {
         ClusterNonCol_LogGemmBackendOnce(state, "D", "native hipBLAS", m, n, k);
     }

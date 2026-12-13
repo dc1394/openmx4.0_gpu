@@ -74,15 +74,17 @@ static void ClusterColLNO_GEMMul8Dgemm_OpenACC(OpenMXBlasOperation transa, OpenM
 #endif
                                                double const * A, double const * B, double * C)
 {
+    const int lda = transa == OPENMX_BLAS_OP_N ? m : k;
+    const int ldb = transb == OPENMX_BLAS_OP_N ? k : n;
     ClusterColLNO_GpuSolver_Init();
 #if !OPENMX_GPU_HIP
-#pragma acc data      present(A[0 : m * k], B[0 : k * n], C[0 : m * n])
+#pragma acc data      present(A[0 : (size_t)m * k], B[0 : (size_t)k * n], C[0 : (size_t)m * n])
 #pragma acc host_data use_device(A, B, C)
 #endif
     {
         double const alpha = 1.0;
         double const beta  = 0.0;
-        OpenMXBlasWait(openmx_gemmul8Dgemm(ClusterColLNO_gpusolver_ctx.blas, transa, transb, m, n, k, &alpha, A, m, B, k, &beta, C, m));
+        OpenMXBlasWait(openmx_gemmul8Dgemm(ClusterColLNO_gpusolver_ctx.blas, transa, transb, m, n, k, &alpha, A, lda, B, ldb, &beta, C, m));
     }
 }
 

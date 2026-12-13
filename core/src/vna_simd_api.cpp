@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <climits>
+#include <cmath>
 #include <limits>
 
 namespace {
@@ -33,6 +34,11 @@ extern "C" int openmx_core_vna_bessel(const OpenMXVnaBessel* p,int mode) {
   if(!p->x || !p->sb || !p->dsb || p->stride<size_t(p->points))return 0;
   if((p->transposed || p->transposed_derivative) &&
       (!p->transposed || !p->transposed_derivative || p->transposed_stride<size_t(p->lmax)+1))return 0;
+  if(!fits(size_t(p->lmax)+1,p->stride,p->points) ||
+      (p->transposed && !fits(p->points,p->transposed_stride,size_t(p->lmax)+1)))return 0;
+  // nmax is converted to a signed int by each SIMD implementation.
+  const double limit=double(INT_MAX-21-p->lmax)/3.0;
+  for(int i=0;i<p->points;++i)if(!std::isfinite(p->x[i]) || p->x[i]>limit)return 0;
   k->bessel(*p);
   return 1;
 }

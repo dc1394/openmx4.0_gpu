@@ -31,10 +31,14 @@ def function(declaration):
 
 PREFIX = r'''
 #include "openmx_core_reciprocal.h"
+#include <limits.h>
+#include <stdlib.h>
+static void SetPro_gpu_abort(const char *reason) { (void)reason; abort(); }
 #define NS 3
 #define NL 3
 #define NM 3
 #define NP 17
+#define SETPRO_BES_LMAX 30
 #define SETPRO_DSVNA_CHUNK 256
 typedef int MPI_Comm;
 enum {MPI_COMM_NULL=0,MPI_COMM_TYPE_SHARED,MPI_INFO_NULL,MPI_INT,MPI_MIN,GPUSOLVER};
@@ -56,9 +60,8 @@ static void MPI_Comm_rank(MPI_Comm c,int *n){(void)c;*n=0;}
 static void MPI_Comm_free(MPI_Comm *c){*c=MPI_COMM_NULL;}
 static int SetPro_collective_env_flag(const char *name,int value){(void)name;(void)value;return allowed;}
 static int SetPro_gpu_stage_enabled(int id){(void)id;return allowed;}
-static int SetPro_GpuSharing(MPI_Comm comm){(void)comm;return 1;}
+static int openmx_gpu_device_sharing(void){return 1;}
 static size_t SetPro_GpuBatchBudget(int n){(void)n;return SIZE_MAX;}
-static size_t SetPro_HostSimdBatchBudget(void){return SIZE_MAX;}
 static size_t SetPro_DSVNA_DeviceBytes(const SetProGpu2Context *g){(void)g;return 0;}
 /* The production pair count reads these globals; the host SIMD vote is the
    collective helper of openmx_host_simd.c (a device vote unless forced). */

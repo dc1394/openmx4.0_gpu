@@ -1267,6 +1267,7 @@ class DeviceWork {
   template <class T>
   T* allocate(std::size_t count)
   {
+    if (count>std::numeric_limits<std::size_t>::max()/sizeof(T)) throw DeviceStop();
     blocks_.reserve(blocks_.size()+1);   // push_back below does not throw
     void* pointer = device_.allocate(device_.context,std::max<std::size_t>(count,1)*sizeof(T));
     if (pointer == nullptr) throw DeviceStop();
@@ -1594,13 +1595,25 @@ struct DeviceArrays {
   static std::size_t bytes(const DeviceSizes& z, std::size_t elements, std::size_t t_total,
                            DeviceUse use = DeviceUse::build)
   {
-    const auto one = [](std::size_t count) { return std::max<std::size_t>(count,1); };
-    std::size_t doubles = one(elements)+one(t_total)+1+one(z.v)+2*one(z.g)+one(z.dloc)+one(z.w_panel)+one(z.w)+2*one(z.gg)+
-                          one(z.gbp)+one(z.dl)+one(z.dba)+one(z.x3);
-    if (use == DeviceUse::build) doubles += one(elements)+one(z.first)+one(z.second);
-    else doubles += 2*one(z.w)+one(z.dt)+one(z.v);
-    if (use == DeviceUse::half_derivatives) doubles += one(t_total)+one(z.wq);
-    return doubles*sizeof(double)+one(z.list)*sizeof(long long)+one(z.length)*sizeof(int);
+    // In allocation order. An unrepresentable request must be rejected
+    // before any device storage or transfers can be published.
+    constexpr auto limit=std::numeric_limits<std::size_t>::max();
+    std::size_t total=0;
+    const auto add=[&](std::size_t count,std::size_t width=sizeof(double)) {
+      count=std::max<std::size_t>(count,1);
+      if (count>(limit-total)/width) total=limit;
+      else total+=count*width;
+    };
+    add(elements);
+    if (use==DeviceUse::build) add(elements);
+    add(t_total);add(1);add(z.v);add(z.g);add(z.g);add(z.dloc);
+    add(z.w_panel);add(z.w);add(z.gg);add(z.gg);add(z.gbp);add(z.dl);add(z.dba);
+    if (use==DeviceUse::build) {add(z.first);add(z.second);}
+    add(z.x3);
+    if (use!=DeviceUse::build) {add(z.w);add(z.w);add(z.dt);add(z.v);}
+    if (use==DeviceUse::half_derivatives) {add(t_total);add(z.wq);}
+    add(z.list,sizeof(long long));add(z.length,sizeof(int));
+    return total;
   }
 };
 

@@ -4,7 +4,7 @@
 #include "host_bloch_kernels.hpp"
 #include "host_simd_runtime.hpp"
 #include <cctype>
-#include <string>
+#include <string_view>
 
 namespace {
 int widest() {
@@ -13,14 +13,15 @@ int widest() {
     if(openmx::core::host::openmx_host_simd_usable(mode))return mode;
   return OPENMX_GRID_SCALAR;
 }
-std::string lowered(const char* value) {
-  std::string text;
-  for(;value && *value;++value)text.push_back(char(std::tolower(static_cast<unsigned char>(*value))));
-  return text;
-}
 }
 extern "C" int openmx_core_host_simd_mode(const char* value) {
-  const std::string v=lowered(value);
+  char token[8]{};
+  size_t n=0;
+  for (;value && *value;++value) {
+    if (n==sizeof(token)-1) return widest();
+    token[n++]=char(std::tolower(static_cast<unsigned char>(*value)));
+  }
+  const std::string_view v(token,n);
   if(v.empty() || v=="auto" || v=="1" || v=="on" || v=="yes" || v=="true")return widest();
   if(v=="legacy" || v=="off" || v=="0" || v=="no" || v=="false" || v=="none")return OPENMX_HOST_SIMD_LEGACY;
   if(v=="scalar")return OPENMX_GRID_SCALAR;

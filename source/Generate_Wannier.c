@@ -54,7 +54,7 @@ struct timeval2 {
   long tv_usec;   /* microsecond */
 };
 int output_opt_mmn;
-double r_latt[3][3];
+static double r_latt[3][3];
 double ***sheet;
 dcomplex ***csheet;
 double **rguide;

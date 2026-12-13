@@ -249,7 +249,7 @@ static int SDG_local_worker(void *opaque,int worker,int phase)
     d->dm=(double*)w->input[worker][12].pointer;
     if (!openmx_gpu_read_view(&w->input[worker][13],s->dmf,(s->dm_total)*sizeof(float))) return 0;
     d->dmf=(float*)w->input[worker][13].pointer;
-    return cudaMalloc((void**)&d->tmpden,(last-first)*(size_t)s->spin_count*sizeof(double))==cudaSuccess;
+    return OpenMXGpuMalloc((void**)&d->tmpden,(last-first)*(size_t)s->spin_count*sizeof(double))==cudaSuccess;
   }
   if (phase==OPENMX_GPU_WORKER_EXECUTE) SDG_local_range(d,first,last);
   else if (phase==OPENMX_GPU_WORKER_COMMIT) {

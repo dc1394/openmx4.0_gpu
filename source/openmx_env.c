@@ -11,6 +11,8 @@
 
 #include <errno.h>
 #include <math.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -38,14 +40,27 @@ typedef struct {                  /* a name the registry does not list */
     char *value;
 } Extra;
 
+/* Registered values are read on hot worker paths. Publish all changes at
+   once and retain the old strings until reset, including pointers already
+   returned to a caller. Writers are rare (startup and explicit overrides). */
+typedef struct Snapshot {
+    struct Snapshot *previous;
+    Slot slots[OPENMX_ENV_COUNT];
+} Snapshot;
+static pthread_mutex_t writer = PTHREAD_MUTEX_INITIALIZER;
 static struct {
-    Slot   slots[OPENMX_ENV_COUNT];
+    Snapshot initial, *current;
     Extra *extra;                 /* sorted by name */
     size_t extra_count, extra_capacity;
     char **unknown;               /* OPENMX_* names of the environment that the registry lacks */
     size_t unknown_count, unknown_capacity;
     int    initialized;
 } state;
+
+static const Snapshot *snapshot(void)
+{
+    return __atomic_load_n(&state.current, __ATOMIC_ACQUIRE);
+}
 
 static char *dup_string(const char *s)
 {
@@ -67,9 +82,9 @@ static int trimmed(const char *value, char *buffer)
 {
     size_t n;
 
-    while (*value == ' ' || *value == '\t') value++;
+    value += strspn(value, " \t\n\r\v\f");
     n = strlen(value);
-    while (n > 0 && (value[n - 1] == ' ' || value[n - 1] == '\t' || value[n - 1] == '\n' || value[n - 1] == '\r')) n--;
+    while (n > 0 && strchr(" \t\n\r\v\f", value[n-1])) n--;
     if (n == 0 || n > NUMBER_MAX) return 0;
     memcpy(buffer, value, n);
     buffer[n] = '\0';
@@ -109,6 +124,7 @@ static int parse_double(const char *value, double *out)
 
     if (!trimmed(value, buffer)) return 0;
     errno = 0;
+    if (strpbrk(buffer, "xX") != NULL) return 0;
     x = strtod(buffer, &end);
     if (end == buffer || *end != '\0' || errno == ERANGE || !isfinite(x)) return 0;
     *out = x;
@@ -148,9 +164,7 @@ static int flag_spelling(const char *value)
 
 static int empty(const char *value)
 {
-    char buffer[NUMBER_MAX + 1];
-
-    return value == NULL || value[0] == '\0' || (strlen(value) <= NUMBER_MAX && !trimmed(value, buffer));
+    return value == NULL || value[strspn(value, " \t\n\r\v\f")] == '\0';
 }
 
 /* --- slots ------------------------------------------------------------------ */
@@ -278,7 +292,7 @@ void openmx_env_init(void)
 
     if (state.initialized) return;
     for (id = 0; id < REGISTRY_COUNT; id++) {
-        (void)slot_set(&state.slots[id], getenv(registry[id].name));
+        if (slot_set(&state.initial.slots[id], getenv(registry[id].name))) goto failed;
     }
     /* every OPENMX_* present in the environment: snapshotted too, and
        reported when the registry does not know it (a misspelt setting) */
@@ -293,11 +307,14 @@ void openmx_env_init(void)
         memcpy(name, *e, n);
         name[n] = '\0';
         if (openmx_env_lookup(name) != NULL) continue;
-        (void)remember_unknown(name);
-        (void)append_extra(name, equals + 1);
+        if (remember_unknown(name) || append_extra(name, equals + 1)) goto failed;
     }
-    qsort(state.extra, state.extra_count, sizeof *state.extra, extra_compare);
+    if (state.extra_count) qsort(state.extra, state.extra_count, sizeof *state.extra, extra_compare);
+    state.current = &state.initial;
     state.initialized = 1;
+    return;
+failed:
+    openmx_env_reset();
 }
 
 int openmx_env_initialized(void)
@@ -310,7 +327,14 @@ void openmx_env_reset(void)
     size_t i;
     int id;
 
-    for (id = 0; id < REGISTRY_COUNT; id++) free(state.slots[id].value);
+    while (state.current && state.current != &state.initial) {
+        Snapshot *old = state.current;
+        state.current = old->previous;
+        for (id = 0; id < REGISTRY_COUNT; id++)
+            if (old->slots[id].value != state.current->slots[id].value) free(old->slots[id].value);
+        free(old);
+    }
+    for (id = 0; id < REGISTRY_COUNT; id++) free(state.initial.slots[id].value);
     for (i = 0; i < state.extra_count; i++) {
         free(state.extra[i].name);
         free(state.extra[i].value);
@@ -326,7 +350,7 @@ const char *openmx_env_at(int id)
 {
     if (!valid_id(id)) return NULL;
     if (!state.initialized) return getenv(registry[id].name);
-    return state.slots[id].value;
+    return snapshot()->slots[id].value;
 }
 
 static int flag_of(const char *value, int fallback)
@@ -363,28 +387,32 @@ int openmx_env_flag_at(int id, int fallback)
 {
     if (!valid_id(id)) return fallback;
     if (!state.initialized) return flag_of(getenv(registry[id].name), fallback);
-    return state.slots[id].flag < 0 ? fallback : state.slots[id].flag;
+    const Slot *slot = &snapshot()->slots[id];
+    return slot->flag < 0 ? fallback : slot->flag;
 }
 
 long openmx_env_long_at(int id, long fallback)
 {
     if (!valid_id(id)) return fallback;
     if (!state.initialized) return long_of(getenv(registry[id].name), fallback);
-    return state.slots[id].has_long ? state.slots[id].long_value : fallback;
+    const Slot *slot = &snapshot()->slots[id];
+    return slot->has_long ? slot->long_value : fallback;
 }
 
 unsigned long long openmx_env_ulong_at(int id, unsigned long long fallback)
 {
     if (!valid_id(id)) return fallback;
     if (!state.initialized) return ulong_of(getenv(registry[id].name), fallback);
-    return state.slots[id].has_ulong ? state.slots[id].ulong_value : fallback;
+    const Slot *slot = &snapshot()->slots[id];
+    return slot->has_ulong ? slot->ulong_value : fallback;
 }
 
 double openmx_env_double_at(int id, double fallback)
 {
     if (!valid_id(id)) return fallback;
     if (!state.initialized) return double_of(getenv(registry[id].name), fallback);
-    return state.slots[id].has_double ? state.slots[id].double_value : fallback;
+    const Slot *slot = &snapshot()->slots[id];
+    return slot->has_double ? slot->double_value : fallback;
 }
 
 size_t openmx_env_mib_bytes_at(int id, unsigned long long fallback_mib)
@@ -404,9 +432,12 @@ char *openmx_env_get(const char *name)
     if (name == NULL) return NULL;
     if (!state.initialized) return getenv(name);
     id = openmx_env_id(name);
-    if (id >= 0) return state.slots[id].value;
+    if (id >= 0) return snapshot()->slots[id].value;
+    pthread_mutex_lock(&writer);
     extra = find_extra(name);
-    return extra != NULL ? extra->value : getenv(name);
+    char *value = extra ? extra->value : getenv(name);
+    pthread_mutex_unlock(&writer);
+    return value;
 }
 
 int openmx_env_flag(const char *name, int fallback)
@@ -438,47 +469,92 @@ double openmx_env_double(const char *name, double fallback)
 }
 
 /* --- overrides ------------------------------------------------------------------- */
-static int store(const char *name, const char *value)
+static int apply_value(const char *name, const char *value)
 {
-    int id;
-    Extra *extra;
+    return value ? setenv(name, value, 1) : unsetenv(name);
+}
 
-    if (!state.initialized) return 0;
-    id = openmx_env_id(name);
-    if (id >= 0) return slot_set(&state.slots[id], value);
-    extra = find_extra(name);
-    if (extra != NULL) {
-        char *copy = dup_string(value);
-
-        if (value != NULL && copy == NULL) return -1;
-        free(extra->value);
-        extra->value = copy;
-        return 0;
+/* Called under writer. Prepare and parse every replacement before changing
+   the process environment. A failed setenv leaves the snapshot untouched. */
+static int publish(const char *const values[], const int ids[], int count)
+{
+    Snapshot *next;
+    int i;
+    if (!count) return 0;
+    next = (Snapshot *)malloc(sizeof *next);
+    if (!next) return -1;
+    *next = *snapshot();
+    next->previous = state.current;
+    for (i = 0; i < count; ++i) {
+        Slot *slot = &next->slots[ids[i]];
+        slot->value = NULL;
+        if (slot_set(slot, values[i])) goto failed;
     }
-    if (value == NULL) return 0;
-    if (append_extra(name, value) != 0) return -1;
-    qsort(state.extra, state.extra_count, sizeof *state.extra, extra_compare);
-    return 0;
+    for (i = 0; i < count; ++i) {
+        int id = ids[i];
+        if (apply_value(registry[id].name, next->slots[id].value)) {
+            while (i > 0) {
+                id = ids[--i];
+                (void)apply_value(registry[id].name, next->previous->slots[id].value);
+            }
+            i = count;
+            goto failed;
+        }
+    }
+    __atomic_store_n(&state.current, next, __ATOMIC_RELEASE);
+    return count;
+failed:
+    while (i > 0) free(next->slots[ids[--i]].value);
+    free(next);
+    return -1;
+}
+
+static int override_value(const char *name, const char *value, int only_unset)
+{
+    int id, rc = -1;
+    Extra *extra;
+    if (!name || !*name || strchr(name, '=')) return -1;
+    pthread_mutex_lock(&writer);
+    id = openmx_env_id(name);
+    extra = find_extra(name);
+    const char *current = (state.initialized && id >= 0) ? openmx_env_at(id) : extra ? extra->value : getenv(name);
+    if (only_unset && current) rc = 0;
+    else if (!state.initialized || (value && current && !strcmp(value,current)) || (!value && !current))
+        rc = apply_value(name, value);
+    else if (id >= 0) rc = publish(&value, &id, 1) < 0 ? -1 : 0;
+    else if (extra) {
+        char *copy = dup_string(value);
+        if (!value || copy) {
+            rc = apply_value(name,value);
+            if (!rc) { free(extra->value); extra->value = copy; }
+            else free(copy);
+        }
+    } else if (append_extra(name,value) == 0) {
+        rc = apply_value(name,value);
+        if (!rc) qsort(state.extra, state.extra_count, sizeof *state.extra, extra_compare);
+        else {
+            extra = &state.extra[--state.extra_count];
+            free(extra->name);
+            free(extra->value);
+        }
+    }
+    pthread_mutex_unlock(&writer);
+    return rc;
 }
 
 int openmx_env_set(const char *name, const char *value)
 {
-    if (name == NULL || value == NULL || name[0] == '\0' || strchr(name, '=') != NULL) return -1;
-    if (setenv(name, value, 1) != 0) return -1;
-    return store(name, value);
+    return value ? override_value(name,value,0) : -1;
 }
 
 int openmx_env_set_if_unset(const char *name, const char *value)
 {
-    if (openmx_env_get(name) != NULL) return 0;
-    return openmx_env_set(name, value);
+    return value ? override_value(name,value,1) : -1;
 }
 
 int openmx_env_unset(const char *name)
 {
-    if (name == NULL || name[0] == '\0' || strchr(name, '=') != NULL) return -1;
-    if (unsetenv(name) != 0) return -1;
-    return store(name, NULL);
+    return override_value(name,NULL,0);
 }
 
 /* --- rank 0 -> every rank ---------------------------------------------------------- */
@@ -497,15 +573,19 @@ size_t openmx_env_pack(char **buffer)
 
     if (buffer == NULL) return 0;
     *buffer = NULL;
+    const Snapshot *image = snapshot();
+    if (!image) return 0;
     for (id = 0; id < REGISTRY_COUNT; id++) {
-        const char *value = synchronized(id) ? openmx_env_at(id) : NULL;
+        const char *value = synchronized(id) ? image->slots[id].value : NULL;
 
-        length += 1 + (value != NULL ? strlen(value) + 1 : 0);
+        size_t n = value ? strlen(value)+1 : 0;
+        if (SIZE_MAX-length <= n) return 0;
+        length += n+1;
     }
     out = (char *)malloc(length);
     if (out == NULL) return 0;
     for (id = 0; id < REGISTRY_COUNT; id++) {
-        const char *value = synchronized(id) ? openmx_env_at(id) : NULL;
+        const char *value = synchronized(id) ? image->slots[id].value : NULL;
 
         if (!synchronized(id)) {
             out[at++] = 'L';
@@ -525,39 +605,33 @@ size_t openmx_env_pack(char **buffer)
 
 int openmx_env_unpack(const char *buffer, size_t length)
 {
+    const char *values[OPENMX_ENV_COUNT];
+    int ids[OPENMX_ENV_COUNT], id, count = 0, rc = -1;
     size_t at = 0;
-    int id, changed = 0;
-
-    if (buffer == NULL) return -1;
-    for (id = 0; id < REGISTRY_COUNT; id++) {
-        const char *mine;
-        char tag;
-
-        if (at >= length) return -1;
-        tag = buffer[at++];
-        if (tag == 'L') continue;
-        if (!synchronized(id)) return -1;
-        mine = openmx_env_at(id);
-        if (tag == 'U') {
-            if (mine != NULL) {
-                if (openmx_env_unset(registry[id].name) != 0) return -1;
-                changed++;
-            }
-        } else if (tag == 'S') {
-            const char *value = buffer + at;
-            const char *end = (const char *)memchr(value, '\0', length - at);
-
-            if (end == NULL) return -1;
-            at = (size_t)(end - buffer) + 1;
-            if (mine == NULL || strcmp(mine, value) != 0) {
-                if (openmx_env_set(registry[id].name, value) != 0) return -1;
-                changed++;
-            }
-        } else {
-            return -1;
+    if (!buffer || !state.initialized) return -1;
+    pthread_mutex_lock(&writer);
+    for (id = 0; id < REGISTRY_COUNT; ++id) {
+        const char *mine = openmx_env_at(id), *value = NULL;
+        if (at >= length) goto done;
+        char tag = buffer[at++];
+        if (!synchronized(id)) {
+            if (tag != 'L') goto done;
+            continue;
         }
+        if (tag == 'S') {
+            value = buffer + at;
+            const char *end = (const char *)memchr(value, '\0', length - at);
+            if (!end) goto done;
+            at = (size_t)(end-buffer)+1;
+        } else if (tag != 'U') goto done;
+        if (mine == value || (mine && value && !strcmp(mine,value))) continue;
+        ids[count] = id;
+        values[count++] = value;
     }
-    return at == length ? changed : -1;
+    if (at == length) rc = publish(values,ids,count);
+done:
+    pthread_mutex_unlock(&writer);
+    return rc;
 }
 
 /* --- diagnostics --------------------------------------------------------------------- */
@@ -570,7 +644,7 @@ size_t openmx_env_unknown(const char *const **names)
 /* 0 when the value does not parse for the registered kind */
 static int value_fits_kind(int id)
 {
-    const Slot *s = &state.slots[id];
+    const Slot *s = &snapshot()->slots[id];
     const char *kind = registry[id].kind;
 
     if (empty(s->value)) return 1;
@@ -597,7 +671,7 @@ void openmx_env_report(FILE *out, int unknown_only)
             for (id = 0; id < REGISTRY_COUNT; id++) {
                 if (value_fits_kind(id)) continue;
                 fprintf(out, "<OpenMX> environment: %s=%s is not a valid %s value; the default applies.\n",
-                        registry[id].name, state.slots[id].value, registry[id].kind);
+                        registry[id].name, snapshot()->slots[id].value, registry[id].kind);
             }
         }
         fflush(out);

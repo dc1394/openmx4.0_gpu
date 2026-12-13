@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* The caller owns node/rank admission and any interprocess GPU lock. Device
- * IDs are CUDA-visible ordinals, must name distinct physical GPUs, and are
+ * IDs are visible device ordinals, must name distinct physical GPUs, and are
  * never inferred from MPI. Inputs and C reside on the caller's current GPU.
  *
  * Return 0: declined BEFORE changing C; call the original single-GPU path.
@@ -63,10 +63,11 @@ void openmx_mgpuGemmLastReport(openmx_mgpu_gemm_report *report);
 /* Release this host thread's cached streams/handles, outside an operation.
  * Device operand/output scratch is always freed before Try returns. */
 void openmx_mgpuGemmRelease(void);
+/* All operations and refinement workspaces must be drained first. */
+void openmx_mgpuGemmReleaseAll(void);
 /* Optional per-thread, nestable host-GEMM sequence. Reuse pinned staging
  * within the existing workspace/host budgets until the outer End. Call only
  * between synchronous Try operations. End also applies on failed sequences. */
-#if !OPENMX_GPU_HIP
 void openmx_mgpuGemmStagingBegin(void);
 void openmx_mgpuGemmStagingEnd(void);
 
@@ -78,14 +79,13 @@ void openmx_mgpuGemmStagingEnd(void);
  * and restore the calling device. A nonzero method result invalidates the
  * private host outputs; release and discard the refinement transaction.
  * Create returns NULL before any host output change when capacity is absent.
- * Release returns nonzero on CUDA cleanup failure. Admission is caller-owned. */
+ * Release returns nonzero on GPU cleanup failure. Admission is caller-owned. */
 void *openmx_mgpuRefineCreate(int ngpu,const int *devices,int n,int is_complex);
 int openmx_mgpuRefineProject(void *workspace,const void *a,const void *x,
                             int end,void *h,void *g);
 int openmx_mgpuRefineUpdate(void *workspace,const void *e,void *x);
 int openmx_mgpuRefineRelease(void *workspace);
 
-#endif
 #ifdef __cplusplus
 }
 #endif

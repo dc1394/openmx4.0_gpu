@@ -1,4 +1,4 @@
-/* Frozen core-hole spinor derivative from 0216ce1d; independent legacy reference. */
+/* Core-hole reference from 0216ce1d with the p-shell j=3/2 y,z destinations corrected. */
 static void reference_dHCH_SO(double* sumx0r, double* sumx0i, double* sumy0r, double* sumy0i, double* sumz0r, double* sumz0i,
     double* sumx1r, double* sumx1i, double* sumy1r, double* sumy1i, double* sumz1r, double* sumz1i,
     double* sumx2r, double* sumx2i, double* sumy2r, double* sumy2i, double* sumz2r, double* sumz2i,
@@ -195,9 +195,9 @@ static void reference_dHCH_SO(double* sumx0r, double* sumx0i, double* sumy0r, do
                         /* imaginary contribution of l+1/2 to off-diagonal up-down matrix */
                         *sumx2i += fugou * (-d32_m12 * OLP1[1][Mc_AN][k][m][L + 1] * OLP1[0][Mj_AN][kl][n][L + 2] + d32_p12 * OLP1[1][Mc_AN][k][m][L + 2] * OLP1[0][Mj_AN][kl][n][L + 1]);
 
-                        *sumx2i += fugou * (-d32_m12 * OLP1[2][Mc_AN][k][m][L + 1] * OLP1[0][Mj_AN][kl][n][L + 2] + d32_p12 * OLP1[2][Mc_AN][k][m][L + 2] * OLP1[0][Mj_AN][kl][n][L + 1]);
+                        *sumy2i += fugou * (-d32_m12 * OLP1[2][Mc_AN][k][m][L + 1] * OLP1[0][Mj_AN][kl][n][L + 2] + d32_p12 * OLP1[2][Mc_AN][k][m][L + 2] * OLP1[0][Mj_AN][kl][n][L + 1]);
 
-                        *sumx2i += fugou * (-d32_m12 * OLP1[3][Mc_AN][k][m][L + 1] * OLP1[0][Mj_AN][kl][n][L + 2] + d32_p12 * OLP1[3][Mc_AN][k][m][L + 2] * OLP1[0][Mj_AN][kl][n][L + 1]);
+                        *sumz2i += fugou * (-d32_m12 * OLP1[3][Mc_AN][k][m][L + 1] * OLP1[0][Mj_AN][kl][n][L + 2] + d32_p12 * OLP1[3][Mc_AN][k][m][L + 2] * OLP1[0][Mj_AN][kl][n][L + 1]);
 
                         /* real contribution of l-1/2 for to off-diagonal up-down matrix */
                         *sumx2r -= fugou * (d12_m12 * OLP1[1][Mc_AN][k][m][L] * OLP1[0][Mj_AN][kl][n][L + 2] - d12_p12 * OLP1[1][Mc_AN][k][m][L + 2] * OLP1[0][Mj_AN][kl][n][L]);

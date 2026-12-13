@@ -1,3 +1,8 @@
+#ifndef OPENMX_INPUTTOOLS_H
+#define OPENMX_INPUTTOOLS_H
+#include <stdio.h>
+int input_string_n(const char *key, char *ret, size_t capacity, const char *defval);
+int input_stringv_n(const char *key, int nret, char **ret, size_t capacity, char **defval);
 int input_open(const  char *fname);
 int input_close();
 int input_cmpstring( char *str,  int *ret, int nvals,  char **strval,  int *ivals);
@@ -16,3 +21,5 @@ int input_errorCount();
 /* the keyword-file stack behind this API, for the io package's block readers */
 typedef struct OpenMXKeywordFiles OpenMXKeywordFiles;
 OpenMXKeywordFiles *input_keyword_files(void);
+
+#endif

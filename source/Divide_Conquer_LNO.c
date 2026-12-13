@@ -7,7 +7,9 @@
   solves through its owner. Neither path changes the MPI decomposition.
 ***********************************************************************/
 
+#include "openmx_gpu_runtime.h"
 #include "openmx_common.h"
+#include "openmx_gpu_topology.h"
 #include "openmx_env.h"
 #include "openmx_mpi_bytes.h"
 #include "openmx_solver_workspace.h"
@@ -517,7 +519,7 @@ static void DCLNO_GPUProxy_Init(DCLNOState *state)
     state->gpu_id = openmx_gpu_map_rank_to_device(
         openmx_gpu_local_rank_noncollective(),
         openmx_gpu_local_size_noncollective(), state->ngpu);
-    color = state->gpu_id;
+    color = openmx_gpu_node_color(state->node_comm,state->gpu_id);
 
     MPI_Comm_split(state->node_comm, color, state->node_rank, &state->gpu_group_comm);
     MPI_Comm_rank(state->gpu_group_comm, &state->gpu_group_rank);
@@ -759,7 +761,7 @@ static void DCLNO_GpuSolver_EnsureMatrixCapacity(DCLNOState *state, int num)
 /* Return a positive value only when the caller is to solve the host
    inputs again on the CPU: a positive INFO (no convergence) or
    DCLNO_RETRY_NO_MEMORY (MAGMA could not allocate its workspace).  Other
-   negative values (rejected arguments) and a successful call with a wrong
+   negative values (rejected arguments) require a diagnostic. A wrong
    eigenpair count are fatal. */
 static int DCLNO_GpuSolver_Eigen(DCLNOState *state, double *d_A, int m, int maxn, double *W)
 {
@@ -776,6 +778,7 @@ static int DCLNO_GpuSolver_Eigen(DCLNOState *state, double *d_A, int m, int maxn
     wait_hipfunc(hipStreamSynchronize(ctx->stream));
 
     info = openmx_magma_dsyevdx_gpu(m, maxn, d_A, W, &mout);
+    if (info == DCLNO_MAGMA_ERR_UNKNOWN) return DCLNO_RETRY_GPU_ERROR;
     if (info == DCLNO_MAGMA_ERR_HOST_ALLOC || info == DCLNO_MAGMA_ERR_DEVICE_ALLOC) {
         fprintf(stderr, "<DC-LNO> MAGMA could not allocate its workspace: info=%d n=%d requested=%d\n",
                 info, m, maxn);
@@ -794,10 +797,8 @@ static int DCLNO_GpuSolver_Eigen(DCLNOState *state, double *d_A, int m, int maxn
         DCLNO_AbortWithMessage(msg);
     }
     if (info > 0) return info;
-    if (mout != maxn) {
-        snprintf(msg, sizeof(msg), "magma_dsyevdx_gpu returned %d eigenpairs in DC-LNO, expected %d.", mout, maxn);
-        DCLNO_AbortWithMessage(msg);
-    }
+    if (mout != maxn) return DCLNO_RETRY_GPU_ERROR;
+    for (int k=0;k<maxn;k++) if (!isfinite(W[k])) return DCLNO_RETRY_GPU_ERROR;
     return 0;
 }
 
@@ -942,14 +943,8 @@ static int DCLNO_GpuSolver_Eigen(DCLNOState *state, double *d_A, int m, int maxn
         DCLNO_AbortWithMessage(msg);
     }
     if (info > 0) return (int)info;
-    if (h_meig != (int64_t)maxn) {
-        char msg[256];
-        snprintf(msg, sizeof(msg),
-                 "DC-LNO cuSOLVER eigensolve returned an invalid eigenvalue count: "
-                 "meig=%lld n=%d requested=%d",
-                 (long long)h_meig, m, maxn);
-        DCLNO_AbortWithMessage(msg);
-    }
+    if (h_meig != (int64_t)maxn) return INT_MAX-1;
+    for (int k=0;k<maxn;k++) if (!isfinite(W[k])) return INT_MAX-1;
     return 0;
 }
 
@@ -1201,7 +1196,7 @@ static int DCLNO_GpuSolverZ_Init(DCLNOState *state)
 
     wait_hipfunc(OpenMX_Resource_StreamCreate(state->resources,&ctx->stream,hipStreamNonBlocking));
     if (OpenMX_Resource_BlasCreate(state->resources,&ctx->hipblas) != HIPBLAS_STATUS_SUCCESS) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         ctx->hipblas = NULL;
         wait_hipfunc(OpenMX_Resource_StreamDestroy(state->resources,ctx->stream));
         ctx->stream = NULL;
@@ -1246,7 +1241,7 @@ static int DCLNO_GpuSolverZ_EnsureMatrixCapacity(DCLNOState *state, int num)
     for (b = 0; b < 4; b++) {
         if (OpenMX_Resource_GpuMalloc(state->resources,(void**)buffers[b],bytes[b]) != hipSuccess) {
             *buffers[b] = NULL;
-            (void)hipGetLastError();
+            openmx_gpu_consume_oom();
             DCLNO_GpuSolverZ_FreeBuffers(state, ctx);
             return 0;
         }
@@ -1361,18 +1356,13 @@ static int DCLNO_GpuSolverZ_Eigen(DCLNOState *state, dcomplex *d_A, int m, int m
         for (k = 0; k < maxn; k++) {
             if (!isfinite(W[k])) return DCLNO_RETRY_GPU_ERROR;
         }
-        if (mout != maxn) {
-            snprintf(msg, sizeof(msg),
-                     "openmx_hipsolver_zheevd_gpu returned %d eigenpairs in DC-LNO (NC), expected %d.",
-                     mout, maxn);
-            DCLNO_AbortWithMessage(msg);
-        }
+        if (mout != maxn) return DCLNO_RETRY_GPU_ERROR;
         return 0;
     }
 
     /* a failure returns before the solver's closing device synchronization */
     (void)hipDeviceSynchronize();
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     if (info == DCLNO_MAGMA_ERR_HOST_ALLOC || info == DCLNO_MAGMA_ERR_DEVICE_ALLOC) return DCLNO_RETRY_NO_MEMORY;
     if ((DCLNO_MAGMA_ERR < info && info < 0) || info == DCLNO_MAGMA_ERR_ILLEGAL_VALUE) {
         snprintf(msg, sizeof(msg),
@@ -1401,7 +1391,7 @@ static int DCLNO_NonColGpuCallFailed(DCLNOState *state, const char *what, int st
                                                               : DCLNO_RETRY_GPU_ERROR;
 
     (void)hipStreamSynchronize(state->gpusolverz_ctx.stream);
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     if (2 <= level_stdout) {
         fprintf(stderr, "<DC-LNO> %s failed in the noncollinear GPU solve: status=%d n=%d requested=%d; "
                 "retrying on CPU.\n", what, status, n, requested);
@@ -1476,7 +1466,7 @@ static void DCLNO_GpuSolverZ_EnsureWorkspace(DCLNOState *state, int m, int maxn)
     }
 }
 
-static void DCLNO_GpuSolverZ_Eigen(DCLNOState *state, dcomplex *d_A, int m, int maxn, double *W)
+static int DCLNO_GpuSolverZ_Eigen(DCLNOState *state, dcomplex *d_A, int m, int maxn, double *W)
 {
     DCLNO_GpuSolverZCtx *ctx = &state->gpusolverz_ctx;
     cusolverEigMode_t  jobz = CUSOLVER_EIG_MODE_VECTOR;
@@ -1501,10 +1491,14 @@ static void DCLNO_GpuSolverZ_Eigen(DCLNOState *state, dcomplex *d_A, int m, int 
                                   cudaMemcpyDeviceToHost, ctx->stream));
     wait_cudafunc(cudaStreamSynchronize(ctx->stream));
 
-    if (info != 0) {
+    if (info < 0) {
         fprintf(stderr, "cusolverDnXsyevdx failed in DC-LNO (NC): info=%d\n", (int)info);
         DCLNO_AbortWithMessage("cusolverDnXsyevdx (complex) failed in Divide_Conquer_LNO.c.");
     }
+    if (info>0) return (int)info;
+    if (h_meig!=(int64_t)maxn) return INT_MAX-1;
+    for (int k=0;k<maxn;k++) if (!isfinite(W[k])) return INT_MAX-1;
+    return 0;
 }
 
 /*
@@ -1514,7 +1508,7 @@ static void DCLNO_GpuSolverZ_Eigen(DCLNOState *state, dcomplex *d_A, int m, int 
    Hamiltonian and stores the back-transformed eigenvectors transposed
    (state-major rows with leading dimension NUM) into Hmat.
 */
-static void DCLNO_Solve_NonCol_GpuSolver(DCLNOState *state, int NUM, int NUMH, int NUM2, int rebuild_s,
+static int DCLNO_Solve_NonCol_GpuSolver(DCLNOState *state, int NUM, int NUMH, int NUM2, int rebuild_s,
 #endif /* OPENMX_GPU_HIP */
                                          const dcomplex *Smat, dcomplex *Hmat, double *ko)
 {
@@ -1522,10 +1516,9 @@ static void DCLNO_Solve_NonCol_GpuSolver(DCLNOState *state, int NUM, int NUMH, i
     OpenMXGpuComplex zone  = OpenMXGpuMakeComplex(1.0, 0.0);
     OpenMXGpuComplex zzero = OpenMXGpuMakeComplex(0.0, 0.0);
     size_t full_bytes;
+    int l, info;
 #if OPENMX_GPU_HIP
-    int l, info, status;
-#else
-    int l;
+    int status;
 #endif
 
     if (NUM <= 0 || NUM2 <= 0 || NUM2 > NUM || 2*NUMH != NUM) {
@@ -1569,7 +1562,11 @@ static void DCLNO_Solve_NonCol_GpuSolver(DCLNOState *state, int NUM, int NUMH, i
         return info;
     }
 #else
-    DCLNO_GpuSolverZ_Eigen(state, ctx->d_tmp, NUMH, NUMH, ko + 1);
+    info = DCLNO_GpuSolverZ_Eigen(state, ctx->d_tmp, NUMH, NUMH, ko + 1);
+    if (info) {
+        if (level_stdout>=2) fprintf(stderr,"DC-LNO (NC): invalid GPU eigenpairs (info=%d), retrying on CPU.\n",info);
+        return info;
+    }
 #endif
 
     for (l = 1; l <= NUMH; l++) {
@@ -1663,16 +1660,21 @@ static void DCLNO_Solve_NonCol_GpuSolver(DCLNOState *state, int NUM, int NUMH, i
                               &zzero, (cuDoubleComplex*)ctx->d_H, NUM,
                               (cuDoubleComplex*)ctx->d_tmp, NUM));
 
-    DCLNO_GpuSolverZ_Eigen(state, ctx->d_tmp, NUM, NUM2, ko + 1);
+    info = DCLNO_GpuSolverZ_Eigen(state, ctx->d_tmp, NUM, NUM2, ko + 1);
+    if (info) {
+        if (level_stdout>=2) fprintf(stderr,"DC-LNO (NC): invalid GPU eigenpairs (info=%d), retrying on CPU.\n",info);
+        return info;
+    }
 
-    /* Hmat(state, basis) = (T * V)^T = V^T * T^T, stored with ld NUM */
-    OpenMXBlasWait(openmx_gemmul8Zgemm(ctx->cublas, CUBLAS_OP_T, CUBLAS_OP_T, NUM2, NUM, NUM, &zone,
+    /* Hmat(state, basis) = (conj(T) * V)^T = V^T * T^H, stored with ld NUM */
+    OpenMXBlasWait(openmx_gemmul8Zgemm(ctx->cublas, CUBLAS_OP_T, CUBLAS_OP_C, NUM2, NUM, NUM, &zone,
                                       (cuDoubleComplex*)ctx->d_tmp, NUM,
                                       (cuDoubleComplex*)ctx->d_S, NUM, &zzero,
                                       (cuDoubleComplex*)ctx->d_H, NUM));
 
     wait_cudafunc(cudaMemcpyAsync(Hmat, ctx->d_H, full_bytes, cudaMemcpyDeviceToHost, ctx->stream));
     wait_cudafunc(cudaStreamSynchronize(ctx->stream));
+    return 0;
 #endif /* OPENMX_GPU_HIP */
 }
 
@@ -3539,8 +3541,9 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   double time5,time6,time7,time8;
   int Eigen_MPI_flag,bcast_flag;
   int use_gpu_accel_nc,use_gpu_task_nc;
+  int gpu_retry_info_nc = 0;
 #if OPENMX_GPU_HIP
-  int gpu_retry_info_nc = 0, gpu_no_memory_nc = 0;
+  int gpu_no_memory_nc = 0;
   int nc_guard_reported = 0;
 #endif
   double sum1,sum2,sum4;
@@ -5019,6 +5022,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
       }
     }
 #else
+    gpu_retry_info_nc = 0;
     use_gpu_task_nc = (use_gpu_accel_nc && Eigen_MPI_flag==0 &&
                        DCLNO_NonColGpuEigenThreshold() <= NUM);
 #endif /* OPENMX_GPU_HIP */
@@ -5034,13 +5038,10 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
         if (NUM<NUM2) NUM2 = NUM;
       }
 
-#if OPENMX_GPU_HIP
       gpu_retry_info_nc = DCLNO_Solve_NonCol_GpuSolver(state, NUM, NUMH, NUM2, LNO_recalc_flag,
                                                        history->BLAS_OLP, BLAS_H, ko);
+#if OPENMX_GPU_HIP
       if (gpu_retry_info_nc == DCLNO_RETRY_NO_MEMORY) gpu_no_memory_nc = 1;
-#else
-      DCLNO_Solve_NonCol_GpuSolver(state, NUM, NUMH, NUM2, LNO_recalc_flag,
-                                   history->BLAS_OLP, BLAS_H, ko);
 #endif
 
       if (measure_time){
@@ -5048,14 +5049,10 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
         time3 += etime - stime;
       }
     }
-#if OPENMX_GPU_HIP
     /* the CPU flow, also the retry of a failed GPU solve: that one left
        BLAS_OLP and BLAS_H as they were, and since the GPU path requires
        Eigen_MPI_flag==0 the eigensolver communicator holds this rank alone */
     if (!use_gpu_task_nc || 0 < gpu_retry_info_nc){
-#else
-    else{
-#endif
 
     /* if (LNO_recalc_flag==1) */
 

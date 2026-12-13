@@ -115,7 +115,8 @@ int worker(void *opaque,int device,int phase)
         if(count>std::numeric_limits<size_t>::max()/width || !w.output[device].allocate(count*width))return 0;
     } else if(phase==OPENMX_GPU_WORKER_EXECUTE) {
         const auto *v=w.input[device];
-        const unsigned blocks=unsigned(count/256+1>65535?65535:count/256+1);
+        const size_t items=w.scatter?size_t(w.entries):count;
+        const unsigned blocks=unsigned(items/256>=65535?65535:items/256+1);
         if(w.scatter) {
             if(OpenMXGpuMemset(w.output[device].get(),0,count*width)!=OPENMX_GPU_SUCCESS)return 0;
             scatter_kernel<<<blocks,256>>>(w.entries,w.format,w.imaginary,size_t(first)*w.rows,size_t(last)*w.rows,
@@ -178,7 +179,9 @@ extern "C" int openmx_gpu_transform(int op,int complex,int rows,int cols,const v
 extern "C" int openmx_gpu_spinor(int n,int real_parts,const void *r11,const void *r22,const void *r12,
     const double *i11,const double *i22,const double *i12,void *out)
 {
-    if(n<1 || n>std::numeric_limits<int>::max()/2 || !out)return 0;
+    if(n<1 || n>std::numeric_limits<int>::max()/2 || !out || !r11 || !r22 || !r12 ||
+       (real_parts && (!i11 || !i22 || !i12)) ||
+       size_t(n)>std::numeric_limits<size_t>::max()/sizeof(Z)/4/size_t(n))return 0;
     Transform w{};w.rows=w.cols=w.ldout=2*n;w.spinor=1;w.real_parts=real_parts;w.complex=1;w.target=out;
     const void *inputs[6]={r11,r22,r12,i11,i22,i12};
     for(int i=0;i<(real_parts?6:3);i++) {w.source[i]=inputs[i];w.bytes[i]=size_t(n)*n*(real_parts?sizeof(double):sizeof(Z));}
@@ -188,6 +191,8 @@ extern "C" int openmx_gpu_scatter(int n,int entries,int format,const int *index,
     const double *values,int phase_count,const double *phase_r,const double *phase_i,int imaginary,void *out)
 {
     if(n<1 || entries<0 || values_count<0 || phase_count<0 || (format!=0 && format!=3 && format!=7))return 0;
+    if(!out || (entries && (!index || !values || !values_count ||
+       (format ? (!phase_r || !phase_i || !phase_count) : values_count<entries))))return 0;
     Transform w{};w.rows=w.cols=w.ldout=n;w.entries=entries;w.format=format;w.imaginary=imaginary;
     w.scatter=1;w.complex=format!=0;w.target=out;
     w.source[0]=index;w.bytes[0]=size_t(entries)*(format?format:1)*sizeof(int);

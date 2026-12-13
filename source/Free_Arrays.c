@@ -1,4 +1,12 @@
 #include "openmx_gpu_backend.h"
+#if !OPENMX_GPU_HOST
+#include "openmx_mgpu_gemm.h"
+#include "openmx_magma_mgpu.h"
+#include "openmx_gpu_views.h"
+#if OPENMX_GPU_CUDA
+#include "openmx_cusolver_compat.h"
+#endif
+#endif
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,8 +22,8 @@
 #include "openmx_core_vna_matrix.h"
 #include "mpi.h"
 
-double complex ******CWF_Coef_NC;
-double complex ***CWF_Guiding_MOs_NC;
+extern double complex ******CWF_Coef_NC;
+extern double complex ***CWF_Guiding_MOs_NC;
 
 
 static void array0(OpenMXCoreContext *core);
@@ -62,6 +70,7 @@ void Free_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
     openmx_magma_release_fp32_workspace();
     openmx_gpusolver_cache_release();
 #endif
+    OpenMX_Release_Density_Exchange();
     openmx_core_grid_clear(core);
   }
 
@@ -74,6 +83,14 @@ void Free_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
     openmx_gemmul8ReportTiming();
 #else
     openmx_gemmul8ReleasePrepared();
+#endif
+#if !OPENMX_GPU_HOST
+    openmx_mgpuGemmReleaseAll();
+#if OPENMX_GPU_CUDA
+    openmx_cusolver_policy_release();
+#endif
+    openmx_gpu_views_release_thread();
+    openmx_magma_mgpu_shutdown();
 #endif
   }
 
@@ -774,7 +791,7 @@ static void array0(OpenMXCoreContext *core)
       if (Energy_Decomposition_flag==1){
 
 	for (i=0; i<SpeciesNum; i++){
-	  for (k=0; k<Max_TGN_EH0; k++){
+	  for (k=0; Arho_EH0_Orb[i][k]; k++){
 	    for (l=0; l<(Spe_MaxL_Basis[i]+1); l++){
 	      free(Arho_EH0_Orb[i][k][l]);
 	    }
@@ -782,7 +799,7 @@ static void array0(OpenMXCoreContext *core)
 	  }
 	  free(Arho_EH0_Orb[i]);
 	}
-	free(Arho_EH0_Orb);
+	free(Arho_EH0_Orb); Arho_EH0_Orb=NULL;
       }
     }
   }
@@ -1716,7 +1733,7 @@ static void array0(OpenMXCoreContext *core)
 
   /* DCLNO or Krylov */
 
-  if ( atomnum<=numprocs && Solver==11 ){
+  if (alloc_first[35]==0 && atomnum<=numprocs && Solver==11){
 
     int numprocs0,numprocs1;
 
@@ -1741,8 +1758,7 @@ static void array0(OpenMXCoreContext *core)
     alloc_first[35] = 1;
   }
 
-  else if (Solver==11){
-
+  else if (alloc_first[35]==0 && Solver==11){
     int numprocs1;
 
     // MPI_Comm_size( MPI_CommWD1_DCLNO[myworld1_DCLNO], &numprocs1);
@@ -1769,78 +1785,79 @@ static void array0(OpenMXCoreContext *core)
     free(COHP_CellB3);
   }
 
-  /* LNAO */
+  /* Input_std owns the unfolding paths for the whole MD run. */
+  if (unfold_abc) {
+    for (i=0; i<3; ++i) free(unfold_abc[i]);
+    free(unfold_abc); unfold_abc=NULL;
+  }
+  free(unfold_origin); unfold_origin=NULL;
+  free(unfold_mapN2n); unfold_mapN2n=NULL;
+  if (unfold_kpoint) {
+    for (i=0; i<=unfold_Nkpoint; ++i) free(unfold_kpoint[i]);
+    free(unfold_kpoint); unfold_kpoint=NULL;
+  }
+  if (unfold_kpoint_name) {
+    for (i=0; i<=unfold_Nkpoint; ++i) free(unfold_kpoint_name[i]);
+    free(unfold_kpoint_name); unfold_kpoint_name=NULL;
+  }
+  free(UnfoldBand_N_perpath); UnfoldBand_N_perpath=NULL;
+  if (UnfoldBand_kpath) {
+    for (i=0; i<=UnfoldBand_Nkpath; ++i) {
+      for (j=0; j<3; ++j) free(UnfoldBand_kpath[i][j]);
+      free(UnfoldBand_kpath[i]);
+    }
+    free(UnfoldBand_kpath); UnfoldBand_kpath=NULL;
+  }
+  if (UnfoldBand_kname) {
+    for (i=0; i<=UnfoldBand_Nkpath; ++i) {
+      for (j=0; j<3; ++j) free(UnfoldBand_kname[i][j]);
+      free(UnfoldBand_kname[i]);
+    }
+    free(UnfoldBand_kname); UnfoldBand_kname=NULL;
+  }
+  UnfoldBand_path_flag=0;
 
-  if (LNAO_calc_flag==1 && alloc_first[38]==0){
-    free(LNAO_Atoms);
+  /* The atom lists are allocated at input, before the first analysis. */
+  free(LNAO_Atoms); LNAO_Atoms=NULL;
+  if (LNBO_Atoms) {
+    for (i=0; i<LNBO_num; ++i) free(LNBO_Atoms[i]);
+    free(LNBO_Atoms); LNBO_Atoms=NULL;
+  }
 
-    for (p=0; p<LNAO_num; p++){
-      for (spin=0; spin<=SpinP_switch; spin++){
+  if (alloc_first[38]==0) {
+    for (p=0; p<LNAO_num; ++p) {
+      for (spin=0; spin<=SpinP_switch; ++spin) {
         free(LNAO_coes[p][spin]);
-      }
-      free(LNAO_coes[p]);
-    }  
-    free(LNAO_coes);
-
-    for (p=0; p<LNAO_num; p++){
-      for (spin=0; spin<=SpinP_switch; spin++){
         free(LNAO_pops[p][spin]);
-      }
-      free(LNAO_pops[p]);
-    }  
-    free(LNAO_pops);
-
-    for (p=0; p<LNAO_num; p++){
-      for (spin=0; spin<=SpinP_switch; spin++){
         free(LNAO_H[p][spin]);
       }
+      free(LNAO_coes[p]);
+      free(LNAO_pops[p]);
       free(LNAO_H[p]);
-    }  
-    free(LNAO_H);
-  }
-
-  /* LNBO */
-
-  if (LNBO_calc_flag==1 && alloc_first[39]==0){
-
-    for (i=0; i<LNBO_num; i++){
-      free(LNBO_Atoms[i]);
     }
-    free(LNBO_Atoms);
-
-    LNBO_coes = (double***)malloc(sizeof(double**)*LNBO_num);
-    for (p=0; p<LNBO_num; p++){
-      LNBO_coes[p] = (double**)malloc(sizeof(double*)*(SpinP_switch+1));
-      for (spin=0; spin<=SpinP_switch; spin++){
-        LNBO_coes[p][spin] = (double*)malloc(sizeof(double)*List_YOUSO[7]*List_YOUSO[7]*4);
-      }
-    }  
-
-    LNBO_pops = (double***)malloc(sizeof(double**)*LNBO_num);
-    for (p=0; p<LNBO_num; p++){
-      LNBO_pops[p] = (double**)malloc(sizeof(double*)*(SpinP_switch+1));
-      for (spin=0; spin<=SpinP_switch; spin++){
-        LNBO_pops[p][spin] = (double*)malloc(sizeof(double)*List_YOUSO[7]*2);
-      }
-    }  
-
-    LNBO_H = (double***)malloc(sizeof(double**)*LNBO_num);
-    for (p=0; p<LNBO_num; p++){
-      LNBO_H[p] = (double**)malloc(sizeof(double*)*(SpinP_switch+1));
-      for (spin=0; spin<=SpinP_switch; spin++){
-        LNBO_H[p][spin] = (double*)malloc(sizeof(double)*List_YOUSO[7]*2);
-      }
-    }  
+    free(LNAO_coes); LNAO_coes=NULL;
+    free(LNAO_pops); LNAO_pops=NULL;
+    free(LNAO_H); LNAO_H=NULL;
+    alloc_first[38]=1;
   }
 
-  if (XC_switch==4){
-
-    free(SVals_Coulomb);
-    free(SVecs_U_Coulomb);
-    free(SVecs_V_Coulomb);
-    free(qgrid_Rec_Coulomb);
+  if (alloc_first[39]==0) {
+    for (p=0; p<LNBO_num; ++p) {
+      for (spin=0; spin<=SpinP_switch; ++spin) {
+        free(LNBO_coes[p][spin]);
+        free(LNBO_pops[p][spin]);
+        free(LNBO_H[p][spin]);
+      }
+      free(LNBO_coes[p]);
+      free(LNBO_pops[p]);
+      free(LNBO_H[p]);
+    }
+    free(LNBO_coes); LNBO_coes=NULL;
+    free(LNBO_pops); LNBO_pops=NULL;
+    free(LNBO_H); LNBO_H=NULL;
+    alloc_first[39]=1;
   }
-  
+
   openmx_core_species_release(core);
   SpeName=NULL;
   SpeBasis=NULL;

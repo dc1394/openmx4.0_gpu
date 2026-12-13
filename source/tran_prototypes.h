@@ -394,7 +394,7 @@ void TRAN_Distribute_Node_Idx(
 
 
 /* TRAN_Input_std.c  */
-void TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
+int TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
   MPI_Comm comm1, 
   int Solver,           
   int SpinP_switch,  
@@ -406,7 +406,7 @@ void TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
 , const OpenMXElectronicViews *electronic);
 
 /* TRAN_Input_std_Atoms.c  */
-void TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver );
+int TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver );
 
 
 

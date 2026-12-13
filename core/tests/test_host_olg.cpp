@@ -161,7 +161,19 @@ void invalid() {
   OpenMXOlgNeighbours missing=arrays;missing.cell=nullptr;
   require(!openmx_core_olg_intersect_lists(&lists,&missing,10,out.data(),OPENMX_GRID_SCALAR),"lists: missing cells accepted");
   require(!openmx_core_olg_intersect_lists(&lists,&arrays,10,nullptr,OPENMX_GRID_SCALAR),"lists: missing output accepted");
+  broken=lists;broken.cells=0;
+  require(!openmx_core_olg_intersect_lists(&broken,&arrays,10,out.data(),OPENMX_GRID_SCALAR),"empty cell table accepted");
   std::vector<int> map(64,-1);
+  for(int mode:modes()) {
+    for(int bad:{-1,lists.cells}) {
+      auto q=c.queries[0];q.cell=bad;cl[9]=bad;
+      require(!openmx_core_olg_intersect(&lists,&q,1,out.data(),mode),"invalid cell accepted");
+      require(!openmx_core_olg_intersect_lists(&lists,&arrays,10,out.data(),mode),"invalid array cell accepted");
+    }
+    cl[9]=0;map[0]=lists.nc;
+    require(!openmx_core_olg_intersect_map(&lists,&arrays,map.data(),64,10,out.data(),mode),"out-of-range map entry accepted");
+    map[0]=-1;
+  }
   require(!openmx_core_olg_map_fill(&lists,map.data(),64,99),"map: unknown mode accepted");
   require(!openmx_core_olg_map_fill(&lists,map.data(),size_t(c.grid.back()),OPENMX_GRID_SCALAR),"map: short extent accepted");
   for(int v:map)require(v==-1,"a refused map_fill wrote the map");

@@ -11,8 +11,10 @@
 
 ***********************************************************************/
 
+#include "openmx_gpu_runtime.h"
 #include "mpi.h"
 #include "openmx_common.h"
+#include "openmx_gpu_topology.h"
 #include "openmx_env.h"
 #include "openmx_core_native_resources.h"
 #include "openmx_grid_device_scope.h"
@@ -378,9 +380,7 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
   double *****CntOLP=electronic->CntOLP;
   double *****HCH=electronic->HCH;
   double *****H_Hub=electronic->H_Hub;
-#if !OPENMX_GPU_HIP
   double *****H_XMCD=electronic->H_XMCD;
-#endif
   double *****OLP=electronic->OLP;
   double *****iCntHNL=electronic->iCntHNL;
   double *****iHNL=electronic->iHNL;
@@ -519,13 +519,9 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
 
                         /* Effective Hubbard Hamiltonain --- added by MJ */
 
-#if OPENMX_GPU_HIP
-                        if ((Hub_U_switch == 1 || 1 <= Constraint_NCS_switch) && F_U_flag == 1 && 2 <= SCF_iter) {
-#else
                         if ((Hub_U_switch == 1 || 1 <= Constraint_NCS_switch ||
                              Zeeman_NCS_switch == 1 || Zeeman_NCO_switch == 1) &&
                             F_U_flag == 1 && 2 <= SCF_iter) {
-#endif
                             H[0][Mc_AN][h_AN][i][j] += H_Hub[0][Mc_AN][h_AN][i][j];
                             H[1][Mc_AN][h_AN][i][j] += H_Hub[1][Mc_AN][h_AN][i][j];
                             H[2][Mc_AN][h_AN][i][j] += H_Hub[2][Mc_AN][h_AN][i][j];
@@ -538,14 +534,12 @@ double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridW
                             H[1][Mc_AN][h_AN][i][j] += HCH[1][Mc_AN][h_AN][i][j];
                             H[2][Mc_AN][h_AN][i][j] += HCH[2][Mc_AN][h_AN][i][j];
                         }
-#if !OPENMX_GPU_HIP
                         if (xmcd_calc == 1) {
                             H[0][Mc_AN][h_AN][i][j] += H_XMCD[0][Mc_AN][h_AN][i][j];
                             H[1][Mc_AN][h_AN][i][j] += H_XMCD[1][Mc_AN][h_AN][i][j];
                             H[2][Mc_AN][h_AN][i][j] += H_XMCD[2][Mc_AN][h_AN][i][j];
                             H[3][Mc_AN][h_AN][i][j] += H_XMCD[3][Mc_AN][h_AN][i][j];
                         }
-#endif
                     }
                 }
             }
@@ -954,7 +948,7 @@ static size_t SetH_OTF_StageBytes(int spin_count)
    tiles: the arena this rank allocates against its free memory less the
    allocation's reserve (SetH_OTF_LockedAlloc). Zero need: no device path
    of its own. */
-static void SetH_stage_figures(size_t table_need, size_t table_budget, int Cnt_kind,
+static void SetH_stage_figures_Hip(size_t table_need, size_t table_budget, int Cnt_kind,
                                size_t *need_bytes, size_t *budget_bytes)
 {
     const int spin_count = (SpinP_switch == 3) ? 4 : (SpinP_switch + 1);
@@ -965,8 +959,8 @@ static void SetH_stage_figures(size_t table_need, size_t table_budget, int Cnt_k
     *budget_bytes = table_budget;
     if (Cnt_kind != 0 || Matomnum <= 0 || !Set_Hamiltonian_OTF_Enabled() ||
         !Set_Hamiltonian_MatrixElements_OpenMP_Enabled() || !Set_Hamiltonian_OTF_Rank_Selected()) return;
-    if (hipMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
-        (void)hipGetLastError();
+    if (OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
+        openmx_gpu_consume_oom();
         return;
     }
     {
@@ -1002,7 +996,7 @@ static void SetH_host_ranges(OpenMXGridWorkspace *grid, int Cnt_kind, const Open
    of the plan. The on-the-fly tiles: the target workspace the plan keeps
    for a rank outside the wave against the share the on-the-fly admission
    computes. Zero need: the rank requests no device work. */
-static void SetH_stage_figures(const SetHamiltonianGpuTurnPlan *plan, size_t required_bytes, int Cnt_kind, int myid,
+static void SetH_stage_figures_Cuda(const SetHamiltonianGpuTurnPlan *plan, size_t required_bytes, int Cnt_kind, int myid,
                                size_t *need_bytes, size_t *budget_bytes)
 {
     const size_t otf_need = Set_Hamiltonian_OTF_ShareTarget(Cnt_kind, myid);
@@ -1038,11 +1032,11 @@ void Calc_MatrixElements_dVH_Vxc_VNA(OpenMXHamiltonianGpuState *hamiltonian_stat
         if(any_device) {
             /* The stage vote (every rank: any_device is reduced), with the
                figures of the device path this rank can take in the fewer
-               pieces (SetH_stage_figures). After a host decision every rank
+               pieces (SetH_stage_figures_Hip). After a host decision every rank
                takes the host SIMD quadrature below, without the tables, the
                tiles or the recovery. */
             size_t need=0,budget=0;
-            SetH_stage_figures(table_need,table_budget,Cnt_kind,&need,&budget);
+            SetH_stage_figures_Hip(table_need,table_budget,Cnt_kind,&need,&budget);
             stage_on_host=OpenMX_HostSimdStageOnHost("Set_Hamiltonian",need,budget);
             stage_voted=1;
         }
@@ -1136,11 +1130,11 @@ static size_t Set_Hamiltonian_Base_OpenMP_DeviceBytes(int SCF_iter, int myid)
                                                      "matrix-elements OpenACC path", myid);
             /* The stage vote (every rank: any_request is the same everywhere),
                with the figures of the device path this rank can take in the
-               fewer pieces (SetH_stage_figures). After a host decision every
+               fewer pieces (SetH_stage_figures_Cuda). After a host decision every
                rank takes the host SIMD quadrature below, without the waves,
                the tiles or the recovery. */
             size_t need = 0, budget = 0;
-            SetH_stage_figures(&plan, required_bytes, Cnt_kind, myid, &need, &budget);
+            SetH_stage_figures_Cuda(&plan, required_bytes, Cnt_kind, myid, &need, &budget);
             stage_on_host = OpenMX_HostSimdStageOnHost("Set_Hamiltonian", need, budget);
             stage_voted = 1;
         }
@@ -1596,7 +1590,7 @@ static int SetH_Base_worker(void *opaque,int worker,int phase)
         if (!openmx_gpu_read_view(&w->input[worker][6],w->hvnabuf,(w->use_vna ? w->total_mat : 1)*sizeof(double))) return 0;
         if (!openmx_gpu_read_view(&w->input[worker][7],w->hhubbuf,(w->add_hub ? w->total_h : 1)*sizeof(double))) return 0;
         if (!openmx_gpu_read_view(&w->input[worker][8],w->hchbuf,(w->add_hch ? w->total_h : 1)*sizeof(double))) return 0;
-        if (cudaMalloc((void**)&w->output[worker],(last-first)*sizeof(double))!=cudaSuccess) return 0;
+        if (OpenMXGpuMalloc((void**)&w->output[worker],(last-first)*sizeof(double))!=cudaSuccess) return 0;
     } else if (phase==OPENMX_GPU_WORKER_EXECUTE) {
     const int pair_count=w->pair_count;
     const int spin_count=w->spin_count;

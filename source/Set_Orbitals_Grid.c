@@ -11,6 +11,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <time.h>
 #include <math.h>
@@ -131,21 +132,10 @@ static void *SOG_arena_try(size_t bytes)
 #if OPENMX_GPU_HIP
   void *arena = NULL;
 
-  if (hipMalloc(&arena, bytes) != hipSuccess) arena = NULL;
-  if (arena == NULL) {
-    /* once more after the frees still in flight */
-    (void)hipGetLastError();
-    if (hipDeviceSynchronize() == hipSuccess) (void)0;
-    if (hipMalloc(&arena, bytes) != hipSuccess) arena = NULL;
-    /* the failure is this caller's: a later launch check must not see it */
-    if (arena == NULL) (void)hipGetLastError();
-  }
-  return arena;
-}
-
-#include "openmx_orbital_tables_hip.h"
-
-#pragma omp declare target
+  hipError_t status = OpenMXGpuMalloc(&arena,bytes);
+  if (status==hipErrorOutOfMemory && hipDeviceSynchronize()==hipSuccess)
+    status = OpenMXGpuMalloc(&arena,bytes);
+  if (status!=hipSuccess) return NULL;
 #else
   void *arena = acc_malloc(bytes);
 
@@ -154,9 +144,14 @@ static void *SOG_arena_try(size_t bytes)
     if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
     arena = acc_malloc(bytes);
   }
+#endif
   return arena;
 }
 
+#if OPENMX_GPU_HIP
+#include "openmx_orbital_tables_hip.h"
+#pragma omp declare target
+#else
 /* The orbitals of species wan at the grid point (GNc, cell GRc) about the
    atom at (gx, gy, gz) shifted by (ax, ay, az): a verbatim transcription
    of the inlined Get_Orbitals of the host loops below (keep the two in
@@ -677,7 +672,6 @@ static int SOG_host_rows(const OpenMXAtomicViews *atomic,const SOG_CapacityParam
   return ok;
 }
 
-#if OPENMX_GPU_HIP
 /* Failed owner staging is retried as independent point tiles. The radial
    tables are small, immutable lookups; no complete rank orbital table is
    replicated on a helper GPU or sent to another node. A pending rank first
@@ -689,11 +683,8 @@ static int SOG_capacity_recover(const OpenMXAtomicViews *atomic, int done,int ra
 {
   int pending=requested && !done,any=0;MPI_Allreduce(&pending,&any,1,MPI_INT,MPI_MAX,mpi_comm_level1);
   if (!any) return done;
-#else
-static int SOG_capacity_recover(const OpenMXAtomicViews *atomic, int done,int rank)
-{
-  int pending=!done,any=0;MPI_Allreduce(&pending,&any,1,MPI_INT,MPI_MAX,mpi_comm_level1);
-  if (!any) return done;
+#if !OPENMX_GPU_HIP
+  (void)host;
   if (pending && !gpu_rank_device_usable()) OpenMX_HostSimdReport("<Set_Orbitals_Grid> capacity points:");
 #endif
   SOG_CapacityParameters p={0};p.ng23=Ngrid2*Ngrid3;p.ng3=Ngrid3;
@@ -776,25 +767,18 @@ static int SOG_capacity_recover(const OpenMXAtomicViews *atomic, int done,int ra
     t.view[7]=(OpenMXGpuTaskView){maxl,maxl?(size_t)SpeciesNum*sizeof(int):0,0};
     t.view[8]=(OpenMXGpuTaskView){nb,nb?(size_t)SpeciesNum*(SOG_L0MAX+1)*sizeof(int):0,0};
     t.view[9]=(OpenMXGpuTaskView){out,0,(size_t)p.max_no*sizeof(float)};
-#if OPENMX_GPU_HIP
-    openmx_gpu_task_execute(mpi_comm_level1,&t,1,"orbital-capacity");
+    openmx_gpu_task_execute(mpi_comm_level1,&t,openmx_gpu_run_enabled(),"orbital-capacity");
     for(size_t i=0;i<t.count;i++)for(int j=0;j<points[i].no;j++)destination[i][j]=out[i*(size_t)p.max_no+j];
   }
   free(rvo);free(rwbo);free(mesh);free(maxl);free(nb);free(rv);free(rwf);free(translations);free(points);free(destination);free(out);
   return done || (pending && ready);
 }
-#else
-    openmx_gpu_task_execute(mpi_comm_level1,&t,openmx_gpu_run_enabled(),"orbital-capacity");
-    for(size_t i=0;i<t.count;i++)for(int j=0;j<points[i].no;j++)destination[i][j]=out[i*(size_t)p.max_no+j];
-  }
-  free(rvo);free(rwbo);free(mesh);free(maxl);free(nb);free(rv);free(rwf);free(translations);free(points);free(destination);free(out);
-  return done || ready;
-}
 
+#if !OPENMX_GPU_HIP
 /* The device working set of Set_Orbitals_Grid_GPU_Part on atoms [first,last)
    of this rank: its single arena claim (the per-atom staging maxima and the
    PAO tables; keep in sync with the layout there). */
-static size_t SOG_device_need(const OpenMXAtomicViews *atomic,int first,int last,int myid)
+static size_t SOG_device_need_Cuda(const OpenMXAtomicViews *atomic,int first,int last,int myid)
 {
   size_t max_pts=0,max_chi=0,max_fpts=0,max_fchi=0,rv_cnt=0,rwf_cnt=0,pos=0,cnt;
   int npair_cap=0;
@@ -809,6 +793,7 @@ static size_t SOG_device_need(const OpenMXAtomicViews *atomic,int first,int last
     for (int h_AN=0;h_AN<=FNAN[Gc_AN];h_AN++) {
       const int Gh_AN=natn[Gc_AN][h_AN];
       if (G2ID[Gh_AN]!=myid && 0<NumOLG[Mc_AN][h_AN]) {
+        if ((size_t)NumOLG[Mc_AN][h_AN]>(size_t)INT_MAX-fpts) return SIZE_MAX;
         fpts+=(size_t)NumOLG[Mc_AN][h_AN];
         fchi+=(size_t)NumOLG[Mc_AN][h_AN]*(size_t)atomic->species.orbitals[WhatSpecies[Gh_AN]];
         npair++;
@@ -844,7 +829,7 @@ static size_t SOG_device_need(const OpenMXAtomicViews *atomic,int first,int last
   return pos;
 }
 
-static int Set_Orbitals_Grid_GPU(const OpenMXAtomicViews *atomic)
+static int SOG_CudaTable(const OpenMXAtomicViews *atomic)
 {
   SOG_TableWork work;
   work.atomic=atomic;
@@ -857,12 +842,12 @@ static int Set_Orbitals_Grid_GPU(const OpenMXAtomicViews *atomic)
      the host SIMD path. A device that holds it keeps the device part, and
      under the legacy policy a usable device always does (old routes). */
   const int host=OpenMX_HostSimdStageOnHost("Set_Orbitals_Grid",
-      SOG_device_need(atomic,1,Matomnum+1,work.myid),OpenMX_HostSimdDeviceBudget(0));
+      SOG_device_need_Cuda(atomic,1,Matomnum+1,work.myid),OpenMX_HostSimdDeviceBudget(0));
   if ((!host || OpenMX_HostSimdMode()==OPENMX_HOST_SIMD_LEGACY) && !openmx_gpu_capacity_test_recovery() && gpu_rank_device_usable()) {
     if (work.workers.count<=1) done=Set_Orbitals_Grid_GPU_Part(atomic, 1,Matomnum+1,work.myid);
     else done=openmx_gpu_workers_run(&work.workers,SOG_table_worker,&work,"orbital-tables");
   }
-  return SOG_capacity_recover(atomic, done,work.myid);
+  return SOG_capacity_recover(atomic, done,work.myid,1,0);
 }
 
 #include "openmx_orbital_tiles_cuda.h"
@@ -922,20 +907,22 @@ double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrb
   const int legacy=OpenMX_HostSimdMode()==OPENMX_HOST_SIMD_LEGACY;
   int orbital_done=0,host=0;
   if (rows_requested) {
-    host=OpenMX_HostSimdStageOnHost("Set_Orbitals_Grid",SOG_device_need(atomic,myid),OpenMX_HostSimdDeviceBudget(0));
+    host=OpenMX_HostSimdStageOnHost("Set_Orbitals_Grid",SOG_device_need_Hip(atomic,myid),OpenMX_HostSimdDeviceBudget(0));
     if (!host || legacy) orbital_done=!(openmx_gpu_capacity_test_recovery() || openmx_gpu_workers_requested()) && SOG_gpu_eligible(Cnt_kind) && Set_Orbitals_Grid_GPU(orbital_state, atomic);
   }
   if (orbital_done && OTF_Orbitals_DoubleFloat(orbital_state))
     openmx_fp32_note_use(OPENMX_FP32_CACHED_ORBITALS);
-  if (SOG_capacity_recover(atomic, orbital_done,myid,legacy?SOG_gpu_requested(Cnt_kind):rows_requested,host)) {
+  const int completed=SOG_capacity_recover(atomic,orbital_done,myid,
+                                            legacy ? SOG_gpu_requested(Cnt_kind) : rows_requested,host);
 #else
   /* device fast path; on any ineligibility or allocation failure the
      untouched host loops below produce the same values */
   int rows_requested=SOG_rows_requested(Cnt_kind);
   MPI_Allreduce(MPI_IN_PLACE,&rows_requested,1,MPI_INT,MPI_MIN,mpi_comm_level1);
-  if (rows_requested && (openmx_gpu_run_enabled() ? Set_Orbitals_Grid_GPU(atomic)
-                                                  : SOG_capacity_recover(atomic,0,myid))) {
-#endif /* OPENMX_GPU_HIP */
+  const int completed=rows_requested && (openmx_gpu_run_enabled() ? SOG_CudaTable(atomic)
+                                                                 : SOG_capacity_recover(atomic,0,myid,1,0));
+#endif
+  if (completed) {
     dtime(&TEtime);
     return TEtime - TStime;
   }

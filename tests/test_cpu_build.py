@@ -26,6 +26,19 @@ class CPUBuildTest(unittest.TestCase):
         self.assertEqual(len(manifest['sources']), len(set(manifest['sources'])))
 
     @unittest.skipUnless(shutil.which('c++'), 'ordinary C++ compiler required')
+    def test_lexer_handles_callbacks_comments_and_function_try_blocks(self):
+        sample = """
+          // extern "C" int ghost(int n) {}
+          extern "C" int declared(int x);
+          extern "C" int example(int (*cb)(int /* ) */), int i)
+          noexcept try { return cb(i); } catch (...) { return 1; }
+          extern "C" int openmx_mgpuRefineRelease(void *state) { return 0; }
+        """
+        symbols = list(adapter.exports(sample))
+        self.assertEqual([s[1] for s in symbols], ['example', 'openmx_mgpuRefineRelease'])
+        self.assertEqual(symbols[-1][2], ['void', '*', 'state'])
+        self.assertIn('noexcept', symbols[0][3])
+
     def test_device_operations_decline_without_changing_cpu_output(self):
         manifest = adapter.application_sources(ROOT / 'source')
         hamiltonian = native_source(ROOT / 'source/Set_Hamiltonian.c')
@@ -45,6 +58,11 @@ void *Set_Hamiltonian_Cuda_StreamCreate(size_t,size_t,const double*);
 }
 template<class... A> int decline(int(*function)(A...)) { return function(A{}...); }
 int main() {
+  int calls=0;
+  assert(cudaSetDevice(calls++)==cudaErrorNoDevice && calls==1);
+  acc_wait_all();
+  acc_update_self(nullptr, calls++);
+  assert(calls==2);
   int devices=7;assert(cudaGetDeviceCount(&devices)==cudaSuccess && devices==0);
   void *p=reinterpret_cast<void*>(1);
   assert(cudaMalloc(&p,1024)!=cudaSuccess && p==nullptr);

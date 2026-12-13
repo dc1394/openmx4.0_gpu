@@ -633,7 +633,7 @@ static int SetNonlocal_CalcDSNL_Part(int *used_gpu, const OpenMXAtomicViews *ato
                                                                                     "GPU SphB chunk"));
       need = pos;
     }
-    if (OpenMX_HostSimdStageOnHost("Set_Nonlocal: DS_NL",need,OpenMX_HostSimdDeviceBudget(0))) {
+    if (OpenMX_HostSimdStageOnHost("Set_Nonlocal: DS_NL",need,OpenMX_HostSimdDeviceBudget(0)/(size_t)openmx_gpu_device_sharing())) {
       device_ok = 0;
       goto cleanup;
     }

@@ -204,7 +204,7 @@ void Exact_Exchange_Collect_Gamma(OpenMXExactExchangeState *state, int spin, int
    weight: the real part is the contribution of both. Does nothing outside a
    collection. */
 void Exact_Exchange_Collect_K(OpenMXExactExchangeState *state, int spin, double k1, double k2, double k3,
-    double weight_sum, int basis_count, int state_count, int stride, const double *vectors,
+    double weight_sum, int basis_count, int state_count, int stride, const dcomplex *vectors,
     const double *amplitude);
 
 /* Ends the collection: sums the contributions of the processes, after which
@@ -379,7 +379,7 @@ void Exact_Exchange_Add_Cluster_Hs(OpenMXExactExchangeState *state, int spin, in
    is formed first and then added to Hs. Only when the memory for that
    array is short do the terms go to Hs one at a time. */
 void Exact_Exchange_Add_Band_Hs(OpenMXExactExchangeState *state, int spin, double k1, double k2, double k3,
-    int n, double *Hs, int na_rows, int na_cols, int nblk, int np_rows, int np_cols, int my_prow, int my_pcol);
+    int n, dcomplex *Hs, int na_rows, int na_cols, int nblk, int np_rows, int np_cols, int my_prow, int my_pcol);
 
 /* A solver that keeps its dense Hamiltonian on a device builds the matrix
    to add with the two functions above in a buffer of the host (one process

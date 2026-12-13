@@ -173,6 +173,16 @@ template<class T> void split() {
       }
     }
     std::vector<double> seconds(size_t(atoms)+1,0.0);
+    if(sequential && atoms==1 && threads==3) {
+      // One validation failure must poison this reduction only. No participant
+      // can wait at a barrier since workers can be invoked sequentially.
+      for(size_t t=0;t<threads;t++) {
+        pairs[1].atom=t==1?-1:1;
+        const int ok=openmx_core_grid_density_worker(w,t,threads,seconds.data(),split_clock,error,sizeof(error));
+        require(bool(ok)==(t==0),"partial density failure not propagated");
+      }
+      require(seconds[1]==0,"failed calculation published a partial timing");
+    }
     for(int call=1;call<=2;call++) {
       if(sequential) {
         openmx::test::fail_allocation_after(0);

@@ -14,7 +14,7 @@ void clear_caches(){
     openmx_gemmul8ReleasePrepared();
 #endif
     openmx_gemmul8ReleaseWorkspaces();
-    decltype(g_workspaces) empty;g_workspaces.swap(empty);
+    std::remove_reference_t<decltype(g_workspaces)> empty;g_workspaces.swap(empty);
 }
 int normal(void **out){
     WorkspaceReport report;
@@ -130,7 +130,7 @@ void prepared_matrices(){
         Prepared scoped;check(scoped.buffer.allocate(32),"scoped prepared allocation failed");trace.current=0;
     }
     check(!live && trace.current==0,"scoped prepared storage leaked");
-    decltype(g_prepared) empty;g_prepared.swap(empty);const long heap=openmx::test::live_allocations();
+    std::remove_reference_t<decltype(g_prepared)> empty;g_prepared.swap(empty);const long heap=openmx::test::live_allocations();
     openmx::test::fail_allocation_after(0);Prepared *failed=ensure_prepared(key,64);openmx::test::fail_allocation_after(-1);
     check(!failed && !live && openmx::test::live_allocations()==heap,"prepared metadata OOM escaped or leaked");
     reset(0);std::cout<<"PASS: prepared reuse/version/growth, failed free/retry, per-device cleanup, scoped destruction and metadata OOM\n";

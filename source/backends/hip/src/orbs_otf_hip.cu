@@ -11,6 +11,7 @@
   The pragma below keeps that when the flag is lost (hipcc's default,
   fast-honor-pragmas, honors it).
 ***********************************************************************/
+#include "openmx_gpu_runtime.h"
 #include <hip/hip_runtime.h>
 
 #include <cmath>
@@ -725,7 +726,7 @@ int otf_launch(OpenMXOrbitalGpuState *orbital_state, bool double_float, void *st
     if (ychunks > cap) ychunks = cap;
   }
   /* a failure left behind by an earlier call is not this launch's */
-  (void)hipGetLastError();
+  openmx_gpu_consume_oom();
   if (double_float)
     hipLaunchKernelGGL((otf_eval_kernel<true, Gather>), dim3((unsigned)count, ychunks), dim3(kThreads), 0,
                        (hipStream_t)stream, t, count, atoms, npts, idx_off, out_off, sph_off, idx, gla, cla, out, potential);
@@ -852,15 +853,15 @@ extern "C" int OTF_Orbitals_Upload(OpenMXOrbitalGpuState *orbital_state, const O
     o_spl = arena_off(&pos, sizeof(float) * spl.size());
   }
   int device=-1;
-  if (hipGetDevice(&device)!=hipSuccess || hipMalloc(&arena, pos) != hipSuccess) {
-    (void)hipGetLastError();
+  if (hipGetDevice(&device)!=hipSuccess || OpenMXGpuMalloc(&arena, pos) != hipSuccess) {
+    openmx_gpu_consume_oom();
     return 0;
   }
   std::unique_ptr<unsigned char,ArenaDeleter> pending(arena,ArenaDeleter{device});
 #define OTF_COPY(off, src, bytes)                                                                        \
   do {                                                                                                   \
     if (hipMemcpy(arena + (off), (src), (bytes), hipMemcpyHostToDevice) != hipSuccess) {                \
-      (void)hipGetLastError();                                                                           \
+      openmx_gpu_consume_oom();                                                                           \
       return 0;                                                                                          \
     }                                                                                                    \
   } while (0)

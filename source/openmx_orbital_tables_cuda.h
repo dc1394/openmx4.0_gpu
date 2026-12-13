@@ -281,6 +281,8 @@ static int Set_Orbitals_Grid_GPU_Part(const OpenMXAtomicViews *atomic, int first
       Gh_AN = natn[Gc_AN][h_AN];
       if (G2ID[Gh_AN] != myid && 0 < NumOLG[Mc_AN][h_AN]) {
         NO1 = atomic->species.orbitals[WhatSpecies[Gh_AN]];
+        /* Per-pair point offsets and the evaluation count use the int ABI. */
+        if ((size_t)NumOLG[Mc_AN][h_AN]>(size_t)INT_MAX-fpts) return 0;
         fpts += (size_t)NumOLG[Mc_AN][h_AN];
         fchi += (size_t)NumOLG[Mc_AN][h_AN] * (size_t)NO1;
         npair++;

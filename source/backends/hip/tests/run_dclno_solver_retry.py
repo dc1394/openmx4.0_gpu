@@ -7,7 +7,7 @@ openmx_magma_dsyevdx_gpu (the AMD port of the NVIDIA test of the same name,
 whose stubs are cuSOLVER's).  The stubs inject MAGMA results:
   1 INFO > 0 (no convergence)            -> CPU retry
   2 INFO < 0 (rejected argument)         -> fatal
-  3 a wrong eigenpair count              -> fatal
+  3 a wrong eigenpair count              -> CPU retry
   4 MAGMA_ERR_DEVICE_ALLOC (-113)        -> CPU retry (no device memory)
   5 MAGMA_ERR_HOST_ALLOC (-112)          -> CPU retry
   6 another MAGMA error (-116, e.g. a failed magma_init) -> fatal, reported
@@ -240,7 +240,7 @@ static void expect_fatal(int n, int k, double *s, double *h, double *ko, int kin
     if (kind == 3) CHECK(strstr(fatal_message, "eigenpairs") != NULL);
 }
 
-static int retried(int kind) { return kind == 1 || kind == 4 || kind == 5; }
+static int retried(int kind) { return kind == 1 || (kind >= 3 && kind <= 6); }
 
 static void run_case(int n, int k, int stage, int kind)
 {
@@ -267,7 +267,7 @@ static void run_case(int n, int k, int stage, int kind)
         int info = DCLNO_Solve_Col_GpuSolver(n, k, s, h, ko);
         CHECK(memcmp(s, s0, (size_t)n*n*sizeof(double)) == 0);
         if (kind) {
-            CHECK(info == (kind == 1 ? 122 : DCLNO_RETRY_NO_MEMORY) && solver_calls == stage);
+            CHECK(info == (kind == 1 ? 122 : (kind==3 || kind==6) ? DCLNO_RETRY_GPU_ERROR : DCLNO_RETRY_NO_MEMORY) && solver_calls == stage);
             CHECK(memcmp(h, h0, (size_t)n*n*sizeof(double)) == 0);
             /* the caller solves the complete generalized problem again on
                its CPU scratch from the untouched inputs */
@@ -320,7 +320,7 @@ int main(void)
 
 def make_harness(source):
     macros = ["DCLNO_MAGMA_ERR_HOST_ALLOC", "DCLNO_MAGMA_ERR_DEVICE_ALLOC", "DCLNO_RETRY_NO_MEMORY",
-              "DCLNO_RETRY_GPU_ERROR", "DCLNO_MAGMA_ERR", "DCLNO_MAGMA_ERR_ILLEGAL_VALUE"]
+              "DCLNO_RETRY_GPU_ERROR", "DCLNO_MAGMA_ERR", "DCLNO_MAGMA_ERR_ILLEGAL_VALUE", "DCLNO_MAGMA_ERR_UNKNOWN"]
     names = ["DCLNO_CheckedArrayBytes", "DCLNO_CheckedMulCount", "DCLNO_MallocArray",
              "DCLNO_CopyPackedEigvecsToC", "DCLNO_Eigen_lapack_d_reuse"]
     state = "typedef struct {double r,i;} dcomplex; typedef void OpenMXNativeResources; typedef int MPI_Comm; typedef struct OpenMXDCLNOState OpenMXDCLNOState;\n"

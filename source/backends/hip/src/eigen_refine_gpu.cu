@@ -62,6 +62,11 @@
 #include <mpi.h>
 
 #include <algorithm>
+#include <mutex>
+#include <atomic>
+
+extern "C" int openmx_gpu_zheevd_phase_in(void *,int,hipStream_t);
+extern "C" int openmx_gpu_eigen_check(int,int,void *,int,int,const double *,int *,hipStream_t);
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -405,10 +410,29 @@ __global__ void k_check_orthogonality(const double *__restrict__ b2, double *out
 /* ------------------------------------------------------------------ */
 /* the module's hipSOLVER handle (FP32 full solve, device Rayleigh-Ritz) */
 
+/* hipSOLVER handles retain their stream and device. Hold the lock through
+   the last stream consumer, not just the call to SetStream. */
+std::mutex solver_mutex;
 hipsolverDnHandle_t g_solver = nullptr;
+int solver_device = -1;
+
+void release_solver_locked(int current)
+{
+    if (!g_solver) return;
+    if (current!=solver_device) refine_check(hipSetDevice(solver_device),"select solver device");
+    if (hipsolverDnDestroy(g_solver)!=HIPSOLVER_STATUS_SUCCESS)
+        openmx_gpu_fatal("Cannot destroy hipSOLVER handle",__FILE__,__LINE__);
+    g_solver=nullptr;
+    if (current!=solver_device) refine_check(hipSetDevice(current),"restore solver device");
+    solver_device=-1;
+}
 
 hipsolverDnHandle_t refine_solver(hipStream_t stream)
 {
+    int current;
+    if (hipGetDevice(&current)!=hipSuccess) return nullptr;
+    if (solver_device!=current) release_solver_locked(current);
+    solver_device=current;
     if (g_solver == nullptr && hipsolverDnCreate(&g_solver) != HIPSOLVER_STATUS_SUCCESS) {
         g_solver = nullptr;
         return nullptr;
@@ -420,13 +444,8 @@ hipsolverDnHandle_t refine_solver(hipStream_t stream)
 /* OPENMX_EIGEN_FP32_SOLVER: rocsolver (default) or magma */
 int fp32_backend_magma()
 {
-    static int magma = -1;
-
-    if (magma < 0) {
-        const char *value = openmx_env_at(OPENMX_ENV_EIGEN_FP32_SOLVER);
-        magma = (value != NULL && strcasecmp(value, "magma") == 0) ? 1 : 0;
-    }
-    return magma;
+    const char *value=openmx_env_at(OPENMX_ENV_EIGEN_FP32_SOLVER);
+    return value && strcasecmp(value,"magma")==0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -490,9 +509,7 @@ hipblasStatus_t refine_gemm(const EigenRefineDevice *dev, int cplx, hipblasOpera
                             hipblasOperation_t transb, int m, int n, int k, const void *A, int lda, const void *B,
                             int ldb, double beta, void *C, int ldc)
 {
-    static int unblocked = -1;
-
-    if (unblocked < 0) unblocked = openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_UNBLOCKED, 1);
+    const int unblocked = openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_UNBLOCKED, 1);
     if (cplx) {
         const hipDoubleComplex one = make_hipDoubleComplex(1.0, 0.0), b = make_hipDoubleComplex(beta, 0.0);
 
@@ -580,6 +597,7 @@ int refine_work_ensure(EigenRefineDevice *dev, size_t bytes, const char *what)
    success; otherwise says why and returns 0. */
 int refine_fp32_rocsolver(EigenRefineDevice *dev, hipStream_t stream, int cplx, int n, float *af, float *wf)
 {
+    std::lock_guard<std::mutex> lock(solver_mutex);
     hipsolverDnHandle_t const solver = refine_solver(stream);
     int                       lwork = 0;
     int                       info = 0;
@@ -664,9 +682,8 @@ int refine_fp32_solve(EigenRefineDevice *dev, hipStream_t stream, int cplx, int 
     const int    first_magma = fp32_backend_magma();
 
     {
-        static int announced = 0;
-        if (!announced && OPENMX_STDOUT_LEVEL(2)) {
-            announced = 1;
+        static std::atomic<bool> announced{false};
+        if (OPENMX_STDOUT_LEVEL(2) && !announced.exchange(true)) {
             printf("<eigen_refine_gpu> FP32 full solve: %s\n",
                    first_magma ? "MAGMA hybrid divide and conquer (OPENMX_EIGEN_FP32_SOLVER=magma)"
                                : "rocSOLVER divide and conquer (hipsolverDn{S,C}{sy,he}evd)");
@@ -870,6 +887,7 @@ int refine_rayleigh_ritz(EigenRefineDevice *dev, hipStream_t stream, int cplx, c
         if (info != 0) return 0;
     }
     else {
+        std::lock_guard<std::mutex> lock(solver_mutex);
         hipsolverDnHandle_t const solver = refine_solver(stream);
         hipsolverStatus_t         status;
         int32_t                   dev_info = 0;
@@ -896,10 +914,15 @@ int refine_rayleigh_ritz(EigenRefineDevice *dev, hipStream_t stream, int cplx, c
         else {
             work = *dev->d_work;
         }
-        if (cplx)
+        if (cplx) {
+            /* Transform both forms by the same D. The solution in the
+               original basis is D times the computed generalized vectors. */
+            refine_check((hipError_t)openmx_gpu_zheevd_phase_in(hc,m,stream),"phase projected H");
+            refine_check((hipError_t)openmx_gpu_zheevd_phase_in(nc,m,stream),"phase projected S");
             status = hipsolverDnZhegvd(solver, HIPSOLVER_EIG_TYPE_1, HIPSOLVER_EIG_MODE_VECTOR, HIPBLAS_FILL_MODE_LOWER,
                                        m, (hipDoubleComplex *)hc, m, (hipDoubleComplex *)nc, m, w_dev,
                                        (hipDoubleComplex *)work, lwork, dev->d_info);
+        }
         else
             status = hipsolverDnDsygvd(solver, HIPSOLVER_EIG_TYPE_1, HIPSOLVER_EIG_MODE_VECTOR, HIPBLAS_FILL_MODE_LOWER,
                                        m, hc, m, nc, m, w_dev, (double *)work, lwork, dev->d_info);
@@ -909,6 +932,12 @@ int refine_rayleigh_ritz(EigenRefineDevice *dev, hipStream_t stream, int cplx, c
         refine_check(hipStreamSynchronize(stream), "synchronize");
         if (own_work) refine_check(OpenMX_Resource_GpuFree(dev->resources,work), "hipFree");
         if (status != HIPSOLVER_STATUS_SUCCESS || dev_info != 0) return 0;
+        refine_check((hipError_t)openmx_gpu_eigen_check(cplx,cplx,hc,m,m,w_dev,dev->d_info,stream),
+                     "restore and check projected eigenvectors");
+        refine_check(hipMemcpyAsync(&dev_info,dev->d_info,sizeof(dev_info),hipMemcpyDeviceToHost,stream),
+                     "download finite flag");
+        refine_check(hipStreamSynchronize(stream),"finish projected check");
+        if (dev_info) return 0;
         refine_check(hipMemcpy(w, w_dev, (size_t)m * sizeof(double), hipMemcpyDeviceToHost), "download w");
     }
 
@@ -928,7 +957,7 @@ int refine_rayleigh_ritz(EigenRefineDevice *dev, hipStream_t stream, int cplx, c
 
 extern "C" int openmx_gpu_fp32_fp64_ratio(void)
 {
-    static int ratio = -1;
+    int ratio = -1;
 
     if (ratio < 0) {
 
@@ -940,7 +969,6 @@ extern "C" int openmx_gpu_fp32_fp64_ratio(void)
             ratio = (int)requested;
         }
         else if (hipGetDevice(&device) != hipSuccess || hipGetDeviceProperties(&prop, device) != hipSuccess) {
-            (void)hipGetLastError();
             ratio = 0;
         }
         else if (strncmp(prop.gcnArchName, "gfx9", 4) == 0) {
@@ -1039,17 +1067,15 @@ extern "C" int openmx_eigen_refine_size_ok(int n)
 
 extern "C" size_t openmx_eigen_refine_fp32_work_bytes(int cplx, int n)
 {
-    static int    cached_n[2] = {0, 0};
-    static size_t cached_bytes[2] = {0, 0};
-    const int     slot = cplx ? 1 : 0;
+    size_t bytes = 0;
     hipStream_t   stream = nullptr;
 
     if (n <= 0) return 0;
-    if (cached_n[slot] == n) return cached_bytes[slot];
     if (fp32_backend_magma()) {
-        cached_bytes[slot] = 0;   /* MAGMA keeps its workspaces on the host */
+        bytes = 0;   /* MAGMA keeps its workspaces on the host */
     }
     else {
+        std::lock_guard<std::mutex> lock(solver_mutex);
         hipsolverDnHandle_t const solver = refine_solver(stream);
         int                       lwork = 0;
         hipsolverStatus_t         status = HIPSOLVER_STATUS_NOT_INITIALIZED;
@@ -1066,10 +1092,9 @@ extern "C" size_t openmx_eigen_refine_fp32_work_bytes(int cplx, int n)
             /* rocSOLVER's divide and conquer takes about 2.25 n^2 elements */
             lwork = (int)std::min<double>(2147483647.0, 2.3 * (double)n * (double)n + 1.0e6);
         }
-        cached_bytes[slot] = (size_t)lwork * (cplx ? sizeof(hipFloatComplex) : sizeof(float));
+        bytes = (size_t)lwork * (cplx ? sizeof(hipFloatComplex) : sizeof(float));
     }
-    cached_n[slot] = n;
-    return cached_bytes[slot];
+    return bytes;
 }
 
 /* bytes of the product blocks of a refined solve of maxn wanted states of an
@@ -1105,8 +1130,11 @@ extern "C" void openmx_eigen_refine_state_release(EigenRefineState *st)
 extern "C" void openmx_eigen_refine_device_release(EigenRefineDevice *dev)
 {
     (void)dev;
-    if (g_solver != nullptr) (void)hipsolverDnDestroy(g_solver);
-    g_solver = nullptr;
+    std::lock_guard<std::mutex> lock(solver_mutex);
+    if (!g_solver) return;
+    int current;
+    refine_check(hipGetDevice(&current),"query solver device");
+    release_solver_locked(current);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1353,9 +1381,11 @@ extern "C" int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevic
     }
     refine_check(hipStreamSynchronize(stream), "synchronize");
     if (pb->defaulted && openmx_gemmul8NativeCalls(cplx) != native0) {
-        printf("<eigen_refine_gpu> the refinement products fell back to plain hipBLAS FP64 (GEMMul8 workspace "
-               "policy); FP64 eigensolver for the rest of the run\n");
-        fflush(stdout);
+        if (OPENMX_STDOUT_LEVEL(2)) {
+            printf("<eigen_refine_gpu> the refinement products fell back to plain hipBLAS FP64 (GEMMul8 workspace "
+                   "policy); FP64 eigensolver for the rest of the run\n");
+            fflush(stdout);
+        }
         refine_blocks_release(st);
         st->basis_valid = 0;
         report->persistent = 2;
@@ -1474,7 +1504,7 @@ extern "C" int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevic
         /* a still holds the symmetric matrix: the caller solves it in FP64 */
         refine_blocks_release(st);
         st->basis_valid = 0;
-        report->persistent = 1;
+        report->persistent = pb->transient ? 0 : 1;
         return 0;
     }
 

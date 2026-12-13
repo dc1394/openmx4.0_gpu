@@ -6,6 +6,7 @@
 #include <openmx_accelerator.h>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <vector>
@@ -70,17 +71,18 @@ class Context {
   explicit Context(bool host_only = false) : host_only_(host_only) {}
   Context(const Context&) = delete;
   Context& operator=(const Context&) = delete;
-  ~Context() = default;
+  ~Context() { finish(); }
 
   // device < 0 selects a host path that also works without a GPU driver.
   Tensor<double, 2> transform(const RadialSamples& samples, int device = -1);
-  void set_host_simd(int mode) noexcept { host_simd_ = mode; }
-  void finish() noexcept { runtime_.reset(); finished_ = true; }
-  bool finished() const noexcept { return finished_; }
-  HostFallback last_fallback() const noexcept { return last_fallback_; }
-  OpenMXAcceleratorCapabilities capabilities() const noexcept { return capabilities_; }
+  void set_host_simd(int mode) noexcept { std::lock_guard lock(mutex_); host_simd_ = mode; }
+  void finish() noexcept;
+  bool finished() const noexcept { std::lock_guard lock(mutex_); return finished_; }
+  HostFallback last_fallback() const noexcept { std::lock_guard lock(mutex_); return last_fallback_; }
+  OpenMXAcceleratorCapabilities capabilities() const noexcept { std::lock_guard lock(mutex_); return capabilities_; }
 
  private:
+  mutable std::mutex mutex_;
   bool start(int device);
   void fallback(HostFallback reason);
   std::unique_ptr<Kokkos::ScopeGuard> runtime_;

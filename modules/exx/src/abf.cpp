@@ -42,10 +42,10 @@ void orthogonalize(std::vector<std::vector<double>>& columns, std::span<const do
           beta += weight[i]*y[i]*y[i];
           gamma += wx*y[i];
         }
-        if (std::fabs(gamma) <= tolerance*std::sqrt(alpha*beta)) continue;
+        if (std::fabs(gamma) <= tolerance*std::sqrt(alpha)*std::sqrt(beta)) continue;
         rotated = true;
-        const double zeta = (beta-alpha)/(2.0*gamma);
-        const double t = std::copysign(1.0,zeta)/(std::fabs(zeta)+std::sqrt(1.0+zeta*zeta));
+        const double zeta = (0.5*(beta-alpha))/gamma;
+        const double t = std::copysign(1.0,zeta)/(std::fabs(zeta)+std::hypot(1.0,zeta));
         const double c = 1.0/std::sqrt(1.0+t*t), s = c*t;
         for (std::size_t i = 0; i < points; ++i) {
           const double xi = x[i], yi = y[i];

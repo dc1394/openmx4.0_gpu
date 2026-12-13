@@ -7,6 +7,33 @@
 #include <stdlib.h>
 #include <string.h>
 
+int openmx_gpu_identity_color(MPI_Comm node, const OpenMXGpuIdentity *identity)
+{
+    const unsigned char zero[16]={0};
+    int size=0, color=0;
+    MPI_Comm_size(node,&size);
+    OpenMXGpuIdentity *all=calloc((size_t)size,sizeof(*all));
+    int ready=all!=NULL;
+    MPI_Allreduce(MPI_IN_PLACE,&ready,1,MPI_INT,MPI_MIN,node);
+    if (ready) {
+        int uuid=1,pci=1;
+        MPI_Allgather(identity,sizeof(*identity),MPI_BYTE,all,sizeof(*all),MPI_BYTE,node);
+        for (int i=0;i<size;++i) if (all[i].active) {
+            if (memcmp(all[i].uuid,zero,16)==0) uuid=0;
+            if (!all[i].pci[0]) pci=0;
+        }
+        for (int i=0;i<size && identity->active;++i) if (all[i].active) {
+            if (uuid ? memcmp(identity->uuid,all[i].uuid,16)==0 :
+                pci && strncmp(identity->pci,all[i].pci,sizeof(identity->pci))==0) {
+                color=i;
+                break;
+            }
+        }
+    }
+    free(all);
+    return identity->active ? color : MPI_UNDEFINED;
+}
+
 int openmx_gpu_local_sharers(MPI_Comm comm, const unsigned char uuid[16], int *first)
 {
     MPI_Comm node;

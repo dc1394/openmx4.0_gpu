@@ -215,7 +215,7 @@ done:
     }
     if (arena != NULL) hipFree(arena);
     if (st->central_orbitals && !st->central_ready) SetH_OTF_DropCentral(st);
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     if (!SetH_OTF_PlanCacheEnabled()) SetH_OTF_FreePlan(hamiltonian_state, &hamiltonian_state->plans[1]);
     return ok;
 }

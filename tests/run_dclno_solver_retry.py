@@ -244,7 +244,7 @@ static void run_case(int n, int k, int stage, int kind)
         for (int i = 0; i < MAX_N+2; i++) c[j][i] = sentinel;
     }
     fault_stage = stage; fault_kind = kind; solver_calls = 0;
-    if (kind >= 2) {
+    if (kind >= 2 && kind != 3) {
         expect_fatal(n, k, s, h, ko);
         CHECK(solver_calls == stage - (kind == 5));
         CHECK(memcmp(s, s0, (size_t)n*n*sizeof(double)) == 0);
@@ -253,8 +253,8 @@ static void run_case(int n, int k, int stage, int kind)
     } else {
         int info = DCLNO_Solve_Col_GpuSolver(n, k, s, h, ko);
         CHECK(memcmp(s, s0, (size_t)n*n*sizeof(double)) == 0);
-        if (kind == 1) {
-            CHECK(info == 122 && solver_calls == stage);
+        if (kind == 1 || kind == 3) {
+            CHECK(info == (kind==1 ? 122 : INT_MAX-1) && solver_calls == stage);
             CHECK(memcmp(h, h0, (size_t)n*n*sizeof(double)) == 0);
             /* The caller retries the complete generalized problem with its
                existing CPU workspace, using the untouched original inputs. */
@@ -272,7 +272,7 @@ static void run_case(int n, int k, int stage, int kind)
         }
     }
     /* LAPACK's CPU helper uses ko[0:n] before shifting to one-based output. */
-    if (kind != 1) CHECK(ko[0] == sentinel);
+    if (kind != 1 && kind != 3) CHECK(ko[0] == sentinel);
     CHECK(ko[n+1] == sentinel);
 }
 

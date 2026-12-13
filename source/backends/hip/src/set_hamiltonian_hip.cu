@@ -1,8 +1,11 @@
+#include "openmx_gpu_runtime.h"
 #include "openmx_stdout_level.h"
 #include "openmx_env.h"
 #include "openmx_precision.h"
 #include <hip/hip_runtime.h>
 
+#include <atomic>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <chrono>
@@ -275,14 +278,18 @@ extern "C" int openmx_gpu_fp32_fp64_ratio(void);
    gcnArchName table, or OPENMX_GPU_FP32_FP64_RATIO; a failed device query
    gives 0, so FP64).  Decided once per process and silently, since every
    rank asks. */
-int grid_precision_mode = -1;
-char grid_precision_unrecognized[64] = "";
+thread_local int grid_precision_mode = -1, grid_precision_device = -1;
+thread_local char grid_precision_unrecognized[64] = "";
 
 int grid_precision_configure()
 {
     /* Keep the cached device/environment preference for subsequent inputs. */
     if (!openmx_fp32_enabled()) return 0;
-    if (grid_precision_mode < 0) {
+    int device = -1;
+    if (hipGetDevice(&device) != hipSuccess) return 0;
+    if (grid_precision_mode < 0 || grid_precision_device != device) {
+        grid_precision_device = device;
+        grid_precision_unrecognized[0] = '\0';
         const char *value = openmx_env_at(OPENMX_ENV_GRID_PRECISION);
         if (value != nullptr && value[0] != '\0') {
             if (std::strcmp(value, "df") == 0 || std::strcmp(value, "DF") == 0 || std::strcmp(value, "2") == 0) {
@@ -309,17 +316,14 @@ bool grid_precision_df()
 
 int device_shared_limit()
 {
-    static int limit = -1;
-
-    if (limit < 0) {
-        int device = 0;
+    static thread_local int limit = -1, owner = -1;
+    int device = -1;
+    if (hipGetDevice(&device) != hipSuccess) return 0;
+    if (owner != device) {
         hipDeviceProp_t prop;
-        if (hipGetDevice(&device) == hipSuccess && hipGetDeviceProperties(&prop, device) == hipSuccess)
-            limit = static_cast<int>(prop.sharedMemPerBlock);
-        else {
-            (void)hipGetLastError();
-            limit = 0;
-        }
+        if (hipGetDeviceProperties(&prop, device) != hipSuccess) return 0;
+        limit = static_cast<int>(prop.sharedMemPerBlock);
+        owner = device;
     }
     return limit;
 }
@@ -372,7 +376,7 @@ __global__ void matrix_elements_kernel(
 template <typename T>
 bool device_alloc_copy(T **dst, const T *src, std::size_t count)
 {
-    if (hipMalloc(reinterpret_cast<void **>(dst), sizeof(T) * count) != hipSuccess) return false;
+    if (OpenMXGpuMalloc(reinterpret_cast<void **>(dst), sizeof(T) * count) != hipSuccess) return false;
     if (hipMemcpy(*dst, src, sizeof(T) * count, hipMemcpyHostToDevice) != hipSuccess) return false;
     return true;
 }
@@ -384,6 +388,8 @@ int launch_matrix_elements(int pair_count, int spin_count, int max_output_count,
                            const std::size_t *d_o0off, const std::size_t *d_o1off, const int *d_nc,
                            const double *d_vpot, const float *d_o0, const float *d_o1, double *d_h)
 {
+    if (max_output_count > 65535 * kThreads || max_no > 8192 ||
+        spin_count > 4 || max_nolg > INT_MAX - 2048 || total_h > SIZE_MAX/sizeof(double)) return 1;
     const dim3 block(kThreads);
     const dim3 grid(static_cast<unsigned>(pair_count),
                     static_cast<unsigned>((max_output_count + kThreads - 1) / kThreads));
@@ -398,6 +404,7 @@ int launch_matrix_elements(int pair_count, int spin_count, int max_output_count,
         const int tiles = spin_count * half * half;
         const int threads = tiles < kThreads ? ((tiles + 31) / 32) * 32 : kThreads;
         const int yblocks = (tiles + threads - 1) / threads;
+        if (yblocks > 65535) return 1;
         int grid_tile = kDfGridTile;
         std::size_t shared = 0;
 
@@ -424,9 +431,9 @@ int launch_matrix_elements(int pair_count, int spin_count, int max_output_count,
                 if (zcount < 1) zcount = 1;
                 chunk = (max_nolg + zcount - 1) / zcount;
                 chunk = ((chunk + grid_tile - 1) / grid_tile) * grid_tile;
-                if (1 < zcount && hipMalloc(reinterpret_cast<void **>(&part),
+                if (1 < zcount && OpenMXGpuMalloc(reinterpret_cast<void **>(&part),
                                             sizeof(double) * total_h * static_cast<std::size_t>(zcount)) != hipSuccess) {
-                    (void)hipGetLastError();
+                    openmx_gpu_consume_oom();
                     part = nullptr;
                     zcount = 1;
                     chunk = max_nolg;
@@ -452,7 +459,7 @@ int launch_matrix_elements(int pair_count, int spin_count, int max_output_count,
                 if (status == hipSuccess) status = hipDeviceSynchronize();
                 if (part != nullptr) hipFree(part);
                 if (status != hipSuccess) {
-                    (void)hipGetLastError();
+                    openmx_gpu_consume_oom();
                     return 2;
                 }
             }
@@ -503,7 +510,7 @@ extern "C" int Set_Hamiltonian_Hip_MatrixElements(
     int result = 0;
 
     if (pair_count <= 0 || spin_count <= 0 || max_output_count <= 0) return 0;
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
 
 #define COPY_DEVICE(dst, src, count) do { if (!device_alloc_copy(&(dst), (src), (count))) { result = 1; goto cleanup; } } while (0)
     COPY_DEVICE(d_no0, pair_NO0, pair_count);
@@ -530,7 +537,7 @@ cleanup:
     hipFree(d_h); hipFree(d_o1); hipFree(d_o0); hipFree(d_vpot); hipFree(d_nc);
     hipFree(d_o1off); hipFree(d_o0off); hipFree(d_noff); hipFree(d_hoff);
     hipFree(d_nolg); hipFree(d_no1); hipFree(d_no0);
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     return result;
 }
 
@@ -555,7 +562,7 @@ extern "C" int Set_Hamiltonian_Hip_MatrixElements_Resident(
         d_o0 == nullptr || d_o1 == nullptr) {
         return 1;
     }
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
 
     if (!device_alloc_copy(&d_vpot, vpotbuf, static_cast<std::size_t>(spin_count) * total_nolg) ||
         !device_alloc_copy(&d_h, hbuf, total_h)) {
@@ -570,7 +577,7 @@ extern "C" int Set_Hamiltonian_Hip_MatrixElements_Resident(
 
 cleanup:
     hipFree(d_h); hipFree(d_vpot);
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     return result;
 }
 
@@ -781,7 +788,8 @@ extern "C" int Set_Hamiltonian_Hip_OTF_Density(int pair_count, int max_nolg, int
     unsigned ychunks;
 
     if (pair_count <= 0 || max_nolg <= 0) return 0;
-    if (0 < max_no && 0 < spin_count && spin_count <= 4 && grid_precision_df()) {
+    if (max_nolg <= 65535 * kDenDfThreads && 0 < max_no && max_no <= 8192 &&
+        0 < spin_count && spin_count <= 4 && grid_precision_df()) {
         /* the (hi, lo) DM blocks of a pair: every spin's in one block when
            they fit in LDS, else one spin's per block (FP64 only when even
            that does not fit: beyond 90 orbitals on 64 KiB) */
@@ -798,7 +806,7 @@ extern "C" int Set_Hamiltonian_Hip_OTF_Density(int pair_count, int max_nolg, int
                                                  d_nolg, d_dmoff, d_noff, d_o0off, d_o1off, d_denoff, d_nc, d_dm, d_o0,
                                                  d_o1, den_stride, d_den);
     }
-    ychunks = static_cast<unsigned>((max_nolg + kThreads - 1) / kThreads);
+    ychunks = 1u + static_cast<unsigned>(max_nolg - 1) / kThreads;
     if (ychunks > 16u) ychunks = 16u;
     hipLaunchKernelGGL(otf_density_kernel, dim3(static_cast<unsigned>(pair_count), ychunks), dim3(kThreads), 0, 0,
                        pair_count, spin_count, d_no0, d_no1, d_nolg, d_dmoff, d_noff, d_o0off, d_o1off, d_denoff,
@@ -830,13 +838,14 @@ constexpr int kCsrDfThreads = 128;
    float2 takes the 8 bytes of its double */
 __global__ void csr_dm_split_kernel(std::size_t count, double *dm)
 {
-    float2 *dmf = reinterpret_cast<float2 *>(dm);
+    static_assert(sizeof(float2)==sizeof(double));
 
     for (std::size_t e = static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x; e < count;
          e += static_cast<std::size_t>(gridDim.x) * blockDim.x) {
         const double x = dm[e];
         const float hi = static_cast<float>(x);
-        dmf[e] = make_float2(hi, static_cast<float>(x - static_cast<double>(hi)));
+        const float2 packed = make_float2(hi, static_cast<float>(x - static_cast<double>(hi)));
+        __builtin_memcpy(dm+e, &packed, sizeof(packed));
     }
 }
 
@@ -850,7 +859,7 @@ __global__ __launch_bounds__(kCsrDfThreads) void csr_density_df_kernel(
     const int *__restrict__ no0, const int *__restrict__ no1, const std::size_t *__restrict__ hoff,
     const std::size_t *__restrict__ noff, const std::size_t *__restrict__ o0off,
     const std::size_t *__restrict__ o1off, const int *__restrict__ nc, const float *__restrict__ o0,
-    const float *__restrict__ o1, const float2 *__restrict__ dmf, double *__restrict__ den)
+    const float *__restrict__ o1, const double *__restrict__ dmf, double *__restrict__ den)
 {
 #pragma clang fp contract(off)
     constexpr int storage_spins = SPINS > 0 ? SPINS : 4;
@@ -864,7 +873,7 @@ __global__ __launch_bounds__(kCsrDfThreads) void csr_density_df_kernel(
         const std::uint32_t pair = pt_pair[pt];
         const int n0 = no0[pair], n1 = no1[pair];
         const std::size_t mat = static_cast<std::size_t>(n0) * static_cast<std::size_t>(n1);
-        const float2 *dp = dmf + hoff[pair];
+        const double *dp = dmf + hoff[pair];
         /* the central atom's sphere point and the neighbour's overlap point */
         const float *phi0 = o0 + o0off[pair] + static_cast<std::size_t>(nc[pt]) * static_cast<std::size_t>(n0);
         const float *phi1 = o1 + o1off[pair] + (static_cast<std::size_t>(pt) - noff[pair]) * static_cast<std::size_t>(n1);
@@ -880,17 +889,17 @@ __global__ __launch_bounds__(kCsrDfThreads) void csr_density_df_kernel(
 #pragma unroll
             for (int s = 0; s < storage_spins; ++s) {
                 if (s >= active_spins) break;
-                const float2 *row = dp + static_cast<std::size_t>(s) * mat + static_cast<std::size_t>(i) * n1;
+                const double *row = dp + static_cast<std::size_t>(s) * mat + static_cast<std::size_t>(i) * n1;
                 float ts = 0.0f, tc = 0.0f, qs = 0.0f;
                 if constexpr (0 < NMAX) {
 #pragma unroll
                     for (int j = 0; j < NMAX; ++j) {
                         if (j >= n1) break;
-                        df_term(row[j], f1[j], ts, tc, qs);
+                        df_term(__builtin_bit_cast(float2, row[j]), f1[j], ts, tc, qs);
                     }
                 }
                 else {
-                    for (int j = 0; j < n1; ++j) df_term(row[j], phi1[j], ts, tc, qs);
+                    for (int j = 0; j < n1; ++j) df_term(__builtin_bit_cast(float2, row[j]), phi1[j], ts, tc, qs);
                 }
                 {
                     const float ph = a * ts;
@@ -918,7 +927,7 @@ hipError_t csr_density_df_launch_spin(std::size_t output_count, int spin_count, 
                                  const std::uint32_t *d_term_pt, const std::uint32_t *d_pt_pair, const int *d_no0,
                                  const int *d_no1, const std::size_t *d_hoff, const std::size_t *d_noff,
                                  const std::size_t *d_o0off, const std::size_t *d_o1off, const int *d_nc,
-                                 const float *d_o0, const float *d_o1, const float2 *d_dmf, double *d_den)
+                                 const float *d_o0, const float *d_o1, const double *d_dmf, double *d_den)
 {
     hipLaunchKernelGGL((csr_density_df_kernel<NMAX, SPINS>),
                        dim3(static_cast<unsigned>((output_count + kCsrDfThreads - 1) / kCsrDfThreads)),
@@ -932,7 +941,7 @@ hipError_t csr_density_df_launch(std::size_t output_count, int spin_count, const
                                  const std::uint32_t *d_term_pt, const std::uint32_t *d_pt_pair, const int *d_no0,
                                  const int *d_no1, const std::size_t *d_hoff, const std::size_t *d_noff,
                                  const std::size_t *d_o0off, const std::size_t *d_o1off, const int *d_nc,
-                                 const float *d_o0, const float *d_o1, const float2 *d_dmf, double *d_den)
+                                 const float *d_o0, const float *d_o1, const double *d_dmf, double *d_den)
 {
     /* Specialize only the collinear paths.  The generic kernel retains the
        non-collinear code generation and supports spin_count=3. */
@@ -956,12 +965,12 @@ extern "C" int openmx_grid_precision_df(void)
    process; the caller prints it on one rank. */
 extern "C" void openmx_grid_precision_announce(void)
 {
-    static int announced = 0;
+    static std::atomic<bool> announced{false};
 
-    if (announced || !openmx_fp32_enabled()) return;
+    if (announced.load() || !openmx_fp32_enabled()) return;
     const int mode = grid_precision_configure();
     if (mode == 1 && !OPENMX_STDOUT_LEVEL(2)) return;
-    announced = 1;
+    if (announced.exchange(true)) return;
     if (mode == 1) {
         std::printf("<DFT>  grid integrals: double-float kernels (FP32 arithmetic with error-free transformations; "
                     "OPENMX_GRID_PRECISION=fp64 restores the FP64 kernels)\n");
@@ -990,12 +999,12 @@ extern "C" int Set_Density_Grid_Hip_LocalDensity(std::size_t output_count, int s
                                                  const std::size_t *d_o1off, const int *d_nc, const float *d_o0,
                                                  const float *d_o1, double *d_dm, double *d_den)
 {
-    const float2 *d_dmf = reinterpret_cast<const float2 *>(d_dm);
+    const double *d_dmf = d_dm;
     hipError_t status = hipSuccess;
 
     if (spin_count < 1 || 4 < spin_count || max_no < 0 || !grid_precision_df()) return 1;
     if (output_count == 0) return 0;
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     if (0 < dm_count) {
         std::size_t blocks = (dm_count + kThreads - 1) / kThreads;
         if (blocks > 4096) blocks = 4096;
@@ -1019,7 +1028,7 @@ extern "C" int Set_Density_Grid_Hip_LocalDensity(std::size_t output_count, int s
     }
     if (status == hipSuccess) status = hipDeviceSynchronize();
     if (status != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         return 2;
     }
     openmx_fp32_note_use(OPENMX_FP32_USED);

@@ -178,6 +178,7 @@ and `off`/`no`/`false`; `auto`, an empty value and an unset variable select the 
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `OPENMX_CORE_VERBOSE` | 0 | Report the reason for each Kokkos host fallback once per context when nonzero. |
 | `OPENMX_SETNL_OPENACC` | 1 | The Set_Nonlocal GPU batch (0 = CPU path) |
 | `OPENMX_SETPRO_GPU` | — | The three Set_ProExpn_VNA batches (0 = CPU) |
 | `OPENMX_SETPRO_VERBOSE` | 0 | One stderr line per rank and device stage of Set_ProExpn_VNA: the admission figures (need, budget, free memory, pair batch, rank turns), the batch sizes, the elapsed time and the device memory free at that point |

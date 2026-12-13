@@ -11,11 +11,11 @@ static void *SetNonlocal_ArenaTry(size_t bytes)
 {
   void *arena = NULL;
 
-  if (hipMalloc(&arena,bytes) != hipSuccess){
+  if (OpenMXGpuMalloc(&arena,bytes) != hipSuccess){
     arena = NULL;
     /* Complete pending users before retrying after a transient OOM. */
     if (hipDeviceSynchronize() == hipSuccess &&
-        hipMalloc(&arena,bytes) != hipSuccess) arena = NULL;
+        OpenMXGpuMalloc(&arena,bytes) != hipSuccess) arena = NULL;
   }
   return arena;
 }

@@ -13,6 +13,7 @@
  * https://docs.nvidia.com/cuda/cusolver/#floating-point-emulation
  */
 #define OPENMX_CUSOLVER_IMPLEMENTATION
+#include "openmx_gpu_runtime.h"
 #include "openmx_cusolver_compat.h"
 #include "openmx_env.h"
 #include "openmx_stdout_level.h"
@@ -36,6 +37,15 @@ typedef struct {
 /* A params object is never shared by concurrent host threads. Handles and
    their workspaces remain owned by their existing OpenMX contexts. */
 static _Thread_local OpenMXCuSolverPolicy policy;
+
+void openmx_cusolver_policy_release(void)
+{
+#if CUSOLVER_VERSION >= 12304
+    if (policy.one_stage_params) (void)cusolverDnDestroyParams(policy.one_stage_params);
+    if (policy.params) (void)cusolverDnDestroyParams(policy.params);
+#endif
+    memset(&policy, 0, sizeof(policy));
+}
 
 static int openmx_solver_verbose(void)
 {
@@ -285,30 +295,45 @@ static cusolverStatus_t openmx_solver_retry(cusolverDnHandle_t handle, cudaDataT
     cusolverStatus_t st;
 #if CUSOLVER_VERSION >= 12200
     void *copy = NULL;
-    int copy_host = 0;
+    int copy_host = 0, async_copy = 0;
     cudaStream_t stream = 0;
-    size_t abytes = 0;
+    size_t abytes = 0, pitch = 0, row_bytes = 0;
 
     if (n > 0 && lda > 0 && info != NULL && openmx_solver_emulated(handle, type)) {
         size_t const width = type == CUDA_C_64F ? sizeof(cuDoubleComplex) : sizeof(double);
-        if ((uint64_t)lda > SIZE_MAX / width ||
+        if (n > lda || (uint64_t)lda > SIZE_MAX / width ||
             (uint64_t)n > SIZE_MAX / (width * (size_t)lda))
             return CUSOLVER_STATUS_INVALID_VALUE;
-        abytes = width * (size_t)lda * (size_t)n;
+        pitch = width * (size_t)lda;
+        row_bytes = width * (size_t)n;
+        /* Keep only actual matrix entries. The last column need not even
+           have padding when A is a submatrix. */
+        abytes = row_bytes * (size_t)n;
         st = cusolverDnGetStream(handle, &stream);
         if (st != CUSOLVER_STATUS_SUCCESS) return st;
-        if (cudaMalloc(&copy, abytes) == cudaSuccess) {
-            if (cudaMemcpyAsync(copy, A, abytes, cudaMemcpyDeviceToDevice, stream) != cudaSuccess) {
-                (void)cudaFree(copy);
+        int device, pools = 0;
+        if (cudaGetDevice(&device) != cudaSuccess ||
+            cudaDeviceGetAttribute(&pools, cudaDevAttrMemoryPoolsSupported, device) != cudaSuccess)
+            return CUSOLVER_STATUS_EXECUTION_FAILED;
+        async_copy = pools != 0;
+        cudaError_t allocation = async_copy ? cudaMallocAsync(&copy, abytes, stream)
+                                            : OpenMXGpuMalloc(&copy, abytes);
+        if (allocation == cudaSuccess) {
+            if (cudaMemcpy2DAsync(copy, row_bytes, A, pitch, row_bytes, n,
+                                  cudaMemcpyDeviceToDevice, stream) != cudaSuccess) {
+                if (async_copy) (void)cudaFreeAsync(copy, stream);
+                else (void)cudaFree(copy);
                 return CUSOLVER_STATUS_EXECUTION_FAILED;
             }
         }
         else {
-            (void)cudaGetLastError();
+            if (allocation != cudaErrorMemoryAllocation) return CUSOLVER_STATUS_EXECUTION_FAILED;
+            openmx_gpu_consume_oom();
             copy = malloc(abytes);
+            if (!copy) return CUSOLVER_STATUS_ALLOC_FAILED;
             copy_host = 1;
-            if (copy != NULL && (cudaStreamSynchronize(stream) != cudaSuccess ||
-                cudaMemcpy(copy, A, abytes, cudaMemcpyDeviceToHost) != cudaSuccess)) {
+            if (cudaStreamSynchronize(stream) != cudaSuccess ||
+                cudaMemcpy2D(copy, row_bytes, A, pitch, row_bytes, n, cudaMemcpyDeviceToHost) != cudaSuccess) {
                 free(copy);
                 return CUSOLVER_STATUS_EXECUTION_FAILED;
             }
@@ -331,7 +356,7 @@ static cusolverStatus_t openmx_solver_retry(cusolverDnHandle_t handle, cudaDataT
                             (h_info > 0) ? "did not converge" : "retry test", h_info, (long long)n);
                     fflush(stderr);
                 }
-                if (cudaMemcpyAsync(A, copy, abytes,
+                if (cudaMemcpy2DAsync(A, pitch, copy, row_bytes, row_bytes, n,
                                     copy_host ? cudaMemcpyHostToDevice : cudaMemcpyDeviceToDevice,
                                     stream) != cudaSuccess) {
                     st = CUSOLVER_STATUS_EXECUTION_FAILED;
@@ -350,7 +375,7 @@ static cusolverStatus_t openmx_solver_retry(cusolverDnHandle_t handle, cudaDataT
                         restore_status = cusolverDnSetMathMode(handle, CUSOLVER_FP64_EMULATED_FIXEDPOINT_MATH);
                         if (st == CUSOLVER_STATUS_SUCCESS) st = restore_status;
                         if (st == CUSOLVER_STATUS_SUCCESS) {
-                            if (h_info != 0) openmx_solver_report_matrix(copy, copy_host, type, lda, n, h_info);
+                            if (h_info != 0) openmx_solver_report_matrix(copy, copy_host, type, n, n, h_info);
                             else if (OPENMX_STDOUT_LEVEL(2))
                                 fprintf(stderr, "OpenMX: the native FP64 solve succeeded (n=%lld).\n", (long long)n);
                         }
@@ -368,7 +393,8 @@ static cusolverStatus_t openmx_solver_retry(cusolverDnHandle_t handle, cudaDataT
             }
         }
         if (copy_host) free(copy);
-        else if (cudaFree(copy) != cudaSuccess && st == CUSOLVER_STATUS_SUCCESS)
+        else if ((async_copy ? cudaFreeAsync(copy, stream) : cudaFree(copy)) != cudaSuccess &&
+                 st == CUSOLVER_STATUS_SUCCESS)
             st = CUSOLVER_STATUS_EXECUTION_FAILED;
     }
 #else
@@ -376,6 +402,24 @@ static cusolverStatus_t openmx_solver_retry(cusolverDnHandle_t handle, cudaDataT
     st = fn(ctx);
 #endif
     return st;
+}
+
+/* Calibration is itself a production solve. Use the same retry policy as
+   the single-device path without recursively dispatching to MGPU. */
+typedef struct {
+    cusolverDnHandle_t handle;
+    cudaDataType type;
+    void *a;
+    int64_t lda, n;
+    int *info;
+    openmx_solver_once_fn solve;
+    void *context;
+} OpenMXRetrySolve;
+
+static cusolverStatus_t openmx_solver_run(void *context)
+{
+    OpenMXRetrySolve *s = (OpenMXRetrySolve *)context;
+    return openmx_solver_retry(s->handle, s->type, s->a, s->lda, s->n, s->info, s->solve, s->context);
 }
 
 /* the larger of the emulated and native workspace requirements */
@@ -464,10 +508,11 @@ cusolverStatus_t openmx_cusolverDnXsyevd(
     openmx_syevd_ctx c = {handle, params, jobz, uplo, n, type, A, lda, wtype, W, compute,
                           NULL, NULL, dwork, dbytes, hwork, hbytes, info};
     if (st != CUSOLVER_STATUS_SUCCESS) return st;
+    OpenMXRetrySolve solve = {handle, type, A, lda, n, info, openmx_syevd_once, &c};
     if (openmx_mgpu_solve_device_try && wtype == CUDA_R_64F && compute == type &&
         openmx_mgpu_solve_device_try(handle, jobz, uplo, n, type, A, lda, n,
-            (double *)W, NULL, info, openmx_syevd_once, &c, &st)) return st;
-    return openmx_solver_retry(handle, type, A, lda, n, info, openmx_syevd_once, &c);
+            (double *)W, NULL, info, openmx_solver_run, &solve, &st)) return st;
+    return openmx_solver_run(&solve);
 }
 
 /* SYEVDX has no two-stage algorithm. In automatic mode, only complete-spectrum
@@ -578,11 +623,12 @@ cusolverStatus_t openmx_cusolverDnXsyevdx(
     openmx_syevdx_ctx c = {handle, params, jobz, range, uplo, n, type, A, lda, vl, vu, il, iu, meig,
                            wtype, W, compute, NULL, NULL, dwork, dbytes, hwork, hbytes, info};
     if (st != CUSOLVER_STATUS_SUCCESS) return st;
+    OpenMXRetrySolve solve = {handle, type, A, lda, n, info, openmx_syevdx_once, &c};
     if (openmx_mgpu_solve_device_try && meig && wtype == CUDA_R_64F && compute == type &&
         (range == CUSOLVER_EIG_RANGE_ALL ||
          (range == CUSOLVER_EIG_RANGE_I && il == 1 && iu >= 1 && iu <= n)) &&
         openmx_mgpu_solve_device_try(handle, jobz, uplo, n, type, A, lda,
             range == CUSOLVER_EIG_RANGE_ALL ? n : iu, (double *)W, meig, info,
-            openmx_syevdx_once, &c, &st)) return st;
-    return openmx_solver_retry(handle, type, A, lda, n, info, openmx_syevdx_once, &c);
+            openmx_solver_run, &solve, &st)) return st;
+    return openmx_solver_run(&solve);
 }

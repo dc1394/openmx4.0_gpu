@@ -65,6 +65,11 @@ PREFIX = r'''
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#define MPI_IN_PLACE ((void *)-1)
+#define openmx_gpu_bound_group(comm) FAKE_NODE_COMM
+#define OpenMXGpuMalloc hipMalloc
+#define OpenMXGpuMemcpy hipMemcpy
+#define openmx_gpu_consume_oom() ((void)hipGetLastError())
 static int level_stdout=3;
 #include <stdlib.h>
 #include <string.h>
@@ -110,6 +115,7 @@ static int MPI_Bcast(void* a, int b, int c, int d, int e) { return 0; }
 /* identical ranks on the node: SUM scales, MIN/MAX copy */
 static int MPI_Allreduce(const void* src, void* dst, int count, int type, int op, int comm)
 {
+    if (src==MPI_IN_PLACE) return 0;
     const int scale = (op == MPI_SUM && comm == FAKE_NODE_COMM) ? fake_node_ranks : 1;
     if (type == MPI_UNSIGNED_LONG_LONG) {
         for (int i = 0; i < count; i++)

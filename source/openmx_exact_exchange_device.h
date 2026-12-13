@@ -71,9 +71,6 @@ typedef struct {
   size_t bytes;
 } OpenMXExactExchangeBuffer;
 
-/* DeviceArrays in modules/exx uses fewer slots even for force weights. */
-enum { OPENMX_EXACT_EXCHANGE_CALL_BUFFERS = 32 };
-
 typedef struct {
   void *blas;                  /* handle of the BLAS on the device; NULL until the first product */
   void *product_stream;        /* owned nonblocking stream for standalone products and HIP calls */
@@ -87,7 +84,7 @@ typedef struct {
   size_t reserve_bytes;        /* device memory that a product leaves free */
   size_t retain_bytes;         /* limit for workspace kept between uses */
   OpenMXExactExchangeBuffer product_buffers[3];
-  OpenMXExactExchangeBuffer call_buffers[OPENMX_EXACT_EXCHANGE_CALL_BUFFERS];
+  OpenMXExactExchangeBuffer arena; /* high-water mark of one complete device call */
   int gemmul8;                 /* products go through the GEMMul8 bridge of the device BLAS */
   long long device_products;   /* products computed on the device */
   long long gemmul8_products;  /* those of them that GEMMul8 computed */
@@ -107,8 +104,7 @@ typedef struct {
   int call_downloaded;             /* the result came back */
   int call_stream_set;             /* the handle runs on the stream of the queue */
   void *call_stream;               /* stream of the current call */
-  int call_cached;                 /* allocate/release borrow from the owned buffers */
-  int call_next_buffer;
+  size_t call_offset;              /* bump pointer within the accepted footprint */
   void *call_stream_before;        /* the stream of the handle before */
   size_t call_bytes;               /* of its arrays */
   long long call_products_now,call_large_now,call_gemmul8_now;

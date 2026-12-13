@@ -159,6 +159,11 @@ def scan_sources(source, include_hip=True, backend=None):
         if presence:
             u["presence"] = True   # read only when set: the fallback is a sentinel, not a default
 
+    # The separately linkable C++ core cannot call the native C registry.
+    radial = source.parent / "core/src/radial.cpp"
+    if radial.is_file() and 'std::getenv("OPENMX_CORE_VERBOSE")' in radial.read_text():
+        note("OPENMX_CORE_VERBOSE", "int", "core/src/radial.cpp", "0")
+
     def names_in(argument):
         return [ids[t] for t in re.findall(r'\bOPENMX_ENV_(\w+)', argument) if t in ids]
 

@@ -30,6 +30,9 @@ Interpolated interpolate(const Grid& radii, const double* values,
     h1 = radii[m-1]-radii[m-2]; h3 = radii[m+1]-radii[m];
     f1 = values[m-2]; f4 = values[m+1];
   }
+  if (minimum_spacing < 0 && (!(h2>0) || (m>1 && !(h1>0)) ||
+      (m+1<radii.size() && !(h3>0)) || !std::isfinite(h1+h2) || !std::isfinite(h2+h3)))
+    throw std::invalid_argument("invalid interpolation stencil");
   if (minimum_spacing >= 0 &&
       (std::abs(h1) <= minimum_spacing || std::abs(h2) <= minimum_spacing ||
        std::abs(h3) <= minimum_spacing || std::abs(h1+h2) <= minimum_spacing ||
@@ -174,14 +177,22 @@ double sample_radial_row(RadialKind kind, int l, std::span<const double> radii,
     if (kind == RadialKind::projector)
       return l == 0 ? interpolate(radii,values,1,radius).value : 0;
     const double rm = radii[4];
+    if (!(rm>0) || !std::isfinite(rm)) throw std::invalid_argument("invalid continuation radius");
     const auto at_rm = interpolate(radii,values,4,rm,true);
     const double a = 0.5*at_rm.derivative/rm;
     const double b = at_rm.value-a*rm*rm;
     return a*radius*radius+b;
   }
-  // lower_bound, rather than upper_bound, retains the original stencil at
-  // an exactly tabulated point, including the first and last grid points.
-  std::size_t m = std::lower_bound(radii.begin()+1,radii.end(),radius)-radii.begin();
+  // Keep a bounded bracket even if an untrusted borrowed row is unsorted.
+  // On an exact hit use the interval to the left, as in the legacy code.
+  std::size_t low=0, m=radii.size()-1;
+  if (!(radii.front()<=radius && radius<=radii[m]))
+    throw std::invalid_argument("invalid radial endpoints");
+  while (m-low>1) {
+    const std::size_t mid=low+(m-low)/2;
+    if (radii[mid]<radius) low=mid;
+    else m=mid;
+  }
   if (kind != RadialKind::projector && m < 2) m = 2;
   return interpolate(radii,values,m,radius).value;
 }

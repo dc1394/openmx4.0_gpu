@@ -11,7 +11,7 @@ static int ClusterCol_ForwardUnblocked(ClusterColState *state)
 }
 
 /* OPENMX_CLUSTER_GEMMUL8_TURN_RELEASE (unset: OPENMX_BAND_GEMMUL8_TURN_RELEASE;
-   unset too: 0 on an APU, 1 otherwise, as the turns of Band_DFT_Col): at the
+   both unset: 1, including APUs): at the
    end of each root dense solve the owner releases all of its GEMMul8
    workspaces (1), so that the grid stages of the SCF step find that memory
    on a GPU shared by many ranks, or only the scratch above the cap of the
@@ -174,7 +174,7 @@ static void ClusterCol_GpuSolver_SolveHamiltonianDevice(ClusterColState *state, 
                 openmx_gemmul8TrimWorkspaces();
             }
         }
-        if (!refined) ClusterCol_GpuSolver_EigenDevice(state, ctx->d_H,n,maxn,ko_spin+1,&state->detail_timers.syevdx);
+        if (!refined) ClusterCol_GpuSolver_EigenDevice_Hip(state, ctx->d_H,n,maxn,ko_spin+1,&state->detail_timers.syevdx);
     }
 
     if (state->detail_timers.active) dtime(&stime);
@@ -225,13 +225,15 @@ static void ClusterCol_GpuSolver_SolveHamiltonian(ClusterColState *state, int n,
 static void ClusterCol_GEMMul8Dgemm_OpenMP(ClusterColState *state, hipblasOperation_t transa, hipblasOperation_t transb, int m, int n, int k,
                                             double const * A, double const * B, double * C)
 {
+    const int lda = transa == HIPBLAS_OP_N ? m : k;
+    const int ldb = transb == HIPBLAS_OP_N ? k : n;
     ClusterCol_GpuSolver_Init(state);
-#pragma omp target data map(present, alloc: A[0 : m * k], B[0 : k * n], C[0 : m * n])
+#pragma omp target data map(present, alloc: A[0 : (size_t)m * k], B[0 : (size_t)k * n], C[0 : (size_t)m * n])
 #pragma omp target data use_device_ptr(A, B, C)
     {
         double const alpha = 1.0;
         double const beta  = 0.0;
-        OpenMXBlasWait(openmx_gemmul8Dgemm(state->gpusolver_ctx.hipblas, transa, transb, m, n, k, &alpha, A, m, B, k, &beta, C, m));
+        OpenMXBlasWait(openmx_gemmul8Dgemm(state->gpusolver_ctx.hipblas, transa, transb, m, n, k, &alpha, A, lda, B, ldb, &beta, C, m));
     }
 }
 
@@ -343,7 +345,9 @@ static void ClusterCol_DistributeDenseEvec(ClusterColState *state, int n, int ma
             int states = ie2[id] - is2[id] + 1;
             int count;
             if (states<0) states = 0;
-            count = n*states;
+            if (states && n > INT_MAX / states)
+                ClusterCol_AbortWithMessage("Dense eigenvector MPI count exceeds INT_MAX.");
+            count = n * states;
             if (max_count<count) max_count = count;
         }
 
@@ -358,7 +362,9 @@ static void ClusterCol_DistributeDenseEvec(ClusterColState *state, int n, int ma
             double *dst;
 
             if (states<0) states = 0;
-            count = n*states;
+            if (states && n > INT_MAX / states)
+                ClusterCol_AbortWithMessage("Dense eigenvector MPI count exceeds INT_MAX.");
+            count = n * states;
             if (count==0) continue;
 
             dst = (id==root) ? EVec1 : send_buf;
@@ -381,7 +387,9 @@ static void ClusterCol_DistributeDenseEvec(ClusterColState *state, int n, int ma
         MPI_Status stat;
 
         if (states<0) states = 0;
-        count = n*states;
+        if (states && n > INT_MAX / states)
+            ClusterCol_AbortWithMessage("Dense eigenvector MPI count exceeds INT_MAX.");
+        count = n * states;
         if (0<count){
             MPI_Recv(EVec1,count,MPI_DOUBLE,root,tag,comm,&stat);
         }

@@ -69,7 +69,7 @@ static void Krylov_KUCache_Prepare(KrylovState *state, int matomnum, int nspin, 
 
   if (device_ranks<1) device_ranks=1;
   if (OpenMX_GpuMemGetInfo(&free_bytes,&total_bytes)!=hipSuccess){
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     Krylov_Release_GPU_KUCache(state);
     state->kucache.state=-1;
     return;
@@ -88,7 +88,7 @@ static void Krylov_KUCache_Prepare(KrylovState *state, int matomnum, int nspin, 
     admitted++;
   }
   if (used!=0 && OpenMX_Resource_GpuMalloc(state->resources,(void**)&state->kucache.d_arena,used*sizeof(double))!=hipSuccess){
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     Krylov_Release_GPU_KUCache(state);
     state->kucache.state=-1;
     return;
@@ -149,7 +149,7 @@ static void Krylov_GPU_Preflight(KrylovState *state, int matomnum, const int *Ms
     MPI_Comm node_comm;
     MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm);
     if (hipGetDevice(&state->GPU_Preflight_hip_device) != hipSuccess) state->GPU_Preflight_hip_device = 0;
-    MPI_Comm_split(node_comm, state->GPU_Preflight_hip_device, 0, &state->GPU_Preflight_device_comm);
+    state->GPU_Preflight_device_comm=openmx_gpu_device_group(node_comm,state->GPU_Preflight_hip_device,0);
     MPI_Comm_free(&node_comm);
     MPI_Comm_size(state->GPU_Preflight_device_comm, &state->gpu_device_ranks);
   }
@@ -217,7 +217,7 @@ static void Krylov_GPU_Preflight(KrylovState *state, int matomnum, const int *Ms
   MPI_Barrier(state->GPU_Preflight_device_comm);
 
   if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess){
-    (void)hipGetLastError();
+    openmx_gpu_consume_oom();
     free_bytes = 0;
   }
 
@@ -292,10 +292,6 @@ static int Krylov_ProjectedSolve_GPU(KrylovState *state, Krylov_GPU_Workspace *w
       (double)m3*(double)m3*(double)n<state->gpu_dgemm_min_flops ||
       (double)m3*(double)n*(double)m3<state->gpu_dgemm_min_flops) return 0;
 
-  if (state->ProjectedSolve_GPU_profile<0){
-
-    state->ProjectedSolve_GPU_profile=(openmx_env_flag_at(OPENMX_ENV_KRYLOV_GPU_PROFILE, 0));
-  }
   if (state->ProjectedSolve_GPU_profile) dtime(&t0);
 
   /* a failed allocation or product hands the whole atom to the CPU path

@@ -62,34 +62,37 @@ static inline cudaError_t cudaMallocHost(void **p,size_t n) { return cudaMalloc(
 static inline cudaError_t cudaHostAlloc(void **p,size_t n,unsigned f) { (void)f;return cudaMalloc(p,n); }
 static inline cudaError_t cudaFree(void *p) { return p?cudaErrorNoDevice:cudaSuccess; }
 static inline cudaError_t cudaFreeHost(void *p) { return p?cudaErrorNoDevice:cudaSuccess; }
-#define cudaSetDevice(...) cudaErrorNoDevice
-#define cudaDeviceReset(...) cudaSuccess
-#define cudaDeviceSynchronize(...) cudaSuccess
-#define cudaGetDeviceProperties(...) cudaErrorNoDevice
-#define cudaDeviceGetAttribute(...) cudaErrorNoDevice
-#define cudaDeviceGetPCIBusId(...) cudaErrorNoDevice
-#define cudaDeviceCanAccessPeer(...) cudaErrorNoDevice
-#define cudaDeviceEnablePeerAccess(...) cudaErrorNoDevice
-#define cudaDeviceGetLimit(...) cudaErrorNoDevice
-#define cudaDeviceSetLimit(...) cudaErrorNoDevice
-#define cudaFuncSetAttribute(...) cudaErrorNoDevice
-#define cudaMemcpy(...) cudaErrorNoDevice
-#define cudaMemcpyAsync(...) cudaErrorNoDevice
-#define cudaMemcpyPeer(...) cudaErrorNoDevice
-#define cudaMemcpy2D(...) cudaErrorNoDevice
-#define cudaMemcpy2DAsync(...) cudaErrorNoDevice
-#define cudaMemcpy3DPeerAsync(...) cudaErrorNoDevice
-#define cudaMemset(...) cudaErrorNoDevice
-#define cudaMemsetAsync(...) cudaErrorNoDevice
-#define cudaPointerGetAttributes(...) cudaErrorNoDevice
-#define cudaStreamCreateWithFlags(...) cudaErrorNoDevice
-#define cudaStreamDestroy(...) cudaSuccess
-#define cudaStreamSynchronize(...) cudaSuccess
-#define cudaStreamWaitEvent(...) cudaErrorNoDevice
-#define cudaStreamIsCapturing(...) cudaErrorNoDevice
-#define cudaEventCreateWithFlags(...) cudaErrorNoDevice
-#define cudaEventRecord(...) cudaErrorNoDevice
-#define cudaEventDestroy(...) cudaSuccess
+/* Preserve C call semantics including side effects in unavailable
+   operations. The variadic sink evaluates each argument exactly once. */
+static inline void openmx_cpu_evaluate(int unused,...) { (void)unused; }
+#define cudaSetDevice(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaDeviceReset() cudaSuccess
+#define cudaDeviceSynchronize() cudaSuccess
+#define cudaGetDeviceProperties(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaDeviceGetAttribute(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaDeviceGetPCIBusId(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaDeviceCanAccessPeer(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaDeviceEnablePeerAccess(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaDeviceGetLimit(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaDeviceSetLimit(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaFuncSetAttribute(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaMemcpy(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaMemcpyAsync(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaMemcpyPeer(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaMemcpy2D(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaMemcpy2DAsync(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaMemcpy3DPeerAsync(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaMemset(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaMemsetAsync(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaPointerGetAttributes(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaStreamCreateWithFlags(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaStreamDestroy(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaSuccess)
+#define cudaStreamSynchronize(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaSuccess)
+#define cudaStreamWaitEvent(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaStreamIsCapturing(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaEventCreateWithFlags(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaEventRecord(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaEventDestroy(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaSuccess)
 
 typedef struct { double x,y; } cuDoubleComplex;
 typedef struct { float x,y; } cuComplex;
@@ -111,26 +114,26 @@ enum { CUBLAS_STATUS_SUCCESS=0,CUBLAS_STATUS_NOT_SUPPORTED=15,
   CUBLAS_OP_N=0,CUBLAS_OP_T=1,CUBLAS_OP_C=2,CUBLAS_FILL_MODE_LOWER=0,CUBLAS_FILL_MODE_UPPER=1,
   CUBLAS_SIDE_LEFT=0,CUBLAS_SIDE_RIGHT=1,CUBLAS_ATOMICS_NOT_ALLOWED=0,
   CUBLAS_DEFAULT_MATH=0,CUBLAS_PEDANTIC_MATH=2,CUBLAS_POINTER_MODE_HOST=0,CUBLAS_POINTER_MODE_DEVICE=1 };
-#define cublasCreate(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasDestroy(...) CUBLAS_STATUS_SUCCESS
-#define cublasDgemm(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasZgemm(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasDaxpy(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasZaxpy(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasDdgmm(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasZdgmm(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasDgeam(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasZgeam(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasZgetrfBatched(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasZgetriBatched(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasGetStream(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasSetStream(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasGetMathMode(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasSetMathMode(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasGetAtomicsMode(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasSetAtomicsMode(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasGetPointerMode(...) CUBLAS_STATUS_NOT_SUPPORTED
-#define cublasSetPointerMode(...) CUBLAS_STATUS_NOT_SUPPORTED
+#define cublasCreate(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasDestroy(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_SUCCESS)
+#define cublasDgemm(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasZgemm(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasDaxpy(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasZaxpy(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasDdgmm(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasZdgmm(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasDgeam(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasZgeam(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasZgetrfBatched(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasZgetriBatched(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasGetStream(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasSetStream(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasGetMathMode(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasSetMathMode(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasGetAtomicsMode(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasSetAtomicsMode(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasGetPointerMode(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
+#define cublasSetPointerMode(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUBLAS_STATUS_NOT_SUPPORTED)
 
 typedef void *cusolverDnHandle_t,*cusolverDnParams_t;
 typedef int cusolverStatus_t,cusolverEigMode_t,cusolverEigRange_t,cusolverAlgMode_t;
@@ -140,7 +143,7 @@ enum { CUSOLVER_STATUS_SUCCESS=0,CUSOLVER_STATUS_NOT_SUPPORTED=9,
   CUSOLVER_STATUS_MATRIX_TYPE_NOT_SUPPORTED=8,CUSOLVER_STATUS_ZERO_PIVOT=10,
   CUSOLVER_STATUS_INVALID_LICENSE=11,CUSOLVER_STATUS_INVALID_WORKSPACE=12,
   CUSOLVER_STATUS_ALLOC_FAILED=2,CUSOLVER_STATUS_INVALID_VALUE=3,CUSOLVER_STATUS_EXECUTION_FAILED=6,
-  CUSOLVER_EIG_MODE_VECTOR=1,CUSOLVER_EIG_MODE_NOVECTOR=0,CUSOLVER_EIG_RANGE_I=1,CUSOLVER_EIG_RANGE_ALL=0,
+  CUSOLVER_EIG_TYPE_1=1,CUSOLVER_EIG_MODE_VECTOR=1,CUSOLVER_EIG_MODE_NOVECTOR=0,CUSOLVER_EIG_RANGE_I=1,CUSOLVER_EIG_RANGE_ALL=0,
   CUSOLVER_ALG_0=0,CUSOLVER_ALG_1=1,CUSOLVERDN_SYEVD=0,
   MAJOR_VERSION=0,MINOR_VERSION=1,PATCH_LEVEL=2 };
 #define CUSOLVER_VERSION 0
@@ -151,17 +154,17 @@ static inline cusolverStatus_t cusolverDnXsyevd(cusolverDnHandle_t h,...) { (voi
 static inline cusolverStatus_t cusolverDnXsyevd_bufferSize(cusolverDnHandle_t h,...) { (void)h;return CUSOLVER_STATUS_NOT_SUPPORTED; }
 static inline cusolverStatus_t cusolverDnXsyevdx(cusolverDnHandle_t h,...) { (void)h;return CUSOLVER_STATUS_NOT_SUPPORTED; }
 static inline cusolverStatus_t cusolverDnXsyevdx_bufferSize(cusolverDnHandle_t h,...) { (void)h;return CUSOLVER_STATUS_NOT_SUPPORTED; }
-#define cusolverDnCreateParams(...) CUSOLVER_STATUS_NOT_SUPPORTED
-#define cusolverDnDestroy(...) CUSOLVER_STATUS_SUCCESS
-#define cusolverDnDestroyParams(...) CUSOLVER_STATUS_SUCCESS
-#define cusolverDnSetAdvOptions(...) CUSOLVER_STATUS_NOT_SUPPORTED
-#define cusolverDnGetStream(...) CUSOLVER_STATUS_NOT_SUPPORTED
-#define cusolverDnSetStream(...) CUSOLVER_STATUS_NOT_SUPPORTED
-#define cusolverDnDsygvd(...) CUSOLVER_STATUS_NOT_SUPPORTED
-#define cusolverDnDsygvd_bufferSize(...) CUSOLVER_STATUS_NOT_SUPPORTED
-#define cusolverDnZhegvd(...) CUSOLVER_STATUS_NOT_SUPPORTED
-#define cusolverDnZhegvd_bufferSize(...) CUSOLVER_STATUS_NOT_SUPPORTED
-#define cusolverGetProperty(...) CUSOLVER_STATUS_NOT_SUPPORTED
+#define cusolverDnCreateParams(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUSOLVER_STATUS_NOT_SUPPORTED)
+#define cusolverDnDestroy(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUSOLVER_STATUS_SUCCESS)
+#define cusolverDnDestroyParams(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUSOLVER_STATUS_SUCCESS)
+#define cusolverDnSetAdvOptions(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUSOLVER_STATUS_NOT_SUPPORTED)
+#define cusolverDnGetStream(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUSOLVER_STATUS_NOT_SUPPORTED)
+#define cusolverDnSetStream(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUSOLVER_STATUS_NOT_SUPPORTED)
+#define cusolverDnDsygvd(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUSOLVER_STATUS_NOT_SUPPORTED)
+#define cusolverDnDsygvd_bufferSize(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUSOLVER_STATUS_NOT_SUPPORTED)
+#define cusolverDnZhegvd(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUSOLVER_STATUS_NOT_SUPPORTED)
+#define cusolverDnZhegvd_bufferSize(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUSOLVER_STATUS_NOT_SUPPORTED)
+#define cusolverGetProperty(...) (openmx_cpu_evaluate(0, __VA_ARGS__), CUSOLVER_STATUS_NOT_SUPPORTED)
 
 typedef int acc_device_t;
 enum { acc_device_none=0,acc_device_default=1,acc_device_host=2,acc_device_nvidia=5 };
@@ -171,18 +174,18 @@ static inline int acc_get_device_num(acc_device_t t) { (void)t;return 0; }
 static inline void *acc_deviceptr(void *p) { (void)p;return NULL; }
 static inline void *acc_malloc(size_t n) { (void)n;return NULL; }
 static inline void acc_free(void *p) { (void)p; }
-#define acc_is_present(...) 0
-#define acc_set_device_num(...) ((void)0)
-#define acc_set_device_type(...) ((void)0)
-#define acc_init(...) ((void)0)
-#define acc_wait_all(...) ((void)0)
+#define acc_is_present(...) (openmx_cpu_evaluate(0, __VA_ARGS__), 0)
+#define acc_set_device_num(...) (openmx_cpu_evaluate(0, __VA_ARGS__), ((void)0))
+#define acc_set_device_type(...) (openmx_cpu_evaluate(0, __VA_ARGS__), ((void)0))
+#define acc_init(...) (openmx_cpu_evaluate(0, __VA_ARGS__), ((void)0))
+#define acc_wait_all() ((void)0)
 static inline void acc_clear_freelists(void) {}
-#define acc_map_data(...) ((void)0)
-#define acc_unmap_data(...) ((void)0)
-#define acc_update_device(...) ((void)0)
-#define acc_update_self(...) ((void)0)
-#define acc_memcpy_from_device(...) ((void)0)
-#define acc_memcpy_to_device(...) ((void)0)
+#define acc_map_data(...) (openmx_cpu_evaluate(0, __VA_ARGS__), ((void)0))
+#define acc_unmap_data(...) (openmx_cpu_evaluate(0, __VA_ARGS__), ((void)0))
+#define acc_update_device(...) (openmx_cpu_evaluate(0, __VA_ARGS__), ((void)0))
+#define acc_update_self(...) (openmx_cpu_evaluate(0, __VA_ARGS__), ((void)0))
+#define acc_memcpy_from_device(...) (openmx_cpu_evaluate(0, __VA_ARGS__), ((void)0))
+#define acc_memcpy_to_device(...) (openmx_cpu_evaluate(0, __VA_ARGS__), ((void)0))
 
 #ifdef __cplusplus
 template<class T> inline cudaError_t cudaMalloc(T **p,size_t n) { return cudaMalloc(reinterpret_cast<void**>(p),n); }

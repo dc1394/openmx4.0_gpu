@@ -308,7 +308,7 @@ OPENMX_XC_KERNEL void openmx_xc_kernel_wpbeh_channel(double density, double grad
   const double ea0 = -1.128223946706117, ea1 = 1.452736265762971, ea2 = -1.243162299390327,
                ea3 = 0.971824836115601, ea4 = -0.568861079687373, ea5 = 0.246880514820192,
                ea6 = -0.065032363850763, ea7 = 0.008401793031216;
-  const double eb1_fit = 1.455915450052607, eb1_gaussian = 2.0, w_cut = 14.0;
+  const double eb1_fit = 1.455915450052607, w_cut = 14.0;
   /* rescaling of the reduced gradient above s_trans, and the guard of this
      file at small s */
   const double s_trans = 8.3, s_max = 8.572844, s_const = 18.796223, s_floor = 1.0e-10;
@@ -320,39 +320,37 @@ OPENMX_XC_KERNEL void openmx_xc_kernel_wpbeh_channel(double density, double grad
   const double cbrt_6pi2 = 3.89777708972075395896;         /* (6 pi^2)^(1/3) */
   const double exchange_prefactor = 0.930525736349100025002;  /* (3/4) (6/pi)^(1/3) */
 
+  if (!(density > 0.0) || !(gradient_norm >= 0.0) || !(omega >= 0.0) || !isfinite(omega)) {
+    out[0] = out[1] = out[2] = NAN;
+    return;
+  }
   const openmx_xc_dual rho = {density, 1.0, 0.0}, gamma = {gradient_norm, 0.0, 1.0};
   const openmx_xc_dual rho13 = openmx_xc_dual_cbrt(rho), rho43 = OXD_MUL(rho, rho13);
-  const openmx_xc_dual w = OXD_CDIV(omega, OXD_SCALE(cbrt_6pi2, rho13));
-  const openmx_xc_dual s_raw = OXD_DIV(gamma, OXD_SCALE(2.0 * cbrt_6pi2, rho43));
-  openmx_xc_dual s = s_raw, s2, s4, h, f_s, w2, dhs, dhsw, hsbw, hsbwa94, dhsbw, dhs_2, dhs_3, q;
+  const openmx_xc_dual kf = OXD_SCALE(cbrt_6pi2, rho13), scale = OXD_SCALE(2.0 * cbrt_6pi2, rho43);
+  openmx_xc_dual s, s2, s4, h, f_s, w, w2, dhs, dhsw, hsbw, hsbwa94, dhsbw, dhs_2, dhs_3, q;
   openmx_xc_dual dhsw_2, dhsw_52, w3, w5, term1, term2, term3, term4, term5, f, e;
-  int gaussian;
-  double eb1;
+  const int gaussian = omega > w_cut * kf.v;
 
-  if (s_raw.v > s_trans) {
-    s = OXD_CSUB(s_max, OXD_CDIV(s_const, OXD_MUL(s_raw, s_raw)));
+  if (gradient_norm > s_trans * scale.v) {
+    /* Form 1/s directly so neither s nor its density derivative can overflow. */
+    const openmx_xc_dual inv_s = OXD_DIV(scale, gamma);
+    s = OXD_CSUB(s_max, OXD_SCALE(s_const, OXD_MUL(inv_s, inv_s)));
   }
-  else if (s_raw.v < s_floor) {
-    s = openmx_xc_dual_constant(s_floor);
+  else {
+    s = OXD_DIV(gamma, scale);
+    if (s.v < s_floor) s = openmx_xc_dual_constant(s_floor);
   }
 
   /* The names follow the Fortran routine: Hsbw = s^2 H + eb1 w^2,
      DHsbw = D + Hsbw, DHs = D + s^2 H, DHsw = DHs + w^2,
      HsbwA94 = 9 Hsbw / (4 A). */
-  gaussian = w.v > w_cut;
-  eb1 = gaussian ? eb1_gaussian : eb1_fit;
   s2 = OXD_MUL(s, s);
   s4 = OXD_MUL(s2, s2);
   h = OXD_DIV(OXD_ADD(OXD_SCALE(ha0, s2), OXD_SCALE(ha1, s4)),
               OXD_ADD(OXD_ADD(OXD_ADDC(OXD_SCALE(ha2, s4), 1.0), OXD_MUL(OXD_SCALE(ha3, s4), s)),
                       OXD_MUL(OXD_SCALE(ha4, s4), s2)));
   f_s = OXD_ADDC(OXD_SCALE(fc1, h), fc2);
-  w2 = OXD_MUL(w, w);
   dhs = OXD_ADDC(OXD_MUL(s2, h), D);
-  dhsw = OXD_ADD(dhs, w2);
-  hsbw = OXD_ADD(OXD_MUL(s2, h), OXD_SCALE(eb1, w2));
-  hsbwa94 = OXD_DIVC(OXD_SCALE(9.0, hsbw), 4.0 * A);
-  dhsbw = OXD_ADDC(hsbw, D);
   dhs_2 = OXD_MUL(dhs, dhs);
   dhs_3 = OXD_MUL(dhs_2, dhs);
 
@@ -375,32 +373,56 @@ OPENMX_XC_KERNEL void openmx_xc_kernel_wpbeh_channel(double density, double grad
     q = OXD_ADDC(OXD_MUL(s2, OXD_ADD(OXD_ADDC(OXD_SCALE(ega1, s2), ega0), OXD_SCALE(ega2, s4))), E);
   }
 
-  dhsw_2 = OXD_MUL(dhsw, dhsw);
-  dhsw_52 = OXD_MUL(dhsw_2, OXD_SQRT(dhsw));
-  w3 = OXD_MUL(w2, w);
-  w5 = OXD_MUL(w3, w2);
-  term2 = OXD_DIV(OXD_ADD(OXD_ADD(OXD_ADD(OXD_SCALE(B, dhs_2), OXD_SCALE(C, dhs)),
-                                  OXD_MUL(OXD_SCALE(C, OXD_MUL(dhs, s2)), f_s)),
-                          OXD_SCALE(2.0, q)),
-                  OXD_SCALE(2.0, dhs_3));
-  term3 = OXD_DIV(OXD_MUL(OXD_NEG(w),
-                          OXD_ADD(OXD_ADD(OXD_ADD(OXD_SCALE(B, OXD_SCALE(4.0, dhsw_2)),
-                                                  OXD_SCALE(C, OXD_SCALE(6.0, dhsw))),
-                                          OXD_MUL(OXD_SCALE(C, OXD_MUL(OXD_SCALE(6.0, dhsw), s2)), f_s)),
-                                  OXD_SCALE(15.0, q))),
-                  OXD_MUL(OXD_SCALE(8.0, dhs), dhsw_52));
-  term4 = OXD_DIV(OXD_MUL(OXD_NEG(w3),
-                          OXD_ADD(OXD_ADD(OXD_SCALE(C, dhsw), OXD_MUL(OXD_SCALE(C, OXD_MUL(dhsw, s2)), f_s)),
-                                  OXD_SCALE(5.0, q))),
-                  OXD_MUL(OXD_SCALE(2.0, dhs_2), dhsw_52));
-  term5 = OXD_DIV(OXD_MUL(OXD_NEG(w5), q), OXD_MUL(dhs_3, dhsw_52));
-
-  /* expei = exp(x) Ei(-x) = -exp(x) E1(x) at x = HsbwA94 */
   if (gaussian) {
-    term1 = OXD_SCALE(-0.5 * A, OXD_ADD(OXD_NEG(openmx_xc_dual_e1_scaled(hsbwa94)),
-                                        openmx_xc_dual_log1p(OXD_CDIV(D, hsbw))));
+    /* With a = w/sqrt(DHs+w^2), factor (1-a), (1-a)^2 and (1-a)^3
+       before adding terms 2..5. r=(1-a)/DHs remains accurate as a -> 1.
+       All powers here are of 1/w, including the scaled E1 fraction. */
+    const openmx_xc_dual invw = OXD_DIVC(kf, omega), u = OXD_MUL(invw, invw);
+    const openmx_xc_dual t = OXD_SQRT(OXD_ADDC(OXD_MUL(dhs, u), 1.0));
+    const openmx_xc_dual a = OXD_CDIV(1.0, t);
+    const openmx_xc_dual r = OXD_DIV(OXD_MUL(u, a), OXD_ADDC(t, 1.0));
+    const openmx_xc_dual inv_h = OXD_DIV(u, OXD_ADDC(OXD_MUL(OXD_MUL(s2, h), u), 2.0));
+    const openmx_xc_dual y = OXD_SCALE(4.0 * A / 9.0, inv_h);
+    openmx_xc_dual tail = openmx_xc_dual_constant(0.0);
+    int k;
+    for (k = 8; k >= 1; --k)
+      tail = OXD_DIV(OXD_SCALE((double)k*k, y), OXD_ADDC(OXD_MUL(y, OXD_CSUB(2.0*k+1.0, tail)), 1.0));
+    term1 = OXD_SCALE(0.5 * A, OXD_SUB(OXD_DIV(y, OXD_ADDC(OXD_MUL(y, OXD_CSUB(1.0, tail)), 1.0)),
+                                       openmx_xc_dual_log1p(OXD_SCALE(D, inv_h))));
+    term2 = OXD_SCALE(0.5 * B, r);
+    term3 = OXD_SCALE(0.25 * C, OXD_MUL(OXD_MUL(r, r),
+                      OXD_MUL(OXD_ADDC(OXD_MUL(s2, f_s), 1.0), OXD_ADDC(a, 2.0))));
+    term4 = OXD_SCALE(0.125, OXD_MUL(OXD_MUL(OXD_MUL(r, r), r),
+                      OXD_MUL(q, OXD_ADDC(OXD_MUL(a, OXD_ADDC(OXD_SCALE(3.0, a), 9.0)), 8.0))));
+    term5 = openmx_xc_dual_constant(0.0);
   }
   else {
+    w = OXD_CDIV(omega, kf);
+    w2 = OXD_MUL(w, w);
+    dhsw = OXD_ADD(dhs, w2);
+    hsbw = OXD_ADD(OXD_MUL(s2, h), OXD_SCALE(eb1_fit, w2));
+    hsbwa94 = OXD_DIVC(OXD_SCALE(9.0, hsbw), 4.0 * A);
+    dhsbw = OXD_ADDC(hsbw, D);
+    dhsw_2 = OXD_MUL(dhsw, dhsw);
+    dhsw_52 = OXD_MUL(dhsw_2, OXD_SQRT(dhsw));
+    w3 = OXD_MUL(w2, w);
+    w5 = OXD_MUL(w3, w2);
+    term2 = OXD_DIV(OXD_ADD(OXD_ADD(OXD_ADD(OXD_SCALE(B, dhs_2), OXD_SCALE(C, dhs)),
+                                    OXD_MUL(OXD_SCALE(C, OXD_MUL(dhs, s2)), f_s)),
+                            OXD_SCALE(2.0, q)),
+                    OXD_SCALE(2.0, dhs_3));
+    term3 = OXD_DIV(OXD_MUL(OXD_NEG(w),
+                            OXD_ADD(OXD_ADD(OXD_ADD(OXD_SCALE(B, OXD_SCALE(4.0, dhsw_2)),
+                                                    OXD_SCALE(C, OXD_SCALE(6.0, dhsw))),
+                                            OXD_MUL(OXD_SCALE(C, OXD_MUL(OXD_SCALE(6.0, dhsw), s2)), f_s)),
+                                    OXD_SCALE(15.0, q))),
+                    OXD_MUL(OXD_SCALE(8.0, dhs), dhsw_52));
+    term4 = OXD_DIV(OXD_MUL(OXD_NEG(w3),
+                            OXD_ADD(OXD_ADD(OXD_SCALE(C, dhsw), OXD_MUL(OXD_SCALE(C, OXD_MUL(dhsw, s2)), f_s)),
+                                    OXD_SCALE(5.0, q))),
+                    OXD_MUL(OXD_SCALE(2.0, dhs_2), dhsw_52));
+    term5 = OXD_DIV(OXD_MUL(OXD_NEG(w5), q), OXD_MUL(dhs_3, dhsw_52));
+
     const openmx_xc_dual w4 = OXD_MUL(w2, w2), w6 = OXD_MUL(w3, w3), w7 = OXD_MUL(w6, w),
                          w8 = OXD_MUL(w4, w4);
     const openmx_xc_dual np1 =
@@ -450,7 +472,7 @@ OPENMX_XC_KERNEL void openmx_xc_kernel_wpbeh_channel(double density, double grad
                                                                     4.0 * (A * A)))))),
                   OXD_SCALE(A * A, OXD_MUL(OXD_SCALE(128.0, dhsbw_72), hsbw_52)));
       const openmx_xc_dual f9 =
-          OXD_DIV(OXD_ADD(OXD_SCALE(A, OXD_MUL(OXD_SCALE(324.0 * ea5 * eb1, dhsbw_4), hsbw)),
+          OXD_DIV(OXD_ADD(OXD_SCALE(A, OXD_MUL(OXD_SCALE(324.0 * ea5 * eb1_fit, dhsbw_4), hsbw)),
                           OXD_SCALE(ea7, OXD_ADD(OXD_SCALE(A * A * A, OXD_SCALE(384.0, hsbw_3)),
                                                  OXD_MUL(dhsbw_4,
                                                          OXD_SUBC(OXD_ADD(OXD_SCALE(-729.0, hsbw_2),
@@ -528,7 +550,9 @@ OPENMX_XC_KERNEL void openmx_xc_kernel_wpbeh_short_range(double dens[2], double 
     }
   }
   for (s = 0; s < 2; ++s) {
-    const double norm = sqrt(GD[0][s]*GD[0][s] + GD[1][s]*GD[1][s] + GD[2][s]*GD[2][s]);
+    const double norm = fabs(GD[0][s]) > 1.e153 || fabs(GD[1][s]) > 1.e153 || fabs(GD[2][s]) > 1.e153
+        ? hypot(hypot(GD[0][s],GD[1][s]),GD[2][s])
+        : sqrt(GD[0][s]*GD[0][s] + GD[1][s]*GD[1][s] + GD[2][s]*GD[2][s]);
     floored_norm[s] = openmx_xc_kernel_largest(0.5*gd_min, norm);
   }
   for (s = 0; s < 2; ++s) {

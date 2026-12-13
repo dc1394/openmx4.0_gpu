@@ -62,7 +62,7 @@ static void ClusterNonCol_DgemmCPU(hipblasOperation_t transa, hipblasOperation_t
 {
     char ta = ClusterNonCol_DgemmOpChar(transa);
     char tb = ClusterNonCol_DgemmOpChar(transb);
-    INTEGER mi = m, ni = n, ki = k, lda = m, ldb = k, ldc = m;
+    INTEGER mi = m, ni = n, ki = k, lda = ta == 'N' ? m : k, ldb = tb == 'N' ? k : n, ldc = m;
     double alpha = 1.0, beta = 0.0;
 
     F77_NAME(dgemm, DGEMM)(&ta, &tb, &mi, &ni, &ki, &alpha, (double *)A, &lda, (double *)B, &ldb, &beta, C, &ldc);
@@ -135,7 +135,9 @@ static hipblasStatus_t ClusterNonCol_TryDeviceDgemm(ClusterNonColState *state, h
     hipblasStatus_t status;
     const long long native_before = openmx_gemmul8NativeCalls(0);
 
-    status = openmx_gemmul8Dgemm(handle, transa, transb, m, n, k, &alpha, A, m, B, k, &beta, C, m);
+    const int lda = transa == HIPBLAS_OP_N ? m : k;
+    const int ldb = transb == HIPBLAS_OP_N ? k : n;
+    status = openmx_gemmul8Dgemm(handle, transa, transb, m, n, k, &alpha, A, lda, B, ldb, &beta, C, m);
     if (status == HIPBLAS_STATUS_SUCCESS) {
         ClusterNonCol_LogGemmBackendOnce(state, "D", openmx_gemmul8NativeCalls(0) == native_before ?
                                        "GEMMul8" : "native hipBLAS", m, n, k);
@@ -143,7 +145,7 @@ static hipblasStatus_t ClusterNonCol_TryDeviceDgemm(ClusterNonColState *state, h
     }
 
     ClusterNonCol_LogGemmRetry(where, "D", status, m, n, k);
-    status = hipblasDgemm(handle, transa, transb, m, n, k, &alpha, A, m, B, k, &beta, C, m);
+    status = hipblasDgemm(handle, transa, transb, m, n, k, &alpha, A, lda, B, ldb, &beta, C, m);
     if (status == HIPBLAS_STATUS_SUCCESS) {
         ClusterNonCol_LogGemmBackendOnce(state, "D", "native hipBLAS", m, n, k);
     }
@@ -217,7 +219,7 @@ static void ClusterNonCol_TransformRealDenseMatricesGPU(ClusterNonColState *stat
         }
 
         if (!use_cpu) {
-            hip_status = hipMemcpy(matrices[i], d_A, bytes, hipMemcpyDeviceToHost);
+            hip_status = hipMemcpy(work, d_A, bytes, hipMemcpyDeviceToHost);
             if (hip_status != hipSuccess) {
                 ClusterNonCol_LogHipCpuFallback("ClusterNonCol_TransformRealDenseMatricesGPU:copyout", "D",
                                                  hip_status, n, n, n);
@@ -225,6 +227,9 @@ static void ClusterNonCol_TransformRealDenseMatricesGPU(ClusterNonColState *stat
             }
         }
 
+        /* Only publish a complete copy. On transfer failure the CPU needs
+           the original matrix, not a partially overwritten device result. */
+        if (!use_cpu) memcpy(matrices[i],work,bytes);
         if (use_cpu) {
             ClusterNonCol_DgemmCPU(HIPBLAS_OP_N, HIPBLAS_OP_N, n, n, n, matrices[i], S, work);
             ClusterNonCol_DgemmCPU(HIPBLAS_OP_T, HIPBLAS_OP_N, n, n, n, S, work, matrices[i]);

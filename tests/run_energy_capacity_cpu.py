@@ -39,6 +39,7 @@ globals_=r'''
 #include "openmx_core_neutral_grid_metadata.h"
 #define PI 3.14159265358979323846264338327950288
 int mpi_comm_level1=0;
+_Noreturn void openmx_gpu_fatal(const char *message,const char *file,int line){abort();}
 static int MPI_Abort(int comm,int code){(void)comm;exit(code);}
 enum {NG=19,NS=2,MESH=16};
 int My_NumGridB_AB=NG,ProExpn_VNA,E_Field_switch,Exc0_correction_flag,Ngrid2=3,Ngrid3=4;

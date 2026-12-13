@@ -129,8 +129,10 @@ static double Gxyz[4][4],atv[3][4],potential[4][1024],*Vpot_Grid[4];
 static float orb_values[4][60][7],*orb_rows[4][60],**Orbs_Grid[4],*Orbs_Grid_FNAN[4][3][60];
 
 // Borrowed read-only public view, exactly as used by density and forces.
+#define OpenMXGpuMalloc device_malloc
 #include "hamiltonian_tables.inc"
 #include "hamiltonian_state.inc"
+#undef OpenMXGpuMalloc
 
 using Context=std::unique_ptr<OpenMXCoreContext,decltype(&openmx_core_destroy)>;
 static Context calculation(){char error[256];Context c(openmx_core_create_host(error,sizeof(error)),openmx_core_destroy);assert(c);return c;}

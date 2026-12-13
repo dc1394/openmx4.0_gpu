@@ -116,6 +116,7 @@ hipError_t hipMalloc(void **p, size_t n);
 hipError_t hipFree(void *p);
 hipError_t hipMemcpy(void *d, const void *s, size_t n, hipMemcpyKind kind);
 hipError_t hipDeviceSynchronize(void);
+hipError_t hipPeekAtLastError(void);
 hipError_t hipGetLastError(void);
 }
 template <class T> inline hipError_t hipMalloc(T **p, size_t n) { return hipMalloc((void **)p, n); }
@@ -231,13 +232,14 @@ extern "C" hipError_t hipFree(void *p)
 
 extern "C" hipError_t hipMemcpy(void *d, const void *s, size_t n, hipMemcpyKind)
 {
-  if (++stub_memcpys == stub_memcpy_fail_at) return stub_last_error = hipErrorInvalidValue;
+  if (++stub_memcpys == stub_memcpy_fail_at) return stub_last_error = hipErrorOutOfMemory;
   memcpy(d, s, n);
   return hipSuccess;
 }
 
 extern "C" hipError_t hipDeviceSynchronize(void) { return hipSuccess; }
 
+extern "C" hipError_t hipPeekAtLastError(void) {return stub_last_error;}
 extern "C" hipError_t hipGetLastError(void)
 {
   const hipError_t e = stub_last_error;
@@ -1009,6 +1011,7 @@ C_PREFIX = r'''
 #define _POSIX_C_SOURCE 200809L
 #include <math.h>
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1027,12 +1030,24 @@ static int scf_eigen_lib_flag=GPUSOLVER;
 
 /* the HIP runtime of the stub (hip_runtime_compat.h's C prototypes) */
 typedef int hipError_t;
-enum { hipSuccess = 0, hipMemcpyHostToDevice = 1, hipMemcpyDeviceToHost = 2 };
+enum { hipSuccess = 0, hipMemcpyHostToDevice = 1, hipMemcpyDeviceToHost = 2, hipErrorOutOfMemory = 2 };
 hipError_t hipMalloc(void **ptr, size_t size);
 hipError_t hipFree(void *ptr);
 hipError_t hipMemcpy(void *dst, const void *src, size_t sizeBytes, int kind);
 hipError_t hipDeviceSynchronize(void);
+hipError_t hipPeekAtLastError(void);
 hipError_t hipGetLastError(void);
+hipError_t hipPeekAtLastError(void);
+static void openmx_gpu_consume_oom(void)
+{
+  if (hipPeekAtLastError()==hipErrorOutOfMemory) (void)hipGetLastError();
+}
+static hipError_t OpenMXGpuMalloc(void **p,size_t n)
+{
+  hipError_t status=hipMalloc(p,n);
+  if (status==hipErrorOutOfMemory) openmx_gpu_consume_oom();
+  return status;
+}
 
 /* the OpenMX globals the extracted code reads */
 typedef float Type_Orbs_Grid;
@@ -1614,7 +1629,7 @@ def main():
         include = ["-I" + str(work), "-I" + str(root / "source"), "-I"+str(headers), "-I"+str(root/"core/tests")]
         subprocess.run([*cc_command, *flags, "-std=c11", "-x", "c", *include, "-c", str(work / "prepare_test.c"),
                         "-o", str(work / "prepare_test.o")], check=True)
-        subprocess.run([*cxx_command, *flags, "-std=c++17", "-Wno-unknown-pragmas", *include, "-c",
+        subprocess.run([*cxx_command, *flags, "-std=c++17", "-DOPENMX_GPU_BACKEND=2", "-Wno-unknown-pragmas", *include, "-c",
                         str(work / "otf_test.cpp"), "-o", str(work / "otf_test.o")], check=True)
         subprocess.run([*cc_command, *flags, "-std=c11", "-x", "c", *include, "-c",
                         str(root / "source/openmx_precision.c"), "-o", str(work / "precision.o")], check=True)

@@ -1,4 +1,5 @@
 #include <openmx/xc/xc.h>
+#include <cmath>
 #include <openmx/xc/functionals.hpp>
 
 extern "C" double openmx_xc_ceperley_alder(double density, int quantity)
@@ -45,6 +46,7 @@ extern "C" int openmx_xc_lda_exchange(double density, double ex[1], double vx[1]
 extern "C" int openmx_xc_wpbeh_short_range(double dens[2], double gdens[3][2], int symmetrize_spins, double omega,
                                            double ex[1], double dexdd[2], double dexdgd[3][2])
 {
+  if (!(omega >= 0.0) || !std::isfinite(omega)) return 0;
   if (!dens || !gdens || !ex || !dexdd || !dexdgd) return 0;
   openmx::xc::SpinGradient g;
   for (int d = 0; d < 3; ++d) for (int s = 0; s < 2; ++s) g.component[d][s] = gdens[d][s];
@@ -88,6 +90,7 @@ extern "C" int openmx_xc_pbe_screened_hybrid(double dens[2], double gdens[3][2],
                                              double exc[2], double dexdd[2], double decdd[2],
                                              double dexdgd[3][2], double decdgd[3][2])
 {
+  if (!(omega >= 0.0) || !std::isfinite(omega)) return 0;
   if (!dens || !gdens || !exc || !dexdd || !decdd || !dexdgd || !decdgd) return 0;
   openmx::xc::SpinGradient g;
   for (int d = 0; d < 3; ++d) for (int s = 0; s < 2; ++s) g.component[d][s] = gdens[d][s];

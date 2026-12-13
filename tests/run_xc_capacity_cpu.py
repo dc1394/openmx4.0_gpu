@@ -21,6 +21,11 @@ prefix=r'''
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#define GPUSOLVER 3
+static int scf_eigen_lib_flag=GPUSOLVER;
+#define OpenMXGpuMalloc cudaMalloc
+#define OpenMXGpuMemcpy cudaMemcpy
+#define openmx_gpu_consume_oom() ((void)cudaGetLastError())
 #include <stdlib.h>
 #include <string.h>
 #include "openmx_gpu_workers.h"

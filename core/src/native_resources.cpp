@@ -68,6 +68,7 @@ void NativeResourceGroups::Delete::operator()(OpenMXNativeResources* p) const no
 
 OpenMXNativeResources* NativeResourceGroups::get(const char* name,OpenMXNativeResourceReset reset) {
   require(name && *name,"missing native resource group name");
+  std::lock_guard lock(mutex);
   auto found=groups.find(name);
   if(found!=groups.end()) {
     require(!found->second->bound_state && found->second->reset==reset,"native resource group has a different reset callback");
@@ -75,11 +76,13 @@ OpenMXNativeResources* NativeResourceGroups::get(const char* name,OpenMXNativeRe
   }
   Group owner(new OpenMXNativeResources(nullptr));auto* view=owner.get();
   // Publish the callback only after insertion succeeds.
-  groups.emplace(name,std::move(owner));view->reset=reset;return view;
+  require(groups.try_emplace(name,std::move(owner)).second,"duplicate native group");
+  view->reset=reset;return view;
 }
 
 OpenMXNativeResources* NativeResourceGroups::get_state(const char* name,size_t bytes,OpenMXNativeStateReset reset) {
   require(name && *name && bytes,"missing native resource group name/state size");
+  std::lock_guard lock(mutex);
   auto found=groups.find(name);
   if(found!=groups.end()) {
     auto* view=found->second.get();
@@ -91,7 +94,8 @@ OpenMXNativeResources* NativeResourceGroups::get_state(const char* name,size_t b
   view->bound_state=std::make_unique<State>(bytes);
   // Neither allocation failure nor failed map insertion may drain a state
   // which its native caller has not initialized yet.
-  groups.emplace(name,std::move(owner));view->reset_state=reset;return view;
+  require(groups.try_emplace(name,std::move(owner)).second,"duplicate native group");
+  view->reset_state=reset;return view;
 }
 
 extern "C" int openmx_core_native_resources(OpenMXCoreContext* context,const char* name,
@@ -103,7 +107,14 @@ extern "C" int openmx_core_native_resources(OpenMXCoreContext* context,const cha
 }
 extern "C" void openmx_core_native_resources_clear(OpenMXCoreContext* context) {
   if(context) {
-    context->native_resources.groups.clear();
+    // Detach before invoking any native callback. A callback can itself
+    // call release or look up another group. Clearing requires quiescent users.
+    decltype(context->native_resources.groups) retired;
+    try {
+      std::lock_guard lock(context->native_resources.mutex);
+      retired.swap(context->native_resources.groups);
+    } catch (...) {return;}
+    retired.clear();
     context->mixing_history={};
     context->band_energies={};
     context->energy_components={};
@@ -136,7 +147,7 @@ extern "C" int openmx_core_native_adopt(OpenMXNativeResources* owner,int domain,
     require(inserted,"native resource insertion failed");entry->second.reset(value);
   });
 }
-extern "C" int openmx_core_native_release(OpenMXNativeResources* owner,int domain,void* value,int* status) {
+extern "C" int openmx_core_native_release(OpenMXNativeResources* owner,int domain,void* value,int* status) try {
   if(!owner || !value)return 0;
   Resource resource(nullptr,Release{});
   {
@@ -146,7 +157,7 @@ extern "C" int openmx_core_native_release(OpenMXNativeResources* owner,int domai
   }
   const auto release=resource.get_deleter();void* pointer=resource.release();
   const int result=release.callback(pointer,release.device);if(status)*status=result;return 1;
-}
+} catch (...) {return 0;}
 extern "C" void* openmx_core_native_malloc(OpenMXNativeResources* owner,size_t count,size_t bytes,int zero) {
   if(bytes && count>std::numeric_limits<size_t>::max()/bytes)return nullptr;
   if(count*bytes>size_t(std::numeric_limits<std::ptrdiff_t>::max()))return nullptr;
@@ -154,13 +165,17 @@ extern "C" void* openmx_core_native_malloc(OpenMXNativeResources* owner,size_t c
   void* pointer=zero?std::calloc(count,bytes):std::malloc(count*bytes);
   if(!pointer)return nullptr;
   Resource resource(pointer,Release{free_host,-1});
-  try { std::lock_guard lock(owner->mutex);owner->resources.emplace(key(host_domain,pointer),std::move(resource));return pointer; }
+  try {
+    std::lock_guard lock(owner->mutex);
+    if(!owner->resources.try_emplace(key(host_domain,pointer),std::move(resource)).second) return nullptr;
+    return pointer;
+  }
   catch(...) { return nullptr; }
 }
-extern "C" void* openmx_core_native_realloc(OpenMXNativeResources* owner,void* pointer,size_t bytes) {
+extern "C" void* openmx_core_native_realloc(OpenMXNativeResources* owner,void* pointer,size_t bytes) try {
   if(bytes>size_t(std::numeric_limits<std::ptrdiff_t>::max()))return nullptr;
-  if(!owner)return std::realloc(pointer,bytes);
-  if(!pointer)return openmx_core_native_malloc(owner,1,bytes,0);
+  if(!owner){if(!bytes){std::free(pointer);return nullptr;}return std::realloc(pointer,bytes);}
+  if(!pointer)return bytes ? openmx_core_native_malloc(owner,1,bytes,0) : nullptr;
   std::lock_guard lock(owner->mutex);auto found=owner->resources.find(key(host_domain,pointer));
   if(found==owner->resources.end())return nullptr;
   if(!bytes) { owner->resources.erase(found);return nullptr; }
@@ -168,8 +183,8 @@ extern "C" void* openmx_core_native_realloc(OpenMXNativeResources* owner,void* p
   // Reuse the existing map node, so moving realloc cannot fail to register.
   auto node=owner->resources.extract(found);(void)node.mapped().release();
   node.key()=key(host_domain,replacement);node.mapped().reset(replacement);
-  owner->resources.insert(std::move(node));return replacement;
-}
+  return owner->resources.insert(std::move(node)).inserted ? replacement : nullptr;
+} catch (...) {return nullptr;}
 extern "C" void openmx_core_native_free(OpenMXNativeResources* owner,void* pointer) {
   int status;if(!openmx_core_native_release(owner,host_domain,pointer,&status))std::free(pointer);
 }
@@ -184,5 +199,7 @@ extern "C" int openmx_core_native_state(OpenMXNativeResources* owner,const char*
   });
 }
 extern "C" size_t openmx_core_native_resource_count(OpenMXNativeResources* owner) {
-  if(!owner)return 0;std::lock_guard lock(owner->mutex);return owner->resources.size();
+  if(!owner)return 0;
+  try {std::lock_guard lock(owner->mutex);return owner->resources.size();}
+  catch(...) {return 0;}
 }

@@ -9,6 +9,7 @@
 #include <strings.h>
 #endif
 #include <ctype.h>
+#include <limits.h>
 #include "openmx_common.h"
 #include "openmx_env.h"
 #include "openmx_electronic.h"
@@ -24,61 +25,49 @@
 #include "flpq_dm.h"
 #include "tran_prototypes.h"
 #include "openmx_exact_exchange.h"
+#include "openmx_wannier_rotation.h"
 
 #define MAXBUF 4096
 #define Max_Num_WF_Projs 15
 
 
-void SpeciesString2int(int p);
+static int SpeciesString2int(int p);
 void kpath_changeunit(double tv[4][4],double tv0[4][4],int Band_Nkpath,
                       double ***Band_kpath);
 void kpoint_changeunit(double tv[4][4],double tv0[4][4],int MO_Nkpoint,
                        double **MO_kpoint);
-void Set_Cluster_UnitCell(double tv[4][4],int unitflag);
+static int Set_Cluster_UnitCell(double tv[4][4],int unitflag);
 
 int OrbPol2int(char OrbPol[YOUSO10]);
 char *ToCapital(char *s);
 int divisible_cheker(int N);
 static void Set_In_First_Cell();
-static void Remake_RestartFile(int numprocs_new, int numprocs_old, int N1, int N2, int N3, int SpinFlag_old);
-
 /* hmweng */
 int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10], 
                                int **tmp_Wannier_Pro_SelMat,
                                double ***tmp_Wannier_Projector_Hybridize_Matrix);
-void Get_Rotational_Matrix(double alpha, double beta, double gamma, int L, double tmpRotMat[7][7]);
-int Calc_Factorial(int arg);
-void Get_Euler_Rotation_Angle(
-      double zx, double zy, double zz,
-      double xx, double xy, double xz,
-      double *alpha_r, double *beta_r, double *gamma_r);
-
-
-
-void Input_std(char *file, OpenMXCoreContext *core)
+int Input_std(char *file, OpenMXCoreContext *core)
 {
+  int opened=0,parsed=0;
   OpenMXChemicalPotentials *chemical=NULL;
   char chemical_error[256];
   if(!openmx_core_chemical_potentials(core,&chemical,chemical_error,sizeof(chemical_error))) {
     fprintf(stderr,"OpenMX chemical potentials: %s\n",chemical_error);
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
+    goto input_failed;
   }
 
   OpenMXDynamicsState *dynamics=NULL;
   char dynamics_error[256];
   if(!openmx_core_dynamics(core,&dynamics,dynamics_error,sizeof(dynamics_error))) {
     fprintf(stderr,"OpenMX dynamics state: %s\n",dynamics_error);
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
+    goto input_failed;
   }
 
   OpenMXMixingHistory *mixing_history=NULL;
   char mixing_history_error[256];
   if(!openmx_core_mixing_history(core,&mixing_history,mixing_history_error,sizeof(mixing_history_error))) {
     fprintf(stderr,"OpenMX mixing history: %s\n",mixing_history_error);
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
+    goto input_failed;
   }
   OpenMXElectronicViews electronic_storage;
   /* Bind the exact exchange settings to this calculation. */
@@ -129,27 +118,32 @@ void Input_std(char *file, OpenMXCoreContext *core)
                        open a file
   ****************************************************/
 
-  if (input_open(file)==0){
-    MPI_Finalize(); 
-    exit(0);
-  }
+  opened=input_open(file)!=0;
+  if (!opened) goto input_failed;
 
   /****************************************************
                    read basis information
   ****************************************************/
 
-  input_string("System.CurrentDirectory",filepath,"./");
+  input_string_n("System.CurrentDirectory",filepath,sizeof(filepath),"./");
   if ( strcmp(filepath,"./")==0){
-    input_string("System.CurrrentDirectory",filepath,"./");  /* to be consistent with the legacy keyword. */
+    input_string_n("System.CurrrentDirectory",filepath,sizeof(filepath),"./");  /* to be consistent with the legacy keyword. */
   }
 
   /* add '/' to filepath */
-  char tmp_filepath[YOUSO10];
-  strcpy(tmp_filepath,filepath);
-  sprintf(filepath,"%s/",tmp_filepath);
+  size_t path_len=strlen(filepath);
+  if (path_len+1>=sizeof(filepath)) goto input_failed;
+  if (!path_len || filepath[path_len-1]!='/') {
+    filepath[path_len++]='/';
+    filepath[path_len]='\0';
+  }
 
-  input_string("System.Name",filename,"default");
-  input_string("DATA.PATH",DFT_DATA_PATH,"../DFT_DATA19");
+  input_string_n("System.Name",filename,sizeof(filename),"default");
+  input_string_n("DATA.PATH",DFT_DATA_PATH,sizeof(DFT_DATA_PATH),"../DFT_DATA19");
+  if (input_errorCount() || path_len+2*strlen(filename)+64>=YOUSO10) {
+    if (myid==Host_ID) fprintf(stderr,"Invalid or overlong system path or name.\n");
+    goto input_failed;
+  }
   input_int("level.of.stdout", &level_stdout,1);
   input_int("level.of.fileout",&level_fileout,1);
   input_logical("memory.usage.fileout",&memoryusage_fileout,0); /* default=off */
@@ -218,8 +212,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
       printf("      2   3   5   7 \n");
 
-      MPI_Finalize(); 
-      exit(0);
+      goto input_failed;
     }
   }
 
@@ -232,7 +225,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
   if (SpeciesNum<=0){
     printf("Species.Number may be wrong.\n");
-    po++;
+    goto input_failed;
   }
   List_YOUSO[18] = SpeciesNum;
 
@@ -333,12 +326,11 @@ void Input_std(char *file, OpenMXCoreContext *core)
       if (myid==Host_ID){
         printf("%s", message);
       }
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
     else if (0<status){
       for (i=0; i<SpeciesNum; i++){
-        SpeciesString2int(i);
+        if (!SpeciesString2int(i)) goto input_failed;
       }
     }
   }
@@ -369,9 +361,10 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
     for (i=0; i<SpeciesNum; i++){
 
-      fscanf(fp,"%s",Species);
+      if (fscanf(fp,"%499s",Species)!=1) goto input_failed;
       j = Species2int(Species);
-      fscanf(fp,"%lf", &Number_of_Electrons_Species[j]) ;
+      if (j<0) goto input_failed;
+      if (fscanf(fp,"%lf", &Number_of_Electrons_Species[j])!=1) goto input_failed;
     }
 
     if (! input_last("Number.of.Electrons.Species>") ) {
@@ -430,8 +423,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
   j = input_string2int("MD.Type",&MD_switch, i, s_vec,i_vec);
 
   if (j==-1){
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /* for NEB */
@@ -472,8 +464,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
         printf("\nThe condition |a1|=|a2|=|a3| should be satisfied for the use of OptC3\n\n");
       }
 
-      MPI_Finalize();
-      exit(0);  
+      goto input_failed;
     }
     */
 
@@ -497,8 +488,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
         printf("\nThe condition |a1|=|a2| should be satisfied for the use of OptC4\n\n");
       }
 
-      MPI_Finalize();
-      exit(0);  
+      goto input_failed;
     }
     */
   }
@@ -528,8 +518,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The optimizer is not supported.\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   else if (MD_switch==23){
@@ -540,8 +529,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The optimizer is not supported.\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   else if (MD_switch==24){
@@ -561,8 +549,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
         printf("\nThe condition |a1|=|a2|=|a3| should be satisfied for the use of OptC3\n\n");
       }
 
-      MPI_Finalize();
-      exit(0);  
+      goto input_failed;
     }
     */
 
@@ -570,8 +557,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The optimizer is not supported.\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   else if (MD_switch==25){
@@ -592,8 +578,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
         printf("\nThe condition |a1|=|a2| should be satisfied for the use of OptC4\n\n");
       }
 
-      MPI_Finalize();
-      exit(0);  
+      goto input_failed;
     }
     */
 
@@ -601,8 +586,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The optimizer is not supported.\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   else if (MD_switch==26){
@@ -674,8 +658,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
   if (19<M_GDIIS_HISTORY){
     printf("MD.Opt.DIIS.History should be lower than 19.\n");
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (MD_switch==2 || MD_switch==9 || MD_switch==11 || MD_switch==14 || MD_switch==15
@@ -683,7 +666,10 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
     if ( (fp=input_find("<MD.TempControl")) != NULL ) {
 
-      fscanf(fp,"%i",&TempNum);         
+      if (fscanf(fp,"%i",&TempNum)!=1 || TempNum<1 || TempNum>=30) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid Temp control count (expected 1..29).\n");
+        goto input_failed;
+      }
 
       /* added by mari */
       /* added by MIZUHO for NPT-MD */
@@ -729,7 +715,10 @@ void Input_std(char *file, OpenMXCoreContext *core)
   }
 
   if ( (fp=input_find("<MD.CellPressureControl")) != NULL ) {
-    fscanf(fp,"%i",&PreNum);  
+    if (fscanf(fp,"%i",&PreNum)!=1 || PreNum<1 || PreNum>=30) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid Pre control count (expected 1..29).\n");
+        goto input_failed;
+      }
     /* modified by MIZUHO for NPT-MD */
     for (i=1; i<=PreNum; i++){  
       fscanf(fp,"%lf %lf",&PrePara[i][1],&PrePara[i][2]);
@@ -807,16 +796,14 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if (myid==Host_ID){
       printf("The recursion method is not supported anymore.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (Solver==6){
     if (myid==Host_ID){
       printf("The GDC method is not supported anymore.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /* default=dstevx */
@@ -882,10 +869,8 @@ void Input_std(char *file, OpenMXCoreContext *core)
   }
 
   if (scf_eigen_lib_flag == GPUSOLVER) {
-    /* The library entry point may be called without the CLI environment
-       broadcast. Use one policy for all ranks of this calculation. */
+    /* Both the API and CLI sync this global policy before parsing. */
     int gpu_allowed = openmx_env_flag_at(OPENMX_ENV_GPU, 1);
-    MPI_Allreduce(MPI_IN_PLACE, &gpu_allowed, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
     if (!gpu_allowed) {
       scf_eigen_lib_flag = ELPA2;
       gpusolver2_flag = 0;
@@ -903,27 +888,10 @@ void Input_std(char *file, OpenMXCoreContext *core)
   if (scf_eigen_lib_flag == GPUSOLVER && !gpusolver2_flag && SCF_Gpu_Num < 1) {
     if (myid == Host_ID)
       fprintf(stderr,"scf.Gpu.Num must be a positive GPU upper bound for gpusolver/gpusolver3.\n");
-    MPI_Finalize();
-    exit(1);
+    goto input_failed;
   }
 
-  /* Single-node dense cooperation is scoped to mainline cluster and Band
-     solvers. Determine topology here, where every rank parses the input;
-     a dense owner's library call must never introduce an MPI collective. */
-  {
-    int world_size, node_size;
-    MPI_Comm node_comm;
-    input_logical("scf.mgpu.enable", &mgpu_enabled, -1);
-    MPI_Comm_size(mpi_comm_level1, &world_size);
-    MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0,
-                        MPI_INFO_NULL, &node_comm);
-    MPI_Comm_size(node_comm, &node_size);
-    MPI_Comm_free(&node_comm);
-    mgpu_single_node = node_size == world_size;
-    openmx_mgpu_force_magma(gpusolver3_flag);
-    openmx_mgpu_configure(scf_eigen_lib_flag == GPUSOLVER && !gpusolver2_flag ? mgpu_enabled : 0,
-                         SCF_Gpu_Num, mgpu_single_node);
-  }
+  input_logical("scf.mgpu.enable", &mgpu_enabled, -1);
 
   /* Input-level arithmetic policy, reset for every input in -runtest too.
      GEMMul8 has its own independent setting below. */
@@ -966,8 +934,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("Recursion method is not supported in this version.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   input_logical("scf.dclno.threading",&scf_dclno_threading,0);
@@ -987,8 +954,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The Monkhorst-Pack is not supported for NEGF.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (CWF_Calc==1 && way_of_kpoint!=3){
@@ -996,8 +962,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("For CWF calculation, only GCenter for scf.Generation.Kpoint is supported.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /* In case of CWF_Calc==1, please check Solver */
@@ -1007,8 +972,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("Fo the CWF calculation, only Cluster and Band are supported for scf.EigenvalueSolver.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /****************************************************
@@ -1033,8 +997,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if (myid==Host_ID){
       printf("scf.XcType=%s is not implemented.\n", (XC_switch==5) ? "HSE" : "NLX");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /* hybrid functionals (docs/EXX_IMPLEMENTATION_GUIDE.md): the semilocal
@@ -1094,8 +1057,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       if (myid==Host_ID){
         printf("%s\n",message);
       }
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
   }
 
@@ -1106,20 +1068,18 @@ void Input_std(char *file, OpenMXCoreContext *core)
   else if (SpinP_switch==1) List_YOUSO[23] = 2;
   else if (SpinP_switch==3) List_YOUSO[23] = 4;
 
-  if (XC_switch==3 && Solver==8){
+  if (SpinP_switch==3 && Solver==8){
     if (myid==Host_ID){
       printf("Krylov subspace method is not supported for non-collinear calculations.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (XC_switch==1 && 1<=SpinP_switch){
     if (myid==Host_ID){
       printf("SpinP_switch should be OFF for this exchange functional.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /* scf.Constraint.NC.Spin */
@@ -1133,8 +1093,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The constraint scheme is not supported for a collinear DFT calculation.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (1<=Constraint_NCS_switch && Hub_U_occupation!=2){
@@ -1142,8 +1101,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The constraint scheme is supported in case of scf.Hubbard.Occupation=dual.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   input_double("scf.Constraint.NC.Spin.V",&Constraint_NCS_V,(double)0.0);  /* in eV */
@@ -1165,8 +1123,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("Check your input file.\n\n");
       fflush(stdout);
     }
-    MPI_Finalize();
-    exit(EXIT_FAILURE);
+    goto input_failed;
   }
 
   /* scf.SO.factor */
@@ -1190,11 +1147,12 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	
       /* read SO_factor from the '.dat' file  */ 
       for (i=0; i<SpeciesNum; i++){
-	fscanf(fp,"%s",Species);
+	if (fscanf(fp,"%499s",Species)!=1) goto input_failed;
         j = Species2int(Species);
+        if (j<0) goto input_failed;
 
 	for (l=0; l<=3; l++){
-          fscanf(fp,"%s %lf", buf, &SO_factor[j][l]) ;
+          if (fscanf(fp,"%4095s %lf", buf, &SO_factor[j][l])!=2) goto input_failed;
 	}
       }
 
@@ -1217,8 +1175,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("scf.partialCoreCorrection should be always switched on.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }  
 
   /* scf.pcc.opencore */
@@ -1226,9 +1183,10 @@ void Input_std(char *file, OpenMXCoreContext *core)
   if ( (fp=input_find("<scf.pcc.opencore")) != NULL ) {    
 
     for (i=0; i<SpeciesNum; i++){
-      fscanf(fp,"%s",Species);
+      if (fscanf(fp,"%499s",Species)!=1) goto input_failed;
       j = Species2int(Species);
-      fscanf(fp,"%d", &Spe_OpenCore_flag[j]) ;
+      if (j<0) goto input_failed;
+      if (fscanf(fp,"%d", &Spe_OpenCore_flag[j])!=1) goto input_failed;
 
       if (Spe_OpenCore_flag[j]==0 || Spe_OpenCore_flag[j]==1 || Spe_OpenCore_flag[j]==-1){
       }
@@ -1256,8 +1214,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The Zeeman term is not supported for a collinear DFT calculation.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (Zeeman_NCS_switch==1 && Hub_U_occupation!=2){
@@ -1265,8 +1222,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The Zeeman term for spin is supported in case of scf.Hubbard.Occupation=dual.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (1<=Constraint_NCS_switch && Zeeman_NCS_switch==1){
@@ -1274,8 +1230,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("For spin magnetic moment, the constraint scheme and the Zeeman term\n");
       printf("are mutually exclusive.  Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   input_double("scf.NC.Mag.Field.Spin",&Mag_Field_Spin,(double)0.0);
@@ -1296,8 +1251,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The Zeeman term is not supported for a collinear DFT calculation.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (Zeeman_NCO_switch==1 && Hub_U_occupation!=2){
@@ -1305,8 +1259,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The Zeeman term for orbital is supported in case of scf.Hubbard.Occupation=dual.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (Zeeman_NCO_switch==1 && SO_switch==0){
@@ -1314,8 +1267,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The Zeeman term for orbital moment is not supported without the SO term.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   input_double("scf.NC.Mag.Field.Orbital",&Mag_Field_Orbital,(double)0.0);
@@ -1342,18 +1294,15 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
   if (Kspace_grid1<=0){
     if (myid==Host_ID) printf("Kspace_grid1 should be over 1\n");
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   } 
   if (Kspace_grid2<=0){
     if (myid==Host_ID) printf("Kspace_grid2 should be over 1\n");
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   } 
   if (Kspace_grid3<=0){
     if (myid==Host_ID) printf("Kspace_grid3 should be over 1\n");
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   } 
 
   if (Solver!=3 && Solver!=4){
@@ -1373,8 +1322,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if (myid==Host_ID){
       printf("In case of CWF.Calc='on', Kspace_grid should be odd.\n");
     }    
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /* set PeriodicGamma_flag in 1 in the band calc. with only the gamma point */
@@ -1397,8 +1345,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("(collinear or non-collinear).  Use gpusolver or elpa for other solvers.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   input_double("scf.ElectronicTemperature",&E_Temp,(double)300.0);
@@ -1420,8 +1367,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if (myid==Host_ID){ 
       printf("RMM-DIISH and RMM-DIISV are not compatible with orbital optimization.\n\n");
     }
-    MPI_Finalize(); 
-    exit(0);
+    goto input_failed;
   }
 
   input_double("scf.Init.Mixing.Weight",&mixing_history->weight,(double)0.3);
@@ -1434,13 +1380,13 @@ void Input_std(char *file, OpenMXCoreContext *core)
   Pulay_SCF_original = Pulay_SCF;
   input_int("scf.Mixing.EveryPulay",&EveryPulay_SCF,1);
   input_int("scf.ExtCharge.History",&Extrapolated_Charge_History,3);
+  if (Extrapolated_Charge_History<1 || Extrapolated_Charge_History>INT_MAX-3) goto input_failed;
   
   if (Pulay_SCF<4 && Mixing_switch==1){
     if (myid==Host_ID){
       printf("For RMM-DIIS, scf.Mixing.StartPulay should be set to larger than 3.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /* increase electric temperature in case of SCF oscillation, default=off */
@@ -1486,8 +1432,9 @@ void Input_std(char *file, OpenMXCoreContext *core)
   r_vec[0]=1.0e+9; r_vec[1]=1.0e+9; r_vec[2]=1.0e+9;
   input_doublev("scf.fixed.grid",3,scf_fixed_origin,r_vec);
 
-  TRAN_Input_std(chemical, mpi_comm_level1, Solver, SpinP_switch, filepath, kB,
-                 eV2Hartree, E_Temp, &output_hks, OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage));
+  if (!TRAN_Input_std(chemical, mpi_comm_level1, Solver, SpinP_switch, filepath, kB,
+                 eV2Hartree, E_Temp, &output_hks, OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage)))
+    goto input_failed;
 
   /* YTL-start */
   /*************************************************************************
@@ -1545,8 +1492,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("For this purpose, scf.Kgrid or CDDF.Kgrid can be changed.\n ");
     }
 
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /* YTL-New-start */
@@ -1568,8 +1514,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("For this purpose, scf.Kgrid or CDDF.Kgrid can be changed.\n ");
     }
 
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /* YTL-end */
@@ -1669,8 +1614,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("<ESM:Warning> Non-zero ESM.ElectricField is not valid except for on4.\n\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /* This means the distance from the upper edge along the a-axis (x-coordinate). */
@@ -1685,8 +1629,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	printf("<ESM:Warning> ESM.wall.position must be positive.\n\n");
       }
 
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
 
     input_double("ESM.wall.height",&ESM_wall_height,(double)100.0); /* eV */
@@ -1746,9 +1689,9 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
     input_int("Atoms.Number",&atomnum,0);
 
-    if (atomnum<=0){
+    if (atomnum<=0 || atomnum==INT_MAX){
       printf("Atoms.Number may be wrong.\n");
-      po++;
+      goto input_failed;
     }
     List_YOUSO[1] = atomnum + 1;
 
@@ -1869,8 +1812,9 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	}
 
         WhatSpecies[i] = Species2int(Species);
+        if (WhatSpecies[i]<0) goto input_failed;
 
-        if (Hub_U_switch==1) OrbPol_flag[i] = OrbPol2int(OrbPol);
+        if (Hub_U_switch==1 && (OrbPol_flag[i]=OrbPol2int(OrbPol))<0) goto input_failed;
  
         if (i!=j){
           printf("Format error of the sequential number %i in <Atoms.SpeciesAndCoordinates\n",j);
@@ -1960,8 +1904,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
             printf("where ax, ay, and az must be POSITIVE.\n\n");
           }
                 
-          MPI_Finalize();
-          exit(0);
+          goto input_failed;
         }
       }
 
@@ -1984,8 +1927,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
             printf("where its component must be POSITIVE.\n\n");
 	  }
 
-          MPI_Finalize();
-          exit(0);
+          goto input_failed;
 	}
 
         if ( 1.0e-13<fabs(tv[2][iESM[1]]) || 1.0e-13<fabs(tv[3][iESM[1]]) ){
@@ -1996,8 +1938,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	    printf("must be orthogonal to the a-axis.\n\n");
 	  }
 
-          MPI_Finalize();
-          exit(0);
+          goto input_failed;
         }
       }      
 
@@ -2014,8 +1955,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	  printf("<ESM:Warning> A unit cell must be specified in the ESM calculation.\n\n");
 	}
 
-	MPI_Finalize();
-	exit(0);
+	goto input_failed;
       }
 
       /* In case of Solver==3 */
@@ -2024,8 +1964,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	if (myid==Host_ID){
 	  printf("You have to give a unit cell for the band calc.\n");
 	}
-	MPI_Finalize();
-	exit(0);
+	goto input_failed;
       }
 
       /* The other case */
@@ -2034,12 +1973,11 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	if (myid==Host_ID){
 	  printf("You have to give a unit cell in case of use of fractional coordinates.\n");
 	}
-	MPI_Finalize();
-	exit(0);
+	goto input_failed;
       }
 
       /* Set a unit cell */
-      Set_Cluster_UnitCell(tv,unitvector_unit);
+      if (!Set_Cluster_UnitCell(tv,unitvector_unit)) goto input_failed;
       Determine_Cell_from_ECutoff(tv,Grid_Ecut+0.001);
     }
 
@@ -2063,8 +2001,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 		printf("The fractional coordinate of a-axis should be kept within 0 to 1 in the ESM calculation.\n\n");
 	      }
 
-	      MPI_Finalize();
-	      exit(0);
+	      goto input_failed;
 	    }
 
             /* ended by T.Ohwaki */
@@ -2093,8 +2030,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 		printf("The fractional coordinate of a-axis should be kept within 0 to 1 in the ESM calculation.\n\n");
 	      }
 
-	      MPI_Finalize();
-	      exit(0);
+	      goto input_failed;
 	    }
 
             /* ended by T.Ohwaki */
@@ -2170,9 +2106,8 @@ void Input_std(char *file, OpenMXCoreContext *core)
                 NEGF 
   *******************************/
 
-  else{
-
-    TRAN_Input_std_Atoms(mpi_comm_level1, Solver);
+  if (Solver==4){
+    if (!TRAN_Input_std_Atoms(mpi_comm_level1, Solver)) goto input_failed;
   }
 
   /****************************************************
@@ -2185,8 +2120,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if (myid==Host_ID){
       printf("Energy decomposition is not supported for orbital optimization.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /************************************************************************
@@ -2241,13 +2175,16 @@ void Input_std(char *file, OpenMXCoreContext *core)
       }
 
       for (i=0; i<SpeciesNum; i++){
-	fscanf(fp,"%s",Species);
+	if (fscanf(fp,"%499s",Species)!=1) goto input_failed;
         j = Species2int(Species);
+        if (j<0) goto input_failed;
         CWF_Num_predefined[j] = 0; 
 
 	for (l=0; l<=Spe_MaxL_Basis[j]; l++){
 	  for (mul=0; mul<Spe_Num_Basis[j][l]; mul++){
-	    fscanf(fp,"%s %d", buf, &CWF_Guiding_AO[j][l][mul]);
+	    if (fscanf(fp,"%4095s %d", buf, &CWF_Guiding_AO[j][l][mul])!=2 ||
+                CWF_Guiding_AO[j][l][mul]<0 ||
+                CWF_Guiding_AO[j][l][mul]>(INT_MAX-CWF_Num_predefined[j])/(2*l+1)) goto input_failed;
 
             CWF_Num_predefined[j] += (2*l+1)*CWF_Guiding_AO[j][l][mul];
 	  }
@@ -2260,8 +2197,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       if (! input_last("CWF.Guiding.AOs>") ) {
 	/* format error */
 	printf("Format error for CWF.Guiding.AOs\n");
-        MPI_Finalize();
-        exit(0);
+        goto input_failed;
 	po++;
       }
     }
@@ -2274,46 +2210,20 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
     /* read data */
 
-    int *tmp_array;   
-    tmp_array = (int*)malloc(sizeof(int)*(atomnum+1)); 
-    
-    if ( (fp=input_find("<CWF.MO.Grouped.Atoms")) != NULL) {
-
-      for (i=1; i<=atomnum; i++){  
-
-	fscanf(fp,"%d %d",&j,&tmp_array[i]);
-
-        if (i!=j){
-          if (myid==Host_ID){
-  	    printf("Format error for CWF.MO.Grouped.Atoms: atom %d\n",i);
-	  }
-	  po++;
-	}
-    
-        if (tmp_array[i]<0){
-          if (myid==Host_ID){
-  	    printf("Format error for CWF.MO.Grouped.Atoms: values cannot be negative. %d\n",i);
-	  }
-	  po++;
-	} 
-      }  
-
-      if ( ! input_last("CWF.MO.Grouped.Atoms>") ) {
-	/* format error */
-        if (myid==Host_ID){
-  	  printf("Format error for CWF.MO.Grouped.Atoms\n");
-	}
-	po++;
+    int *tmp_array=calloc((size_t)atomnum+1,sizeof(int));
+    if (!tmp_array) goto input_failed;
+    fp=input_find("<CWF.MO.Grouped.Atoms");
+    for (i=1; i<=atomnum; ++i) {
+      if (!fp || fscanf(fp,"%d %d",&j,&tmp_array[i])!=2 || i!=j ||
+          tmp_array[i]<1 || tmp_array[i]>atomnum) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid CWF.MO.Grouped.Atoms row %d\n",i);
+        free(tmp_array);
+        goto input_failed;
       }
-
-    } /* end of if (fp=input_find("<CWF.MO.Grouped.Atoms")) */
-
-    /* check the data */
-
-    int *tmp_flag;
-    tmp_flag = (int*)malloc(sizeof(int)*(atomnum+1)); 
-
-    for (i=0; i<atomnum; i++){ tmp_flag[i] = 0; } 
+    }
+    if (!input_last("CWF.MO.Grouped.Atoms>")) { free(tmp_array); goto input_failed; }
+    int *tmp_flag=calloc((size_t)atomnum+1,sizeof(int));
+    if (!tmp_flag) { free(tmp_array); goto input_failed; }
 
     for (i=1; i<=atomnum; i++){  
       k = tmp_array[i] - 1;
@@ -2324,7 +2234,12 @@ void Input_std(char *file, OpenMXCoreContext *core)
     for (i=0; i<atomnum; i++){  
       if (0<tmp_flag[i]) Num_CWF_Grouped_Atoms++;
     }
-
+    for (i=0; i<Num_CWF_Grouped_Atoms; i++) {
+      if (!tmp_flag[i]) {
+        if (myid==Host_ID) fprintf(stderr,"CWF group indices must be consecutive from 1.\n");
+        free(tmp_array); free(tmp_flag); goto input_failed;
+      }
+    }
     CWF_Grouped_Atoms_EachNum = (int*)malloc(sizeof(int)*Num_CWF_Grouped_Atoms);
     for (i=0; i<Num_CWF_Grouped_Atoms; i++){
       CWF_Grouped_Atoms_EachNum[i] = tmp_flag[i];
@@ -2355,8 +2270,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
         printf("ABC1 i=%2d j=%2d CWF_Grouped_Atoms=%2d\n",i,j,CWF_Grouped_Atoms[i][j]);
       }
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
     */
 
   } /* end of if ( CWF_Calc==1 && CWF_Guiding_Orbital==3 ) */
@@ -2414,8 +2328,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("CWF.Wannier90.fileout=on is not supported for the gamma point calculation.\n");fflush(stdout);
     }
 
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
   */
 
@@ -2435,9 +2348,10 @@ void Input_std(char *file, OpenMXCoreContext *core)
       LNOs_Num_predefined_flag = 1;
 
       for (i=0; i<SpeciesNum; i++){
-	fscanf(fp,"%s",Species);
+	if (fscanf(fp,"%499s",Species)!=1) goto input_failed;
         j = Species2int(Species);
-	fscanf(fp,"%d",&k);
+        if (j<0) goto input_failed;
+	if (fscanf(fp,"%d",&k)!=1 || k<0) goto input_failed;
         LNOs_Num_predefined[j] = k;
       }
 
@@ -2455,8 +2369,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if (myid==Host_ID){
       printf("For Cluster-LNO or Band-LNO, LNOs.Num should be specified.\n"); 
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
   
   // CWF_Kgrid should be Kspace_grid, since the same MPI_CommWD2 is used as for the Band_DFT_Col, 
@@ -2479,16 +2392,14 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("      (2*CWF.Plot.SuperCells+1)<=Kspace_grid\n");
 
     }
-    MPI_Finalize();
-    exit(0); 
+    goto input_failed;
   }
 
   input_int("CWF.fileout.Num",&CWF_fileout_Num, 0); 
 
   if (CWF_fileout_flag==1 && CWF_Calc==0){
     printf("CWF.Calc should be switched on when CWF.fileout.flag=on.\n");
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   } 
 
   /* AO or HO case */
@@ -2505,16 +2416,14 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
 	if ( CWF_file_Atoms[i]<1 || atomnum<CWF_file_Atoms[i] ){
 	  printf("Format error for CWF.fileout.cube\n");
-	  MPI_Finalize();
-	  exit(0);
+	  goto input_failed;
 	}   
       }    
 
       if (! input_last("CWF.fileout.cube>") ) {
 	/* format error */
 	printf("Format error for CWF.fileout.cube\n");
-	MPI_Finalize();
-	exit(0);
+	goto input_failed;
       }
     }
   }
@@ -2533,8 +2442,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
 	if ( CWF_file_MOs[i]<1 || Num_CWF_Grouped_Atoms<CWF_file_MOs[i] ){
 	  printf("Format error for CWF.fileout.cube\n");
-	  MPI_Finalize();
-	  exit(0);
+	  goto input_failed;
 	}
         else{
           CWF_file_MOs[i]--;
@@ -2544,8 +2452,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       if (! input_last("CWF.fileout.cube>") ) {
 	/* format error */
 	printf("Format error for CWF.fileout.cube\n");
-	MPI_Finalize();
-	exit(0);
+	goto input_failed;
       }
     }
   }
@@ -2563,8 +2470,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if (myid==Host_ID){
       printf("For CWF.Energy.Decomposition=on, CWF.Calc should be 'on'.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (CWF_Calc==1 && CWF_Energy_Decomposition==1 && CWF_Guiding_Orbital!=2){
@@ -2572,8 +2478,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if (myid==Host_ID){
       printf("For CWF.Energy.Decomposition=on, CWF.Guiding.Orbitals should be 'AO'.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if ( CWF_Calc==1 ){
@@ -2644,8 +2549,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if(!openmx_core_cwf_observables_prepare(core,spinsize,(size_t)TNum_CWFs,
           &cwf_values,cwf_error,sizeof(cwf_error))) {
       fprintf(stderr,"OpenMX CWF observables: %s\n",cwf_error);
-      MPI_Abort(mpi_comm_level1,1);
-      abort();
+      goto input_failed;
     }
 
   } 
@@ -2669,8 +2573,8 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
   if ( (fp=input_find("<core.hole.state")) != NULL ) {
     
-    fgets(buf,MAXBUF,fp);
-    sscanf(buf,"%i %s %i",&Core_Hole_Atom,Core_Hole_Orbital,&Core_Hole_J);
+    if (!fgets(buf,MAXBUF,fp) ||
+        sscanf(buf,"%i %39s %i",&Core_Hole_Atom,Core_Hole_Orbital,&Core_Hole_J)!=3) goto input_failed;
 
     /* check SpinP_switch */
 
@@ -2678,8 +2582,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       if (myid==Host_ID){
         printf("The calculation with a core hole is not supported for non-spin polarized calculations.\n\n");
       }
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
 
     /* check atom index */
@@ -2688,8 +2591,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       if (myid==Host_ID){
         printf("The selected atom is invalid.\n\n");
       }
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
 
     /* check orbital */
@@ -2703,8 +2605,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       if (myid==Host_ID){
         printf("The selected orbital is invalid.\n\n");
       }
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
 
     /* check the j-channel */
@@ -2719,8 +2620,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       if (myid==Host_ID){
         printf("The orbital index should be within 0 to %i.\n\n",2*(2*l+1));
       }
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
 
   }
@@ -2829,8 +2729,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("version.dftD should be 2 or 3.\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
   
   /* DFT D okuno */
@@ -3003,8 +2902,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       /* format error */
       if (myid==Host_ID) printf("Format error for MD.Fixed.XYZ\n");
       po++;
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
   }
 
@@ -3175,12 +3073,13 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	
       /* read the U-values from the '.dat' file  */    /* --- MJ */
       for (i=0; i<SpeciesNum; i++){
-	fscanf(fp,"%s",Species);
+	if (fscanf(fp,"%499s",Species)!=1) goto input_failed;
         j = Species2int(Species);
+        if (j<0) goto input_failed;
 
 	for (l=0; l<=Spe_MaxL_Basis[j]; l++){
 	  for (mul=0; mul<Spe_Num_Basis[j][l]; mul++){
-	    fscanf(fp,"%s %lf", buf, &Hub_U_Basis[j][l][mul]) ;
+	    if (fscanf(fp,"%4095s %lf", buf, &Hub_U_Basis[j][l][mul])!=2) goto input_failed;
 	  }
 	}
       }
@@ -3227,12 +3126,13 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	
       /* read the J values from the '.dat' file  */    
       for (i=0; i<SpeciesNum; i++){
-	fscanf(fp,"%s",Species);
+	if (fscanf(fp,"%499s",Species)!=1) goto input_failed;
         j = Species2int(Species);
+        if (j<0) goto input_failed;
 
 	for (l=0; l<=Spe_MaxL_Basis[j]; l++){
 	  for (mul=0; mul<Spe_Num_Basis[j][l]; mul++){
-	    fscanf(fp,"%s %lf", buf, &Hund_J_Basis[j][l][mul]) ;
+	    if (fscanf(fp,"%4095s %lf", buf, &Hund_J_Basis[j][l][mul])!=2) goto input_failed;
 	  }
 	}
       }
@@ -3365,7 +3265,8 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
   /* specify the name of restart files, default is the same as System.Name */
 
-  ret = input_string("scf.restart.filename",restart_filename,filename);
+  ret = input_string_n("scf.restart.filename",restart_filename,sizeof(restart_filename),filename);
+  if (ret<0 || strlen(filepath)+2*strlen(restart_filename)+48>=YOUSO10) goto input_failed;
 
   scf_coulomb_cutoff_CoreHole = 0;
   if (scf_coulomb_cutoff==1 && Scf_RestartFromFile==1 && ret==1){
@@ -3387,8 +3288,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
   else if (Scf_RestartFromFile==3){
     if (hybrid_functional!=0 && Exact_Exchange_Local_Solver(Solver)){
       if (myid==Host_ID) fprintf(stderr,"Hybrid local solvers need SCF; scf.restart=pp cannot rebuild exact exchange.\n");
-      MPI_Finalize();
-      exit(EXIT_FAILURE);
+      goto input_failed;
     }
     Scf_RestartFromFile = 1;  
     Scf_RestartToFile = 0;   /* no-updating restart files */
@@ -3411,64 +3311,10 @@ void Input_std(char *file, OpenMXCoreContext *core)
   input_double("scf.Restart.Spin.Angle.Theta",&Restart_Spin_Angle_Theta,(double)0.0);
   input_double("scf.Restart.Spin.Angle.Phi",&Restart_Spin_Angle_Phi,(double)0.0);
 
-  if (Use_of_Collinear_Restart==1 && Scf_RestartFromFile==1){
- 
-    sprintf(file_check,"%s%s_rst/%s.crst_check",filepath,restart_filename,restart_filename);
-
-    if ((fp = fopen(file_check,"r")) != NULL){
-      fscanf(fp,"%d %d %d %d %d",&i_vec[0],&i_vec[1],&i_vec[2],&i_vec[3],&i_vec[4]);
-      fclose(fp);
-
-      SpinP_switch_RestartFiles = i_vec[4]; 
-
-      if ( SpinP_switch!=3 ){
-
-	if (myid==Host_ID){
-	  printf("scf.restart=c2n is supported only for non-collinear calculations.\n");
-	}
-
-	MPI_Finalize(); 
-	exit(0);
-      }
-
-      if (i_vec[4]==3){
-
-	if (myid==Host_ID){
-	  printf("Restart files should be obtained from a collinear calculation in case of scf.restart=c2n.\n");
-	}
-
-	MPI_Finalize(); 
-	exit(0);
-      }
-
-    }
-    else{
-      printf("Failure of reading %s\n",file_check);
-    }
-  } 
-
-  /* check the number of processors, and if the number of processors in the current job 
-     is different from that for the previous calculation which generated the restart files,
-     the restart files are restructured.  
-  */
-
-  if (Scf_RestartFromFile==1){
-
-    MPI_Comm_size(mpi_comm_level1,&numprocs1);
-    sprintf(file_check,"%s%s_rst/%s.crst_check",filepath,restart_filename,restart_filename);
-
-    if ((fp = fopen(file_check,"r")) != NULL){
-      fscanf(fp,"%d %d %d %d %d",&i_vec[0],&i_vec[1],&i_vec[2],&i_vec[3],&i_vec[4]);
-      fclose(fp);
-      MPI_Barrier(mpi_comm_level1);
-
-      if (i_vec[0]!=numprocs1){
-        Remake_RestartFile(numprocs1,i_vec[0],i_vec[1],i_vec[2],i_vec[3],i_vec[4]); 
-      }
-    }
-    else{
-      printf("Failure of reading %s\n",file_check);
-    }
+  /* The root remaps the old slabs only after all ranks accepted the input. */
+  if (Use_of_Collinear_Restart && SpinP_switch!=3) {
+    if (myid==Host_ID) fprintf(stderr,"scf.restart=c2n requires a non-collinear calculation.\n");
+    goto input_failed;
   }
 
   /****************************************************                                                                        
@@ -3483,8 +3329,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("Generalized Bloch theorem is not supported for the collinear DFT calculation.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (GB_switch==1 && SO_switch==1){
@@ -3492,8 +3337,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("Spin-orbit coupling is not supported for the generalized Bloch theorem.\n");
       printf("Check your input file.\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   else {
@@ -3514,6 +3358,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
   input_int("Band.Nkpath",&Band_Nkpath,0);
   if (2<=level_stdout) printf("Band.Nkpath=%d\n",Band_Nkpath);
 
+  if (Band_Nkpath<0 || Band_Nkpath==INT_MAX) goto input_failed;
   if (Band_Nkpath>0) {
 
        Band_kPathUnit=0;
@@ -3576,11 +3421,11 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
     if ( (fp=input_find("<Band.kpath")) != NULL ) {
       for (i=1; i<=Band_Nkpath; i++) {
-        fscanf(fp,"%d %lf %lf %lf %lf %lf %lf %s %s",
+        if (fscanf(fp,"%d %lf %lf %lf %lf %lf %lf %499s %499s",
          &Band_N_perpath[i]  , 
          &Band_kpath[i][1][1], &Band_kpath[i][1][2],&Band_kpath[i][1][3],
          &Band_kpath[i][2][1], &Band_kpath[i][2][2],&Band_kpath[i][2][3],
-         Band_kname[i][1],Band_kname[i][2]);
+         Band_kname[i][1],Band_kname[i][2])!=9 || Band_N_perpath[i]<1) goto input_failed;
 
 	if (myid==Host_ID && 2<=level_stdout){
           printf("%d (%lf %lf %lf) (%lf %lf %lf) %s %s\n",
@@ -3636,8 +3481,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("and orbital optimization\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /************************************************************
@@ -3651,8 +3495,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("simultaneuos specification of NEGF and orbital optimization\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   s_vec[0]="Symmetrical"; s_vec[1]="Free"; s_vec[2]="Simple";
@@ -3724,8 +3567,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
           printf("Format error for orderN.FNAN+SNAN\n");
 	}
 
-        MPI_Finalize();
-        exit(0);
+        goto input_failed;
       }
     }
 
@@ -3737,8 +3579,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       if (myid==Host_ID){
         printf("Format error for orderN.FNAN+SNAN\n");
       }
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
   }
 
@@ -3779,8 +3620,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
   }
   else if (num_HOMOs<0 || num_LUMOs<0){
     if (myid==Host_ID) fprintf(stderr,"num.HOMOs and num.LUMOs must be nonnegative.\n");
-    MPI_Finalize();
-    exit(EXIT_FAILURE);
+    goto input_failed;
   }
 
   if ((Solver!=2 && Solver!=3 && Solver!=7) && MO_fileout==1){
@@ -3808,9 +3648,9 @@ void Input_std(char *file, OpenMXCoreContext *core)
   /* for bulk */  
 
   input_int("MO.Nkpoint",&MO_Nkpoint,1);
-  if (MO_Nkpoint<0){
+  if (MO_Nkpoint<0 || MO_Nkpoint==INT_MAX || (MO_fileout && !MO_Nkpoint)){
     printf("MO_Nkpoint must be positive.\n");
-    po++;
+    goto input_failed;
   }
 
   if (MO_fileout && Solver==2 && MO_Nkpoint!=1){
@@ -3818,8 +3658,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("MO.Nkpoint should be 1 for the cluster calculation.\n");
       fflush(stdout);
     }
-    MPI_Finalize();
-    exit(EXIT_FAILURE);
+    goto input_failed;
   }
 
   if ( (Solver==2 || Solver==3 || Solver==7) && MO_fileout==1 ){
@@ -4053,9 +3892,9 @@ void Input_std(char *file, OpenMXCoreContext *core)
     /* for bulk */
     
     input_int("Unfolding.Nkpoint",&unfold_Nkpoint,0);
-    if (unfold_Nkpoint<0){
-      printf("Unfolding.Nkpoint must be positive.\n");
-      po++;
+    if (unfold_Nkpoint<0 || unfold_Nkpoint==INT_MAX){
+      printf("Invalid Unfolding.Nkpoint.\n");
+      goto input_failed;
     }
     
     input_int("Unfolding.desired_totalnkpt",&unfold_nkpts,0);
@@ -4077,11 +3916,11 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
     if ( (fp=input_find("<Unfolding.kpoint")) != NULL ) {
       for (i=0; i<unfold_Nkpoint; i++){
-        fscanf(fp,"%s %lf %lf %lf",
+        if (fscanf(fp,"%499s %lf %lf %lf",
                unfold_kpoint_name[i],
                &unfold_kpoint[i][1],
                &unfold_kpoint[i][2],
-               &unfold_kpoint[i][3]);
+               &unfold_kpoint[i][3])!=4) goto input_failed;
 
         if (2<=level_stdout){
           printf("<Input_std>  Unfolding.kpoint %2d  %10.6f  %10.6f  %10.6f\n",
@@ -4105,6 +3944,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
     input_int("UnfoldBand.Nkpath",&UnfoldBand_Nkpath,0);
     if (2<=level_stdout) printf("UnfoldBand.Nkpath=%d\n",UnfoldBand_Nkpath);
 
+    if (UnfoldBand_Nkpath<0 || UnfoldBand_Nkpath==INT_MAX) goto input_failed;
     if (UnfoldBand_Nkpath>0) {
 
       /* allocate */
@@ -4135,10 +3975,10 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
       if ( (fp=input_find("<UnfoldBand.kpath")) !=NULL ) {
         for (i=1; i<=UnfoldBand_Nkpath; i++) {
-          fscanf(fp,"%lf %lf %lf %lf %lf %lf %s %s",
+          if (fscanf(fp,"%lf %lf %lf %lf %lf %lf %499s %499s",
            &UnfoldBand_kpath[i][1][1], &UnfoldBand_kpath[i][1][2],&UnfoldBand_kpath[i][1][3],
            &UnfoldBand_kpath[i][2][1], &UnfoldBand_kpath[i][2][2],&UnfoldBand_kpath[i][2][3],
-           UnfoldBand_kname[i][1],UnfoldBand_kname[i][2]);
+           UnfoldBand_kname[i][1],UnfoldBand_kname[i][2])!=8) goto input_failed;
 
       if (myid==Host_ID && 2<=level_stdout){
             printf("(%lf %lf %lf) (%lf %lf %lf) %s %s\n",
@@ -4233,110 +4073,49 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
   input_logical("empty.occupation.flag",&empty_occupation_flag,0); /* default=off */
   
-  if (empty_occupation_flag==1){
-    input_int("empty.occupation.num", &empty_occupation_num,0);
-    empty_occupation_spin = (int*)malloc(sizeof(int)*empty_occupation_num);
-    empty_occupation_orbital = (int*)malloc(sizeof(int)*empty_occupation_num);
-
-    if ( (fp=input_find("<empty.occupation.orbitals")) != NULL ) {
-
-       for (i=0; i<empty_occupation_num; i++){
-         fscanf(fp,"%d %d",&empty_occupation_spin[i],&empty_occupation_orbital[i]);
-       }
-    
-      if ( ! input_last("empty.occupation.orbitals>") ) {
-	/* format error */
-	printf("Format error for empty.occupation.orbitals\n");
-	po++;
-      }
+  input_logical("empty.states.flag",&empty_states_flag,0);
+  if (empty_occupation_flag && empty_states_flag) {
+    if (myid==Host_ID) fprintf(stderr,"empty.occupation.flag and empty.states.flag are mutually exclusive.\n");
+    goto input_failed;
+  }
+  if (empty_occupation_flag) {
+    input_int("empty.occupation.num",&empty_occupation_num,0);
+    fp=input_find("<empty.occupation.orbitals");
+    if (!fp || empty_occupation_num<=0) goto input_failed;
+    empty_occupation_spin=malloc(sizeof(int)*(size_t)empty_occupation_num);
+    empty_occupation_orbital=malloc(sizeof(int)*(size_t)empty_occupation_num);
+    if (!empty_occupation_spin || !empty_occupation_orbital) goto input_failed;
+    for (i=0; i<empty_occupation_num; i++) {
+      if (fscanf(fp,"%d %d",&empty_occupation_spin[i],&empty_occupation_orbital[i])!=2 ||
+          empty_occupation_spin[i]<0 || empty_occupation_spin[i]>1 ||
+          empty_occupation_orbital[i]<1) goto input_failed;
     }
+    if (!input_last("empty.occupation.orbitals>")) goto input_failed;
   }
 
-  /***********************************************************
-   specification of unoccupied orbitals:
-   a constraint method for occupation
-
-   In the scheme, the empty states are automatically searched 
-   by monitoring populations of targeted orbitals in an atom.
-  ***********************************************************/
-
-  input_logical("empty.states.flag",&empty_states_flag,0); /* default=off */
-
-  if (empty_occupation_flag==1 && empty_states_flag==1){
-
-    if (myid==Host_ID){
-      printf("empty.occupation.flag and empty.states.flag are mutually exclusive. Check your input file.\n");
-      MPI_Finalize();
-      exit(0);
+  /* Validate the complete record before indexing species or shells. */
+  if (empty_states_flag) {
+    char orbital[YOUSO10], *end;
+    const char *shells="spdfg", *shell;
+    int l0,num=0;
+    long index;
+    fp=input_find("<empty.states.orbitals");
+    if (!fp || fscanf(fp,"%d %499s %499s",&empty_states_atom,Species,orbital)!=3 ||
+        !input_last("empty.states.orbitals>") || empty_states_atom<1 || empty_states_atom>atomnum ||
+        (i=WhatSpecies[empty_states_atom])<0 || i>=SpeciesNum || !SEQ(Species,SpeName[i]) ||
+        !(shell=strchr(shells,orbital[0])) || !isdigit((unsigned char)orbital[1])) {
+      if (myid==Host_ID) fprintf(stderr,"Invalid atom, species or orbital in empty.states.orbitals.\n");
+      goto input_failed;
     }
-  }
-
-  if (empty_states_flag==1){
-
-    char empty_states_orbitals[YOUSO10]; 
-    char c0,c1,cstr[YOUSO10*3];
-    int num,l0;
-
-    if ( (fp=input_find("<empty.states.orbitals")) != NULL ) {
-
-      fscanf(fp,"%d %s %s", &empty_states_atom, Species, empty_states_orbitals) ;
-  
-      if ( ! input_last("empty.states.orbitals>") ) {
-	/* format error */
-        if (myid==Host_ID){
-  	  printf("Format error for empty.states.orbitals\n");
-	}
-	po++;
-      }
+    l0=(int)(shell-shells);
+    index=strtol(orbital+1,&end,10);
+    if (*end || l0>Spe_MaxL_Basis[i] || index<1 || index>Spe_Num_Basis[i][l0]) {
+      if (myid==Host_ID) fprintf(stderr,"Wrong orbital in empty.states.orbitals.\n");
+      goto input_failed;
     }
-    
-    i = Species2int(Species);
-
-    if (i!=WhatSpecies[empty_states_atom]){
-      if (myid==Host_ID){
-	printf("Species in empty.states.orbitals is not consistent with Atoms.SpeciesAndCoordinates.\n");
-
-        MPI_Finalize();
-        exit(0);
-      }
-    }
-
-    c0 = empty_states_orbitals[0];
-    c1 = empty_states_orbitals[1];
-
-    if      (c0=='s') l0 = 0;
-    else if (c0=='p') l0 = 1;
-    else if (c0=='d') l0 = 2;
-    else if (c0=='f') l0 = 3;
-    else if (c0=='g') l0 = 4;
-    else {
-      if (myid==Host_ID){
-	printf("Wrong orbital in empty.states.orbitals (1).\n");
-        MPI_Finalize();
-        exit(0);
-      }
-    }
-
-    cstr[0] = c1;
-    cstr[1] = '\0';
-    j = atoi(cstr);
-
-    if (Spe_Num_Basis[i][l0]<j){
-      if (myid==Host_ID){
-	printf("Wrong orbital in empty.states.orbitals (2).\n");
-        MPI_Finalize();
-        exit(0);
-      }
-    }
-
-    num = 0;
-    for (l=0; l<l0; l++){
-      num += (2*l+1)*Spe_Num_Basis[i][l];
-    }
-
-    num += (2*l0+1)*(j-1);
-    empty_states_orbitals_sidx = num;
-    empty_states_orbitals_num = (2*l0+1);
+    for (l=0; l<l0; ++l) num+=(2*l+1)*Spe_Num_Basis[i][l];
+    empty_states_orbitals_sidx=num+(2*l0+1)*((int)index-1);
+    empty_states_orbitals_num=2*l0+1;
   }
 
   /****************************************************
@@ -4357,11 +4136,13 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
   if (CntOrb_fileout==1){
     input_int("Num.CntOrb.Atoms",&Num_CntOrb_Atoms,1);
+    if (Num_CntOrb_Atoms<=0 || Num_CntOrb_Atoms>atomnum) goto input_failed;
     CntOrb_Atoms = (int*)malloc(sizeof(int)*Num_CntOrb_Atoms);      
 
-    if ( (fp=input_find("<Atoms.Cont.Orbitals")) != NULL ) {
+    if (!CntOrb_Atoms || !(fp=input_find("<Atoms.Cont.Orbitals"))) goto input_failed;
+    {
       for (i=0; i<Num_CntOrb_Atoms; i++){
-        fscanf(fp,"%i",&CntOrb_Atoms[i]);
+        if (fscanf(fp,"%i",&CntOrb_Atoms[i])!=1) goto input_failed;
         if (CntOrb_Atoms[i]<1 || atomnum<CntOrb_Atoms[i]){
           printf("Invalid atom in <Atoms.Cont.Orbitals\n" ); 
           po++;
@@ -4444,6 +4225,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
   input_logical("Dos.fileout",&Dos_fileout,0);
   input_logical("DosGauss.fileout",&DosGauss_fileout,0);
   input_int("DosGauss.Num.Mesh",&DosGauss_Num_Mesh,200);
+  if (DosGauss_fileout && DosGauss_Num_Mesh<=0) goto input_failed;
   input_double("DosGauss.Width",&DosGauss_Width,0.2);   /* in eV */
   input_logical("FermiSurfer.fileout",&fermisurfer_output,0);
 
@@ -4455,8 +4237,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if (myid==Host_ID){
       printf("Dos.fileout and DosGauss.fileout are mutually exclusive.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if ( DosGauss_fileout && (Solver!=3 && PeriodicGamma_flag!=1) ){  /* band */
@@ -4464,8 +4245,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if (myid==Host_ID){
       printf("DosGauss.fileout is supported for only band calculation.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   r_vec[0]=-20.0; r_vec[1]=20.0;
@@ -4480,8 +4260,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
   if (fermisurfer_output && !Dos_fileout && !DosGauss_fileout && Solver!=3) {
     if (myid==Host_ID)
       fprintf(stderr,"FermiSurfer.fileout on without DOS output requires the Band solver with a periodic SCF mesh.\n");
-    MPI_Finalize();
-    exit(1);
+    goto input_failed;
   }
 
   /**********************************************************
@@ -4497,8 +4276,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("either Dos.fileout or DosGauss.fileout is switched on.\n");
 
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if ( cal_partial_charge && (Solver!=2 && Solver!=3) ){
@@ -4506,8 +4284,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       printf("The calculation of partial charge is supported only for the Cluster and Band methods.\n");
 
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   input_double("partial.charge.energy.window",&ene_win_partial_charge,0.0); /* in eV */
@@ -4555,6 +4332,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
   if (LNAO_calc_flag==1){
 
+    if (LNAO_num<=0 || LNAO_num>atomnum) goto input_failed;
     Allocate_Arrays(13);
 
     if ( (fp=input_find("<LNAO.Atoms")) != NULL ) {
@@ -4582,6 +4360,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
   if (LNBO_calc_flag==1){
 
+    if (LNBO_num<=0) goto input_failed;
     Allocate_Arrays(14);
 
     if ( (fp=input_find("<LNBO.Atoms")) != NULL ) {
@@ -4606,8 +4385,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
       if (myid==Host_ID){
         printf("LNBO is not supported for the non-collinear calculation.\n");
       }
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }  
   }
 
@@ -4643,6 +4421,8 @@ void Input_std(char *file, OpenMXCoreContext *core)
     double ***tmp_Wannier_Projector_Hybridize_Matrix;
 
     input_int("Wannier.Func.Num", &Wannier_Func_Num,0);
+    if (Wannier_Func_Num<1) goto input_failed;
+    Wannier_Num_Kinds_Projectors=0;
     input_double("Wannier.Outer.Window.Bottom",&Wannier_Outer_Window_Bottom,(double)-10.0); /* eV */
     input_double("Wannier.Outer.Window.Top",   &Wannier_Outer_Window_Top,(double)10.0);  /* eV */
 
@@ -4662,8 +4442,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
         printf("Error:WF  The top of the OUTER window should be higher than the bottom.\n");
       }
 
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
 
     if( (Wannier_Inner_Window_Top-Wannier_Inner_Window_Bottom)<0.0){
@@ -4672,8 +4451,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
         printf("Error:WF  The top of the INNER window should be higher than the bottom.\n");
       }
 
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
 
     if ( 0.0<(Wannier_Inner_Window_Top-Wannier_Inner_Window_Bottom) ){
@@ -4687,8 +4465,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 		 Wannier_Outer_Window_Bottom,Wannier_Outer_Window_Top);
 	}
 
-	MPI_Finalize();
-	exit(0);
+	goto input_failed;
       }
     }
 
@@ -4713,19 +4490,21 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
       {
 	int po,num_lines;
-	char ctmp[200];
+	char ctmp[YOUSO10];
 	double tmp1,tmp2,tmp3,tmp4,tmp5,tmp6,tmp7,tmp8,tmp9;
 	po = 0;
 	num_lines = 0; 
 	do{
-	  fscanf(fp,"%s %lf %lf %lf  %lf %lf %lf  %lf %lf %lf",
+	  int fields=fscanf(fp,"%499s %lf %lf %lf  %lf %lf %lf  %lf %lf %lf",
 		 ctmp,&tmp1,&tmp2,&tmp3,&tmp4,&tmp5,&tmp6,&tmp7,&tmp8,&tmp9);
 
 
+	  if (fields<1) goto input_failed;
 	  if (strcmp(ctmp,"Wannier.Initial.Projectors>")==0){ 
 	    po = 1;
 	  }
 	  else{ 
+	    if (fields!=10) goto input_failed;
 	    num_lines++; 
 	  }
 
@@ -4735,16 +4514,14 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	  if (myid==Host_ID){
 	    printf("Format error for Wannier.Initial.Projectors\n");
 	  }
-	  MPI_Finalize();
-	  exit(0);
+	  goto input_failed;
 	}
 
 	Wannier_Num_Kinds_Projectors = num_lines;     
       }
     }
 
-    MPI_Barrier(mpi_comm_level1);
-
+    if (Wannier_Initial_Guess && !Wannier_Num_Kinds_Projectors) goto input_failed;
     Allocate_Arrays(8);  
 
     /* allocation of temporal arrays */
@@ -4772,7 +4549,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
 	for (i=0; i<Wannier_Num_Kinds_Projectors; i++){
 
-	  fscanf(fp,"%s %lf %lf %lf  %lf %lf %lf  %lf %lf %lf",
+	  if (fscanf(fp,"%499s %lf %lf %lf  %lf %lf %lf  %lf %lf %lf",
 		 ctmp,
 		 &Wannier_Pos[i][1],
 		 &Wannier_Pos[i][2],
@@ -4782,9 +4559,11 @@ void Input_std(char *file, OpenMXCoreContext *core)
 		 &Wannier_Z_Direction[i][3], 
 		 &Wannier_X_Direction[i][1], 
 		 &Wannier_X_Direction[i][2], 
-		 &Wannier_X_Direction[i][3]);
+		 &Wannier_X_Direction[i][3])!=10) goto input_failed;
 
-	  num_wannier_total_projectors += Analyze_Wannier_Projectors(i,ctmp,tmp_Wannier_Pro_SelMat,tmp_Wannier_Projector_Hybridize_Matrix);
+          int added=Analyze_Wannier_Projectors(i,ctmp,tmp_Wannier_Pro_SelMat,tmp_Wannier_Projector_Hybridize_Matrix);
+          if (added<0 || added>Wannier_Func_Num-num_wannier_total_projectors) goto input_failed;
+          num_wannier_total_projectors+=added;
  
 	  if (Wannier_unit==2){
 
@@ -4796,7 +4575,8 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
               if (2<=level_stdout) printf(" %10.5f -> ",Wannier_Pos[i][k]);        
 
-	      itmp = (int)Wannier_Pos[i][k];
+	      if (!isfinite(Wannier_Pos[i][k]) || fabs(Wannier_Pos[i][k])>INT_MAX) goto input_failed;
+              itmp = (int)Wannier_Pos[i][k];
 	      if (1.0<Wannier_Pos[i][k]){
 		Wannier_Pos[i][k] = Wannier_Pos[i][k] - (double)itmp;
 	      }
@@ -4837,7 +4617,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
 	  /* hmweng */        
        
-	  Get_Euler_Rotation_Angle(Wannier_Z_Direction[i][1],
+	  if (!openmx_wannier_angles(Wannier_Z_Direction[i][1],
                                    Wannier_Z_Direction[i][2],
                                    Wannier_Z_Direction[i][3],
 				   Wannier_X_Direction[i][1],
@@ -4845,7 +4625,10 @@ void Input_std(char *file, OpenMXCoreContext *core)
                                    Wannier_X_Direction[i][3],
 				   &Wannier_Euler_Rotation_Angle[i][0],
 				   &Wannier_Euler_Rotation_Angle[i][1],
-				   &Wannier_Euler_Rotation_Angle[i][2]);
+				   &Wannier_Euler_Rotation_Angle[i][2])) {
+            if (myid==Host_ID) fprintf(stderr,"Invalid Wannier axes for projector %d.\n",i);
+            goto input_failed;
+          }
 
           /* for each kind of Projector, find rotation matrix to the new coordinate system */
 
@@ -4856,10 +4639,10 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
 	    if(Wannier_NumL_Pro[i][k]!=0){  /* if this l component is involved */
 
-	      Get_Rotational_Matrix(Wannier_Euler_Rotation_Angle[i][0],
+	      if (!openmx_wannier_rotation(Wannier_Euler_Rotation_Angle[i][0],
 				    Wannier_Euler_Rotation_Angle[i][1],
 				    Wannier_Euler_Rotation_Angle[i][2],
-				    k, tmpRotMat);
+				    k, tmpRotMat)) goto input_failed;
 
 	      for(jmp=0;jmp<2*k+1;jmp++){
 		for(jm=0;jm<2*k+1;jm++){
@@ -4881,8 +4664,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	       num_wannier_total_projectors,Wannier_Func_Num);
       }
 
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
   
     { /* for each kind of projectors, find the selection matrix which can tell the position of
@@ -4916,7 +4698,8 @@ void Input_std(char *file, OpenMXCoreContext *core)
       
 
 	for(k=0;k<Wannier_Num_Pro[i];k++){
-	  Wannier_Guide[0][j]=Wannier_Pos[i][1];
+	  if (j>=Wannier_Func_Num) goto input_failed;
+          Wannier_Guide[0][j]=Wannier_Pos[i][1];
 	  Wannier_Guide[1][j]=Wannier_Pos[i][2];   
 	  Wannier_Guide[2][j]=Wannier_Pos[i][3];
 	  j++;
@@ -4942,8 +4725,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
         if (myid==Host_ID){
   	  printf("Error:WF You are requiring for plotting the interpolated bands but without turn on key word Band.dispersion.\n");
 	}
-        MPI_Finalize();
-	exit(0); 
+        goto input_failed;
 
       }
     } 
@@ -4962,8 +4744,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
   	  printf("    (2*Wannier.Function.Plot.SuperCells+1)<=Wannier.Kgrid\n");
 
 	}
-        MPI_Finalize();
-	exit(0); 
+        goto input_failed;
     }
 
     input_double("Wannier.Dis.Mixing.Para",&Wannier_Dis_Mixing_Para,(double)0.5);
@@ -4988,8 +4769,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	  printf("\nError:WF  not found %s\n",file_check);
 	}
 
-	MPI_Finalize();
-	exit(0);
+	goto input_failed;
       }
     }
 
@@ -5070,24 +4850,21 @@ void Input_std(char *file, OpenMXCoreContext *core)
     if (myid==Host_ID){
       printf("Orbital optimization is not compatible with stress calculation.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (scf_stress_flag==1 && Hub_U_switch==1 && Hub_U_occupation==1){
     if (myid==Host_ID){
       printf("\n 'full' local propjector in DFT+U is not compatible with stress calculation.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   if (scf_stress_flag==1 && SpinP_switch==3){
     if (myid==Host_ID){
       printf("\n Non-collinear calculation is not compatible with stress calculation.\n");
     }
-    MPI_Finalize();
-    exit(0);
+    goto input_failed;
   }
 
   /******************************************************
@@ -5103,7 +4880,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 
   input_logical("XANES.gs.fileout",&xanes_gs_fileout,0);
   input_logical("XANES.calc",&xanes_calc,0);
-  input_string("XANES.gs.file",xanes_gs_file,"default");
+  input_string_n("XANES.gs.file",xanes_gs_file,sizeof(xanes_gs_file),"default");
   input_double("XANES.energy.range",&xanes_energy_range,(double)8.0);
   xanes_energy_range = xanes_energy_range/eV2Hartree;
 
@@ -5115,40 +4892,37 @@ void Input_std(char *file, OpenMXCoreContext *core)
       if (myid==Host_ID){
 	printf("scf.SpinPolarization should be ON or NC\n");
       }
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
 
     if (strcmp("default",xanes_gs_file)!=0){
 
+      if (strlen(filepath)+strlen(xanes_gs_file)>=sizeof(operate)) goto input_failed;
       sprintf(operate,"%s%s",filepath,xanes_gs_file);
 
       if ((fp1 = fopen(operate,"rb")) != NULL){
 
-        fread(&i,  sizeof(int), 1, fp1);
-        fread(&j,  sizeof(int), 1, fp1);
-        fread(HOMO_XANES, sizeof(int), 2, fp1);
+        int read_ok=fread(&i,sizeof(int),1,fp1)==1 && fread(&j,sizeof(int),1,fp1)==1 &&
+                    fread(HOMO_XANES,sizeof(int),2,fp1)==2;
         fclose(fp1);
+        if (!read_ok) goto input_failed;
       }
       else{
 	if (myid==Host_ID){
 	  printf("Cannot open %s\n",xanes_gs_file);
 	}
-	MPI_Finalize();
-	exit(0);
+	goto input_failed;
       }
     }
     else{
       if (myid==Host_ID){
         printf("Please speficiy a file by xanes.gs.fileout\n");
       }
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }    
   }
 
-  if (SpinP_switch==3 && xanes_calc==1) xmcd_calc = 1;
-  input_logical("XMCD.calc",&xmcd_calc,0); // S. An
+  input_logical("XMCD.calc",&xmcd_calc,SpinP_switch==3 && xanes_calc==1); // S. An
 
   /*************************************************************
     polarization calculation by Analytic Berry Connection (ABC)
@@ -5225,8 +4999,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
         printf("scf.XcType=%s does not support\n", (hybrid_functional==1) ? "HSE06" : "PBE0");
         for (i=0; i<conflicts; i++) printf("  %s\n",conflict[i]);
       }
-      MPI_Finalize();
-      exit(0);
+      goto input_failed;
     }
 
   }
@@ -5270,8 +5043,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
                  "with the periodic images of the density matrix. Leave out the keyword or give 0 to take\n"
                  "that radius.\n",exx_coulomb_cutoff,limit);
         }
-        MPI_Finalize();
-        exit(0);
+        goto input_failed;
       }
     }
     exx_input.abf_threshold = exx_abf_pca;
@@ -5306,11 +5078,11 @@ void Input_std(char *file, OpenMXCoreContext *core)
   ****************************************************/
 
   input_close();
+  opened=0;
 
   if (po>0 || input_errorCount()>0) {
     printf("errors in the inputfile\n");
-    MPI_Finalize();
-    exit(EXIT_FAILURE);
+    goto input_failed;
   } 
 
   /****************************************************
@@ -5381,8 +5153,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
 	    printf("Please increase the length of the a-axis.\n");
 	  }
 
-	  MPI_Finalize();
-	  exit(0);
+	  goto input_failed;
 	}
       }
 
@@ -5398,8 +5169,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
           printf("Please increase the length of the a-axis.\n");
         }
 
-        MPI_Finalize();
-        exit(0);
+        goto input_failed;
       }
 
       /* check the size of the lower vaccum */ 
@@ -5414,8 +5184,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
           printf("Please increase the length of the a-axis.\n");
         }
 
-        MPI_Finalize();
-        exit(0);
+        goto input_failed;
       }
 
     }
@@ -5430,20 +5199,43 @@ void Input_std(char *file, OpenMXCoreContext *core)
       (SpinP_switch == 3 && GB_switch != 0))) {
     if (myid == Host_ID)
       printf("scf.eigen.lib=gpusolver3 supports only ordinary collinear/noncollinear Cluster and Band.\n");
-    MPI_Finalize();
-    exit(1);
+    goto input_failed;
   }
   if (gpusolver3_flag && Solver == 2 && SpinP_switch == 3 &&
       (MO_fileout || xanes_calc || xanes_gs_fileout || cal_partial_charge ||
        Dos_fileout || DosGauss_fileout)) {
     if (myid == Host_ID)
       fprintf(stderr,"gpusolver3: noncollinear Cluster MO, XANES, partial-charge and DOS output paths do not yet support forced MAGMA. Disable these outputs or select another eigensolver.\n");
-    MPI_Finalize();
-    exit(1);
+    goto input_failed;
   }
 
-  if (Solver == 3 && scf_eigen_lib_flag == GPUSOLVER && !gpusolver2_flag &&
-      (SpinP_switch <= 1 || (SpinP_switch == 3 && GB_switch == 0))) {
+  parsed=1;
+input_failed:
+  /* All exits from local parsing meet here. In particular, a rank with a
+     missing PAO or failed allocation must not miss the topology split or
+     the optional Band pool reduction. Check the branch as well as success. */
+  if (opened) input_close();
+  const int band_pool = parsed && Solver==3 && scf_eigen_lib_flag==GPUSOLVER &&
+      !gpusolver2_flag && (SpinP_switch<=1 || (SpinP_switch==3 && GB_switch==0));
+  int agree[3]={parsed,band_pool,!band_pool};
+  if (MPI_Allreduce(MPI_IN_PLACE,agree,3,MPI_INT,MPI_MIN,mpi_comm_level1)!=MPI_SUCCESS ||
+      !agree[0] || (!agree[1] && !agree[2])) return 0;
+
+  {
+    int world_size, node_size;
+    MPI_Comm node_comm;
+    MPI_Comm_size(mpi_comm_level1, &world_size);
+    MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0,
+                        MPI_INFO_NULL, &node_comm);
+    MPI_Comm_size(node_comm, &node_size);
+    MPI_Comm_free(&node_comm);
+    mgpu_single_node = node_size == world_size;
+    openmx_mgpu_force_magma(gpusolver3_flag);
+    openmx_mgpu_configure(scf_eigen_lib_flag == GPUSOLVER && !gpusolver2_flag ? mgpu_enabled : 0,
+                         SCF_Gpu_Num, mgpu_single_node);
+  }
+
+  if (band_pool) {
     int band_kpoints = openmx_mgpu_band_kpoint_count(SpinP_switch, way_of_kpoint,
         Kspace_grid1, Kspace_grid2, Kspace_grid3, num_non_eq_kpt);
     int local_used = openmx_mgpu_band_used_gpus(band_kpoints);
@@ -5476,7 +5268,7 @@ void Input_std(char *file, OpenMXCoreContext *core)
   {
     int visible=0;
     if (openmx_gpu_run_enabled() && OpenMXGpuGetDeviceCount(&visible)!=OPENMX_GPU_SUCCESS) {
-      (void)OpenMXGpuGetLastError();
+      openmx_gpu_consume_oom();
       visible=0;
     }
     if (SCF_Gpu_Num>0 && visible>SCF_Gpu_Num) visible=SCF_Gpu_Num;
@@ -5501,241 +5293,8 @@ void Input_std(char *file, OpenMXCoreContext *core)
     printf("<Input_std>  The system includes %i species and %i atoms.\n",
             real_SpeciesNum,atomnum);
   }
-
+  return 1;
 }
-
-
-void Remake_RestartFile(int numprocs_new, int numprocs_old, int N1, int N2, int N3, int SpinFlag_old)
-{
-  int myid,ID,N2D,n2Ds_new,n2De_new;
-  int n2Ds_old,n2De_old,num,spin,i,n,n3,m;
-  int IDs_old,IDe_old,n2D;
-  FILE *fp,*fp2;
-  char fileCD1[YOUSO10];
-  char fileCD2[YOUSO10];
-  char file_check[YOUSO10];
-  double *tmp_array0,*tmp_array1;
-
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-
-  /*
-  printf("myid=%2d numprocs_new=%2d numprocs_old=%2d\n",
-          myid,numprocs_new,numprocs_old);
-
-  MPI_Finalize();
-  exit(0);
-  */
-
-  N2D = N1*N2;
-  n2Ds_new = (myid*N2D+numprocs_new-1)/numprocs_new;
-  n2De_new = ((myid+1)*N2D+numprocs_new-1)/numprocs_new;
-  IDs_old = n2Ds_new*numprocs_old/N2D;
-  IDe_old = n2De_new*numprocs_old/N2D;
-
-  /* allocation of array */     
-  num = (n2De_new-n2Ds_new)*N3;
-  tmp_array1 = (double*)malloc(sizeof(double)*num);
-
-  /********************************************************
-                  Restructure files of crst
-  ********************************************************/
-
-  for (spin=0; spin<=SpinP_switch; spin++){
-    for (i=0; i<Extrapolated_Charge_History; i++){
-
-      n = 0;
-      for (ID=IDs_old; ID<=IDe_old; ID++){
-
-	n2Ds_old = (ID*N2D+numprocs_old-1)/numprocs_old;
-	n2De_old = ((ID+1)*N2D+numprocs_old-1)/numprocs_old;
-
-	/* allocation of array */     
-	num = (n2De_old-n2Ds_old)*N3;
-	tmp_array0 = (double*)malloc(sizeof(double)*num);
-
-        /* set file name */ 
-	sprintf(fileCD1,"%s%s_rst/%s.crst%i_%i_%i",filepath,restart_filename,restart_filename,spin,ID,i);
-
-        /* read files */ 
-
-	if ((fp = fopen(fileCD1,"rb")) != NULL){
-
-	  fread(tmp_array0,sizeof(double),num,fp);
-	  fclose(fp);
- 
-          for (n2D=n2Ds_old; n2D<n2De_old; n2D++){
-            if (n2Ds_new<=n2D && n2D<n2De_new){
-              for (n3=0; n3<N3; n3++){
-                m = (n2D-n2Ds_old)*N3 + n3; 
-                tmp_array1[n] = tmp_array0[m];              
-                n++;
-	      }
-            }
-          } 
-	}
-
-	/* freeing of array */     
-	free(tmp_array0);
-
-      } /* ID */
-
-      /* set file name */ 
-      sprintf(fileCD2,"%s%s_rst/%s.crst%i_%i_%i_tmp",filepath,restart_filename,restart_filename,spin,myid,i);
-
-      if ((n2De_new-n2Ds_new)*N3!=n && n!=0){
-        printf("Warning!!: the restart files were not properly read\n");
-      }
-
-      if (n!=0){  
-	/* save data */
-	if ((fp2 = fopen(fileCD2,"wb")) != NULL){
-	  fwrite(tmp_array1,sizeof(double),n,fp2);
-	  fclose(fp2);
-	}
-	else{
-	  printf("Could not open a file %s\n",fileCD2);
-	}
-      }
-
-    } /* i */
-  } /* spin */
-
-  /* rewrite "crst_check" files */
-
-  sprintf(file_check,"%s%s_rst/%s.crst_check",filepath,restart_filename,restart_filename);
-
-  if ((fp = fopen(file_check,"w")) != NULL){
-    fprintf(fp,"%d %d %d %d",numprocs_new,N1,N2,N3);
-    fclose(fp);
-  }
-  else{
-    printf("Failure of saving %s\n",file_check);
-  }
-
-  /* remove old files */
-
-  MPI_Barrier(mpi_comm_level1);
-   
-  if (myid==0){
-    for (spin=0; spin<=SpinP_switch; spin++){
-      for (ID=0; ID<numprocs_old; ID++){
-	for (i=0; i<Extrapolated_Charge_History; i++){
-
-          sprintf(fileCD1,"%s%s_rst/%s.crst%i_%i_%i",filepath,restart_filename,restart_filename,spin,ID,i);
-          fp = fopen(fileCD1, "r");   
-
-	  if (fp!=NULL){
-	    fclose(fp); 
-	    remove(fileCD1);
-	  }
-	}
-      }
-    }
-  }
-
-  /* rename *_tmp */
-
-  MPI_Barrier(mpi_comm_level1);
-
-  for (spin=0; spin<=SpinP_switch; spin++){
-    for (i=0; i<Extrapolated_Charge_History; i++){
-
-      sprintf(fileCD1,"%s%s_rst/%s.crst%i_%i_%i",filepath,restart_filename,restart_filename,spin,myid,i);
-      sprintf(fileCD2,"%s%s_rst/%s.crst%i_%i_%i_tmp",filepath,restart_filename,restart_filename,spin,myid,i);
-      rename(fileCD2,fileCD1); 
-    }
-  }
-
-  /********************************************************
-                 Restructure files of adrst
-  ********************************************************/
-
-  n = 0;
-  for (ID=IDs_old; ID<=IDe_old; ID++){
-
-    n2Ds_old = (ID*N2D+numprocs_old-1)/numprocs_old;
-    n2De_old = ((ID+1)*N2D+numprocs_old-1)/numprocs_old;
-
-    /* allocation of array */     
-    num = (n2De_old-n2Ds_old)*N3;
-    tmp_array0 = (double*)malloc(sizeof(double)*num);
-
-    /* set file name */ 
-    sprintf(fileCD1,"%s%s_rst/%s.adrst%i",filepath,restart_filename,restart_filename,ID);
-
-    /* read files */ 
-
-    if ((fp = fopen(fileCD1,"rb")) != NULL){
-
-      fread(tmp_array0,sizeof(double),num,fp);
-      fclose(fp);
- 
-      for (n2D=n2Ds_old; n2D<n2De_old; n2D++){
-	if (n2Ds_new<=n2D && n2D<n2De_new){
-	  for (n3=0; n3<N3; n3++){
-	    m = (n2D-n2Ds_old)*N3 + n3; 
-	    tmp_array1[n] = tmp_array0[m];              
-	    n++;
-	  }
-	}
-      } 
-    }
-
-    /* freeing of array */
-    free(tmp_array0);
-
-  } /* ID */
-
-  /* set file name */ 
-  sprintf(fileCD2,"%s%s_rst/%s.adrst%i_tmp",filepath,restart_filename,restart_filename,myid);
-
-  if ((n2De_new-n2Ds_new)*N3!=n && n!=0){
-    printf("Warning!!: the restart files were not properly read\n");
-  }
-
-  if (n!=0){  
-    /* save data */
-    if ((fp2 = fopen(fileCD2,"wb")) != NULL){
-      fwrite(tmp_array1,sizeof(double),n,fp2);
-      fclose(fp2);
-    }
-    else{
-      printf("Could not open a file %s\n",fileCD2);
-    }
-  }
-
-  /* remove old files */
-
-  MPI_Barrier(mpi_comm_level1);
-   
-  if (myid==0){
-
-    for (ID=0; ID<numprocs_old; ID++){
-
-      sprintf(fileCD1,"%s%s_rst/%s.adrst%i",filepath,restart_filename,restart_filename,ID);
-      fp = fopen(fileCD1, "r");   
-
-      if (fp!=NULL){
-	fclose(fp); 
-	remove(fileCD1);
-      }
-    }
-  }
-
-  /* rename *_tmp */
-
-  MPI_Barrier(mpi_comm_level1);
-
-  sprintf(fileCD1,"%s%s_rst/%s.adrst%i",filepath,restart_filename,restart_filename,myid);
-  sprintf(fileCD2,"%s%s_rst/%s.adrst%i_tmp",filepath,restart_filename,restart_filename,myid);
-  rename(fileCD2,fileCD1); 
-
-  /* freeing of array */     
-  free(tmp_array1);
-}
-
-
-
 
 
 static void Set_In_First_Cell()
@@ -5876,29 +5435,13 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
 
   /* analysis of projectors used for calculation of Wannier functions */
 
-  i = 0;
-  po = 0;
-
-  while( ((c=ctmp[i])!='\0' || po<=1) && i<YOUSO10 ){
-
-    if (c=='-' && po==0){
-      po = 1;
-      Wannier_ProSpeName[p][i] = '\0';
-      ip = i;
-    }
-    else if (po==0){
-      Wannier_ProSpeName[p][i] = ctmp[i];
-    } 
-    else if (po==1){
-      Wannier_ProName[p][i-ip-1] = ctmp[i];
-    }
-    else if (c=='\n'){
-      po = 2;
-      Wannier_ProName[p][i-ip-1] = '\0';
-    }
-       
-    i++;
-  }
+  const char *sep=strchr(ctmp,'-');
+  if (!sep || sep==ctmp || !sep[1]) return -1;
+  const size_t species_len=(size_t)(sep-ctmp);
+  if (species_len>=YOUSO10 || strlen(sep+1)>=YOUSO10) return -1;
+  memcpy(Wannier_ProSpeName[p],ctmp,species_len);
+  Wannier_ProSpeName[p][species_len]='\0';
+  strcpy(Wannier_ProName[p],sep+1);
 
   if (myid==Host_ID){  
     printf("Projector name %s, orbitals %s.\n",Wannier_ProSpeName[p],Wannier_ProName[p]);
@@ -5957,8 +5500,7 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
 	  printf("   s1, s1p1, s1p1d1, or s1p1d1f1\n");
 	}
 
-	MPI_Finalize();
-	exit(0);
+	return -1;
       }
 
     }
@@ -5968,8 +5510,7 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
     if (myid==Host_ID){
       printf("could not find %s among species\n",Wannier_ProSpeName[p]);
     }
-    MPI_Finalize();
-    exit(0);
+    return -1;
   }
 
   /* find the number of projectors */
@@ -6246,7 +5787,7 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
       if (i==j) HybridMat[22][i][j]=1.0;
     }
   }
-  /* f, all five f orbitals.*/
+  /* All seven f orbitals. */
 
   strcpy(Name_Wannier_Projectors[ 23], "f");     
   Num_Projectors[23] = 7;  NumL[23][0]=0; NumL[23][1]=0; NumL[23][2]=0; NumL[23][3]=1;
@@ -6311,8 +5852,7 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
       printf("Error:WF could not find %s among defined projectors\n",Wannier_ProName[p]);
     }
 
-    MPI_Finalize();
-    exit(0);
+    return -1;
   }
 
   return num;
@@ -6320,11 +5860,11 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
 
 
 
-void SpeciesString2int(int p)
+static int SpeciesString2int(int p)
 {
   /* The grammar of "Si7.0-s2p2d1" (and "s3>2p2>1" with orbital
      optimization) lives in the io package; this fills the species tables and
-     keeps the original reports and exits. */
+     reports errors to the caller. */
   OpenMXBasisSpec spec;
   char message[200];
   int l;
@@ -6336,8 +5876,7 @@ void SpeciesString2int(int p)
   if (!openmx_io_parse_basis_spec(SpeBasis[p], Cnt_switch, SpeBasisName[p], YOUSO10,
                                   &spec, message, sizeof(message))){
     printf("%s", message);
-    MPI_Finalize();
-    exit(0);
+    return 0;
   }
 
   if (2<=level_stdout && myid==Host_ID){
@@ -6360,11 +5899,8 @@ void SpeciesString2int(int p)
               p,l,Spe_Num_Basis[p][l],Spe_Num_CBasis[p][l]);
     }
   }
+  return 1;
 }
-
-
-
-
 
 int Species2int(char Species[YOUSO10])
 {
@@ -6383,8 +5919,7 @@ int Species2int(char Species[YOUSO10])
     printf("Found an undefined species name %s\n",Species);
     printf("in Atoms.SpeciesAndCoordinates, Hubbard.U.values, or Number.of.Electrons.Species\n");
     printf("Please check your input file\n");
-    MPI_Finalize();
-    exit(0);
+    return -1;
   }
 
   return i;
@@ -6412,8 +5947,7 @@ int OrbPol2int(char OrbPol[YOUSO10])
   if (po==0){
     printf("Invalid flag for LDA+U (Atoms.SpeciesAndCoordinates)  %s\n",OrbPol);
     printf("Please check your input file\n");
-    MPI_Finalize();
-    exit(0);
+    return -1;
   }
 
   return i;
@@ -6598,7 +6132,7 @@ void kpoint_changeunit(double tv[4][4],double tv0[4][4],int MO_Nkpoint,
 */
 
 
-void Set_Cluster_UnitCell(double tv[4][4], int unitflag)
+static int Set_Cluster_UnitCell(double tv[4][4], int unitflag)
 {
 /* 
  * Species: int SpeciesNum, char SpeName[], char SpeBasis[]
@@ -6625,17 +6159,23 @@ void Set_Cluster_UnitCell(double tv[4][4], int unitflag)
 
   /* set DirPAO */
 
+  if (strlen(DFT_DATA_PATH)+6>sizeof(DirPAO)) return 0;
   sprintf(DirPAO,"%s/PAO/",DFT_DATA_PATH);
 
   unit=1.0;
   if (unitflag==0) unit=BohrR;
 
   sperc=(double*)malloc(sizeof(double)*SpeciesNum);
+  if (!sperc) return 0;
 
   for (spe=0; spe<SpeciesNum; spe++){
-    fnjoint2(DirPAO,SpeBasisName[spe],ExtPAO,FN_PAO);    
+    if (strlen(DirPAO)+strlen(SpeBasisName[spe])+strlen(ExtPAO)>=sizeof(FN_PAO)) {
+      free(sperc);
+      return 0;
+    }
+    fnjoint2(DirPAO,SpeBasisName[spe],ExtPAO,FN_PAO);
     if ((fp = fopen(FN_PAO,"r")) != NULL){
-      input_open(FN_PAO);
+      if (!input_open(FN_PAO)) { fclose(fp); free(sperc); return 0; }
       input_double("radial.cutoff.pao",&sperc[spe],(double)0.0);
       input_close();
       fclose(fp);
@@ -6646,8 +6186,8 @@ void Set_Cluster_UnitCell(double tv[4][4], int unitflag)
         printf("Set_Cluster_UnitCell: can not open %s\n", FN_PAO); 
       }
 
-      MPI_Finalize();     
-      exit(0); 
+      free(sperc);
+      return 0;
     }
   }
 
@@ -6715,536 +6255,10 @@ void Set_Cluster_UnitCell(double tv[4][4], int unitflag)
   }
 
   free(sperc); 
+  return 1;
 }
-
-
 
 int divisible_cheker(int N)
 {
   return openmx_core_fft_grid_supported(N);
 }
-
-
-
-
-
-
-
-
-
-
-
-/* hmweng */
-void Get_Euler_Rotation_Angle(
-      double zx, double zy, double zz,
-      double xx, double xy, double xz,
-      double *alpha_r, double *beta_r, double *gamma_r)
-{
-  double norm, coszx, yx,yy,yz, alpha, beta, gamma, tmp1;
-  int numprocs,myid;
-
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-
-  *alpha_r=0.0;
-  *beta_r=0.0;
-  *gamma_r=0.0;
-  alpha=0.0;
-  beta=0.0;
-  gamma=0.0;
-
-  /* check orthogonality of z-axis and x-axis and normalise them. */
-
-  norm=sqrt(zx*zx+zy*zy+zz*zz);
-  zx=zx/norm;
-  zy=zy/norm;
-  zz=zz/norm;
-
-  norm=sqrt(xx*xx+xy*xy+xz*xz);
-  xx=xx/norm;
-  xy=xy/norm;
-  xz=xz/norm;
-
-  coszx=(zx*xx+zy*xy+zz*xz);
-
-  if(fabs(coszx)>1e-6){ /* not orthogonal */
-
-    if (myid==Host_ID){
-      printf("Error:WF  z-axis and x-axis are not orthogonal, please check it and try again.\n");
-    }
-
-    MPI_Finalize();
-    exit(0);
-  }
-  /* orthogonal */
-  /* then get y-axis = z-axis cross product x-axis to make a right-hand coordinate. */
-
-  yx=zy*xz-zz*xy;
-  yy=zz*xx-zx*xz;
-  yz=zx*xy-zy*xx;
-
-  norm=sqrt(yx*yx+yy*yy+yz*yz);
-  yx=yx/norm;
-  yy=yy/norm;
-  yz=yz/norm;
-       
-  if(fabs(fabs(zz)-1.0)<1e-6){ /* new z-axis is along old z-axis */
-    if(zz>0){ /* along the positive direciton */
-      beta=0.0; 
-    }else{
-      beta=PI; /* have a 180-degree rotation */ 
-    }
-    /* in this case, alpha and gamma are the same, rotating around  the same z-axis.*/
-    gamma=0.0;
-    /* alpha is determined by x-axis */ 
-    alpha=asin(xy/cos(beta)); /*  sin(alpha)*cos(beta)=xy */
-    if(xx/zz<0){    /* cos(alpha)*cos(beta)=xx */
-      alpha=PI-alpha;
-    }
-    if(alpha<0){
-      alpha=2.0*PI+alpha;
-    }  
-  }
-
-  else{
-
-    beta=acos(zz);           /* beta is always in [0, PI] */ 
-    tmp1=sqrt(zx*zx+zy*zy);  /* sin(beta) */
-    alpha=asin(zy/tmp1);     /* zy=sin(beta)*sin(alpha)   asin() gives vale between [-PI/2, PI/2] */ 
-    if(zx<0){   /* zx=sin(beta)*cos(alpha) and sin(beta)>=0.0, this means cos(alpha)<0.0 */
-      alpha=PI-alpha;  
-    }
-    if(alpha<0.0){
-      alpha=2.0*PI+alpha;  /* make alpha in [0,2PI] */
-    } 
-
-    /* determin gamma now */
-
-    if(fabs(fabs(-xz/sin(beta))-1.0)<1e-5){
-      if(-xz/sin(beta)<0.0){
-	gamma=PI;
-      }else{
-	gamma=0.0;
-      }
-    }else{ 
-      gamma=acos(-xz/sin(beta));  /* xz=-cos(gamma)*sin(beta). acos() gieve a value between [0, PI] */
-    }
-    /* we need sin(gamma) to finally determin gamma. xx=cos(alpha)*cos(beta)*cos(gamma)-sin(alpha)*sin(gamma) */
-    tmp1=-(xx-(-xz/sin(beta))*zz*cos(alpha))/sin(alpha); /* tmp1 is sin(gamma) */ 
-    if(tmp1<0){
-      gamma=2*PI-gamma;
-    }
-
-  } /* cos(beta)!=1.0 or -1.0 */
-
-  *alpha_r=alpha;
-  *beta_r=beta;
-  *gamma_r=gamma;
-
-  if (myid==Host_ID){
-    printf("z-axis %10.5f %10.5f %10.5f, x-axis %10.5f %10.5f %10.5f\n",zx,zy,zz,xx,xy,xz);
-    printf("y-axis %10.5f %10.5f %10.5f\n",yx,yy,yz);
-    printf("Euler Angles are %10.5f, %10.5f, %10.5f.(in degree)\n",
-            alpha/PI*180.0,beta/PI*180.0,gamma/PI*180.0);
-    printf("Euler Angles are %10.5f, %10.5f, %10.5f.(in rad)\n",alpha,beta,gamma);
-  }
-
-} /* end of Get_Euler_Rotation_Angle */ 
-
-
-/* hmweng */
-
-int Calc_Factorial(int arg)
-{
-
-  /* calculate Factorial of arg. (arg)! */
-  int result,n;
-
-  result = 1;
-
-  if(arg<0){
-    printf("Error. For Calc_Factorial, positive integer is needed!\n");
-    exit(0);
-  }
-
-  if(arg==0 || arg==1){
-    result=1;
-  }
-
-  else{
-    for(n=arg;n>0;n--){
-      result=n*result;
-    }
-  }
-
-  return result;
-}
-
-
-
-/* hmweng */
-void Get_Rotational_Matrix(double alpha, double beta, double gamma, int L, double tmpRotMat[7][7])
-{
-  int j,i,k;
-  int m, mp; 
-  int jm, jmp, maxk;
-  double fac1,tmp1,tmp2,fac2,sumk,dj[2*L+1][2*L+1],tmp3, sumr,sumi;
-  dcomplex Dlm[7][7];
-  dcomplex RotMat_for_Real_Func[7][7];
-  dcomplex Umat[7][7], Utmp[7][7], Umat_inv[7][7];
-  int myid;
-
-  /* get MPI ID */
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-
-  j=L;  
-
-  for(jmp=0;jmp<7;jmp++){
-    for(jm=0;jm<7;jm++){
-      Dlm[jmp][jm].r=0.0;
-      Dlm[jmp][jm].i=0.0;
-      RotMat_for_Real_Func[jmp][jm].r=0.0;
-      RotMat_for_Real_Func[jmp][jm].i=0.0;
-      Umat[jmp][jm].r=0.0;
-      Umat[jmp][jm].i=0.0;
-      Umat_inv[jmp][jm].r=0.0;
-      Umat_inv[jmp][jm].i=0.0;
-      tmpRotMat[jmp][jm]=0.0;
-      if(jmp==jm){
-	Dlm[jmp][jm].r=1.0;
-	RotMat_for_Real_Func[jmp][jm].r=1.0;
-      }
-    }
-  }
- 
-
-  for(jmp=0;jmp<2*j+1;jmp++){
-    for(jm=jmp;jm<2*j+1;jm++){
-      mp=j-jmp; /* mp goes from  j to -j */
-      m=j-jm;   /* m goes from mp to -j to satisfy condition mp>=m */
-
-      tmp1=(double)(Calc_Factorial(j+m)*Calc_Factorial(j-m)*Calc_Factorial(j+mp)*Calc_Factorial(j-mp));
-
-      fac1=sqrt(tmp1);
-      if((j-mp)>(j+m)){
-	maxk=j+m;
-      }else{
-	maxk=j-mp;
-      }  
-
-      sumk=0.0;
-      for(k=0;k<=maxk;k++){
-	tmp1=(double)(Calc_Factorial(j-mp-k)*Calc_Factorial(j+m-k)*Calc_Factorial(k+mp-m)*Calc_Factorial(k));
-
-	if(fabs(cos(beta/2.0))<1e-8 && 2*j+m-mp-2*k==0){
-	  tmp2=1.0;
-	}else{
-	  tmp2=exp(log(fabs(cos(beta/2.0)))*(double)(2*j+m-mp-2*k));
-	}
-	if(fabs(sin(beta/2.0))<1e-8 && 2*k+mp-m==0){
-	  tmp3=1.0;
-	}else{
-	  tmp3=exp(log(fabs(sin(beta/2.0)))*(double)(2*k+mp-m));
-	}
-	fac2=tmp2*tmp3/tmp1;
-	if((k+mp-m)%2==0){
-	  sumk=sumk+fac2;
-	}else{
-	  sumk=sumk-fac2;
-	} 
-      }/* sum over all k */
-      dj[jmp][jm]=sumk*fac1;
-      tmp1= cos((double)mp*alpha+(double)m*gamma);
-      tmp2=-sin((double)m*gamma+(double)mp*alpha);
-      Dlm[jmp][jm].r=dj[jmp][jm]*tmp1;
-      Dlm[jmp][jm].i=dj[jmp][jm]*tmp2;
-    } /* m */
-  }/* m' */
-
-   /* for those when m'<m */
-  for(jmp=0;jmp<2*j+1;jmp++){
-    for(jm=0;jm<jmp;jm++){
-      mp=j-jmp; /* mp runs from j-1 to -j+1 */
-      m=j-jm;  /* m runs from mp+1 to j to satisfy mp<m */
-      if((mp-m)%2==0){
-	dj[jmp][jm]=dj[jm][jmp];
-      }else{
-	dj[jmp][jm]=-dj[jm][jmp];
-      }
-      tmp1= cos((double)mp*alpha)*cos((double)m*gamma)-sin((double)mp*alpha)*sin((double)m*gamma);
-      tmp2=-cos((double)mp*alpha)*sin((double)m*gamma)-sin((double)mp*alpha)*cos((double)m*gamma);
-      Dlm[jmp][jm].r=dj[jmp][jm]*tmp1;
-      Dlm[jmp][jm].i=dj[jmp][jm]*tmp2;
-    }
-  }
-
-  if (0){
-    for(jmp=0;jmp<2*j+1;jmp++){
-      for(jm=0;jm<2*j+1;jm++){
-	printf("(%10.6f %10.6f) ",Dlm[jmp][jm].r,Dlm[jmp][jm].i);
-      }
-      printf("\n");
-    }
-    if(j==1){
-      printf("Compare with those in Rose's books:\n");
-      printf("(%10.6f %10.6f) ",(cos(alpha)*cos(gamma)-sin(alpha)*sin(gamma))*(1.0+cos(beta))/2.0,
-	     (-cos(alpha)*sin(gamma)-sin(alpha)*cos(gamma))*(1.0+cos(beta))/2.0);     
-
-      printf("(%10.6f %10.6f) ",-cos(alpha)*sin(beta)/sqrt(2.0),sin(alpha)*sin(beta)/sqrt(2.0));
-
-      printf("(%10.6f %10.6f) ",(cos(alpha)*cos(gamma)+sin(alpha)*sin(gamma))*(1.0-cos(beta))/2.0,
-	     (cos(alpha)*sin(gamma)-sin(alpha)*cos(gamma))*(1.0-cos(beta))/2.0);
-      printf("\n");
-    
-      printf("(%10.6f %10.6f) ",cos(gamma)*sin(beta)/sqrt(2.0),-sin(gamma)*sin(beta)/sqrt(2.0));
-    
-      printf("(%10.6f %10.6f) ",cos(beta),0.0);
-
-      printf("(%10.6f %10.6f) ",-cos(gamma)*sin(beta)/sqrt(2.0),-sin(gamma)*sin(beta)/sqrt(2.0));
-      printf("\n");
-      printf("(%10.6f %10.6f) ",(cos(alpha)*cos(gamma)+sin(alpha)*sin(gamma))*(1.0-cos(beta))/2.0,
-	     (-cos(alpha)*sin(gamma)+sin(alpha)*cos(gamma))*(1.0-cos(beta))/2.0);
-
-      printf("(%10.6f %10.6f) ",cos(alpha)*sin(beta)/sqrt(2.0),sin(alpha)*sin(beta)/sqrt(2.0));
-
-      printf("(%10.6f %10.6f) ",(cos(alpha)*cos(gamma)-sin(alpha)*sin(gamma))*(1.0+cos(beta))/2.0,
-	     (cos(alpha)*sin(gamma)+sin(alpha)*cos(gamma))*(1.0+cos(beta))/2.0);
-      printf("\n");
-    }else if(j==2){
-      printf("for Comparision:\n");
-      /* m'= 2 */
-      printf("(%10.6f %10.6f) ", (1.0+cos(beta))*(1.0+cos(beta))/4.0*cos(2.0*alpha+2.0*gamma),-(1.0+cos(beta))*(1.0+cos(beta))/4.0*sin(2.0*alpha+2.0*gamma));
-      printf("(%10.6f %10.6f) ", -0.5*sin(beta)*(1.0+cos(beta))*cos(2.0*alpha+gamma),0.5*sin(beta)*(1.0+cos(beta))*sin(2.0*alpha+gamma));
-      printf("(%10.6f %10.6f) ", sqrt(6.0)/4.0*sin(beta)*sin(beta)*cos(2.0*alpha),-sqrt(6.0)/4.0*sin(beta)*sin(beta)*sin(2.0*alpha));
-      printf("(%10.6f %10.6f) ", 0.5*sin(beta)*(cos(beta)-1.0)*cos(2.0*alpha-gamma),-0.5*sin(beta)*(cos(beta)-1.0)*sin(2.0*alpha-gamma));
-      printf("(%10.6f %10.6f)\n", (1.0-cos(beta))*(1.0-cos(beta))/4.0*cos(2.0*alpha-2.0*gamma),-(1.0-cos(beta))*(1.0-cos(beta))/4.0*sin(2.0*alpha-2.0*gamma));
-      /* m'= 1 */     
-      printf("(%10.6f %10.6f) ",0.5*sin(beta)*(1.0+cos(beta))*cos(alpha+2.0*gamma),-0.5*sin(beta)*(1.0+cos(beta))*sin(alpha+2.0*gamma));
-      printf("(%10.6f %10.6f) ", ((1.0+cos(beta))*(1.0+cos(beta))/4.0-3.0/4.0*sin(beta)*sin(beta))*cos(alpha+gamma),-((1.0+cos(beta))*(1.0+cos(beta))/4.0-3.0/4.0*sin(beta)*sin(beta))*sin(alpha+gamma));
-      printf("(%10.6f %10.6f) ", -sqrt(6.0)/4.0*sin(2.0*beta)*cos(alpha), sqrt(6.0)/4.0*sin(2.0*beta)*sin(alpha));
-      printf("(%10.6f %10.6f) ",-(cos(2.0*beta)-cos(beta))*0.5*cos(alpha-gamma),(cos(2.0*beta)-cos(beta))*0.5*sin(alpha-gamma));
-      printf("(%10.6f %10.6f)\n", 0.5*sin(beta)*(cos(beta)-1.0)*cos(alpha-2.0*gamma),-0.5*sin(beta)*(cos(beta)-1.0)*sin(alpha-2.0*gamma));
-      /* m'= 0 */     
-      printf("(%10.6f %10.6f) ",sqrt(6.0)/4.0*sin(beta)*sin(beta)*cos(2.0*gamma),-sqrt(6.0)/4.0*sin(beta)*sin(beta)*sin(2.0*gamma));
-      printf("(%10.6f %10.6f) ", sqrt(6.0)/4.0*sin(2.0*beta)*cos(gamma),-sqrt(6.0)/4.0*sin(2.0*beta)*sin(gamma));
-      printf("(%10.6f %10.6f) ", 0.5*(3.0*cos(beta)*cos(beta)-1.0),0.0);
-      printf("(%10.6f %10.6f) ", -sqrt(6.0)/4.0*sin(2.0*beta)*cos(-gamma),sqrt(6.0)/4.0*sin(2.0*beta)*sin(-gamma));
-      printf("(%10.6f %10.6f)\n", sqrt(6.0)/4.0*sin(beta)*sin(beta)*cos(-2.0*gamma),-sqrt(6.0)/4.0*sin(beta)*sin(beta)*sin(-2.0*gamma));
-      /* m'=-1 */
-      printf("(%10.6f %10.6f) ", -0.5*sin(beta)*(cos(beta)-1.0)*cos(-1.0*alpha+2.0*gamma), 0.5*sin(beta)*(cos(beta)-1.0)*sin(-1.0*alpha+2.0*gamma));
-      printf("(%10.6f %10.6f) ",-(cos(2.0*beta)-cos(beta))*0.5*cos(-alpha+gamma),(cos(2.0*beta)-cos(beta))*0.5*sin(-alpha+gamma));
-      printf("(%10.6f %10.6f) ", sqrt(6.0)/4.0*sin(2.0*beta)*cos(-alpha),-sqrt(6.0)/4.0*sin(2.0*beta)*sin(-alpha));
-      printf("(%10.6f %10.6f) ", (cos(2.0*beta)+cos(beta))*0.5*cos(-alpha-gamma),-(cos(2.0*beta)+cos(beta))*0.5*sin(-alpha-gamma));
-      printf("(%10.6f %10.6f)\n", -0.5*sin(beta)*(1.0+cos(beta))*cos(-1.0*alpha-2.0*gamma),0.5*sin(beta)*(1.0+cos(beta))*sin(-1.0*alpha-2.0*gamma));
-      /* m'=-2 */
-      printf("(%10.6f %10.6f) ", (1.0-cos(beta))*(1.0-cos(beta))/4.0*cos(-2.0*alpha+2.0*gamma),-(1.0-cos(beta))*(1.0-cos(beta))/4.0*sin(-2.0*alpha+2.0*gamma));
-      printf("(%10.6f %10.6f) ", -0.5*sin(beta)*(cos(beta)-1.0)*cos(-2.0*alpha+1.0*gamma),0.5*sin(beta)*(cos(beta)-1.0)*sin(-2.0*alpha+1.0*gamma));
-      printf("(%10.6f %10.6f) ", sqrt(6.0)/4.0*sin(beta)*sin(beta)*cos(-2.0*alpha),-sqrt(6.0)/4.0*sin(beta)*sin(beta)*sin(-2.0*alpha));
-      printf("(%10.6f %10.6f) ", 0.5*sin(beta)*(1.0+cos(beta))*cos(-2.0*alpha-1.0*gamma),-0.5*sin(beta)*(1.0+cos(beta))*sin(-2.0*alpha-1.0*gamma));
-      printf("(%10.6f %10.6f)\n", (1.0+cos(beta))*(1.0+cos(beta))/4.0*cos(-2.0*alpha-2.0*gamma),-(1.0+cos(beta))*(1.0+cos(beta))/4.0*sin(-2.0*alpha-2.0*gamma));
-    }
-    
-  }
-  /* The rotation matrix connecting real function is defined as M=U^(-1)*Dlm^(T)*U, U is the transfer matrix
-     from real to imaginary function for orbitals
-     p1         px
-     p0   =  U* py
-     p-1        pz
-
-     d2           dz2
-     d1           dx2-y2
-     d0    =  U*  dxy
-     d-1          dxz
-     d-2          dyz
-
-     px'         px
-     py'  =  M * py
-     pz'         pz
-
-     dz2'          dz2
-     dx2-y2'       dx2-y2
-     dxy'    = M * dxy
-     dxz'          dxz
-     dyz'          dyz
-     Here ' means those in the rotated coordinate, without ' means those in original coordinate.
-  */ 
-  switch(j){
-  case 1:
-    Umat[0][0].r=-1.0/sqrt(2.0);
-    Umat[0][0].i=0.0;
-
-    Umat[0][1].r=0.0;
-    Umat[0][1].i=-1.0/sqrt(2.0);    
-
-    Umat[0][2].r=0.0;
-    Umat[0][2].i=0.0;
-
-    Umat[1][0].r=0.0;
-    Umat[1][0].i=0.0;
-
-    Umat[1][1].r=0.0;
-    Umat[1][1].i=0.0;
-
-    Umat[1][2].r=1.0;
-    Umat[1][2].i=0.0;
-
-    Umat[2][0].r=1.0/sqrt(2.0);
-    Umat[2][0].i=0.0;
-
-    Umat[2][1].r=0.0;
-    Umat[2][1].i=-1.0/sqrt(2.0);
-
-    Umat[2][2].r=0.0;
-    Umat[2][2].i=0.0;
-    break;
-  case 2:
-    Umat[0][0].r=0.0;
-    Umat[0][0].i=0.0;
-
-    Umat[0][1].r=1.0/sqrt(2.0);
-    Umat[0][1].i=0.0;
-
-    Umat[0][2].r=0.0;
-    Umat[0][2].i=1.0/sqrt(2.0);
-
-    Umat[0][3].r=0.0;
-    Umat[0][3].i=0.0;
-     
-    Umat[0][4].r=0.0;
-    Umat[0][4].i=0.0;
-
-    Umat[1][0].r=0.0;
-    Umat[1][0].i=0.0;
-     
-    Umat[1][1].r=0.0;
-    Umat[1][1].i=0.0;
-
-    Umat[1][2].r=0.0;
-    Umat[1][2].i=0.0;
-
-    Umat[1][3].r=-1.0/sqrt(2.0);
-    Umat[1][3].i=0.0;
-     
-    Umat[1][4].r=0.0;
-    Umat[1][4].i=-1.0/sqrt(2.0);
-
-    Umat[2][0].r=1.0;
-    Umat[2][0].i=0.0;
-  
-    Umat[2][1].r=0.0;
-    Umat[2][1].i=0.0;
-
-    Umat[2][2].r=0.0;
-    Umat[2][2].i=0.0;
-
-    Umat[2][3].r=0.0;
-    Umat[2][3].i=0.0;
-
-    Umat[2][4].r=0.0;
-    Umat[2][4].i=0.0;
-
-    Umat[3][0].r=0.0;
-    Umat[3][0].i=0.0;
-
-    Umat[3][1].r=0.0;
-    Umat[3][1].i=0.0;
-
-    Umat[3][2].r=0.0;
-    Umat[3][2].i=0.0;
-
-    Umat[3][3].r=1.0/sqrt(2.0);
-    Umat[3][3].i=0.0;
-
-    Umat[3][4].r=0.0;
-    Umat[3][4].i=-1.0/sqrt(2.0);
-
-    Umat[4][0].r=0.0;
-    Umat[4][0].i=0.0;
-
-    Umat[4][1].r=1.0/sqrt(2.0);
-    Umat[4][1].i=0.0;
-
-    Umat[4][2].r=0.0;
-    Umat[4][2].i=-1.0/sqrt(2.0);
-
-    Umat[4][3].r=0.0;
-    Umat[4][3].i=0.0;
-
-    Umat[4][4].r=0.0;
-    Umat[4][4].i=0.0;
-    break;
-
-  case 3:
-
-    break;
-
-  }
-
-  for(jmp=0;jmp<2*j+1;jmp++){
-    for(jm=0;jm<2*j+1;jm++){
-      Umat_inv[jmp][jm].r=Umat[jm][jmp].r;
-      Umat_inv[jmp][jm].i=-Umat[jm][jmp].i;
-    }
-  }
-
-  /* U^{-1}*Dlm^{T} ==> Utmp */
-  for(jmp=0;jmp<2*j+1;jmp++){
-    for(jm=0;jm<2*j+1;jm++){
-      sumr=0.0; sumi=0.0;
-      for(i=0;i<2*j+1;i++){
-	sumr=sumr+Umat_inv[jmp][i].r*Dlm[jm][i].r-Umat_inv[jmp][i].i*Dlm[jm][i].i;
-	sumi=sumi+Umat_inv[jmp][i].r*Dlm[jm][i].i+Umat_inv[jmp][i].i*Dlm[jm][i].r;
-      }
-      Utmp[jmp][jm].r=sumr;
-      Utmp[jmp][jm].i=sumi;
-    }
-  }
-
-  /* Utmp * U */
-  for(jmp=0;jmp<2*j+1;jmp++){
-    for(jm=0;jm<2*j+1;jm++){
-      sumr=0.0; sumi=0.0;
-      for(i=0;i<2*j+1;i++){
-	sumr=sumr+Utmp[jmp][i].r*Umat[i][jm].r-Utmp[jmp][i].i*Umat[i][jm].i;
-	sumi=sumi+Utmp[jmp][i].r*Umat[i][jm].i+Utmp[jmp][i].i*Umat[i][jm].r;
-      }
-      RotMat_for_Real_Func[jmp][jm].r=sumr;
-      RotMat_for_Real_Func[jmp][jm].i=sumi;
-    }
-  }
-
-  for(jmp=0;jmp<2*j+1;jmp++){
-    for(jm=0;jm<2*j+1;jm++){
-
-      if(fabs(RotMat_for_Real_Func[jmp][jm].i)>1e-8){
-
-        if (myid==Host_ID){
-	  printf("ERROR:WF The rotational matrix should be real.mp=%i,m=%i\n",j-jmp,j-jm);
-        }
-
-        MPI_Finalize();
-        exit(0);
-      }
-
-      tmpRotMat[jmp][jm]=RotMat_for_Real_Func[jmp][jm].r;
-    }
-  }
-
-  if(myid==Host_ID && 0<level_stdout){
-    printf("Final matrix for real functional rotation:\n");
-    for(jmp=0;jmp<2*j+1;jmp++){
-      for(jm=0;jm<2*j+1;jm++){
-	printf("%10.6f  ",RotMat_for_Real_Func[jmp][jm].r);
-      }
-      printf("\n");
-    }
-    printf("\n");
-  }
-
-} /* end of Get_Rotational_Matrix */
-
-
-
-
-
-

@@ -25,7 +25,8 @@ program example_openmx_api_f08
   type(MPI_Comm) :: subcomm
 
   ! MPI initialization
-  call MPI_Init(ierr)
+  integer :: provided
+  call MPI_Init_thread(MPI_THREAD_SERIALIZED,provided,ierr)
   call MPI_Comm_rank(MPI_COMM_WORLD, world_rank, ierr)
   call MPI_Comm_size(MPI_COMM_WORLD, world_size, ierr)
 

@@ -26,14 +26,38 @@ foreach(variable CMAKE_TOOLCHAIN_FILE CMAKE_SYSROOT CMAKE_CXX_COMPILER_TARGET
     list(APPEND _host_cmake_args "-D${variable}=${${variable}}")
   endif()
 endforeach()
+# Follow the parent build limit, including standalone core builds.
+set(_host_default_jobs "${OPENMX_BUILD_JOBS}")
+if(NOT _host_default_jobs)
+  set(_host_default_jobs "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}")
+endif()
+if(NOT _host_default_jobs)
+  set(_host_default_jobs 2)
+endif()
+set(OPENMX_HOST_SIMD_JOBS "${_host_default_jobs}" CACHE STRING "Parallel host SIMD compiler processes")
+if(NOT OPENMX_HOST_SIMD_JOBS MATCHES "^[1-9][0-9]*$")
+  message(FATAL_ERROR "OPENMX_HOST_SIMD_JOBS must be a positive integer")
+endif()
+# The isolated subbuild has its own depfiles. Invalidate the outer stamp
+# only on changes to inputs that can affect that build.
+file(GLOB_RECURSE _host_inputs CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/host_simd/*"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/host_*"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/*.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/*.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/*.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../modules/*/include/*.h"
+  "${kokkos_SOURCE_DIR}/simd/src/*" "${kokkos_SOURCE_DIR}/core/src/*")
 ExternalProject_Add(openmx_host_simd_build
     SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/host_simd"
     BINARY_DIR "${_host_build}"
     CMAKE_ARGS ${_host_cmake_args}
-    BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config $<CONFIG> --parallel 2
-    BUILD_ALWAYS TRUE
+    BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config $<CONFIG> --parallel "${OPENMX_HOST_SIMD_JOBS}"
     BUILD_BYPRODUCTS "${_host_library}"
     INSTALL_COMMAND "")
+ExternalProject_Add_Step(openmx_host_simd_build host_inputs
+    DEPENDEES configure DEPENDERS build DEPENDS ${_host_inputs}
+    COMMENT "Checking host SIMD inputs")
 add_library(openmx_host_simd SHARED IMPORTED GLOBAL)
 set_target_properties(openmx_host_simd PROPERTIES IMPORTED_LOCATION "${_host_library}")
 add_dependencies(openmx_host_simd openmx_host_simd_build)

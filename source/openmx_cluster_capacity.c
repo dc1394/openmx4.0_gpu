@@ -185,11 +185,11 @@ static void count_placement(MPI_Comm comm, int *nodes, int *gpus, int *idle)
 #endif
         }
         else {
-            (void)OpenMXGpuGetLastError();
+            openmx_gpu_consume_oom();
             mine[1] = -1 - node_key; /* one anonymous device per node */
         }
         if (OpenMXGpuGetDeviceCount(&count) != OPENMX_GPU_SUCCESS) {
-            (void)OpenMXGpuGetLastError();
+            openmx_gpu_consume_oom();
             count = 1;
         }
         if (0 < limit && limit < count) count = limit;

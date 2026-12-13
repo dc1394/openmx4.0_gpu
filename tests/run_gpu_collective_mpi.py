@@ -52,6 +52,15 @@ static void commit(void *ctx,size_t first,size_t last,const void *v,size_t bytes
 }
 int main(int argc,char **argv) {
  MPI_Init(&argc,&argv);MPI_Comm_rank(MPI_COMM_WORLD,&rank_id);
+ OpenMXGpuIdentity id={0};
+ id.active=rank_id!=4;
+ id.uuid[0]=1+rank_id%3;
+ strcpy(id.pci,rank_id%2?"0000:12:00.0":"0000:34:00.0");
+ CHECK(openmx_gpu_identity_color(MPI_COMM_WORLD,&id)==(rank_id==4?MPI_UNDEFINED:rank_id%3));
+ if(rank_id==1)id.uuid[0]=0;
+ CHECK(openmx_gpu_identity_color(MPI_COMM_WORLD,&id)==(rank_id==4?MPI_UNDEFINED:rank_id%2));
+ if(rank_id==0)id.pci[0]=0;
+ CHECK(openmx_gpu_identity_color(MPI_COMM_WORLD,&id)==(rank_id==4?MPI_UNDEFINED:0));
  OpenMXGpuCollectiveOps ops={pack,run,commit};
  for(case_id=0;case_id<12;case_id++) {
   Work w;for(int i=0;i<12;i++)w.values[i]=-7;

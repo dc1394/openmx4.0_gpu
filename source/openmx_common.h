@@ -2631,6 +2631,7 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
 #endif
 void diagonalize_nc_density(double **Density_Grid_B0);
 void Data_Grid_Copy_B2C_1(double *data_B, double *data_C); 
+void OpenMX_Release_Density_Exchange(void);
 void Data_Grid_Copy_B2C_2(double **data_B, double **data_C); 
 void Density_Grid_Copy_B2D(double **Density_Grid_B0);
 double Set_Initial_DM(double *****CDM, double *****H);
@@ -3003,8 +3004,8 @@ void Voronoi_Orbital_Moment(const OpenMXAtomicViews *atomic, const OpenMXElectro
 
 double Fuzzy_Weight(int ct_AN, int Mc_AN, int Rn, double x, double y, double z);
 
-void neb(int argc, char *argv[], OpenMXCoreContext *core);
-void neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int index_images, double ***neb_atom_coordinates,
+int neb(int argc, char *argv[], OpenMXCoreContext *core);
+int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int index_images, double ***neb_atom_coordinates,
              int *WhatSpecies_NEB, int *Spe_WhatAtom_NEB, char **SpeName_NEB);
 int neb_check(char *argv[]); 
 
@@ -3063,7 +3064,7 @@ void Calc_NAO_Krylov(const OpenMXChemicalPotentials *chemical, double *****Hks, 
 /*-----------------------------------------------------------------------*/
 
 double readfile(char *argv[],OpenMXCoreContext *core);
-void Input_std(char *filename, OpenMXCoreContext *core);
+int Input_std(char *filename, OpenMXCoreContext *core);
 
 double truncation(int MD_iter, int UCell_flag, OpenMXCoreContext *core);
 double truncation_FEF(int MD_iter, int UCell_flag);

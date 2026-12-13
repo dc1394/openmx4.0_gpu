@@ -1,20 +1,22 @@
+#ifndef OPENMX_FLPQ_DM_H
+#define OPENMX_FLPQ_DM_H
 #include "openmx_core_chemical.h"
 /*** global parameters ***/
 
-double *****DMmu;
-double *****iDMmu;
+extern double *****DMmu;
+extern double *****iDMmu;
 //double *****DMkmu;
 //double *****iDMkmu;
-int  flag_export_DM;
-int  way_of_kpoint_DM;
-int num_kpt_DM;
-double *DM_KGrids1;
-double *DM_KGrids2;
-double *DM_KGrids3;
-int  flag_energy_range_DM;
-double DM_energy_range[2];
-double DM_energy_broadening, DM_energy_broadening_upper, DM_energy_broadening_lower;
-double DM_tilde_Beta_upper, DM_tilde_Beta_lower;
+extern int  flag_export_DM;
+extern int  way_of_kpoint_DM;
+extern int num_kpt_DM;
+extern double *DM_KGrids1;
+extern double *DM_KGrids2;
+extern double *DM_KGrids3;
+extern int  flag_energy_range_DM;
+extern double DM_energy_range[2];
+extern double DM_energy_broadening, DM_energy_broadening_upper, DM_energy_broadening_lower;
+extern double DM_tilde_Beta_upper, DM_tilde_Beta_lower;
 
 
 /*** subroutines ***/
@@ -179,3 +181,4 @@ double Calc_DMmu_Cluster_non_collinear_ScaLAPACK(const OpenMXChemicalPotentials 
     double *Work1,
     dcomplex *EVec1 );
 #include "openmx_core_atomic.h"
+#endif

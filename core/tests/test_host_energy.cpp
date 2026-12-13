@@ -495,10 +495,11 @@ void legacy_shell(const Shell& sh,double& den0,double& sumt,std::vector<double>&
       gy[h_AN] = 0.0;
       gz[h_AN] = 0.0;
       if (r2<rcutH2){
-        double x = 0.5*std::log(r2);
+        double x = r2>0.0 ? 0.5*std::log(r2) : -INFINITY;
         den += KumoF(sh.mesh[h_AN],x,sh.xv[h_AN],sh.rv[h_AN],sh.yv[h_AN])*sh.vxc;
         if (h_AN==0) den0 = den;
-        if (h_AN!=0){
+        // At a coincident centre the radial extension is even and its gradient is zero.
+        if (h_AN!=0 && r2>0.0){
           double r1 = std::sqrt(dx*dx + dy*dy + dz*dz);
           double gden0 = Dr_KumoF(sh.mesh[h_AN],x,r1,sh.xv[h_AN],sh.rv[h_AN],sh.yv[h_AN])*sh.vxc;
           gx[h_AN] = gden0/r1*dx;

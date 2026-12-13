@@ -405,8 +405,29 @@ bool has_accelerator() noexcept
 #endif
 }
 
+namespace {
+// Kokkos initialization and finalization are process-wide. Only the owning
+// context may dispatch Kokkos work; other contexts stay on the host.
+std::mutex& runtime_mutex()
+{
+  static std::mutex mutex;
+  return mutex;
+}
+}
+
+void Context::finish() noexcept
+{
+  std::lock_guard lock(mutex_);
+  if (runtime_) {
+    std::lock_guard runtime_lock(runtime_mutex());
+    runtime_.reset();
+  }
+  finished_=true;
+}
+
 bool Context::start(int device)
 {
+  std::lock_guard runtime_lock(runtime_mutex());
   if (finished_) throw std::logic_error("OpenMX core context already finished");
   if (runtime_) {
     if (device != device_) { fallback(HostFallback::device_changed); return false; }
@@ -451,6 +472,7 @@ void Context::fallback(HostFallback reason)
 Tensor<double,2> Context::transform(const RadialSamples& samples, int device)
 {
   validate_samples(samples);
+  std::lock_guard lock(mutex_);
   if (finished_) throw std::logic_error("OpenMX core context already finished");
   last_fallback_ = HostFallback::none;
   const auto on_host = [&] {

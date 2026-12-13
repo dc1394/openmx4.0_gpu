@@ -36,7 +36,7 @@
 #define S00l_ref(i,j) ( ((j)-1)*NUM_e[0]+(i)-1 )
 #define S00r_ref(i,j) ( ((j)-1)*NUM_e[1]+(i)-1 )
 
-int TRAN_SCF_skip,TRAN_analysis;
+extern int TRAN_SCF_skip,TRAN_analysis;
 
 static int SpinP_switch,SpinP_switch2;
 static int NUM_c, NUM_e[2];

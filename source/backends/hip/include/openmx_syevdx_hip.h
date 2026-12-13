@@ -102,7 +102,7 @@ static int solver_run(GpusolverContext *c, int n, int maxn, int cplx)
        the one of ROCm 7.2 also returns none at all (info 0) for the
        identity, the zero matrix or a diagonal with repeated entries, which
        the MAGMA retry then solves */
-    if (!evd && nev < maxn) return solver_error("eigenpair count", nev);
+    if (!evd && nev != maxn) return solver_error("eigenpair count", nev);
     if (h_info[1] != 0) return GPUSOLVER_NONFINITE;
     return 0;
 }
@@ -120,7 +120,7 @@ static void solver_report_input(GpusolverContext *c, const void *src, int n, int
         hipMemcpyAsync(c->a, src, count * sizeof(double), hipMemcpyDefault, c->stream) != hipSuccess ||
         hipMemcpyAsync(h, c->a, count * sizeof(double), hipMemcpyDeviceToHost, c->stream) != hipSuccess ||
         hipStreamSynchronize(c->stream) != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         free(h);
         fprintf(stderr, "OpenMX GPU eigensolver: n=%d failed (%d); the input could not be examined.\n", n, result);
         fflush(stderr);
@@ -172,8 +172,15 @@ static int solver_retry_magma(GpusolverContext *c, const void *src, int n, int m
         }
     }
 
-    /* MAGMA works on its own queue */
+    /* MAGMA works on its own queue. Release the failed solver's scratch
+       before MAGMA competes for the same memory. Keep the matrix and W. */
     SOLVER_CHECK(hipStreamSynchronize(c->stream));
+    if (c->work) {
+        SOLVER_CHECK(OpenMXGpuFree(c->work));
+        c->work = NULL;
+        c->work_bytes = 0;
+        c->query_n = 0;
+    }
     SOLVER_CHECK(hipMemcpyAsync(c->a, src, abytes, hipMemcpyDefault, c->stream));
     SOLVER_CHECK(hipStreamSynchronize(c->stream));
     if (c->host_bytes < sizeof(double) * (size_t)n) {
@@ -185,7 +192,7 @@ static int solver_retry_magma(GpusolverContext *c, const void *src, int n, int m
     }
 
     result = openmx_magma_eigen_gpu(cplx, n, maxn, c->a, c->host, &mout);
-    if (result == 0 && mout < maxn) result = solver_error("MAGMA eigenpair count", mout);
+    if (result == 0 && mout != maxn) result = solver_error("MAGMA eigenpair count", mout);
     if (result == 0) {
         int bad = 0;
 

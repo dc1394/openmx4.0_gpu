@@ -34,7 +34,6 @@ extern "C" const char *openmx_magma_mgpu_last_error(void) { return magma_error; 
 #ifdef OPENMX_HAVE_MAGMA
 #include <magma_v2.h>
 #include "openmx_gpu_runtime.h"
-#if !OPENMX_GPU_HIP
 #include "openmx_mgpu_gemm.h"
 #include "openmx_precision.h"
 #pragma weak openmx_mgpuDgemmHostTry
@@ -49,7 +48,6 @@ extern "C" const char *openmx_magma_mgpu_last_error(void) { return magma_error; 
 #pragma weak openmx_fp32_note_use
 #include <chrono>
 #include <climits>
-#endif
 extern "C" __attribute__((weak)) OpenMXGpuError OpenMX_GpuMemGetInfo(size_t *, size_t *);
 #include <algorithm>
 #include <cmath>
@@ -106,7 +104,6 @@ struct MagmaLibrary {
         if (initialized) (void)magma_finalize();
         initialized=false;
     }
-    ~MagmaLibrary() { release(); }
     int ensure() {
         if (initialized) return OPENMX_MAGMA_SUCCESS;
         const int result=magma_init();
@@ -159,10 +156,9 @@ struct Session {
     }
 };
 
-#if !OPENMX_GPU_HIP
 /* A heterogeneous node must keep the established FP64 solver even when
    the particular Band group contains only consumer GPUs. Inspect the
-   entire CUDA-visible allocation, before MAGMA installs a logical map;
+   entire visible allocation, before MAGMA installs a logical map;
    input GPU caps and an explicit FP32 request cannot hide a strong-FP64
    device. Hidden/unallocated GPUs are never accessed. The throughput
    boundary matches grid_precision and the GEMMul8 device policy. Unknown
@@ -176,8 +172,20 @@ bool fp32_visible_pool(int &blocking_device, int &ratio)
     if (OpenMXGpuGetDeviceCount(&count)!=OPENMX_GPU_SUCCESS || count<2) return false;
     for (int dev=0;dev<count;++dev) {
         int value=0;
+#if OPENMX_GPU_HIP
+        /* HIP exposes no throughput ratio. Only opt in on RDNA, the
+           same device family as the single-device mixed-precision path.
+           Unknown devices and CDNA always keep the native FP64 solve. */
+        hipDeviceProp_t prop{};
+        const OpenMXGpuError status=OpenMXGpuGetDeviceProperties(&prop,dev);
+        if (status==OPENMX_GPU_SUCCESS &&
+            (std::strncmp(prop.gcnArchName,"gfx10",5)==0 ||
+             std::strncmp(prop.gcnArchName,"gfx11",5)==0 ||
+             std::strncmp(prop.gcnArchName,"gfx12",5)==0)) value=16;
+#else
         const OpenMXGpuError status=cudaDeviceGetAttribute(
             &value,cudaDevAttrSingleToDoublePrecisionPerfRatio,dev);
+#endif
         if (status!=OPENMX_GPU_SUCCESS || value<8) {
             blocking_device=dev;
             ratio=status==OPENMX_GPU_SUCCESS?value:0;
@@ -187,7 +195,6 @@ bool fp32_visible_pool(int &blocking_device, int &ratio)
     return true;
 }
 
-#endif
 int device_preflight(int ngpu, const int *devices, int n, size_t width, Session &session)
 {
     int count = 0;
@@ -341,10 +348,8 @@ bool validate(const void *original, int lda, bool lower, int n, int count,
     }
     return true;
 }
-#if !OPENMX_GPU_HIP
 
 #include "openmx_magma_refine.h"
-#endif
 
 template<class T>
 int solve(int ngpu, const int *devices, int vectors, int lower, int n, int first, int last, void *A, int lda, double *W)
@@ -491,6 +496,12 @@ extern "C" void openmx_magma_mgpu_release_cache(void)
     std::lock_guard<std::mutex> lock(magma_mutex);
     real_workspace.clear(); complex_workspace.clear();
 }
+extern "C" void openmx_magma_mgpu_shutdown(void)
+{
+    std::lock_guard<std::mutex> lock(magma_mutex);
+    real_workspace.clear(); complex_workspace.clear();
+    magma_library.release();
+}
 extern "C" int openmx_magma_mgpu_solve_host_devices(int ngpu, const int *devices, int is_complex, int want_vectors,
     int lower, int n, int first, int last, void *A, int lda, double *W)
 {
@@ -505,7 +516,6 @@ extern "C" int openmx_magma_mgpu_solve_host_devices(int ngpu, const int *devices
         return fail(OPENMX_MAGMA_RESOURCES, "matrix exceeds MAGMA LP64 workspace range");
     try {
         std::lock_guard<std::mutex> lock(magma_mutex);
-#if !OPENMX_GPU_HIP
         const int max_complex=static_cast<int>(std::max(0L,std::min(long(INT_MAX),openmx_env_long_at(OPENMX_ENV_MAGMA_FP32_COMPLEX_MAX_N,0))));
         const bool fp32_requested=want_vectors && openmx_env_flag_at(OPENMX_ENV_MAGMA_FP32,0) &&
             (!openmx_fp32_enabled || openmx_fp32_enabled()) &&
@@ -534,7 +544,6 @@ extern "C" int openmx_magma_mgpu_solve_host_devices(int ngpu, const int *devices
             std::fprintf(stderr,"<OpenMX_MAGMA> FP32 refinement declined n=%d: %s; retrying MAGMA FP64\n",n,magma_error);
             magma_error[0]='\0';
         }
-#endif
         return is_complex ? solve<Complex>(ngpu,devices,want_vectors,lower,n,first,last,A,lda,W)
                           : solve<double>(ngpu,devices,want_vectors,lower,n,first,last,A,lda,W);
     } catch (const std::bad_alloc &) {
@@ -547,6 +556,7 @@ extern "C" int openmx_magma_mgpu_solve_host_devices(int ngpu, const int *devices
 extern "C" int openmx_magma_mgpu_available(void) { return 0; }
 extern "C" int openmx_magma_mgpu_available_devices(int,const int*) { return 0; }
 extern "C" void openmx_magma_mgpu_release_cache(void) {}
+extern "C" void openmx_magma_mgpu_shutdown(void) {}
 extern "C" int openmx_magma_mgpu_solve_host_devices(int, const int*, int, int, int, int n, int first, int last,
     void *, int, double *)
 {

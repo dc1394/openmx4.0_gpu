@@ -17,9 +17,18 @@ hip = r'''
 #pragma once
 #include <cstddef>
 using hipError_t=int;
+constexpr int hipErrorOutOfMemory=2;
+inline int hipPeekAtLastError() { return 0; }
+inline int hipGetLastError() { return 0; }
 constexpr int hipSuccess=0;
 inline int device=3, visible=4, sync_fail=0, query_fail=0;
 inline size_t free_bytes=size_t(40)<<30;
+struct hipDeviceProp_t { const char *gcnArchName; };
+inline const char *arch[4]={"gfx1030","gfx1100","gfx1200","gfx1201"};
+inline int hipGetDeviceProperties(hipDeviceProp_t *p,int dev) {
+ if (dev<0 || dev>=visible || !arch[dev]) return 1;
+ p->gcnArchName=arch[dev];return 0;
+}
 inline int hipGetDevice(int *p) {*p=device;return query_fail;}
 inline int hipGetDeviceCount(int *p) {*p=visible;return query_fail;}
 inline int hipSetDevice(int p) {device=p;return 0;}
@@ -40,6 +49,13 @@ using magma_vec_t=int;
 using magma_range_t=int;
 constexpr int MagmaMaxGPUs=8,MagmaVec=1,MagmaNoVec=0,MagmaLower=0,MagmaRangeAll=0,MagmaRangeI=1,MAGMA_SUCCESS=0;
 #define MAGMA_Z_REAL(x) (x).real()
+using magmaFloatComplex=std::complex<float>;
+#define MAGMA_C_REAL(x) (x).real()
+inline int fp32_queries=0;
+inline int magma_ssyevdx_m(...) {++fp32_queries;return -112;}
+inline int magma_cheevdx_m(...) {++fp32_queries;return -112;}
+inline int magma_dsygvd_m(...) {std::abort();}
+inline int magma_zhegvd_m(...) {std::abort();}
 inline int init_count=0,init_calls=0,init_fail=0,solve_fail=0,corrupt=0,query_bad=0,calls=0,last_ngpu=0,last_first=0;
 inline int permutation=0,nonfinite_value=0;
 inline int last_devices[8]={};
@@ -100,6 +116,16 @@ __attribute__((noinline)) void operator delete(void *p,std::size_t) noexcept {st
 static int checks=0;
 #define CHECK(x) do {++checks;if(!(x)){std::fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);std::exit(1);}}while(0)
 #ifdef OPENMX_HAVE_MAGMA
+static int input_fp32=1;
+extern "C" int openmx_fp32_enabled() {return input_fp32;}
+extern "C" int openmx_mgpuDgemmHostTry(int,const int*,OpenMXBlasOperation,OpenMXBlasOperation,int,int,int,
+ const double*,const double*,int,const double*,int,const double*,double*,int,OpenMXBlasStatus*) {std::abort();}
+extern "C" int openmx_mgpuZgemmHostTry(int,const int*,OpenMXBlasOperation,OpenMXBlasOperation,int,int,int,
+ const OpenMXGpuComplex*,const OpenMXGpuComplex*,int,const OpenMXGpuComplex*,int,const OpenMXGpuComplex*,OpenMXGpuComplex*,int,OpenMXBlasStatus*) {std::abort();}
+extern "C" void dsygv_(const int*,const char*,const char*,const int*,double*,const int*,double*,const int*,double*,double*,const int*,int*) {std::abort();}
+extern "C" void zhegv_(const int*,const char*,const char*,const int*,void*,const int*,void*,const int*,double*,void*,const int*,double*,int*) {std::abort();}
+extern "C" void dgemm_(const char*,const char*,const int*,const int*,const int*,const double*,const double*,const int*,const double*,const int*,const double*,double*,const int*) {std::abort();}
+extern "C" void zgemm_(const char*,const char*,const int*,const int*,const int*,const void*,const void*,const int*,const void*,const int*,const void*,void*,const int*) {std::abort();}
 template<class T> void success(int lower,int vectors,int n=257) {
  const int lda=n+7;std::vector<T>a(size_t(lda)*n,T(-777)),waste;
  std::vector<double>w(8,-55);
@@ -121,6 +147,28 @@ int main() {
   success<double>(lower,vectors);success<std::complex<double>>(lower,vectors);
  }
  CHECK(init_calls==1); // one process-wide initialization across D/Z solves
+ // Refinement is opt-in and limited to all-RDNA pools. A workspace
+ // refusal must leave both the real and complex FP64 retries usable.
+ setenv("OPENMX_MAGMA_FP32","1",1);
+ setenv("OPENMX_MAGMA_FP32_COMPLEX_MAX_N","0",1);
+ setenv("OPENMX_MGPU_NUM_GPUS","2",1);
+ auto precision_case=[&](bool allow) {
+  const int q=fp32_queries, c=calls, original=device;
+  success<double>(1,1,8);success<std::complex<double>>(0,1,8);
+  CHECK(fp32_queries-q==(allow?2:0));
+  CHECK(calls-c==2 && device==original);
+ };
+ precision_case(true);
+ for (int j=0;j<visible;j++) {
+  const char *saved=arch[j];
+  arch[j]="gfx942";precision_case(false);
+  arch[j]="unknown";precision_case(false);
+  arch[j]=nullptr;precision_case(false);
+  arch[j]=saved;
+ }
+ input_fp32=0;precision_case(false);input_fp32=1;
+ unsetenv("OPENMX_MAGMA_FP32");unsetenv("OPENMX_MAGMA_FP32_COMPLEX_MAX_N");
+ unsetenv("OPENMX_MGPU_NUM_GPUS");
  // A successful library result may return eigenpairs in another order.
  // Reverse and cyclic permutations must preserve the independent diagonal
  // residual, ascending values, vector columns, padding and caller device.
@@ -232,6 +280,10 @@ with tempfile.TemporaryDirectory(prefix="openmx-magma-policy-") as folder:
     tmp = Path(folder)
     stage(root, tmp)
     (tmp / "hip_runtime_api.h").write_text(hip)
+    (tmp / "hip_complex_compat.h").write_text("#pragma once\nstruct hipDoubleComplex {double x,y;};\n")
+    (tmp / "hipblas_compat.h").write_text(
+        "using hipblasHandle_t=void*;using hipblasOperation_t=int;using hipblasStatus_t=int;\n"
+        "enum {HIPBLAS_STATUS_SUCCESS=0,HIPBLAS_OP_N=0,HIPBLAS_OP_C=2};\n")
     (tmp / "hip_runtime_compat.h").write_text('#include "hip_runtime_api.h"\n')
     (tmp / "openmx_magma_mgpu.cpp").write_text((root / "source/openmx_magma_mgpu.cpp").read_text())
     (tmp / "magma_v2.h").write_text(magma+"\n#define MAGMA_ERR_HOST_ALLOC -112\n#define MAGMA_ERR_DEVICE_ALLOC -113\n")
@@ -244,5 +296,5 @@ with tempfile.TemporaryDirectory(prefix="openmx-magma-policy-") as folder:
         if mode == "mapped":
             command.append("-DOPENMX_TEST_DEVICE_MAP")
         binary = tmp / mode
-        subprocess.run(command + [str(tmp/"test.cpp"), "-o", str(binary)], check=True)
+        subprocess.run(command + [str(tmp/"test.cpp"), str(root/"source/openmx_env.c"), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)

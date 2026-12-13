@@ -5,6 +5,7 @@
 # (a semicolon-separated CMake list). MAGMA_MATH_DIR supports split NVHPC SDKs.
 # Override MAGMA_CMAKE, MAGMA_CC, MAGMA_CXX, MAGMA_NVCC, MAGMA_HOST_LIBDIR,
 # MAGMA_RUNTIME_DIRS (semicolon list), MAGMA_JOBS, MAGMA_BUILD/MAGMA_PREFIX.
+# MAGMA_CPU_FLAGS (C/C++) and MAGMA_CUDA_CPU_FLAGS (nvcc) set the host CPU target.
 # MAGMA_ARCHIVE may provide an offline copy; its hash is always verified.
 set -eu
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -84,7 +85,9 @@ unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH NVCC_PREPEND_FLAGS NV
     -DLAPACK_LIBRARIES="$MAGMA_LAPACK_LIBRARIES" \
     -DCUDA_cublas_LIBRARY="$math_libdir/libcublas.so" \
     -DCUDA_cusparse_LIBRARY="$math_libdir/libcusparse.so" \
-    -DCMAKE_CXX_FLAGS="-I$math_dir/include" -DCMAKE_CUDA_FLAGS="-I$math_dir/include" \
+    -DCMAKE_C_FLAGS="${MAGMA_CPU_FLAGS:-}" \
+    -DCMAKE_CXX_FLAGS="-I$math_dir/include ${MAGMA_CPU_FLAGS:-}" \
+    -DCMAKE_CUDA_FLAGS="-I$math_dir/include ${MAGMA_CUDA_CPU_FLAGS:-}" \
     -DCMAKE_BUILD_RPATH="$runtime_dirs" -DCMAKE_INSTALL_RPATH="$runtime_dirs" \
     -DCMAKE_INSTALL_PREFIX="$prefix"
 "$cmake" --build "$build_root/build" --target magma --parallel "$jobs"

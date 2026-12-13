@@ -24,7 +24,7 @@ int openmx_gpu_vector_execute(MPI_Comm comm,OpenMXGpuVector *j,int enabled,const
     int usable=enabled && (gpu_rank_device_usable() || borrow);
     int done=!j->n || (usable && openmx_gpu_vector_local(j));
     static const OpenMXGpuCollectiveOps ops={openmx_gpu_vector_pack,openmx_gpu_vector_remote,vector_commit};
-    done=openmx_gpu_collective_retry(comm,&ops,j,j->n,done?1:borrow?0:-1,borrow && usable,label);
+    if (comm!=MPI_COMM_NULL) done=openmx_gpu_collective_retry(comm,&ops,j,j->n,done?1:borrow?0:-1,borrow && usable,label);
     if (!done) {
         if (j->mode) {
 #pragma omp parallel for

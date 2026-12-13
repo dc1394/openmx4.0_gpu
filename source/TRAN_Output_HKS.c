@@ -100,9 +100,10 @@ int TRAN_Output_HKS(const OpenMXChemicalPotentials *chemical, char *fileHKS, con
   double *****OLP=electronic->OLP;
   double *****iHNL=electronic->iHNL;
 
-  FILE *fp;
+  FILE *fp=NULL;
   int i_vec[100],i2_vec[2];
-  double *d_vec;
+  double *d_vec=NULL;
+  int output_ok=1;
   int i,id,j;
   int size1,size,vsize;
   int *ia_vec;
@@ -118,16 +119,17 @@ int TRAN_Output_HKS(const OpenMXChemicalPotentials *chemical, char *fileHKS, con
   MPI_Comm_rank(mpi_comm_level1, &myid);
   MPI_Comm_size(mpi_comm_level1, &numprocs);
    
+  /* No sender may wait on a writer that failed to open its file. */
   if (myid==Host_ID) {
+    d_vec=(double*)calloc(3*((size_t)atomnum+1)+100,sizeof(double));
+    if (d_vec) fp=fopen(fileHKS,"wb");
+    output_ok=fp!=NULL;
+    if (!output_ok) fprintf(stderr,"Cannot prepare HKS output %s\n",fileHKS);
+  }
+  MPI_Bcast(&output_ok,1,MPI_INT,Host_ID,mpi_comm_level1);
+  if (!output_ok) { free(d_vec); return 0; }
 
-    d_vec = (double*)malloc(sizeof(double)*(3*(atomnum+1)+100));
-
-    /* make a filename */
-    if ( (fp=fopen(fileHKS,"w"))==NULL) {
-      printf("can not open %s\n",fileHKS);
-      exit(0);
-    }
-
+  if (myid==Host_ID) {
     /* save data to the file (*fp) */
 
     /* parameter to allocate memory */
@@ -506,9 +508,13 @@ if(SpinP_switch==3) {
 			     Ngrid1,Ngrid2,Ngrid3,
 			     dVHart_Grid_B,NULL,NULL,fp);
 
-  if (myid==Host_ID) fclose(fp);
-
-  return 1;
+  if (myid==Host_ID) {
+    output_ok=!ferror(fp);
+    if (fclose(fp)!=0) output_ok=0;
+    if (!output_ok) fprintf(stderr,"Could not write HKS output %s\n",fileHKS);
+  }
+  MPI_Bcast(&output_ok,1,MPI_INT,Host_ID,mpi_comm_level1);
+  return output_ok;
 
 }
 

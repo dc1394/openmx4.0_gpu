@@ -11,6 +11,8 @@
 #include <Kokkos_SIMD_Common.hpp>
 #include <arm_sve.h>
 #include <iterator>
+#include <bit>
+static_assert(std::endian::native==std::endian::little,"SVE half-vector packing requires little endian");
 
 #ifndef __ARM_FEATURE_SVE_BITS
 #error "The private SVE ABI requires a fixed -msve-vector-bits value"

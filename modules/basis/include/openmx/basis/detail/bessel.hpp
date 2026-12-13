@@ -27,17 +27,31 @@ void spherical_bessel(double x, int lmax, double* sb, double* derivative)
     }
     return;
   }
+  if (x < 1.0e-5) {
+    // The leading series terms also cover subnormals, where 1/x overflows.
+    const double x2=x*x;
+    double leading=1.0;
+    for (int l=0;l<=lmax+1;++l) {
+      sb[l]=leading*(1.0-x2/(2.0*(2*l+3)));
+      leading*=x/(2*l+3);
+    }
+    if (derivative) {
+      derivative[0]=-sb[1];
+      for (int l=1;l<=lmax;++l)
+        derivative[l]=(l*sb[l-1]-(l+1.0)*sb[l+1])/(2.0*l+1.0);
+    }
+    return;
+  }
   int nmax = lmax + static_cast<int>(1.5*x) + 10;
   if (nmax < 30) nmax = 30;
   const double invx = 1.0/x;
-  double previous = 0.0, current = 1.0e-14, older = 0.0;
+  double previous = 0.0, current = 1.0e-14;
   for (int n = nmax-1; lmax+2 < n; --n) {
     double next = (2.0*n + 1.0)*invx*current - previous;
-    if (0.0 < next-1.0e250) {
+    if (Math::abs(next)>1.0e250) {
       current *= 1.0/next;
       next = 1.0;
     }
-    older = previous;
     previous = current;
     current = next;
   }
@@ -45,15 +59,16 @@ void spherical_bessel(double x, int lmax, double* sb, double* derivative)
   const int nstart = lmax+3;
   tmp[nstart-1] = current;
   tmp[nstart] = previous;
-  tmp[nstart+1] = older;
-  const double divisor = tmp[nstart-1];
-  tmp[nstart-1] /= divisor;
-  tmp[nstart] /= divisor;
+  const double divisor = current!=0.0 ? current : previous;
+  if (divisor!=0.0) {
+    tmp[nstart-1] /= divisor;
+    tmp[nstart] /= divisor;
+  }
   for (int n = lmax+2; n > 0; --n) {
     tmp[n-1] = (2.0*n+1.0)*invx*tmp[n] - tmp[n+1];
-    if (1.0e250 < tmp[n-1]) {
+    if (1.0e250 < Math::abs(tmp[n-1])) {
       const double scale = tmp[n-1];
-      for (int m = n-1; m <= lmax+1; ++m) tmp[m] /= scale;
+      for (int m = n-1; m <= lmax+2; ++m) tmp[m] /= scale;
     }
   }
   const double sine = Math::sin(x), cosine = Math::cos(x);
@@ -61,7 +76,7 @@ void spherical_bessel(double x, int lmax, double* sb, double* derivative)
   const double scale = Math::abs(tmp[1]) < Math::abs(tmp[0]) ? j0/tmp[0] : j1/tmp[1];
   for (int l = 0; l <= lmax+1; ++l) sb[l] = tmp[l]*scale;
   if (derivative) {
-    derivative[0] = cosine*invx - sine*invx*invx;
+    derivative[0] = -sb[1];
     for (int l = 1; l <= lmax; ++l)
       derivative[l] = (l*sb[l-1] - (l+1.0)*sb[l+1])/(2.0*l+1.0);
   }

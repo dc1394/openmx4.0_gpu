@@ -1,6 +1,9 @@
+#include "openmx_gpu_runtime.h"
 #include <limits.h>
 #include "openmx_common.h"
 #include "openmx_env.h"
+#include "openmx_gpu_probe_lock.h"
+#include "openmx_mgpu_runtime.h"
 #include "set_hip_default_device_from_local_rank.h"
 #include "openmx_gpu_workers.h"
 #include "hip_runtime_compat.h"
@@ -42,7 +45,7 @@ int openmx_gpu_local_rank_noncollective(void)
 
     {
         int rank = 0;
-        MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+        MPI_Comm_rank(mpi_comm_level1, &rank);
         return rank;
     }
 }
@@ -62,7 +65,7 @@ int openmx_gpu_local_size_noncollective(void)
 
     {
         int size = 0;
-        MPI_Comm_size(MPI_COMM_WORLD, &size);
+        MPI_Comm_size(mpi_comm_level1, &size);
         return size;
     }
 }
@@ -86,25 +89,10 @@ int openmx_gpu_map_rank_to_device(int local_rank, int local_size, int device_cou
     return dev;
 }
 
-/* Number of MPI ranks that share one GPU, computed without communication
-   from the launcher-provided node-local size and the visible device count
-   (clamped by scf.Gpu.Num, matching the rank->device binding).  Used by the
-   dense-GPU eigensolver paths to decide whether the device is so
-   oversubscribed that the all-ranks-parallel CPU (ELPA2) path is the better
-   and safer choice.  Returns at least 1. */
+/* DFT publishes the physical placement after every successful binding. */
 int openmx_gpu_ranks_per_device_noncollective(void)
 {
-    if (!openmx_gpu_run_enabled()) return 1;
-    int local_size = openmx_gpu_local_size_noncollective();
-    int ndev = omp_get_num_devices();
-    int per;
-
-    if (0 < SCF_Gpu_Num && SCF_Gpu_Num < ndev) ndev = SCF_Gpu_Num;
-    if (ndev <= 0) ndev = 1;
-    if (local_size <= 0) local_size = 1;
-
-    per = (local_size + ndev - 1) / ndev;
-    return (per < 1) ? 1 : per;
+    return openmx_gpu_run_enabled() ? openmx_gpu_device_sharing() : 1;
 }
 
 /* True when one GPU is shared by more ranks than the dense-GPU band
@@ -119,7 +107,7 @@ int openmx_band_gpu_dense_oversubscribed(void)
     if (!openmx_gpu_run_enabled()) return 0;
     long limit = openmx_env_long_at(OPENMX_ENV_BAND_GPU_MAX_DEVICE_RANKS, BAND_GPU_DEFAULT_MAX_DEVICE_RANKS);
     if (limit < 0) limit = BAND_GPU_DEFAULT_MAX_DEVICE_RANKS;
-    return limit > 0 && limit < openmx_gpu_ranks_per_device_noncollective();
+    return limit > 0 && limit < openmx_gpu_max_device_sharing();
 }
 
 #define GPU_PROBE_DEFAULT_RESERVE_MB 256
@@ -142,7 +130,6 @@ int gpu_rank_device_usable(void)
     int hip_devices = 0, omp_devices = 0, device_count, dev;
     int lock_fd = -1, devices_seen = 0;
     size_t free_bytes = 0, total_bytes = 0;
-    char lock_path[64];
 
 
     if (checked) return usable;
@@ -175,15 +162,12 @@ int gpu_rank_device_usable(void)
         return usable;
     }
 
-    snprintf(lock_path, sizeof(lock_path), "/tmp/.openmx_gpu_probe.%ld",
-             (long)getuid());
-    lock_fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    if (0 <= lock_fd) {
-        while (flock(lock_fd, LOCK_EX) != 0 && errno == EINTR);
-    }
+    unsigned char uuid[16];
+    lock_fd = openmx_gpu_probe_lock_for(openmx_gpu_physical_uuid(dev,uuid) ? uuid : NULL);
+    if (lock_fd < 0) perror("GPU probe lock unavailable, using host paths");
 
-    if (hipFree(0) == hipSuccess &&
-        hipMemGetInfo(&free_bytes, &total_bytes) == hipSuccess &&
+    if (lock_fd >= 0 && hipFree(0) == hipSuccess &&
+        OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) == hipSuccess &&
         gpu_probe_reserve_bytes() <= free_bytes) {
         void *touch;
         int offloaded = 0;
@@ -227,10 +211,10 @@ int gpu_rank_device_usable(void)
 int set_hip_default_device_from_local_rank()
 {
     if (!openmx_gpu_run_enabled()) return -1;
-    // MPI_COMM_WORLD 内でノード共有 communicator を作り、ノード内 local rank を得る。
-    // この関数は MPI_COMM_WORLD 上の全 rank が collective に呼ぶ前提。
+    // mpi_comm_level1 内でノード共有 communicator を作り、ノード内 local rank を得る。
+    // この関数は mpi_comm_level1 上の全 rank が collective に呼ぶ前提。
     MPI_Comm shmcomm;
-    MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &shmcomm);
+    MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &shmcomm);
 
     int deviceCount;
     wait_hipfunc(hipGetDeviceCount(&deviceCount));
@@ -284,5 +268,5 @@ int set_hip_default_device_from_local_rank_noncollective(void)
 
 int OpenMX_GpuMemGetInfo(size_t *free_bytes, size_t *total_bytes)
 {
-    return (int)hipMemGetInfo(free_bytes, total_bytes);
+    return (int)OpenMXGpuMemGetInfo(free_bytes, total_bytes);
 }

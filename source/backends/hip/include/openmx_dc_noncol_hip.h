@@ -129,18 +129,18 @@ static int DCNonCol_GpuAdmit(DCState *state, int matomnum, const int *Msize)
         my_need = (unsigned long long)DCNonCol_GpuNeedBytes(state, max_num);
     }
     if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         free_bytes = 0;
     }
     my_free = (unsigned long long)free_bytes;
     if (hipGetDevice(&device) != hipSuccess) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         device = 0;
     }
 
     MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm);
     MPI_Comm_rank(node_comm, &node_rank);
-    MPI_Comm_split(node_comm, device, node_rank, &gpu_comm);
+    gpu_comm=openmx_gpu_device_group(node_comm,device,node_rank);
     MPI_Comm_rank(gpu_comm, &gpu_rank);
     MPI_Comm_size(gpu_comm, &gpu_ranks);
     MPI_Allreduce(&my_need, &group_need, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, gpu_comm);
@@ -206,7 +206,7 @@ static int DCNonCol_GpuEnsure(DCState *state, int num)
     }
 
     if (what != NULL) {
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         DCNonCol_GpuRelease(state, 1);
         nc->off = 1;
         if (nc->reports < 8) {
@@ -364,7 +364,7 @@ static int DCNonCol_GpuSolve(DCState *state, int num, int capacity, double **S_D
         /* a failed solve can return before its closing device
            synchronization */
         (void)hipDeviceSynchronize();
-        (void)hipGetLastError();
+        openmx_gpu_consume_oom();
         if (info == DC_MAGMA_ERR_DEVICE_ALLOC || info == DC_MAGMA_ERR_HOST_ALLOC) {
             /* no memory for the eigensolver workspace: the rest of this
                call runs on the CPU */

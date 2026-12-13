@@ -5,7 +5,7 @@
    species' tables that Set_Orbitals_Grid_OTF_Prepare uploads (the FP64
    radial tables, a double-float copy of the radial functions and the cell
    translations). */
-static size_t SOG_device_need(const OpenMXAtomicViews *atomic,int myid)
+static size_t SOG_device_need_Hip(const OpenMXAtomicViews *atomic,int myid)
 {
   size_t max_pts=0,max_chi=0,max_fpts=0,max_fchi=0,rv_cnt=0,rwf_cnt=0,pos=0,cnt;
   int npair_cap=0;
@@ -20,6 +20,7 @@ static size_t SOG_device_need(const OpenMXAtomicViews *atomic,int myid)
     for (int h_AN=0;h_AN<=FNAN[Gc_AN];h_AN++) {
       const int Gh_AN=natn[Gc_AN][h_AN];
       if (G2ID[Gh_AN]!=myid && 0<NumOLG[Mc_AN][h_AN]) {
+        if ((size_t)NumOLG[Mc_AN][h_AN]>(size_t)INT_MAX-fpts) return SIZE_MAX;
         fpts+=(size_t)NumOLG[Mc_AN][h_AN];
         fchi+=(size_t)NumOLG[Mc_AN][h_AN]*(size_t)atomic->species.orbitals[WhatSpecies[Gh_AN]];
         npair++;
@@ -105,6 +106,8 @@ static int Set_Orbitals_Grid_GPU(OpenMXOrbitalGpuState *orbital_state, const Ope
       Gh_AN = natn[Gc_AN][h_AN];
       if (G2ID[Gh_AN] != myid && 0 < NumOLG[Mc_AN][h_AN]) {
         NO1 = atomic->species.orbitals[WhatSpecies[Gh_AN]];
+        /* Per-pair point offsets and the evaluation count use the int ABI. */
+        if ((size_t)NumOLG[Mc_AN][h_AN]>(size_t)INT_MAX-fpts) return 0;
         fpts += (size_t)NumOLG[Mc_AN][h_AN];
         fchi += (size_t)NumOLG[Mc_AN][h_AN] * (size_t)NO1;
         npair++;
@@ -313,7 +316,7 @@ device_failure:
     fprintf(stderr, "Set_Orbitals_Grid: a device call failed; using the host path.\n");
     fflush(stderr);
   }
-  (void)hipGetLastError();
+  openmx_gpu_consume_oom();
   hipFree(arena);
 
 host_fallback:

@@ -96,14 +96,16 @@ void SetNL_capacity_kernel(size_t first,size_t rows,const void *parameters,void 
     const int grid=p.grid;const double step=p.step;
     const SetNLCapacityRow *row=v[0];const double *norm=v[1],*rf=v[2],*nlrf=v[3];double *out=v[4],*deriv=v[5];
 #if OPENMX_GPU_HIP
-#pragma omp target teams distribute parallel for is_device_ptr(row,norm,rf,nlrf,out,deriv) if(gpu)
+#pragma omp target teams distribute thread_limit(256) is_device_ptr(row,norm,rf,nlrf,out,deriv) if(gpu)
 #elif OPENMX_GPU_CUDA
 #pragma acc parallel loop gang deviceptr(row,norm,rf,nlrf,out,deriv) if(gpu)
 #endif
     for(size_t r=0;r<rows;r++) {
         const SetNLCapacityRow q=row[r];double sum=0,gradient=0;
 
-#if OPENMX_GPU_CUDA
+#if OPENMX_GPU_HIP
+#pragma omp parallel for reduction(+:sum,gradient)
+#elif OPENMX_GPU_CUDA
 #pragma acc loop vector reduction(+:sum,gradient)
 #endif
         for(int i=0;i<grid;i++) {
@@ -156,7 +158,7 @@ void SetNL_integrate_chunk(int p0, int row0, int row1, int grid_dim, double grid
 {
   int row;
 #if OPENMX_GPU_HIP
-#pragma omp target teams distribute parallel for \
+#pragma omp target teams distribute thread_limit(256) \
   is_device_ptr(d_row_pair,d_row_sph_off,d_row_rf_base,d_row_nlrf_base, \
                 d_pair_diag,d_normk,d_rf_all,d_nlrf_all,d_SphB,d_SphBp, \
                 d_sums0,d_sums1)
@@ -175,7 +177,9 @@ void SetNL_integrate_chunk(int p0, int row0, int row1, int grid_dim, double grid
     double local_sumr = 0.0;
     int ii;
 
-#if OPENMX_GPU_CUDA
+#if OPENMX_GPU_HIP
+#pragma omp parallel for reduction(+:local_sum0,local_sumr)
+#elif OPENMX_GPU_CUDA
 #pragma acc loop vector reduction(+:local_sum0,local_sumr)
 #endif
     for (ii=0; ii<grid_dim; ii++){

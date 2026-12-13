@@ -116,6 +116,7 @@ static int allocation_fail, host_allocation_fail, low_memory, device_live;
 static int level_stdout = 3;
 
 static int MPI_Comm_split_type(int a, int b, int c, int d, int* e) { *e = 1; return 0; }
+static int openmx_gpu_device_sharing(void){return 1;}
 static int MPI_Comm_rank(int a, int* b) { *b = 0; return 0; }
 static int MPI_Comm_size(int a, int* b) { *b = 1; return 0; }
 static int MPI_Comm_free(int* a) { *a = 0; return 0; }

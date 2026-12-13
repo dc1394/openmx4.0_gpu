@@ -22,6 +22,11 @@ prefix = r'''
 #include "openmx_gpu_collective.h"
 #include "openmx_gpu_vector.h"
 enum {hipSuccess, hipMemcpyHostToDevice, hipMemcpyDeviceToHost};
+typedef int hipError_t;
+enum { hipErrorOutOfMemory=99 };
+static inline int hipGetLastError(void){return hipSuccess;}
+static inline int hipPeekAtLastError(void){return hipSuccess;}
+#define openmx_gpu_fatal(message,file,line) abort()
 static int gpu_rank_device_usable(void){return 1;}
 static int workers=1, fail_alloc=0, local_fail=0, remote_fail=0, remote=0, fail_once=0, remote_calls=0;
 static int hipMalloc(void **p,size_t n){if(fail_once){fail_once--;*p=NULL;return 1;}*p=fail_alloc?NULL:malloc(n?n:1);return !*p;}
@@ -116,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix="openmx-vector-") as folder:
     p = Path(folder)
     stage(root, p)
     (p / "hip_runtime_compat.h").write_text("/* Runtime calls are defined by the fixture prefix. */\n")
-    (p / "mpi.h").write_text("typedef int MPI_Comm;\n")
+    (p / "mpi.h").write_text("typedef int MPI_Comm;\n#define MPI_COMM_NULL (-1)\n")
     body = "\n".join(line for line in code.splitlines()
                      if line not in ('#include "openmx_gpu_device.h"', '#include "hip_runtime_compat.h"', '#include <omp.h>', '#include "set_hip_default_device_from_local_rank.h"'))
     (p / "check.c").write_text(prefix + body + main)

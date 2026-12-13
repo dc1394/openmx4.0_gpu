@@ -333,7 +333,7 @@ def make_harness(source: str) -> str:
         parts.append(common.extract_function(source, actual).replace(actual,name))
     parts.append(common.extract_struct(source,"Force4BCapacityParameters"))
     recovery=(common.ROOT / "source/openmx_force_recovery.h").read_text()
-    parts.append('#include "openmx_core_force_recovery.h"\n#define OpenMXGpuMemcpy hipMemcpy\n'
+    parts.append('#include "openmx_core_force_recovery.h"\n#define OpenMXGpuGetDevice(p) (*(p)=3,0)\n#define OpenMXGpuSetDevice(d) ((d)!=3)\n#define OpenMXGpuMemcpy hipMemcpy\n'
                  '#define OPENMX_GPU_COPY_DEVICE_TO_HOST hipMemcpyDeviceToHost\n#define OPENMX_GPU_SUCCESS hipSuccess\n')
     parts.append(common.extract_struct(recovery,"ForceVnaRecoveryWork"))
     parts.append(common.extract_function(source,"Force4B_capacity_kernel"))
