@@ -82,7 +82,7 @@ static int check_policy(void)
 '''
 
 BAND_STUBS = r'''
-static int Cnt_switch, DFTSCF_loop=5, xanes_calc, empty_occupation_flag, empty_states_flag;
+static int Cnt_switch, xanes_calc, empty_occupation_flag, empty_states_flag;
 static int reset_calls;
 static void BandCol_KRefReset(BandColState *state) { reset_calls++; state->kref=NULL; state->kref_slots=0; }
 '''
@@ -90,6 +90,8 @@ static void BandCol_KRefReset(BandColState *state) { reset_calls++; state->kref=
 BAND_CHECK = r'''
 static int check_band_cycle(void)
 {
+    OpenMXScfControl control={5,0};
+    fixture.scf_control=&control;
     memset(&BandCol_refine,0,sizeof(BandCol_refine));
     BandCol_refine.iterations=-1;
     openmx_set_fp32_enabled(1);
@@ -118,7 +120,7 @@ static int check_band_cycle(void)
     for(int veto=0;veto<6;veto++) {
         BandCol_refine.force_fp64=veto==0; Cnt_switch=veto==1;
         xanes_calc=veto==2; empty_occupation_flag=veto==3; empty_states_flag=veto==4;
-        BandCol_RefineBeginStep(veto==5 ? DFTSCF_loop : 2,1,1,1);
+        BandCol_RefineBeginStep(veto==5 ? control.max_iterations : 2,1,1,1);
         CHECK(!BandCol_refine.last_refined && !BandCol_refine.kdense && !BandCol_refine.staged,
               "explicit refinement veto was ignored");
     }
@@ -145,11 +147,11 @@ def main():
             state = prefix + "_refine"
             policy = POLICY.replace("STATE", state).replace("CONFIGURE", prefix + "_RefineConfigure")
             policy = policy.replace("ITERATIONS", prefix + "_RefineIterations")
-            text = PREFIX + typedef(source, typename)
+            text = '#include "openmx_core_mixing.h"\n' + PREFIX + typedef(source, typename)
             if prefix in ("ClusterCol", "ClusterNonCol", "BandCol", "BandNonCol"):
                 fields = ""
                 if prefix == "BandCol":
-                    fields = "void *exact_exchange; int mgpu_host_dense; struct { int basis_valid; } refine_state; struct { int refined; } *kref; int kref_slots;"
+                    fields = "const OpenMXScfControl *scf_control; void *exact_exchange; int mgpu_host_dense; struct { int basis_valid; } refine_state; struct { int refined; } *kref; int kref_slots;"
                 text += f"\ntypedef struct {{ {typename} refine; {fields} }} {prefix}State;\n"
                 text += f"static {prefix}State fixture;\n"
                 policy = policy.replace(state, "fixture.refine")

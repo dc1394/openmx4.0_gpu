@@ -278,7 +278,7 @@ static void BandCol_RefineBeginStep(BandColState *state, int SCF_iter, int possi
        FP64 eigensolver */
     /* Configure and reset a new cycle before consulting its stage flags. */
     common = (0 < BandCol_RefineIterations(state) && !st->final_stage && !st->force_fp64 &&
-              Cnt_switch == 0 && SCF_iter < DFTSCF_loop && xanes_calc == 0 &&
+              Cnt_switch == 0 && SCF_iter < state->scf_control->max_iterations && xanes_calc == 0 &&
               empty_occupation_flag == 0 && empty_states_flag == 0);
     st->last_refined = (possible && common);
     /* the two-pass solves gate their first pass with the previous step's

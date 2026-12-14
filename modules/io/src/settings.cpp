@@ -99,6 +99,30 @@ std::optional<Settings> read_settings(KeywordFile& file, std::string* error)
 
 }  // namespace openmx::io
 
+extern "C" int openmx_io_read_scf_overrides(const char* path, OpenMXScfOverrides* values,
+                                            std::FILE* diagnostics)
+{
+  if (!path || !values) return -1;
+  try {
+    auto file=openmx::io::KeywordFile::try_open(path,diagnostics);
+    if (!file) return 0;
+    auto next=*values;
+    file->integer("scf.maxIter",next.max_iterations,values->max_iterations);
+    file->real("scf.Min.Mixing.Weight",next.minimum_weight,values->minimum_weight);
+    file->real("scf.Max.Mixing.Weight",next.maximum_weight,values->maximum_weight);
+    file->real("scf.Kerker.factor",next.kerker_factor,values->kerker_factor);
+    file->integer("scf.Mixing.StartPulay",next.pulay_start,values->pulay_start);
+    file->real("scf.criterion",next.criterion,values->criterion);
+    if (file->error_count() || std::ferror(file->stream()) ||
+        next.max_iterations<0 || next.pulay_start<0 || next.criterion<0)
+      return -1;
+    *values=next;
+    return 1;
+  } catch (...) {
+    return -1;
+  }
+}
+
 extern "C" int openmx_io_read_unit_vectors(OpenMXKeywordFiles* files, double vectors[3][3], char* message, size_t message_capacity)
 {
   if (message && message_capacity) message[0] = '\0';

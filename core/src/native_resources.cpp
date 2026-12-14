@@ -116,6 +116,7 @@ extern "C" void openmx_core_native_resources_clear(OpenMXCoreContext* context) {
     } catch (...) {return;}
     retired.clear();
     context->mixing_history={};
+    context->scf_control={};
     openmx_core_release_potential_history(context);
     openmx_core_release_dft_grid(context);
     context->dft_grid_used=false;

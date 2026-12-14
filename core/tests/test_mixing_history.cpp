@@ -45,6 +45,10 @@ void ownership() {
 void settings() {
   auto a=calculation(),b=calculation();
   auto* x=history(a.get());auto* y=history(b.get());
+  auto* ca=openmx_core_scf_control(a.get());auto* cb=openmx_core_scf_control(b.get());
+  require(!openmx_core_scf_control(nullptr) && ca && cb && ca!=cb && !ca->max_iterations &&
+          !ca->criterion && !cb->max_iterations && !cb->criterion,"SCF policy ownership");
+  *ca={40,1.e-7};*cb={12,1.e-9};
   char error[128];
   x->settings={.01,.45,1.1,7,6,0,1,1};
   y->settings={.02,.25,1.7,4,8,0,2,0};
@@ -65,6 +69,8 @@ void settings() {
           "invalid mixing layout was published");
   openmx_core_native_resources_clear(a.get());
   x=history(a.get());
+  require(openmx_core_scf_control(a.get())==ca && !ca->max_iterations && !ca->criterion &&
+          cb->max_iterations==12 && cb->criterion==1.e-9,"SCF control not reset independently");
   require(!x->settings.minimum_weight && !x->settings.maximum_weight && !x->settings.kerker_factor &&
           !x->settings.history_length && !x->settings.pulay_start && !x->settings.configured_start &&
           !x->settings.pulay_interval && !x->settings.control_temperature && !x->density_slots &&

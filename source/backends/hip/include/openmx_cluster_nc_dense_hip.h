@@ -80,7 +80,7 @@ static void ClusterNonCol_RefineBeginSolve(ClusterNonColState *state, int SCF_it
         state->refine_state.basis_valid = 0;   /* a new cycle may come with a new geometry */
     }
     st->last_refined = (Solver == 2 && 0 < ClusterNonCol_RefineIterations(state) && !st->final_stage && Cnt_switch == 0 &&
-                        SCF_iter < DFTSCF_loop && openmx_eigen_refine_size_ok(n2));
+                        SCF_iter < state->scf_control->max_iterations && openmx_eigen_refine_size_ok(n2));
 }
 
 /* DFT.c: whether the latest eigensolve was a refined FP32 one (the same on
@@ -160,7 +160,7 @@ static int ClusterNonCol_RefineFirstStepStates(ClusterNonColState *state, int n2
     double states;
 
     ClusterNonCol_RefineConfigure(state);
-    if (Solver != 2 || ClusterNonCol_RefineIterations(state) <= 0 || Cnt_switch != 0 || DFTSCF_loop <= 1 ||
+    if (Solver != 2 || ClusterNonCol_RefineIterations(state) <= 0 || Cnt_switch != 0 || state->scf_control->max_iterations <= 1 ||
         !openmx_eigen_refine_size_ok(n2) || (openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_FIRST_ALL, 0))) return n2;
     if (lumos < 400.0) lumos = 400.0;
     states = ceil(TZ - system_charge) + lumos;

@@ -1,4 +1,5 @@
 #include "openmx_core_chemical.h"
+#include "openmx_core_mixing.h"
 #include "fixtures/native_resources/sdk_model.hpp"
 #include "hamiltonian_cache_binding_fixture.hpp"
 #include "hamiltonian_state_binding_fixture.hpp"
@@ -25,7 +26,7 @@ constexpr int cudaSuccess=0,hipSuccess=0,cudaErrorMemoryAllocation=2;
 constexpr double WAITTIME=0.001;
 constexpr int CLUSTER_GPU_CPU_SWITCH_NUM=400;
 constexpr int mpi_comm_level1=0,Host_ID=0,MPI_INT=0,MPI_MAX=0;
-int Solver=2,gpusolver2_flag=0,level_stdout=0,Cnt_switch=0,DFTSCF_loop=50,xanes_calc=0,
+int Solver=2,gpusolver2_flag=0,level_stdout=0,Cnt_switch=0,xanes_calc=0,
     empty_occupation_flag=0,empty_states_flag=0;
 int policy_iterations=2,grid_drains=0,prepared_drains=0,refine_device_drains=0;
 static int cudaGetDevice(int* d){return OpenMXGpuGetDevice(d);}
@@ -56,7 +57,7 @@ static void refine_check(int status,const char* message){check(status==0,message
 #include "cluster_col_state.inc"
 namespace {
 using Context=std::unique_ptr<OpenMXCoreContext,decltype(&openmx_core_destroy)>;
-Context calculation(){char error[256];Context c(openmx_core_create_host(error,sizeof(error)),openmx_core_destroy);check(bool(c),error);return c;}
+Context calculation(){char error[256];Context c(openmx_core_create_host(error,sizeof(error)),openmx_core_destroy);check(bool(c),error);openmx_core_scf_control(c.get())->max_iterations=50;return c;}
 template<class T> void device_buffer(ClusterColState* s,T** p){check(!OpenMX_Resource_GpuMalloc(s->resources,reinterpret_cast<void**>(p),64),"device allocation");}
 template<class T> T* host_buffer(ClusterColState* s){auto* p=static_cast<T*>(openmx_core_native_malloc(s->resources,1,64,1));check(p,"host allocation");return p;}
 void populate(ClusterColState* s,int device){
@@ -92,7 +93,7 @@ void populate(ClusterColState* s,int device){
     s->dm_entry_cache.valid=1;s->gs2_fallback_n=4;s->mgpu_host_dense=1;
     s->ugrid.n=4;s->ugrid.Ss=host_buffer<double>(s);s->ugrid.Hs=host_buffer<double>(s);s->ugrid.Cs=host_buffer<double>(s);
 }
-void policy(ClusterColState* a,ClusterColState* b){
+void policy(ClusterColState* a,ClusterColState* b,OpenMXScfControl* control){
     check(a->refine.iterations==-1 && b->refine.iterations==-1 && a->refine.peer==-1,"initial refinement sentinels");
     openmx_set_fp32_enabled(0);ClusterCol_RefineConfigure(a);check(a->refine.iterations==-1,"FP32 veto was cached");
     openmx_set_fp32_enabled(1);policy_iterations=2;ClusterCol_RefineConfigure(a);
@@ -101,7 +102,11 @@ void policy(ClusterColState* a,ClusterColState* b){
     a->refine.scf_mode=1;
     Solver=12;ClusterCol_RefineBeginSolve(a,1,0,-1);
     check(!a->refine.last_refined,"Cluster-LNO final diagonalization must use FP64");
+    control->max_iterations=1;
     Solver=2;ClusterCol_RefineBeginSolve(a,1,0,-1);
+    check(!a->refine.last_refined && b->scf_control->max_iterations==50,"live last-step FP64 guard");
+    control->max_iterations=50;
+    ClusterCol_RefineBeginSolve(a,1,0,-1);
     check(Cluster_DFT_Col_RefineLastRefined(a)==1 && !Cluster_DFT_Col_RefineLastRefined(b),"refinement solve controls leaked");
     a->refine.solved[0]=1;ClusterCol_RefineEndSolve(a);Cluster_DFT_Col_RefineAfterMixing(a,1e-6);
     check(a->refine.final_stage && !b->refine.final_stage,"mixing stage affected another calculation");
@@ -146,6 +151,9 @@ int main(){try{
     for(int cycle=0;cycle<100;cycle++){
         event_count=0;queries=0;auto first=calculation();auto second=calculation();
         auto* a=Cluster_DFT_Col_Bind_Resources(first.get());auto* b=Cluster_DFT_Col_Bind_Resources(second.get());
+    check(a->scf_control==openmx_core_scf_control(first.get()) &&
+          b->scf_control==openmx_core_scf_control(second.get()) && a->scf_control!=b->scf_control,
+          "solver borrowed another calculation's SCF limit");
     check(a->chemical==owned_chemical(first.get()) && b->chemical==owned_chemical(second.get()) && a->chemical!=b->chemical,
           "native solver borrowed another calculation's chemical potentials");
     check(a->hamiltonian_cache==Set_Hamiltonian_Cache_Bind_Resources(first.get()) &&
@@ -164,7 +172,7 @@ int main(){try{
 #else
         check(a->diag_verdict==-1 && !a->diag_verdict_n && !a->transformed_s_serial,"CUDA sentinel initialization changed");
 #endif
-        policy(a,b);callbacks(a,b);
+        policy(a,b,openmx_core_scf_control(first.get()));callbacks(a,b);
         a->sample_geometry=71;
         openmx::test::fail_allocation_after(0);auto* again=Cluster_DFT_Col_Bind_Resources(first.get());openmx::test::fail_allocation_after(-1);
         check(again==a && a->sample_geometry==71 && !b->sample_geometry,"SCF lookup allocated/reset/shared metadata");

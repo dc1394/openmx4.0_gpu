@@ -194,6 +194,7 @@ struct OpenMXClusterColState {
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
   OpenMXThermodynamicEnergies *thermo; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
+  const OpenMXScfControl *scf_control;
   OpenMXHamiltonianGpuState *hamiltonian_state; /* borrowed from this calculation */
   OpenMXHamiltonianCache *hamiltonian_cache; /* borrowed from this calculation */
 #if OPENMX_GPU_HIP
@@ -278,6 +279,7 @@ OpenMXClusterColState *Cluster_DFT_Col_Bind_Resources(OpenMXCoreContext *core)
   ClusterColState *state = (ClusterColState *)metadata;
   if (!state->initialized) {
     state->resources = owner;
+    state->scf_control = openmx_core_scf_control(core);
     state->hamiltonian_state = Set_Hamiltonian_GPU_Bind_Resources(core);
     state->hamiltonian_cache = Set_Hamiltonian_Cache_Bind_Resources(core);
 #if OPENMX_GPU_HIP
@@ -1867,7 +1869,7 @@ static void ClusterCol_RefineBeginSolve(ClusterColState *state, int SCF_iter, in
        diagonalization of the Cluster-LNO solver (Solver 12, DFT.c) is a
        final solve with no FP64 re-solve after it */
     st->last_refined = (st->scf_mode && Solver == 2 && 0 < ClusterCol_RefineIterations(state) && !st->final_stage &&
-                        !st->force_fp64 && Cnt_switch == 0 && SCF_iter < DFTSCF_loop && spin_mode != 2 &&
+                        !st->force_fp64 && Cnt_switch == 0 && SCF_iter < state->scf_control->max_iterations && spin_mode != 2 &&
                         xanes_calc == 0 && empty_occupation_flag == 0 && empty_states_flag == 0 &&
                         state->exact_exchange == NULL);
 

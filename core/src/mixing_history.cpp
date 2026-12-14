@@ -8,6 +8,11 @@
 #include <memory>
 #include <utility>
 
+extern "C" OpenMXScfControl* openmx_core_scf_control(OpenMXCoreContext* context)
+{
+  return context ? &context->scf_control : nullptr;
+}
+
 extern "C" int openmx_core_mixing_history(OpenMXCoreContext* context,
     OpenMXMixingHistory** out,char* error,size_t capacity)
 {

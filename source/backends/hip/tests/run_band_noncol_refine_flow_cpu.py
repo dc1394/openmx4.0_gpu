@@ -85,6 +85,7 @@ static int BandNonCol_mgpu_host_dense=0;
 #include <stdlib.h>
 #include <string.h>
 #include "openmx_precision.h"
+#include "openmx_core_mixing.h"
 
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #condition); exit(2); } } while (0)
@@ -144,7 +145,7 @@ static int MPI_Allreduce(const void *send, void *recv, int count, int type, int 
 }
 
 /* ---- the SCF's globals */
-static int level_stdout = 1, Cnt_switch = 0, DFTSCF_loop = 40, xanes_calc = 0, empty_states_flag = 0;
+static int level_stdout = 1, Cnt_switch = 0, xanes_calc = 0, empty_states_flag = 0;
 static double Beta = 50.0, system_charge = 0.0;
 static double FermiFunc_NC(double x, int index) { (void)index; return 1.0 / (1.0 + exp(x)); }
 static int local_ranks = 4;
@@ -400,7 +401,7 @@ int main(void)
     BandNonCol_RefineBeginStep(2, 1, 1, 1);
     CHECK(BandNonCol_refine.last_refined && BandNonCol_refine.kdense && BandNonCol_refine.staged);
     CHECK(!BandNonCol_refine.transient);
-    BandNonCol_RefineBeginStep(DFTSCF_loop, 1, 1, 1);
+    BandNonCol_RefineBeginStep(state->scf_control->max_iterations, 1, 1, 1);
     CHECK(!BandNonCol_refine.last_refined && !BandNonCol_refine.kdense && !BandNonCol_refine.staged);
     Band_DFT_NonCol_RefineForceFP64(1);
     BandNonCol_RefineBeginStep(3, 1, 1, 1);
@@ -581,6 +582,7 @@ def make_harness():
     state = r'''
 typedef struct {
     OpenMXNativeResources *resources;
+    const OpenMXScfControl *scf_control;
     int mgpu_host_dense;
     BandNonColDenseGpuWorkspace dense_gpu_workspace;
     BandNonColKRefineSlot *kref;
@@ -600,7 +602,8 @@ typedef struct {
     size_t RefineBasisLimit_limit;
     int RefineBasisLimit_checked;
 } BandNonColState;
-static BandNonColState fixture;
+static OpenMXScfControl control={40,0};
+static BandNonColState fixture={.scf_control=&control};
 static BandNonColState *state=&fixture;
 '''
     prefix = PREFIX.replace("static int BandNonCol_mgpu_host_dense=0;", "")

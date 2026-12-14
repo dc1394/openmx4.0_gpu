@@ -592,6 +592,36 @@ void settings() {
   openmx_io_keyword_files_destroy(lib);
   std::fprintf(stderr, "PASS io settings\n");
 }
+
+void scf_overrides() {
+  TempDir dir;
+  OpenMXScfOverrides values{40, 6, .001, .4, -1., 1.e-6};
+  const auto path = (dir.path / "H2O_SCF_keywords").string();
+  auto read = [&] { return openmx_io_read_scf_overrides(path.c_str(), &values, nullptr); };
+  require(!KeywordFile::try_open(path) && read() == 0 && values.max_iterations == 40,
+          "absent overrides changed SCF input");
+  require(openmx_io_read_scf_overrides(nullptr, &values, nullptr) == -1 &&
+          openmx_io_read_scf_overrides(path.c_str(), nullptr, nullptr) == -1, "invalid override arguments");
+
+  dir.write("H2O_SCF_keywords", "SCF.maxiter 12\nscf.Mixing.StartPulay 8\nscf.Min.Mixing.Weight 0.01\n"
+                               "scf.Max.Mixing.Weight 0.5\nscf.Kerker.factor 1.5\nscf.criterion 2.e-8\n");
+  require(read() == 1 && values.max_iterations == 12 && values.pulay_start == 8 &&
+          values.minimum_weight == .01 && values.maximum_weight == .5 &&
+          values.kerker_factor == 1.5 && values.criterion == 2.e-8, "incomplete SCF reload");
+  dir.write("H2O_SCF_keywords", "scf.maxIter 7 # stop earlier\n");
+  for (int step = 0; step < 256; ++step)
+    require(read() == 1 && values.max_iterations == 7 && values.criterion == 2.e-8 &&
+            values.pulay_start == 8 && values.kerker_factor == 1.5, "repeated partial SCF reload");
+  for (const char* invalid : {"scf.maxIter 1OO", "scf.maxIter -7", "scf.maxIter 99999999999",
+                              "scf.criterion -1", "scf.Kerker.factor nan", "scf.Mixing.StartPulay -1"}) {
+    dir.write("H2O_SCF_keywords", std::string("scf.Max.Mixing.Weight 0.2\n") + invalid + "\n");
+    require(read() == -1 && values.max_iterations == 7 && values.criterion == 2.e-8 &&
+            values.maximum_weight == .5 && values.kerker_factor == 1.5 && values.pulay_start == 8,
+            "malformed override committed part of an update");
+  }
+  dir.write("H2O_SCF_keywords", "scf.criterion 0\nscf.maxIter 0\n");
+  require(read() == 1 && values.criterion == 0 && values.max_iterations == 0, "valid zero overrides");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -603,6 +633,7 @@ int main(int argc, char** argv) {
     else if (name == "species") species();
     else if (name == "atoms") atoms();
     else if (name == "settings") settings();
+    else if (name == "scf-overrides") scf_overrides();
     else throw std::runtime_error("unknown io test case");
     return 0;
   } catch (const std::exception& e) {

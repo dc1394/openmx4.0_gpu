@@ -1300,6 +1300,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
     goto input_failed;
   }
 
+  OpenMXScfControl *scf_control=openmx_core_scf_control(core);
   OpenMXMixingSettings *mix=&mixing_history->settings;
   input_double("scf.Init.Mixing.Weight",&mixing_history->weight,(double)0.3);
   input_double("scf.Min.Mixing.Weight",&mix->minimum_weight,(double)0.001);
@@ -1324,9 +1325,9 @@ int Input_std(char *file, OpenMXCoreContext *core)
   List_YOUSO[38]=mixing_history->reciprocal_slots;
   List_YOUSO[39]=mixing_history->hamiltonian_slots;
 
-  input_double("scf.criterion",&SCF_Criterion,(double)1.0e-6);
-  if (SCF_Criterion<0.0){
-    printf("SCF_Criterion=%10.9f should be larger than 0.\n",SCF_Criterion);
+  input_double("scf.criterion",&scf_control->criterion,(double)1.0e-6);
+  if (scf_control->criterion<0.0){
+    printf("SCF_Criterion=%10.9f should be larger than 0.\n",scf_control->criterion);
     po++;
   }
 
@@ -3114,8 +3115,8 @@ int Input_std(char *file, OpenMXCoreContext *core)
            the maximum number of SCF iterations
   ****************************************************/
 
-  input_int("scf.maxIter",&DFTSCF_loop,40);
-  if (DFTSCF_loop<0) {
+  input_int("scf.maxIter",&scf_control->max_iterations,40);
+  if (scf_control->max_iterations<0) {
     printf("scf.maxIter should be over 0.\n");
     po++;
   }
@@ -3202,7 +3203,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
     Scf_RestartFromFile = 1;  
     Scf_RestartToFile = 0;   /* no-updating restart files */
     MD_switch = 0;
-    DFTSCF_loop = 1;
+    scf_control->max_iterations = 1;
   }
 
   /****************************************************
@@ -4696,7 +4697,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
     else 
       Wannier_Output_Projection_Matrix = 0;
 
-    if(Wannier_Readin_Overlap_Matrix==1) DFTSCF_loop=1;
+    if(Wannier_Readin_Overlap_Matrix==1) scf_control->max_iterations=1;
 
     /* freeing of temporal arrays */
 

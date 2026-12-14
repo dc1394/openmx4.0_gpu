@@ -289,6 +289,7 @@ struct OpenMXBandNonColState {
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
   OpenMXBandEnergies *energies; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
+  const OpenMXScfControl *scf_control;
   OpenMXHamiltonianCache *hamiltonian_cache; /* borrowed from this calculation */
   int initialized;
 #if !OPENMX_GPU_HIP
@@ -399,6 +400,7 @@ OpenMXBandNonColState *Band_DFT_NonCol_Bind_Resources(OpenMXCoreContext *core)
   BandNonColState *state = (BandNonColState *)metadata;
   if (!state->initialized) {
     state->resources = owner;
+    state->scf_control = openmx_core_scf_control(core);
     state->hamiltonian_cache = Set_Hamiltonian_Cache_Bind_Resources(core);
 #if !OPENMX_GPU_HIP
     state->gpu_dense_verdict = 1;
@@ -1018,7 +1020,7 @@ static void BandNonCol_RefineBeginStep(BandNonColState *state, int SCF_iter, int
        potential: XANES and emptied states keep the FP64 eigensolver */
 #if OPENMX_GPU_HIP
     common = (0 < BandNonCol_RefineIterations(state) && !st->final_stage && !st->force_fp64 && Cnt_switch == 0 &&
-              SCF_iter < DFTSCF_loop && xanes_calc == 0 && empty_states_flag == 0);
+              SCF_iter < state->scf_control->max_iterations && xanes_calc == 0 && empty_states_flag == 0);
     st->last_refined = (possible && common);
     /* the two-pass solves gate their first pass with the previous step's
        chemical potential, so they start at the second step */
@@ -1033,14 +1035,14 @@ static void BandNonCol_RefineBeginStep(BandNonColState *state, int SCF_iter, int
    the stage for all ranks alike */
 #else
     st->last_refined = (possible && 0 < BandNonCol_RefineIterations(state) && !st->final_stage && !st->force_fp64 &&
-                        Cnt_switch == 0 && SCF_iter < DFTSCF_loop && xanes_calc == 0 && empty_states_flag == 0);
+                        Cnt_switch == 0 && SCF_iter < state->scf_control->max_iterations && xanes_calc == 0 && empty_states_flag == 0);
     /* the k-dense path gates its first pass with the previous step's
        chemical potential, so it starts at the second step */
     st->kdense = (possible_kdense && 2 <= SCF_iter && 0 < BandNonCol_RefineIterations(state) && !st->final_stage &&
-                  !st->force_fp64 && Cnt_switch == 0 && SCF_iter < DFTSCF_loop && xanes_calc == 0 &&
+                  !st->force_fp64 && Cnt_switch == 0 && SCF_iter < state->scf_control->max_iterations && xanes_calc == 0 &&
                   empty_states_flag == 0);
     st->staged = (possible_staged && 2 <= SCF_iter && 0 < BandNonCol_RefineIterations(state) && !st->final_stage &&
-                  !st->force_fp64 && Cnt_switch == 0 && SCF_iter < DFTSCF_loop && xanes_calc == 0 &&
+                  !st->force_fp64 && Cnt_switch == 0 && SCF_iter < state->scf_control->max_iterations && xanes_calc == 0 &&
                   empty_states_flag == 0);
     if (state->kref != NULL) {
         for (int slot = 0; slot < state->kref_slots; slot++) state->kref[slot].refined = 0;

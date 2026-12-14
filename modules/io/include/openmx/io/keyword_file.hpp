@@ -33,6 +33,9 @@ public:
   // Opens `path` for reading or throws std::runtime_error.  `diagnostics`,
   // when not null, receives every error message as it is recorded.
   explicit KeywordFile(const std::string& path, std::FILE* diagnostics = nullptr);
+  // Probe an optional input with a single open. An unavailable file is a
+  // normal result and does not affect the nesting stack or diagnostics.
+  static std::optional<KeywordFile> try_open(const std::string& path, std::FILE* diagnostics = nullptr);
   ~KeywordFile();
   KeywordFile(KeywordFile&& other) noexcept;
   KeywordFile& operator=(KeywordFile&& other) noexcept;
@@ -84,6 +87,8 @@ public:
   static bool choose(std::string_view text, int& value, std::span<const Choice> choices) noexcept;
 
 private:
+  struct OptionalInput {};
+  KeywordFile(const std::string& path, std::FILE* diagnostics, OptionalInput);
   struct Line;
   bool seek(std::string_view key, Line& line);
   void fail(std::string message);

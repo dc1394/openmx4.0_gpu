@@ -5,6 +5,14 @@
 extern "C" {
 #endif
 
+/* One live convergence policy per calculation. Solvers borrow this
+   descriptor so a keyword reload also changes the last-step FP64 gate. */
+typedef struct {
+  int max_iterations;
+  double criterion;
+} OpenMXScfControl;
+OpenMXScfControl *openmx_core_scf_control(OpenMXCoreContext*);
+
 /* Settings shared across the C, GPU and SCF mixing implementations.
    Only the active start is changed by restart acceleration and live
    keyword updates. The configured start is restored after the cycle. */

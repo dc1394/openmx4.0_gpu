@@ -80,17 +80,17 @@ python3 tools/check_backend_drift.py
 `source/` と `source/backends/hip/src/` に同名の C ファイルがあれば失敗します。
 `tests/test_unified_build.py` で両ビルドが共有元を参照していることも確認します。
 
-## 現状（2026-12-14、`e78f91c6` を基にした第128段階）
+## 現状（2026-12-14、`1f1a6ec4` を基にした第129段階）
 
 共通ソースをビルドごとに集計しているため、両列の数値は合算しません。
 
 | 項目 | CUDA | HIP |
 | --- | ---: | ---: |
 | 解析した C 翻訳単位 / 関数 | 296 / 3,917 | 295 / 4,163 |
-| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 857 | 857 |
-| うち、どこかの関数が参照するもの | 843 | 843 |
-| うち、どこかの関数が書くもの（直接または中身） | 646 | 646 |
-| (関数, オブジェクト) の組 | 11,992 | 12,051 |
+| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 855 | 855 |
+| うち、どこかの関数が参照するもの | 841 | 841 |
+| うち、どこかの関数が書くもの（直接または中身） | 645 | 645 |
+| (関数, オブジェクト) の組 | 11,982 | 12,039 |
 | 共通ヘッダー外で外部リンケージを持つ定義 | 287 | 287 |
 | ファイルスコープ `static` | 343 | 329 |
 | 関数内 `static` | 144 | 143 |
@@ -98,6 +98,12 @@ python3 tools/check_backend_drift.py
 | `getenv` を直接呼ぶ関数（`openmx_env.c` 以外） | 0 | 0 |
 | レジストリに無い環境変数名 | 0 | 0 |
 | 非 C ファイル / 一致した識別子の組 | 20 / 0 | 27 / 2 |
+
+### 第129段階　SCF の反復上限と収束条件
+
+`DFTSCF_loop` と `SCF_Criterion` を `OpenMXScfControl` に移しました。
+入力・反復中の設定更新と、バンド・クラスターの 4 種類のソルバーが同じ計算の
+設定を参照します。共通大域への参照は CUDA で 10 組、HIP で 12 組減りました。
 
 ### 第128段階　SCF の混合設定
 
@@ -481,7 +487,7 @@ CUDA の C 翻訳単位で最も多くの関数が参照するのは `mpi_comm_l
 | input-configuration | 254 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
 | allocated-array/contents-fixed | 276 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
 | allocated-array/contents-mutable | 68 | 確保は確保側だが、中身を他のモジュールが書く（`Gxyz`、`FNAN`、`time_per_atom` など）。計算状態オブジェクト |
-| shared-mutable | 140 | 複数の翻訳単位が書く。個別に判断が要る。`filename` / `filepath`（60 翻訳単位から `sprintf` される作業バッファ）、`List_YOUSO`、`Matomnum` など |
+| shared-mutable | 138 | 複数の翻訳単位が書く。個別に判断が要る。`filename` / `filepath`（60 翻訳単位から `sprintf` される作業バッファ）、`List_YOUSO`、`Matomnum` など |
 | single-writer:*.c | 96 | 1 翻訳単位だけが書く。その翻訳単位の所有物にできる（`DFTD3vdW_init.c` 16、`DFT.c` 5 …） |
 | read-only | 9 | 解析対象の C からは書かれない。C++/CUDA 側か定数 |
 | unused | 14 | 解析した C の関数から参照されない。[利用一覧](GLOBAL_STATE_INVENTORY.md) で他のソースの参照も確認する |

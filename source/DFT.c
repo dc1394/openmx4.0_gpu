@@ -33,7 +33,7 @@
 #include "openmx_vna_matrix.h"
 #include "openmx_exact_exchange.h"
 #include "openmx_scf_precision.h"
-#include "Inputtools.h"
+#include "openmx_io.h"
 #include "mpi.h"
 #include "tran_prototypes.h"
 #include "lapack_prototypes.h"
@@ -616,7 +616,7 @@ static double Calc_optical_conductivities_dielectric_functions(OpenMXChemicalPot
   dcomplex *Hs_Cx, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis);
 
 static void Output_Energies_Forces(const OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, FILE *fp);
-static void Read_SCF_keywords(OpenMXMixingSettings *mix);
+static void Read_SCF_keywords(OpenMXScfControl *control,OpenMXMixingSettings *mix);
 
 void Allocate_Free_Cluster_Col(int todo_flag, const OpenMXElectronicViews *electronic);
 void Allocate_Free_Cluster_NonCol(int todo_flag, const OpenMXElectronicViews *electronic);
@@ -698,6 +698,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
     MPI_Abort(mpi_comm_level1,1);
     abort();
   }
+  OpenMXScfControl *scf_control=openmx_core_scf_control(core);
   OpenMXMixingSettings *mix=&mixing_history->settings;
   const OpenMXDensityCacheHooks density_cache_hooks=OpenMX_ClusterNonCol_DensityHooks(solver_states.cluster_noncol);
 
@@ -925,7 +926,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
     orbital_norm = 1.0e+5;
   }
   else{
-    SCF_MAX = DFTSCF_loop;
+    SCF_MAX = scf_control->max_iterations;
   }
 
   orbitalOpt_iter = 1;
@@ -1780,19 +1781,19 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 
     if (
 	2<=SCF_iter &&
-	((dUele<SCF_Criterion && mixing_history->norm[0]<(10*SCF_Criterion) && Cnt_switch==0)   ||
-	 (dUele<SCF_Criterion && Cnt_switch==1 && Cnt_Now!=1)                     ||
-	 (dUele<SCF_Criterion && Cnt_switch==1 && Cnt_Now==1 && OrbOpt_end==1))
+	((dUele<scf_control->criterion && mixing_history->norm[0]<(10*scf_control->criterion) && Cnt_switch==0)   ||
+	 (dUele<scf_control->criterion && Cnt_switch==1 && Cnt_Now!=1)                     ||
+	 (dUele<scf_control->criterion && Cnt_switch==1 && Cnt_Now==1 && OrbOpt_end==1))
 	) po = 1;
 
     /* hybrid functional: an inner SCF from an exchange matrix that is still
        far from its fixed point may stop on a larger criterion than
        scf.criterion (scf.exx.inner.criterion.ratio); exx_criterion is
        scf.criterion otherwise */
-    exx_criterion = SCF_Criterion;
+    exx_criterion = scf_control->criterion;
     exx_loose = 0;
-    if (Cnt_switch==0) exx_criterion = Exact_Exchange_Inner_Criterion(exact_exchange, SCF_Criterion);
-    if (po==0 && 2<=SCF_iter && Cnt_switch==0 && SCF_Criterion<exx_criterion
+    if (Cnt_switch==0) exx_criterion = Exact_Exchange_Inner_Criterion(exact_exchange, scf_control->criterion);
+    if (po==0 && 2<=SCF_iter && Cnt_switch==0 && scf_control->criterion<exx_criterion
         && dUele<exx_criterion && mixing_history->norm[0]<(10*exx_criterion)){
       po = 1;
       exx_loose = 1;
@@ -1804,7 +1805,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
        moved the density (docs/EXX_IMPLEMENTATION_GUIDE.md, section 6.6). */
     if (Cnt_switch==0 && Exact_Exchange_Active(exact_exchange)
         && !Exact_Exchange_Inner_Stop_Allowed(exact_exchange, Mixing_switch, SCF_iter-exx_inner_start,
-                                              sqrt(fabs(mixing_history->norm[0])), SCF_Criterion)) po = 0;
+                                              sqrt(fabs(mixing_history->norm[0])), scf_control->criterion)) po = 0;
 
     if (po) po = OpenMX_ScfPrecisionStop(&scf_precision, SCF_iter, SCF_MAX, po, mpi_comm_level1);
 
@@ -1829,7 +1830,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       double guard_factor = openmx_env_double_at(OPENMX_ENV_EIGEN_REFINE_STOP_GUARD, 100.0);
       double bound, normrd;
       if (guard_factor < 0) guard_factor = 0;
-      bound = guard_factor*SCF_Criterion;
+      bound = guard_factor*scf_control->criterion;
       normrd = sqrt(fabs(mixing_history->norm[0]));
       if (0.0<bound && bound<normrd){
         if (myid0==Host_ID && 2<=level_stdout){
@@ -1855,7 +1856,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       double bound, normrd = sqrt(fabs(mixing_history->norm[0]));
 
       if (guard_factor<0.0) guard_factor = 0.0;
-      bound = guard_factor*SCF_Criterion;
+      bound = guard_factor*scf_control->criterion;
       if (0.0<bound && bound<normrd){
         if (myid0==Host_ID && 2<=level_stdout){
           printf("<DFT>  eigensolver: the stop test passed on a refined FP32 step with NormRD %.1e above %.1e; the SCF goes on\n",
@@ -2138,7 +2139,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 
     if ( Cnt_switch==1 && Cnt_Now==1 && OrbOpt_end!=1 &&
 	 ( LSCF_iter%orbitalOpt_SCF==0 ||
-	   ( dUele<SCF_Criterion && mixing_history->norm[0]<1.0e-7 )
+	   ( dUele<scf_control->criterion && mixing_history->norm[0]<1.0e-7 )
 	   )
 	 ){
 
@@ -2386,11 +2387,11 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       if (0<level_stdout){
         printf("<DFT>  Uele   =%18.12f  dUele     =%17.12f\n",energies->band,dUele);fflush(stdout);
         printf("<DFT>  NormRD =%18.12f  Criterion =%17.12f\n",
-               sqrt(fabs(mixing_history->norm[0])),SCF_Criterion);fflush(stdout);
+               sqrt(fabs(mixing_history->norm[0])),scf_control->criterion);fflush(stdout);
       }
       else if (0==level_stdout){
         printf("<DFT> MD=%4d SCF=%4d   NormRD =%18.12f  Criterion =%17.12f\n",
-               MD_iter,SCF_iter,sqrt(fabs(mixing_history->norm[0])),SCF_Criterion);fflush(stdout);
+               MD_iter,SCF_iter,sqrt(fabs(mixing_history->norm[0])),scf_control->criterion);fflush(stdout);
       }
 
     }
@@ -2399,7 +2400,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 
       /* check whether the SCF converges or not */
 
-      if ( sqrt(fabs(mixing_history->norm[0]))< SCF_Criterion ) {
+      if ( sqrt(fabs(mixing_history->norm[0]))< scf_control->criterion ) {
 
 	po = 1;
 
@@ -2441,8 +2442,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
      SCF iteration, based on keywords described in the file.
     **************************************************************/
 
-    Read_SCF_keywords(mix);
-    if (Cnt_switch==0) SCF_MAX = DFTSCF_loop + exx_inner_start;
+    Read_SCF_keywords(scf_control,mix);
+    if (Cnt_switch==0) SCF_MAX = scf_control->max_iterations + exx_inner_start;
     po = OpenMX_ScfPrecisionStop(&scf_precision, SCF_iter, SCF_MAX, po, mpi_comm_level1);
 
     /************************************************************************
@@ -2455,13 +2456,13 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 
   if (Cnt_switch==0 && Exact_Exchange_Enabled(exact_exchange)){
     if (!Exact_Exchange_Outer_Converged(exact_exchange)) scf_convergence_flag = 0;
-    Exact_Exchange_Report_Scf(exact_exchange, mpi_comm_level1, po, DFTSCF_loop);
+    Exact_Exchange_Report_Scf(exact_exchange, mpi_comm_level1, po, scf_control->max_iterations);
   }
 
   if (myid0==Host_ID && (2<=level_stdout || (!scf_convergence_flag && 0<level_stdout))){
     printf("<DFT>  SCF %s after %d steps (limit %d), residual %.6e, scf.criterion %.6e",
            scf_convergence_flag ? "converged" : "unconverged", SCF_iter, SCF_MAX,
-           sqrt(fabs(mixing_history->norm[0])), SCF_Criterion);
+           sqrt(fabs(mixing_history->norm[0])), scf_control->criterion);
     if (Solver!=4 && 1<SCF_iter) printf(", |delta Uele| %.6e", dUele);
     printf(", scf.fp32.enable=%s", openmx_fp32_requested() ? "on" : "off");
     if (scf_precision.usage && 0<scf_precision.step && scf_precision.step<=SCF_iter)
@@ -4097,72 +4098,43 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   return time0;
 }
 
-static void Read_SCF_keywords(OpenMXMixingSettings *mix)
+static void Read_SCF_keywords(OpenMXScfControl *control,OpenMXMixingSettings *mix)
 {
-  int po,myid;
-  char fname[YOUSO10];
-  FILE *fp;
-
+  int myid,updated=0;
+  int steps[2];
+  double weights[4];
   MPI_Comm_rank(mpi_comm_level1,&myid);
-
-  sprintf(fname,"%s%s_SCF_keywords",filepath,filename);
-
-  if (myid==Host_ID){
-
-    if ((fp = fopen(fname,"r")) != NULL)  po = 1;
-    else                                  po = 0;
-
-    if (po==1){
-
-      printf("\n The keywords for SCF iteration are renewed by %s.\n",fname);fflush(stdout);
-
-      /* open the file */
-
-      input_open(fname);
-
-      /* scf.maxIter */
-
-      input_int("scf.maxIter",&DFTSCF_loop,DFTSCF_loop);
-
-      /* scf.Min.Mixing.Weight */
-
-      input_double("scf.Min.Mixing.Weight",&mix->minimum_weight, mix->minimum_weight);
-
-      /* scf.Max.Mixing.Weight */
-
-      input_double("scf.Max.Mixing.Weight",&mix->maximum_weight, mix->maximum_weight);
-
-      /* scf.Kerker.factor */
-
-      input_double("scf.Kerker.factor",&mix->kerker_factor, mix->kerker_factor);
-
-      /* scf.Mixing.StartPulay */
-
-      input_int("scf.Mixing.StartPulay",&mix->pulay_start, mix->pulay_start);
-
-      /* scf.criterion */
-
-      input_double("scf.criterion",&SCF_Criterion, SCF_Criterion);
-
-      /* close the file */
-
-      input_close();
+  if (myid==Host_ID) {
+    char path[sizeof(filepath)+sizeof(filename)+sizeof("_SCF_keywords")];
+    snprintf(path,sizeof(path),"%s%s_SCF_keywords",filepath,filename);
+    OpenMXScfOverrides values={control->max_iterations,mix->pulay_start,
+        mix->minimum_weight,mix->maximum_weight,mix->kerker_factor,control->criterion};
+    updated=openmx_io_read_scf_overrides(path,&values,stdout);
+    if (updated>0) {
+      printf("\n The keywords for SCF iteration are renewed by %s.\n",path);
+      fflush(stdout);
+      steps[0]=values.max_iterations;
+      steps[1]=values.pulay_start;
+      weights[0]=values.minimum_weight;
+      weights[1]=values.maximum_weight;
+      weights[2]=values.kerker_factor;
+      weights[3]=values.criterion;
+    } else if (updated<0) {
+      fprintf(stderr,"Ignoring invalid SCF update in %s. Keeping previous settings.\n",path);
     }
-
-  } /* if (myid==Host_ID) */
-
-  /* MPI_Bcast from Host_ID */
-
-  MPI_Bcast(&po, 1, MPI_INT, Host_ID, mpi_comm_level1);
-
-  if (po==1){
-    MPI_Bcast(&DFTSCF_loop, 1, MPI_INT, Host_ID, mpi_comm_level1);
-    MPI_Bcast(&mix->minimum_weight, 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
-    MPI_Bcast(&mix->maximum_weight, 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
-    MPI_Bcast(&mix->kerker_factor, 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
-    MPI_Bcast(&mix->pulay_start, 1, MPI_INT, Host_ID, mpi_comm_level1);
-    MPI_Bcast(&SCF_Criterion, 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
   }
+
+  MPI_Bcast(&updated,1,MPI_INT,Host_ID,mpi_comm_level1);
+  if (updated<=0) return;
+  /* Send typed fields without depending on C structure padding. */
+  MPI_Bcast(steps,2,MPI_INT,Host_ID,mpi_comm_level1);
+  MPI_Bcast(weights,4,MPI_DOUBLE,Host_ID,mpi_comm_level1);
+  control->max_iterations=steps[0];
+  mix->pulay_start=steps[1];
+  mix->minimum_weight=weights[0];
+  mix->maximum_weight=weights[1];
+  mix->kerker_factor=weights[2];
+  control->criterion=weights[3];
 }
 
 void Output_Energies_Forces(const OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, FILE *fp)

@@ -346,7 +346,7 @@ static void ClusterNonCol_RefineBeginSolve(ClusterNonColState *state, int SCF_it
         state->refine_state.basis_valid = 0;   /* a new cycle may come with a new geometry */
     }
     st->last_refined = (Solver == 2 && 0 < ClusterNonCol_RefineIterations(state) && !st->final_stage && Cnt_switch == 0 &&
-                        SCF_iter < DFTSCF_loop && openmx_eigen_refine_size_ok(n2));
+                        SCF_iter < state->scf_control->max_iterations && openmx_eigen_refine_size_ok(n2));
 }
 
 /* DFT.c: whether the latest eigensolve was a refined FP32 one (the same on

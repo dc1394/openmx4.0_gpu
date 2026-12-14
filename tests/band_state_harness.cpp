@@ -1,4 +1,5 @@
 #include "openmx_core_chemical.h"
+#include "openmx_core_mixing.h"
 #include "openmx_core_energy.h"
 #include "fixtures/native_resources/sdk_model.hpp"
 #include "hamiltonian_cache_binding_fixture.hpp"
@@ -28,7 +29,7 @@ using EigenRefineOccupation=double(*)(double,int,void*);
 constexpr int cudaSuccess=0,hipSuccess=0,cudaErrorMemoryAllocation=2,hipErrorOutOfMemory=2;
 constexpr double WAITTIME=0.001;
 constexpr int mpi_comm_level1=0,Host_ID=0,MPI_INT=1,MPI_DOUBLE=2,MPI_MAX=0;
-int level_stdout=0,Cnt_switch=0,DFTSCF_loop=50,xanes_calc=0,empty_occupation_flag=0,empty_states_flag=0;
+int level_stdout=0,Cnt_switch=0,xanes_calc=0,empty_occupation_flag=0,empty_states_flag=0;
 int policy_iterations=2,refine_device_drains=0,external_workspace_drains=0;
 static int cudaGetDevice(int* device){return OpenMXGpuGetDevice(device);}
 static int cudaSetDevice(int device){return OpenMXGpuSetDevice(device);}
@@ -62,7 +63,7 @@ static int OpenMXGpuGetLastError(){return 0;}
 #include "band_state.inc"
 namespace {
 using Context=std::unique_ptr<OpenMXCoreContext,decltype(&openmx_core_destroy)>;
-Context calculation(){char error[256];Context c(openmx_core_create_host(error,sizeof(error)),openmx_core_destroy);check(bool(c),error);return c;}
+Context calculation(){char error[256];Context c(openmx_core_create_host(error,sizeof(error)),openmx_core_destroy);check(bool(c),error);openmx_core_scf_control(c.get())->max_iterations=50;return c;}
 template<class T> void device_buffer(BandState* s,T** pointer){check(!OpenMX_Resource_GpuMalloc(s->resources,reinterpret_cast<void**>(pointer),64),"device allocation");}
 template<class T> T* host_buffer(BandState* s,size_t count=4){auto* p=static_cast<T*>(openmx_core_native_malloc(s->resources,count,sizeof(T),1));check(p,"host allocation");return p;}
 void populate(BandState* s,int device){
@@ -150,6 +151,9 @@ int main(){try{
     for(int cycle=0;cycle<100;cycle++){
         event_count=0;queries=0;auto first=calculation();auto second=calculation();
         auto* a=band_bind(first.get());auto* b=band_bind(second.get());
+    check(a->scf_control==openmx_core_scf_control(first.get()) &&
+          b->scf_control==openmx_core_scf_control(second.get()) && a->scf_control!=b->scf_control,
+          "solver borrowed another calculation's SCF limit");
     check(a->chemical==owned_chemical(first.get()) && b->chemical==owned_chemical(second.get()) && a->chemical!=b->chemical,
           "native solver borrowed another calculation's chemical potentials");
     check(a->hamiltonian_cache==Set_Hamiltonian_Cache_Bind_Resources(first.get()) &&

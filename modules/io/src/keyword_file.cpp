@@ -93,10 +93,21 @@ struct KeywordFile::Line {
   std::string_view value() const noexcept { return scan_token(rest()); }
 };
 
-KeywordFile::KeywordFile(const std::string& path, std::FILE* diagnostics)
+KeywordFile::KeywordFile(const std::string& path, std::FILE* diagnostics, OptionalInput)
   : path_(path), stream_(std::fopen(path.c_str(), "r")), diagnostics_(diagnostics)
+{}
+
+KeywordFile::KeywordFile(const std::string& path, std::FILE* diagnostics)
+  : KeywordFile(path,diagnostics,OptionalInput{})
 {
   if (!stream_) throw std::runtime_error("cannot open keyword file " + path);
+}
+
+std::optional<KeywordFile> KeywordFile::try_open(const std::string& path, std::FILE* diagnostics)
+{
+  KeywordFile file(path,diagnostics,OptionalInput{});
+  if (!file.stream_) return std::nullopt;
+  return file;
 }
 
 KeywordFile::~KeywordFile() { close(); }
@@ -149,7 +160,8 @@ void KeywordFile::fail(std::string message)
 
 bool KeywordFile::seek(std::string_view key, Line& line)
 {
-  if (!stream_) return false;
+  // Rewinding clears ferror. Preserve a failed read for the rest of this file.
+  if (!stream_ || std::ferror(stream_)) return false;
   std::rewind(stream_);
   while (read_line(stream_, line.text)) {
     const std::string_view text(line.text);

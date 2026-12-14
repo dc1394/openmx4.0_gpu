@@ -266,7 +266,7 @@ static int ClusterCol_RefineFirstStepStates(ClusterColState *state, const char *
 
     ClusterCol_RefineConfigure(state);
     if (!(strcasecmp(mode, "scf") != 0 || Solver != 2 || ClusterCol_RefineIterations(state) <= 0 ||
-          state->refine.force_fp64 || Cnt_switch != 0 || DFTSCF_loop <= 1 || cal_partial_charge ||
+          state->refine.force_fp64 || Cnt_switch != 0 || state->scf_control->max_iterations <= 1 || cal_partial_charge ||
           xanes_calc != 0 || empty_occupation_flag != 0 || empty_states_flag != 0 || serialized || state->exact_exchange != NULL ||
           (SpinP_switch == 1 && numprocs0 == 1) || !openmx_eigen_refine_size_ok(n) ||
           state->refine.first_all)) {

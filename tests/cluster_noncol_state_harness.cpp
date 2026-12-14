@@ -1,4 +1,5 @@
 #include "openmx_core_chemical.h"
+#include "openmx_core_mixing.h"
 #include "fixtures/native_resources/sdk_model.hpp"
 #include "hamiltonian_cache_binding_fixture.hpp"
 #include "hamiltonian_state_binding_fixture.hpp"
@@ -24,7 +25,7 @@ constexpr int cudaSuccess=0,hipSuccess=0,cudaErrorMemoryAllocation=2;
 constexpr double WAITTIME=0.001;
 constexpr int CLUSTER_GPU_CPU_SWITCH_NUM=400;
 constexpr int mpi_comm_level1=0,Host_ID=0,MPI_INT=0,MPI_MAX=0;
-int Solver=2,gpusolver2_flag=0,level_stdout=0,Cnt_switch=0,DFTSCF_loop=50,xanes_calc=0,
+int Solver=2,gpusolver2_flag=0,level_stdout=0,Cnt_switch=0,xanes_calc=0,
     empty_occupation_flag=0,empty_states_flag=0;
 int policy_iterations=2,grid_drains=0,prepared_drains=0,refine_device_drains=0;
 static int cudaGetDevice(int* d){return OpenMXGpuGetDevice(d);}
@@ -66,7 +67,7 @@ static void dtime(double* time){*time=MPI_Wtime();}
 #include "cluster_noncol_state.inc"
 namespace {
 using Context=std::unique_ptr<OpenMXCoreContext,decltype(&openmx_core_destroy)>;
-Context calculation(){char error[256];Context c(openmx_core_create_host(error,sizeof(error)),openmx_core_destroy);check(bool(c),error);return c;}
+Context calculation(){char error[256];Context c(openmx_core_create_host(error,sizeof(error)),openmx_core_destroy);check(bool(c),error);openmx_core_scf_control(c.get())->max_iterations=50;return c;}
 template<class T> void device_buffer(ClusterNonColState* s,T** p){check(!OpenMX_Resource_GpuMalloc(s->resources,reinterpret_cast<void**>(p),512),"device allocation");}
 template<class T> T* host_buffer(ClusterNonColState* s){auto* p=static_cast<T*>(openmx_core_native_malloc(s->resources,1,512,1));check(p,"host allocation");return p;}
 void populate(ClusterNonColState* s){
@@ -101,6 +102,9 @@ int main(){try{
  for(int cycle=0;cycle<100;cycle++){
   event_count=0;queries=0;auto first=calculation();auto second=calculation();
   auto* a=Cluster_DFT_NonCol_Bind_Resources(first.get());auto* b=Cluster_DFT_NonCol_Bind_Resources(second.get());
+    check(a->scf_control==openmx_core_scf_control(first.get()) &&
+          b->scf_control==openmx_core_scf_control(second.get()) && a->scf_control!=b->scf_control,
+          "solver borrowed another calculation's SCF limit");
     check(a->chemical==owned_chemical(first.get()) && b->chemical==owned_chemical(second.get()) && a->chemical!=b->chemical,
           "native solver borrowed another calculation's chemical potentials");
     check(a->hamiltonian_cache==Set_Hamiltonian_Cache_Bind_Resources(first.get()) &&
