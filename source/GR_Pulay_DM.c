@@ -237,12 +237,12 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
 	}
       }
                
-      if (((SCF_iter-2)/2 + 2 - 1)<Num_Mixing_pDM){
+      if (((SCF_iter-2)/2 + 2 - 1)<state->history->settings.history_length){
 	NumMix   = (SCF_iter-2)/2 + 2 - 1;
 	NumSlide = NumMix + 1;
       }
       else{
-	NumMix   = Num_Mixing_pDM;
+	NumMix   = state->history->settings.history_length;
 	NumSlide = NumMix;
       }
 

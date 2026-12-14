@@ -13,6 +13,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
                  int SucceedReadingDMfile,
                  OpenMXDFTGrid *grid, const OpenMXElectronicViews *electronic)
 {
+  const OpenMXMixingSettings *mix=&history->settings;
   double ******DM=electronic->DM;
   double ******ResidualDM=electronic->ResidualDM;
   double ******iDM=electronic->iDM;
@@ -39,7 +40,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
 
   /* In case of (rmm-diis || rmm-adiis) && SCF_iter<(Pulay_SCF/2)), then return. */
   if ( Cnt_switch!=1 && SucceedReadingDMfile!=1 
-       && (Mixing_switch==1 || Mixing_switch==6) && SCF_iter<=(Pulay_SCF/2) && Solver!=4){
+       && (Mixing_switch==1 || Mixing_switch==6) && SCF_iter<=(mix->pulay_start/2) && Solver!=4){
 
     return 0.0; 
   }
@@ -74,15 +75,15 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
     if (SCF_iter==1){
       DIIS_Mixing_DM(dm_state, 1,ResidualDM,iResidualDM, electronic);
     }
-    else if (SCF_iter<=(Pulay_SCF-1)){
+    else if (SCF_iter<=(mix->pulay_start-1)){
 
       Simple_Mixing_DM(history, energies,1,history->weight,DM[0],DM[1],DM[2],
 		       iDM[0],iDM[1],iDM[2],ResidualDM[2],iResidualDM[2]);
     }
-    else if (SCF_iter==Pulay_SCF)
+    else if (SCF_iter==mix->pulay_start)
       DIIS_Mixing_DM(dm_state, 2,ResidualDM,iResidualDM, electronic);
     else 
-      DIIS_Mixing_DM(dm_state, SCF_iter-(Pulay_SCF-2),ResidualDM,iResidualDM, electronic);
+      DIIS_Mixing_DM(dm_state, SCF_iter-(mix->pulay_start-2),ResidualDM,iResidualDM, electronic);
   }
 
   /*********************************************************
@@ -93,13 +94,13 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
     if (SCF_iter==1){
       GR_Pulay_DM(dm_state, 1,ResidualDM, electronic);
     }
-    else if (SCF_iter<=(Pulay_SCF-1))
+    else if (SCF_iter<=(mix->pulay_start-1))
       Simple_Mixing_DM(history, energies,1,history->weight,DM[0],DM[1],DM[2],
 		       iDM[0],iDM[1],iDM[2],ResidualDM[2],iResidualDM[2]);
-    else if (SCF_iter==Pulay_SCF)
+    else if (SCF_iter==mix->pulay_start)
       GR_Pulay_DM(dm_state, 2,ResidualDM, electronic);
     else 
-      GR_Pulay_DM(dm_state, SCF_iter-(Pulay_SCF-2),ResidualDM, electronic);
+      GR_Pulay_DM(dm_state, SCF_iter-(mix->pulay_start-2),ResidualDM, electronic);
   }
   
   /*********************************************************
@@ -117,7 +118,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
     }
 
     else if ( (SCF_iter%30)==1) {
-      Kerker_Mixing_Rhok(state, 1,Max_Mixing_weight,grid);
+      Kerker_Mixing_Rhok(state, 1,mix->maximum_weight,grid);
     }
 
     else{
@@ -135,14 +136,14 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
       Kerker_Mixing_Rhok(state, 0,history->weight,grid);
     }
 
-    else if (SCF_iter<Pulay_SCF){
+    else if (SCF_iter<mix->pulay_start){
       Kerker_Mixing_Rhok(state, 1,history->weight,grid);
     }
 
     else{
 
       if (6<SCF_iter){
-	DIIS_Mixing_Rhok(state, SCF_iter-(Pulay_SCF-3),
+	DIIS_Mixing_Rhok(state, SCF_iter-(mix->pulay_start-3),
 			 history->weight,grid);
       }
       else{
@@ -162,13 +163,13 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
 
   else if (Mixing_switch==6){
 
-    if (SCF_iter<=(Pulay_SCF-1)){
+    if (SCF_iter<=(mix->pulay_start-1)){
       Simple_Mixing_DM(history, energies,1,history->weight,DM[0],DM[1],DM[2],
 		       iDM[0],iDM[1],iDM[2],ResidualDM[2],iResidualDM[2]);
 
     }
     else 
-      ADIIS_Mixing_DM(dm_state, SCF_iter-Pulay_SCF+2,ResidualDM,iResidualDM, electronic);
+      ADIIS_Mixing_DM(dm_state, SCF_iter-mix->pulay_start+2,ResidualDM,iResidualDM, electronic);
   }
 
   /*******************************************************

@@ -18,7 +18,7 @@ constexpr int mpi_comm_level1=0,Host_ID=0,MPI_INT=1,MPI_UNSIGNED_LONG_LONG=2,
 const void* const MPI_IN_PLACE=reinterpret_cast<void*>(1);
 using MPI_Comm=int;
 struct PreflightAllocationAbort:std::exception {};
-int level_stdout=0,Matomnum=2,SpinP_switch=0,Num_Mixing_pDM=7;
+int level_stdout=0,Matomnum=2,SpinP_switch=0;
 int atomnum=2,SpeciesNum=2,Spe_Total_CNO[]={2,3},List_YOUSO[40]={};
 int M2G[]={0,1,2},WhatSpecies[]={0,0,1},FNAN[]={0,1,1},Spe_Total_NO[]={2,3};
 int neighbors[3][2]={{0,0},{1,2},{2,1}};
@@ -104,7 +104,11 @@ namespace {
 using Context=std::unique_ptr<OpenMXCoreContext,decltype(&openmx_core_destroy)>;
 Context calculation(){
   char error[256];Context c(openmx_core_create_host(error,sizeof(error)),openmx_core_destroy);
-  check(bool(c),error);return c;
+  check(bool(c),error);
+  OpenMXMixingHistory* history=nullptr;
+  check(openmx_core_mixing_history(c.get(),&history,error,sizeof(error)),error);
+  history->settings.history_length=7;
+  return c;
 }
 void mode(const char* value){check(!openmx_env_set("OPENMX_MIXH_GPU",value),"set mixing policy");}
 void clean(MixingHState* state){

@@ -102,6 +102,7 @@ void DIIS_Mixing_Rhok(MixingRhokState *state, int SCF_iter, double Mix_wgt, Open
 void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *state,
     int SCF_iter, double Mix_wgt, OpenMXDFTGrid *grid)
 {
+  const OpenMXMixingSettings *mix=&state->history->settings;
   const OpenMXReciprocalPlane *re=&grid->density.real, *im=&grid->density.imag;
   double *ReVk=grid->potential_real, *ImVk=grid->potential_imag;
   const double *ReRhoAtomk=grid->atomic_real, *ImRhoAtomk=grid->atomic_imag;
@@ -149,8 +150,8 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
   if (G32<G0)  G0 = G32;
 
   G0 = sqrt(G0);
-  G02 = Kerker_factor*Kerker_factor*G0*G0;
-  G02p = (0.1*Kerker_factor*G0)*(0.1*Kerker_factor*G0);
+  G02 = mix->kerker_factor*mix->kerker_factor*G0*G0;
+  G02p = (0.1*mix->kerker_factor*G0)*(0.1*mix->kerker_factor*G0);
 
   spinmax = (int)re->spins;
 
@@ -297,12 +298,12 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
       time3 = Etime1 - Stime1;      
     }
 
-    if ((SCF_iter-1)<Num_Mixing_pDM){
+    if ((SCF_iter-1)<mix->history_length){
       NumMix   = SCF_iter - 1;
       NumSlide = NumMix + 1;
     }
     else{
-      NumMix   = Num_Mixing_pDM;
+      NumMix   = mix->history_length;
       NumSlide = NumMix;
     }
 
@@ -532,12 +533,12 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
        Pulay mixing
     ****************************************************/
 
-    if ( SCF_iter%EveryPulay_SCF==0 ) {
+    if ( SCF_iter%mix->pulay_interval==0 ) {
 
       /* reduce Mixing_weight so that charge sloshing can be avoided at the next SCF */
 
-      state->history->weight = 0.1*Max_Mixing_weight;
-      if (state->history->weight<Min_Mixing_weight) state->history->weight = Min_Mixing_weight;
+      state->history->weight = 0.1*mix->maximum_weight;
+      if (state->history->weight<mix->minimum_weight) state->history->weight = mix->minimum_weight;
       
       /* initial ReRhok and ImRhok */
       
@@ -605,8 +606,8 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
       /* find an optimum mixing weight */
 
-      Min_Weight = Min_Mixing_weight;
-      Max_Weight = Max_Mixing_weight;
+      Min_Weight = mix->minimum_weight;
+      Max_Weight = mix->maximum_weight;
 
       OpenMX_Mixing_Adapt(state->history, OPENMX_MIXING_DENSITY_RATIO, Min_Weight, Max_Weight);
 
@@ -718,6 +719,7 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *state,
     int SCF_iter, double Mix_wgt, OpenMXDFTGrid *grid)
 {
+  const OpenMXMixingSettings *mix=&state->history->settings;
   const OpenMXReciprocalPlane *re=&grid->density.real, *im=&grid->density.imag;
   double *ReVk=grid->potential_real, *ImVk=grid->potential_imag;
   int spin,Mc_AN,Gc_AN,wan1,TNO1,h_AN,Gh_AN;
@@ -761,8 +763,8 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
   else         G0 = G32;
 
   G0 = sqrt(G0);
-  G02 = Kerker_factor*Kerker_factor*G0*G0;
-  G02p = (0.1*Kerker_factor*G0)*(0.1*Kerker_factor*G0);
+  G02 = mix->kerker_factor*mix->kerker_factor*G0*G0;
+  G02p = (0.1*mix->kerker_factor*G0)*(0.1*mix->kerker_factor*G0);
 
   spinmax = (int)re->spins;
 
@@ -942,12 +944,12 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
       time3 = Etime1 - Stime1;      
     }
 
-    if ((SCF_iter-1)<Num_Mixing_pDM){
+    if ((SCF_iter-1)<mix->history_length){
       NumMix   = SCF_iter - 1;
       NumSlide = NumMix + 1;
     }
     else{
-      NumMix   = Num_Mixing_pDM;
+      NumMix   = mix->history_length;
       NumSlide = NumMix;
     }
 
@@ -1117,12 +1119,12 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
        Pulay mixing
     ****************************************************/
 
-    if ( SCF_iter%EveryPulay_SCF==0 ) {
+    if ( SCF_iter%mix->pulay_interval==0 ) {
 
       /* reduce Mixing_weight so that charge sloshing can be avoided at the next SCF */
 
-      state->history->weight = 0.1*Max_Mixing_weight;
-      if (state->history->weight<Min_Mixing_weight) state->history->weight = Min_Mixing_weight;
+      state->history->weight = 0.1*mix->maximum_weight;
+      if (state->history->weight<mix->minimum_weight) state->history->weight = mix->minimum_weight;
 
       /* initial ReRhok and ImRhok */
 
@@ -1187,8 +1189,8 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
 
       /* find an optimum mixing weight */
 
-      Min_Weight = Min_Mixing_weight;
-      Max_Weight = Max_Mixing_weight;
+      Min_Weight = mix->minimum_weight;
+      Max_Weight = mix->maximum_weight;
 
       OpenMX_Mixing_Adapt(state->history, OPENMX_MIXING_DENSITY_RATIO, Min_Weight, Max_Weight);
 

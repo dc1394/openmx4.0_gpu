@@ -2,7 +2,7 @@
 
 `OpenMX::scf` constructs continued-fraction poles for the Fermi function,
 evaluates contour points and predicts the next trial chemical potential.
-It also computes charge extrapolation weights and partitions EGAC atom,
+It also sizes mixing histories, computes charge extrapolation weights and partitions EGAC atom,
 spin and pole jobs. Callers own the SCF loop,
 Hamiltonian, convergence criterion and parallel execution.
 
@@ -31,6 +31,12 @@ linker, as in [the example](examples/poles/CMakeLists.txt).
 
 ## Numerical contract
 
+- [mixing.hpp](include/openmx/scf/mixing.hpp) calculates density, reciprocal
+  and Hamiltonian history sizes for the eight native mixing methods.
+  `mixing_layout` rejects invalid dimensions before forming native integer
+  counts. `restart_pulay_start` advances the Pulay start only for a small
+  squared residual and an unchanged initial start. Call it after verifying
+  a restart from a later MD step. Apply any live keyword changes afterwards.
 - [poles.hpp](include/openmx/scf/poles.hpp) provides the owning
   `openmx::scf::PoleExpansion`. Its zero-based read-only spans expire on
   destruction, move or assignment. Construction rejects invalid arguments

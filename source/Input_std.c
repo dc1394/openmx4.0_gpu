@@ -1300,55 +1300,29 @@ int Input_std(char *file, OpenMXCoreContext *core)
     goto input_failed;
   }
 
+  OpenMXMixingSettings *mix=&mixing_history->settings;
   input_double("scf.Init.Mixing.Weight",&mixing_history->weight,(double)0.3);
-  input_double("scf.Min.Mixing.Weight",&Min_Mixing_weight,(double)0.001);
-  input_double("scf.Max.Mixing.Weight",&Max_Mixing_weight,(double)0.4);
+  input_double("scf.Min.Mixing.Weight",&mix->minimum_weight,(double)0.001);
+  input_double("scf.Max.Mixing.Weight",&mix->maximum_weight,(double)0.4);
   /* if Kerker_factor is not set here, later Kerker factor is automatically determined. */
-  input_double("scf.Kerker.factor",&Kerker_factor,(double)-1.0);
-  input_int("scf.Mixing.History",&Num_Mixing_pDM,5);
-  input_int("scf.Mixing.StartPulay",&Pulay_SCF,6); 
-  Pulay_SCF_original = Pulay_SCF;
-  input_int("scf.Mixing.EveryPulay",&EveryPulay_SCF,1);
+  input_double("scf.Kerker.factor",&mix->kerker_factor,(double)-1.0);
+  input_int("scf.Mixing.History",&mix->history_length,5);
+  input_int("scf.Mixing.StartPulay",&mix->pulay_start,6);
+  input_int("scf.Mixing.EveryPulay",&mix->pulay_interval,1);
   int charge_depth;
   input_int("scf.ExtCharge.History",&charge_depth,3);
   if (charge_depth<1 || charge_depth>INT_MAX-3) goto input_failed;
   
-  if (Pulay_SCF<4 && Mixing_switch==1){
-    if (myid==Host_ID){
-      printf("For RMM-DIIS, scf.Mixing.StartPulay should be set to larger than 3.\n");
-    }
+  /* Increase electronic temperature for SCF oscillations (default off). */
+  input_logical("scf.Mixing.Control.Temp",&mix->control_temperature,0);
+  if (!openmx_core_mixing_prepare(mixing_history,Mixing_switch,mixing_history_error,sizeof(mixing_history_error))) {
+    if (myid==Host_ID) fprintf(stderr,"%s\n",mixing_history_error);
     goto input_failed;
   }
-
-  /* increase electric temperature in case of SCF oscillation, default=off */
-  input_logical("scf.Mixing.Control.Temp", &SCF_Control_Temp, 0); 
-
-  if (Mixing_switch==0){
-    List_YOUSO[16] = 3;
-    List_YOUSO[38] = 1;
-  }
-  else if (Mixing_switch==1 || Mixing_switch==2 || Mixing_switch==6) {
-    List_YOUSO[16] = Num_Mixing_pDM + 2;
-    List_YOUSO[38] = 1;
-    List_YOUSO[39] = Num_Mixing_pDM + 3;
-  }
-  else if (Mixing_switch==3) {
-    List_YOUSO[16] = 3;
-    List_YOUSO[38] = 3;
-  }
-  else if (Mixing_switch==4) {
-    List_YOUSO[16] = 3;
-    List_YOUSO[38] = Num_Mixing_pDM + 2;
-  }
-  else if (Mixing_switch==5){
-    List_YOUSO[16] = 3;
-    List_YOUSO[38] = 1;
-    List_YOUSO[39] = Num_Mixing_pDM + 3;
-  }
-  else if (Mixing_switch==7) {
-    List_YOUSO[16] = 3;
-    List_YOUSO[38] = Num_Mixing_pDM + 2;
-  }
+  /* Compatibility for allocation and matrix code outside the mixing module. */
+  List_YOUSO[16]=mixing_history->density_slots;
+  List_YOUSO[38]=mixing_history->reciprocal_slots;
+  List_YOUSO[39]=mixing_history->hamiltonian_slots;
 
   input_double("scf.criterion",&SCF_Criterion,(double)1.0e-6);
   if (SCF_Criterion<0.0){
@@ -2596,7 +2570,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
     Kerker_factor = 0.5/G0*y = 0.5/G0*(2.0*DG/AG+1.0);
   *******************************************************/
 
-  if ( Kerker_factor<0.0 && (Mixing_switch==3 || Mixing_switch==4 || Mixing_switch==7) ){
+  if ( mix->kerker_factor<0.0 && (Mixing_switch==3 || Mixing_switch==4 || Mixing_switch==7) ){
 
     double tmp[4];
     double CellV,G0,G12,G22,G32,DG,AG;  
@@ -2635,10 +2609,10 @@ int Input_std(char *file, OpenMXCoreContext *core)
     AG = (G12+G22+G32)/3.0;
     DG = (fabs(G22-G12)+fabs(G32-G22)+fabs(G12-G32))/3.0;
 
-    Kerker_factor = 0.5/G0*(2.0*DG/AG+1.0);
+    mix->kerker_factor = 0.5/G0*(2.0*DG/AG+1.0);
 
     if (myid==Host_ID && 0<level_stdout){
-      printf("Automatic determination of Kerker_factor:  %15.12f\n",Kerker_factor);fflush(stdout);
+      printf("Automatic determination of Kerker_factor:  %15.12f\n",mix->kerker_factor);fflush(stdout);
     }
   }
 

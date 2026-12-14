@@ -21,7 +21,7 @@ int mpi_comm_level1=0,Matomnum=1,SpinP_switch=0;
 int M2G[]={0,1},WhatSpecies[]={0,0},Spe_Total_CNO[]={1},FNAN[]={0,0};
 int neighbor[]={1};int* natn[]={neighbor,neighbor};
 int SO_switch=0,Hub_U_switch=0,Constraint_NCS_switch=0,Zeeman_NCS_switch=0,Zeeman_NCO_switch=0;
-double Min_Mixing_weight=.1,Max_Mixing_weight=.4,incoming_energy=2;
+double incoming_energy=2;
 constexpr int YOUSO10=1024,fp_bsize=65536;
 int Host_ID=0,Cnt_switch=0,Solver=2,Hub_Type=0,dc_Type=0,Yukawa_on=0,Nmul=0;
 double orbitalOpt_criterion=0,eV2Hartree=27.2114;
@@ -140,6 +140,7 @@ void golden(){
     {1,0,.25,2,1,.3,2,1,0,.8,.25,.25,1},
     {1,-1,0,4,1,.2,1,1,1,.8,4.0/15,.4,-1}};
   auto c=calculation();auto* h=history(c.get());auto* e=energies(c.get());
+  h->settings.minimum_weight=.1;h->settings.maximum_weight=.4;
   for(const auto& x:cases){
     h->consecutive=x.counter;h->adaptive_max_weight=x.cap;for(int i=0;i<5;++i)h->energy[i]=20+i;
     h->energy[0]=x.old_energy;h->energy[1]=x.older_energy;
@@ -151,7 +152,8 @@ void golden(){
   }
 }
 void imaginary(){
-  auto c=calculation();auto* h=history(c.get());auto* e=energies(c.get());SpinP_switch=3;
+  auto c=calculation();auto* h=history(c.get());auto* e=energies(c.get());
+  h->settings.minimum_weight=.1;h->settings.maximum_weight=.4;SpinP_switch=3;
   std::array<int*,5> flags{&SO_switch,&Hub_U_switch,&Constraint_NCS_switch,&Zeeman_NCS_switch,&Zeeman_NCO_switch};
   for(int selected=-1;selected<5;++selected){
     for(auto* flag:flags)*flag=0;if(selected>=0)*flags[selected]=1;
@@ -170,9 +172,11 @@ void imaginary(){
 void interleaved(){
   for(int repeat=0;repeat<100;++repeat){
     auto a=calculation(),b=calculation();auto* x=history(a.get());auto* y=history(b.get());auto* xe=energies(a.get());auto* ye=energies(b.get());require(x!=y,"independent calculations share history");
+    x->settings.minimum_weight=.1;x->settings.maximum_weight=.4;
+    y->settings.minimum_weight=.2;y->settings.maximum_weight=.7;
     for(int n=0;n<5;++n){
       x->consecutive=-1;x->weight=.2;x->norm[0]=4;incoming_energy=100+10*repeat+n;step(x,xe,0,.25,1,.2,-1,.4);
-      y->consecutive=-1;y->weight=.2;y->norm[0]=4;incoming_energy=-100-10*repeat-n;step(y,ye,0,.5,1,.2,-1,.4);
+      y->consecutive=-1;y->weight=.2;y->norm[0]=4;incoming_energy=-100-10*repeat-n;step(y,ye,0,.5,1,.2,-1,.7);
       for(int k=0;k<=n;++k){equal(x->energy[k],100+10*repeat+n-k);equal(y->energy[k],-100-10*repeat-n+k);}
     }
     openmx_core_native_resources_clear(a.get());x=history(a.get());for(double e:x->energy)equal(e,0);equal(x->adaptive_max_weight,0);require(x->consecutive==0,"clear retained counter");

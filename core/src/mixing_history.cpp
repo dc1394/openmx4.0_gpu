@@ -1,7 +1,9 @@
 #include <openmx_core_mixing.h>
+#include <openmx/scf/mixing.hpp>
 #include "calculation_context.hpp"
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -51,6 +53,36 @@ struct ReciprocalLayout {
 void diagnostic(char* error,size_t capacity,const char* message) {
   if(error && capacity)std::snprintf(error,capacity,"%s",message);
 }
+}
+
+extern "C" int openmx_core_mixing_prepare(OpenMXMixingHistory* history,int method,char* error,size_t capacity)
+{
+  if(!history) {
+    diagnostic(error,capacity,"missing mixing history");
+    return 0;
+  }
+  auto& settings=history->settings;
+  try {
+    const auto layout=openmx::scf::mixing_layout(static_cast<openmx::scf::MixingMethod>(method),
+        settings.history_length,settings.pulay_start,settings.pulay_interval);
+    history->density_slots=layout.density;
+    history->reciprocal_slots=layout.reciprocal;
+    history->hamiltonian_slots=layout.hamiltonian;
+    settings.configured_start=settings.pulay_start;
+    if(error && capacity)*error='\0';
+    return 1;
+  } catch(const std::exception& e) {
+    diagnostic(error,capacity,e.what());
+    return 0;
+  }
+}
+
+extern "C" void openmx_core_mixing_restart(OpenMXMixingHistory* history,int iteration,int limit)
+{
+  if(!history)return;
+  auto& s=history->settings;
+  s.pulay_start=openmx::scf::restart_pulay_start(s.pulay_start,s.configured_start,
+                                               iteration,limit,history->norm[0]);
 }
 
 extern "C" int openmx_core_prepare_potential_history(OpenMXCoreContext* context,

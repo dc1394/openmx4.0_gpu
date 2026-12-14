@@ -1,5 +1,6 @@
 #include <openmx/scf/poles.hpp>
 #include <openmx/scf/chemical.h>
+#include <openmx/scf/mixing.hpp>
 
 #include <climits>
 #include <cmath>
@@ -154,6 +155,40 @@ void chemical()
   close(openmx_scf_mu_next(&h,1,2,0.1,0.1),0.08);
   close(openmx_scf_mu_next(&h,1,3,0.1,0.1),0.08);
 }
+void mixing()
+{
+  using namespace openmx::scf;
+  constexpr MixingLayout expected[]={
+    {3,1,0},{9,1,10},{9,1,10},{3,3,0},
+    {3,9,0},{3,1,10},{9,1,10},{3,9,0}
+  };
+  for (int method=0; method<8; ++method) {
+    const auto layout=mixing_layout(static_cast<MixingMethod>(method),7,5,1);
+    check(layout.density==expected[method].density && layout.reciprocal==expected[method].reciprocal &&
+          layout.hamiltonian==expected[method].hamiltonian,"incorrect mixing history extent");
+  }
+  const auto rejected=[](MixingMethod method,int depth,int start,int interval) {
+    try { (void)mixing_layout(method,depth,start,interval); }
+    catch (const std::invalid_argument&) { return true; }
+    return false;
+  };
+  check(rejected(MixingMethod::diis,5,3,1),"invalid DIIS start");
+  check(rejected(MixingMethod::adiis,0,5,1),"empty ADIIS subspace");
+  check(rejected(MixingMethod::diis_h,INT_MAX,5,1),"overflow in extra Hamiltonian slots");
+  check(rejected(MixingMethod::gr_pulay,50000,5,1),"GR-Pulay pair count overflow");
+  check(rejected(static_cast<MixingMethod>(8),5,5,1),"unknown method accepted");
+  for (auto method:{MixingMethod::diis_v,MixingMethod::diis_k}) {
+    check(rejected(method,5,5,0),"zero Pulay interval");
+    check(rejected(method,50000,5,1),"oversized reciprocal Gram matrix");
+    check(mixing_layout(method,1,5,2).reciprocal==3,"minimum reciprocal history");
+  }
+  check(mixing_layout(MixingMethod::kerker,0,0,0).reciprocal==3,"unused parameters affected Kerker");
+  check(restart_pulay_start(6,6,2,10,0.009)==3,"early Pulay start");
+  check(restart_pulay_start(8,6,2,10,0.009)==8,"keyword override was lost");
+  check(restart_pulay_start(6,6,2,10,0.01)==6,"norm threshold is strict");
+  check(restart_pulay_start(6,6,2,6,0)==6,"start at SCF limit");
+  check(restart_pulay_start(6,6,6,10,0)==6,"already started");
+}
 }  // namespace
 
 int main(int argc, char** argv)
@@ -164,6 +199,7 @@ int main(int argc, char** argv)
     else if (name=="solver-errors") errors();
     else if (name=="jobs") jobs();
     else if (name=="chemical") chemical();
+    else if (name=="mixing") mixing();
     else return 2;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

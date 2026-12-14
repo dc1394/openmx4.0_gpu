@@ -42,8 +42,8 @@ void Simple_Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *en
 
   /* start... */
 
-  Min_Weight = Min_Mixing_weight;
-  Max_Weight = OpenMX_Mixing_PrepareLimit(history, Max_Mixing_weight);
+  Min_Weight = history->settings.minimum_weight;
+  Max_Weight = OpenMX_Mixing_PrepareLimit(history, history->settings.maximum_weight);
 
   /****************************************************
                         NormRD

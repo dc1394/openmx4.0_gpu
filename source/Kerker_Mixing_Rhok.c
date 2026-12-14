@@ -55,6 +55,7 @@ void Kerker_Mixing_Rhok(MixingRhokState *state, int Change_switch, double Mix_wg
 void Kerker_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *state,
     int Change_switch, double Mix_wgt, OpenMXDFTGrid *grid)
 {
+  const OpenMXMixingSettings *mix=&state->history->settings;
   const OpenMXReciprocalPlane *re=&grid->density.real, *im=&grid->density.imag;
   double *ReVk=grid->potential_real, *ImVk=grid->potential_imag;
   const double *ReRhoAtomk=grid->atomic_real, *ImRhoAtomk=grid->atomic_imag;
@@ -98,8 +99,8 @@ void Kerker_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState 
   if (Change_switch==0) G0 = 0.0;
   else                  G0 = sqrt(G0);
 
-  G02 = Kerker_factor*Kerker_factor*G0*G0;
-  G02p = (0.2*Kerker_factor*G0)*(0.2*Kerker_factor*G0);
+  G02 = mix->kerker_factor*mix->kerker_factor*G0*G0;
+  G02p = (0.2*mix->kerker_factor*G0)*(0.2*mix->kerker_factor*G0);
 
   spinmax = (int)re->spins;
 
@@ -142,8 +143,8 @@ void Kerker_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState 
 
   /* start... */
 
-  Min_Weight = Min_Mixing_weight;
-  Max_Weight = OpenMX_Mixing_PrepareLimit(state->history, Max_Mixing_weight);
+  Min_Weight = mix->minimum_weight;
+  Max_Weight = OpenMX_Mixing_PrepareLimit(state->history, mix->maximum_weight);
 
   /****************************************************
        norm of residual charge density in k-space
@@ -294,6 +295,7 @@ void Kerker_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState 
 void Kerker_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *state,
     int Change_switch, double Mix_wgt, OpenMXDFTGrid *grid)
 {
+  const OpenMXMixingSettings *mix=&state->history->settings;
   const OpenMXReciprocalPlane *re=&grid->density.real, *im=&grid->density.imag;
   double *ReVk=grid->potential_real, *ImVk=grid->potential_imag;
   int ian,jan,Mc_AN,Gc_AN,spin,spinmax;
@@ -332,8 +334,8 @@ void Kerker_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *s
   if (Change_switch==0) G0 = 0.0;
   else                  G0 = sqrt(G0);
 
-  G02 = Kerker_factor*Kerker_factor*G0*G0;
-  G02p = (0.1*Kerker_factor*G0)*(0.1*Kerker_factor*G0);
+  G02 = mix->kerker_factor*mix->kerker_factor*G0*G0;
+  G02p = (0.1*mix->kerker_factor*G0)*(0.1*mix->kerker_factor*G0);
 
   spinmax = (int)re->spins;
 
@@ -417,8 +419,8 @@ void Kerker_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
   /* start... */
 
-  Min_Weight = Min_Mixing_weight;
-  Max_Weight = OpenMX_Mixing_PrepareLimit(state->history, Max_Mixing_weight);
+  Min_Weight = mix->minimum_weight;
+  Max_Weight = OpenMX_Mixing_PrepareLimit(state->history, mix->maximum_weight);
 
   /****************************************************
        norm of residual charge density in k-space

@@ -168,8 +168,7 @@ double GP = {0},GT = {0},T = {0},Weight = {0},Cell_Volume = {0};
 
 double UH2 = {0};
 double Ucoh = {0},Udc = {0},Uxc = {0},Given_Total_Charge = {0};
-double Min_Mixing_weight = {0},Max_Mixing_weight = {0};
-double Kerker_factor = {0},Criterion_MP_Special_Kpt = {0};
+double Criterion_MP_Special_Kpt = {0};
 double system_charge = {0},Total_Num_Electrons = {0};
 double Total_SpinS = {0},Total_SpinSx = {0},Total_SpinSy = {0},Total_SpinSz = {0};
 double Total_OrbitalMoment = {0},Total_OrbitalMomentx = {0};
@@ -230,9 +229,8 @@ int NN_A2B_S = {0},NN_A2B_R = {0},NN_B2C_S = {0},NN_B2C_R = {0},NN_B2D_S = {0},N
 int List_YOUSO[NYOUSO] = {0};
 int TCpyCell = {0},CpyCell = {0};
 int Runtest_flag = {0};
-int Num_Mixing_pDM = {0},level_stdout = {0},level_fileout = {0},HS_fileout = {0};
+int level_stdout = {0},level_fileout = {0},HS_fileout = {0};
 int memoryusage_fileout = {0},monitoring_memory_usage = {0};
-int Pulay_SCF = {0},Pulay_SCF_original = {0},EveryPulay_SCF = {0},SCF_Control_Temp = {0};
 int Cnt_switch = {0},RCnt_switch = {0},SICnt_switch = {0},ACnt_switch = {0},SCnt_switch = {0};
 int E_Field_switch = {0},Simple_InitCnt[10] = {0};
 int orbitalOpt_SCF = {0},orbitalOpt_MD = {0},orbitalOpt_per_MDIter = {0};

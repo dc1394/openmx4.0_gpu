@@ -35,7 +35,7 @@ typedef struct {
   int      fp_nslot;
   size_t   fp_L;
   int      last_scf_iter;
-  int      nslot;            /* ring slots == Num_Mixing_pDM */
+  int      nslot;            /* ring slots == mixing history length */
   size_t   L;                /* flat doubles per history slot on this rank */
   size_t   L_plane;          /* collinear: doubles per spin plane; NC: == L */
   unsigned char *base;       /* single cudaMalloc arena */
@@ -117,7 +117,7 @@ double Mixing_H(MixingHState *state,  int MD_iter, int SCF_iter, int SCF_iter0 ,
     Simple mixing 
   *******************************************************/
 
-  if ( SCF_iter<=(Pulay_SCF-1) ){
+  if ( SCF_iter<=(state->history->settings.pulay_start-1) ){
     Simple_Mixing_H(state->history, state->energies, MD_iter, SCF_iter, SCF_iter0 , electronic);
   }
 
@@ -177,8 +177,8 @@ void Pulay_Mixing_H_MultiSecant(OpenMXSolverInvocation *scratch, OpenMXMixingHis
        determination of dimension of the subspace
   ****************************************************/
 
-  if (SCF_iter<=Num_Mixing_pDM) dim = SCF_iter-1;
-  else                          dim = Num_Mixing_pDM;
+  if (SCF_iter<=history->settings.history_length) dim = SCF_iter-1;
+  else                          dim = history->settings.history_length;
 
   /****************************************************
                 allocation of arrays 
@@ -1078,8 +1078,8 @@ void Pulay_Mixing_H_with_One_Shot_Hessian(OpenMXSolverInvocation *scratch, OpenM
        determination of dimension of the subspace
   ****************************************************/
 
-  if (SCF_iter<=Num_Mixing_pDM) dim = SCF_iter-1;
-  else                          dim = Num_Mixing_pDM;
+  if (SCF_iter<=history->settings.history_length) dim = SCF_iter-1;
+  else                          dim = history->settings.history_length;
 
   /****************************************************
                 allocation of arrays 
@@ -1804,7 +1804,7 @@ void Pulay_Mixing_H_with_One_Shot_Hessian(OpenMXSolverInvocation *scratch, OpenM
   shift/mix/save loops.  With scf.Mixing.History around 50 this dominates
   the SCF step.  The GPU path keeps the residual history device-resident:
 
-    - ONE cudaMalloc arena per rank holds a ring of Num_Mixing_pDM flat
+    - ONE cudaMalloc arena per rank holds a ring of history_length flat
       residual slots plus the metric-weight vector, the optimum-residual
       vector, and the Gram pair buffer.  The per-iteration "shift" is a
       rotation of a host-side logical-to-physical slot map (zero copies).
@@ -2534,7 +2534,7 @@ static int MixH_GpuPreflight(MixingHState *state, int MD_iter, int myid)
   int forced_on = (force_mode == 1);
   int forced_off = (force_mode == 0);
   int forced_inc = (force_mode == 2);
-  int nslot = Num_Mixing_pDM;
+  int nslot = state->history->settings.history_length;
   int fit, my_fit;
   size_t free_b = 0U, total_b = 0U;
 
@@ -3278,8 +3278,8 @@ void Pulay_Mixing_H(OpenMXSolverInvocation *scratch, MixingHState *state, int MD
        determination of dimension of the subspace
   ****************************************************/
 
-  if (SCF_iter<=Num_Mixing_pDM) dim = SCF_iter-1;
-  else                          dim = Num_Mixing_pDM;
+  if (SCF_iter<=state->history->settings.history_length) dim = SCF_iter-1;
+  else                          dim = state->history->settings.history_length;
 
   /* GPU fast path; MPI-collective on every rank.  On a negative device
      preflight the original CPU code below runs unchanged. */
@@ -3860,13 +3860,13 @@ void Simple_Mixing_H(OpenMXMixingHistory *history, const OpenMXBandEnergies *ene
 
   /* start... */
 
-  Min_Weight = Min_Mixing_weight;
-  Max_Weight = OpenMX_Mixing_PrepareLimit(history, Max_Mixing_weight);
+  Min_Weight = history->settings.minimum_weight;
+  Max_Weight = OpenMX_Mixing_PrepareLimit(history, history->settings.maximum_weight);
 
   /* determination of dim */
 
-  if (SCF_iter<Num_Mixing_pDM) dim = SCF_iter;
-  else                         dim = Num_Mixing_pDM;
+  if (SCF_iter<history->settings.history_length) dim = SCF_iter;
+  else                         dim = history->settings.history_length;
 
   /****************************************************
                   shift the residual H

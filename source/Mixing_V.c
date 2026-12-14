@@ -93,6 +93,7 @@ static double Mixing_V_Compute(OpenMXSolverInvocation *scratch, MixingVState *st
 		 int SCF_iter,
 		 int SCF_iter0 )
 {
+  const OpenMXMixingSettings *mix=&state->history->settings;
   int pSCF_iter,NumMix,NumSlide;
   int spin,ct_AN,wan1,TNO1,h_AN,Gh_AN,wan2;
   int TNO2,i,j,ian,jan,m,n;
@@ -111,14 +112,14 @@ static double Mixing_V_Compute(OpenMXSolverInvocation *scratch, MixingVState *st
     Kerker_Mixing_VKSk(scratch, state, 0,state->history->weight);
   }
 
-  else if (SCF_iter<Pulay_SCF){
+  else if (SCF_iter<mix->pulay_start){
     Kerker_Mixing_VKSk(scratch, state, 1,state->history->weight);
   }
 
   else{
 
     if (6<SCF_iter){
-      DIIS_Mixing_VKSk(scratch, state, SCF_iter-(Pulay_SCF-3),state->history->weight);
+      DIIS_Mixing_VKSk(scratch, state, SCF_iter-(mix->pulay_start-3),state->history->weight);
     }
     else{
       DIIS_Mixing_VKSk(scratch, state, SCF_iter,state->history->weight);
@@ -135,6 +136,7 @@ static double Mixing_V_Compute(OpenMXSolverInvocation *scratch, MixingVState *st
 
 void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int SCF_iter, double Mix_wgt)
 {
+  const OpenMXMixingSettings *mix=&state->history->settings;
   const OpenMXReciprocalPlane *re=&state->potential->real, *im=&state->potential->imag;
   int spin,Mc_AN,Gc_AN,wan1,TNO1,h_AN,Gh_AN;
   int wan2,TNO2,i,j,k,NumMix,NumSlide;
@@ -180,8 +182,8 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
   if (G32<G0)  G0 = G32;
 
   G0 = sqrt(G0);
-  G02 = Kerker_factor*Kerker_factor*G0*G0;
-  G02p = (0.1*Kerker_factor*G0)*(0.1*Kerker_factor*G0);
+  G02 = mix->kerker_factor*mix->kerker_factor*G0*G0;
+  G02p = (0.1*mix->kerker_factor*G0)*(0.1*mix->kerker_factor*G0);
 
   spinmax = (int)re->spins;
 
@@ -326,12 +328,12 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
       time3 = Etime1 - Stime1;      
     }
 
-    if ((SCF_iter-1)<Num_Mixing_pDM){
+    if ((SCF_iter-1)<mix->history_length){
       NumMix   = SCF_iter - 1;
       NumSlide = NumMix + 1;
     }
     else{
-      NumMix   = Num_Mixing_pDM;
+      NumMix   = mix->history_length;
       NumSlide = NumMix;
     }
 
@@ -557,12 +559,12 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
        Pulay mixing
     ****************************************************/
 
-    if ( SCF_iter%EveryPulay_SCF==0 ) {
+    if ( SCF_iter%mix->pulay_interval==0 ) {
 
       /* reduce Mixing_weight so that charge sloshing can be avoided at the next SCF */
 
-      state->history->weight = 0.1*Max_Mixing_weight;
-      if (state->history->weight<Min_Mixing_weight) state->history->weight = Min_Mixing_weight;
+      state->history->weight = 0.1*mix->maximum_weight;
+      if (state->history->weight<mix->minimum_weight) state->history->weight = mix->minimum_weight;
       
       /* initial ReVKSk and ImVKSk */
       
@@ -630,8 +632,8 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
 
       /* find an optimum mixing weight */
 
-      Min_Weight = Min_Mixing_weight;
-      Max_Weight = Max_Mixing_weight;
+      Min_Weight = mix->minimum_weight;
+      Max_Weight = mix->maximum_weight;
 
       OpenMX_Mixing_Adapt(state->history, OPENMX_MIXING_DENSITY_RATIO, Min_Weight, Max_Weight);
 
@@ -724,6 +726,7 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
 
 void Kerker_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state,  int Change_switch, double Mix_wgt )
 {
+  const OpenMXMixingSettings *mix=&state->history->settings;
   const OpenMXReciprocalPlane *re=&state->potential->real, *im=&state->potential->imag;
   int ian,jan,Mc_AN,Gc_AN,spin,spinmax;
   int h_AN,Gh_AN,m,n,i,j,k,k1,k2,k3;
@@ -768,8 +771,8 @@ void Kerker_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state,  i
   if (Change_switch==0) G0 = 0.0;
   else                  G0 = sqrt(G0);
 
-  G02 = Kerker_factor*Kerker_factor*G0*G0;
-  G02p = (0.1*Kerker_factor*G0)*(0.1*Kerker_factor*G0);
+  G02 = mix->kerker_factor*mix->kerker_factor*G0*G0;
+  G02p = (0.1*mix->kerker_factor*G0)*(0.1*mix->kerker_factor*G0);
 
   spinmax = (int)re->spins;
 
@@ -812,8 +815,8 @@ void Kerker_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state,  i
 
   /* start... */
 
-  Min_Weight = Min_Mixing_weight;
-  Max_Weight = OpenMX_Mixing_PrepareLimit(state->history, Max_Mixing_weight);
+  Min_Weight = mix->minimum_weight;
+  Max_Weight = OpenMX_Mixing_PrepareLimit(state->history, mix->maximum_weight);
 
   /****************************************************
        norm of residual KS potential in k-space

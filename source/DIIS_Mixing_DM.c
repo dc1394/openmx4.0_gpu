@@ -249,12 +249,12 @@ static void DIIS_Mixing_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_S
       }
     }
 
-    if ((SCF_iter-1)<Num_Mixing_pDM){
+    if ((SCF_iter-1)<state->history->settings.history_length){
       NumMix   = SCF_iter - 1;
       NumSlide = NumMix + 1;
     }
     else{
-      NumMix   = Num_Mixing_pDM;
+      NumMix   = state->history->settings.history_length;
       NumSlide = NumMix;
     }
 

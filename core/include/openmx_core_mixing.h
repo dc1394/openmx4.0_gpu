@@ -5,6 +5,14 @@
 extern "C" {
 #endif
 
+/* Settings shared across the C, GPU and SCF mixing implementations.
+   Only the active start is changed by restart acceleration and live
+   keyword updates. The configured start is restored after the cycle. */
+typedef struct {
+  double minimum_weight, maximum_weight, kerker_factor;
+  int history_length, pulay_start, configured_start, pulay_interval, control_temperature;
+} OpenMXMixingSettings;
+
 /* Mixing values and histories shared by the methods of one calculation. The
    C++ calculation context owns this fixed-size POD by value; callers borrow it.
    Fresh values match the original process-start zero initialization; clear
@@ -16,7 +24,14 @@ typedef struct {
   int consecutive;
   double weight;
   double norm[5];
+  OpenMXMixingSettings settings;
+  int density_slots, reciprocal_slots, hamiltonian_slots;
 } OpenMXMixingHistory;
+
+/* Validate the method's input and set the three history sizes as one
+   operation. On failure leave the history and configured start unchanged. */
+int openmx_core_mixing_prepare(OpenMXMixingHistory*, int method, char *error, size_t capacity);
+void openmx_core_mixing_restart(OpenMXMixingHistory*, int iteration, int limit);
 
 /* Binding never allocates; failure preserves *out. Repeated binding keeps
    the address and values. Bind/clear/finish require

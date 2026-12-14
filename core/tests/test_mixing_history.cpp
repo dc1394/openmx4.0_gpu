@@ -42,6 +42,35 @@ void ownership() {
   require(x!=y,"calculations share mixing history");zero(x);zero(y);
   for(int n=1;n<=100;++n) {seed(x,n);check(x,n);zero(y);seed(y,-n);check(x,n);check(y,-n);*y={};}
 }
+void settings() {
+  auto a=calculation(),b=calculation();
+  auto* x=history(a.get());auto* y=history(b.get());
+  char error[128];
+  x->settings={.01,.45,1.1,7,6,0,1,1};
+  y->settings={.02,.25,1.7,4,8,0,2,0};
+  require(openmx_core_mixing_prepare(x,1,error,sizeof(error)),error);
+  require(openmx_core_mixing_prepare(y,4,error,sizeof(error)),error);
+  require(x->density_slots==9 && x->hamiltonian_slots==10 && x->reciprocal_slots==1 &&
+          y->density_slots==3 && !y->hamiltonian_slots && y->reciprocal_slots==6,"mixing layout crossed contexts");
+  x->norm[0]=.009;
+  openmx_core_mixing_restart(x,2,12);
+  require(x->settings.pulay_start==3 && x->settings.configured_start==6 &&
+          y->settings.pulay_start==8,"restart damaged input settings");
+  x->settings.pulay_start=9;
+  openmx_core_mixing_restart(x,3,12);
+  require(x->settings.pulay_start==9,"restart changed a live override");
+  x->settings.pulay_interval=0;
+  require(!openmx_core_mixing_prepare(x,7,error,sizeof(error)) && *error &&
+          x->settings.configured_start==6 && x->density_slots==9 && x->reciprocal_slots==1,
+          "invalid mixing layout was published");
+  openmx_core_native_resources_clear(a.get());
+  x=history(a.get());
+  require(!x->settings.minimum_weight && !x->settings.maximum_weight && !x->settings.kerker_factor &&
+          !x->settings.history_length && !x->settings.pulay_start && !x->settings.configured_start &&
+          !x->settings.pulay_interval && !x->settings.control_temperature && !x->density_slots &&
+          !x->reciprocal_slots && !x->hamiltonian_slots,"clear retained settings");
+  require(y->settings.kerker_factor==1.7 && y->settings.history_length==4,"clear affected another calculation");
+}
 void reciprocal() {
   auto c=calculation();
   auto* h=openmx_core_potential_history(c.get());
@@ -248,6 +277,7 @@ int main(int argc,char** argv) {
     else if(name=="failures")failures();else if(name=="lifetime")lifetime();else if(name=="concurrent")concurrent();
     else if(name=="reciprocal")reciprocal();else if(name=="reciprocal-lifetime")reciprocal_lifetime();
     else if(name=="dft-grid")dft_grid();
+    else if(name=="settings")settings();
     else throw std::runtime_error("unknown mixing history test");
   }catch(const std::exception& e) {openmx::test::fail_allocation_after(-1);std::cerr<<e.what()<<'\n';return 1;}
 }

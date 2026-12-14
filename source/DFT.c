@@ -616,7 +616,7 @@ static double Calc_optical_conductivities_dielectric_functions(OpenMXChemicalPot
   dcomplex *Hs_Cx, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis);
 
 static void Output_Energies_Forces(const OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, FILE *fp);
-static void Read_SCF_keywords();
+static void Read_SCF_keywords(OpenMXMixingSettings *mix);
 
 void Allocate_Free_Cluster_Col(int todo_flag, const OpenMXElectronicViews *electronic);
 void Allocate_Free_Cluster_NonCol(int todo_flag, const OpenMXElectronicViews *electronic);
@@ -698,6 +698,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
     MPI_Abort(mpi_comm_level1,1);
     abort();
   }
+  OpenMXMixingSettings *mix=&mixing_history->settings;
   const OpenMXDensityCacheHooks density_cache_hooks=OpenMX_ClusterNonCol_DensityHooks(solver_states.cluster_noncol);
 
   const OpenMXLocalBasisViews local_basis_storage=OpenMX_LocalBasis(core,mpi_comm_level1);
@@ -983,7 +984,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       Grid_Precision_BeginStep(SCF_iter, SCF_MAX, sqrt(fabs(mixing_history->norm[0])), myid0, level_stdout);
       if (Grid_Precision_TakeHistoryReset()){
         const int usage = OpenMX_ScfPrecisionUsage(&scf_precision, mpi_comm_level1);
-        const int shift = LSCF_iter - Pulay_SCF + 2;
+        const int shift = LSCF_iter - mix->pulay_start + 2;
         if ((usage & OPENMX_FP32_LOSSY_GRID) && 0<=shift && shift<LSCF_iter){
           SCF_iter_shift = shift;
           if (myid0==Host_ID && 2<=level_stdout){
@@ -1021,7 +1022,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 
     if (SCF_iter==1){
 
-      if (MD_iter!=1) mixing_history->weight = Max_Mixing_weight;
+      if (MD_iter!=1) mixing_history->weight = mix->maximum_weight;
 
       if (Cnt_switch==0 || (Cnt_switch==1 && Cnt_Now==1)) Cnt_kind = 0;
       else if (Cnt_switch==1)                             Cnt_kind = 1;
@@ -1312,7 +1313,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
     if ( Mixing_switch==5
        || ( Cnt_switch!=1 && SucceedReadingDMfile!=1
        && (Mixing_switch==1 || Mixing_switch==6)
-       && (LSCF_iter-SCF_iter_shift)<=(Pulay_SCF/2))
+       && (LSCF_iter-SCF_iter_shift)<=(mix->pulay_start/2))
        && Solver!=4 ){
 
       time6  += Mixing_H(mixing_h, MD_iter, LSCF_iter-SCF_iter_shift, SCF_iter-SCF_iter_shift, electronic);
@@ -2124,7 +2125,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
            so that no extrapolation takes a residual that was measured with
            the exchange matrix before; the offset depends on the mixer.
            scf.maxIter counts the steps of each inner SCF. */
-        int shift = Exact_Exchange_Mixing_Offset(Mixing_switch, Pulay_SCF, LSCF_iter);
+        int shift = Exact_Exchange_Mixing_Offset(Mixing_switch, mix->pulay_start, LSCF_iter);
         if (0<=shift) SCF_iter_shift = shift;
         exx_inner_start = SCF_iter;
         po = 0;
@@ -2193,7 +2194,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       for accelerating SCF convergence
     ********************************************************/
 
-    if (Solver!=4 && SCF_Control_Temp==1){
+    if (Solver!=4 && mix->control_temperature==1){
 
       Norm5 = Norm4;
       Norm4 = Norm3;
@@ -2205,13 +2206,13 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 
       if      (0.01<tmp0 && tmp<Norm1 && 6<LSCF_iter && ETemp_controller==0){
         E_Temp = 10.0*Original_E_Temp;
-        n = LSCF_iter - Pulay_SCF + 2;
+        n = LSCF_iter - mix->pulay_start + 2;
         if (0<=n && n<LSCF_iter) SCF_iter_shift = n;
         ETemp_controller = 1;
       }
       else if (tmp0<=0.01 && ETemp_controller<=1){
         E_Temp = 1.0*Original_E_Temp;
-        n = LSCF_iter - Pulay_SCF + 2;
+        n = LSCF_iter - mix->pulay_start + 2;
         if (0<=n && n<LSCF_iter) SCF_iter_shift = n;
         ETemp_controller = 2;
       }
@@ -2429,22 +2430,18 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
     pUele = energies->band;
 
     /*****************************************************
-            on-the-fly adjustment of Pulay_SCF
+            Advance the Pulay start after a restart
     *****************************************************/
 
-    if ( 1<MD_iter && SucceedReadingDMfile==1 && Scf_RestartFromFile!=-1
-         && Pulay_SCF==Pulay_SCF_original && SCF_iter<Pulay_SCF_original && mixing_history->norm[0]<0.01
-         && Pulay_SCF_original<SCF_MAX ){
-
-      Pulay_SCF = SCF_iter + 1;
-    }
+    if (1<MD_iter && SucceedReadingDMfile==1 && Scf_RestartFromFile!=-1)
+      openmx_core_mixing_restart(mixing_history,SCF_iter,SCF_MAX);
 
     /*************************************************************
      If there is a proper file, change parameters controlling the
      SCF iteration, based on keywords described in the file.
     **************************************************************/
 
-    Read_SCF_keywords();
+    Read_SCF_keywords(mix);
     if (Cnt_switch==0) SCF_MAX = DFTSCF_loop + exx_inner_start;
     po = OpenMX_ScfPrecisionStop(&scf_precision, SCF_iter, SCF_MAX, po, mpi_comm_level1);
 
@@ -3478,10 +3475,10 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   */
 
   /****************************************************
-     set Pulay_SCF = Pulay_SCF_original in anycase
+     Restore the configured Pulay start for the next cycle
   ****************************************************/
 
-  Pulay_SCF = Pulay_SCF_original;
+  mix->pulay_start = mix->configured_start;
 
   /****************************************************
      if the SCF iteration did not converge,
@@ -4100,7 +4097,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   return time0;
 }
 
-void Read_SCF_keywords()
+static void Read_SCF_keywords(OpenMXMixingSettings *mix)
 {
   int po,myid;
   char fname[YOUSO10];
@@ -4129,19 +4126,19 @@ void Read_SCF_keywords()
 
       /* scf.Min.Mixing.Weight */
 
-      input_double("scf.Min.Mixing.Weight",&Min_Mixing_weight, Min_Mixing_weight);
+      input_double("scf.Min.Mixing.Weight",&mix->minimum_weight, mix->minimum_weight);
 
       /* scf.Max.Mixing.Weight */
 
-      input_double("scf.Max.Mixing.Weight",&Max_Mixing_weight, Max_Mixing_weight);
+      input_double("scf.Max.Mixing.Weight",&mix->maximum_weight, mix->maximum_weight);
 
       /* scf.Kerker.factor */
 
-      input_double("scf.Kerker.factor",&Kerker_factor, Kerker_factor);
+      input_double("scf.Kerker.factor",&mix->kerker_factor, mix->kerker_factor);
 
       /* scf.Mixing.StartPulay */
 
-      input_int("scf.Mixing.StartPulay",&Pulay_SCF, Pulay_SCF);
+      input_int("scf.Mixing.StartPulay",&mix->pulay_start, mix->pulay_start);
 
       /* scf.criterion */
 
@@ -4160,10 +4157,10 @@ void Read_SCF_keywords()
 
   if (po==1){
     MPI_Bcast(&DFTSCF_loop, 1, MPI_INT, Host_ID, mpi_comm_level1);
-    MPI_Bcast(&Min_Mixing_weight, 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
-    MPI_Bcast(&Max_Mixing_weight, 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
-    MPI_Bcast(&Kerker_factor, 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
-    MPI_Bcast(&Pulay_SCF, 1, MPI_INT, Host_ID, mpi_comm_level1);
+    MPI_Bcast(&mix->minimum_weight, 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
+    MPI_Bcast(&mix->maximum_weight, 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
+    MPI_Bcast(&mix->kerker_factor, 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
+    MPI_Bcast(&mix->pulay_start, 1, MPI_INT, Host_ID, mpi_comm_level1);
     MPI_Bcast(&SCF_Criterion, 1, MPI_DOUBLE, Host_ID, mpi_comm_level1);
   }
 }
