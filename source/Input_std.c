@@ -27,6 +27,7 @@
 #include "tran_prototypes.h"
 #include "openmx_exact_exchange.h"
 #include "openmx_wannier_rotation.h"
+#include "openmx_core_wannier.h"
 
 #define MAXBUF 4096
 #define Max_Num_WF_Projs 15
@@ -44,9 +45,8 @@ char *ToCapital(char *s);
 int divisible_cheker(int N);
 static void Set_In_First_Cell();
 /* hmweng */
-int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10], 
-                               int **tmp_Wannier_Pro_SelMat,
-                               double ***tmp_Wannier_Projector_Hybridize_Matrix);
+static int Analyze_Wannier_Projectors(int p, const char *ctmp,
+                                      const OpenMXWannierProjectors *projectors);
 int Input_std(char *file, OpenMXCoreContext *core)
 {
   int opened=0,parsed=0;
@@ -86,6 +86,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
   FILE *fp,*fp_check,*fp1;
   int i,j,k,itmp;
   int num_wannier_total_projectors;
+  OpenMXIoWannier *wannier=NULL;
   int l,mul; /* added by MJ */
   int po=0;  /* error count */
   double r_vec[40],r_vec2[20];
@@ -127,8 +128,6 @@ int Input_std(char *file, OpenMXCoreContext *core)
   int Calc_ABC_flag=0;                     /* calc.ABC.flag */
   int Band_kPathUnit=0;                    /* 1 when <Band.kpath.UnitCell is given */
   double Band_UnitCell[4][4]={{0.0}};      /* cell that the band, MO and NAO k-points refer to */
-  int Wannier_unit=0;                      /* Wannier.Initial.Projectors.Unit */
-  int Wannier_Output_kmesh=0;              /* Wannier.Output.kmesh */
   double CWF_disentangling_Erange_Bottom=0.0,CWF_disentangling_Erange_Top=0.0;
   int ESM_wall_switch=0;                   /* ESM.wall.switch */
   double ESM_buffer_range=0.0;             /* ESM.buffer.range */
@@ -4343,79 +4342,23 @@ int Input_std(char *file, OpenMXCoreContext *core)
        parameters on Wannier funtions by hmweng
   ****************************************************/
 
-  input_logical("Wannier.Func.Calc",&Wannier_Func_Calc,0); /* default=off */
-  input_logical("Wannier90.fileout",&Wannier90_fileout,0); /* default=off */
+  /* The Wannier.* keywords are settings of this calculation. The projector
+     lines below depend on the species and the cell and are read here. */
+  wannier=openmx_core_wannier_settings(core);
+  if (!openmx_io_read_wannier(input_keyword_files(),Band_disp_switch,wannier,
+                              myid==Host_ID ? stdout : NULL)) goto input_failed;
 
-  if (Wannier_Func_Calc){
+  if (wannier->enabled){
 
-    int **tmp_Wannier_Pro_SelMat;
-    double ***tmp_Wannier_Projector_Hybridize_Matrix;
+    int kinds=0;
+    OpenMXWannierProjectors projectors;
 
-    input_int("Wannier.Func.Num", &Wannier_Func_Num,0);
-    if (Wannier_Func_Num<1) goto input_failed;
-    Wannier_Num_Kinds_Projectors=0;
-    input_double("Wannier.Outer.Window.Bottom",&Wannier_Outer_Window_Bottom,(double)-10.0); /* eV */
-    input_double("Wannier.Outer.Window.Top",   &Wannier_Outer_Window_Top,(double)10.0);  /* eV */
-
-    input_double("Wannier.Inner.Window.Bottom",&Wannier_Inner_Window_Bottom,(double)0.0);   /* eV */
-    input_double("Wannier.Inner.Window.Top",   &Wannier_Inner_Window_Top,(double)0.0);   /* eV */
     /* ---start bbprasad--- */
     input_double("CWF.disentangling.Erange.Bottom",&CWF_disentangling_Erange_Bottom,(double)-1000.0); /* eV */
     input_double("CWF.disentangling.Erange.Top",&CWF_disentangling_Erange_Top,(double)0.0); /* eV */
     input_double("CWF.disentangling.smearing.kBT0",&CWF_disentangling_smearing_kBT0,(double)0.3); /* eV */
     input_double("CWF.disentangling.smearing.kBT1",&CWF_disentangling_smearing_kBT1,(double)0.3); /* eV */
     input_double("CWF.disentangling.smearing.bound",&CWF_disentangling_smearing_bound,(double)1.0e-12); /* a small constant */  
-    input_logical("Wannier.Initial.Guess",   &Wannier_Initial_Guess,1);         /* on|off */
-
-    if( (Wannier_Outer_Window_Top-Wannier_Outer_Window_Bottom)<=0.0 ){      
-
-      if (myid==Host_ID){
-        printf("Error:WF  The top of the OUTER window should be higher than the bottom.\n");
-      }
-
-      goto input_failed;
-    }
-
-    if( (Wannier_Inner_Window_Top-Wannier_Inner_Window_Bottom)<0.0){
-
-      if (myid==Host_ID){
-        printf("Error:WF  The top of the INNER window should be higher than the bottom.\n");
-      }
-
-      goto input_failed;
-    }
-
-    if ( 0.0<(Wannier_Inner_Window_Top-Wannier_Inner_Window_Bottom) ){
-
-      if( Wannier_Inner_Window_Bottom<Wannier_Outer_Window_Bottom 
-	  || Wannier_Inner_Window_Top>Wannier_Outer_Window_Top ){
-
-	if (myid==Host_ID){
-	  printf("Error:WF  INNER window (%10.5f,%10.5f) is not inside of OUTER window (%10.5f,%10.5f).\n",
-		 Wannier_Inner_Window_Bottom,Wannier_Inner_Window_Top,
-		 Wannier_Outer_Window_Bottom,Wannier_Outer_Window_Top);
-	}
-
-	goto input_failed;
-      }
-    }
-
-
-    if(fabs(Wannier_Inner_Window_Bottom-Wannier_Inner_Window_Top)<1e-6){
-
-      if (myid==Host_ID){
-        printf("Message:WF  The top and bottom of INNER window is the same.\n");
-        printf("Message:WF  We assume that you DO NOT want to use an inner window and no states will be frozen.\n");
-      }
-
-      Wannier_Inner_Window_Top=Wannier_Inner_Window_Bottom;
-    }
-
-    s_vec[0]="Ang";  s_vec[1]="AU";   s_vec[2]="FRAC";
-    i_vec[0]= 0;     i_vec[1]= 1;     i_vec[2]= 2;
-    input_string2int("Wannier.Initial.Projectors.Unit",
-		     &Wannier_unit,3,s_vec,i_vec);
-
 
     if ( (fp=input_find("<Wannier.Initial.Projectors")) != NULL ) {
 
@@ -4448,26 +4391,18 @@ int Input_std(char *file, OpenMXCoreContext *core)
 	  goto input_failed;
 	}
 
-	Wannier_Num_Kinds_Projectors = num_lines;     
+	kinds = num_lines;
       }
     }
 
-    if (Wannier_Initial_Guess && !Wannier_Num_Kinds_Projectors) goto input_failed;
-    Allocate_Arrays(8);  
+    if (wannier->initial_guess && !kinds) goto input_failed;
 
-    /* allocation of temporal arrays */
-    tmp_Wannier_Pro_SelMat=(int**)malloc(sizeof(int*)*Wannier_Num_Kinds_Projectors);
-    for(i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      tmp_Wannier_Pro_SelMat[i]=(int*)malloc(sizeof(int)*Max_Num_WF_Projs);
-      for(j=0;j<Max_Num_WF_Projs;j++){
-	tmp_Wannier_Pro_SelMat[i][j]=-1;
-      } 
-    }
-    tmp_Wannier_Projector_Hybridize_Matrix=(double***)malloc(sizeof(double**)*Wannier_Num_Kinds_Projectors);
-    for(i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      tmp_Wannier_Projector_Hybridize_Matrix[i]=(double**)malloc(sizeof(double*)*Max_Num_WF_Projs);
-      for(j=0;j<Max_Num_WF_Projs;j++){
-	tmp_Wannier_Projector_Hybridize_Matrix[i][j]=(double*)malloc(sizeof(double)*Max_Num_WF_Projs);
+    {
+      const OpenMXWannierShape shape={kinds,wannier->function_count,YOUSO10};
+      char error[256];
+      if (!openmx_core_wannier_projectors_allocate(core,&shape,&projectors,error,sizeof(error))){
+        if (myid==Host_ID) printf("Error:WF  %s\n",error);
+        goto input_failed;
       }
     }
 
@@ -4477,26 +4412,27 @@ int Input_std(char *file, OpenMXCoreContext *core)
 
       {
 	char ctmp[YOUSO10];
+        double euler[3];
 
-	for (i=0; i<Wannier_Num_Kinds_Projectors; i++){
+	for (i=0; i<kinds; i++){
 
 	  if (fscanf(fp,"%499s %lf %lf %lf  %lf %lf %lf  %lf %lf %lf",
 		 ctmp,
-		 &Wannier_Pos[i][1],
-		 &Wannier_Pos[i][2],
-		 &Wannier_Pos[i][3],
-		 &Wannier_Z_Direction[i][1], 
-		 &Wannier_Z_Direction[i][2], 
-		 &Wannier_Z_Direction[i][3], 
-		 &Wannier_X_Direction[i][1], 
-		 &Wannier_X_Direction[i][2], 
-		 &Wannier_X_Direction[i][3])!=10) goto input_failed;
+		 &projectors.position[i][1],
+		 &projectors.position[i][2],
+		 &projectors.position[i][3],
+		 &projectors.z_direction[i][1],
+		 &projectors.z_direction[i][2],
+		 &projectors.z_direction[i][3],
+		 &projectors.x_direction[i][1],
+		 &projectors.x_direction[i][2],
+		 &projectors.x_direction[i][3])!=10) goto input_failed;
 
-          int added=Analyze_Wannier_Projectors(i,ctmp,tmp_Wannier_Pro_SelMat,tmp_Wannier_Projector_Hybridize_Matrix);
-          if (added<0 || added>Wannier_Func_Num-num_wannier_total_projectors) goto input_failed;
+          int added=Analyze_Wannier_Projectors(i,ctmp,&projectors);
+          if (added<0 || added>wannier->function_count-num_wannier_total_projectors) goto input_failed;
           num_wannier_total_projectors+=added;
  
-	  if (Wannier_unit==2){
+	  if (wannier->projector_unit==2){
 
 	    /* adjust position of Wannier funtion within 0 to 1 */ 
 
@@ -4504,59 +4440,57 @@ int Input_std(char *file, OpenMXCoreContext *core)
 
 	      /*adjust it to -0.5 to 0.5 */
 
-              if (2<=level_stdout) printf(" %10.5f -> ",Wannier_Pos[i][k]);        
+              if (2<=level_stdout) printf(" %10.5f -> ",projectors.position[i][k]);
 
-	      if (!isfinite(Wannier_Pos[i][k]) || fabs(Wannier_Pos[i][k])>INT_MAX) goto input_failed;
-              itmp = (int)Wannier_Pos[i][k];
-	      if (1.0<Wannier_Pos[i][k]){
-		Wannier_Pos[i][k] = Wannier_Pos[i][k] - (double)itmp;
+	      if (!isfinite(projectors.position[i][k]) || fabs(projectors.position[i][k])>INT_MAX) goto input_failed;
+              itmp = (int)projectors.position[i][k];
+	      if (1.0<projectors.position[i][k]){
+		projectors.position[i][k] = projectors.position[i][k] - (double)itmp;
 	      }
-	      else if (Wannier_Pos[i][k]<0.0){
-		Wannier_Pos[i][k] = Wannier_Pos[i][k] + (double)(abs(itmp)+1);
+	      else if (projectors.position[i][k]<0.0){
+		projectors.position[i][k] = projectors.position[i][k] + (double)(abs(itmp)+1);
 	      }
 
-              if (2<=level_stdout)  printf(" %10.5f  ",Wannier_Pos[i][k]);
+              if (2<=level_stdout)  printf(" %10.5f  ",projectors.position[i][k]);
 	    }
           
 	    /* calculate Cartesian coordiantes */ 
 
-	    x = Wannier_Pos[i][1]*tv[1][1] + Wannier_Pos[i][2]*tv[2][1] + Wannier_Pos[i][3]*tv[3][1];
-	    y = Wannier_Pos[i][1]*tv[1][2] + Wannier_Pos[i][2]*tv[2][2] + Wannier_Pos[i][3]*tv[3][2];
-	    z = Wannier_Pos[i][1]*tv[1][3] + Wannier_Pos[i][2]*tv[2][3] + Wannier_Pos[i][3]*tv[3][3];
+	    x = projectors.position[i][1]*tv[1][1] + projectors.position[i][2]*tv[2][1] + projectors.position[i][3]*tv[3][1];
+	    y = projectors.position[i][1]*tv[1][2] + projectors.position[i][2]*tv[2][2] + projectors.position[i][3]*tv[3][2];
+	    z = projectors.position[i][1]*tv[1][3] + projectors.position[i][2]*tv[2][3] + projectors.position[i][3]*tv[3][3];
 
-	    Wannier_Pos[i][1] = x;
-	    Wannier_Pos[i][2] = y;
-	    Wannier_Pos[i][3] = z;
+	    projectors.position[i][1] = x;
+	    projectors.position[i][2] = y;
+	    projectors.position[i][3] = z;
 
 	  }
 
-	  if(Wannier_unit==0){ 
+	  if(wannier->projector_unit==0){
 
 	    /* transfer the unit to AU since all the atomic site are experessed in AU */
 
-	    Wannier_Pos[i][1]=Wannier_Pos[i][1]/BohrR;
-	    Wannier_Pos[i][2]=Wannier_Pos[i][2]/BohrR;
-	    Wannier_Pos[i][3]=Wannier_Pos[i][3]/BohrR;
+	    projectors.position[i][1]=projectors.position[i][1]/BohrR;
+	    projectors.position[i][2]=projectors.position[i][2]/BohrR;
+	    projectors.position[i][3]=projectors.position[i][3]/BohrR;
 	  }
 
           if (myid==Host_ID){
 	    printf("Projector Center(Ang.): (%10.5f, %10.5f, %10.5f)\n",
-                    Wannier_Pos[i][1]*BohrR,
-                    Wannier_Pos[i][2]*BohrR,
-                    Wannier_Pos[i][3]*BohrR);
+                    projectors.position[i][1]*BohrR,
+                    projectors.position[i][2]*BohrR,
+                    projectors.position[i][3]*BohrR);
 	  }
 
 	  /* hmweng */        
        
-	  if (!openmx_wannier_angles(Wannier_Z_Direction[i][1],
-                                   Wannier_Z_Direction[i][2],
-                                   Wannier_Z_Direction[i][3],
-				   Wannier_X_Direction[i][1],
-                                   Wannier_X_Direction[i][2],
-                                   Wannier_X_Direction[i][3],
-				   &Wannier_Euler_Rotation_Angle[i][0],
-				   &Wannier_Euler_Rotation_Angle[i][1],
-				   &Wannier_Euler_Rotation_Angle[i][2])) {
+	  if (!openmx_wannier_angles(projectors.z_direction[i][1],
+                                   projectors.z_direction[i][2],
+                                   projectors.z_direction[i][3],
+				   projectors.x_direction[i][1],
+                                   projectors.x_direction[i][2],
+                                   projectors.x_direction[i][3],
+				   &euler[0],&euler[1],&euler[2])) {
             if (myid==Host_ID) fprintf(stderr,"Invalid Wannier axes for projector %d.\n",i);
             goto input_failed;
           }
@@ -4568,17 +4502,15 @@ int Input_std(char *file, OpenMXCoreContext *core)
             double tmpRotMat[7][7];
             int jmp, jm; 
 
-	    if(Wannier_NumL_Pro[i][k]!=0){  /* if this l component is involved */
+	    if(projectors.count_l[i][k]!=0){  /* if this l component is involved */
 
-	      if (!openmx_wannier_rotation(Wannier_Euler_Rotation_Angle[i][0],
-				    Wannier_Euler_Rotation_Angle[i][1],
-				    Wannier_Euler_Rotation_Angle[i][2],
+	      if (!openmx_wannier_rotation(euler[0],euler[1],euler[2],
 				    k, tmpRotMat)) goto input_failed;
 
 	      for(jmp=0;jmp<2*k+1;jmp++){
 		for(jm=0;jm<2*k+1;jm++){
 
-		  Wannier_RotMat_for_Real_Func[i][k][jmp][jm]=tmpRotMat[jmp][jm]; 
+		  projectors.rotation[i][k][jmp][jm]=tmpRotMat[jmp][jm];
 		}
 	      } 
 	    }
@@ -4588,109 +4520,31 @@ int Input_std(char *file, OpenMXCoreContext *core)
       }
     }
 
-    if (num_wannier_total_projectors!=Wannier_Func_Num && Wannier_Initial_Guess==1){
+    if (num_wannier_total_projectors!=wannier->function_count && wannier->initial_guess==1){
 
       if (myid==Host_ID){
 	printf("Error:WF  The number (%d) of projectors is not same as that (%d) of Wannier functions\n",
-	       num_wannier_total_projectors,Wannier_Func_Num);
+	       num_wannier_total_projectors,wannier->function_count);
       }
 
       goto input_failed;
     }
-  
-    { /* for each kind of projectors, find the selection matrix which can tell the position of
-	 projectors among the envolved basis set.
-	 For example,  
-	 if projector(s) is(are) definded as dxy, which means the envolved basis set is local d
-	 orbitals, the projector is dxy which is in the third one arranged in the following order:
-	 dz2 --> 0, dx2-y2 --> 1, dxy -->2, dxz --> 3, dyz -->4.
-	 if projectors are defined as sp2, which means the envolved basis set are local s and p
-	 orbitals, the used local orbitals are s, px, py, this seletion matrix will have the values
-	 like:
-	 s --> 0, px -->1, py --> 2  (pz is in the basis set, but will not be selected in
-	 the final Amn matrix)
-      */
 
-      Allocate_Arrays(9);
+    /* each Wannier function starts at the centre of the projector line defining it */
 
-      j=0;
+    j=0;
 
-      for(i=0; i<Wannier_Num_Kinds_Projectors; i++){
-
-	for(k=0; k<Wannier_Num_Pro[i]; k++){
-	  Wannier_Select_Matrix[i][k] = tmp_Wannier_Pro_SelMat[i][k];
-	}
-
-	for(k=0;k<Wannier_Num_Pro[i];k++){
-	  for(l=0;l<Wannier_Num_Pro[i];l++){
-	    Wannier_Projector_Hybridize_Matrix[i][k][l] = tmp_Wannier_Projector_Hybridize_Matrix[i][k][l];
-	  }
-	}
-      
-
-	for(k=0;k<Wannier_Num_Pro[i];k++){
-	  if (j>=Wannier_Func_Num) goto input_failed;
-          Wannier_Guide[0][j]=Wannier_Pos[i][1];
-	  Wannier_Guide[1][j]=Wannier_Pos[i][2];   
-	  Wannier_Guide[2][j]=Wannier_Pos[i][3];
-	  j++;
-	}
-
-      } /*for each kind of projector*/
-    }
-
-    i_vec2[0]=4; i_vec2[1]=4; i_vec2[2]=4;
-    input_intv("Wannier.Kgrid",3,i_vec,i_vec2);
-    Wannier_grid1 = i_vec[0];
-    Wannier_grid2 = i_vec[1];
-    Wannier_grid3 = i_vec[2];
-
-    input_int("Wannier.MaxShells", &Wannier_MaxShells,12);
-    input_int("Wannier.Minimizing.Max.Steps", &Wannier_Minimizing_Max_Steps,200);
-
-    input_logical("Wannier.Interpolated.Bands", &Wannier_Draw_Int_Bands,0);
-
-    if (Wannier_Draw_Int_Bands){
-      if (!Band_disp_switch){
-
-        if (myid==Host_ID){
-  	  printf("Error:WF You are requiring for plotting the interpolated bands but without turn on key word Band.dispersion.\n");
-	}
-        goto input_failed;
-
+    for(i=0; i<kinds; i++){
+      for(k=0;k<projectors.count[i];k++){
+	if (j>=wannier->function_count) goto input_failed;
+        projectors.guide[0][j]=projectors.position[i][1];
+	projectors.guide[1][j]=projectors.position[i][2];
+	projectors.guide[2][j]=projectors.position[i][3];
+	j++;
       }
-    } 
-
-    input_logical("Wannier.Function.Plot", &Wannier_Draw_MLWF,0);
-
-    i_vec2[0]=0;  i_vec2[1]=0;  i_vec2[2]=0;
-    input_intv("Wannier.Function.Plot.SuperCells",3,Wannier_Plot_SuperCells,i_vec2);
-
-    if (     Wannier_grid1<(2*Wannier_Plot_SuperCells[0]+1)
-          || Wannier_grid2<(2*Wannier_Plot_SuperCells[1]+1)
-          || Wannier_grid3<(2*Wannier_Plot_SuperCells[2]+1)){
-
-        if (myid==Host_ID){
-  	  printf("Error:WF, the following condition should be satisfied\n");
-  	  printf("    (2*Wannier.Function.Plot.SuperCells+1)<=Wannier.Kgrid\n");
-
-	}
-        goto input_failed;
     }
 
-    input_double("Wannier.Dis.Mixing.Para",&Wannier_Dis_Mixing_Para,(double)0.5);
-    input_double("Wannier.Dis.Conv.Criterion",&Wannier_Dis_Conv_Criterion,(double)1e-8); 
-    input_int("Wannier.Dis.SCF.Max.Steps",&Wannier_Dis_SCF_Max_Steps, 200);
-    input_int("Wannier.Minimizing.Scheme",&Wannier_Min_Scheme, 0);
-    input_double("Wannier.Minimizing.StepLength",&Wannier_Min_StepLength,(double)2.0); 
-    input_int("Wannier.Minimizing.Secant.Steps",&Wannier_Min_Secant_Steps, 5);
-    input_double("Wannier.Minimizing.Secant.StepLength",&Wannier_Min_Secant_StepLength, (double)2.0);
-    input_double("Wannier.Minimizing.Conv.Criterion",&Wannier_Min_Conv_Criterion, (double)1e-8);
-    input_logical("Wannier.Output.kmesh",&Wannier_Output_kmesh, 0);
-
-    input_logical("Wannier.Readin.Overlap.Matrix",&Wannier_Readin_Overlap_Matrix,0);
-
-    if (Wannier_Readin_Overlap_Matrix==1){
+    if (wannier->read_overlap){
       sprintf(file_check,"%s%s.mmn",filepath,filename);
       if ((fp_check = fopen(file_check,"r")) != NULL){
 	fclose(fp_check);
@@ -4702,38 +4556,11 @@ int Input_std(char *file, OpenMXCoreContext *core)
 
 	goto input_failed;
       }
+
+      scf_control->max_iterations=1;
     }
 
-    if (Wannier_Readin_Overlap_Matrix==0) 
-      Wannier_Output_Overlap_Matrix = 1;
-    else  
-      Wannier_Output_Overlap_Matrix = 0;
-
-    Wannier_Readin_Projection_Matrix = 0;
-
-    if (Wannier_Initial_Guess==1)
-      Wannier_Output_Projection_Matrix = 1;
-    else 
-      Wannier_Output_Projection_Matrix = 0;
-
-    if(Wannier_Readin_Overlap_Matrix==1) scf_control->max_iterations=1;
-
-    /* freeing of temporal arrays */
-
-    for(i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      free(tmp_Wannier_Pro_SelMat[i]);
-    }
-    free(tmp_Wannier_Pro_SelMat);
-
-    for(i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      for(j=0;j<Max_Num_WF_Projs;j++){
-	free(tmp_Wannier_Projector_Hybridize_Matrix[i][j]);
-      }
-      free(tmp_Wannier_Projector_Hybridize_Matrix[i]);
-    }
-    free(tmp_Wannier_Projector_Hybridize_Matrix);
-
-  } /* if(Wannier_Func_Calc) */
+  } /* if (wannier->enabled) */
 
   /****************************************************
            parameters for cell optimizaiton 
@@ -4903,7 +4730,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
     /* these solve the Hamiltonian of the neighbour list again, which has
        no exchange matrix, or decompose an energy without the exact exchange */
     if (HS_fileout!=0)                conflict[conflicts++] = "HS.fileout";
-    if (Wannier_Func_Calc!=0)         conflict[conflicts++] = "Wannier.Func.Calc";
+    if (wannier->enabled!=0)          conflict[conflicts++] = "Wannier.Func.Calc";
     if (unfold_electronic_band!=0)    conflict[conflicts++] = "Unfolding.Electronic.Band";
     if (Polarization_ABC_flag!=0)     conflict[conflicts++] = "scf.Polarization.ABC";
     if (CWF_Calc!=0)                  conflict[conflicts++] = "CWF.Calc";
@@ -5322,9 +5149,8 @@ static void Set_In_First_Cell()
 
 
 
-int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10], 
-                               int **tmp_Wannier_Pro_SelMat,
-                               double ***tmp_Wannier_Projector_Hybridize_Matrix)
+static int Analyze_Wannier_Projectors(int p, const char *ctmp,
+                                      const OpenMXWannierProjectors *projectors)
 {
   /*******************************************
    list of supported projectors:
@@ -5344,6 +5170,8 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
    The number should be less than Max_Num_WF_Projs.
   *******************************************/
 
+  /* number of the orbital combinations defined below */
+  const int num_templates=24;
   int i,po,ip,num,L,j,k,po_ok;
   /* Here 100 means the all the posibilitty of combination of initial
      guess. Total number of initial guess orbital should smaller than 100. */
@@ -5366,16 +5194,16 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
   const char *sep=strchr(ctmp,'-');
   if (!sep || sep==ctmp || !sep[1]) return -1;
   const size_t species_len=(size_t)(sep-ctmp);
-  if (species_len>=YOUSO10 || strlen(sep+1)>=YOUSO10) return -1;
-  memcpy(Wannier_ProSpeName[p],ctmp,species_len);
-  Wannier_ProSpeName[p][species_len]='\0';
-  strcpy(Wannier_ProName[p],sep+1);
+  if (species_len>=projectors->text_capacity || strlen(sep+1)>=projectors->text_capacity) return -1;
+  memcpy(projectors->species_name[p],ctmp,species_len);
+  projectors->species_name[p][species_len]='\0';
+  strcpy(projectors->name[p],sep+1);
 
   if (myid==Host_ID){  
-    printf("Projector name %s, orbitals %s.\n",Wannier_ProSpeName[p],Wannier_ProName[p]);
+    printf("Projector name %s, orbitals %s.\n",projectors->species_name[p],projectors->name[p]);
   }
 
-  /* check whether Wannier_ProSpeName is found in SpeBasisName or not */
+  /* check whether the species of the projector is found in SpeName or not */
 
   po = 0;
   for (i=0; i<SpeciesNum; i++){
@@ -5384,9 +5212,9 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
     if (myid==Host_ID) printf("i=%2d %s\n",i,SpeName[i]);
     */
 
-    if (strcmp(Wannier_ProSpeName[p],SpeName[i])==0){
+    if (strcmp(projectors->species_name[p],SpeName[i])==0){
       po = 1;
-      WannierPro2SpeciesNum[p] = i;
+      projectors->species[p] = i;
 
       /* check the multiple basis specification of the same angular moment */
 
@@ -5423,7 +5251,7 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
       if (po_ok==0){
 	if (myid==Host_ID){
 	  printf("Could not assign the multiple projector for the same angular part of '%s'\n",
-		 Wannier_ProSpeName[p]);
+		 projectors->species_name[p]);
 	  printf("The following specification can be allowed:\n");
 	  printf("   s1, s1p1, s1p1d1, or s1p1d1f1\n");
 	}
@@ -5436,16 +5264,14 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
 
   if (po==0){
     if (myid==Host_ID){
-      printf("could not find %s among species\n",Wannier_ProSpeName[p]);
+      printf("could not find %s among species\n",projectors->species_name[p]);
     }
     return -1;
   }
 
   /* find the number of projectors */
 
-  Num_Wannier_Template_Projectors = 24;
-
-  for (i=0; i<Num_Wannier_Template_Projectors; i++){
+  for (i=0; i<num_templates; i++){
     for (L=0; L<=3; L++){
       NumL[i][L] = 0;  
     }
@@ -5738,18 +5564,16 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
   po = 0;  
   i = 0;
   do {
-    if (strcmp(Name_Wannier_Projectors[i],Wannier_ProName[p])==0){
+    if (strcmp(Name_Wannier_Projectors[i],projectors->name[p])==0){
       po = 1;
       num = Num_Projectors[i];
 
-      Wannier_ProName2Num[p]=i;
+      projectors->count[p]  = Num_Projectors[i];
 
-      Wannier_Num_Pro[p]  = Num_Projectors[i];
-
-      Wannier_NumL_Pro[p][0] = NumL[i][0];
-      Wannier_NumL_Pro[p][1] = NumL[i][1];
-      Wannier_NumL_Pro[p][2] = NumL[i][2];
-      Wannier_NumL_Pro[p][3] = NumL[i][3];
+      projectors->count_l[p][0] = NumL[i][0];
+      projectors->count_l[p][1] = NumL[i][1];
+      projectors->count_l[p][2] = NumL[i][2];
+      projectors->count_l[p][3] = NumL[i][3];
 
       /* for each kind of projectors, find the selection matrix which can tell the position of
 	 projectors among the envolved basis set.
@@ -5765,19 +5589,19 @@ int Analyze_Wannier_Projectors(int p, char ctmp[YOUSO10],
       */
 
       for(j=0;j<num;j++){
-	tmp_Wannier_Pro_SelMat[p][j]=SelMat[i][j];
+	projectors->select[p][j]=SelMat[i][j];
 	for(k=0;k<num;k++){
-	  tmp_Wannier_Projector_Hybridize_Matrix[p][j][k]=HybridMat[i][j][k];
+	  projectors->hybridize[p][j][k]=HybridMat[i][j][k];
 	}
       }
     }
     i++;
-  } while(po==0 && i<Num_Wannier_Template_Projectors);
+  } while(po==0 && i<num_templates);
 
   if (po==0){
 
     if (myid==Host_ID){  
-      printf("Error:WF could not find %s among defined projectors\n",Wannier_ProName[p]);
+      printf("Error:WF could not find %s among defined projectors\n",projectors->name[p]);
     }
 
     return -1;

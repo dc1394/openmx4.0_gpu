@@ -213,23 +213,6 @@ void init_alloc_first()
   alloc_first[23] = 1;
 
   /***********************************************
-   Generating_MP_Special_Kpt.c.
-
-   Wannier_ProSpeName
-   Wannier_ProName
-   Wannier_Pos
-   Wannier_X_Direction
-   Wannier_Z_Direction
-  ***********************************************/
-  alloc_first[24] = 1;
-
-  /***********************************************
-   Wannier_Select_Matrix
-   Wannier_Projector_Hybridize_Matrix
-  ***********************************************/
-  alloc_first[25] = 1;
-
-  /***********************************************
    Index_Snd_Grid_A2B
    Index_Rcv_Grid_A2B
   ***********************************************/

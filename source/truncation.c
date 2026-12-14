@@ -287,36 +287,6 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
 
 
 
-  if (Wannier90_fileout==7 || Wannier90_fileout==8){
-
-    ct_AN = 1;
-    ID = G2ID[ct_AN];
-    printf("FFF1 myid=%2d Wannier90_fileout=%2d ct_AN=%2d ID=%2d\n",
-            myid,Wannier90_fileout,ct_AN,ID);
-
-    MPI_Finalize();
-    exit(0);
-  }  
-
-
-      /*
-  if (Wannier90_fileout==7 || Wannier90_fileout==8){
-    printf("GGG1 Wannier90_fileout=%2d\n",Wannier90_fileout); 
-
-    int tmp=myid+1;
-    MPI_Bcast(&tmp, 1, MPI_INT, 0, mpi_comm_level1);
-    printf("WWW1 %2d %2d\n",Wannier90_fileout,tmp);
-    MPI_Finalize();
-    exit(0);
-
-    printf("FFF1 Wannier90_fileout=%2d ct_AN=%2d ID=%2d\n",Wannier90_fileout,ct_AN,ID);
-
-    MPI_Bcast(&FNAN[ct_AN], 1, MPI_INT, ID, mpi_comm_level1);
-
-    MPI_Finalize();
-    exit(0);
-  }  
-      */
 
 
 
@@ -1632,29 +1602,6 @@ void Trn_System(int MD_iter, int CpyCell, int TCpyCell)
   }
 
 
-  /*
-  if (Wannier90_fileout==7 || Wannier90_fileout==8){
-    printf("GGG1 Wannier90_fileout=%2d\n",Wannier90_fileout);
-
-    int tmp=myid+1;
-    MPI_Bcast(&FNAN[1], 1, MPI_INT, 0, mpi_comm_level1);
-    printf("WWW1 %2d %2d\n",Wannier90_fileout,tmp);
-    MPI_Finalize();
-    exit(0);
-  }
-  */
-
-
-  if (Wannier90_fileout==7 || Wannier90_fileout==8){
-    printf("GGG1 Wannier90_fileout=%2d\n",Wannier90_fileout);
-
-    ct_AN = 1;
-    ID = G2ID[ct_AN];
-    printf("FFF1 Wannier90_fileout=%2d ct_AN=%2d ID=%2d\n",Wannier90_fileout,ct_AN,ID);
-    MPI_Bcast(&FNAN[ct_AN], 1, MPI_INT, ID, mpi_comm_level1);
-    MPI_Finalize();
-    exit(0);
-  }
 
 
 

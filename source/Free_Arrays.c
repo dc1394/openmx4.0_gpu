@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <complex.h>
 #include "openmx_common.h"
+#include "openmx_core_wannier.h"
 #include "openmx_core_poles.h"
 #include "openmx_core_neutral_grid.h"
 #include "openmx_core_neutral_grid_metadata.h"
@@ -1462,87 +1463,8 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
     free(Band_kname);
   }
 
-  /* hmweng */
-  /* Those arrays were allocated in Allocate_Array(9). */ 
-
-  if (alloc_first[25]==0){
-
-    for(i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      free(Wannier_Select_Matrix[i]);
-    }
-    free(Wannier_Select_Matrix);
-
-    for(i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      for(j=0;j<Wannier_Num_Pro[i];j++){
-	free(Wannier_Projector_Hybridize_Matrix[i][j]);
-      }
-      free(Wannier_Projector_Hybridize_Matrix[i]);
-    }
-    free(Wannier_Projector_Hybridize_Matrix);
-  }
-
-  /* hmweng */
-  /* Those arrays were allocated in Allocate_Array(8). */ 
-
-  if (alloc_first[24]==0){
-
-    for (i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      free(Wannier_ProSpeName[i]);
-    }  
-    free(Wannier_ProSpeName);
-
-    for (i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      free(Wannier_ProName[i]);
-    }  
-    free(Wannier_ProName);
-
-    for (i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      free(Wannier_Pos[i]);
-    }
-    free(Wannier_Pos);
-
-    for (i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      free(Wannier_X_Direction[i]);
-    }
-    free(Wannier_X_Direction);
-
-    for (i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      free(Wannier_Z_Direction[i]);
-    }
-    free(Wannier_Z_Direction);
-
-    free(Wannier_Num_Pro);
-
-    for (i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      free(Wannier_NumL_Pro[i]);
-    }
-    free(Wannier_NumL_Pro);
-
-    free(WannierPro2SpeciesNum);
-
-    for(i=0;i<3;i++){
-      free(Wannier_Guide[i]);
-    }
-    free(Wannier_Guide);
-
-    for (i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      free(Wannier_Euler_Rotation_Angle[i]);
-    } 
-    free(Wannier_Euler_Rotation_Angle);
-
-    for (i=0; i<Wannier_Num_Kinds_Projectors; i++){
-      for(j=0; j<4; j++){
-	for(l=0; l<2*j+1; l++){
-	  free(Wannier_RotMat_for_Real_Func[i][j][l]);
-	}
-	free(Wannier_RotMat_for_Real_Func[i][j]);
-      }
-      free(Wannier_RotMat_for_Real_Func[i]);
-    }
-    free(Wannier_RotMat_for_Real_Func);
-      
-    free(Wannier_ProName2Num);
-  }
+  /* projector tables of <Wannier.Initial.Projectors */
+  openmx_core_wannier_projectors_release(core);
 
   /* Allocation_Arrays(11) */ /* NBO by T.Ohwaki */
 

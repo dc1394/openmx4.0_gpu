@@ -11,6 +11,7 @@
 #include "vna_matrix_compat.hpp"
 #include "electronic_matrix_compat.hpp"
 #include "local_basis_compat.hpp"
+#include "wannier_projectors.hpp"
 #include "native_resources.hpp"
 #include <openmx_core_mixing.h>
 #include <openmx/scf/gram.hpp>
@@ -85,6 +86,8 @@ struct OpenMXCoreContext {
   OpenMXEgacLayout egac_layout{};
   OpenMXScfMuHistory mu_history{};
   OpenMXCWFGrids cwf_grids{};
+  OpenMXIoWannier wannier_settings{};
+  std::unique_ptr<openmx::core::compat::WannierProjectorsOwner> wannier_projectors;
   openmx::core::CwfObservables cwf_observables;
   NativeResourceGroups native_resources;
 };

@@ -47,3 +47,8 @@ add_executable(openmx_io_optimization_tests test_optimization.cpp)
 target_link_libraries(openmx_io_optimization_tests PRIVATE OpenMX::io)
 add_test(NAME io-optimization COMMAND openmx_io_optimization_tests)
 set_tests_properties(io-optimization PROPERTIES LABELS "unit;io" TIMEOUT 30)
+
+add_executable(openmx_io_wannier_tests test_wannier.cpp)
+target_link_libraries(openmx_io_wannier_tests PRIVATE OpenMX::io)
+add_test(NAME io-wannier COMMAND openmx_io_wannier_tests)
+set_tests_properties(io-wannier PROPERTIES LABELS "unit;io" TIMEOUT 30)

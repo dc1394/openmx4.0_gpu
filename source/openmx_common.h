@@ -2402,52 +2402,14 @@ extern dcomplex ****GD_EGAC,****GA_EGAC,***Sigma_EGAC;
 extern dcomplex **fGD_EGAC;
 extern int MPI_spawn_flag;
 
-/* Wannier funtions by hmweng */
-
-extern int Wannier_Func_Calc;
-extern int Wannier_Func_Num;
-extern double Wannier_Outer_Window_Bottom;
-extern double Wannier_Outer_Window_Top;
-extern double Wannier_Inner_Window_Bottom;
-extern double Wannier_Inner_Window_Top;
-extern int Wannier_Initial_Guess;
-extern int Wannier_Num_Kinds_Projectors;
-extern int Num_Wannier_Template_Projectors;
-extern int Wannier_grid1,Wannier_grid2,Wannier_grid3;
-extern int Wannier_MaxShells;
-extern int Wannier_Minimizing_Max_Steps;
-extern char **Wannier_ProSpeName;
-extern char **Wannier_ProName;
-extern double **Wannier_Pos, **Wannier_Guide;
-extern double **Wannier_X_Direction;
-extern double **Wannier_Z_Direction;
-extern int *Wannier_Num_Pro, *Wannier_ProName2Num;
-extern int **Wannier_NumL_Pro;
-extern int *WannierPro2SpeciesNum;
-extern int Wannier_Draw_Int_Bands,Wannier_Draw_MLWF;
-extern int Wannier_Plot_SuperCells[3];
-extern double Wannier_Dis_Mixing_Para, Wannier_Dis_Conv_Criterion;
-extern int Wannier_Dis_SCF_Max_Steps;
-extern int Wannier_Min_Scheme, Wannier_Min_Secant_Steps;
-extern double Wannier_Min_StepLength, Wannier_Min_Secant_StepLength;
-extern double Wannier_Min_Conv_Criterion;
-extern int Wannier_Output_Overlap_Matrix, Wannier_Output_Projection_Matrix;
-extern int Wannier_Readin_Overlap_Matrix,Wannier_Readin_Projection_Matrix;
-
-extern double **Wannier_Euler_Rotation_Angle; /* for each ProSpe */
-extern double ****Wannier_RotMat_for_Real_Func; /* Rotation Matrix of real Orbitals for each kind of projectors */
-
-extern int **Wannier_Select_Matrix;
-extern double ***Wannier_Projector_Hybridize_Matrix;
+/* Wannier funtions by hmweng: the settings and the projector tables of a
+   calculation belong to its OpenMXCoreContext (openmx_core_wannier.h). */
 
 /* these will be deleted in future */
 extern double CWF_disentangling_smearing_kBT0;
 extern double CWF_disentangling_smearing_kBT1;
 extern double CWF_disentangling_smearing_bound;
 /* these will be deleted in future */
-
-/* For interface with Wannier90 */
-extern int Wannier90_fileout;
 
 /*-------------------------------------------------------------Wannier*/
 

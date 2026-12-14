@@ -80,17 +80,17 @@ python3 tools/check_backend_drift.py
 `source/` と `source/backends/hip/src/` に同名の C ファイルがあれば失敗します。
 `tests/test_unified_build.py` で両ビルドが共有元を参照していることも確認します。
 
-## 現状（2026-12-14、`b8fa72e3` の後、入力解析だけが使う設定変数を局所化し、配列要素の読み取りを数えた時点）
+## 現状（2026-12-14、`b8fa72e3` の後、最局在ワニエ関数の入力を計算ごとの所有に移した時点）
 
 共通ソースをビルドごとに集計しているため、両列の数値は合算しません。
 
 | 項目 | CUDA | HIP |
 | --- | ---: | ---: |
 | 解析した C 翻訳単位 / 関数 | 296 / 3,943 | 295 / 4,189 |
-| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 813 | 813 |
-| うち、どこかの関数が参照するもの | 804 | 804 |
-| うち、どこかの関数が書くもの（直接または中身） | 634 | 634 |
-| (関数, オブジェクト) の組 | 11,995 | 12,052 |
+| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 769 | 769 |
+| うち、どこかの関数が参照するもの | 760 | 760 |
+| うち、どこかの関数が書くもの（直接または中身） | 609 | 609 |
+| (関数, オブジェクト) の組 | 11,850 | 11,907 |
 | 共通ヘッダー外で外部リンケージを持つ定義 | 216 | 216 |
 | ファイルスコープ `static` | 343 | 329 |
 | 関数内 `static` | 141 | 140 |
@@ -520,23 +520,23 @@ hopping要素20/44組の不一致と以前のDIIS反復数差は保持してい�
 CWF分解値・hoppingの再現性と以前のDIIS反復数差は解決済みとは扱いません。
 
 CUDA の C 翻訳単位で最も多くの関数が参照するのは `mpi_comm_level1`（613 関数、156 翻訳単位）、
-`WhatSpecies`（536）、`natn`（395）です。関数側では `Free_Arrays.c` の `array0`（379 オブジェクト）、
-`Input_std`（366）、`Allocate_Arrays_with_context`（182）、
-`DFT`（106）、`truncation`（103）が上位にあります。
+`WhatSpecies`（536）、`natn`（395）です。関数側では `Free_Arrays.c` の `array0`（364 オブジェクト）、
+`Input_std`（294）、`Allocate_Arrays_with_context`（166）、
+`DFT`（106）、`truncation`（102）が上位にあります。
 
 ## 書き手による分類
 
 | 分類 | 個数 | 意味と、所有権の行き先 |
 | --- | ---: | --- |
-| input-configuration | 220 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
-| allocated-array/contents-fixed | 276 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
+| input-configuration | 192 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
+| allocated-array/contents-fixed | 262 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
 | allocated-array/contents-mutable | 68 | 確保は確保側だが、中身を他のモジュールが書く（`Gxyz`、`FNAN`、`time_per_atom` など）。計算状態オブジェクト |
-| shared-mutable | 138 | 複数の翻訳単位が書く。個別に判断が要る。`filename` / `filepath`（60 翻訳単位から `sprintf` される作業バッファ）、`List_YOUSO`、`Matomnum` など |
+| shared-mutable | 136 | 複数の翻訳単位が書く。個別に判断が要る。`filename` / `filepath`（60 翻訳単位から `sprintf` される作業バッファ）、`List_YOUSO`、`Matomnum` など |
 | single-writer:*.c | 93 | 1 翻訳単位だけが書く。その翻訳単位の所有物にできる（`DFTD3vdW_init.c` 16、`DFT.c` 4 …） |
 | read-only | 9 | 解析対象の C からは書かれない。C++/CUDA 側か定数 |
 | unused | 9 | 解析した C の関数から参照されない。[利用一覧](GLOBAL_STATE_INVENTORY.md) で他のソースの参照も確認する |
 
-上位 2 分類（496 個、61%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
+上位 2 分類（454 個、59%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
 変えるだけで共通ヘッダーから外せます。移行作業の順序としては、この 2 分類を
 設定オブジェクトと構造表オブジェクトへ一括で移すのが、関数ごとの改修より少ない手数で
 最大の削減になります。
@@ -1222,3 +1222,53 @@ CPU 版（コンテナ）の 675 試験、CUDA 版の 680 試験、HIP 版のコ
 `MD_applied_pressure_flag`、`gtv`（各 4）、`Cell_Fixed_XYZ`（3）、`Slater_F2`、`Slater_F4`、`Slater_F6`、
 `Left_tv`、`Right_tv`（各 2）、`Atom_Weight`、`B_l`、`B_mul`、`B_spe`、`J`、`Slater_F0`、`U`、`lambda`（各 1）です。
 どの関数も参照しないオブジェクトと分類の個数は変わりません。基準とインベントリを再生成しました。
+
+## 最局在ワニエ関数の入力の所有（2026-12-14）
+
+最局在ワニエ関数（`Wannier.*` と `Wannier90.fileout`）の設定と初期射影子の表を共通大域から外し、
+計算ごとの `OpenMXCoreContext` が所有するようにしました。
+
+| 部分 | 移した先 |
+| --- | --- |
+| キーワードの読み取りと検査 | `modules/io` の `openmx_io_read_wannier`（`openmx/io/wannier.h`）。結果は `OpenMXIoWannier` に入る。既定値、値の検査、エラーと注記の文面は従来どおりで、MPI も BLAS も使わない |
+| 設定 | core の `openmx_core_wannier_settings(core)`。`Input_std()` が読み取りの結果を書き、`openmx.c`、`openmx_api.c`、`Runtest.c` と `Generate_Wannier()` が読む |
+| 初期射影子の表 | `openmx_core_wannier_projectors_allocate/get/release`。`Tensor` で確保し、行ポインタのビュー `OpenMXWannierProjectors` で C 側に貸す。`Free_Arrays()` と `openmx_core_finish` が解放する |
+
+`Input_std()` は射影子の行を数えてから表を確保し、行の解析、単位の換算、Euler 角から作る
+回転行列をこの表に書きます。`Allocate_Arrays()` の `case 8`、`case 9` と
+`alloc_first[24]`、`alloc_first[25]` は不要になりました。`Generate_Wannier()` は設定と表を core から受け取り、
+`Wannier()` と、射影・分離・補間・出力を受け持つ 7 関数へ引数で渡します。Wannier90 用の出力のときに
+分離の反復数を 0 にする処理は、`Wannier()` が持つ設定の写しに対して行います。
+
+除いた共通大域は 44 個です。内訳は設定が 28 個（`Wannier_Func_Calc`、`Wannier90_fileout`、
+エネルギー窓 4 個、k 点 3 個など）、射影子の表が 16 個（`Wannier_ProSpeName`、`Wannier_Pos`、
+`Wannier_RotMat_for_Real_Func`、`Wannier_Select_Matrix`、`Wannier_Projector_Hybridize_Matrix`、
+`Wannier_Guide` など）です。次のものは移さずに除きました。
+
+- `Wannier_Readin_Projection_Matrix` は常に 0 だったので、`.amn` を読み戻す分岐ごと除きました。
+- `Wannier_Output_Overlap_Matrix` と `Wannier_Output_Projection_Matrix` は、それぞれ
+  `Wannier.Readin.Overlap.Matrix` の否定と `Wannier.Initial.Guess` の写しでした。元の設定を直接使います。
+- `Wannier_ProName2Num` は書かれるだけでした。`Num_Wannier_Template_Projectors` は定数 24 で、
+  `Wannier_Euler_Rotation_Angle` は `Input_std()` の中だけで使う値なので、どちらも局所変数にしました。
+- Wannier90 用の出力のときに `Wannier()` が `Wannier_Minimizing_Max_Steps` を 0 にしていましたが、
+  その後に読む処理はありません（最小化の反復数は引数の値を使います）。代入を除きました。
+- `truncation.c` の `truncation()` と `Trn_System()` には、`Wannier90_fileout` が 7 か 8 のときに
+  途中経過を表示して終了するデバッグ用の分岐がありました。`Wannier90.fileout` は論理値のキーワードで
+  0 か 1 にしかならず、到達しないため除きました。
+
+共通ヘッダーのオブジェクトは 813 → 769、参照されるものは 804 → 760、書かれるものは 634 → 609、
+参照組は CUDA 11,995 → 11,850、HIP 12,052 → 11,907 です。両バックエンドで 166 組が消え、21 組が
+加わりました。加わった 21 組は、`truncation.c` の OpenMP 生成関数 3 個の連番がデバッグ分岐の削除で
+ずれたもので、参照するオブジェクトの集合は旧い番号の関数と同じです。分類は input-configuration が
+220 → 192、allocated-array/contents-fixed が 276 → 262、shared-mutable が 138 → 136 になりました。
+`tools/audit_common_globals.py` の宣言数は 817 → 773 です。
+
+io モジュール単体の試験 `io-wannier`（GCC と clang、AddressSanitizer と UBSan）と、core の
+`core-wannier-*` 7 件を加えました。CPU 版（コンテナ）は 683 試験すべてが通りました。CUDA 版は 688 試験のうち、
+AddressSanitizer の起動に失敗した 9 件（シャドウメモリーの配置 5 件、`sigaltstack` 4 件）を
+`setarch x86_64 -R` と `ASAN_OPTIONS=use_sigaltstack=0` で再実行し、すべて通りました。
+HIP 版のコンパイル検査と両方の監査ゲートも通っています。変更前の CPU 版と比べるため、
+Wannier 計算の入力 3 例（`work/wf_example/Si.dat`、非共線の `work/wf_example/GaAs_NC.dat`、
+Wannier90 用の出力をする `work/Si-Wannier90.dat`）を MPI 2 プロセスで実行しました。
+`.amn`、`.mmn`、`.eig`、`.win`、`.HWR`、補間したバンド、ワニエ関数の cube ファイルはバイト単位で同一で、
+標準出力と `.out` は時刻と所要時間の行だけが異なりました。

@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "openmx_common.h"
+#include "openmx_core_wannier.h"
 #include "openmx_atomic.h"
 #include "openmx_electronic.h"
 #include "openmx_local_basis.h"
@@ -233,7 +234,7 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
   ****************************************************/
 
   /* hmweng */
-  if(Wannier_Func_Calc){
+  if(openmx_core_wannier_settings(core)->enabled){
     if (myid==Host_ID) printf("Calling Generate_Wannier...\n");fflush(0);
 
     Generate_Wannier(argv[1],core);

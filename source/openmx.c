@@ -76,6 +76,7 @@
 #endif
 /*  end stat section */
 #include "openmx_common.h"
+#include "openmx_core_wannier.h"
 #include "openmx_env.h"
 #include "openmx_local_basis.h"
 #include "openmx_electronic.h"
@@ -897,7 +898,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
   ****************************************************/
 
   /* hmweng */
-  if(Wannier_Func_Calc){
+  if(openmx_core_wannier_settings(core)->enabled){
     if (myid==Host_ID) printf("Calling Generate_Wannier...\n");fflush(0);
 
     Generate_Wannier(argv[1],core);
