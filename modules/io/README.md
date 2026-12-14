@@ -138,6 +138,18 @@ fs と原子質量単位、Nosé–Hoover（NH）の両値は原子単位です�
 ほかのキーワードと同じくキーワードファイルのエラー数に数えます。種と単位胞に依存する
 `<Wannier.Initial.Projectors` ブロックは本体が読みます。
 
+## 分散力補正の設定
+
+`openmx/io/dispersion.h` の `openmx_io_read_dispersion` は `scf.dftD`、`version.dftD` と、補正を行う
+場合の `DFTD.*`、`DFTD3.damp` キーワード（単位、カットオフ、DFT-D2 の減衰と倍率、周期像を数える方向、
+DFT-D3 の減衰関数と係数、配位数のカットオフ）を `OpenMXIoDispersion` にまとめて読みます。
+既定値、読む順序、メッセージの文面は元の `Input_std()` と同じです。`DFTD.Unit` の既定は AU で、
+Ang のときは二つのカットオフを `OPENMX_IO_BOHR_RADIUS_ANGSTROM`（本体の `BohrR` と同じ値）で割って
+Bohr にします。`DFTD.scale6` は DFT-D2 の倍率と、DFT-D3 のときの s6 の両方に読みます。
+s8、sr6、a1、a2 の既定値は GGA-PBE 用か否かで変わるため、呼び出し側が選びます。
+`version.dftD` が 2 でも 3 でもないときは 0 を返し、ほかは 1 を返します。どちらでも出力を書きます。
+原子ごとの `<DFTD.periodicity` ブロックは本体が読みます。
+
 ## テスト
 
 - `io-geometry-restart` は 3 形式のバイト列と復元対象、破損した入力で状態が変わらないことを確認します。
@@ -146,6 +158,8 @@ fs と原子質量単位、Nosé–Hoover（NH）の両値は原子単位です�
 - `io-optimization` は MD と NEB の既定値、明示指定、異常入力を検査します。
 - `io-wannier` は計算しない場合と既定値、全項目の明示指定、内側の窓の注記、7 種類の矛盾した指定
   （うち 5 種類はメッセージの文面）、書式の誤りの数え方を検査します。
+- `io-dispersion` は補正をしない場合、DFT-D2 と DFT-D3（GGA-PBE 用とそれ以外、両方の減衰関数）の既定値、
+  Ang の換算を含む全項目の明示指定、不正な版の文面、書式の誤りの数え方を検査します。
 - `io-legacy`: 凍結した元の `Inputtools.c` との一致（戻り値、値、エラー数、標準出力に出た診断の文面）。
   大文字小文字、タブ区切り、コメント、値のない行、不正な整数・実数・論理値、接尾辞付きの整数、
   ベクトルの不足、CRLF、`fscanf` / `fgets` + `ungetc` によるブロック読み、入れ子とエラー数の引き継ぎ。

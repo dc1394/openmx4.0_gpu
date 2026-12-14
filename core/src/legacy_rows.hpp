@@ -67,4 +67,36 @@ template<class T> class Rows4 {
   std::vector<T*> rows_;
 };
 
+template<class T> class Rows5 {
+ public:
+  explicit Rows5(typename Tensor<T,5>::view_type view)
+    : outer_(view.extent(0)), second_(view.extent(0)*view.extent(1)),
+      third_(view.extent(0)*view.extent(1)*view.extent(2)),
+      rows_(view.extent(0)*view.extent(1)*view.extent(2)*view.extent(3)) {
+    for (std::size_t i = 0; i < view.extent(0); ++i) {
+      outer_[i] = second_.data()+i*view.extent(1);
+      for (std::size_t j = 0; j < view.extent(1); ++j) {
+        const auto pair = i*view.extent(1)+j;
+        second_[pair] = third_.data()+pair*view.extent(2);
+        for (std::size_t k = 0; k < view.extent(2); ++k) {
+          const auto block = pair*view.extent(2)+k;
+          third_[block] = rows_.data()+block*view.extent(3);
+          for (std::size_t l = 0; l < view.extent(3); ++l)
+            rows_[block*view.extent(3)+l] = &element(view,i,j,k,l,0);
+        }
+      }
+    }
+  }
+  T***** data() noexcept { return outer_.data(); }
+  Rows5(const Rows5&) = delete;
+  Rows5& operator=(const Rows5&) = delete;
+  Rows5(Rows5&&) = delete;
+  Rows5& operator=(Rows5&&) = delete;
+ private:
+  std::vector<T****> outer_;
+  std::vector<T***> second_;
+  std::vector<T**> third_;
+  std::vector<T*> rows_;
+};
+
 } // namespace openmx::core::compat

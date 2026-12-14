@@ -60,8 +60,9 @@ static void Calc_EXC_EH1(OpenMXSolverInvocation *scratch, const OpenMXAtomicView
                          double exx_alpha, double exx_omega);
 static void Calc_Edc(double ECE[]);
 static double Calc_Ehub(const OpenMXLocalBasisViews *local_basis);   /* --- added by MJ  */
-static double Calc_EdftD();  /* added by okuno */
-static double Calc_EdftD3(OpenMXSolverInvocation *scratch); /* added by Ellner */
+static double Calc_EdftD(const OpenMXIoDispersion *settings, const OpenMXDispersionTables *d2);  /* added by okuno */
+static double Calc_EdftD3(OpenMXSolverInvocation *scratch, const OpenMXIoDispersion *settings,
+                          const OpenMXDispersionTables *d3); /* added by Ellner */
 static void EH0_TwoCenter(const OpenMXNeutralGridTables *tables,const OpenMXNeutralGridMetadataView *metadata,const OpenMXAtomicViews *atomic, int Gc_AN, int h_AN, double VH0ij[4]);
 static void EH0_TwoCenter_at_Cutoff(OpenMXSolverInvocation *scratch,const OpenMXNeutralGridTables *tables,const OpenMXNeutralGridMetadataView *metadata, const OpenMXAtomicViews *atomic, int wan1, int wan2, double VH0ij[4]);
 static void Energy_Decomposition(const OpenMXBandEnergies *energies, double ECE[], const OpenMXElectronicViews *electronic);
@@ -361,9 +362,11 @@ static void Total_Energy_owned(OpenMXSolverInvocation *scratch, OpenMXCoreContex
   *********************************************************/
 
   if (F_dftD_flag==1){
-    if(dftD_switch==1){
-      if(version_dftD==2) ECE[13] = Calc_EdftD(); 
-      if(version_dftD==3) ECE[13] = Calc_EdftD3(scratch);
+    const OpenMXIoDispersion *dispersion=openmx_core_dispersion_settings(core);
+    const OpenMXDispersionTables *tables=openmx_core_dispersion_tables(core);
+    if(dispersion->enabled==1){
+      if(dispersion->version==2) ECE[13] = Calc_EdftD(dispersion,tables);
+      if(dispersion->version==3) ECE[13] = Calc_EdftD3(scratch,dispersion,tables);
     }
     else ECE[13] = 0.0;
   }
@@ -3532,7 +3535,7 @@ double Calc_Ehub(const OpenMXLocalBasisViews *local_basis)
 
 
 /* okuno */
-double Calc_EdftD()
+double Calc_EdftD(const OpenMXIoDispersion *settings, const OpenMXDispersionTables *d2)
 {
   /************************************************
      The subroutine calculates the semiemprical 
@@ -3540,6 +3543,10 @@ double Calc_EdftD()
      S. Grimme, J. Comput. Chem. 27, 1787 (2006).
   *************************************************/
 
+  /* settings and coefficients of the calculation under the names of the formulas */
+  const double rcut_dftD=settings->cutoff, beta_dftD=settings->d2_damping, scal6_dftD=settings->d2_scale6;
+  double **const C6ij_dftD=d2->c6ij, **const Rsum_dftD=d2->rsum;
+  const int n1_DFT_D=d2->images[0], n2_DFT_D=d2->images[1], n3_DFT_D=d2->images[2];
   double My_EdftD,EdftD;
   double rij[4],fdamp,fdamp2;
   double rij0[4],par;
@@ -3764,7 +3771,8 @@ double Calc_EdftD()
 
 
 /* Ellner */
-double Calc_EdftD3(OpenMXSolverInvocation *scratch)
+double Calc_EdftD3(OpenMXSolverInvocation *scratch, const OpenMXIoDispersion *settings,
+                   const OpenMXDispersionTables *d3)
 {
   /***********************************************************************
    The subroutine calculates the semiemprical DFTD3 vdW correction
@@ -3796,6 +3804,18 @@ double Calc_EdftD3(OpenMXSolverInvocation *scratch)
   double C8C6;
   double dCN_AB; /* d(CN_A)/d(r_AB) of one image, recomputed in the three-body loop */
   double my_st[9],st[9];
+
+  /* settings and coefficients of the calculation under the names of the formulas */
+  const double rcut_dftD=settings->cutoff, cncut_dftD=settings->cn_cutoff;
+  const double s6_dftD=settings->s6, s8_dftD=settings->s8, sr6_dftD=settings->sr6;
+  const double a1_dftD=settings->a1, a2_dftD=settings->a2;
+  const int DFTD3_damp_dftD=settings->d3_damping;
+  const double k1_dftD=d3->k1, k3_dftD=d3->k3, sr8_dftD=d3->sr8, alp6_dftD=d3->alp6, alp8_dftD=d3->alp8;
+  const int *const maxcn_dftD=d3->maxcn;
+  double **const r0ab_dftD=d3->r0ab, **const r2r4ab_dftD=d3->r2r4ab, **const rcovab_dftD=d3->rcovab;
+  double *****const C6ab_dftD=d3->c6ab;
+  const int n1_DFT_D=d3->images[0], n2_DFT_D=d3->images[1], n3_DFT_D=d3->images[2];
+  const int n1_CN_DFT_D=d3->cn_images[0], n2_CN_DFT_D=d3->cn_images[1], n3_CN_DFT_D=d3->cn_images[2];
 
 
   /* MPI AND INITIALIZATION */

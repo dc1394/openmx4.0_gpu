@@ -13,6 +13,7 @@
 #include <complex.h>
 #include "openmx_common.h"
 #include "openmx_core_wannier.h"
+#include "openmx_core_dispersion.h"
 #include "openmx_core_poles.h"
 #include "openmx_core_neutral_grid.h"
 #include "openmx_core_neutral_grid_metadata.h"
@@ -696,59 +697,9 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
     free(Nonzero_UJ);
   }
 
-  /* arrays for DFTD-vdW okuno */
+  /* DFT-D2 and DFT-D3 coefficient tables */
 
-  if (dftD_switch==1 && version_dftD==2 && alloc_first[36]==0){
-
-    for(i=0; i<SpeciesNum; i++){
-      free(C6ij_dftD[i]);
-    }
-    free(C6ij_dftD);
-
-    for(i=0; i<SpeciesNum; i++){
-      free(Rsum_dftD[i]);
-    }
-    free(Rsum_dftD);
-
-  }
-  /* okuno */
-
-  /* arrays for DFTD3_vdW Ellner */
-  
-  if (dftD_switch==1 && version_dftD==3 && alloc_first[37]==0){
-
-    free(maxcn_dftD);
-
-    for(i=0; i<SpeciesNum; i++){
-      free(r0ab_dftD[i]);
-    }
-    free(r0ab_dftD);
-
-    for(i=0; i<SpeciesNum; i++){
-      free(r2r4ab_dftD[i]);
-    }
-    free(r2r4ab_dftD);
-
-    for(i=0; i<SpeciesNum; i++){
-      free(rcovab_dftD[i]);
-    }
-    free(rcovab_dftD);
-
-    for(i=0; i<SpeciesNum; i++){
-      for(j=0; j<SpeciesNum; j++){
-        for(k=0; k<5; k++){
-          for(l=0; l<5; l++){
-            free(C6ab_dftD[i][j][k][l]);
-          }
-          free(C6ab_dftD[i][j][k]);
-        }
-        free(C6ab_dftD[i][j]);
-      }
-      free(C6ab_dftD[i]);
-    }
-    free(C6ab_dftD);
-  }
-  /* Ellner */
+  openmx_core_dispersion_tables_release(core);
 
   /* Allocation_Arrays(4) */
 

@@ -93,10 +93,8 @@ int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int inde
     goto failed;
   }
 
-  /* for DFTD-vdW by okuno */
-  /* for version_dftD by Ellner*/
-  if (dftD_switch==1 && version_dftD==2) DFTDvdW_init(1);
-  if (dftD_switch==1 && version_dftD==3) DFTD3vdW_init(1);
+  /* for DFTD-vdW by okuno and DFT-D3 by Ellner */
+  DFTD_init(core,1);
 
   /****************************************************
                      SCF-DFT calculations

@@ -19,6 +19,7 @@
 #include <math.h>
 #include <time.h>
 #include "openmx_common.h"
+#include "openmx_core_dispersion.h"
 #include "mpi.h"
 #include <omp.h>
 
@@ -27,8 +28,12 @@
 int limit_c6(int* iat);
 
 #pragma optimization_level 1
-void DFTD3vdW_init(int MD_iter)
+void DFTD3vdW_init(OpenMXCoreContext *core, int MD_iter)
 {
+  const OpenMXIoDispersion *settings=openmx_core_dispersion_settings(core);
+  OpenMXDispersionTables *d3=openmx_core_dispersion_tables(core);
+  double *rcov_species,*r2r4_species;
+  char error[256];
   int maxci[95]={0};
   double rcov[95];
   double r2r4[95];
@@ -46,12 +51,18 @@ void DFTD3vdW_init(int MD_iter)
 
   if (MD_iter==1){
 
-    k1_dftD=16.0;
-    k2_dftD=4.0/3.0;
-    k3_dftD=4.0;
-    sr8_dftD=1.0;
-    alp6_dftD=14.0;
-    alp8_dftD=alp6_dftD+2.0;
+    /* the species-pair tables of the calculation, replacing earlier ones */
+    if (!openmx_core_dispersion_tables_allocate(core,3,SpeciesNum,error,sizeof(error))){
+      printf("<DFTD3vdW_init> %s\n",error);fflush(stdout);
+      MPI_Abort(mpi_comm_level1,1);
+    }
+
+    d3->k1=16.0;
+    d3->k2=4.0/3.0;
+    d3->k3=4.0;
+    d3->sr8=1.0;
+    d3->alp6=14.0;
+    d3->alp8=d3->alp6+2.0;
     /* START PARAMETERS */
     int nlines=32385;
     double c6ab_tmp[]={
@@ -33461,90 +33472,21 @@ void DFTD3vdW_init(int MD_iter)
   rcov[93]= 1.54;	  r2r4[93]=  8.53923512;
   rcov[94]= 1.55;	  r2r4[94]=  8.85024738;
   for(i=1; i<=94; i++){
-    rcov[i]=k2_dftD*rcov[i]/0.52917726;   /* rcov scaled by k2=4/3  and converted a_0 */
+    rcov[i]=d3->k2*rcov[i]/0.52917726;   /* rcov scaled by k2=4/3  and converted a_0 */
   }
   /* END PARAMETERS */
 
   /* allocation of temporal arrays */
 
-  rcov_dftD=(double*)malloc(sizeof(double)*SpeciesNum);
-  r2r4_dftD=(double*)malloc(sizeof(double)*SpeciesNum);
-
-  /* allocation of arrays */
-
-  if (alloc_first[37]==0){
-
-    free(maxcn_dftD);
-  
-    for(iat=0; iat<SpeciesNum; iat++){
-      free(rcovab_dftD[iat]);
-    }
-    free(rcovab_dftD);
-
-    for(iat=0; iat<SpeciesNum; iat++){
-      free(r2r4ab_dftD[iat]);
-    }
-    free(r2r4ab_dftD);
-
-    for(iat=0; iat<SpeciesNum; iat++){
-      free(r0ab_dftD[iat]);
-    }
-    free(r0ab_dftD);
-     
-    for(i=0; i<SpeciesNum; i++){
-      for(j=0; j<SpeciesNum; j++){
-	for(iadr=0; iadr<5; iadr++){
-	  for(jadr=0; jadr<5; jadr++){
-	    free(C6ab_dftD[i][j][iadr][jadr]);
-	  }
-          free(C6ab_dftD[i][j][iadr]);
-	}
-        free(C6ab_dftD[i][j]);
-      }
-      free(C6ab_dftD[i]);
-    }
-    free(C6ab_dftD);
-  }
-
-  maxcn_dftD=(int*)malloc(sizeof(int)*SpeciesNum);
-  
-  rcovab_dftD=(double**)malloc(sizeof(double*)*SpeciesNum);
-  for(iat=0; iat<SpeciesNum; iat++){
-    rcovab_dftD[iat]=(double*)malloc(sizeof(double)*SpeciesNum);      
-  }
-
-  r2r4ab_dftD=(double**)malloc(sizeof(double*)*SpeciesNum);
-  for(iat=0; iat<SpeciesNum; iat++){
-    r2r4ab_dftD[iat]=(double*)malloc(sizeof(double)*SpeciesNum);      
-  }
-
-  r0ab_dftD=(double**)malloc(sizeof(double*)*SpeciesNum);
-  for(iat=0; iat<SpeciesNum; iat++){
-    r0ab_dftD[iat]=(double*)malloc(sizeof(double)*SpeciesNum);      
-  }
-     
-  C6ab_dftD = (double*****)malloc(sizeof(double****)*SpeciesNum);
-  for(i=0; i<SpeciesNum; i++){
-    C6ab_dftD[i]=(double****)malloc(sizeof(double***)*SpeciesNum);
-    for(j=0; j<SpeciesNum; j++){
-      C6ab_dftD[i][j]=(double***)malloc(sizeof(double**)*5);
-      for(iadr=0; iadr<5; iadr++){
-        C6ab_dftD[i][j][iadr]=(double**)malloc(sizeof(double*)*5);
-        for(jadr=0; jadr<5; jadr++){
-          C6ab_dftD[i][j][iadr][jadr]=(double*)malloc(sizeof(double)*3);      
-        }
-      }
-    }
-  }
-
-  alloc_first[37] = 0;
+  rcov_species=(double*)malloc(sizeof(double)*SpeciesNum);
+  r2r4_species=(double*)malloc(sizeof(double)*SpeciesNum);
      
   /* setting of parameters for single atoms */
 
   for (i=0; i<SpeciesNum; i++){
-    maxcn_dftD[i] = -1;
-    rcov_dftD[i] = -1.0;
-    r2r4_dftD[i] = -1.0;
+    d3->maxcn[i] = -1;
+    rcov_species[i] = -1.0;
+    r2r4_species[i] = -1.0;
   }
   
   /* EMPTY ATOM SCHEME */
@@ -33574,31 +33516,29 @@ void DFTD3vdW_init(int MD_iter)
       exit(0);
     }
     else{
-      rcov_dftD[i] = rcov[iZ];     
-      r2r4_dftD[i] = r2r4[iZ];
-      maxcn_dftD[i] = maxci[iZ];
+      rcov_species[i] = rcov[iZ];
+      r2r4_species[i] = r2r4[iZ];
+      d3->maxcn[i] = maxci[iZ];
     }
   }
 
   /* setting of parameters for atom pairs */
-/*  memset( C6ab_dftD, -1.0, sizeof( C6ab_dftD) );
-  memset( r0ab_dftD, -1.0, sizeof( r0ab_dftD) );*/
 
   for(i=0; i< SpeciesNum; i++){
     iZ = Spe_WhatAtom[i];
     for(j=0; j<SpeciesNum; j++){
       jZ = Spe_WhatAtom[j];
 
-      r0ab_dftD[i][j] = r0ab[iZ][jZ];
-      r2r4ab_dftD[i][j] = r2r4_dftD[i]*r2r4_dftD[j];
-      rcovab_dftD[i][j] = rcov_dftD[i]+rcov_dftD[j];
+      d3->r0ab[i][j] = r0ab[iZ][jZ];
+      d3->r2r4ab[i][j] = r2r4_species[i]*r2r4_species[j];
+      d3->rcovab[i][j] = rcov_species[i]+rcov_species[j];
 
       for(iadr=0; iadr<maxci[iZ]; iadr++){
         for(jadr=0; jadr<maxci[jZ]; jadr++){
           if(c6ab[iZ][jZ][iadr][jadr][0]>=0.0){
-          C6ab_dftD[i][j][iadr][jadr][0]=c6ab[iZ][jZ][iadr][jadr][0];
-          C6ab_dftD[i][j][iadr][jadr][1]=c6ab[iZ][jZ][iadr][jadr][1];
-          C6ab_dftD[i][j][iadr][jadr][2]=c6ab[iZ][jZ][iadr][jadr][2];
+          d3->c6ab[i][j][iadr][jadr][0]=c6ab[iZ][jZ][iadr][jadr][0];
+          d3->c6ab[i][j][iadr][jadr][1]=c6ab[iZ][jZ][iadr][jadr][1];
+          d3->c6ab[i][j][iadr][jadr][2]=c6ab[iZ][jZ][iadr][jadr][2];
           }
         }
       }
@@ -33608,42 +33548,42 @@ void DFTD3vdW_init(int MD_iter)
   if (myid==Host_ID && 1<level_stdout){
 
     printf("<DFTD3vdW_init> DFT-D3 parameter\n");fflush(stdout);
-    printf("<DFTD3vdW_init> damping=%d (1 for ZERO, 2 for BJ)\n",DFTD3_damp_dftD);fflush(stdout);
-    printf("<DFTD3vdW_init> CN_TH=%f, r_cut=%f\n",cncut_dftD,rcut_dftD);fflush(stdout);
-    printf("<DFTD3vdW_init> k1=%f, k2=%f, k3=%f\n",k1_dftD,k2_dftD,k3_dftD);fflush(stdout);
-    printf("<DFTD3vdW_init> s6=%f, s8=%f\n",s6_dftD,s8_dftD);fflush(stdout);
-    if(DFTD3_damp_dftD==1)printf("<DFTD3vdW_init> alp6=%f, alp8=%f, sr6=%f\n",alp6_dftD,alp8_dftD,sr6_dftD);fflush(stdout);
-    if(DFTD3_damp_dftD==2)printf("<DFTD3vdW_init> a1=%f, a2=%f\n",a1_dftD,a2_dftD);fflush(stdout);
+    printf("<DFTD3vdW_init> damping=%d (1 for ZERO, 2 for BJ)\n",settings->d3_damping);fflush(stdout);
+    printf("<DFTD3vdW_init> CN_TH=%f, r_cut=%f\n",settings->cn_cutoff,settings->cutoff);fflush(stdout);
+    printf("<DFTD3vdW_init> k1=%f, k2=%f, k3=%f\n",d3->k1,d3->k2,d3->k3);fflush(stdout);
+    printf("<DFTD3vdW_init> s6=%f, s8=%f\n",settings->s6,settings->s8);fflush(stdout);
+    if(settings->d3_damping==1)printf("<DFTD3vdW_init> alp6=%f, alp8=%f, sr6=%f\n",d3->alp6,d3->alp8,settings->sr6);fflush(stdout);
+    if(settings->d3_damping==2)printf("<DFTD3vdW_init> a1=%f, a2=%f\n",settings->a1,settings->a2);fflush(stdout);
 
     /* rcov */
     for(i=0; i<SpeciesNum; i++){
       iat=Spe_WhatAtom[i];
-      printf("<DFTD3vdW_init> %s species rcov=%f\n",Atom_Symbol[iat],rcov_dftD[i]);fflush(stdout);
+      printf("<DFTD3vdW_init> %s species rcov=%f\n",Atom_Symbol[iat],rcov_species[i]);fflush(stdout);
     }
     /* r2r4 */
     for(i=0; i<SpeciesNum; i++){
       iat=Spe_WhatAtom[i];
-      printf("<DFTD3vdW_init> %s species r2r4=%f\n",Atom_Symbol[iat],r2r4_dftD[i]);fflush(stdout);
+      printf("<DFTD3vdW_init> %s species r2r4=%f\n",Atom_Symbol[iat],r2r4_species[i]);fflush(stdout);
     }
     /* r0ab */
     for(i=0; i<SpeciesNum; i++){
       for(j=0; j<=i; j++){
         iat=Spe_WhatAtom[i];
         jat=Spe_WhatAtom[j];
-        printf("<DFTD3vdW_init> %s %s species r0ab=%f\n",Atom_Symbol[iat], Atom_Symbol[jat],r0ab_dftD[i][j]);fflush(stdout);
+        printf("<DFTD3vdW_init> %s %s species r0ab=%f\n",Atom_Symbol[iat], Atom_Symbol[jat],d3->r0ab[i][j]);fflush(stdout);
       }
     }
     /* C6ab */
     for(i=0; i<SpeciesNum; i++){
       for(j=0; j<=i; j++){
-        for(iadr=0; iadr<maxcn_dftD[i]; iadr++){
-          for(jadr=0; jadr<maxcn_dftD[j]; jadr++){
-            if(C6ab_dftD[i][j][iadr][jadr][0]>=0.0){
+        for(iadr=0; iadr<d3->maxcn[i]; iadr++){
+          for(jadr=0; jadr<d3->maxcn[j]; jadr++){
+            if(d3->c6ab[i][j][iadr][jadr][0]>=0.0){
               iat=Spe_WhatAtom[i];
               jat=Spe_WhatAtom[j];
               printf("<DFTD3vdW_init> CN_%s[%d]=%f, CN_%s[%d]=%f, C6ab=%f \n",
-                      Atom_Symbol[iat],iadr,C6ab_dftD[i][j][iadr][jadr][1],Atom_Symbol[jat],jadr,
-                      C6ab_dftD[i][j][iadr][jadr][2],C6ab_dftD[i][j][iadr][jadr][0]);fflush(stdout);
+                      Atom_Symbol[iat],iadr,d3->c6ab[i][j][iadr][jadr][1],Atom_Symbol[jat],jadr,
+                      d3->c6ab[i][j][iadr][jadr][2],d3->c6ab[i][j][iadr][jadr][0]);fflush(stdout);
             }
           }
         }
@@ -33653,14 +33593,14 @@ void DFTD3vdW_init(int MD_iter)
 
   /* freeing of temporal arrays */
 
-  free(rcov_dftD);
-  free(r2r4_dftD);
+  free(rcov_species);
+  free(r2r4_species);
 
   } /* end of if (MD_iter==1) */
 
   /******************************************************
    find the smallest parallelepipedon which inscribes 
-   sphere of radius rcut_dftD. 
+   sphere of radius DFTD.cncut_dftD.
   *******************************************************/
 
   for (k=1; k<=3; k++){
@@ -33687,21 +33627,18 @@ void DFTD3vdW_init(int MD_iter)
     v[2] = coef*v[2];
     v[3] = coef*v[3];
 
-    n[k]=fabs( cncut_dftD/Dot_Product(v,a) );
+    n[k]=fabs( settings->cn_cutoff/Dot_Product(v,a) );
   }
 
   /******************************************************
   find the smallest parallelepipedon which inscribes 
-  sphere of radius rcut_dftD. 
+  sphere of radius DFTD.rcut_dftD.
   *******************************************************/
 
-  n1_CN_DFT_D=(int)ceil(n[1]);
-  n2_CN_DFT_D=(int)ceil(n[2]);
-  n3_CN_DFT_D=(int)ceil(n[3]);
-
-  if (DFTD_IntDir1==0) n1_CN_DFT_D = 0;
-  if (DFTD_IntDir2==0) n2_CN_DFT_D = 0;
-  if (DFTD_IntDir3==0) n3_CN_DFT_D = 0;
+  for (k=0; k<3; k++){
+    d3->cn_images[k]=(int)ceil(n[k+1]);
+    if (settings->directions[k]==0) d3->cn_images[k] = 0;
+  }
 
   for (k=1; k<=3; k++){
     if      (k==1){ i = 2; j = 3; }
@@ -33727,20 +33664,17 @@ void DFTD3vdW_init(int MD_iter)
     v[2] = coef*v[2];
     v[3] = coef*v[3];
 
-    n[k]=fabs( rcut_dftD/Dot_Product(v,a) );
+    n[k]=fabs( settings->cutoff/Dot_Product(v,a) );
   }
 
-  n1_DFT_D=(int)ceil(n[1]);
-  n2_DFT_D=(int)ceil(n[2]);
-  n3_DFT_D=(int)ceil(n[3]);
-
-  if (DFTD_IntDir1==0) n1_DFT_D = 0;
-  if (DFTD_IntDir2==0) n2_DFT_D = 0;
-  if (DFTD_IntDir3==0) n3_DFT_D = 0;
+  for (k=0; k<3; k++){
+    d3->images[k]=(int)ceil(n[k+1]);
+    if (settings->directions[k]==0) d3->images[k] = 0;
+  }
 
   if(myid==Host_ID && 1<level_stdout){
-    printf("<DFTD3vdW_init> n1=%2d n2=%2d n3=%2d\n",n1_DFT_D,n2_DFT_D,n3_DFT_D);
-    printf("<DFTD3vdW_init> n1_CN=%2d n2_CN=%2d n3_CN=%2d\n",n1_CN_DFT_D,n2_CN_DFT_D,n3_CN_DFT_D);
+    printf("<DFTD3vdW_init> n1=%2d n2=%2d n3=%2d\n",d3->images[0],d3->images[1],d3->images[2]);
+    printf("<DFTD3vdW_init> n1_CN=%2d n2_CN=%2d n3_CN=%2d\n",d3->cn_images[0],d3->cn_images[1],d3->cn_images[2]);
   }
   
   return;

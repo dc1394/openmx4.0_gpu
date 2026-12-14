@@ -12,6 +12,7 @@
 #include "electronic_matrix_compat.hpp"
 #include "local_basis_compat.hpp"
 #include "wannier_projectors.hpp"
+#include "dispersion_tables.hpp"
 #include "native_resources.hpp"
 #include <openmx_core_mixing.h>
 #include <openmx/scf/gram.hpp>
@@ -88,6 +89,10 @@ struct OpenMXCoreContext {
   OpenMXCWFGrids cwf_grids{};
   OpenMXIoWannier wannier_settings{};
   std::unique_ptr<openmx::core::compat::WannierProjectorsOwner> wannier_projectors;
+  OpenMXIoDispersion dispersion_settings{};
+  // The views borrow dispersion_owner's storage; release clears both.
+  OpenMXDispersionTables dispersion_tables{};
+  std::unique_ptr<openmx::core::compat::DispersionTablesOwner> dispersion_owner;
   openmx::core::CwfObservables cwf_observables;
   NativeResourceGroups native_resources;
 };

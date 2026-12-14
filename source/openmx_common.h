@@ -3809,8 +3809,11 @@ void PrintMemory_Fix();
 void PrintMemory(char *name, long int size0, char *mode);
 void dtime(double *);
 
-void DFTDvdW_init(int MD_iter);  /* okuno */
-void DFTD3vdW_init(int MD_iter); /* Ellner */
+/* DFT-D2 (okuno) and DFT-D3 (Ellner): coefficients and periodic images of
+   the calculation, kept in its OpenMXCoreContext (openmx_core_dispersion.h) */
+void DFTD_init(OpenMXCoreContext *core, int MD_iter);
+void DFTDvdW_init(OpenMXCoreContext *core, int MD_iter);  /* okuno */
+void DFTD3vdW_init(OpenMXCoreContext *core, int MD_iter); /* Ellner */
 
 
 /****************************************************************/
@@ -4427,35 +4430,9 @@ extern int Arti_Force;
 extern double Arti_Grad;
  /* added by T.Ohwaki */
 
-/* vdW  DFT-D added by okuno*/
-extern int dftD_switch;     /* okuno */
-extern double rcut_dftD;    /* cut-off parameter for DFT-D */
-extern double beta_dftD;    /* damping factor for DFT-D */
-extern double scal6_dftD;   /* global scaling  factor  */
-extern double *C6_dftD;     /* for each species */
-extern double *RvdW_dftD;   /* for each species */
-extern double **C6ij_dftD;  /* C6 coefficient of each atom type pair */
-extern double **Rsum_dftD;  /* sum of VdW radii */
-extern int n1_DFT_D,n2_DFT_D,n3_DFT_D;
-extern int DFTD_IntDir1,DFTD_IntDir2,DFTD_IntDir3;
-
-/* vdW DFT-D3 added by Ellner*/
-extern int version_dftD;             /* 1-->DFT-D2 (Okuno), 2-->DFT-D3 with zero damping, 3--> DFT-D3 with BJ damping */
-extern int DFTD3_damp_dftD;       /* For DFTD3: 1 --> ZERO 2--> BJ */
-extern double k1_dftD, k2_dftD, k3_dftD;    /* used for calculating coordination number */
-extern double s6_dftD, s8_dftD;   /* global scaling factors (s6=1.0)*/
-extern double sr6_dftD, sr8_dftD;  /* parameters for zero damping function (sr8=1.0)*/
-extern double alp6_dftD, alp8_dftD; /* exponent in zero damping function (alp6=14)*/
-extern double **r0ab_dftD;        /* parameters used in calculating zero damping function*/
-extern double a1_dftD, a2_dftD;   /* parameters for BJ damping function */
-extern double *r2r4_dftD;         /* intermediate used in r2r4ab_dftd */
-extern double **r2r4ab_dftD;      /* used in calculating C8 */
-extern double cncut_dftD;         /* coordination number cut-off radius. Also needs global cut-off radius defined above (okuno) as rcut_dftD */
-extern int n1_CN_DFT_D,n2_CN_DFT_D,n3_CN_DFT_D; /* for cncut PBC */
-extern int *maxcn_dftD;           /* max number of C6 ref parameters per atom */
-extern double *****C6ab_dftD;     /* C6 info: m=1,2,3:parameter/CN_atomA/CN_atomB [atomA][atomB][CN_ref_atomA][CN_ref_atomB][m] */
-extern double *rcov_dftD;         /* intermediate used in rcovab_dftD */
-extern double **rcovab_dftD;      /* covalent radius used in calculating coordination number */
+/* vdW DFT-D2 by okuno and DFT-D3 by Ellner: the settings and the coefficient
+   tables of a calculation belong to its OpenMXCoreContext
+   (openmx_core_dispersion.h). */
 
 /* unfolding added by Chi-Cheng Lee */
 extern double **unfold_abc;

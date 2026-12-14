@@ -80,17 +80,17 @@ python3 tools/check_backend_drift.py
 `source/` と `source/backends/hip/src/` に同名の C ファイルがあれば失敗します。
 `tests/test_unified_build.py` で両ビルドが共有元を参照していることも確認します。
 
-## 現状（2026-12-14、`b8fa72e3` の後、最局在ワニエ関数の入力と作業配列を計算ごとの所有に移した時点）
+## 現状（2026-12-14、`b8fa72e3` の後、最局在ワニエ関数の入力と作業配列、分散力補正の設定と係数表を計算ごとの所有に移した時点）
 
 共通ソースをビルドごとに集計しているため、両列の数値は合算しません。
 
 | 項目 | CUDA | HIP |
 | --- | ---: | ---: |
-| 解析した C 翻訳単位 / 関数 | 296 / 3,943 | 295 / 4,189 |
-| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 769 | 769 |
-| うち、どこかの関数が参照するもの | 760 | 760 |
-| うち、どこかの関数が書くもの（直接または中身） | 609 | 609 |
-| (関数, オブジェクト) の組 | 11,850 | 11,907 |
+| 解析した C 翻訳単位 / 関数 | 296 / 3,944 | 295 / 4,190 |
+| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 731 | 731 |
+| うち、どこかの関数が参照するもの | 722 | 722 |
+| うち、どこかの関数が書くもの（直接または中身） | 581 | 581 |
+| (関数, オブジェクト) の組 | 11,743 | 11,800 |
 | 共通ヘッダー外で外部リンケージを持つ定義 | 202 | 202 |
 | ファイルスコープ `static` | 342 | 328 |
 | 関数内 `static` | 140 | 139 |
@@ -520,23 +520,23 @@ hopping要素20/44組の不一致と以前のDIIS反復数差は保持してい�
 CWF分解値・hoppingの再現性と以前のDIIS反復数差は解決済みとは扱いません。
 
 CUDA の C 翻訳単位で最も多くの関数が参照するのは `mpi_comm_level1`（613 関数、156 翻訳単位）、
-`WhatSpecies`（536）、`natn`（395）です。関数側では `Free_Arrays.c` の `array0`（364 オブジェクト）、
-`Input_std`（294）、`Allocate_Arrays_with_context`（166）、
+`WhatSpecies`（536）、`natn`（395）です。関数側では `Free_Arrays.c` の `array0`（355 オブジェクト）、
+`Input_std`（279）、`Allocate_Arrays_with_context`（166）、
 `DFT`（106）、`truncation`（102）が上位にあります。
 
 ## 書き手による分類
 
 | 分類 | 個数 | 意味と、所有権の行き先 |
 | --- | ---: | --- |
-| input-configuration | 192 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
+| input-configuration | 177 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
 | allocated-array/contents-fixed | 262 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
 | allocated-array/contents-mutable | 68 | 確保は確保側だが、中身を他のモジュールが書く（`Gxyz`、`FNAN`、`time_per_atom` など）。計算状態オブジェクト |
-| shared-mutable | 136 | 複数の翻訳単位が書く。個別に判断が要る。`filename` / `filepath`（60 翻訳単位から `sprintf` される作業バッファ）、`List_YOUSO`、`Matomnum` など |
-| single-writer:*.c | 93 | 1 翻訳単位だけが書く。その翻訳単位の所有物にできる（`DFTD3vdW_init.c` 16、`DFT.c` 4 …） |
+| shared-mutable | 133 | 複数の翻訳単位が書く。個別に判断が要る。`filename` / `filepath`（60 翻訳単位から `sprintf` される作業バッファ）、`List_YOUSO`、`Matomnum` など |
+| single-writer:*.c | 73 | 1 翻訳単位だけが書く。その翻訳単位の所有物にできる（`Coulomb_Interaction.c` 13、`SCF2File.c` 9 …） |
 | read-only | 9 | 解析対象の C からは書かれない。C++/CUDA 側か定数 |
 | unused | 9 | 解析した C の関数から参照されない。[利用一覧](GLOBAL_STATE_INVENTORY.md) で他のソースの参照も確認する |
 
-上位 2 分類（454 個、59%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
+上位 2 分類（439 個、60%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
 変えるだけで共通ヘッダーから外せます。移行作業の順序としては、この 2 分類を
 設定オブジェクトと構造表オブジェクトへ一括で移すのが、関数ごとの改修より少ない手数で
 最大の削減になります。
@@ -1301,3 +1301,52 @@ nvc の誤コンパイル（並列領域に局所的な配列から、定数の�
 AddressSanitizer の起動に失敗した 9 件を前節と同じ方法で再実行し、すべて通りました。HIP 版のコンパイル検査と
 両方の監査ゲートも通っています。前節の Wannier 計算の入力 3 例も、変更前とバイト単位で同じ出力になりました
 （標準出力と `.out` の時刻と所要時間の行を除きます）。
+
+## 分散力補正（DFT-D2、DFT-D3）の設定と係数表の所有（2026-12-14）
+
+半経験的な分散力補正（`scf.dftD`、`version.dftD`、`DFTD.*`、`DFTD3.damp`）の設定と、
+化学種の組ごとの係数表を共通大域から外し、計算ごとの `OpenMXCoreContext` が所有するようにしました。
+
+| 部分 | 移した先 |
+| --- | --- |
+| キーワードの読み取りと検査 | `modules/io` の `openmx_io_read_dispersion`（`openmx/io/dispersion.h`）。結果は `OpenMXIoDispersion` に入る。既定値、Ang から Bohr への換算、GGA-PBE 用の既定値の切り替え、`version.dftD` の検査の文面は従来どおりで、MPI も BLAS も使わない |
+| 設定 | core の `openmx_core_dispersion_settings(core)`。`Input_std()` が読み取りの結果を書き、`DFTD_init()`、`DFTDvdW_init()`、`DFTD3vdW_init()` と `Total_Energy()` が読む |
+| 係数表と周期像の数 | `openmx_core_dispersion_tables_allocate/release` と `openmx_core_dispersion_tables(core)`。DFT-D2 の C6 と半径の和、DFT-D3 の参照配位数の数、r0ab、r2r4ab、rcovab と 5 次元の C6 表を `Tensor` で確保し、行ポインタのビュー `OpenMXDispersionTables` で C 側に貸す。DFT-D3 の定数（k1、k2、k3、sr8、alp6、alp8）と、構造ごとに数え直す周期像の数もここに置く。`Free_Arrays()` と `openmx_core_finish` が解放する |
+
+`openmx.c`、`openmx_api.c`、`Runtest.c`、`neb_run.c` にあった「版が 2 なら `DFTDvdW_init()`、
+3 なら `DFTD3vdW_init()`」の分岐は、`DFTDvdW_init.c` の `DFTD_init(core, MD_iter)` にまとめました。
+係数表は最初の MD ステップで確保し、同じ計算でもう一度確保すると前の表を置き換えます。
+`alloc_first[36]`、`alloc_first[37]` と、`Free_Arrays()` の版ごとの解放は不要になりました。
+化学種ごとの一時配列（`C6_dftD`、`RvdW_dftD`、`rcov_dftD`、`r2r4_dftD`）は初期化関数の局所変数です。
+`Calc_EdftD()` と `Calc_EdftD3()` は設定と係数表を引数で受け取り、関数の先頭で従来の名前の
+局所定数に束ねます。式の本体は変えていません。原子ごとの `<DFTD.periodicity` ブロックは、
+`Gxyz[i][60]` を書くため本体に残しました。`init.c` が立てる `F_dftD_flag` は、ほかの `F_*_flag` と
+同じ扱いにするため残しています。
+
+読み取りの順序は一つだけ変わりました。従来は `DFTD3.damp` 以降のキーワードを `<DFTD.periodicity`
+ブロックの後に読んでいましたが、いまは分散力補正のキーワードをすべて読んでからブロックを読みます。
+値の書式が誤っているときに出るメッセージの順序だけが変わり、読み取る値、既定値、誤りの数は同じです。
+
+除いた共通大域は 38 個です。内訳は設定が 15 個（`dftD_switch`、`version_dftD`、`rcut_dftD`、
+`cncut_dftD`、`DFTD_IntDir1`〜`3`、`DFTD3_damp_dftD`、`s6_dftD` など）、DFT-D2 の表と一時配列が 4 個、
+DFT-D3 の定数・表・一時配列が 13 個、周期像の数が 6 個（`n1_DFT_D`〜`n3_DFT_D`、
+`n1_CN_DFT_D`〜`n3_CN_DFT_D`）です。
+
+共通ヘッダーのオブジェクトは 769 → 731、参照されるものは 760 → 722、書かれるものは 609 → 581、
+参照組は CUDA 11,850 → 11,743、HIP 11,907 → 11,800 です。両バックエンドで 107 組が消え、加わった組は
+ありません。分類は input-configuration が 192 → 177、shared-mutable が 136 → 133（二つの初期化関数が
+書いていた `n1_DFT_D`〜`n3_DFT_D`）、single-writer が 93 → 73 になりました。関数は `DFTD_init` の分だけ
+1 個増えています。`tools/audit_common_globals.py` の宣言数は 773 → 735 です。
+
+io モジュール単体の試験 `io-dispersion`（GCC と clang、AddressSanitizer と UBSan）と、core の
+`core-dispersion-tables-*` 7 件を加えました。DFT-D3 のエネルギーと微分を独立な参照計算と照合する
+既存の試験 `total-energy-dispersion` は、本体の関数へ設定と係数表を計算コンテキストから渡す形に直しています。CPU 版（コンテナ）は 691 試験
+すべてが通りました。CUDA 版は 696 試験のうち、AddressSanitizer の起動に失敗した 9 件を前節と同じ方法で
+再実行し、すべて通りました。HIP 版のコンパイル検査と両方の監査ゲートも通っています。
+
+変更前の CPU 版と比べるため、DFT-D の入力 18 例を MPI 2 プロセスで実行しました。DFT-D2 と DFT-D3
+（ゼロ減衰と BJ 減衰）について、水分子のクラスター計算、Si 結晶の Band 計算（応力、混合の別方式、
+3 ステップの構造最適化を含む）、非共線の Si、NVE の 3 ステップ、`DFTD.Unit Ang` と
+`DFTD.IntDirection 1 1 0`、カットオフの既定値、補正なしを含みます。`.out` は時刻と所要時間の行だけが
+異なり、`.md`、`.ene`、`.xyz`、cube ファイルなどはバイト単位で同一でした。標準出力は、時刻の行と
+コンテナのホスト名を除くと、2 プロセスの出力の混ざり方だけが異なりました。

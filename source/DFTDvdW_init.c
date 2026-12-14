@@ -16,19 +16,36 @@
 #include <math.h>
 #include <time.h>
 #include "openmx_common.h"
+#include "openmx_core_dispersion.h"
 #include "mpi.h"
 #include <omp.h>
 
 #define  measure_time   0
 
 
-void DFTDvdW_init(int MD_iter)
+/* Prepare the dispersion correction of the calculation for MD step MD_iter:
+   the coefficient tables at the first step and the periodic images of the
+   current cell at every step. Nothing is done without scf.dftD. */
+void DFTD_init(OpenMXCoreContext *core, int MD_iter)
 {
+  const OpenMXIoDispersion *settings=openmx_core_dispersion_settings(core);
+
+  if (settings->enabled==1 && settings->version==2) DFTDvdW_init(core,MD_iter);
+  if (settings->enabled==1 && settings->version==3) DFTD3vdW_init(core,MD_iter);
+}
+
+
+void DFTDvdW_init(OpenMXCoreContext *core, int MD_iter)
+{
+  const OpenMXIoDispersion *settings=openmx_core_dispersion_settings(core);
+  OpenMXDispersionTables *d2=openmx_core_dispersion_tables(core);
   double vdW_C6[104];
   double vdW_R[104];
+  double *C6_species,*RvdW_species;
   double maxlentv,templen;
   int i,j,iZ;
   int myid,numprocs;
+  char error[256];
 
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
@@ -154,55 +171,35 @@ void DFTDvdW_init(int MD_iter)
       vdW_C6[i] = vdW_C6[i]/2.0;
     }
 
-    /* allocation of arrays */
+    /* the species-pair tables of the calculation, replacing earlier ones */
 
-    if (alloc_first[36]==0){
-
-      for(i=0; i<SpeciesNum; i++){
-	free(C6ij_dftD[i]);
-      }
-      free(C6ij_dftD);
-
-      for(i=0; i<SpeciesNum; i++){
-	free(Rsum_dftD[i]);
-      }
-      free(Rsum_dftD);
+    if (!openmx_core_dispersion_tables_allocate(core,2,SpeciesNum,error,sizeof(error))){
+      printf("error in DFTDvdW_init: %s\n",error);fflush(stdout);
+      MPI_Abort(mpi_comm_level1,1);
     }
-
-    C6ij_dftD = (double**)malloc(sizeof(double*)*SpeciesNum);
-    for(i=0; i<SpeciesNum; i++){
-      C6ij_dftD[i]=(double*)malloc(sizeof(double)*SpeciesNum);
-    }
-
-    Rsum_dftD = (double**)malloc(sizeof(double*)*SpeciesNum);
-    for(i=0; i<SpeciesNum; i++){
-      Rsum_dftD[i]=(double*)malloc(sizeof(double)*SpeciesNum);
-    }
-
-    alloc_first[36] = 0;
 
     /* allocation of temporal arrays */
 
-    C6_dftD =(double*)malloc(sizeof(double)*SpeciesNum);
-    RvdW_dftD=(double*)malloc(sizeof(double)*SpeciesNum);
+    C6_species =(double*)malloc(sizeof(double)*SpeciesNum);
+    RvdW_species=(double*)malloc(sizeof(double)*SpeciesNum);
 
     /* setting of parameters for single atoms */
 
     for(i=0; i<SpeciesNum; i++){
-      C6_dftD[i] = -1.0;
-      RvdW_dftD[i] = -1.0;
+      C6_species[i] = -1.0;
+      RvdW_species[i] = -1.0;
     }
 
     for(i=0; i<SpeciesNum; i++){
       iZ = Spe_WhatAtom[i];
       if(0<=iZ && iZ<=103){
-	C6_dftD[i] = vdW_C6[iZ];
-	RvdW_dftD[i] = vdW_R[iZ];
+	C6_species[i] = vdW_C6[iZ];
+	RvdW_species[i] = vdW_R[iZ];
       }
     }
 
     for(i=0; i<SpeciesNum; i++){
-      if((C6_dftD[i]<0.0)||(RvdW_dftD[i]<0.0)){
+      if((C6_species[i]<0.0)||(RvdW_species[i]<0.0)){
 	printf("error in DFTDvdw_init: vdW parameters are not found.\n");fflush(stdout);
 	MPI_Finalize();
 	exit(0);
@@ -213,8 +210,8 @@ void DFTDvdW_init(int MD_iter)
 
     for(i=0; i<SpeciesNum; i++){
       for(j=0; j<SpeciesNum; j++){
-	C6ij_dftD[i][j] = sqrt(C6_dftD[i]*C6_dftD[j]);
-	Rsum_dftD[i][j] = RvdW_dftD[i] + RvdW_dftD[j];
+	d2->c6ij[i][j] = sqrt(C6_species[i]*C6_species[j]);
+	d2->rsum[i][j] = RvdW_species[i] + RvdW_species[j];
       }
     }
 
@@ -222,40 +219,29 @@ void DFTDvdW_init(int MD_iter)
     if(myid==Host_ID){
       printf("DFT-D parameter\n");fflush(stdout);
       for(i=0; i<SpeciesNum; i++){
-        printf("%d species C6=%f R=%f \n",i,C6_dftD[i],RvdW_dftD[i]);fflush(stdout);
+        printf("%d species C6=%f R=%f \n",i,C6_species[i],RvdW_species[i]);fflush(stdout);
       }
     }
     */
 
     /* freeing of arrays */
 
-    free(C6_dftD);
-    free(RvdW_dftD);
+    free(C6_species);
+    free(RvdW_species);
 
   } /* end of if (MD_iter==0) */
 
-  /* find n1_DFT_D, n2_DFT_D, and n3_DFT_D */
+  /* find the periodic images along the three cell vectors */
 
-  i = 1;
-  templen = sqrt(tv[i][1]*tv[i][1]+tv[i][2]*tv[i][2]+tv[i][3]*tv[i][3]);
-  n1_DFT_D = (int)ceil(rcut_dftD/templen);
-  if (DFTD_IntDir1==0) n1_DFT_D = 0;
-
-  i = 2;
-  templen = sqrt(tv[i][1]*tv[i][1]+tv[i][2]*tv[i][2]+tv[i][3]*tv[i][3]);
-  n2_DFT_D = (int)ceil(rcut_dftD/templen);
-  if (DFTD_IntDir2==0) n2_DFT_D = 0;
-
-  i = 3;
-  templen = sqrt(tv[i][1]*tv[i][1]+tv[i][2]*tv[i][2]+tv[i][3]*tv[i][3]);
-  n3_DFT_D = (int)ceil(rcut_dftD/templen);
-  if (DFTD_IntDir3==0) n3_DFT_D = 0;
-
-  if(myid==Host_ID && 1<level_stdout){
-    printf("DFT-D2 n1=%2d n2=%2d n3=%2d\n",n1_DFT_D,n2_DFT_D,n3_DFT_D);
+  for (i=1; i<=3; i++){
+    templen = sqrt(tv[i][1]*tv[i][1]+tv[i][2]*tv[i][2]+tv[i][3]*tv[i][3]);
+    d2->images[i-1] = (int)ceil(settings->cutoff/templen);
+    if (settings->directions[i-1]==0) d2->images[i-1] = 0;
   }
 
-  //printf("DFT-D2 n1=%2d n2=%2d n3=%2d\n",n1_DFT_D,n2_DFT_D,n3_DFT_D);
+  if(myid==Host_ID && 1<level_stdout){
+    printf("DFT-D2 n1=%2d n2=%2d n3=%2d\n",d2->images[0],d2->images[1],d2->images[2]);
+  }
 
   return;
 }

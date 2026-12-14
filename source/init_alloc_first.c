@@ -291,23 +291,6 @@ void init_alloc_first()
   alloc_first[35] = 1;
 
   /***********************************************
-   DFTDvdW_init.c:
-   C6ij_dftD;
-   Rsum_dftD; 
-  ***********************************************/
-  alloc_first[36] = 1;
-
-  /***********************************************
-   DFTD3vdW_init.c:
-   maxcn_dftD;
-   rcovab_dftD;
-   r2r4ab_dftD;
-   r0ab_dftD;
-   C6ab_dftD;
-  ***********************************************/
-  alloc_first[37] = 1;
-
-  /***********************************************
    Calc_LNAO.c
    LNAO_coes;
    LNAO_pops;

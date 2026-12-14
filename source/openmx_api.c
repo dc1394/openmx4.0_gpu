@@ -161,8 +161,7 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
   do {
 
     /* for DFT-D2 by okuno and DFT-D3 by Ellner, and modified by Ozaki */
-    if (dftD_switch==1 && version_dftD==2) DFTDvdW_init(MD_iter);   /* DFT-D2 */
-    if (dftD_switch==1 && version_dftD==3) DFTD3vdW_init(MD_iter);  /* DFT-D3 */
+    DFTD_init(core,MD_iter);
 
     if (MD_switch==12)
       CompTime[myid][2] += truncation(1,1,core);  /* EvsLC */

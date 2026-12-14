@@ -28,6 +28,7 @@
 #include "openmx_exact_exchange.h"
 #include "openmx_wannier_rotation.h"
 #include "openmx_core_wannier.h"
+#include "openmx_core_dispersion.h"
 
 #define MAXBUF 4096
 #define Max_Num_WF_Projs 15
@@ -87,6 +88,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
   int i,j,k,itmp;
   int num_wannier_total_projectors;
   OpenMXIoWannier *wannier=NULL;
+  OpenMXIoDispersion *dispersion=NULL;
   int l,mul; /* added by MJ */
   int po=0;  /* error count */
   double r_vec[40],r_vec2[20];
@@ -131,7 +133,6 @@ int Input_std(char *file, OpenMXCoreContext *core)
   double CWF_disentangling_Erange_Bottom=0.0,CWF_disentangling_Erange_Top=0.0;
   int ESM_wall_switch=0;                   /* ESM.wall.switch */
   double ESM_buffer_range=0.0;             /* ESM.buffer.range */
-  int unit_dftD=0;                         /* DFTD.Unit */
   int empty_states_atom=0;                 /* atom named by <empty.states.orbitals */
   int CDDF_analysis=0,CDDF_printk=0;       /* CDDF.analysis, CDDF.printk */
   double CDDF_analysis_energy=0.0,CDDF_analysis_cutoff=0.0;
@@ -2644,50 +2645,13 @@ int Input_std(char *file, OpenMXCoreContext *core)
       Added by Okuno in March 2011
   ****************************************************/
 
-  /* for vdW  okuno */
-  input_logical("scf.dftD",&dftD_switch,0);
-  input_int("version.dftD",&version_dftD,2);   /* Ellner */
+  /* The scf.dftD, version.dftD and DFTD.* keywords are settings of this
+     calculation; the per-atom periodicity flags are read here. */
+  dispersion=openmx_core_dispersion_settings(core);
+  if (!openmx_io_read_dispersion(input_keyword_files(),XC_switch==4,dispersion,
+                                 myid==Host_ID ? stdout : NULL)) goto input_failed;
 
-  if (version_dftD!=2 && version_dftD!=3){
-
-    if (myid==Host_ID){
-      printf("version.dftD should be 2 or 3.\n");
-    }
-
-    goto input_failed;
-  }
-  
-  /* DFT D okuno */
-  if(dftD_switch){
-
-    s_vec[1]="Ang"; s_vec[0]="AU"; /* Ellner CHANGED ORDER */
-    i_vec[1]=0;  i_vec[0]=1;
-    input_string2int("DFTD.Unit",&unit_dftD,2,s_vec,i_vec);
-    input_double("DFTD.rcut_dftD",&rcut_dftD,100.0);
-
-    input_double("DFTD.d",&beta_dftD,20.0);
-    if(unit_dftD==0){ /* change Ang to AU */
-      rcut_dftD = rcut_dftD/BohrR;
-    }
-
-    input_double("DFTD.scale6",&scal6_dftD,0.75);
-
-    i_vec2[0]=1;
-    i_vec2[1]=1;
-    i_vec2[2]=1;
-    input_intv("DFTD.IntDirection",3,i_vec,i_vec2);
-    DFTD_IntDir1 = i_vec[0];
-    DFTD_IntDir2 = i_vec[1];
-    DFTD_IntDir3 = i_vec[2];
-
-    /*
-    if(myid==Host_ID){
-      printf("DFTD.Unit = %i  \n",unit_dftD);
-      printf("DFTD.rcut_dftD =%f\n",rcut_dftD);
-      printf("DFTD.beta =%f\n",beta_dftD);
-      printf("DFTD.scale6 =%f\n",scal6_dftD);
-    }
-    */
+  if (dispersion->enabled){
 
     for (i=1; i<=atomnum; i++){  
       Gxyz[i][60] = 1.0;
@@ -2705,33 +2669,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
 	po++;
       }
     }
-
-    /* Ellner DFT-D3 */
-    s_vec[0]="ZERO"; s_vec[1]="BJ";
-    i_vec[0]=1;  i_vec[1]=2;
-    input_string2int("DFTD3.damp",&DFTD3_damp_dftD,2,s_vec,i_vec);
-    if(version_dftD==3) input_double("DFTD.scale6",&s6_dftD,1.0); /* FIXED */
-
-    if ( XC_switch==4 ){
-      input_double("DFTD.sr6",&sr6_dftD,1.217);
-      input_double("DFTD.a1",&a1_dftD,0.4289);
-      input_double("DFTD.a2",&a2_dftD,4.4407);
-      if (DFTD3_damp_dftD==1)  input_double("DFTD.scale8",&s8_dftD,0.722); /* GGA-PBE ZERO DAMP */
-      if (DFTD3_damp_dftD==2)  input_double("DFTD.scale8",&s8_dftD,0.7875);/* GGA-PBE BJ DAMP */
-    }
-    else{
-      input_double("DFTD.scale8",&s8_dftD,0.5);
-      input_double("DFTD.sr6",&sr6_dftD,1.0);
-      input_double("DFTD.a1",&a1_dftD,0.5);
-      input_double("DFTD.a2",&a2_dftD,5.0);
-    }
-
-    input_double("DFTD.cncut_dftD",&cncut_dftD,40.0);
-     if(unit_dftD==0){ /* change Ang to AU */
-      cncut_dftD = cncut_dftD/BohrR;
-    }
-
-  } /* if (dftD_switch) */
+  }
 
   /************************************************************
    set fixed components of cell vectors in cell optimization 
