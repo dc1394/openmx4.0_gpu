@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare isolated OpenMX sources for the selected application backend.
 
-The native makefiles retain their per-file optimization/offload choices. Source
+CMake sets the per-file optimization and offload policies. Source
 files are linked into the build tree; mutable dependency sources are copied.
 Nothing is generated inside the repository's source or dependency checkouts.
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 import shutil
 
 
-SOURCE_SUFFIXES = {'.c', '.h', '.hpp', '.cu', '.cuh', '.cpp', '.f', '.f90', '.F90', '.mk'}
+SOURCE_SUFFIXES = {'.c', '.h', '.hpp', '.cu', '.cuh', '.cpp', '.f', '.f90', '.F90'}
 COPY_IGNORE = shutil.ignore_patterns(
     '.git', '.libs', '.deps', '__pycache__', '*.o', '*.a', '*.lo', '*.la', '*.so', '*.so.*',
     '*.mod', '*.d', '*.pyc', '*.orig', 'config.log', 'config.status', 'config.cache',
@@ -73,17 +73,14 @@ def prepare(source_root, build_root, backend):
     native = build_root / 'native'
     stage = native / 'source'
     stage.mkdir(parents=True, exist_ok=True)
-    # C ABI forwarding headers keep direct Makefile builds compatible while
-    # their definitions belong to the independently buildable numerical core.
+    # Forwarding headers in source/ use relative paths to the core and modules.
+    link_file(source_root / 'cmake', native / 'cmake')
     link_file(source_root / 'core', native / 'core')
     link_file(source_root / 'modules', native / 'modules')
 
     selected = {p.name: p for p in source.iterdir()
                 if p.is_file() and p.suffix in SOURCE_SUFFIXES}
-    selected['Makefile'] = source / 'Makefile'
     if backend == 'CPU':
-        # CMake builds CPU sources directly, with no vendor native makefile.
-        selected.pop('Makefile')
         cpu = source / 'backends' / 'cpu'
         for path in cpu.rglob('*'):
             if path.is_file() and path.suffix in SOURCE_SUFFIXES:
@@ -98,8 +95,6 @@ def prepare(source_root, build_root, backend):
         overrides = {**manifest['overrides'], **manifest.get('integrated_overrides', {})}
         for name, relative in overrides.items():
             selected[name] = hip / relative
-        selected['Makefile'] = hip / 'Makefile'
-        selected['makefile'] = hip / 'Makefile'
     record = build_root / 'selected-sources.json'
     if record.exists():
         previous = json.loads(record.read_text())['sources']
@@ -126,18 +121,14 @@ def prepare(source_root, build_root, backend):
     # Both backends use the same pinned GEMMul8 sources, but compile different
     # adapter objects in that tree. Never share its lib/ or object files.
     gemmul8 = third_party / 'GEMMul8'
-    if backend != 'CPU' and (gemmul8 / 'Makefile').exists():
+    if backend != 'CPU' and (gemmul8 / 'include/gemmul8.hpp').exists():
         copy_sources(gemmul8, private / 'GEMMul8')
     if backend == 'CUDA':
         for path in third_party.iterdir():
             if path.is_file():
                 link_file(path, private / path.name)
-        fftw = third_party / 'fftw3'
-        if (fftw / 'configure.ac').exists():
-            copy_sources(fftw, private / 'fftw3')
     elif backend == 'HIP':
-        # The HIP makefile expects these paths relative to its own cwd.
-        # MAGMA extracts and patches beside the archive, inside this private tree.
+        # Keep patches and generated HIP headers inside the private projection.
         for path in (third_party / 'hip').iterdir():
             if path.is_dir():
                 copy_sources(path, private / path.name)

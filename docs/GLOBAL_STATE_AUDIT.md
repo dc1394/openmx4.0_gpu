@@ -12,7 +12,7 @@ CUDA 用の `docs/global-usage-baseline.json`、HIP 用の `docs/global-usage-hi
 
 ## 手法
 
-`tools/audit_global_usage.py` は、各バックエンドの Makefile が列挙する C の翻訳単位を
+`tools/audit_global_usage.py` は、`source/application_sources.json` が列挙する C の翻訳単位を
 clang で `-O0 -emit-llvm` にコンパイルし、LLVM IR を関数ごとに走査します。
 `-O0` ではすべてのアクセスが明示的な `load` / `store` になり、`static` は内部リンケージ、
 関数内 `static` は `関数名.変数名` という名前で現れるため、ソースの字面に頼らずに数えられます。
@@ -39,7 +39,7 @@ clang で `-O0 -emit-llvm` にコンパイルし、LLVM IR を関数ごとに走
 削除候補の判定には、ビルド外のファイルやヘッダーも検索します。
 
 ```sh
-# 現状の一覧と JSON（Makefile の include 設定と NVHPC の omp.h/openacc.h を自動で使う）
+# 現状の一覧と JSON（CMake ビルド先の依存ヘッダーと SDK の設定と NVHPC の omp.h/openacc.h を自動で使う）
 python3 tools/audit_global_usage.py --output build/globals-usage.json \
     --markdown docs/GLOBAL_STATE_INVENTORY.md --baseline-output docs/global-usage-baseline.json
 
@@ -64,11 +64,11 @@ C の読み書きと非 C ファイルの識別子を検査します。HIP は `
 
 ```sh
 python3 tools/audit_global_usage.py --clang clang --jobs 2 \
-    --make-arg NVHPC_CUDA_VERSION=13.3 --make-arg GEMMUL8_GPU_ARCH=80 \
+    --cuda-version 13.3 --build-root build/cuda-compile \
     --baseline docs/global-usage-baseline.json --check-no-new \
     --output build/cuda-compile/globals.json -- -I/usr/include/elpa $(mpicc --showme:compile)
 python3 tools/audit_global_usage.py --clang /opt/rocm/llvm/bin/clang \
-    --hip-source build/hip-compile/native/source --jobs 2 --make-arg GEMMUL8_GPU_ARCH=gfx942 \
+    --hip-source build/hip-compile/native/source --jobs 2 \
     --baseline docs/global-usage-hip-baseline.json --check-no-new \
     --output build/hip-compile/globals.json -- -I/opt/rocm/include -I/usr/include/elpa $(mpicc --showme:compile)
 python3 tools/check_backend_drift.py
@@ -581,7 +581,7 @@ ScaLAPACK 文脈の 12 個（`bhandle2_2`、`ictxt2_2`、`bhandle2_CWF1`〜`CWF5
   レジストリ生成が HIP を走査していなかったため、未登録だった69名も登録しました。
   表は329名（実行時320名・ツール9名）です。これは分類表の入力設定298個とは別の数です。
   ランク間配布と設定変更は同じ snapshot を通り、ライブラリ向け既定値も snapshot と環境を同時更新します。
-  HIP Makefile は全オブジェクトをレジストリヘッダーへ依存させ、id の追加・並び替え時の古い番号の混在を防ぎます。
+  現在は CMake がレジストリヘッダーの利用箇所を追跡し、id の追加・並び替え時に対象ファイルを再コンパイルします。
   HIP でのビルド・実行・回帰の記録は `work/codex_radeon_refactor_20261023/` に保存します。
 - **2026-10-23 時点の監査範囲とベースライン**　当時はレジストリ生成・同期検査に HIP を含め、LLVM 監査の
   CUDA/C 専用範囲を `scan_sources(..., include_hip=False)` で維持しました。同じ範囲の環境名は
@@ -1069,7 +1069,7 @@ file-scope / 関数内 static は 296 / 277、環境変数名は 259、getenv �
 ```sh
 python3 tools/audit_global_usage.py --output build/globals-usage.json \
     --markdown docs/GLOBAL_STATE_INVENTORY.md --baseline-output docs/global-usage-baseline.json \
-    --make-arg GPUSOLVER2_PREFIX=$PWD/build/cuda/native/source/third_party/gpusolver2-install
+    --build-root build/cuda
 ```
 
 ## 試作用のハイブリッド入力の削除（2026-11-23）

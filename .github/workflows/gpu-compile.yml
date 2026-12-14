@@ -31,7 +31,7 @@ jobs:
         if: matrix.arch == 'gfx942'
         run: >-
           python3 tools/audit_global_usage.py --clang /opt/rocm/llvm/bin/clang
-          --hip-source build/hip-compile/native/source --jobs 2 --make-arg GEMMUL8_GPU_ARCH=gfx942
+          --hip-source build/hip-compile/native/source --jobs 2
           --baseline docs/global-usage-hip-baseline.json --check-no-new
           --output build/hip-compile/globals.json -- -I/opt/rocm/include -I/usr/include/elpa $(mpicc --showme:compile)
   cuda:
@@ -52,7 +52,7 @@ jobs:
       - name: Check global state in the CUDA C build
         run: >-
           python3 tools/audit_global_usage.py --clang clang --jobs 2
-          --make-arg NVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.9
-          --make-arg NVHPC_CUDA_VERSION=13.3 --make-arg GEMMUL8_GPU_ARCH=80
+          --nvhpc-root /opt/nvidia/hpc_sdk/Linux_x86_64/26.9
+          --cuda-version 13.3 --build-root build/cuda-compile
           --baseline docs/global-usage-baseline.json --check-no-new
           --output build/cuda-compile/globals.json -- -I/usr/include/elpa $(mpicc --showme:compile)

@@ -1,6 +1,6 @@
 # Sourced by the CUDA tests and measurement scripts from tests/ or tools/.
 # Use the native build's defaults, retaining the probes' public overrides.
-. "$test_root/source/openmx_cuda_defaults.mk"
+. "$test_root/cmake/cuda-defaults.conf"
 sdk_root=${NVHPC_ROOT:-$OPENMX_DEFAULT_NVHPC_ROOT}
 cuda_version=${NVHPC_CUDA_VERSION:-$OPENMX_DEFAULT_CUDA_VERSION}
 cuda_root=${CUDA_HOME:-${NVHPC_CUDA_HOME:-/usr/local/cuda-$cuda_version}}

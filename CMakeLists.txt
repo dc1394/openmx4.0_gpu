@@ -1,7 +1,4 @@
 cmake_minimum_required(VERSION 3.25.2)
-# The production makefiles contain deliberate per-translation-unit compiler
-# choices, OpenACC/OpenMP target flags and dependency patches. Keep those rules
-# as the build engine, with CMake providing selection, isolation and installation.
 project(OpenMXGPU VERSION 4.0 LANGUAGES NONE)
 include(cmake/OpenMXBuildType.cmake)
 
@@ -10,7 +7,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
 endif()
 
 include(CTest)
-option(OPENMX_BUILD_APPLICATION "Build the legacy application and its dependencies" ON)
+option(OPENMX_BUILD_APPLICATION "Build the OpenMX application and its dependencies" ON)
 set(OPENMX_WORK_DIR "${CMAKE_SOURCE_DIR}/work" CACHE PATH "Directory receiving the built openmx executable")
 # A local application install puts openmx directly in work/. Explicit CMake
 # prefixes retain the standard bin/ and lib/ layout, including --prefix at
@@ -41,8 +38,11 @@ if(NOT _backend MATCHES "^(CUDA|HIP|CPU)$")
   message(FATAL_ERROR "OPENMX_GPU_BACKEND must be CUDA, HIP or CPU")
 endif()
 set(OPENMX_GPU_ARCH "" CACHE STRING "GPU architecture (CUDA: auto via nvidia-smi, sm_80, 90, sm_120; HIP: gfx942)")
-set(OPENMX_MAKE_OPTIONS "" CACHE STRING "Native make variable assignments separated by semicolons")
+set(OPENMX_MAKE_OPTIONS "" CACHE STRING "Deprecated compatibility list of NAME=value GPU settings")
 include(cmake/OpenMXGPUArchitecture.cmake)
+if(OPENMX_BUILD_APPLICATION AND NOT _backend STREQUAL "CPU")
+  include(cmake/OpenMXGPUOptions.cmake)
+endif()
 if(OPENMX_BUILD_APPLICATION AND _backend STREQUAL "CPU" AND DEFINED OPENMX_CORE_BACKEND)
   string(TOUPPER "${OPENMX_CORE_BACKEND}" _cpu_core_backend)
   if(NOT _cpu_core_backend MATCHES "^(SERIAL|OPENMP)$")
@@ -50,8 +50,8 @@ if(OPENMX_BUILD_APPLICATION AND _backend STREQUAL "CPU" AND DEFINED OPENMX_CORE_
   endif()
 endif()
 if(OPENMX_BUILD_APPLICATION AND _backend STREQUAL "CUDA")
-  openmx_resolve_cuda_architecture()
   include(cmake/OpenMXCUDAOptions.cmake)
+  openmx_resolve_cuda_architecture()
 endif()
 if(OPENMX_BUILD_APPLICATION AND _backend STREQUAL "CPU")
   # Select the host toolchain before Core's project() first enables C++.
@@ -61,7 +61,7 @@ elseif(OPENMX_BUILD_APPLICATION AND _backend STREQUAL "HIP")
 endif()
 # Resolve the architecture before CUDA language / Kokkos configuration, so
 # cross-compilation on a login node never needs a device to infer its target.
-set(OPENMX_BUILD_JOBS "4" CACHE STRING "Parallel jobs in the native build")
+set(OPENMX_BUILD_JOBS "4" CACHE STRING "Parallel jobs for bundled third-party dependencies")
 add_subdirectory(core)
 if(NOT OPENMX_BUILD_APPLICATION)
   return()
@@ -72,8 +72,8 @@ if(_core_backend MATCHES "^(CUDA|HIP|SYCL)$" AND NOT _core_backend STREQUAL _bac
 endif()
 
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
-find_program(OPENMX_MAKE_EXECUTABLE NAMES gmake make REQUIRED)
 option(OPENMX_BUILD_API "Build the C and Fortran 2008 MPI library interfaces" OFF)
+option(OPENMX_BUILD_UTILITIES "Build and install post-processing tools with the application" OFF)
 option(OPENMX_BUILD_PYTHON_API "Build the Python extension against the CPU library" OFF)
 if(OPENMX_BUILD_PYTHON_API)
   if(NOT _backend STREQUAL "CPU")
@@ -94,88 +94,76 @@ if(NOT _result EQUAL 0)
   message(FATAL_ERROR "${_error}")
 endif()
 set(_native "${CMAKE_BINARY_DIR}/native/source")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${_prepare}" "${CMAKE_SOURCE_DIR}/source/application_sources.json"
+  "${CMAKE_SOURCE_DIR}/source/backends/hip/sources.json")
 
 if(_backend STREQUAL "CPU")
   include(cmake/OpenMXCPU.cmake)
+  add_subdirectory(cmake/utilities)
+  set(_application openmx_cpu_application)
 else()
-  # These four host translation units exchange C records with the native
-  # workers. They need neither MPI headers nor a device compiler.
+  if(NOT OPENMX_BUILD_JOBS MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "OPENMX_BUILD_JOBS must be a positive integer")
+  endif()
   enable_language(CXX)
   add_library(openmx_task_host OBJECT
     source/openmx_gpu_task_cpu.cpp source/openmx_gpu_task_packet.cpp
     source/openmx_gpu_vector_packet.cpp source/openmx_gpu_bilinear_pack.cpp)
   target_compile_features(openmx_task_host PRIVATE cxx_std_17)
   set_target_properties(openmx_task_host PROPERTIES POSITION_INDEPENDENT_CODE ON)
-  set(_native_options "GPUSOLVER2_JOBS=${OPENMX_BUILD_JOBS}" ${_cuda_make_options} ${OPENMX_MAKE_OPTIONS})
-  list(APPEND _native_options "OPENMX_CMAKE_TASK_OBJECTS=$<JOIN:$<TARGET_OBJECTS:openmx_task_host>, >")
-  list(APPEND _native_options "OPENMX_CORE_LIBRARY=$<TARGET_FILE:openmx_core>")
   if(_backend STREQUAL "HIP")
     include(cmake/OpenMXHIP.cmake)
-    list(APPEND _native_options "OPENMX_SOURCE_ROOT=${CMAKE_SOURCE_DIR}/source")
   endif()
-  if(_backend STREQUAL "CUDA" AND OPENMX_CUDA_ARCH)
-    list(APPEND _native_options "GEMMUL8_GPU_ARCH=${OPENMX_CUDA_ARCH}")
-  elseif(_backend STREQUAL "HIP" AND OPENMX_GPU_ARCH)
-    list(APPEND _native_options "ARCH=${OPENMX_GPU_ARCH}")
+  if(_backend STREQUAL "CUDA")
+    enable_language(C)
+    add_executable(force_rpath source/force_rpath.c)
   endif()
-  foreach(_option IN LISTS _native_options)
-    if(NOT _option MATCHES "^[A-Za-z_][A-Za-z_0-9]*=.*$")
-      message(FATAL_ERROR "Invalid OPENMX_MAKE_OPTIONS entry: ${_option}. Expected NAME=value.")
+  add_subdirectory(cmake/gpu)
+  set(_application openmx_gpu_application)
+endif()
+
+# Publish only successful links, with their matching core and SIMD libraries.
+# Copy on every explicit build to restore a removed or replaced work binary.
+set(_publish "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/copy_openmx.py")
+set(_copy_to_work)
+if(OPENMX_COPY_TO_WORK)
+  foreach(_library openmx_host_simd openmx_core)
+    if(TARGET ${_library})
+      list(APPEND _copy_to_work COMMAND ${_publish} "$<TARGET_FILE:${_library}>"
+        "${OPENMX_WORK_DIR}/lib/$<TARGET_FILE_NAME:${_library}>")
     endif()
   endforeach()
-  if(NOT OPENMX_BUILD_JOBS MATCHES "^[1-9][0-9]*$")
-    message(FATAL_ERROR "OPENMX_BUILD_JOBS must be a positive integer")
-  endif()
-
-  set(_copy_to_work)
-  if(OPENMX_COPY_TO_WORK)
-    list(APPEND _copy_to_work COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/copy_openmx.py"
-         "${CMAKE_BINARY_DIR}/openmx" "${OPENMX_WORK_DIR}/openmx")
-  endif()
-  add_custom_target(openmx ALL
-      COMMAND ${_prepare_command}
-      COMMAND "${OPENMX_MAKE_EXECUTABLE}" -C "${_native}" -j${OPENMX_BUILD_JOBS}
-              ${_native_options} openmx
-      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_native}/openmx" "${CMAKE_BINARY_DIR}/openmx"
-      ${_copy_to_work}
-      USES_TERMINAL VERBATIM)
-  set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES "${CMAKE_BINARY_DIR}/openmx")
-  add_dependencies(openmx openmx_core openmx_task_host)
-  if(TARGET openmx_hip_scalapack_build)
-    add_dependencies(openmx openmx_hip_scalapack_build)
-  endif()
-  if(OPENMX_BUILD_API)
-    add_custom_target(openmx_api ALL
-      COMMAND "${OPENMX_MAKE_EXECUTABLE}" -C "${_native}" -j${OPENMX_BUILD_JOBS}
-          ${_native_options} openmx_api openmx_api_f08
-      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_native}/libopenmx_api.a" "${CMAKE_BINARY_DIR}/libopenmx_api.a"
-      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_native}/libopenmx_api_f08.a" "${CMAKE_BINARY_DIR}/libopenmx_api_f08.a"
-      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_native}/openmx_api_f08.mod" "${CMAKE_BINARY_DIR}/openmx_api_f08.mod"
-      BYPRODUCTS "${CMAKE_BINARY_DIR}/libopenmx_api.a" "${CMAKE_BINARY_DIR}/libopenmx_api_f08.a"
-                 "${CMAKE_BINARY_DIR}/openmx_api_f08.mod"
-      DEPENDS openmx USES_TERMINAL VERBATIM)
-    add_custom_target(openmx_api_f08 DEPENDS openmx_api)
-  endif()
-  add_custom_target(native-clean
-      COMMAND "${OPENMX_MAKE_EXECUTABLE}" -C "${_native}" ${_native_options} clean
-      COMMAND "${CMAKE_COMMAND}" -E rm -f "${CMAKE_BINARY_DIR}/openmx"
-      USES_TERMINAL VERBATIM)
+  list(APPEND _copy_to_work COMMAND ${_publish} "$<TARGET_FILE:${_application}>" "${OPENMX_WORK_DIR}/openmx")
 endif()
+add_custom_target(openmx ALL
+  COMMAND ${_publish} "$<TARGET_FILE:${_application}>" "${CMAKE_BINARY_DIR}/openmx"
+  ${_copy_to_work} DEPENDS ${_application} VERBATIM)
+# A phony target and a BYPRODUCT with the same name conflict in Ninja.
+set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES "${CMAKE_BINARY_DIR}/openmx")
+set(_openmx_install_files openmx)
+get_property(_install_tools GLOBAL PROPERTY OPENMX_INSTALL_TOOLS)
+foreach(tool IN LISTS _install_tools)
+  list(APPEND _openmx_install_files "utilities/${tool}")
+endforeach()
 set(_openmx_install_program [=[
   set(_openmx_install_bindir "${CMAKE_INSTALL_PREFIX}/bin")
   if("@_openmx_work_install_default@" STREQUAL "ON" AND CMAKE_INSTALL_PREFIX STREQUAL [==[@OPENMX_WORK_DIR@]==])
     set(_openmx_install_bindir "${CMAKE_INSTALL_PREFIX}")
   endif()
-  set(_openmx_installed_program "${_openmx_install_bindir}/openmx")
-  execute_process(COMMAND [==[@Python3_EXECUTABLE@]==]
-      [==[@CMAKE_SOURCE_DIR@/tools/copy_openmx.py]==]
-      [==[@CMAKE_BINARY_DIR@/openmx]==] "$ENV{DESTDIR}${_openmx_installed_program}"
-      RESULT_VARIABLE _openmx_copy_result ERROR_VARIABLE _openmx_copy_error)
-  if(NOT "${_openmx_copy_result}" STREQUAL "0")
-    message(FATAL_ERROR "Cannot install openmx: ${_openmx_copy_error}")
-  endif()
-  message(STATUS "Installing: $ENV{DESTDIR}${_openmx_installed_program}")
-  list(APPEND CMAKE_INSTALL_MANIFEST_FILES "${_openmx_installed_program}")
+  foreach(program IN ITEMS @_openmx_install_files@)
+    get_filename_component(name "${program}" NAME)
+    set(_openmx_installed_program "${_openmx_install_bindir}/${name}")
+    execute_process(COMMAND [==[@Python3_EXECUTABLE@]==]
+        [==[@CMAKE_SOURCE_DIR@/tools/copy_openmx.py]==]
+        "@CMAKE_BINARY_DIR@/${program}" "$ENV{DESTDIR}${_openmx_installed_program}"
+        RESULT_VARIABLE _openmx_copy_result ERROR_VARIABLE _openmx_copy_error)
+    if(NOT "${_openmx_copy_result}" STREQUAL "0")
+      message(FATAL_ERROR "Cannot install openmx: ${_openmx_copy_error}")
+    endif()
+    message(STATUS "Installing: $ENV{DESTDIR}${_openmx_installed_program}")
+    list(APPEND CMAKE_INSTALL_MANIFEST_FILES "${_openmx_installed_program}")
+  endforeach()
 ]=])
 string(CONFIGURE "${_openmx_install_program}" _openmx_install_program @ONLY)
 install(CODE "${_openmx_install_program}")
@@ -262,6 +250,9 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run_eigen_refine_faults.py"
       --core-library "$<TARGET_FILE:openmx_core>")
   set_tests_properties(eigen-refine-resource-lifecycle PROPERTIES LABELS "unit" TIMEOUT 120)
+  add_test(NAME cuda-stack-build-recovery
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run_gpu_kernel_stack_build.py")
+  set_tests_properties(cuda-stack-build-recovery PROPERTIES LABELS "unit;build" TIMEOUT 120)
   add_test(NAME build-backend-isolation
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_unified_build.py")
   add_test(NAME environment-registry
@@ -514,5 +505,4 @@ if(BUILD_TESTING)
     set_tests_properties(${_overlay_tests} PROPERTIES FIXTURES_REQUIRED hip_projection)
   endif()
 endif()
-message(STATUS "OpenMX backend: ${_backend}; native build: ${_native}")
-message(STATUS "Native make options: ${_native_options}")
+message(STATUS "OpenMX backend: ${_backend}; source projection: ${_native}")

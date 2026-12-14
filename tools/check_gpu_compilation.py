@@ -72,7 +72,7 @@ def main():
     else:
         host_cxx = [str(Path(shlex.split(args.cc)[0]).with_name("nvc++")), "-Mnofma"]
     jobs.append((host_cxx + ["-std=c++17", "-O3", "-fPIC", "-fopenmp", *include], "openmx_band_kpath_cpu.cpp"))
-    # Native and CMake-driven builds share these MPI-independent record types.
+    # The CMake application uses these MPI-independent record types.
     # Deliberately omit the MPI and device SDK include flags.
     jobs += [(host_cxx + ["-std=c++17", "-O2", "-fPIC"], "openmx_gpu_" + name + ".cpp")
              for name in ("task_cpu", "task_packet", "vector_packet", "bilinear_pack")]
@@ -101,10 +101,10 @@ def main():
         # The device loop of the exchange-correlation grid with the semilocal
         # part of the hybrids (the short-range exchange as OpenACC routines).
         jobs.append((cc, "Set_XC_Grid.c"))
-        # without fused multiply-adds in the device code, as in source/Makefile
+        # without fused multiply-adds in the device code, as in cmake/gpu/Host.cmake
         jobs.append((cc+["-gpu=nofma"], "Exact_Exchange_Device.c"))
         jobs.append((cc, "Exact_Exchange_Host.c"))
-        # The native build compiles with OpenMP (source/Makefile), and the
+        # The native build compiles with OpenMP (cmake/gpu/Host.cmake), and the
         # exchange build runs on its threads: compile the two units that use
         # them a second time with the options of that build. A third member
         # of a job names its output.

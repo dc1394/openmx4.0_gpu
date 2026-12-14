@@ -35,7 +35,10 @@ calculations with the Cluster, Band, DC, DC-LNO, or Krylov solver.
 ## Getting started
 
 This repository includes NVIDIA CUDA, AMD HIP and CPU-only builds. Select one
-per build with CMake; the existing NVIDIA `make -C source` workflow also works.
+backend per CMake build directory. Run the commands below from the repository
+root. The application, accelerator kernels, library interfaces and post-processing
+tools now use CMake targets. Use a fresh build directory for the first build
+after switching from the old `source/` build rules.
 Single-configuration CMake builds default to `Release`, including the C++ core.
 Use `-DCMAKE_BUILD_TYPE=Debug` explicitly for debugging; an existing empty build
 type becomes `Release` when reconfigured. For performance validation against the
@@ -44,7 +47,7 @@ Intel CPU build and earlier GPU versions, see [the regression procedure](docs/PE
 ```sh
 # RTX 5080 example; use sm_80 for A100 or sm_90 for H100.
 cmake -S . -B build/cuda -DOPENMX_GPU_BACKEND=CUDA -DOPENMX_GPU_ARCH=sm_120
-cmake --build build/cuda
+cmake --build build/cuda --parallel 4
 
 # AMD example; use gfx1200 for Radeon RX 9060 XT, gfx942 for MI300A.
 cmake -S . -B build/hip -DOPENMX_GPU_BACKEND=HIP -DOPENMX_GPU_ARCH=gfx1200 \
@@ -52,7 +55,7 @@ cmake -S . -B build/hip -DOPENMX_GPU_BACKEND=HIP -DOPENMX_GPU_ARCH=gfx1200 \
   -DOPENMX_HIP_MPI=OPENMPI -DOPENMX_HIP_MPI_ROOT=/path/to/openmpi \
   -DOPENMX_HIP_LINALG=AOCL -DOPENMX_HIP_AOCL_ROOT=/path/to/aocl/aocc \
   -DOPENMX_HIP_AOCC_LIB=/path/to/aocc/lib
-cmake --build build/hip
+cmake --build build/hip --parallel 4
 
 # Full CPU application: MPI, OpenMP, FFTW3 and LP64 ScaLAPACK/BLAS/LAPACK.
 cmake -S . -B build/cpu -DOPENMX_GPU_BACKEND=CPU \
@@ -81,7 +84,7 @@ cmake -S . -B build/hip-intel-mkl -DOPENMX_GPU_BACKEND=HIP -DOPENMX_GPU_ARCH=gfx
   -DOPENMX_HIP_ROCM_ROOT=/opt/rocm \
   -DOPENMX_HIP_MPI=INTEL -DOPENMX_HIP_MPI_ROOT="$I_MPI_ROOT" \
   -DOPENMX_HIP_LINALG=MKL -DOPENMX_HIP_MKL_ROOT="$MKLROOT"
-cmake --build build/hip-intel-mkl
+cmake --build build/hip-intel-mkl --parallel 4
 ```
 
 `OPENMX_HIP_OPENBLAS_ROOT` selects a non-system OpenBLAS installation.
@@ -95,7 +98,7 @@ requires no GPU SDK, and defaults to `scf.eigen.lib elpa2`. It builds the same
 bundled ELPA 2026.02.002 release with GPU kernels disabled, and uses the host
 Kokkos SIMD kernels. In every build the bundled ELPA also gets the x86 SIMD
 kernels the build host can run (SSE/AVX/AVX2/AVX-512; `GPUSOLVER2_ELPA_KERNELS`
-for the NVIDIA Makefile, `OPENMX_CPU_ELPA_KERNELS` for the CPU build, `auto`
+for the NVIDIA build, `OPENMX_CPU_ELPA_KERNELS` for the CPU build, `auto`
 or `generic`), and the ELPA2 path selects the fastest one the CPU supports at
 run time (`ELPA_DEFAULT_real_kernel` / `ELPA_DEFAULT_complex_kernel` override it). Existing `gpusolver`/`gpusolver2`/`gpusolver3` input decks
 select CPU ELPA2 in this executable. The bundled ELPA is compiled with `-O2`:
@@ -161,7 +164,7 @@ To switch an existing build from a cached prefix (such as the previous
 
 ```sh
 cmake -S . -B build/cuda -UCMAKE_INSTALL_PREFIX
-cmake --build build/cuda
+cmake --build build/cuda --parallel 4
 cmake --install build/cuda
 ```
 
@@ -480,18 +483,17 @@ ctest --test-dir build/core-host --output-on-failure
 Both backends use the same GPU worker, memory-view, density-matrix, dense
 transform, multi-GPU GEMM and MAGMA transaction code in `source/`. The
 `openmx_task_host` CMake target builds CPU recovery and task, vector and
-bilinear packing without MPI or accelerator headers. The native Makefiles
-still build the offload code and support direct builds. The ROCm CI matrix
+bilinear packing without MPI or accelerator headers. The `openmx_device` target
+builds kernels with CMake’s CUDA or HIP language support. The ROCm CI matrix
 checks compilation for `gfx90a`, `gfx942`, `gfx1100` and `gfx1200`.
 The `openmx_gpu_*.h` interfaces select native CUDA or HIP APIs at compile time.
 Backend-specific solver policies and OpenACC/OpenMP target kernels retain
 their respective implementations; see [shared code](docs/GPU_BACKENDS.md#共通コードとバックエンド境界).
 
 The NVIDIA build adds MAGMA, which the multi-GPU Cluster and Band solvers
-need, when `nvidia-smi` on the build node lists two or more GPUs. To build
+need, when automatic architecture detection finds two or more GPUs. To build
 it on a single-GPU node or on a login node without GPUs for multi-GPU
-compute nodes, add `WITH_MAGMA=1` (with CMake,
-`-DOPENMX_MAKE_OPTIONS=WITH_MAGMA=1`). The HIP build always includes MAGMA.
+compute nodes, add `-DWITH_MAGMA=1`. The HIP build always includes MAGMA.
 See [Dependencies](#dependencies).
 
 ## What does this code do?
@@ -606,7 +608,7 @@ replaces the cluster diagonalization (collinear and non-collinear) with [ELPA](h
 - When the GPU memory cannot hold a solve, that solve automatically falls back to the ELPA CPU kernels / ScaLAPACK instead of aborting the run.
 - The local tile products of the COSMA transforms go through the same GEMMul8 bridge as the other dense products (CUDA build): GEMMul8 on GPUs with weak FP64 (the GeForce default), native cuBLAS FP64 on A100/H100, `scf.gemmul8.enable` and the workspace guards as elsewhere; `OPENMX_GS2_GEMMUL8=0` keeps COSMA on cuBLAS FP64. The hook is a small patch of Tiled-MM that the stack build applies (`source/third_party/tiledmm-openmx-gemm-hook.patch`); the ROCm Tiled-MM keeps rocBLAS.
 - Production eigensolves use ELPA FP64. Each step of Ogita–Aishima correction would require at least four distributed n×n×n products. In the sidia333 measurement with eight ranks on one RTX 5080, one COSMA product took as much time as the FP32 solve saved. With `scf.fp32.enable on`, `OPENMX_GS2_FP32_PROBE=1` can time an extra ELPA FP32 solve on scratch arrays and `OPENMX_GS2_PROFILE=1` reports it as `elpa32`. See [docs/PERFORMANCE_REGRESSION.md](docs/PERFORMANCE_REGRESSION.md).
-- The required libraries (ELPA, COSMA, COSTA, Tiled-MM) are bundled as source archives under `source/third_party/dist/` and are built automatically from those archives by the first `make` (the build tools, and the one download that `Makefile.kugui` adds, are listed under [Dependencies](#dependencies)). The CPU "elpa1"/"elpa2" paths and "gpusolver2" share the same ELPA 2026.02.002 library. The CPU keywords select its one-stage and two-stage solvers with GPU execution disabled; the old embedded ELPA has been removed.
+- The required libraries (ELPA, COSMA, COSTA, Tiled-MM) are bundled as source archives under `source/third_party/dist/` and are built automatically from those archives on the first build (see [Dependencies](#dependencies)). The CPU "elpa1"/"elpa2" paths and "gpusolver2" share the same ELPA 2026.02.002 library. The CPU keywords select its one-stage and two-stage solvers with GPU execution disabled; the old embedded ELPA has been removed.
 
 ## Single-node multi-GPU Cluster and Band
 
@@ -1021,10 +1023,10 @@ launches raced the other ranks' arenas for the last MiB and sometimes lost
 spherical-harmonic tables are now stored flat, which brings the frame to
 936 bytes, so no launch grows the pool any more; as a guard for future
 kernels, the device initialization raises the stack limit to the largest
-frame of OpenMX's own kernels, which the Makefile reads from the linked
-binary with `cuobjdump` and relinks once with (idle at present, every
-frame being below 1 KiB; `OPENMX_GPU_STACK_BYTES` overrides the value, 0
-disables the step). The node-wide reserve of the force-phase budgets also
+frame of OpenMX's own kernels. CMake runs `cuobjdump` on a probe binary,
+then compiles device initialization with the measured size before the final
+link. `OPENMX_GPU_STACK_BYTES` overrides the value. Set it to 0 to disable
+the adjustment. The node-wide reserve of the force-phase budgets also
 grows by 16 MiB per rank sharing the device. In the same situation the cluster
 dense diagonalization used to fall back to ELPA because its reservation
 probe demanded room for the basis of the refined FP32 eigensolver (n²
@@ -1033,7 +1035,32 @@ buffers and the reserve fit but the basis does not, the GPU path is now
 kept with the FP64 eigensolver for that SCF cycle.
 
 ## Build and install
-Building and installing is more difficult than with standard OpenMX. The NVIDIA build requires the [NVIDIA HPC SDK](https://developer.nvidia.com/hpc-sdk) with its Open MPI, and the AMD build requires ROCm, OpenMPI or Intel MPI, and AOCL, MKL or OpenBLAS; [Dependencies](#dependencies) below lists the requirements. The Makefile contains build examples for several supercomputer systems, and a ready-made site makefile is included for System C "Kugui" at ISSP, Univ. of Tokyo (`Makefile.kugui`, which includes the stock Makefile and builds with the NVHPC 24.7 / CUDA 12.5 that Kugui offers; its header lists the two nvc 24.x code-generation problems it works around, one of them reproduced by `tests/nvc_diag_vectorizer_bug.c`); please refer to it. `Makefile.pegasus` also includes the shared Makefile, with Pegasus H100 defaults (NVHPC 26.5 / CUDA 13.2 and GCC 12 for the C++20 components). `Makefile.bunshiken` is an older standalone copy that does not list the sources added since early October 2026. The first `make` also builds the bundled ELPA/COSMA stack, used by the CPU eigensolvers and "gpusolver2", and MAGMA when it is selected; this adds some time to the first build. A detailed implementation document (English and Japanese, including the list of GPU-related environment variables) is available under [doc/](doc/). If you're unsure about the build and installation process, feel free to ask in English via GitHub issues or [my X account](https://x.com/dc1394) (Japanese is also acceptable on my X account). I'll assist you as much as I can.
+Use the [getting started commands](#getting-started) for CUDA, HIP or CPU.
+CMake tracks source and header dependencies with either Ninja or Unix Makefiles.
+The default `openmx` target builds the application and copies it into `work/`.
+Set `-DOPENMX_COPY_TO_WORK=OFF` to keep an existing installation untouched
+during a build. An explicit `cmake --install` still installs the selected build.
+
+- `cmake --build build/cuda --parallel 8` controls the outer build. For
+  dependencies with a separate build step, set `-DOPENMX_BUILD_JOBS=4`
+  at configuration time. `GPUSOLVER2_JOBS` and `MAGMA_JOBS` override the
+  parallelism of the solver stack and NVIDIA MAGMA.
+- `cmake --build build/cuda --target openmx_utilities --parallel 8` builds
+  the post-processing programs in `build/cuda/utilities/` and copies them
+  to `work/` when copying is enabled. Individual targets such as `DosMain`,
+  `jx` and `kSpin` are available. Add `-DOPENMX_BUILD_UTILITIES=ON` to
+  include these programs in the default build and installation on any backend.
+- GPU targets include `openmx_gemmul8`, `gpusolver2-stack`, `magma-stack`
+  and `openmx_gpu_libraries`. The NVIDIA build also provides `fftw3`.
+  Use `cmake --build build/cuda --target clean` to clean generated targets.
+
+The source inventory is in [source/application_sources.json](source/application_sources.json).
+[cmake/gpu/](cmake/gpu/) contains per-file compiler and precision settings.
+The root `Makefile` is an optional shortcut to CMake. For the old
+`make -C source` workflow, use `cmake -S . -B build/cuda` followed by
+`cmake --build build/cuda --parallel 4`. Pass settings directly as `-DNAME=value`.
+The first build also compiles the bundled dependencies described below.
+See [GPU backend instructions](docs/GPU_BACKENDS.md) for configuration details.
 
 ### Embedding OpenMX in an MPI application
 
@@ -1043,8 +1070,8 @@ and `openmx_api_f08.mod` in the build directory. Include
 [openmx_api.h](source/openmx_api.h) for C or C++. Fortran callers can
 `use openmx_api_f08` and call `openmx_run`. Link with the same MPI,
 numerical libraries and backend dependencies as the OpenMX executable.
-The native CUDA and HIP Makefiles also provide the targets `openmx_api`
-and `openmx_api_f08`.
+To build the libraries separately, select the `openmx_api` or `openmx_api_f08`
+CMake target.
 
 Initialize MPI with at least `MPI_THREAD_SERIALIZED`. Call
 `openmx_api(comm, input_path, threads)` collectively on a live
@@ -1064,9 +1091,9 @@ call requirements still apply.
 
 Installed on the build machine:
 
-- **NVIDIA build** uses the NVIDIA HPC SDK (nvc, nvc++ and nvfortran, its Open MPI, and its LP64 ScaLAPACK, LAPACK and BLAS) with a CUDA toolkit. The default is HPC SDK 26.11 with CUDA 13.5 (tested with 13.5.1). CUDA 12.3 or later is supported.
+- **NVIDIA build** uses the [NVIDIA HPC SDK](https://developer.nvidia.com/hpc-sdk) (nvc, nvc++ and nvfortran, its Open MPI, and its LP64 ScaLAPACK, LAPACK and BLAS) with a CUDA toolkit. The default is HPC SDK 26.11 with CUDA 13.5 (tested with 13.5.1). CUDA 12.3 or later is supported.
 - **AMD build**: ROCm (clang, hipcc, flang and OpenMP offload), OpenMPI or Intel MPI, LP64 numerical libraries (AOCL, MKL or OpenBLAS with matching ScaLAPACK), and FFTW3. See [GPU backend build instructions](docs/GPU_BACKENDS.md).
-- **Both**: GNU make, a C++20 compiler and standard library for the new core, Python 3.8 or later, and CMake 3.25.2 or later (also used by direct make to build the core). Building the optional ScaLAPACK 2.2.3 dependency from source requires CMake 3.26 or later. With 3.25.2, use an installed ScaLAPACK library. The bundled ELPA needs autoconf 2.71 or later, automake, libtool, m4, python3 and unzip. MAGMA's build needs `patch`, and in the NVIDIA build also CMake with CUDA support. The NVIDIA build of FFTW3 needs `rsync`.
+- **Both**: A C++20 compiler and standard library, Python 3.8 or later and CMake 3.25.2 or later. Building the optional ScaLAPACK 2.2.3 dependency from source requires CMake 3.26 or later. With 3.25.2, use an installed ScaLAPACK library. The upstream ELPA build uses GNU make, autoconf 2.71 or later, automake, libtool, m4, python3 and unzip. MAGMA's build needs `patch`, and in the NVIDIA build also CMake with CUDA support.
 
 Built during configuration or the first build:
 
@@ -1076,76 +1103,59 @@ Built during configuration or the first build:
 | ELPA | 2026.02.002 | CPU eigensolvers ("elpa1", "elpa2") and "gpusolver2" | both | `source/third_party/dist/` |
 | COSMA, COSTA, Tiled-MM | 2.8.4 and the commits it pins | distributed matrix products of "gpusolver2" | both | `source/third_party/dist/` |
 | GEMMul8 | v3.5.7 | FP64 matrix products emulated on integer tensor cores | both | Git submodule `source/third_party/GEMMul8` |
-| FFTW3 | 3.3.11 | FFTs | NVIDIA (AMD uses an external FFTW3, including AOCL's) | Git submodule `source/third_party/fftw3` and release tarball `source/third_party/fftw-3.3.11.tar.gz` |
+| FFTW3 | 3.3.11 | FFTs | NVIDIA (AMD uses an external FFTW3, including AOCL's) | Verified release tarball `source/third_party/fftw-3.3.11.tar.gz` |
 | MAGMA | 2.10.0 | multi-GPU Cluster and Band eigensolver | NVIDIA when selected (below); AMD always | `source/third_party/hip/magma/` |
 | CMake | 3.31.12 | building COSMA when the system CMake is older than 3.24 | both | `source/third_party/dist/` |
 
-Initialize the submodules with `git submodule update --init --recursive`;
-the AMD build needs only GEMMul8. The first core configuration downloads
-Kokkos. For an offline build, provide the extracted pinned release using
-`-DFETCHCONTENT_SOURCE_DIR_KOKKOS=/absolute/path/to/kokkos-5.2.2`
-(direct make: pass it in `OPENMX_CORE_CMAKE_OPTIONS`). After that the stock
-Makefile and the CMake workflow need no network access. FFTW3's Git sources lack its
-generated codelets and `configure`, so the build adds them from the bundled
-3.3.11 release tarball after checking its SHA-256. It downloads the tarball
-from fftw.org only when that file is missing. `Makefile.kugui` also builds
-autoconf 2.72, automake 1.16.5 and libtool 2.4.7 on its first build and
-downloads them from ftp.gnu.org, unless their release tarballs are already
-in `source/build/host-tools/src`.
+Initialize GEMMul8 with `git submodule update --init --recursive`. If it is
+missing, CMake fetches the pinned commit. To use local sources offline,
+provide `-DGEMMUL8_DIR=/path/to/GEMMul8` and
+`-DFETCHCONTENT_SOURCE_DIR_KOKKOS=/path/to/kokkos-5.2.2`. The NVIDIA build
+uses the complete FFTW 3.3.11 release with its generated codelets and verifies
+the SHA-256 digest. It downloads the release only if the bundled archive is missing.
 
-In the NVIDIA build, MAGMA follows the `make` variable `WITH_MAGMA` (with
-CMake, add it to `OPENMX_MAKE_OPTIONS`):
+Select MAGMA at configure time with `-DWITH_MAGMA=auto|1|0`.
 
-- `auto` (default): when `nvidia-smi` on the build node lists two or more GPUs, MAGMA is linked, and built first if `MAGMA_PREFIX` has none. An existing installation is used as it is. With fewer GPUs, only an existing installation is linked.
-- `1`: MAGMA is built and linked on any node, and rebuilt when its toolchain, build script or patch changes. Use it on a single-GPU node, or on a login node without GPUs that builds for multi-GPU compute nodes. `Makefile.kugui` sets it.
-- `0`: the build omits MAGMA.
+- `auto` uses an existing installation or builds one when automatic GPU
+  detection finds at least two devices. An explicit `OPENMX_GPU_ARCH`
+  bypasses device detection. Set `-DWITH_MAGMA=1` when cross-compiling
+  for a multi-GPU node.
+- `1` builds and links MAGMA on any node. `0` disables it on NVIDIA.
+- HIP always builds the static MAGMA library with the Ozaki-II and device-map
+  patches. Both platforms verify the bundled MAGMA 2.10.0 archive.
 
-The build prints its decision (`MAGMA: ...`) whenever it changes. MAGMA is
-built from the bundled archive after its SHA-256 is verified; an empty
-`MAGMA_ARCHIVE` downloads the same archive instead. OpenMX's device-map
-patch is applied, and the library is installed in
-`source/third_party/magma-install`, or inside the build directory with
-CMake. `MAGMA_JOBS` (default 3) and `MAGMA_CMAKE` select its parallelism
-and CMake. The AMD build always builds MAGMA, with OpenMX's Ozaki-II patch.
+### Site configurations
 
-For the Kugui A100 environment used for the current validation:
+Use `-C` with a file in [cmake/sites/](cmake/sites/) to load the site's
+initial cache. These configurations share the application targets and source
+inventory. Use the site's CMake 3.25.2 or newer, or supply its absolute path.
 
 ```sh
-cd source
-# First build only: the site's CMake 3.20.2 is below the core's 3.25.2 minimum.
+# Kugui A100. The first command provides CMake if the site still has 3.20.
 python3.9 -m pip install --target build/cmake-python 'cmake==3.31.10'
-make -f Makefile.kugui -j3 GPUSOLVER2_JOBS=3 \
-  OPENMX_CORE_CMAKE="$PWD/build/cmake-python/cmake/data/bin/cmake" \
-  GPUSOLVER2_CMAKE="$PWD/build/cmake-python/cmake/data/bin/cmake"
+CMAKE_BIN="$PWD/build/cmake-python/cmake/data/bin/cmake"
+"$CMAKE_BIN" -S . -B build/kugui -C cmake/sites/Kugui.cmake -DOPENMX_BUILD_JOBS=3
+"$CMAKE_BIN" --build build/kugui --parallel 3
+
+# Pegasus H100
+cmake -S . -B build/pegasus -C cmake/sites/Pegasus.cmake
+cmake --build build/pegasus --parallel 12
+
+# Bunshiken. On a login node add -DOPENMX_GPU_ARCH=sm_XX for the compute node.
+cmake -S . -B build/bunshiken -C cmake/sites/Bunshiken.cmake
+cmake --build build/bunshiken --parallel 4
 ```
 
-This selects NVHPC 24.7, CUDA 12.5, the site MPI and `sm_80`; the login node
-does not need a visible GPU. It also sets `WITH_MAGMA=1`, because a GPU node
-has four A100s while the login node shows none, so the first build also
-builds MAGMA, with the pip-installed CMake above when present. The local CMake 3.31.10 path reproduces the
-tested build; without a suitable override or system CMake, the stack builder
-bootstraps its bundled CMake instead. Use one build at a time: `-j8` hit the
-login environment's 500-thread quota during this validation. On another installation, select its SDK/MPI paths and
-pass `GEMMUL8_GPU_ARCH=80` to the normal Makefile. GPU tests run in an
-allocated GPU job.
+Kugui selects NVHPC 24.7, CUDA 12.5, site Open MPI, GCC 12.2, `sm_80`
+and MAGMA for its four A100s. It disables the affected host vectorization
+(see `tests/nvc_diag_vectorizer_bug.c`) and builds private Autotools for ELPA.
+Keep parallelism low on the login node. The site configurations have not
+been revalidated on those clusters since the CMake migration.
 
-The site validation above predates this C++ migration. The core additionally
-needs a C++20 compiler. `Makefile.kugui` selects the site's GCC 12.2 for the
-core as well as the CUDA adapters; override it with `OPENMX_CORE_CXX` if needed.
-The updated branch has not yet been revalidated on Kugui. Older NVHPC versions
-can be combined with a separate modern GCC, but there is no C++17 fallback;
-the CUDA core also requires nvcc 12.2 or later. See the
-[compiler compatibility notes](docs/CPP_CORE_MIGRATION.md#古い-nvidia-コンパイラとの組み合わせ).
-
-For Pegasus H100, `make -C source -f Makefile.pegasus -j12 openmx` uses
-NVHPC 26.5 / CUDA 13.2, GCC 12 and `sm_90`, without querying a GPU on the
-login node. Supply `PEGASUS_CMAKE=/path/to/cmake` if CMake >=3.25.2 is not
-available; the wrapper also recognizes the dependency builder's local
-CMake installation. MAGMA is disabled by default for its one-GPU nodes.
-The common Makefile applies an NVHPC 26.5 workaround to explicit `fmaf`
-calls in three OpenACC source files while retaining the orbital evaluator's
-`-gpu=nofma` accuracy policy. The isolated CMake build commands, H100
-verification and MPI/OpenMP measurements are in
+Pegasus selects NVHPC 26.5, CUDA 13.2, GCC 12 and `sm_90`. MAGMA is disabled
+by default on its one-GPU nodes. The shared CMake rules apply the NVHPC
+26.5 workaround for explicit `fmaf` calls while retaining `-gpu=nofma`.
+For the earlier H100 tests and MPI/OpenMP measurements, see
 [the Pegasus validation record](doc/pegasus_refactor_validation_20261027.txt).
 The [Pegasus job script](tools/pegasus_openmx.pbs) starts private MPS and
 defaults to the measured 12 MPI x 4 OpenMP layout; both counts are configurable.
@@ -1166,8 +1176,8 @@ original 25-SCF sidia333 deck is retained and remains unconverged.
 
 ### NVIDIA HPC SDK 26.11 and CUDA 13.5.1
 
-CMake, `source/Makefile` and the CUDA probes share the defaults in
-`source/openmx_cuda_defaults.mk`. On the reference workstation, the CUDA
+CMake and the CUDA probes share the defaults in
+`cmake/cuda-defaults.conf`. On the reference workstation, the CUDA
 13.5.1 toolkit in `/usr/local/cuda-13.5` supplies nvcc, headers, the runtime
 and math libraries. HPC SDK 26.11 supplies the OpenACC compilers and its
 HPC-X MPI installation under `comm_libs/13.4`. The MPI wrapper resolves
@@ -1176,18 +1186,20 @@ the matching ScaLAPACK path. Use the SDK's `mpirun` to launch this build.
 The version selector uses the directory suffix (`13.5` for 13.5.1).
 CMake reports the installed release from `version.json` when available.
 To switch SDKs, set `NVHPC_ROOT`, `NVHPC_CUDA_VERSION` and, if needed,
-`NVHPC_CUDA_HOME` using `-D` with CMake or as make variables. For an
+`NVHPC_CUDA_HOME` using `-D` with CMake. For an
 existing build, `-U 'OPENMX_TEST_MPI*'` drops old MPI test paths. Use a
 fresh build directory when changing the Kokkos CUDA compiler.
 
 ```sh
-cd source
-make -j18 GEMMUL8_GPU_ARCH=120             # RTX 5080; 80 for A100, 90 for H100
-# An older installation remains selectable:
-make -j18 NVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.5 \
-  NVHPC_CUDA_VERSION=13.2 \
-  NVHPC_CUDA_HOME=/opt/nvidia/hpc_sdk/Linux_x86_64/26.5/cuda/13.2 \
-  GEMMUL8_GPU_ARCH=120
+cmake -S . -B build/cuda -DOPENMX_GPU_ARCH=sm_120
+cmake --build build/cuda --parallel 18
+
+# Older SDK with its bundled toolkit
+cmake -S . -B build/cuda-26.5 -DOPENMX_GPU_ARCH=sm_120 \
+  -DNVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.5 \
+  -DNVHPC_CUDA_VERSION=13.2 \
+  -DNVHPC_CUDA_HOME=/opt/nvidia/hpc_sdk/Linux_x86_64/26.5/cuda/13.2
+cmake --build build/cuda-26.5 --parallel 18
 ```
 
 GEMMul8 is pinned to upstream **v3.5.7**
@@ -1205,8 +1217,7 @@ products of order 3072 or larger with the default Ozaki-II arithmetic. The
 bridge retries with 256 MiB under memory pressure.
 `OPENMX_GEMMUL8_MAX_WORKSPACE_MB` sets an explicit cap, with `0` selecting the full
 workspace.
-CUDA and HIP use the same pin. Pegasus and Kugui inherit it from the shared
-CUDA Makefile.
+CUDA, HIP and all site configurations use the same GEMMul8 pin.
 
 `GEMMUL8_TEST_LARGE_N=1 tests/run_gemmul8_smoke.sh` additionally checks the
 262,141-column launch boundary against a CPU `long double` reference. This
@@ -1237,7 +1248,7 @@ unused FP8 register hints when the toolkit lacks `__maxnreg__`.
 The CUDA 12.3 cuSOLVER check does not establish a complete GEMMul8 build:
 nvcc 12.3 with GCC 12 rejects an upstream grouped-CRT template in both
 GEMMul8 v3.5.2 and v3.5.4. Use CUDA 12.5 or newer for that build. CUDA 12.5 is
-supported by `Makefile.kugui`; CUDA 13.2 and 13.4 builds were verified earlier.
+selected by `cmake/sites/Kugui.cmake`; CUDA 13.2 and 13.4 builds were verified earlier.
 CUDA 12.5 uses cuSOLVER 11.6.3 and does not expose the newer FP64-emulation
 or two-stage-selection APIs.
 

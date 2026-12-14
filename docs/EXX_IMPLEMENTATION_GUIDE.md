@@ -592,7 +592,7 @@ modules/exx/
   src/  tests/  examples/
 ```
 
-`core/CMakeLists.txt` には、`modules/xc` と同じ形で追加します（`add_subdirectory` と `$<TARGET_OBJECTS:...>`、89〜96 行と `add_library` の行）。本体からは `source/openmx_exx.h`（`source/openmx_xc.h` と同じ転送ヘッダー）で参照し、依存関係を `source/openmx_core.mk` に書きます。CI のジョブも `xc` と同じ形です。
+`core/CMakeLists.txt` には、`modules/xc` と同じ形で追加します（`add_subdirectory` と `$<TARGET_OBJECTS:...>`、89〜96 行と `add_library` の行）。本体からは `source/openmx_exx.h`（`source/openmx_xc.h` と同じ転送ヘッダー）で参照し、依存関係は CMake が追跡します。CI のジョブも `xc` と同じ形です。
 
 試験の名前は `exx-<部品>-<場合>` の形にし、ラベルは `unit;exx` にします（`modules/basis/tests/CMakeLists.txt` の書き方に合わせます）。
 
@@ -806,7 +806,7 @@ PBE0（M8）では短距離部分の関数を使いません。式 (2) のとお
 | 外側反復 | `source/DFT.c:1424-1505` | 6.6 節 |
 | 全エネルギー | `core/include/openmx_core_energy.h`、`source/DFT.c:2822-2842`、`2869` 付近 | エネルギーの成分に厳密交換を加え、合計と出力に入れます。 |
 | 力 | `source/Force.c:3055`、`source/DFT.c` | M7 で組み込みました。`DFT` が結合層の `Exact_Exchange_Gradient` を呼び、戻り値を `Force` の最後の引数に渡します。`Force_Impl` が、自分のプロセスの原子の分を `Gxyz` の 17 番から 19 番に足します（7.4 節）。 |
-| ビルド | `source/Makefile:309`、`source/openmx_core.mk`、`core/CMakeLists.txt` | 本体に新しい翻訳単位を足すときは `OBJS` と規則を追加します。CPU ビルドは `source/Makefile` から一覧を作ります（`cmake/OpenMXCPU.cmake:172-178`）。HIP 版が使うファイルの一覧は `source/backends/hip/sources.json` です。 |
+| ビルド | `source/application_sources.json`、`cmake/gpu/Host.cmake`、`core/CMakeLists.txt` | 本体の翻訳単位は CPU・CUDA・HIP 共通の一覧で管理します。HIP 固有のファイルの選択には `source/backends/hip/sources.json` も使います。 |
 
 M4 で組み込んだ範囲です。場所は付録 A の「M4 で加えたコード」に検索語で示します。
 
@@ -829,7 +829,7 @@ M5 で組み込んだ範囲です。場所は付録 A の「M5 で加えたコ�
 | 密行列への加算 | Band のホスト上のブロック巡回配置の経路だけです（6.5 節）。 |
 | 密度行列の収集 | Band の密度行列を作る 2 つの経路です（6.3 節）。 |
 | 外側反復 | Cluster と同じコードです。収集のための解き直しで、Band ソルバーを呼びます。 |
-| ビルド | `source/Makefile` の依存関係に `Band_DFT_Col.o` を加えました。新しい翻訳単位はありません。 |
+| ビルド | `Band_DFT_Col.c` のヘッダー依存は CMake が追跡します。 |
 
 M6 で組み込んだ範囲です。実機の段階で加えた項目には、その旨を書きました。場所は付録 A の「M6 で加えたコード」に検索語で示します。
 
@@ -859,7 +859,7 @@ M6 で組み込んだ範囲です。実機の段階で加えた項目には、�
 | BLAS への要求 | 実行時に確かめていない要求が 2 つあります。`DGEMM` を複数のスレッドから同時に呼べること。同じ引数に対して、どのスレッドでも、配列がメモリーのどこにあっても、同じビットを返すこと。2 つ目は、同じスレッド数の実行が同じ $K$ を返すための条件です。クラウドのコンテナの OpenBLAS 0.3.26 は、構築の 12 通りの形と 92 通りの配置で、同じビットを返しました（点検での実測）。MKL と AOCL では実行していません（14 節）。 |
 | 入力 | キーワードは加えていません。 |
 | 標準出力 | 変えていません。`level.of.stdout 2` の積の数と最大の積は、スレッドの数によりません。 |
-| ビルド | `source/Exact_Exchange_Host.c` を `OBJS` に加えました。CPU 版と CUDA 版に入り、HIP 版には入りません。このファイルは、どのビルドでも位置独立のコード（`-fPIC`）でコンパイルします（13 節の 60）。CMake の CPU 版は `cmake/OpenMXCPU.cmake` が、ネイティブのビルドは `source/Makefile` の規則が、このオプションを付けます。 |
+| ビルド | `source/Exact_Exchange_Host.c` は全バックエンドで位置独立コードとしてコンパイルします。CPU 版は `cmake/OpenMXCPU.cmake`、GPU 版は `cmake/gpu/Host.cmake` で指定します（13 節の 60）。 |
 | GPU のコンパイルの検査 | `tools/check_gpu_compilation.py` の CUDA の一覧に、`Exact_Exchange_Host.c` を加えました。`Exact_Exchange.c` と `Exact_Exchange_Host.c` は、OpenMP なしと OpenMP ありの 2 通りでコンパイルします。本体のビルドは OpenMP を有効にするので、`#ifdef _OPENMP` の中の行は、OpenMP ありのコンパイルでだけ検査されます。検査は、OpenMP ありのオブジェクトが OpenMP の実行時を参照することと、OpenBLAS の 3 つの関数が弱い参照であることも確かめます。 |
 | 試験 | `tests/run_exx_host_product.py` が、`DGEMM` と OpenBLAS の関数の模型で部品を試験します。プログラムは 5 つです。OpenMP あり、OpenMP なし、OpenBLAS の関数なし、`openblas_get_parallel` だけがない形（静的な OpenBLAS と同じ状態）、関数をそのまま参照する形です。1 つ目は、スレッド数の上限（`OMP_THREAD_LIMIT=2`）を付けた実行も加えます。チームが、部品の求めた数より小さくなる場合です。確かめる内容は、積の分け方と結果、`int` の範囲を超える大きさの配列での区間の位置、ループの呼び出しとスレッドの割り当て、スレッドごとの集計、集計の配列の外に書かないこと、BLAS のスレッドの切り替えです。`--thread-sanitizer` を付けると、Clang と LLVM の OpenMP の実行時で、ThreadSanitizer の実行を 1 つ行います。CI では `gpu-contracts` ジョブが、GCC と Clang で実行します。Clang では、ThreadSanitizer の実行も行います。`modules/exx` の側の試験は 7.2 節にあります。 |
 
@@ -869,11 +869,11 @@ M6 で組み込んだ範囲です。実機の段階で加えた項目には、�
 |---|---|
 | 呼び出しの全体 | CUDA 版の `Exact_Exchange_Build` は、関数表の 5 番目のメンバーに、部品のデバイスの表（`Exact_Exchange_Device_Table`）を渡します。デバイスは、積の乗算の和が 1e9 回以上で、配列が空きから 512 MiB を引いた範囲に入る呼び出しを引き受けます（11 節）。改訂 28 までは、和でなく最大の積の回数で決めていました。引き受けなかった呼び出しは今までどおりホストで計算し、その中の大きい積を 1 個ずつデバイスに送ります。CPU 版では表が `NULL` で、経路は改訂 16 と同じです。 |
 | ストリーム | 積（cuBLAS）と、要素の写しと加算（OpenACC のループ）を、OpenACC のキュー 1 のストリームに順に載せます（11 節）。cuBLAS のハンドルは、呼び出しの間だけこのストリームに切り替え、`Exact_Exchange_Device_Call_End` が元に戻します。本体のほかのコードは、キュー 1 を使っていません。 |
-| 写しと加算 | `move` は、`#pragma acc parallel loop collapse(2) async(1)` のループ 1 個です。ポインターは `deviceptr` で渡します。積を先に作り、それから足します。このため、`source/Makefile` は `Exact_Exchange_Device.c` を `-gpu=nofma` でコンパイルします（13 節の 65）。 |
+| 写しと加算 | `move` は、`#pragma acc parallel loop collapse(2) async(1)` のループ 1 個です。ポインターは `deviceptr` で渡します。積を先に作り、それから足します。このため、`cmake/gpu/Host.cmake` は `Exact_Exchange_Device.c` を `-gpu=nofma` でコンパイルします（13 節の 65）。 |
 | 入力 | キーワードは加えていません。障害注入の環境変数 `OPENMX_GPU_CAPACITY_TEST_RECOVERY` は、呼び出しにも効きます。全ての呼び出しと積が、容量の不足としてホストに残ります。 |
 | 標準出力 | 計算の終わりに、デバイスで計算した呼び出しの数を 2 行で表示します。`scf.gemmul8.enable on` の計算では、GEMMul8 が計算した積の数の 1 行が加わります。`level.of.stdout 2` では、構築ごとにランク 0 の呼び出しの数を表示します（11 節）。CPU 版と、デバイスが呼び出しを引き受けない計算では、表示しません。 |
 | デバイスの失敗 | 失敗を知らせる 2 行目を `<EXX>  The host computes the exchange matrix and its matrix products from here on.` に変えました。失敗の後は、呼び出しも積もホストが計算するからです。 |
-| ビルド | 新しい翻訳単位はありません。`source/Makefile` に、`Exact_Exchange_Device.o` の規則を加えました（`-gpu=nofma`）。`tools/check_gpu_compilation.py` も、この単位を `-gpu=nofma` 付きでコンパイルします。HIP 版には入りません。 |
+| ビルド | CUDA 版の `Exact_Exchange_Device.c` に `cmake/gpu/Host.cmake` と `tools/check_gpu_compilation.py` が `-gpu=nofma` を指定します。HIP 版は GPU 処理に `exact_exchange_device_hip.cu` を使います。 |
 | 試験 | `tests/run_exx_device_product.py` に、呼び出しの全体の試験を加えました。ループをホストで実行する定義（`OPENMX_EXACT_EXCHANGE_DEVICE_HOST_MOVES`）を付けてコンパイルします（11 節）。CI の `gpu-contracts` は、この試験を GCC と Clang で実行します。実機の試験の道具 `tools/exx_gpu_checks.py` は、呼び出しの数も確かめます（`09e054a`）。 |
 
 MPI 並列での高速化（改訂 21）で組み込んだ範囲です。変えたファイルは、`source/Exact_Exchange.c` と、そのヘッダーのコメントだけです。場所は付録 A の「MPI 並列での高速化で加えたコード」に検索語で示します。
@@ -910,7 +910,7 @@ M8 の PBE0（改訂 22）で組み込んだ範囲です。コミットは `7b77
 | $K(\mathbf k)$ の加算 | Band ソルバーの加算が、構築ごと、k 点ごとに 1 回だけ作った和を足します（6.5 節、`f5d746d`）。`DFT` 関数は、和の数と、保持した和を足した回数を表示します（`level.of.stdout 2`）。 |
 | 構築 | `Exact_Exchange_Build` が半分の構築を呼び、プロセスの和を $X+X^{\mathsf T}$ にします（`d768793`）。使う関数は `openmx_exx_mirror_blocks` か `openmx_exx_mirror_gamma` です。構築の後の平均と `Exact_Exchange_Asymmetry` は、削除しました。ABF の範囲は、`openmx_exx_divide_abfs` が決めます（`92f78c7`）。 |
 | 準局所の交換（GPU） | `Set_XC_Grid_GPU` の OpenACC のループが、PBE0 と HSE06 も計算します（`3fafc96`）。混合比が 0 でない点では、 $\omega$ が 0 なら `openmx_xc_kernel_pbe_global_hybrid` を呼びます。0 でなければ、`openmx_xc_kernel_pbe_screened_hybrid` です。GPU の集団の仕事と、ランクの間で送るデータに、混合比と $\omega$ を加えました。GGA-PBE のループは、字下げのほかは変えていません。HIP 版は、ホストのループのままです。 |
-| ビルド | `source/openmx_xc_hybrid_kernels.h` が、`modules/xc` のヘッダーを取り込みます。`source/Makefile` には、`Set_XC_Grid.o` の依存を加えました。`tools/check_gpu_compilation.py` の CUDA の一覧にも、`Set_XC_Grid.c` を加えています（`f0421a6`）。新しい翻訳単位はありません。 |
+| ビルド | `source/openmx_xc_hybrid_kernels.h` が `modules/xc` のヘッダーを取り込みます。`Set_XC_Grid.c` の依存は CMake が追跡します。`tools/check_gpu_compilation.py` でもこの翻訳単位を検査します。 |
 | 入力 | キーワードは加えていません。 |
 | 標準出力 | `level.of.stdout 2` に、重みのデバイスの 2 行と、 $K(\mathbf k)$ の和の行が加わりました。 $K$ の非対称の行は、なくなりました。 |
 | ハイブリッド汎関数でない計算 | CPU 版の GGA-PBE の `.out` は、前の版と日付と時間の行だけが違います。CUDA 版の GGA-PBE は、利用者の計算機での確認を待っています（14 節）。 |
@@ -2211,7 +2211,7 @@ M8 の実機の確認（2026-11-25、`9e01d40`）では、同じ表を実行し�
 
 利用者の計算機の `4577361` の確認では、`gpu` の実行の重みの時間が、前の確認（`9e01d40`）の 0.106 倍から 0.567 倍になりました（計算値）。`siz-p444-pbe0-gpu` の重みは、24.56 秒から 3.30 秒です。呼び出しは 1 回で、10,192 個の積を含み、メモリーは 920.8 MB でした。`diaz-p222-pbe0-gpu` の重みは、37.82 秒から 4.01 秒になりました。呼び出し 1 回のメモリーは 1296.8 MB で、この確認で最も大きい値です。4 プロセスが 1 台を共有する `siz-p444-pbe0-np4-gpu` の比は、0.535 倍でした。重みの後に残る力の時間は、`siz-p444-pbe0-gpu` で 2.0 秒、`diaz-p222-pbe0-gpu` で 1.7 秒です（計算値）。ほとんどが、ホストで回る対の段と考えられます。この段は二中心積分の微分を使うので、`64352d9` の球ベッセル関数で短くなる見込みです（9 節）。実機では、まだ測っていません。
 
-同じ改訂で、CUDA 版の XC の GPU 経路が、ハイブリッド汎関数の準局所部分も計算する形にしました（`3fafc96`。8 節）。前の版の CUDA 版は、ハイブリッド汎関数の計算では、この部分をホストのループで計算していました。デバイスのループは、`modules/xc` の C ヘッダー `hybrid_kernels.h` のインライン関数を呼びます。ホストのループが、ライブラリーを通して呼ぶ関数と同じです。ただし、デバイスの値はホストの値と末尾の桁で違うことがあります。`Set_XC_Grid.c` は `-gpu=nofma` なしでコンパイルされ（`source/Makefile`）、超越関数はデバイスの数学ライブラリーのものだからです。GGA-PBE のデバイスのループも、前から同じ条件でした。`-gpu=nofma` を付けるのは、`Exact_Exchange_Device.c` と `Set_Orbitals_Grid.c` です。ハイブリッド汎関数の差の大きさは、利用者の計算機での確認を待っています（14 節）。`OPENMX_XC_GRID_GPU=0` を付けると、同じ実行ファイルがホストのループで計算します。
+同じ改訂で、CUDA 版の XC の GPU 経路が、ハイブリッド汎関数の準局所部分も計算する形にしました（`3fafc96`。8 節）。前の版の CUDA 版は、ハイブリッド汎関数の計算では、この部分をホストのループで計算していました。デバイスのループは、`modules/xc` の C ヘッダー `hybrid_kernels.h` のインライン関数を呼びます。ホストのループが、ライブラリーを通して呼ぶ関数と同じです。ただし、デバイスの値はホストの値と末尾の桁で違うことがあります。`Set_XC_Grid.c` は `-gpu=nofma` なしでコンパイルされ（`cmake/gpu/Host.cmake`）、超越関数はデバイスの数学ライブラリーのものだからです。GGA-PBE のデバイスのループも、前から同じ条件でした。`-gpu=nofma` を付けるのは、`Exact_Exchange_Device.c` や `Set_Orbitals_Grid.c` などです。ハイブリッド汎関数の差の大きさは、利用者の計算機での確認を待っています（14 節）。`OPENMX_XC_GRID_GPU=0` を付けると、同じ実行ファイルがホストのループで計算します。
 
 デバイスの密行列ソルバーの経路です。M6 の実機の段階で書き、実機の 2 番目と 3 番目の段階で試験しました（9 節の M6）。加算の手順は 6.5 節、収集は 6.3 節に書きました。ここには、部品の選び方を書きます。
 
@@ -2537,7 +2537,7 @@ Si の基本単位胞を、1 プロセスにつき 2 スレッドで実行した
 49. `OPENMX_GPU_CAPACITY_TEST_RECOVERY=1` は、厳密交換の積のほかの段も変えます。この変数は、既存の常駐の高速経路を止めます（`docs/ENVIRONMENT_VARIABLES.md`）。利用者の計算機の `siz-p444` では、`Set_Hamiltonian` の時間が 7.0 秒から 42.2 秒になりました。`NAME-host` と `NAME-gpu` で比べられる時間は、交換行列の段だけです。`DFT in total` と経過時間の差には、ほかの段の違いが入ります。
 50. 構築の時間は、乗算の回数の割合では見積もれません。`a7fbfb8` までの形の Si では、デバイスに送る大きい積が、乗算の回数の 58% を占めます。時間では、構築の 21% でした（1 スレッド、12 節）。4 スレッドでは 9% です。残りの大半は、V 近傍ごとの出力の小さい積と、要素を 1 個ずつ動かす配列の写しでした。この 2 つは、乗算の回数が同じでも、配列の並べ方で時間が変わります。V 近傍ごとの項を ABF 1 個ずつ計算する形にすると、構築 1 回は Si で 0.65 倍、s2p2d1 のダイヤモンドで 0.57 倍になりました。積をデバイスに送る効果は、時間の内訳を測ってから見積もります。
 51. OpenBLAS は、V 近傍ごとの小さい積をスレッドに分けません。クラウドのコンテナの OpenBLAS 0.3.26（pthread 版）で、構築と同じ形の積を 1 個ずつ測りました。ABF 1 個の 4 つの項の積（13×13 で内側が 1,131 または 2,171 の形と、その転置の形）は、4 スレッドを指定しても時間が変わりません。全ての ABF をまとめた形では、897×13（内側 1,131）の積が 4 スレッドで 3.3 倍速くなり、13×13（内側 78,039）の積は変わりません。スレッドで構築を速くするには、ABF のループを並列にする必要があります（14 節）。実機の 3 番目の段階で、利用者の計算機の 2 つの BLAS を 18 スレッドで測りました。コンテナの OpenBLAS 0.3.26 と、CUDA 版がつなぐ NVHPC 26.9 の BLAS です。後者は、OpenMP で並列化した OpenBLAS でした。ABF 1 個の 4 つの形は、どちらの BLAS でも、経過時間が 1 スレッドのときと変わりません（5 マイクロ秒から 15 マイクロ秒）。4 つのうち (i) の形（13×13、内側 1,131）だけは、OpenBLAS の 18 スレッドで、CPU 時間が経過時間の約 7 倍になりました。経過時間は、11.6 から 12.3 マイクロ秒が 12.5 から 13.1 マイクロ秒になっています。原因は調べていません。MKL などのほかの BLAS では測っていません。
-52. 大域状態のゲートは、解析できなかった翻訳単位があっても、終了コードが 0 になります。ルートの CMake のビルドは、FFTW を `build/<名前>/native/source/third_party/fftw3-install` に作ります。`source/Makefile` の `FFTW3_PREFIX` の既定は `source/third_party/fftw3-install` で、この木にはありません。利用者の計算機では、`fftw3.h` を使う 7 個の翻訳単位（`Cluster_DFT_Col.c` を含みます）が解析されませんでした。増えた項目の表示は 0 でした。ゲートの結果を読むときは、標準出力の `translation units not analysed` が 0 であることを確かめます。`--make-arg FFTW3_PREFIX=...` を足すと、288 個が全て解析されます（進捗ファイルの「ビルドと実行」）。
+52. 大域状態のゲートでは標準出力の `translation units not analysed` が 0 であることを確かめます。CUDA 版は `tools/audit_global_usage.py --build-root build/cuda` のように、FFTW と ELPA を構築した CMake のビルドディレクトリを指定します。
 53. ゲートの要約の数は、判定に入りません。`a7fbfb8` では、「written by some function」が 697 で、ベースラインの 696 より 1 多い値でした。増えたのは `XC_switch` です。M4 から、`Input_std` は `scf.XcType HSE06` を読んだ後に `XC_switch = 4` を代入します。ベースラインの時点の `Input_std` は、この変数のアドレスを入力の関数に渡すだけでした。道具は、その使い方を書き込みに数えません。ゲートが比べるのは関数とオブジェクトの組で、この組はベースラインにあります。増えた項目は 0 なので、ベースラインは更新していません。要約の数がベースラインと違うときは、どのオブジェクトが増えたかを報告の JSON で確かめます。
 54. ビルドの道具は、`TMPDIR` を指定しても、作業のフォルダーの外にファイルを書きます。利用者の計算機では、CUDA 版のビルドのたびに、`/dev/shm` に `sm_segment.*` というファイル（16 MiB）が 1 個残りました。名前の形から、Open MPI の共有メモリーの裏付けファイルと判断しています。Open MPI 5 は、Linux でこのファイルを `/dev/shm` に置きます。置き場所は、MCA パラメーターの `btl_sm_backing_directory` で変えられます [21]。同じビルドの終わりには、`~/.nv/ComputeCache` に約 30 MB が書かれました。CUDA の JIT のキャッシュの既定の場所で、環境変数 `CUDA_CACHE_PATH` で変えられます [22]。計算の実行の時刻に書かれたファイルはありません。どのコマンドが書くかは、調べていません。作業の場所が決められている計算機では、ビルドの前後でこの 2 か所を見ます。実機の 3 番目の段階で、CUDA 版のビルドの間だけ、2 つの置き場所をフォルダーの中に向けました。2 つとも効き、外の 2 か所に増えたファイルはありません。CUDA のキャッシュは、リンクの時刻に 26 個が書かれます。共有メモリーのファイルは、依存ライブラリーを最初からビルドするときにだけできます（開始の 5 分 47 秒後）。変わったファイルだけのビルドでは、できません。
 55. 確保したままの配列を結果に渡すと、最初の書き込みの時間が、その積の時間に入ります。M6 で構築を書き直した後、デバイスの積の時間が、積 1 個あたり 24 ミリ秒（Si）と 92 ミリ秒（s2p2d1 のダイヤモンド）増えました。積の数と形は同じです。書き直す前は、構築が結果の配列を 0 で埋めていて、ページの割り当てはそこで済んでいました。書き直した後は、デバイスからホストへの転送が最初の書き込みになります。増えた分は、結果の配列 1 MiB あたり 0.38 ミリ秒と 0.39 ミリ秒です（計算値。11 節）。この説明は、実機では確かめていません。段ごとの時間を版の間で比べるときは、配列の確保と最初の書き込みがどの段に入るかを見ます。
@@ -2550,7 +2550,7 @@ Si の基本単位胞を、1 プロセスにつき 2 スレッドで実行した
 62. クラウドのコンテナでは、同じ実行ファイルと同じ入力でも、構築 1 回の平均が実行ごとに最大 10% 変わります。2026-11-25 に、4 コアのコンテナで測りました。`a8d7910` で、4 スレッドのダイヤモンド（`diaz-p222`、構築 12 回）を、別の実行を 1 回挟んで 2 回実行しました。構築 1 回の平均は、4.93 秒と 5.43 秒でした。1 スレッドでも、中心の原子 1 個の寄与の時間は、同じ実行の中で標準偏差が 0.2 秒から 0.3 秒（平均の 2% から 4%）あります。版の間の数 % の差は、1 組の比較では見分けられません。前の版と後の版を何組か実行し、組の中の順序も入れ替えます。変えた処理の時間は、時間を表示する一時的なライブラリーで直接測ります（12 節の 2 番目の段階）。
 63. CUDA 版の実行ファイルを別のディレクトリーに写しても、写したライブラリーは読まれません。CUDA 版の RPATH は、ビルドのディレクトリー（`build/exx-cuda/core/`）を `$ORIGIN/lib` より前に挙げます。ビルドし直すと、前の版の写しが新しい `libopenmx_core.so` を読みます。CPU 版の RPATH は `$ORIGIN/lib` が先なので、写しの `lib/` を読みます。実機の 5 番目の段階では、写した `libopenmx_core.so` と `libopenmx_host_simd.so` を `LD_PRELOAD` で先に読ませました。読んだファイルは、実行中のプロセスの `/proc/PID/maps` で確かめます。シェルのラッパーに `LD_TRACE_LOADED_OBJECTS=1` を付けると、bash のライブラリーが表示されるだけで、確かめられません。
 64. ページ可能なホストのメモリーからデバイスへの `cudaMemcpy` は、写しが終わる前に戻ることがあります。CUDA の文書によると、この関数は、ページ可能なバッファーを DMA 用の領域に写した時点で戻ります。そのとき、行き先への DMA は終わっていないことがあります [29]。1 個ずつの積は、写しと積を同じ既定のストリームに載せるので、積は写しの後に動きます。呼び出しの全体では、積とループが OpenACC のキュー 1 のストリームで動きます。このストリームと既定のストリームの関係は、確かめていません（14 節）。そこで、部品の `upload` は、写しの後でデバイスの全体を待ちます（11 節）。
-65. NVHPC の `nvc` は、デバイスのコードの積と和を、融合積和の命令にまとめることがあります。文書は、`-gpu` の副オプション `[no]fma` の説明に「default at -O1」と書いています [30]。`-O1` 以上では、指定しなくても融合積和を使うと考えられます。`move` は、積を丸めてから足す約束です（7.2 節）。融合積和では丸めが 1 回になるので、ホストの計算と末尾の桁が変わり得ます。部品は `-gpu=nofma` でコンパイルします。`source/Makefile` には、別の理由で `-gpu=nofma` を付ける単位（`Set_Orbitals_Grid.c`）が前からあります。複数の `-gpu` は、`-gpu=cc80` と並べても受け付けられました（GitHub Actions の GPU のコンパイル）。
+65. NVHPC の `nvc` は、デバイスのコードの積と和を、融合積和の命令にまとめることがあります。文書は、`-gpu` の副オプション `[no]fma` の説明に「default at -O1」と書いています [30]。`-O1` 以上では、指定しなくても融合積和を使うと考えられます。`move` は、積を丸めてから足す約束です（7.2 節）。融合積和では丸めが 1 回になるので、ホストの計算と末尾の桁が変わり得ます。部品は `-gpu=nofma` でコンパイルします。`cmake/gpu/Host.cmake` には、別の理由で `-gpu=nofma` を付ける単位（`Set_Orbitals_Grid.c`）が前からあります。複数の `-gpu` は、`-gpu=cc80` と並べても受け付けられました（GitHub Actions の GPU のコンパイル）。
 66. 力を全エネルギーの中心差分と比べる試験には、落とし穴が 3 つあります。M7 の最初の形の道具は、3 つとも踏みました（9 節の M7）。1 つ目は、グリッドの原点です。`scf.fixed.grid` がないと、本体はグリッドの原点を原子の平均位置に合わせます（`truncation.c`）。原子 1 個を $h$ 動かすと、原点は $h/N$ 動きます（ $N$ は原子の数）。中心差分は、グリッドが動いた分の変化を含みます。メチルラジカルの C の z の成分（GGA-PBE、300 Ry、 $h$ = 0.002 Å）では、原点が動く形の差が 2.0e-5、原点を固めた形の差が 2.9e-5 Hartree/bohr でした。本体の力の試験（`Force_test.c`）は、動かした 2 つの計算を `MD_iter` が 2 と 3 の形で呼び、最初の構造のグリッドを使います。`MD.Type` の 2 段目以降も同じです。2 つ目は、刻みの 2 乗に比例する誤差です。同じ成分の中心差分は、 $h$ を変えると $c h^2$ の形でずれ、 $c$ は約 3.5 Hartree/bohr/Å² でした（450 Ry と 600 Ry）。 $h$ = 0.002 Å では 1.4e-5 Hartree/bohr になり、条件の限度を超えます。3 つ目は、近傍リストの境界です。最初の `dia`（格子定数 3.567 Å、2 番目の原子を (0.05, −0.03, 0.02) Å ずらした構造）では、2 番目の原子を y に −0.002 Å 動かすと、V サイトが 532 個から 530 個に減りました。原子 1 と 2 番目の原子の像の距離の 1 つが、V の半径（13.0 bohr）から 0.001 Å 以内にあったためです。リストが変わると $E_x$ は跳ぶので、この成分の差は −8.1e-4 Hartree/bohr でした。道具は、リストの大きさが変わった実行を失敗として表示します。作り直した道具は、元の構造の原点を `scf.fixed.grid` で渡し、 $h$ を 0.0005 Å にしました。`dia` は格子定数を 3.62 Å にして、どの距離もリストの半径から 0.028 Å 以上離しています。
 67. 既存の GGA の力も、全エネルギーの微分から 1e-5 Hartree/bohr の水準でずれます。グリッドの原点を固め、 $h$ = 0.0005 Å で、メチルラジカルを GGA-PBE で比べました（クラウドの CPU 版）。C の z の成分の差は、300 Ry で 6.4e-5、450 Ry で 1.8e-5、600 Ry で 8.8e-6、900 Ry で 4.1e-5 Hartree/bohr です。カットオフに対して単調に減りません。600 Ry で、原点を z にグリッドの間隔の 4 分の 1 と 2 分の 1 だけずらすと、同じ成分の差は 8.3e-6 と 2.65e-5 になりました。3 つの原点の全エネルギーは、最大 2.3e-7 Hartree 違います。グリッドに対する原子の位置でエネルギーが変わる効果（SIESTA の文書の egg-box effect [32]）を、本体の力が全ては含まないためと考えられます。確かめてはいません。H（原子 3）の y の成分の差は、600 Ry と 900 Ry のどちらでも −1.06e-5 でした。こちらの原因も調べていません。どれも、厳密交換を含まない計算の値です。OpenMX のマニュアルの力の試験の例（`C2_GGA.dat`）でも、解析的な力と数値的な力の差は 7.7e-5 から 1.7e-4 Hartree/bohr です [31]。マニュアルは、差の大きさの目安を書いていません。HSE06 の差は、同じ構造と同じグリッドの GGA-PBE の差とほぼ同じです（600 Ry の C の z の成分で 8.68e-6 と 8.78e-6）。M7 の条件の 2 番目は、HSE06 の差から GGA-PBE の差を引いた値で判定します（9 節の M7）。
 68. 厳密交換の力の時間の内訳は、系によって大きく変わります。力は、ブロックの重みを作る段階と、site の対を回る段階からなります（6.7 節）。site の形式の Si（基本単位胞、4×4×4 の k 点）では、1 プロセスの 3.89 秒のうち 3.46 秒が重みでした。Γ 点の形式のベンゼンでは、0.36 秒のうち 0.07 秒です（12 節の表）。MPI 並列での高速化の最初の形は、対の段階だけを細かく配り、重みは原子の持ち主が計算していました。この形の Si の力は、2 プロセスで 2.04 秒（重み 1.82 秒）で、原子の数より先では短くなりません。重みも ABF の範囲で配る形に直しました。プロセスに分ける箇所は、内訳を測ってから決めます。
@@ -2658,7 +2658,7 @@ Si の基本単位胞を、1 プロセスにつき 2 スレッドで実行した
 | エネルギーの成分 | `core/include/openmx_core_energy.h` | `double vdw;` |
 | 計算コンテキスト | `core/src/calculation_context.hpp:29` | `struct OpenMXCoreContext` |
 | モジュールの取り込み | `core/CMakeLists.txt:89-96` | `modules/xc` |
-| 本体の翻訳単位の一覧 | `source/Makefile:309` | `OBJS    =` |
+| 本体の翻訳単位の一覧 | `source/application_sources.json` | `shared`、`cuda`、`hip` |
 | GEMMul8 の橋渡し | `source/openmx_common.h:3747` | `openmx_gemmul8Dgemm(` |
 | 密度行列の GPU 計算 | `source/openmx_gpu_dm.h:17` | `openmx_gpu_dm_entries` |
 | デバイス上の行列演算 | `source/openmx_gpu_transform.h` | `OPENMX_GPU_ADD` |
@@ -2717,7 +2717,7 @@ M6 で加えたコードの場所です。行番号は `4f73522` のものです
 | 構築 1 回分の集計と表示 | `source/Exact_Exchange.c:689`、`745`、`751` | `ExactExchangeProducts products=`、`failed with status`、`matrix products of process 0` |
 | 全プロセスの合計 | `source/Exact_Exchange.c:157`、`source/DFT.c:2035`、`2058` | `Exact_Exchange_Device_Use` |
 | 障害注入の受け渡し | `source/Input_std.c:5184`、`source/Exact_Exchange.c:96` | `device_capacity_test` |
-| ビルドの一覧 | `source/Makefile:316`、`719`、`tools/check_gpu_compilation.py:73` | `Exact_Exchange_Device` |
+| ビルドの一覧 | `source/application_sources.json`、`cmake/gpu/Host.cmake`、`tools/check_gpu_compilation.py` | `Exact_Exchange_Device` |
 | 模型の試験 | `tests/run_exx_device_product.py`、`tests/exx_device_product_harness.c`、`tests/fixtures/exx_device_sdk/` | `exx device product` |
 | 試験の登録 | `CMakeLists.txt:206`、`.github/workflows/core.yml:271` | `exx-device-product`、`run_exx_device_product.py` |
 | 実機の試験の実行と集計 | `tools/exx_gpu_checks.py` | `def table` |
@@ -2767,8 +2767,8 @@ GEMMul8 の切り替えで加えたコードの場所です。`source/` と `tes
 | ホストの積の分割 | `source/Exact_Exchange_Host.c:88`、`98`、`source/Exact_Exchange.c:290` | `Exact_Exchange_Host_Pieces`、`Exact_Exchange_Host_Dgemm` |
 | 1 回の呼び出しの乗算の下限 | `source/Exact_Exchange_Host.c:86` | `OPENMX_EXX_HOST_PIECE_WORK` |
 | OpenBLAS の関数の参照（定義と弱い参照） | `source/Exact_Exchange_Host.c:46`、`52-54`、`cmake/OpenMXCPU.cmake:216` | `OPENMX_EXX_HOST_BLAS_OPENBLAS`、`__attribute__((weak))` |
-| 部品を位置独立のコードにする場所 | `cmake/OpenMXCPU.cmake:214`、`source/Makefile:724` | `CMAKE_C_COMPILE_OPTIONS_PIC`、`-fPIC -c Exact_Exchange_Host.c` |
-| ビルドの一覧 | `source/Makefile:316`、`723`、`tools/check_gpu_compilation.py:74` | `Exact_Exchange_Host` |
+| 部品を位置独立のコードにする場所 | `cmake/OpenMXCPU.cmake`、`cmake/gpu/Host.cmake` | `CMAKE_C_COMPILE_OPTIONS_PIC`、`-fPIC` |
+| ビルドの一覧 | `source/application_sources.json`、`cmake/gpu/Host.cmake`、`tools/check_gpu_compilation.py` | `Exact_Exchange_Host` |
 | OpenMP ありのコンパイルの検査 | `tools/check_gpu_compilation.py:79`、`80` | `Exact_Exchange.openmp.c`、`Exact_Exchange_Host.openmp.c` |
 | 模型の試験 | `tests/run_exx_host_product.py`、`tests/exx_host_product_harness.c` | `exx host product` |
 | 試験の登録 | `CMakeLists.txt:209`、`.github/workflows/core.yml:286`、`300` | `exx-host-product`、`run_exx_host_product.py`、`--thread-sanitizer` |
@@ -2806,7 +2806,7 @@ GEMMul8 の切り替えで加えたコードの場所です。`source/` と `tes
 | 呼び出しの数え方 | `source/Exact_Exchange_Device.c:282`、`source/Exact_Exchange.c:787` | `Exact_Exchange_Device_Call_End` |
 | 関数表に渡す場所 | `source/Exact_Exchange.c:759` | `Exact_Exchange_Device_Table(&state->device` |
 | 全プロセスの集計と標準出力 | `source/Exact_Exchange.c:176`、`833`、`source/DFT.c:2039`、`2072` | `Exact_Exchange_Device_Calls`、`device calls of process 0`、`calls of the exchange build on the device` |
-| 融合積和を止める規則 | `source/Makefile:722`、`tools/check_gpu_compilation.py:74` | `-gpu=nofma -c Exact_Exchange_Device.c` |
+| 融合積和を止める規則 | `cmake/gpu/Host.cmake`、`tools/check_gpu_compilation.py` | `-gpu=nofma` |
 | 模型の試験 | `tests/run_exx_device_product.py:24`、`tests/exx_device_product_harness.c:1064`、`1289`、`tests/fixtures/exx_device_sdk/openacc.h` | `OPENMX_EXACT_EXCHANGE_DEVICE_HOST_MOVES`、`calls_on_the_device`、`calls_that_fail`、`acc_get_cuda_stream` |
 | CI の Clang の実行 | `.github/workflows/core.yml:299` | `CC=clang python3 tests/run_exx_device_product.py` |
 | 実機の道具の呼び出しの照合 | `tools/exx_gpu_checks.py:163`、`352` | `calls=`、`calls_add_up` |

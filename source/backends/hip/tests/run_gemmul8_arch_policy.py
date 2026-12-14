@@ -58,6 +58,8 @@ static hipError_t hipGetDeviceProperties(hipDeviceProp_t *prop, int)
     return hipSuccess;
 }
 #include "openmx_gpu_arch_policy.h"
+#include "openmx_gpu_policy.h"
+static int scf_eigen_lib_flag = GPUSOLVER;
 static int myid, Host_ID, level_stdout = 1;
 static int exx_gemmul8;
 static int input_logical(const char *key, int *value, int dflt)

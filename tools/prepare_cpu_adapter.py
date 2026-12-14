@@ -134,27 +134,13 @@ def prepare(paths):
 
 
 def application_sources(root):
-    sources, kernels, objects = [], [], []
-    pending = ''
-    for line in (root / 'Makefile').read_text().splitlines():
-        if pending:
-            pending += ' ' + line
-        elif re.match(r'^OBJS\s*(?:\+?=)', line):
-            pending = line
-        else:
+    listing = json.loads((root / 'application_sources.json').read_text())
+    sources, kernels = [], []
+    for name in listing['shared'] + listing['cuda']:
+        if name in listing['cpu_omit']:
             continue
-        if line.rstrip().endswith('\\'):
-            continue
-        objects.extend(re.findall(r'\b(\w+)\.o\b', pending))
-        pending = ''
-    for name in dict.fromkeys(objects):
-        if name in ('set_cuda_default_device_from_local_rank',
-                    'set_openacc_device_from_local_rank', 'elpa_cosma_memory',
-                    'openmx_band_kpath_gpu', 'openmx_mo_device', 'openmx_md_gpu'):
-            continue
-        candidates = [root / (name + suffix) for suffix in ('.c', '.cpp', '.cu')]
-        source = next((p for p in candidates if p.is_file()), None)
-        if source is None:
+        source = root / name
+        if not source.is_file():
             raise ValueError(f'missing application translation unit: {name}')
         (kernels if source.suffix == '.cu' else sources).append(str(source))
     if len(sources) < 200:

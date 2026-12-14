@@ -218,7 +218,7 @@ jobs:
           cmake -S . -B build/cpu -DOPENMX_GPU_BACKEND=CPU -DOPENMX_CPU_COMPILER=${{ matrix.compiler }} -DOPENMX_CPU_MPI=OPENMPI -DOPENMX_CPU_LINALG=OPENBLAS -DOPENMX_BUILD_API=ON -DOPENMX_COPY_TO_WORK=OFF -DOPENMX_BUILD_JOBS=2
           cmake --build build/cpu --target openmx openmx_api_smoke openmx_api_f08 openmx_cpu_numerics openmx_grid_assembly_tests openmx_grid_hamiltonian_tests openmx_host_simd_boundary_tests openmx_chemical_tests openmx_electronic_matrix_tests --parallel 2
       - name: Check CPU kernels and accelerator boundaries
-        run: ctest --test-dir build/cpu -R '^(core-(grid-assembly|host-simd-boundary)|dclno-residue-pool|build-backend-isolation|cpu-build-accelerator-boundary|cpu-api-|cpu-numerical-toolchain|environment-registry)' --output-on-failure
+        run: ctest --test-dir build/cpu -R '^(core-(grid-assembly|host-simd-boundary)|dclno-residue-pool|build-backend-isolation|cmake-driver|cuda-stack-build-recovery|cpu-build-accelerator-boundary|cpu-api-|cpu-numerical-toolchain|environment-registry)' --output-on-failure
       - name: Check timing and numerical regression gates
         run: |
           python3 tests/test_scf_regression.py

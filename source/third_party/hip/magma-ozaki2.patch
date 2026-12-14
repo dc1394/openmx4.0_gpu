@@ -1,36 +1,3 @@
---- a/Makefile.gen.hip	2026-02-20 04:21:51.000000000 +0900
-+++ b/Makefile.gen.hip	2026-09-22 13:23:41.473619969 +0900
-@@ -8543,3 +8543,30 @@
- 
- cleangen: header_cleangen
- 
-+
-+# =============================================================================
-+# Ozaki Scheme II (GEMMul8) integration — appended by OpenMX (agent B1).
-+# ozaki2.cpp is the only TU that includes gemmul8.hpp; it needs C++20 and
-+# the PUBLIC GEMMul8 include dir (never -I../GEMMul8/src).
-+libmagma_all += interface_hip/ozaki2.cpp
-+interface_hip/ozaki2.o: CXXFLAGS += -std=c++20 -I../GEMMul8/include
-+
-+# =============================================================================
-+# Ozaki Scheme II eigensolver drivers + testers — appended by OpenMX (agent B2).
-+# The s/d/c siblings are pre-generated from the canonical z templates with
-+# tools/codegen.py (kept outside the tree); deliberately NO codegen rules here.
-+libmagma_all += \
-+	src/zheevdx_ozaki2.cpp \
-+	src/cheevdx_ozaki2.cpp \
-+	src/dsyevdx_ozaki2.cpp \
-+	src/ssyevdx_ozaki2.cpp \
-+	src/zheevdx_ozaki2_gpu.cpp \
-+	src/cheevdx_ozaki2_gpu.cpp \
-+	src/dsyevdx_ozaki2_gpu.cpp \
-+	src/ssyevdx_ozaki2_gpu.cpp
-+
-+testing_all += \
-+	testing/testing_zheevdx_ozaki2.cpp \
-+	testing/testing_cheevdx_ozaki2.cpp \
-+	testing/testing_dsyevdx_ozaki2.cpp \
-+	testing/testing_ssyevdx_ozaki2.cpp
 --- a/include/magma_ozaki2.h	1970-01-01 09:00:00.000000000 +0900
 +++ b/include/magma_ozaki2.h	2026-09-22 13:23:41.474619939 +0900
 @@ -0,0 +1,320 @@
@@ -1456,17 +1423,6 @@
 +        reinterpret_cast<hipDoubleComplex*>( dB ),       lddb,
 +        queue );
 +}
---- a/src/Makefile.src	2026-02-20 04:21:17.000000000 +0900
-+++ b/src/Makefile.src	2026-09-22 13:23:41.475619911 +0900
-@@ -223,6 +223,8 @@
- 	$(cdir)/zunmqr_2stage_gpu.cpp	\
- 	$(cdir)/zhegvdx_2stage.cpp	\
- 	$(cdir)/zheevdx_2stage.cpp	\
-+	$(cdir)/zheevdx_ozaki2.cpp	\
-+	$(cdir)/zheevdx_ozaki2_gpu.cpp	\
- 	\
- 	$(cdir)/zbulge_back_m.cpp	\
- 	$(cdir)/zbulge_applyQ_v2_m.cpp	\
 --- a/src/cheevdx_ozaki2.cpp	1970-01-01 09:00:00.000000000 +0900
 +++ b/src/cheevdx_ozaki2.cpp	2026-09-22 13:23:42.480590879 +0900
 @@ -0,0 +1,159 @@
@@ -3140,16 +3096,6 @@
 +
 +    return *info;
 +} /* magma_zheevdx_ozaki2_gpu */
---- a/testing/Makefile.src	2026-02-20 04:21:24.000000000 +0900
-+++ b/testing/Makefile.src	2026-09-22 13:23:41.475619911 +0900
-@@ -162,6 +162,7 @@
- 	$(cdir)/testing_zheevd.cpp	\
- 	$(cdir)/testing_zhetrd.cpp	\
- 	$(cdir)/testing_zheevdx_2stage.cpp	\
-+	$(cdir)/testing_zheevdx_ozaki2.cpp	\
- 
- # generalized symmetric eigenvalues
- testing_src += \
 --- a/testing/testing_cheevdx_ozaki2.cpp	1970-01-01 09:00:00.000000000 +0900
 +++ b/testing/testing_cheevdx_ozaki2.cpp	2026-09-22 13:23:42.480590879 +0900
 @@ -0,0 +1,378 @@

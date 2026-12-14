@@ -6,7 +6,7 @@ Set_Density_Grid_GPU_Local_Run, Set_Density_Grid_GPU_EndCycle and their
 helpers are extracted verbatim and built with the OpenMP offload flags of
 the program; source/set_hamiltonian_hip.cu (the double-float CSR kernel,
 Set_Density_Grid_Hip_LocalDensity) is compiled with the HIP flags of the
-makefile and linked in.  Synthetic Set_Hamiltonian tables in the layout of
+CMake target and linked in.  Synthetic Set_Hamiltonian tables in the layout of
 the matrix-element tables (the central orbitals over each atom's whole
 sphere, the neighbour orbitals per overlap point, spin-major DM blocks in
 pair order) are put on the device the way Set_Hamiltonian makes them

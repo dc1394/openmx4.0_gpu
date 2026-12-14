@@ -6,9 +6,9 @@ MAGMA 2.10.0, GEMMul8 v3.0.4 (pinned commit 884a28750f28ae39a20475db8c2ebe4130b4
 INT8 backend, plain (non-Lt) hipBLAS handle API.
 
 This note is the implementation note required by the spec in the repo root
-(`magma_ozaki2.txt`, "Deliverables"). Paths are relative to `source/` unless
-absolute. The MAGMA tree (`third_party/magma`) is untracked; it is re-created
-from the committed tarball plus `third_party/magma-ozaki2.patch`.
+(`magma_ozaki2.txt`, "Deliverables"). The original implementation and
+measurements below refer to the versions listed above. Section 7 describes
+the current CMake build, with paths relative to the repository root.
 
 ## 1. What was built
 
@@ -44,18 +44,17 @@ from the committed tarball plus `third_party/magma-ozaki2.patch`.
 - **D&C knob**: `src/dlaex3.cpp` `magma_get_dlaed3_k()` now reads env
   `MAGMA_DLAED3_K` (default 512, clamped to at least 16) — the rank threshold
   below which the divide-and-conquer back-multiply stays on the CPU.
-- **Build registration**: `Makefile.gen.hip` appends (adapter + drivers +
-  testers, adapter compiled with `-std=c++20 -I../GEMMul8/include`); live
-  `make.inc` gains `LIBDIR += -L../GEMMul8/lib`, `LIB += -lgemmul8 -lhipblaslt`,
-  `INC += -I../GEMMul8/include`.
+- **Build registration** in `cmake/gpu/HipMagma.cmake` includes the MAGMA
+  source list, the eight Ozaki2 driver files and the C++20 adapter. The
+  original standalone MAGMA test programs remain in the patch.
 - **OpenMX side** (git-tracked, not part of the MAGMA patch):
   `source/gemmul8_openmx.cu` (explicit INT8 instantiations: symm/syr2k/trmm for
   double, hemm/her2k/trmm for double-complex, plus the 6 workSize functions),
   `source/magma_openmx.cu` (env switch + defaults, section "env table"),
   `source/Band_DFT_Col.c` (calls `openmx_magma_ozaki2_release()` at the
   OOM-retry site and at end-of-pass to return adapter workspaces to the driver),
-  `source/openmx_common.h` (declaration), `source/makefile` (link order:
-  `$(MAGMA_LIB)` before `$(GEMMUL8_LIB)`, since libmagma.a now references
+  `source/openmx_common.h` (declaration), `cmake/gpu/Link.cmake` (link order:
+  `openmx_magma` before `openmx_gemmul8`, since libmagma.a now references
   gemmul8:: symbols).
 
 ## 2. Which BLAS-like calls are routed, and which stay native
@@ -196,43 +195,27 @@ three cases.
 
 ## 7. Build and persistence
 
-Design: MAGMA lives as a committed pristine tarball
-(`third_party/magma/magma-2.10.0.tar.gz`) plus
-`third_party/magma-ozaki2.patch` (4684 lines) and the template
-`third_party/magma.openmx.make.inc` (which carries the GEMMul8 lines: LIBDIR
--L../GEMMul8/lib, LIB -lgemmul8 -lhipblaslt, INC -I../GEMMul8/include). The
-stamp rule in `source/makefile` (target `$(MAGMA_STAMP)`) wipes the tree,
-re-extracts the tarball, installs the make.inc, applies the patch with
-`patch -d third_party/magma -p1`, then — because `tools/codegen.py` is not
-shipped — touches every file MAGMA would otherwise try to regenerate
-(blas_{s,c,d}_v2.cpp after blas_z_v2.cpp, slaex3.cpp after dlaex3.cpp, and the
-s/d/c _ozaki2 driver and tester siblings) so no codegen rule ever fires.
-GEMMul8 is a pinned shallow clone; only `lib/libgemmul8.a` and
-`src/gemmul8_openmx.o` are local artifacts, built with hipcc -std=c++20 -O3
---offload-arch=gfx1200 -ffp-contract=off -DOCML_BASIC_ROUNDED_OPERATIONS.
+CMake checks the archive at `source/third_party/hip/magma/magma-2.10.0.tar.gz`
+and applies `magma-ozaki2.patch` and the device mapping changes in a private
+build tree. The tree key includes the hashes of those inputs. OpenMX uses
+MAGMA's `CMake.src.hip` plus the Ozaki2 sources. The target `openmx_gemmul8`
+compiles the pinned GEMMul8 adapter for the same GPU architecture.
 
-Exact commands (from `source/`):
+From the repository root, configure the host toolchain as described in
+[GPU_BACKENDS.md](../../../docs/GPU_BACKENDS.md). For example, on a host
+with ROCm, OpenMPI and OpenBLAS installed in standard locations, run
 
-    make openmx          # builds libgemmul8.a, extracts+patches+builds MAGMA,
-                         # links openmx (MAGMA_LIB before GEMMUL8_LIB)
-    make install         # copies binaries to ../work
+    cmake -S . -B build/hip -DOPENMX_GPU_BACKEND=HIP -DOPENMX_GPU_ARCH=gfx1200 \
+        -DOPENMX_HIP_MPI=OPENMPI -DOPENMX_HIP_LINALG=OPENBLAS
+    cmake --build build/hip --target openmx_gpu_libraries --parallel 8
+    cmake --build build/hip --parallel 8
+    cmake --install build/hip
 
-    # MAGMA testers
-    make -C third_party/magma testing/testing_dsyevdx_ozaki2 \
-                              testing/testing_zheevdx_ozaki2 -j8
-
-    # example tester runs (from third_party/magma)
-    MAGMA_OZAKI2_VERBOSE=1 ./testing/testing_dsyevdx_ozaki2 \
-        -N 2808 --fraction 0,0.2 -JV -L --check --version 1
-    MAGMA_OZAKI2_VERBOSE=1 ./testing/testing_zheevdx_ozaki2 \
-        -N 2808 -JV -L --check --version 2
-
-Success criteria: --check passes AND the atexit statistics report routed
-calls above 0 (no silent fallback). A native run without any MAGMA_OZAKI2 env
-(e.g. `./testing/testing_dsyevdx_2stage -N 1000 --check`) must still pass
-unchanged. The persistence phase exercised the from-scratch path: tree wiped by
-the stamp rule, re-extracted, re-patched, and rebuilt through `make openmx`,
-reproducing the patched tree without manual steps.
+The measurements above used standalone MAGMA testers. Those historical
+checks required `--check` to pass and the exit statistics to report routed
+calls. The OpenMX CMake build compiles the library only. For application
+checks use the HIP solver probes under `build/hip/diagnostics` described
+in [GPU_BACKENDS.md](../../../docs/GPU_BACKENDS.md).
 
 ## 8. Limitations
 

@@ -5,8 +5,7 @@
 #   * ELPA (CPU and NVIDIA GPU kernels) — distributed eigensolver
 #   * COSMA (+ COSTA, Tiled-MM)       — distributed pdgemm/pzgemm on the GPU
 #
-# Everything is driven by the OpenMX Makefile ("make gpusolver2-stack"); the
-# knobs below can be overridden from the make command line / environment.
+# CMake target gpusolver2-stack passes these settings to the upstream builders.
 #
 #   GPUSOLVER2_DIST      directory holding the bundled archives
 #   GPUSOLVER2_BUILD     scratch build directory (safe to delete)
@@ -40,19 +39,19 @@
 # stamp exists, so a failed build resumes where it stopped.
 set -u
 
-: "${GPUSOLVER2_DIST:?set by the Makefile}"
-: "${GPUSOLVER2_BUILD:?set by the Makefile}"
-: "${GPUSOLVER2_PREFIX:?set by the Makefile}"
+: "${GPUSOLVER2_DIST:?set by CMake}"
+: "${GPUSOLVER2_BUILD:?set by CMake}"
+: "${GPUSOLVER2_PREFIX:?set by CMake}"
 : "${GPUSOLVER2_HOST_CC:=gcc}"
 : "${GPUSOLVER2_HOST_CXX:=g++}"
-: "${GPUSOLVER2_NVCC:?set by the Makefile}"
-: "${GPUSOLVER2_GPU_ARCH:?set by the Makefile}"
-: "${GPUSOLVER2_MPI_BIN:?set by the Makefile}"
-: "${GPUSOLVER2_MPI_LIBDIR:?set by the Makefile}"
-: "${GPUSOLVER2_CUDA_HOME:?set by the Makefile}"
-: "${GPUSOLVER2_MATH_DIR:?set by the Makefile}"
-: "${GPUSOLVER2_COMPILER_LIB:?set by the Makefile}"
-: "${GPUSOLVER2_SCALAPACK_SO:?set by the Makefile}"
+: "${GPUSOLVER2_NVCC:?set by CMake}"
+: "${GPUSOLVER2_GPU_ARCH:?set by CMake}"
+: "${GPUSOLVER2_MPI_BIN:?set by CMake}"
+: "${GPUSOLVER2_MPI_LIBDIR:?set by CMake}"
+: "${GPUSOLVER2_CUDA_HOME:?set by CMake}"
+: "${GPUSOLVER2_MATH_DIR:?set by CMake}"
+: "${GPUSOLVER2_COMPILER_LIB:?set by CMake}"
+: "${GPUSOLVER2_SCALAPACK_SO:?set by CMake}"
 : "${GPUSOLVER2_ELPA_VER:=2026.02.002}"
 : "${GPUSOLVER2_ELPA_KERNELS:=auto}"
 : "${GPUSOLVER2_ELPA_FCFLAGS:=}"
@@ -76,7 +75,7 @@ printf '%s\n' "$GPUSOLVER2_COMPILER_LIB" "$GPUSOLVER2_MPI_BIN" "$GPUSOLVER2_MPI_
   "$GPUSOLVER2_CUDA_HOME" "$GPUSOLVER2_MATH_DIR" "$GPUSOLVER2_NVCC" \
   "$GPUSOLVER2_GPU_ARCH" "$GPUSOLVER2_ELPA_VER" "$GPUSOLVER2_HOST_CC" "$GPUSOLVER2_HOST_CXX" \
   "$GPUSOLVER2_PREFIX" "${GPUSOLVER2_COMPILER_BIN:-}" "$GPUSOLVER2_SCALAPACK_SO" \
-  > "$STAMP/toolchain.tmp"
+  "$GPUSOLVER2_ELPA_FCFLAGS" "$GPUSOLVER2_HOST_LIBDIR" "$GPUSOLVER2_TOOL_PATH" "$DIST" > "$STAMP/toolchain.tmp"
 # Configuration fixes (including enabling OpenMP) must invalidate the old
 # successful stamps even when compiler and installation paths are unchanged.
 cksum < "$0" >> "$STAMP/toolchain.tmp"
@@ -88,6 +87,14 @@ if ! cmp -s "$STAMP/toolchain.tmp" "$STAMP/toolchain.conf"; then
 else
   rm -f "$STAMP/toolchain.tmp"
 fi
+
+# A generator clean or a partial installation can remove archives while
+# the dependency's own configure stamps are still present.
+[ -f "$P/lib/libelpa_openmp.a" ] && [ -f "$P/include/elpa_openmp-$GPUSOLVER2_ELPA_VER/elpa/elpa.h" ] ||
+  rm -f "$STAMP/01_elpa.done"
+for lib in cosma_prefixed_pxgemm cosma costa_prefixed_scalapack costa Tiled-MM; do
+  [ -f "$P/lib/lib$lib.a" ] || rm -f "$STAMP/02_cosma.done"
+done
 
 V_CMAKE=3.31.12
 V_COSMA=2.8.4
@@ -105,7 +112,7 @@ NVCOMP_BIN=${GPUSOLVER2_COMPILER_BIN:-$(dirname "$GPUSOLVER2_COMPILER_LIB")/bin}
 export NVHPC_CUDA_HOME="$GPUSOLVER2_CUDA_HOME"
 export NVCOMPILER_CUDA_HOME="$GPUSOLVER2_CUDA_HOME"
 export NVCOMPILER_MATH_LIBS_HOME="$GPUSOLVER2_MATH_DIR"
-# Preserve the Makefile's NVCOMPILER_COMM_LIBS_HOME for the SDK MPI selector.
+# Preserve NVCOMPILER_COMM_LIBS_HOME for the SDK MPI selector.
 # The ScaLAPACK directory is searched after the MPI one: it may be another
 # MPI installation's tree, whose libmpi must not shadow the selected MPI.
 SCALAPACK_DIR=$(dirname "$GPUSOLVER2_SCALAPACK_SO")
@@ -259,7 +266,7 @@ else
 fi
 echo "gpusolver2 stack: using cmake: $CMAKE ($($CMAKE --version | head -n1))"
 
-# The OpenMX Makefile links $P/lib/*.a; without the explicit libdir, CMake
+# OpenMX links $P/lib/*.a; without the explicit libdir, CMake
 # installs into lib64 on RHEL-family systems.
 COMMON="-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$P -DCMAKE_PREFIX_PATH=$P \
  -DCMAKE_INSTALL_LIBDIR=lib \

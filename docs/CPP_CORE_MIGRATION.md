@@ -201,20 +201,21 @@ GCC / Clang と対応する標準ライブラリを使えます。CMake では
 [Kokkos の公式要件](https://kokkos.org/kokkos-core-wiki/get-started/requirements.html) と
 各 CUDA Toolkit が対応するホストコンパイラの範囲も確認してください。
 
-既存 CUDA アダプター用の `NVCC_HOST` と、コア用の `OPENMX_CORE_CXX` は別設定です。
-`Makefile.kugui` は両方にサイトの GCC 12.2 を指定し、COSMA 用の C / C++ コンパイラと
-GCC ランタイムのリンク・実行時パスも揃えます。通常の Makefile で同様に指定する場合は、例えば次を使います。
+既存 CUDA アダプター用の `NVCC_HOST` と、コア用の `CMAKE_CXX_COMPILER` は別設定です。
+`cmake/sites/Kugui.cmake` は両方にサイトの GCC 12.2 を指定し、COSMA 用の C / C++ コンパイラと
+GCC ランタイムのリンク・実行時パスも揃えます。CMake での指定例を示します。
 
 ```sh
-make -C source -j4 openmx OPENMX_CORE_BACKEND=SERIAL \
-  OPENMX_CORE_CXX=/path/to/gcc/bin/g++ NVCC_HOST=/path/to/gcc/bin/g++ \
-  GPUSOLVER2_HOST_CC=/path/to/gcc/bin/gcc GPUSOLVER2_HOST_CXX=/path/to/gcc/bin/g++
+cmake -S . -B build/cuda -DOPENMX_CORE_BACKEND=SERIAL \
+  -DCMAKE_CXX_COMPILER=/path/to/gcc/bin/g++ -DNVCC_HOST=/path/to/gcc/bin/g++ \
+  -DGPUSOLVER2_HOST_CC=/path/to/gcc/bin/gcc -DGPUSOLVER2_HOST_CXX=/path/to/gcc/bin/g++
+cmake --build build/cuda --target openmx --parallel 4
 ```
 
-非標準の GCC 配置では、`Makefile.kugui` のように対応する `libstdc++` の検索パスも設定します。
+非標準の GCC 配置では、`cmake/sites/Kugui.cmake` のように対応する `libstdc++` の検索パスも設定します。
 CUDA コアを有効にする場合は、さらに `CMAKE_CUDA_COMPILER` と
 `CMAKE_CUDA_HOST_COMPILER` で対応する nvcc / ホスト C++ コンパイラを指定します。
-`CMAKE_CUDA_HOST_COMPILER` はネイティブ Makefile の `NVCC_HOST` を変更しません。
+`CMAKE_CUDA_HOST_COMPILER` を指定すると `NVCC_HOST` より優先されます。
 CUDA 11 系など古い Toolkit 全体への後方互換は保証しません。既存 CUDA アダプターにも
 `-std=c++20` を使う箇所があるため、コアをホストにするだけで全体の要件が下がるわけではありません。
 
@@ -339,7 +340,8 @@ cmake -S . -B build/hip -DOPENMX_GPU_BACKEND=HIP \
   -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ \
   -DCMAKE_HIP_COMPILER=/opt/rocm/llvm/bin/clang++ \
   -DCMAKE_HIP_ARCHITECTURES=gfx942 -DKokkos_ARCH_AMD_GFX942=ON \
-  '-DOPENMX_MAKE_OPTIONS=ROCM=/opt/rocm;MPI_HOME=/path/to/mpi;AOCL_HOME=/path/to/aocl;AOCC_LIB=/path/to/aocc/lib'
+  -DOPENMX_HIP_ROCM_ROOT=/opt/rocm -DOPENMX_HIP_MPI_ROOT=/path/to/mpi \
+  -DOPENMX_HIP_AOCL_ROOT=/path/to/aocl -DOPENMX_HIP_AOCC_LIB=/path/to/aocc/lib
 cmake --build build/hip --parallel 4
 ctest --test-dir build/hip --output-on-failure
 ```
@@ -364,18 +366,11 @@ cmake -DKOKKOS_SOURCE_DIR=/path/to/kokkos-5.2.2 \
   -P cmake/OpenMXKokkosGfx1200.cmake
 ```
 
-### 直接 make を使う場合
+### 本体とコアを同時に構築する場合
 
-両ネイティブ Makefile が `source/openmx_core.mk` を読み込み、C++ コアだけを
-CMake で構築します。CMake ドライバー経由では、このルールに完成した共有ライブラリを渡します。
-
-```sh
-make -C source -j4 openmx OPENMX_CORE_CMAKE=/absolute/path/to/cmake \
-  OPENMX_CORE_CXX=g++ OPENMX_CORE_BACKEND=SERIAL
-```
-
-`OPENMX_CORE_CMAKE_OPTIONS` で CMake オプションを追加できます。
-構成やコンパイラを変える場合は `OPENMX_CORE_BUILD_DIR` も分けてください。
+CPU、CUDA、HIP のいずれも CMake が `openmx_core` と本体の依存関係を管理します。
+`cmake --build build/cuda --target openmx --parallel 4` で必要なコアも構築します。
+構成やコンパイラを変える場合はビルドディレクトリを分けてください。
 本体のリンクには `libopenmx_core.so` が必要です。CMake のインストールでは
 既定で `work/openmx` と `work/lib/libopenmx_core.so` を配置します。prefix を
 明示指定した場合は `<prefix>/bin/openmx` と `<prefix>/lib/libopenmx_core.so` です。

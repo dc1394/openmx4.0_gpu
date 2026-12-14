@@ -9,7 +9,6 @@ unprefixed compatibility archive is an independent negative control.
 """
 from pathlib import Path
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -19,24 +18,13 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def libraries(makefile, prefix):
-    lines = makefile.read_text().splitlines()
-    starts = [(i, re.match(r"^GPUSOLVER2_LIBS\s*=\s*(.*)$", line))
-              for i, line in enumerate(lines)]
-    starts = [(i, match) for i, match in starts if match]
-    if len(starts) != 1:
-        raise RuntimeError("missing production solver archive list: " + str(makefile))
-    index, match = starts[0]
-    part, pieces = match[1].rstrip(), []
-    while part.endswith("\\"):
-        pieces.append(part[:-1])
-        index += 1
-        part = lines[index].rstrip()
-    value = " ".join(pieces + [part])
-    value = value.replace("$(GPUSOLVER2_PREFIX)", str(prefix))
-    if "$" in value:
-        raise RuntimeError("unhandled solver archive variable: " + value)
-    arguments = shlex.split(value)
+def libraries(prefix):
+    script = prefix / "link.cmake"
+    script.write_text(f'include("{ROOT}/cmake/OpenMXSolverArchives.cmake")\n'
+                      f'openmx_solver_archives("{prefix}" archives)\n'
+                      'file(WRITE "archives.txt" "${archives}")\n')
+    subprocess.run(["cmake", "-P", str(script)], cwd=prefix, check=True)
+    arguments = (prefix / "archives.txt").read_text().split(";")
     if sys.platform == "darwin":
         # The model archives have no cycles. Preserve their order without
         # passing the native Linux linker's group markers to a Mach-O linker.
@@ -112,28 +100,27 @@ int main(void){
   return elpa!=95 || svd!=112 || cosma!=254;
 }
 """)
-        for backend, makefile in [("CUDA", ROOT / "source/Makefile"),
-                                  ("HIP", ROOT / "source/backends/hip/Makefile")]:
-            production = libraries(makefile, prefix)
-            target = directory / (backend + "-production")
-            subprocess.run(compiler + flags + [str(driver), *production, str(vendor),
-                           "-o", str(target)], check=True)
-            result = subprocess.run([str(target)], text=True, capture_output=True)
-            if result.returncode:
-                raise RuntimeError(backend + " replaces a vendor symbol: " + result.stdout + result.stderr)
-            print(backend, result.stdout.strip())
-            negative = list(production)
-            position = negative.index(str(lib / "libcosta_prefixed_scalapack.a"))
-            negative.insert(position, str(compatibility))
-            bad = directory / (backend + "-interposed")
-            subprocess.run(compiler + flags + [str(driver), *negative, str(vendor),
-                           "-o", str(bad)], check=True)
-            result = subprocess.run([str(bad)], text=True, capture_output=True)
-            if result.returncode != 1 or "ELPA=595 SVD=612 explicit-COSMA=254" not in result.stdout:
-                raise RuntimeError(backend + " negative control did not detect provider interposition: " +
-                                   result.stdout + result.stderr)
-            print(backend, "negative control detects unprefixed COSTA interposition")
-    print("PASS: both production archive lists preserve vendor and explicit accelerated providers")
+        backend = "CUDA-HIP"
+        production = libraries(prefix)
+        target = directory / (backend + "-production")
+        subprocess.run(compiler + flags + [str(driver), *production, str(vendor),
+                       "-o", str(target)], check=True)
+        result = subprocess.run([str(target)], text=True, capture_output=True)
+        if result.returncode:
+            raise RuntimeError(backend + " replaces a vendor symbol: " + result.stdout + result.stderr)
+        print(backend, result.stdout.strip())
+        negative = list(production)
+        position = negative.index(str(lib / "libcosta_prefixed_scalapack.a"))
+        negative.insert(position, str(compatibility))
+        bad = directory / (backend + "-interposed")
+        subprocess.run(compiler + flags + [str(driver), *negative, str(vendor),
+                       "-o", str(bad)], check=True)
+        result = subprocess.run([str(bad)], text=True, capture_output=True)
+        if result.returncode != 1 or "ELPA=595 SVD=612 explicit-COSMA=254" not in result.stdout:
+            raise RuntimeError(backend + " negative control did not detect provider interposition: " +
+                               result.stdout + result.stderr)
+        print(backend, "negative control detects unprefixed COSTA interposition")
+    print("PASS: the shared archive list preserves vendor and explicit accelerated providers")
 
 
 if __name__ == "__main__":

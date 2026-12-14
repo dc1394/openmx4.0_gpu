@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Verify CUDA/HIP source selection and build isolation without GPU toolchains.
 
-Real repository inputs are projected into temporary directories. Native rules
-are dry-run except for the standalone Fortran API wrapper. Independent C
+Real repository inputs are projected into temporary directories. CMake generates
+the host and device policies without an accelerator SDK. Independent C
 adapters are syntax checked; no dependency downloads or builds are made.
 """
 
@@ -178,9 +178,8 @@ class UnifiedBuildTest(unittest.TestCase):
         for source in (ROOT / "source").iterdir():
             if source.is_file() and source.suffix in COMPILE_SUFFIXES and source.name not in amd_sources:
                 self.assertFalse((hip / source.name).exists(), f"CUDA-only source leaked into HIP: {source.name}")
-        self.assertEqual((cuda / "Makefile").resolve(), ROOT / "source" / "Makefile")
-        self.assertEqual((hip / "Makefile").resolve(), HIP / "Makefile")
         for stage in (cuda, hip):
+            self.assertFalse((stage / "Makefile").exists())
             self.assertFalse((stage / "elpa-2018.05.001").exists())
             self.assertFalse((stage / "elpa1.f90").exists())
             self.assertTrue((stage / "openmx_elpa_cpu.c").is_file())
@@ -239,7 +238,7 @@ cuda2
             with self.subTest(backend=backend):
                 dependencies = stage / "third_party"
                 gemmul8 = dependencies / "GEMMul8"
-                if (ROOT / "source" / "third_party" / "GEMMul8" / "Makefile").exists():
+                if (ROOT / "source" / "third_party" / "GEMMul8" / "include/gemmul8.hpp").exists():
                     self.assertTrue(gemmul8.is_dir())
                     self.assertFalse(gemmul8.is_symlink())
                     self.assertNotEqual(gemmul8.resolve(), ROOT / "source" / "third_party" / "GEMMul8")
@@ -361,75 +360,36 @@ cuda2
         self.assertEqual((stage / name).resolve(), ROOT / "source" / name)
         self.assertEqual(artifact.read_bytes(), b"native build output")
 
-    @unittest.skipUnless(shutil.which("make"), "GNU make is required for native rule dry runs")
-    def test_kugui_core_selects_site_gcc_and_honors_override(self):
-        environment = dict(os.environ)
-        for name in ("OPENMX_CORE_CXX", "OPENMX_CORE_LIBRARY", "OPENMX_CORE_BACKEND"):
-            environment.pop(name, None)
-        for override in (False, True):
-            with self.subTest(override=override):
-                compiler = "/other/gcc/bin/g++" if override else "/site/gcc/12.2.0/bin/g++"
-                command = ["make", "--no-print-directory", "-n", "-C", str(self.stages["CUDA"]),
-                           "-f", str(ROOT / "source/Makefile.kugui"),
-                           "KUGUI_GCC_ROOT=/site/gcc/12.2.0", "openmx-core"]
-                if override:
-                    command.append("OPENMX_CORE_CXX=" + compiler)
-                completed = subprocess.run(command, capture_output=True, text=True,
-                                           check=False, env=environment)
-                self.assertEqual(completed.returncode, 0, completed.stderr)
-                self.assertIn('-DCMAKE_CXX_COMPILER="' + compiler + '"', completed.stdout)
-                self.assertIn("-DOPENMX_CORE_BACKEND=SERIAL", completed.stdout)
 
-    @unittest.skipUnless(shutil.which("make"), "GNU make is required for native rule dry runs")
-    def test_pegasus_uses_shared_core_and_honors_overrides(self):
-        environment = dict(os.environ)
-        for name in ("OPENMX_CORE_CXX", "OPENMX_CORE_LIBRARY", "OPENMX_CORE_BACKEND"):
-            environment.pop(name, None)
-        for override in (False, True):
-            with self.subTest(override=override):
-                compiler = "/other/gcc/bin/g++" if override else "/usr/bin/g++-12"
-                command = ["make", "--no-print-directory", "-n", "-C", str(self.stages["CUDA"]),
-                           "-f", str(ROOT / "source/Makefile.pegasus"), "openmx-core"]
-                if override:
-                    command.append("OPENMX_CORE_CXX=" + compiler)
-                completed = subprocess.run(command, capture_output=True, text=True,
-                                           check=False, env=environment)
-                self.assertEqual(completed.returncode, 0, completed.stderr)
-                self.assertIn('-DCMAKE_CXX_COMPILER="' + compiler + '"', completed.stdout)
-                self.assertIn("-DOPENMX_CORE_BACKEND=SERIAL", completed.stdout)
-
-    @unittest.skipUnless(shutil.which("make"), "GNU make is required for native rule dry runs")
-    def test_native_core_uses_callers_cmake_and_honors_override(self):
-        # CUDA replaces PATH for its compiler recipes. A CMake selected from
-        # the caller's PATH must still configure/build the core afterward.
-        # Execute the real rule with stand-ins; no compiler or download needed.
-        tools = self.workspace / "cmake tools"
-        tools.mkdir()
-        log = tools / "calls.log"
-        for name in ("cmake", "explicit-cmake"):
-            executable = tools / name
-            executable.write_text("#!/bin/sh\nprintf '%s\\n' \"$0\" \"$1\" >> " +
-                                  shlex.quote(str(log)) + "\n")
-            executable.chmod(0o755)
-        environment = {**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"]}
-        for name in ("OPENMX_CORE_CMAKE", "OPENMX_CORE_LIBRARY", "MAGMA_CMAKE"):
-            environment.pop(name, None)
-        make = shutil.which("make")
+    def test_application_manifest_tracks_both_projections(self):
+        manifest = json.loads((ROOT / "source/application_sources.json").read_text())
+        self.assertFalse(set(manifest["cuda"]) & set(manifest["hip"]))
         for backend, stage in self.stages.items():
-            for override in (False, True):
-                with self.subTest(backend=backend, override=override):
-                    log.unlink(missing_ok=True)
-                    selected = tools / ("explicit-cmake" if override else "cmake")
-                    command = [make, "--no-print-directory", "-C", str(stage), "openmx-core"]
-                    if override:
-                        command.append("OPENMX_CORE_CMAKE=" + str(selected))
-                    completed = subprocess.run(command, capture_output=True, text=True,
-                                               check=False, env=environment)
-                    self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-                    self.assertEqual(log.read_text().splitlines(),
-                                     [str(selected), "-S", str(selected), "--build"])
+            files = manifest["shared"] + manifest[backend.lower()]
+            self.assertEqual(len(files), len(set(files)))
+            for name in files:
+                self.assertTrue((stage / name).is_file(), (backend, name))
+            for name in ("Force.c", "Set_Hamiltonian.c", "openmx.c", "openmx_md_gpu.cu"):
+                self.assertIn(name, files)
 
-    @unittest.skipUnless(shutil.which("make"), "GNU make is required for native rule dry runs")
+    @unittest.skipUnless(shutil.which("cmake"), "CMake required")
+    def test_site_cache_files_respect_compiler_overrides(self):
+        for site, compiler, arch in (("Kugui", "/site/bin/g++", "sm_80"),
+                                     ("Pegasus", "/usr/bin/g++-12", "sm_90"),
+                                     ("Bunshiken", "", "")):
+            for override in ("", "/alternate/bin/g++"):
+                with self.subTest(site=site, override=override):
+                    script = self.workspace / "site.cmake"
+                    script.write_text(
+                        f'include("{ROOT}/cmake/sites/{site}.cmake")\n'
+                        'file(WRITE "result" "${CMAKE_CXX_COMPILER}|${OPENMX_GPU_ARCH}")\n')
+                    command = ["cmake", "-DKUGUI_GCC_ROOT=/site"]
+                    if override:
+                        command.append("-DCMAKE_CXX_COMPILER=" + override)
+                    subprocess.run([*command, "-P", str(script)], cwd=self.workspace, check=True)
+                    self.assertEqual((self.workspace / "result").read_text(), (override or compiler) + "|" + arch)
+
+    @unittest.skipUnless(shutil.which("cmake"), "CMake required")
     def test_external_cuda_keeps_the_sdk_mpi_selector(self):
         sdk = self.workspace / "sdk"
         cuda = self.workspace / "cuda-13.5"
@@ -442,161 +402,89 @@ cuda2
             'test "$NVCOMPILER_COMM_LIBS_HOME" = ' + shlex.quote(str(comm)) + ' || exit 1\n'
             'case "$1" in\n'
             '  --showme:libdirs) echo /selected/lib /other/lib ;;\n'
-            '  --showme:incdirs) echo /selected/include ;;\n'
             '  --showme:compile) echo -I/selected/include -pthread ;;\n'
             'esac\n')
         wrapper.chmod(0o755)
-        env = {**os.environ, "NVHPC_CUDA_HOME": str(cuda), "NVCOMPILER_COMM_LIBS_HOME": "/stale"}
-        command = ["make", "--no-print-directory", "-C", str(self.stages["CUDA"]),
-                   "GEMMUL8_GPU_ARCH=80", "WITH_MAGMA=0", "NVHPC_ROOT=" + str(sdk),
-                   "NVHPC_CUDA_VERSION=13.5",
-                   "--eval=probe: ; @echo '$(NVCC) $(NVHPC_MPI_LIBDIR) $(GPUSOLVER2_MPI_INCLUDES) $(NVHPC_MPI_COMPILE)'",
-                   "probe"]
-        result = subprocess.run(command, capture_output=True, text=True, env=env, check=True)
-        self.assertEqual(result.stdout.strip(),
-                         f"{cuda}/bin/nvcc /selected/lib -I/selected/include -I/selected/include -pthread")
+        compiler = sdk / "compilers/bin/nvc"
+        compiler.parent.mkdir(parents=True)
+        compiler.write_text("#!/bin/sh\necho nvc 26.5-0\n")
+        compiler.chmod(0o755)
+        script = self.workspace / "toolchain.cmake"
+        script.write_text('cmake_minimum_required(VERSION 3.25.2)\n'
+                          'set(_backend CUDA)\n'
+                          f'include("{ROOT}/cmake/OpenMXGPUOptions.cmake")\n'
+                          f'include("{ROOT}/cmake/OpenMXCUDAOptions.cmake")\n'
+                          f'include("{ROOT}/cmake/gpu/CudaToolkit.cmake")\n'
+                          'file(WRITE "probe" "${NVHPC_MPI_LIBDIR}|${_mpi_c}|${_fma_workaround}")\n')
+        subprocess.run(["cmake", "-DNVHPC_ROOT=" + str(sdk), "-DNVHPC_CUDA_HOME=" + str(cuda),
+                        "-DNVHPC_CUDA_VERSION=13.5", "-DOPENMX_CUDA_ARCH=80", "-P", str(script)],
+                       cwd=self.workspace, check=True, env={**os.environ, "NVCOMPILER_COMM_LIBS_HOME": "/stale"})
+        self.assertEqual((self.workspace / "probe").read_text(), "/selected/lib|-I/selected/include;-pthread|-Mnobuiltin")
 
-    @unittest.skipUnless(shutil.which("make"), "GNU make is required for native rule dry runs")
-    def test_explicit_cuda_architecture_does_not_query_a_gpu(self):
-        tools = self.workspace / "gpu-unavailable"
-        tools.mkdir(exist_ok=True)
-        marker = tools / "queried"
-        smi = tools / "nvidia-smi"
-        smi.write_text("#!/bin/sh\ntouch " + shlex.quote(str(marker)) + "\nexit 99\n")
-        smi.chmod(0o755)
-        command = ["make", "--no-print-directory", "-n", "-C", str(self.stages["CUDA"]),
-                   "GEMMUL8_GPU_ARCH=80", "WITH_MAGMA=0",
-                   "PATH=" + str(tools) + os.pathsep + os.environ["PATH"],
-                   "openmx.o", "openmx_gpu_dm.o"]
-        completed = subprocess.run(command, capture_output=True, text=True, check=False)
-        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-        self.assertFalse(marker.exists(), "An explicit CUDA target must not query GPU hardware")
-        self.assertIn("-gpu=cc80", completed.stdout)
-        self.assertIn("compute_80,code=sm_80", completed.stdout)
-
-    @unittest.skipUnless(shutil.which("make"), "GNU make is required for native rule dry runs")
-    def test_native_object_recipes_preserve_each_backend_toolchain(self):
-        for backend, stage in self.stages.items():
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("c++"), "CMake and C++ required")
+    def test_native_target_policies_and_transitive_dependencies(self):
+        for backend in self.stages:
             with self.subTest(backend=backend):
-                architecture = "GEMMUL8_GPU_ARCH=120" if backend == "CUDA" else "ARCH=gfx942"
-                command = ["make", "--no-print-directory", "-n", "-C", str(stage), architecture,
-                           "openmx.o", "openmx_gpu_dm.o", "openmx_md_gpu.o", "Set_Density_Grid_GPU.o"]
-                completed = subprocess.run(command, capture_output=True, text=True, check=False,
-                                           env={**os.environ, "LC_ALL": "C"})
-                self.assertEqual(completed.returncode, 0, completed.stderr)
-                recipes = completed.stdout
-                for target in ("openmx", "openmx_gpu_dm", "openmx_md_gpu", "Set_Density_Grid_GPU"):
-                    self.assertIn(f"-MMD -MP -MF {target}.d -MT {target}.o", recipes)
-                self.assertIn("-c openmx.c", recipes)
-                self.assertIn("openmx_gpu_dm.cu", recipes)
-                md_recipe = next(line for line in recipes.splitlines() if "-c openmx_md_gpu.cu " in line)
-                self.assertNotIn("openmx4.0_amdgpu", recipes)
+                build = self.workspace / ("policies-" + backend)
+                subprocess.run(["cmake", "-S", str(ROOT / "tests/cmake/gpu-compile"), "-B", str(build),
+                                "-DROOT=" + str(ROOT), "-D_backend=" + backend, "-DCMAKE_BUILD_TYPE=Release"],
+                               check=True, stdout=subprocess.DEVNULL)
+                commands = {Path(entry["file"]).name: entry["command"]
+                            for entry in json.loads((build / "compile_commands.json").read_text())}
+                md = commands["openmx_md_gpu.cu"]
+                force = commands["Force.c"]
                 if backend == "CUDA":
-                    self.assertIn("-acc", recipes)
-                    self.assertIn("nvcc", recipes)
-                    self.assertIn("compute_120", recipes)
-                    self.assertIn("--fmad=false", md_recipe)
-                    self.assertNotIn("hipcc", recipes)
+                    self.assertIn("-gpu=cc80", force)
+                    self.assertIn("--fmad=false", md)
+                    self.assertNotIn("-O3", commands["DFTD3vdW_init.c"])
+                    self.assertNotIn("-O3", commands["Total_Energy.c"])
+                    self.assertIn("-gpu=nofma", commands["Set_Hamiltonian.c"])
                 else:
-                    self.assertIn("--offload-arch=gfx942", recipes)
-                    self.assertIn("hipcc", recipes)
-                    self.assertIn("__HIP_PLATFORM_AMD__", recipes)
-                    self.assertIn("-ffp-contract=off", md_recipe)
-                    self.assertNotIn(" -acc ", recipes)
-                self.assertFalse(list(stage.glob("*.o")), "make -n unexpectedly compiled an object")
+                    self.assertIn("--offload-arch=gfx942", force)
+                    self.assertIn("__HIP_PLATFORM_AMD__", md)
+                    self.assertIn("-ffp-contract=off", md)
+                    self.assertIn("-ffp-contract=off", commands["orbs_otf_hip.cu"])
+                self.assertIn("-O0", commands["DFTD3vdW_init.c"])
+                self.assertIn("-O1", commands["Total_Energy.c"])
+                for code in (17, 42):
+                    if code == 42:
+                        (build / "src/registry.h").write_text("#define VALUE 42\n")
+                    subprocess.run(["cmake", "--build", str(build), "--target", "probe"],
+                                   check=True, stdout=subprocess.DEVNULL)
+                    self.assertEqual(subprocess.run([str(build / "probe")]).returncode, code)
 
-    @unittest.skipUnless(all(shutil.which(tool) for tool in ("make", "gfortran", "cc", "ar")),
-                         "Fortran API test requires GNU make, gfortran, cc and ar")
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("cmake", "gfortran", "cc")),
+                         "Fortran API test requires CMake, gfortran and cc")
     def test_hip_fortran_api_communicator(self):
-        build = self.workspace / "hip-api"
-        prepared = self.prepare(build, "HIP")
-        self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        stage = build / "native" / "source"
-
-        def run(*args):
-            result = subprocess.run(args, cwd=stage, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-        (stage / "stub.c").write_text(
-            '#include <string.h>\n'
-            'int openmx_api_f(int comm, const char *file, int nt) {\n'
-            '    return comm == 17 && !strcmp(file, "si.dat") && nt == 2 ? 42 : 1;\n'
-            '}\n')
-        run("cc", "-c", "stub.c")
-        make = ("make", "ARCH=gfx1200", "FC=gfortran")
+        stage = self.stages["HIP"]
         for typed in (True, False):
             with self.subTest(typed=typed):
-                # A local module also masks any system mpi_f08 when testing the fallback.
+                trial = self.workspace / ("hip-api-" + str(typed))
+                trial.mkdir()
+                (trial / "stub.c").write_text(
+                    '#include <string.h>\n'
+                    'int openmx_api_f(int comm, const char *file, int nt) {\n'
+                    '  return comm == 17 && !strcmp(file, "si.dat") && nt == 2 ? 42 : 1;\n}\n')
                 definition = "type MPI_Comm\ninteger :: MPI_VAL\nend type\n" if typed else ""
-                (stage / "mpi_stub.f90").write_text(
-                    f"module mpi_f08\n{definition}end module\n")
-                run("gfortran", "-c", "mpi_stub.f90")
-                run(*make, "api-clean")
-                run(*make, "libopenmx_api_f08.a")
+                (trial / "mpi_stub.f90").write_text(f"module mpi_f08\n{definition}end module\n")
+                subprocess.run(["gfortran", "-c", "mpi_stub.f90"], cwd=trial, check=True)
                 comm = "MPI_Comm(17)" if typed else "17"
-                (stage / "caller.f90").write_text(
+                (trial / "caller.f90").write_text(
                     "program caller\nuse mpi_f08\nuse openmx_api_f08\nimplicit none\n"
                     f"if (openmx_run({comm}, 'si.dat   ', 2) /= 42) error stop\nend program\n")
-                run("gfortran", "caller.f90", "libopenmx_api_f08.a", "stub.o", "-o", "caller")
-                run("./caller")
-
-    @unittest.skipUnless(shutil.which("make"), "GNU make is required for native dependency inspection")
-    def test_registry_ids_invalidate_shared_hip_objects(self):
-        stage = self.stages["HIP"]
-        objects = ("openmx.o", "DIIS_Mixing_DM.o", "Kerker_Mixing_Rhok.o", "Total_Energy.o")
-        completed = subprocess.run(
-            ["make", "--no-print-directory", "-np", "-C", str(stage), "ARCH=gfx942", *objects],
-            capture_output=True, text=True, check=False, env={**os.environ, "LC_ALL": "C"})
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        for obj in objects:
-            with self.subTest(object=obj):
-                row = next(line for line in completed.stdout.splitlines() if line.startswith(obj + ":"))
-                self.assertIn("openmx_env.h", row.split())
-                self.assertIn("openmx_env_registry.h", row.split())
-        self.assertFalse(list(stage.glob("*.o")), "make -np unexpectedly compiled an object")
-
-    @unittest.skipUnless(shutil.which("make"), "GNU make is required for native dependency inspection")
-    def test_shared_inline_headers_invalidate_native_objects(self):
-        angular_objects = ("openmx_common.o", "Get_Orbitals.o", "Get_dOrbitals.o",
-                           "Get_Cnt_Orbitals.o", "Get_Cnt_dOrbitals.o", "Set_Orbitals_Grid.o", "Force.o")
-        objects = ("Total_Energy.o", "Stress.o", "Cluster_DFT_Col_CWF.o",
-                   "Cluster_DFT_NonCol_CWF.o", "Band_DFT_Col_CWF.o", "Band_DFT_NonCol_CWF.o") + angular_objects
-        for backend, stage in self.stages.items():
-            architecture = "GEMMUL8_GPU_ARCH=120" if backend == "CUDA" else "ARCH=gfx942"
-            completed = subprocess.run(
-                ["make", "--no-print-directory", "-np", "-C", str(stage), architecture, "FFTW3_LIB=", *objects],
-                capture_output=True, text=True, check=False, env={**os.environ, "LC_ALL": "C"})
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            for obj in objects:
-                with self.subTest(backend=backend, object=obj):
-                    row = next(line for line in completed.stdout.splitlines() if line.startswith(obj + ":"))
-                    # Existing public ABI dependencies use canonical absolute paths.
-                    self.assertTrue(any(p.endswith("/core/include/openmx_core_neutral_grid_metadata.h")
-                                        for p in row.split()), row)
-                    self.assertIn("openmx_core_real_harmonics.h", row.split())
-                    self.assertIn("../modules/basis/include/openmx/basis/real_harmonics.h", row.split())
-                    self.assertIn("../modules/basis/include/openmx/basis/complex.h", row.split())
-                    self.assertIn("openmx_basis_gaunt.h", row.split())
-                    self.assertIn("../modules/basis/include/openmx/basis/detail/gaunt.h", row.split())
-                    self.assertIn("../modules/basis/include/openmx/basis/gaunt.h", row.split())
-                    self.assertIn("openmx_basis_orbital_radial.h", row.split())
-                    self.assertIn("../modules/basis/include/openmx/basis/orbital_radial.h", row.split())
-                    self.assertIn("../modules/basis/include/openmx/basis/detail/orbital_radial.h", row.split())
-                    self.assertIn("openmx_core_vna_simd_workspace.h", row.split())
-                    self.assertIn("../core/include/openmx_core_vna_simd_workspace.h", row.split())
-                    for header in ("openmx_core_radial_views.h", "openmx_core_vna_host_tables.h"):
-                        self.assertIn(header, row.split())
-                        self.assertIn("../core/include/" + header, row.split())
-                    if obj not in angular_objects:
-                        helper = "openmx_cwf_workspace.h" if "CWF" in obj else "openmx_neutral_atom.h"
-                        self.assertIn(helper, row.split())
-                    if obj in angular_objects or obj == "Stress.o":
-                        self.assertIn("openmx_basis_harmonics.h", row.split())
-                        self.assertIn("../modules/basis/include/openmx/basis/detail/harmonics.h", row.split())
-                    if obj in ("Total_Energy.o", "Stress.o"):
-                        self.assertIn("openmx_basis_lebedev.h", row.split())
-                        self.assertIn("../modules/basis/include/openmx/basis/lebedev.h", row.split())
-            self.assertFalse(list(stage.glob("*.o")), "make -np unexpectedly compiled an object")
+                (trial / "CMakeLists.txt").write_text(
+                    'cmake_minimum_required(VERSION 3.25.2)\nproject(api C Fortran)\n'
+                    'set(_backend HIP)\nadd_library(openmx_api STATIC stub.c)\n'
+                    'add_library(MPI::MPI_Fortran INTERFACE IMPORTED)\n'
+                    'set_property(TARGET MPI::MPI_Fortran PROPERTY INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}")\n'
+                    'set(_hip_Fortran_flags "-I${CMAKE_SOURCE_DIR}")\n'
+                    f'set(_native "{stage}")\ninclude("{ROOT}/cmake/gpu/FortranAPI.cmake")\n'
+                    'add_executable(caller caller.f90)\n'
+                    'target_link_libraries(caller PRIVATE MPI::MPI_Fortran openmx_api_f08)\n')
+                for cmd in (["cmake", "-S", ".", "-B", "build", "-DCMAKE_Fortran_COMPILER=gfortran"],
+                            ["cmake", "--build", "build"], ["build/caller"]):
+                    run = subprocess.run(cmd, cwd=trial, capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
 
 if __name__ == "__main__":

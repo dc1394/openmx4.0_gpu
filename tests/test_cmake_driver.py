@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real CMake driver with a tiny core and a fake native make."""
+"""Exercise the real CMake driver with a tiny core and a small application target."""
 import json
 import os
 from pathlib import Path
@@ -20,10 +20,11 @@ class CMakeDriverTest(unittest.TestCase):
         self.root = Path(temporary.name)
         self.repo = self.root / "repo"
         self.build = self.root / "build"
-        for name in ("cmake", "tools", "core", "modules", "source/third_party/dist", "DFT_DATA19"):
+        for name in ("cmake/gpu", "tools", "core", "modules", "source/third_party/dist", "DFT_DATA19"):
             (self.repo / name).mkdir(parents=True, exist_ok=True)
         for name in ("CMakeLists.txt", "cmake/OpenMXGPUArchitecture.cmake", "cmake/OpenMXBuildType.cmake",
-                     "cmake/OpenMXCUDAOptions.cmake", "source/openmx_cuda_defaults.mk",
+                     "cmake/OpenMXCUDAOptions.cmake", "cmake/cuda-defaults.conf",
+                     "cmake/OpenMXGPUOptions.cmake", "cmake/gpu/Program.cmake", "source/force_rpath.c",
                      "cmake/OpenMXCPUOptions.cmake", "cmake/OpenMXMPI.cmake", "cmake/OpenMXHIPOptions.cmake",
                      "tools/prepare_build.py", "tools/copy_openmx.py"):
             shutil.copy2(ROOT / name, self.repo / name)
@@ -32,20 +33,44 @@ class CMakeDriverTest(unittest.TestCase):
             'project(FixtureCore LANGUAGES C)\n'
             'set(OPENMX_CORE_BACKEND SERIAL CACHE STRING "")\n'
             'add_library(openmx_core SHARED core.c)\n')
-        (self.repo / "source/Makefile").write_text("# Native make is substituted by the fixture.\n")
+        (self.repo / "cmake/gpu/main.c").write_text(
+            "int fixture(void); int main(void) { return fixture(); }\n")
+        (self.repo / "cmake/gpu/CMakeLists.txt").write_text(r"""
+openmx_check_gpu_settings()
+add_library(openmx_gpu_runtime INTERFACE)
+target_link_libraries(openmx_gpu_runtime INTERFACE openmx_core)
+include(Program.cmake)
+add_executable(openmx_gpu_application main.c $<TARGET_OBJECTS:openmx_task_host>)
+openmx_link_program(openmx_gpu_application)
+set_target_properties(openmx_gpu_application PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_native}")
+file(GENERATE OUTPUT "${_native}/settings.txt" CONTENT
+"NVHPC_ROOT=${NVHPC_ROOT}
+NVHPC_MPI_BIN=${NVHPC_MPI_BIN}
+NVHPC_COMM_HOME=${NVHPC_COMM_HOME}
+NVHPC_CUDA_HOME=${NVHPC_CUDA_HOME}
+NVHPC_CUDA_VERSION=${NVHPC_CUDA_VERSION}
+OPENMX_CUDA_ARCH=${OPENMX_CUDA_ARCH}
+objects=$<TARGET_OBJECTS:openmx_task_host>")
+if(NOT USE_LINKED_PROGRAM)
+  add_custom_command(TARGET openmx_gpu_application POST_BUILD
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/payload.py"
+      "$<TARGET_FILE:openmx_gpu_application>"
+    VERBATIM)
+  add_custom_target(refresh COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/trigger"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/trigger")
+  add_dependencies(openmx_gpu_application refresh)
+  set_property(TARGET openmx_gpu_application APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/trigger")
+endif()
+""")
         self.host_sources = ("task_cpu", "task_packet", "vector_packet", "bilinear_pack")
         for name in self.host_sources:
             (self.repo / f"source/openmx_gpu_{name}.cpp").write_text(f"int {name}() {{ return 0; }}\n")
         self.payload = self.root / "payload"
         self.payload.write_bytes(b"#!/bin/sh\nexit 0\n")
-        self.native_make = self.root / "native-make"
-        self.native_make.write_text(
-            "#!" + sys.executable + "\nimport json, os, pathlib, sys\n"
-            "os.chdir(sys.argv[sys.argv.index('-C')+1])\n"
-            "pathlib.Path('native-args.json').write_text(json.dumps(sys.argv[1:]))\n"
+        (self.repo / "cmake/gpu/payload.py").write_text(
+            "import os, pathlib, sys\n"
             "if os.environ.get('OPENMX_TEST_FAIL'): sys.exit(23)\n"
-            "p=pathlib.Path('openmx');p.write_bytes(pathlib.Path(os.environ['OPENMX_TEST_PAYLOAD']).read_bytes());p.chmod(0o755)\n")
-        self.native_make.chmod(0o755)
+            "p=pathlib.Path(sys.argv[1]);p.write_bytes(pathlib.Path(os.environ['OPENMX_TEST_PAYLOAD']).read_bytes());p.chmod(0o755)\n")
         self.gpu_tools = self.root / "gpu tools"
         self.gpu_tools.mkdir()
         self.gpu_queries = self.gpu_tools / "queries.jsonl"
@@ -74,8 +99,7 @@ class CMakeDriverTest(unittest.TestCase):
 
     def configure(self, *options, success=True):
         return self.command(["cmake", "-S", str(self.repo), "-B", str(self.build), "-DBUILD_TESTING=OFF",
-                             "-DCMAKE_C_COMPILER=" + shutil.which("cc"),
-                             "-DOPENMX_MAKE_EXECUTABLE=" + str(self.native_make), *options], success=success)
+                             "-DCMAKE_C_COMPILER=" + shutil.which("cc"), *options], success=success)
 
     def build_application(self, **kwargs):
         return self.command(["cmake", "--build", str(self.build), "--target", "openmx"], **kwargs)
@@ -86,8 +110,8 @@ class CMakeDriverTest(unittest.TestCase):
             self.env.pop(key, None)
         self.configure("-DOPENMX_GPU_ARCH=sm_120")
         self.build_application()
-        args_file = self.build / "native/source/native-args.json"
-        args = json.loads(args_file.read_text())
+        args_file = self.build / "native/source/settings.txt"
+        args = args_file.read_text().splitlines()
         self.assertIn("NVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.11", args)
         self.assertIn("NVHPC_CUDA_VERSION=13.5", args)
 
@@ -101,7 +125,7 @@ class CMakeDriverTest(unittest.TestCase):
                                 "-DOPENMX_MAKE_OPTIONS=NVHPC_CUDA_HOME=" + str(cuda))
         self.assertIn("CUDA toolkit 13.4.2: " + str(cuda), result.stdout)
         self.build_application()
-        args = json.loads(args_file.read_text())
+        args = args_file.read_text().splitlines()
         self.assertIn("NVHPC_ROOT=" + str(sdk), args)
         self.assertIn("NVHPC_MPI_BIN=" + str(sdk / "comm_libs/mpi/bin"), args)
         self.assertIn("NVHPC_COMM_HOME=" + str(comm), args)
@@ -187,9 +211,9 @@ class CMakeDriverTest(unittest.TestCase):
         work = self.repo / "work/openmx"
         self.assertEqual(work.read_bytes(), self.payload.read_bytes())
         self.assertTrue(os.access(work, os.X_OK))
-        args = json.loads((self.build / "native/source/native-args.json").read_text())
-        self.assertIn("GEMMUL8_GPU_ARCH=80", args)
-        objects, = (arg for arg in args if arg.startswith("OPENMX_CMAKE_TASK_OBJECTS="))
+        args = (self.build / "native/source/settings.txt").read_text().splitlines()
+        self.assertIn("OPENMX_CUDA_ARCH=80", args)
+        objects, = (arg for arg in args if arg.startswith("objects="))
         for name in self.host_sources:
             self.assertIn(f"openmx_gpu_{name}.cpp.o", objects)
             self.assertTrue(any(self.build.rglob(f"openmx_gpu_{name}.cpp.o")))
@@ -259,12 +283,12 @@ endif()
         configured = self.configure()
         self.assertIn("auto-detected with nvidia-smi: sm_120", configured.stdout)
         self.build_application()
-        args_file = self.build / "native/source/native-args.json"
-        self.assertIn("GEMMUL8_GPU_ARCH=120", json.loads(args_file.read_text()))
+        args_file = self.build / "native/source/settings.txt"
+        self.assertIn("OPENMX_CUDA_ARCH=120", args_file.read_text().splitlines())
         self.mock_nvidia_smi(output="9.0\n")
         self.configure()
         self.build_application()
-        self.assertIn("GEMMUL8_GPU_ARCH=90", json.loads(args_file.read_text()))
+        self.assertIn("OPENMX_CUDA_ARCH=90", args_file.read_text().splitlines())
         self.assertEqual([json.loads(line) for line in self.gpu_queries.read_text().splitlines()],
                          [["--query-gpu=compute_cap", "--format=csv,noheader"]] * 2)
         self.mock_nvidia_smi(result=9, error="No devices were found")
@@ -392,37 +416,26 @@ openmx_resolve_cuda_architecture()
         self.assertFalse(work.exists(), "Staging must not write outside DESTDIR")
         self.assertIn(str(work / "openmx"), (self.build / "install_manifest.txt").read_text().splitlines())
 
-    @unittest.skipUnless(shutil.which("make"), "GNU make is required for the native link rule")
     def test_installed_program_loads_the_core_from_both_layouts(self):
-        self.configure("-DOPENMX_GPU_ARCH=sm_80", "-DOPENMX_COPY_TO_WORK=OFF")
+        self.configure("-DOPENMX_GPU_ARCH=sm_80", "-DOPENMX_COPY_TO_WORK=OFF",
+                       "-DUSE_LINKED_PROGRAM=ON")
         self.build_application()
-        # The real native fragment passes its absolute library path to the
-        # linker. Give that build-only path no spaces, then remove it to make
-        # the loader rely on the installed relative paths in each layout.
-        with tempfile.TemporaryDirectory(prefix="openmx-install-link-") as temporary:
-            link = Path(temporary)
-            core = link / "libopenmx_core.so"
-            shutil.copy2(self.build / "core/libopenmx_core.so", core)
-            (link / "main.c").write_text("int fixture(void); int main(void) { return fixture(); }\n")
-            (link / "Makefile").write_text(
-                "OPENMX_CORE_LIBRARY := " + str(core) + "\n"
-                "OBJS := unused.o\n"
-                "include " + str(ROOT / "source/openmx_core.mk") + "\n"
-                "payload: main.c\n\t" + shutil.which("cc") + " -o $@ $< $(LIB)\n")
-            self.command([shutil.which("make"), "-C", str(link), "payload"])
-            self.payload.write_bytes((link / "payload").read_bytes())
-            self.build_application()
-            core.unlink()
-            for prefix in (None, self.root / "relocated prefix"):
-                with self.subTest(prefix=prefix):
-                    command = ["cmake", "--install", str(self.build)]
-                    if prefix is None:
-                        executable = self.repo / "work/openmx"
-                    else:
-                        command.extend(["--prefix", str(prefix)])
-                        executable = prefix / "bin/openmx"
-                    self.command(command)
+        core = self.build / "core/libopenmx_core.so"
+        for prefix in (None, self.root / "relocated prefix"):
+            with self.subTest(prefix=prefix):
+                command = ["cmake", "--install", str(self.build)]
+                if prefix is None:
+                    executable = self.repo / "work/openmx"
+                else:
+                    command.extend(["--prefix", str(prefix)])
+                    executable = prefix / "bin/openmx"
+                self.command(command)
+                # Remove the build-tree path to exercise the actual $ORIGIN entries.
+                hidden = core.rename(core.with_suffix(".hidden"))
+                try:
                     self.command([str(executable)])
+                finally:
+                    hidden.rename(core)
 
     @unittest.skipUnless(Path("/bin/sleep").is_file() and Path("/bin/true").is_file(), "POSIX executables are required")
     def test_default_install_replaces_a_running_executable(self):

@@ -48,10 +48,9 @@ ENV NVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.9
 ENV PATH=/usr/local/cuda-13.5/bin:${PATH} \
     LD_LIBRARY_PATH=/usr/local/cuda-13.5/lib64:${LD_LIBRARY_PATH}
 
-# GPU architectures of the fat binary. The native Makefile expands this list
+# GPU architectures of the fat binary. CMake expands this list
 # for nvcc (-gencode), nvc (-gpu=cc..), ELPA and MAGMA and leaves GPU_ARCH
-# undefined, so GEMMul8 selects its per-arch tuning from the live device. It is
-# an ENV so that `make` inside the container keeps the same configuration.
+# undefined, so GEMMul8 selects its per-arch tuning from the live device.
 ARG GEMMUL8_GPU_ARCHS="80 86 89 90 100 103 120"
 ENV GEMMUL8_GPU_ARCH="${GEMMUL8_GPU_ARCHS}" \
     NVHPC_CUDA_VERSION=13.5 \
@@ -76,22 +75,21 @@ RUN apt-get update && \
 
 WORKDIR /openmx4.0_gpu
 COPY . .
-WORKDIR /openmx4.0_gpu/source
 
-# One layer per expensive component, so that a failure resumes from the last one.
-# FFTW3 comes first because fftw3.h is a generated header: under `make -j` the
-# objects that include it could otherwise compile before it is installed.
-RUN make -j"$(nproc)" fftw3
-# The C++ core (downloads the pinned Kokkos release).
-RUN make openmx-core
-# ELPA with GPU kernels, COSMA, COSTA and Tiled-MM.
-RUN make gpusolver2-stack
-# MAGMA, the multi-GPU eigensolver. WITH_MAGMA=auto would skip it because this
-# build sees no GPU; once it is installed, the later steps link it automatically.
-RUN make MAGMA_JOBS="$(nproc)" magma-stack
-RUN make -j"$(nproc)" openmx
-# All post-processing tools; `all` also copies every executable to ../work.
-RUN make -j"$(nproc)" all
+RUN cmake -S . -B build/cuda \
+        -DOPENMX_GPU_BACKEND=CUDA \
+        -DOPENMX_CUDA_ARCHITECTURES="$(printf '%s' "$GEMMUL8_GPU_ARCH" | tr ' ' ';')" \
+        -DOPENMX_BUILD_UTILITIES=ON -DBUILD_TESTING=OFF \
+        -DOPENMX_BUILD_JOBS="$(nproc)" -DMAGMA_JOBS="$(nproc)" -DWITH_MAGMA=1
+
+# Cache expensive components separately. A Docker build has no visible GPUs.
+RUN cmake --build build/cuda --parallel "$(nproc)" --target fftw3 openmx_core
+RUN cmake --build build/cuda --target gpusolver2-stack
+RUN cmake --build build/cuda --target magma-stack
+RUN cmake --build build/cuda --parallel "$(nproc)" --target openmx_gemmul8
+RUN cmake --build build/cuda --parallel "$(nproc)"
+RUN cmake --install build/cuda
+
 # Retain the work inputs, installed programs, data, notices and shared
 # libraries at their link-time paths. Exclude build trees and Git metadata.
 WORKDIR /openmx4.0_gpu

@@ -27,6 +27,7 @@ if(OPENMX_CPU_ELPA_ROOT)
     PATHS "${OPENMX_CPU_ELPA_ROOT}/lib" "${OPENMX_CPU_ELPA_ROOT}/lib64" NO_DEFAULT_PATH REQUIRED)
 else()
   include(ExternalProject)
+  find_program(OPENMX_AUTOTOOLS_MAKE NAMES gmake make REQUIRED)
   set(_cpu_elpa_prefix "${CMAKE_BINARY_DIR}/cpu-elpa")
   set(OPENMX_CPU_ELPA_INCLUDE_DIR "${_cpu_elpa_prefix}/include/elpa_openmp-2026.02.002")
   set(OPENMX_CPU_ELPA_LIBRARY "${_cpu_elpa_prefix}/lib/libelpa_openmp.a")
@@ -161,15 +162,15 @@ else()
       ${_cpu_elpa_options}
     # Upstream's unconditional libelpatest has missing inter-library module
     # dependencies. Finish the public/private ELPA modules before make all.
-    BUILD_COMMAND ${_cpu_elpa_env} "${OPENMX_MAKE_EXECUTABLE}" -j${OPENMX_BUILD_JOBS} libelpa_openmp.la
-      COMMAND ${_cpu_elpa_env} "${OPENMX_MAKE_EXECUTABLE}" -j${OPENMX_BUILD_JOBS}
-    INSTALL_COMMAND ${_cpu_elpa_env} "${OPENMX_MAKE_EXECUTABLE}" install
+    BUILD_COMMAND ${_cpu_elpa_env} "${OPENMX_AUTOTOOLS_MAKE}" -j${OPENMX_BUILD_JOBS} libelpa_openmp.la
+      COMMAND ${_cpu_elpa_env} "${OPENMX_AUTOTOOLS_MAKE}" -j${OPENMX_BUILD_JOBS}
+    INSTALL_COMMAND ${_cpu_elpa_env} "${OPENMX_AUTOTOOLS_MAKE}" install
     BUILD_BYPRODUCTS "${OPENMX_CPU_ELPA_LIBRARY}" DEPENDS ${_cpu_elpa_dependencies})
 endif()
 
 # Keep one authoritative list of application translation units. Native GPU
 # kernels have a CPU-only adapter that declines before publishing any output.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/source/Makefile")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/source/application_sources.json")
 set(_cpu_adapter "${CMAKE_BINARY_DIR}/cpu-accelerator.cpp")
 set(_cpu_manifest "${CMAKE_BINARY_DIR}/cpu-sources.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tools/prepare_cpu_adapter.py")
@@ -376,25 +377,4 @@ if(BUILD_TESTING)
   set_tests_properties(cpu-numerical-toolchain PROPERTIES LABELS "integration;cpu;mpi"
     PROCESSORS 2 TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1")
 endif()
-set(_cpu_copy_command)
-if(OPENMX_COPY_TO_WORK)
-  # A previous GPU install may have a device-enabled Core in work/lib. Publish
-  # the matching CPU libraries atomically before the executable, so a CPU copy
-  # cannot accidentally require that GPU SDK. Loaded old files stay intact.
-  list(APPEND _cpu_copy_command
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/copy_openmx.py"
-      "$<TARGET_FILE:openmx_host_simd>" "${OPENMX_WORK_DIR}/lib/$<TARGET_FILE_NAME:openmx_host_simd>"
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/copy_openmx.py"
-      "$<TARGET_FILE:openmx_core>" "${OPENMX_WORK_DIR}/lib/$<TARGET_FILE_NAME:openmx_core>"
-    COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_SOURCE_DIR}/tools/copy_openmx.py" "$<TARGET_FILE:openmx_cpu_application>" "${OPENMX_WORK_DIR}/openmx")
-endif()
-add_custom_target(openmx ALL
-  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/copy_openmx.py"
-    "$<TARGET_FILE:openmx_cpu_application>" "${CMAKE_BINARY_DIR}/openmx"
-  ${_cpu_copy_command} DEPENDS openmx_cpu_application
-  VERBATIM)
-# A phony target and a BYPRODUCT with the same name conflict in Ninja.
-# The copy runs on every invocation; register it only for cleaning.
-set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES "${CMAKE_BINARY_DIR}/openmx")
 message(STATUS "Full CPU application: ${_cpu_source_count} shared source units; no GPU SDK")

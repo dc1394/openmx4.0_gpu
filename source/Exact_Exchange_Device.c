@@ -645,7 +645,7 @@ static int ExactExchange_Device_Call_Dgemm(void *context, char transa, char tran
    r < rows and c < lengths[r] (columns without lengths). The library gives
    no two pairs (r, c) the same target, so the pairs run in parallel. The
    product comes first, then the sum: the unit is compiled without fused
-   multiply-adds in device code (source/Makefile). */
+   multiply-adds in device code (cmake/gpu/Host.cmake). */
 static int ExactExchange_Device_Move(void *context, int rows, int columns, const int *lengths, double alpha, int add,
                                      double *target, const OpenMXExxDeviceIndex *target_index, const double *source,
                                      const OpenMXExxDeviceIndex *source_index)

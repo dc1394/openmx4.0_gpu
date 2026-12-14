@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check HIP Makefile runtime selection without running GPU code or MPI."""
+"""Check HIP CMake runtime selection without running GPU code or MPI."""
 import os
 from pathlib import Path
 import shutil
@@ -9,17 +9,40 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAKEFILE = ROOT / 'source' / 'Makefile' if (ROOT / 'source' / 'Makefile').is_file() else ROOT / 'Makefile'
-ROCM = Path(os.environ.get('ROCM', '/opt/rocm-7.2.0'))
+MODULE = ROOT / "cmake/OpenMXHIPRuntime.cmake"
+if not MODULE.is_file():
+    MODULE = ROOT.parents[2] / "cmake/OpenMXHIPRuntime.cmake"
+ROCM = Path(os.environ.get('ROCM', '/opt/rocm'))
 LLVM = Path(os.environ.get('ROCM_LLVM', str(ROCM / 'llvm')))
 CLANG = Path(os.environ.get('CLANG', str(LLVM / 'bin' / 'clang')))
 LLVM_LIB = Path(os.environ.get('ROCM_LLVM_LIB', str(LLVM / 'lib')))
-MAKE = shutil.which('make')
+CMAKE = shutil.which('cmake')
 GCC = shutil.which('gcc')
-AVAILABLE = (MAKE and GCC and CLANG.is_file() and (LLVM_LIB / 'libomptarget.so').is_file())
+AVAILABLE = (CMAKE and GCC and CLANG.is_file() and (LLVM_LIB / 'libomptarget.so').is_file())
 
 
-@unittest.skipUnless(AVAILABLE, 'ROCm clang/OpenMP runtime, GNU make and GCC are required')
+def link_probe(directory, compiler, rocm, host, link, env=None):
+    (directory / "CMakeLists.txt").write_text(f"""
+cmake_minimum_required(VERSION 3.25.2)
+project(probe C)
+set(OPENMX_HIP_ROCM_ROOT "{rocm}")
+set(OPENMX_HIP_LINALG AOCL)
+set(OPENMX_HIP_AOCC_LIB "{host}")
+include("{MODULE}")
+set(CMAKE_C_LINKER_LAUNCHER "${{_hip_env}}")
+add_executable(probe probe.c)
+target_link_directories(probe PRIVATE ${{_hip_runtime_dirs}})
+set_target_properties(probe PROPERTIES BUILD_RPATH "${{_hip_runtime_dirs}}")
+target_link_options(probe PRIVATE -Wl,--disable-new-dtags -Wl,--trace)
+target_link_libraries(probe PRIVATE {link})
+""")
+    subprocess.run([CMAKE, "-S", ".", "-B", "build", f"-DCMAKE_C_COMPILER={compiler}"],
+                   cwd=directory, check=True)
+    return subprocess.run([CMAKE, "--build", "build"], cwd=directory, env=env,
+                          capture_output=True, text=True)
+
+
+@unittest.skipUnless(CMAKE and GCC, 'CMake and GCC are required')
 class RocmRuntimePaths(unittest.TestCase):
     def test_compute_node_runtime_layout(self):
         # The legacy llvm/lib path exists on the login node but can be
@@ -40,22 +63,13 @@ class RocmRuntimePaths(unittest.TestCase):
             (directory / 'probe.c').write_text(
                 'extern int runtime_version(void);\n'
                 'int main(void) { return runtime_version(); }\n')
-            rule = ('runtime-layout-probe:\n'
-                    f'\t{GCC} probe.c -L"{runtime}" -lopenmx_runtime_probe '
-                    '$(RPATHS) -o probe')
-            linked = subprocess.run(
-                [MAKE, '--no-print-directory', '-C', str(directory),
-                 '-I', str(MAKEFILE.parent), '-f', str(MAKEFILE),
-                 '--eval', rule, 'runtime-layout-probe', 'ARCH=gfx942',
-                 f'ROCM={rocm}', f'ROCM_LLVM_LIB={rocm / "llvm/lib"}',
-                 f'AOCL_LIB={host}', f'MPI_LIBDIR={host}', f'AOCC_LIB={host}',
-                 f'CLANG={CLANG}', 'MPI_CFLAGS=', 'MPI_FCFLAGS='],
-                capture_output=True, text=True, check=False)
+            linked = link_probe(directory, GCC, rocm, host, "openmx_runtime_probe")
             self.assertEqual(linked.returncode, 0, linked.stdout + linked.stderr)
-            executed = subprocess.run([str(directory / 'probe')],
+            executed = subprocess.run([str(directory / 'build/probe')],
                                       capture_output=True, text=True, check=False)
             self.assertEqual(executed.returncode, 0, executed.stderr)
 
+    @unittest.skipUnless(AVAILABLE, 'ROCm clang/OpenMP runtime required')
     def test_ambient_runtime_does_not_shadow_rocm(self):
         with tempfile.TemporaryDirectory(prefix='openmx-rocm-runtime-') as name:
             directory = Path(name)
@@ -74,22 +88,10 @@ class RocmRuntimePaths(unittest.TestCase):
                 'int main(int argc, char **argv) {\n'
                 '  return argc > 100 ? ompx_get_team_procs(0) : 0;\n'
                 '}\n')
-            rule = ('runtime-path-probe:\n'
-                    '\t$(CLANG) -fopenmp -L"$(ROCM_LLVM_LIB)" probe.c '
-                    '-lomptarget -Wl,--trace -o probe')
-            # An explicit architecture prevents Makefile GPU autodetection.
-            # Import the actual production configuration, but build only the
-            # host probe rather than any OpenMX or dependency target.
-            linked = subprocess.run(
-                [MAKE, '--no-print-directory', '-C', str(directory),
-                 '-I', str(MAKEFILE.parent), '-f', str(MAKEFILE),
-                 '--eval', rule, 'runtime-path-probe', 'ARCH=gfx942',
-                 f'ROCM={ROCM}', f'ROCM_LLVM={LLVM}', f'ROCM_LLVM_LIB={LLVM_LIB}',
-                 f'CLANG={CLANG}', 'MPI_CFLAGS=', 'MPI_FCFLAGS='],
-                env={**os.environ, 'LIBRARY_PATH': str(old_runtime)},
-                capture_output=True, text=True, check=False)
+            linked = link_probe(directory, CLANG, ROCM, old_runtime, "-fopenmp omptarget",
+                                {**os.environ, 'LIBRARY_PATH': str(old_runtime)})
             self.assertEqual(linked.returncode, 0, linked.stdout + linked.stderr)
-            self.assertTrue((directory / 'probe').is_file())
+            self.assertTrue((directory / 'build/probe').is_file())
             self.assertIn(str(LLVM_LIB / 'libomptarget.so'), linked.stdout)
             self.assertNotIn(str(old_runtime / 'libomptarget.so'), linked.stdout)
 

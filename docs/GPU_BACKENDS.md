@@ -34,7 +34,12 @@ CPU と GPU の固有値計算は、同じ固定版の ELPA 2026.02.002 を使�
 `OPENMX_GPU=0` で GPU を無効にした場合も新しい ELPA の CPU 経路に切り替わります。
 OpenMX が以前内蔵していた古い ELPA のソースとビルドルールは除去しました。
 
-CUDA/HIP では CMake が既存の Makefile にあるファイル別の最適化・オフロード設定を使います。
+CPU・CUDA・HIP の本体、API、後処理ツールをすべて CMake ターゲットとして構築します。
+`source/application_sources.json` が本体の翻訳単位、`cmake/gpu/` がファイルごとの
+最適化・オフロード・精度の設定を管理します。コンパイラが生成する依存情報に基づき、
+間接的に取り込むヘッダーを変更した場合も対象ファイルを再コンパイルします。
+旧ビルドからの初回移行では、新しいビルドディレクトリを使用してください。
+Ninja と Unix Makefiles のどちらも使用できます。上流の ELPA は Autotools と GNU make で構築します。
 単一構成の CMake ビルドは、種別を省略すると C++ コアも含めて `Release` を使います。
 以前の空の `CMAKE_BUILD_TYPE` も再構成時に `Release` となり、最適化なしのコアが
 意図せず計算に使われることを防ぎます。明示した `Debug` などの指定は維持します。
@@ -45,7 +50,7 @@ ELPA/COSMA などの変更される依存ソース・生成物をビルドごと
 選択結果は各ビルドディレクトリの `selected-sources.json` で確認できます。
 
 `core/` の新しい C++ モジュールは CMake が構築し、両本体へ共有ライブラリとして
-リンクします。直接 make を使う場合も、この部分には CMake が必要です。
+リンクします。
 初回の構成時に Kokkos 5.2.2 を取得して SHA-256 を検証します。オフラインでは
 `FETCHCONTENT_SOURCE_DIR_KOKKOS` で展開済みソースを指定できます。
 コアの既定値は `OPENMX_CORE_BACKEND=SERIAL` です。PAO 動径変換も GPU で実行する場合は
@@ -79,7 +84,7 @@ FFTW3のヘッダーとライブラリ、LP64版ScaLAPACK/LAPACK/BLASです。
 ELPA は GPU版と同じ固定版 `2026.02.002` のアーカイブを検証・展開し、GPUカーネルを無効にして構築します。
 ELPA の 2 段階ソルバーの CPU カーネルは、構築ホストが実行できる x86 SIMD カーネル
 （SSE/AVX/AVX2/AVX-512、`/proc/cpuinfo` から判定、C カーネルには対応する `-m` フラグ）を汎用カーネルと
-一緒に組み込みます（`OPENMX_CPU_ELPA_KERNELS=auto|generic`、NVIDIA の Makefile では
+一緒に組み込みます（`OPENMX_CPU_ELPA_KERNELS=auto|generic`、CUDA 版では
 `GPUSOLVER2_ELPA_KERNELS`）。実行時には `openmx_elpa_cpu.c` が CPU の対応する最速のカーネルを選び、
 ELPA 自身の `ELPA_DEFAULT_real_kernel` / `ELPA_DEFAULT_complex_kernel` が設定されていればそれを優先します
 （`level.of.stdout >= 2` で選んだカーネルを 1 行報告）。ELPA 自身は CPU を検査しないため、この選択が必要です。
@@ -400,7 +405,7 @@ HIP の置換リストは 105 件から 49 件になり、共通化した元フ�
 | 数値計算・入力と後処理 | CWF/DMmu 派生ソルバー、ELPA/COSMA 接続、分極、混合、重なり積分、全エネルギーの呼び出し部分、`truncation.c`、`openmx_common.c/h`、`Input_std.c`、`Free_Arrays.c` など |
 
 共通 API はネイティブの関数・型・定数へのコンパイル時の別名です。
-実行時の切り替えや追加のデータ転送は行いません。HIP Makefile が定義する
+実行時の切り替えや追加のデータ転送は行いません。HIP ターゲットが定義する
 `__HIP_PLATFORM_AMD__` から `OPENMX_GPU_HIP` を決定します。GPU を使わない
 判定コードからも参照できるよう、`openmx_gpu_backend.h` は SDK に依存しません。
 明示的なバックエンド識別子も受け付け、未実装の SYCL・METAL・HOST を
@@ -494,7 +499,7 @@ CUDA の弱 FP64 GPU 向け MAGMA FP32 補正と共有 Band グループ、HIP �
 実装は `integrated_overrides` に登録し、移植元の不変ファイルと区別します。共通コードを修正すると
 両ビルドへ反映されます。既存の HIP ビルドを再開したときも、準備処理が
 削除済みの置換ソースへのリンクを共通ソースへ張り替えます。
-両 Makefile は共通 GPU インターフェースヘッダーの変更を再コンパイルへ反映します。
+共通 GPU インターフェースヘッダーの変更も CMake が追跡します。
 
 GeForce の MPS 実行では、入力・出力・作業領域をすべて確保した共通 GPU 処理が、
 計算開始前にメモリ確保の排他ロックを解放します。A100/H100 と HIP の既定は
@@ -512,7 +517,7 @@ GPU 占有ロックには、プロセス内・プロセス間とも待機上限�
 
 ## NVIDIA / CUDA
 
-CMake と `source/Makefile` は `source/openmx_cuda_defaults.mk` の既定値を共有します。
+CMake と CUDA 検証ツールは `cmake/cuda-defaults.conf` の既定値を共有します。
 NVIDIA HPC SDK 26.11 のコンパイラと MPI を使用し、nvcc・ヘッダー・数学ライブラリ・
 ランタイムは別途インストールした CUDA 13.5.1（`/usr/local/cuda-13.5`）から取得します。
 SDK 付属の HPC-X は `comm_libs/13.4` にあります。実行時も同じ SDK の
@@ -528,8 +533,8 @@ cmake -S . -B build/cuda \
   -DOPENMX_GPU_BACKEND=CUDA \
   -DOPENMX_GPU_ARCH=sm_120 \
   -DOPENMX_BUILD_JOBS=4 \
-  '-DOPENMX_MAKE_OPTIONS=GPUSOLVER2_JOBS=4'
-cmake --build build/cuda
+  -DGPUSOLVER2_JOBS=4
+cmake --build build/cuda --parallel 4
 ```
 
 数値だけの `120` も指定できます。指定は NVHPC、nvcc、ELPA/COSMA と
@@ -541,12 +546,13 @@ Kokkos/CUDA に伝わり、GPU を搭載していないログインノードで�
 構成をエラー終了します。キャッシュ済みの `CMAKE_CUDA_ARCHITECTURES` があっても
 検出は省略しません。ログインノードなどでは `-DOPENMX_GPU_ARCH=sm_80` のように
 計算ノードの GPU に合わせて指定してください。CPU コアだけのビルドは GPU を検出しません。
-複数アーキテクチャの生成には、それぞれ別のビルドディレクトリを使用してください。
+ホスト用 Kokkos コアと組み合わせて複数の GPU 向けに 1 つの実行ファイルを生成する場合は、
+`OPENMX_GPU_ARCH` の代わりに `'-DOPENMX_CUDA_ARCHITECTURES=80;90;120'` と指定します。
+CUDA コアでは GPU ごとにビルドディレクトリを分けてください。
 
-別の SDK、CUDA、MPI を選ぶ場合はネイティブ Makefile と同じ変数を指定できます。
+別の SDK、CUDA、MPI を選ぶ場合も CMake の `-D` で指定します。
 `NVHPC_CUDA_VERSION` はディレクトリ名に合わせてメジャー・マイナーまで（13.5.1 なら
 `13.5`）を指定します。構成時には `version.json` があればパッチ番号も表示します。
-従来の `OPENMX_MAKE_OPTIONS` でも指定できます。
 次のパスは実際のインストール先に置き換えてください。
 
 ```sh
@@ -555,16 +561,16 @@ cmake -S . -B build/cuda \
   -DNVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.5 \
   -DNVHPC_CUDA_VERSION=13.2 \
   -DNVHPC_CUDA_HOME=/opt/nvidia/hpc_sdk/Linux_x86_64/26.5/cuda/13.2
-cmake --build build/cuda
+cmake --build build/cuda --parallel 4
 ```
 
 分離された CUDA 数学ライブラリには `NVHPC_MATH_DIR`、別の MPI には
 `NVHPC_MPI_BIN` と `NVHPC_MPI_LIBDIR` も指定できます。
 CUDA 版の MAGMA は、複数 GPU を使う Cluster／Band の密行列固有値計算に必要です。
-ビルドするノードで `nvidia-smi` が GPU を 2 枚以上表示した場合は自動でリンクし、未導入なら先にビルドします
-（`WITH_MAGMA=auto`、既定。導入済みのものはそのまま使います）。GPU のないログインノードで複数 GPU ノード向けに
-ビルドする場合や、ツールチェーンの変更後に作り直す場合は `WITH_MAGMA=1`、MAGMA なしでビルドする場合は
-`WITH_MAGMA=0` を `OPENMX_MAKE_OPTIONS` に追加します。
+既定の `-DWITH_MAGMA=auto` では、アーキテクチャの自動検出で GPU が 2 枚以上見えた場合に
+MAGMA を構築します。既存のライブラリも利用できます。アーキテクチャを明示した場合、
+GPU の枚数は調べません。ログインノードで複数 GPU 向けにビルドする場合は
+`-DWITH_MAGMA=1` を、無効にする場合は `-DWITH_MAGMA=0` を指定してください。
 MAGMA 2.10.0 は HIP 用に同梱したアーカイブ（SHA-256 を検証）から作るので、ネットワーク接続は不要です。
 その構築には CUDA 対応の CMake 3.18 以上が必要です。
 gpusolver2 の依存スタックを構築するとき、`build_gpusolver2_stack.sh` は展開した Tiled-MM に
@@ -573,11 +579,17 @@ gpusolver2 の依存スタックを構築するとき、`build_gpusolver2_stack.
 ブリッジ（`openmx_tiledmm_dgemm/zgemm`）を呼び、分散変換も他の密行列積と同じ GEMMul8 の方針に従います
 （`OPENMX_GS2_GEMMUL8=0` で cuBLAS FP64 のまま）。パッチを変えると COSMA だけを作り直します。
 HIP の Tiled-MM（rocBLAS）は変更しません。
-従来の NVIDIA ビルドも使用できます。
+サイト別の初期設定は `cmake/sites/` にあります。ログインノードからの例を示します。
 
 ```sh
-make -C source -j4 GEMMUL8_GPU_ARCH=120 GPUSOLVER2_JOBS=4 openmx
+cmake -S . -B build/kugui -C cmake/sites/Kugui.cmake -DOPENMX_BUILD_JOBS=3
+cmake --build build/kugui --parallel 3
+cmake -S . -B build/pegasus -C cmake/sites/Pegasus.cmake
+cmake --build build/pegasus --parallel 12
 ```
+
+`cmake/sites/Bunshiken.cmake` も同じ構成で使えます。GPU が見えない場合は
+計算ノードに合わせて `-DOPENMX_GPU_ARCH` を指定します。
 
 ## AMD / HIP
 
@@ -663,10 +675,9 @@ cmake --build build/hip-openmpi-openblas
 
 MPI・数値ライブラリ・コンパイラを変更するときは、新しいビルドディレクトリを使ってください。
 異なる MPI の ScaLAPACK、C/C++/Fortran ラッパーの混在、LP64 以外の BLAS、
-CMake と矛盾するネイティブ make の設定は構成時に拒否します。
+CMake と矛盾する旧形式のツールチェーン指定は構成時に拒否します。
 既存の `OPENMX_MAKE_OPTIONS` にある `ROCM`、`MPI_HOME`、`AOCL_HOME`、`AOCC_LIB` は
 対応する CMake prefix の互換指定として使えます。新しい設定では上記の変数を使います。
-直接 make を使う場合は、引き続き HIP Makefile の変数を指定できます。
 
 初回には GEMMul8、パッチ適用済み MAGMA、ELPA/COSMA もビルドします。
 ELPA/COSMA の構築には autoconf、automake、libtoolize、m4、unzip も必要です。
@@ -676,12 +687,12 @@ AOCL のスレッド版 BLIS と ELPA は、各 MPI ランクの `-nt` / `OMP_NU
 CPU 用 ELPA ハンドルの `omp_threads` も明示的に設定します。ELPA の OpenMP 有効化だけでは、
 この値は既定の1のままです。GPU 用 ELPA ハンドルのホスト側スレッド数は1を維持します。
 `BLIS_NUM_THREADS=1` を設定すると BLAS は1スレッドに制限されます。
-直接 make でも `AOCL_THREADING=OPENMP` が既定で、`SEQUENTIAL` に変更できます。
+`-DOPENMX_HIP_AOCL_THREADING=SEQUENTIAL` で逐次版を選べます。
 ROCm の OpenMP ランタイムを先に検索し、選択した MPI・数値ライブラリ・Fortran
 ランタイムのパスを実行ファイルに記録します。
 
 小規模な実数・複素数の MPI/BLACS/ScaLAPACK 検証は、本体全体のビルド前にも実行できます。
-ネイティブ Makefile と同じリンク設定によるテストもあり、`LD_LIBRARY_PATH` を外した状態で
+本体と同じリンク設定によるテストもあり、`LD_LIBRARY_PATH` を外した状態で
 読み込まれる MPI ライブラリの実体パスとプロセス間通信を検証します。同じ `OPENMX_HIP_*`
 オプションを使って次のテストプロジェクトを構成してください。
 
@@ -723,13 +734,9 @@ CMake 4 系をインストール済みでも古いバージョンが表示され
 シェル設定で古い版の `CMAKE_ROOT` を固定している場合も解除し、各 CMake に
 対応するモジュールを自動検出させてください。
 
-NVIDIA の直接 make は、コンパイラ用に `PATH` を変更する前に呼び出し元の CMake を
-絶対パスで記録し、C++ コアと MAGMA の構築に使います。個別に選ぶ場合は
-`OPENMX_CORE_CMAKE=/absolute/path/to/cmake` と `MAGMA_CMAKE=/absolute/path/to/cmake`
-を make に渡せます。
-
-CMake で構成した HIP ビルドでは、同じ CMake 実行ファイルを ELPA/COSMA にも渡します。
-直接 make の場合は `GPUSOLVER2_CMAKE=/absolute/path/to/cmake` で指定できます。
+外部依存のビルドには、構成時の CMake 実行ファイルを渡します。必要に応じて
+`-DMAGMA_CMAKE=/absolute/path/to/cmake` と `-DGPUSOLVER2_CMAKE=/absolute/path/to/cmake`
+でそれぞれ指定できます。
 
 ## CMake の設定と生成物
 
@@ -741,14 +748,16 @@ CMake で構成した HIP ビルドでは、同じ CMake 実行ファイルを E
 | `OPENMX_HOST_SIMD_CXX_COMPILER` | ホスト SIMD 用の通常の C++20 コンパイラ。既定は `CMAKE_CXX_COMPILER`。デバイスコンパイラのラッパーは使用不可。 |
 | `OPENMX_BUILD_APPLICATION` | `OFF` なら MPI や GPU SDK を必要としないコア単独ビルド。既定は `ON`。 |
 | `OPENMX_GPU_ARCH` | CUDA は `sm_80` / `sm_90` / `sm_120`（数値のみも可）、HIP は `gfx942` / `gfx1200` など。CUDA コアの Kokkos 設定にも反映。CUDA で未指定または `auto` の場合は `nvidia-smi` で自動認識し、検出に失敗したら構成をエラー終了。 |
-| `OPENMX_BUILD_JOBS` | ネイティブ make の並列数。既定は `4`。 |
-| `OPENMX_MAKE_OPTIONS` | `NAME=value;NAME=value` 形式のネイティブ make 変数。シェルで引用符を付ける。 |
+| `OPENMX_BUILD_JOBS` | 別工程でビルドする依存ライブラリの並列数。既定は `4`。 |
+| `OPENMX_MAKE_OPTIONS` | 旧構成用の互換指定。新規構成では個別に `-DNAME=value` を指定。 |
+| `OPENMX_BUILD_UTILITIES` | 後処理ツールも既定のビルドとインストールに含める。既定は `OFF`。 |
+| `OPENMX_BUILD_API` | C と Fortran のライブラリをビルドする。既定は `OFF`。 |
 | `OPENMX_COPY_TO_WORK` | 成功した本体ビルドを作業ディレクトリへコピー。既定は `ON`。 |
 | `OPENMX_WORK_DIR` | コピー先。既定はリポジトリの `work`。実行ファイル名は `openmx`。 |
 | `CMAKE_INSTALL_PREFIX` | 未指定なら `OPENMX_WORK_DIR` にローカル配置し、実行ファイルは直下の `openmx`。明示指定時は `<prefix>/bin/openmx`。`cmake --install` の `--prefix` でも変更可能。 |
 
-`cmake --build ... -jN` の外側の並列数では、内部の make の並列数は変更されません。
-`OPENMX_BUILD_JOBS` で指定してください。依存スタックの独立した並列数は
+本体の並列数は `cmake --build build/cuda --parallel 8` のように指定します。
+別工程で構築する ELPA/COSMA の並列数は
 `GPUSOLVER2_JOBS`、CUDA の MAGMA は `MAGMA_JOBS`（既定 3）で指定します。
 `GPUSOLVER2_JOBS` を指定しない場合は `OPENMX_BUILD_JOBS` の値を使います。
 
@@ -758,7 +767,27 @@ CMake で構成した HIP ビルドでは、同じ CMake 実行ファイルを E
 CUDA/HIP の両方をビルドする場合、最後に成功した側が `work/openmx` になります。
 別々のコピー先には `OPENMX_WORK_DIR`、自動コピーの無効化には
 `OPENMX_COPY_TO_WORK=OFF` を指定します。
-`cmake --build build/hip --target native-clean` で HIP 側のネイティブ生成物を清掃できます。
+`cmake --build build/hip --target clean` で CMake の生成物を削除できます。
+後処理ツールは `cmake --build build/hip --target openmx_utilities --parallel 4` で
+まとめてビルドでき、`--target DosMain` のような個別指定にも対応します。
+依存ライブラリのみの構築には `--target openmx_gpu_libraries` を指定します。
+
+GPU 版の診断プログラムは本体と同じ MPI・数値ライブラリ・GPU 設定を使います。
+次のコマンドは `<ビルドディレクトリ>/diagnostics/` に実行ファイルを生成します。
+計算は自動では開始しません。
+
+```sh
+# CUDA と HIP の共通ターゲット
+cmake --build build/cuda --target bench_dclno_solver openmx_check_elpa --parallel 4
+# CUDA 版で MAGMA を有効にした場合の複数 GPU 用検証プログラム
+cmake --build build/cuda --target magma-refine-smoke --parallel 4
+# HIP の単一プロセス用検証プログラム
+cmake --build build/hip --target check_dclno_noncol_gpu check_krylov_gpu --parallel 4
+```
+
+HIP の検証用 Python スクリプトには `--cmake-build build/hip` で構成済みのディレクトリを渡します。
+`--run` を付けるとビルド後に実機で計算し、LAPACK の参照値と比較します。
+
 コンパイラや依存ライブラリの構成を変更する場合は、新しいビルドディレクトリの使用が確実です。
 
 ```sh
@@ -783,7 +812,7 @@ prefix を指定しない場合は `work/openmx` に配置します。ローカ�
 
 ```sh
 cmake -S . -B build/cuda -UCMAKE_INSTALL_PREFIX
-cmake --build build/cuda
+cmake --build build/cuda --parallel 4
 cmake --install build/cuda
 ```
 
@@ -835,7 +864,7 @@ UCX MM 転送を外し、後者は ROCm の一時メモリをキューに保持�
 ビルド手順、4 GPU のローカル MAGMA と 2 ノード 8 GPU の
 ELPA/COSMA、数値比較・性能測定は [2026-10-27 の検証記録](../doc/sirius_unified_validation_20261027.txt)
 にまとめています。Sirius の古い Autoconf を補う場合、HIP ビルドでも
-`OPENMX_MAKE_OPTIONS=GPUSOLVER2_TOOL_PATH=/absolute/path/to/autoconf/bin`
+`-DGPUSOLVER2_TOOL_PATH=/absolute/path/to/autoconf/bin`
 を指定できます。複数ノードでは PBS のチャンク数と物理ノード数を区別してください。
 
 C++ コアの HIP 実機検証は [C++ / Kokkos 移行記録](CPP_CORE_MIGRATION.md) の
@@ -1075,7 +1104,7 @@ OPENMX_TEST_GPU=1 CC=nvc python3 tests/run_setpro_archived_cpu.py
 `build/sidia333-freeze/validation.json` と同ディレクトリに保存しています。
 
 共通テストはソースの選択、取り込み時のチェックサム、CUDA ヘッダーと HIP 互換
-ヘッダーの分離、依存物の独立性、両 Makefile のコンパイル指示を検証します。
+ヘッダーの分離、依存物の独立性、CUDA・HIP の CMake ターゲットのコンパイル指定を検証します。
 共通化後は、両バックエンドが同じ実体を参照すること、置換元の重複が残らないこと、
 既存ビルドのリンク更新も検証します。
 HIP の CTest はさらに MI300A/Radeon の演算方針、非共線バンドの復旧処理、
@@ -1112,10 +1141,10 @@ HIP デバイスコンパイルと AMD 実機検証は未実施です。
 CPU の ELPA 接続部は、実際の MPI と LAPACK を使って検証できます。
 次の試験は実数・複素数、一段階法・二段階法、部分固有ベクトル、長方形のプロセス
 グリッド、MPI 部分コミュニケータ、空のローカル行・列を確認します。
-HIP ビルドでは `--native-source build/hip/native/source` を指定します。
+HIP ビルドでは `--build-dir build/hip` を指定します。
 
 ```sh
-python3 tests/run_elpa_cpu_mpi.py --native-source build/cuda/native/source
+python3 tests/run_elpa_cpu_mpi.py --build-dir build/cuda
 ```
 
 標準の CPU 回帰試験は、既存の入力と参照値を読み取り、別のディレクトリに結果を

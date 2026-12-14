@@ -4,7 +4,6 @@
 #include <string.h>
 #include <time.h>
 #include "mpi.h"
-#include "openmx_common.h"
 
 #define asize1   10
 #define asize2    8
@@ -34,7 +33,7 @@ int main(int argc, char *argv[])
 
 
 
-  mpi_comm_level1 = MPI_COMM_WORLD; 
+  MPI_Comm mpi_comm_level1 = MPI_COMM_WORLD;
   MPI_Init(&argc,&argv);
   MPI_Comm_size(mpi_comm_level1,&numprocs0);
   MPI_Comm_rank(mpi_comm_level1,&myid0);

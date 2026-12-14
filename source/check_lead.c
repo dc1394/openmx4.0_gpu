@@ -12,8 +12,6 @@ static void Input_NEGF(char *argv[]);
 static void SpeciesString2int(int p);
 static int Species2int(char Species[asize10]);
 static int SEQ(char str1[asize10], char str2[asize10]);
-static void fnjoint2(char name1[asize10], char name2[asize10],
-                     char name3[asize10], char name4[asize10]);
 static int Find_Size_LeftLeads();
 static int Find_Size_RightLeads();
 static void Make_new_inputfile(char *argv[], int NL, int NR);
@@ -506,9 +504,8 @@ void Input_NEGF(char *argv[])
   char Species[20];
   char c; 
   double tmp0,tmp1;
-  char DirPAO[asize10];
-  char ExtPAO[asize10] = ".pao";
-  char FN_PAO[asize10];
+  char data_path[asize10];
+  char FN_PAO[2 * asize10 + sizeof("/PAO/.pao")];
 
   printf("\n*******************************************\n");
   printf("  This program adjusts the size of leads.  \n");
@@ -520,12 +517,8 @@ void Input_NEGF(char *argv[])
   
   input_open(argv[1]);
 
-  /****************************************************
-   set DirPAO and DirVPS 
-  ****************************************************/
+  input_string_n("DATA.PATH", data_path, sizeof(data_path), "../DFT_DATA19");
 
-  sprintf(DirPAO,"%s/PAO/",DFT_DATA_PATH);
-  
   /****************************************************
                 Number of Atomic Species
   ****************************************************/
@@ -935,7 +928,7 @@ void Input_NEGF(char *argv[])
   ****************************************************/
 
   for (spe=0; spe<SpeciesNum; spe++){
-    fnjoint2(DirPAO,SpeBasisName[spe],ExtPAO,FN_PAO);
+    snprintf(FN_PAO, sizeof(FN_PAO), "%s/PAO/%s.pao", data_path, SpeBasisName[spe]);
     if ((fp = fopen(FN_PAO,"r")) != NULL){
       input_open(FN_PAO);
       input_double("radial.cutoff.pao",&Spe_Atom_Cut1[spe],(double)0.0);
@@ -1072,35 +1065,6 @@ static int SEQ(char str1[asize10],
   return result;
 }
 
-
-void fnjoint2(char name1[asize10], char name2[asize10],
-              char name3[asize10], char name4[asize10])
-{
-  char *f1 = name1,
-       *f2 = name2,
-       *f3 = name3,
-       *f4 = name4;
-
-  while(*f1)
-    {
-      *f4 = *f1;
-      *f1++;
-      *f4++;
-    }
-  while(*f2)
-    {
-      *f4 = *f2;
-      *f2++;
-      *f4++;
-    }
-  while(*f3)
-    {
-      *f4 = *f3;
-      *f3++;
-      *f4++;
-    }
-  *f4 = *f3;
-}
 
 void FreeArrays()
 {

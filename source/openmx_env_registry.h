@@ -97,7 +97,7 @@
     X(BAND_PROFILE, "OPENMX_BAND_PROFILE", "flag", "global", "0", "Band_DFT_Col.c,Cluster_DFT_Col.c,Force.c,Set_Density_Grid.c,Set_Hamiltonian.c,Set_Nonlocal.c,Set_OLP_Kin.c,Set_Vpot.c,Total_Energy.c,truncation.c", "default 0: Performance counters; also gates the per-rank stage lines SETHPROF (Set_Hamiltonian), SETHOTFPROF / SETHOTFDENPROF (the on-the-fly batches: pack, e...") \
     X(BAND_REFINE_BASIS_MB, "OPENMX_BAND_REFINE_BASIS_MB", "double", "global", "1024", "Band_DFT_Col.c,Band_DFT_NonCol.c", "") \
     X(BAND_SYEVDX_NOVECTOR, "OPENMX_BAND_SYEVDX_NOVECTOR", "flag", "global", "1", "Band_DFT_NonCol.c,openmx_band_col_plan_cuda.h", "default 1: Solve the eigenvalues-only first pass with NOVECTOR (0 restores the old behavior)") \
-    X(BUILD_JOBS, "OPENMX_BUILD_JOBS", "tool", "tool", "", "build/tools", "CMake: parallelism of the native build") \
+    X(BUILD_JOBS, "OPENMX_BUILD_JOBS", "tool", "tool", "", "build/tools", "CMake: parallel jobs for bundled dependencies") \
     X(CLUSTER_GEMMUL8_TURN_RELEASE, "OPENMX_CLUSTER_GEMMUL8_TURN_RELEASE", "flag", "global", "1", "backends/hip/include/openmx_cluster_col_dense_hip.h,backends/hip/include/openmx_cluster_nc_dense_hip.h,openmx_cluster_col_dense_cuda.h,openmx_cluster_nc_cache_cuda.h", "default 1: Per-solve GEMMul8 workspace release (inherits the BAND setting when unset)") \
     X(CLUSTER_GPU_DIAG, "OPENMX_CLUSTER_GPU_DIAG", "flag", "global", "", "Cluster_DFT_Col.c,Cluster_DFT_NonCol.c,openmx_cluster_col_dense_cuda.h,openmx_cluster_nc_dense_cuda.h", "default auto: 1 = force the GPU even if the reservation fails (then aborts with a diagnostic); 0 = always ELPA (§5.6)") \
     X(CLUSTER_GPU_DIAG_RESERVE_MB, "OPENMX_CLUSTER_GPU_DIAG_RESERVE_MB", "double", "global", "", "Cluster_DFT_Col.c,Cluster_DFT_NonCol.c,backends/hip/include/openmx_cluster_nc_dense_hip.h,openmx_cluster_col_dense_cuda.h,openmx_cluster_nc_dense_cuda.h", "default 1024: Free VRAM required to remain after the reservation probe") \
@@ -274,7 +274,7 @@
     X(MAGMA_REFINE_STEPS, "OPENMX_MAGMA_REFINE_STEPS", "int", "global", "2", "openmx_magma_refine.h", "") \
     X(MAGMA_RR_GPU_MIN, "OPENMX_MAGMA_RR_GPU_MIN", "int", "global", "1024", "openmx_magma_refine.h", "") \
     X(MAGMA_VALIDATE_FULL, "OPENMX_MAGMA_VALIDATE_FULL", "flag", "global", "0", "openmx_magma_mgpu.cpp", "") \
-    X(MAKE_OPTIONS, "OPENMX_MAKE_OPTIONS", "tool", "tool", "", "build/tools", "CMake: native make variable assignments") \
+    X(MAKE_OPTIONS, "OPENMX_MAKE_OPTIONS", "tool", "tool", "", "build/tools", "CMake: deprecated list of GPU build settings") \
     X(MD_GPU_MIN, "OPENMX_MD_GPU_MIN", "int", "global", "32768", "openmx_md_step.c", "Minimum owned atom count for GPU MD updates. Zero uses the CPU for atom updates.") \
     X(MGPU, "OPENMX_MGPU", "flag", "global", "auto", "openmx_mgpu_runtime.cu", "") \
     X(MGPU_BAND_SHARED, "OPENMX_MGPU_BAND_SHARED", "int", "global", "0", "openmx_mgpu_runtime.cu", "") \

@@ -5,8 +5,7 @@
 #   * ELPA (CPU and AMD GPU kernels)    — distributed eigensolver
 #   * COSMA (+ COSTA, Tiled-MM)       — distributed pdgemm/pzgemm on the GPU
 #
-# Everything is driven by the OpenMX Makefile ("make gpusolver2-stack"); the
-# knobs below can be overridden from the make command line / environment.
+# CMake target gpusolver2-stack passes these settings to the upstream builders.
 #
 #   GPUSOLVER2_HOST_CONFIG generated CMake MPI/math/runtime configuration
 #   GPUSOLVER2_DIST      directory holding the bundled archives
@@ -20,12 +19,6 @@
 #                        the SAME MPI openmx is built with; CMake uses mpif.h
 #                        if mpi.mod does not match the Fortran compiler
 #   GPUSOLVER2_ROCM      ROCm installation (hip, rocblas, amdhip64)
-#   GPUSOLVER2_AOCL_LIB / GPUSOLVER2_AOCL_INC
-#                        AOCL ScaLAPACK/libFLAME/BLIS used for the host BLAS
-#   GPUSOLVER2_AOCL_THREADING OPENMP (default) or SEQUENTIAL BLIS
-#   GPUSOLVER2_AOCC_LIB  AOCC runtime libs AOCL's ScaLAPACK was built against
-#   GPUSOLVER2_SCALAPACK_SO shared ScaLAPACK used for CMake/configure probes
-#   GPUSOLVER2_ELPA_VER  ELPA version (tag new_release_<ver with underscores>)
 #   GPUSOLVER2_CMAKE     cmake >= 3.24 for COSMA (bootstrapped from the
 #                        bundled source archive when not available)
 #   GPUSOLVER2_JOBS      parallel build jobs
@@ -37,20 +30,16 @@
 # stamp exists, so a failed build resumes where it stopped.
 set -u
 
-: "${GPUSOLVER2_DIST:?set by the Makefile}"
-: "${GPUSOLVER2_BUILD:?set by the Makefile}"
-: "${GPUSOLVER2_PREFIX:?set by the Makefile}"
+: "${GPUSOLVER2_DIST:?set by CMake}"
+: "${GPUSOLVER2_BUILD:?set by CMake}"
+: "${GPUSOLVER2_PREFIX:?set by CMake}"
 : "${GPUSOLVER2_HOST_CC:=gcc}"
 : "${GPUSOLVER2_HOST_CXX:=g++}"
-: "${GPUSOLVER2_HIPCC:?set by the Makefile}"
-: "${GPUSOLVER2_GPU_ARCH:?set by the Makefile}"
-: "${GPUSOLVER2_MPI_BIN:?set by the Makefile}"
-: "${GPUSOLVER2_MPI_LIBDIR:?set by the Makefile}"
-: "${GPUSOLVER2_ROCM:?set by the Makefile}"
-: "${GPUSOLVER2_AOCL_LIB:?set by the Makefile}"
-: "${GPUSOLVER2_AOCL_INC:?set by the Makefile}"
-: "${GPUSOLVER2_AOCC_LIB:?set by the Makefile}"
-: "${GPUSOLVER2_SCALAPACK_SO:?set by the Makefile}"
+: "${GPUSOLVER2_HIPCC:?set by CMake}"
+: "${GPUSOLVER2_GPU_ARCH:?set by CMake}"
+: "${GPUSOLVER2_MPI_BIN:?set by CMake}"
+: "${GPUSOLVER2_MPI_LIBDIR:?set by CMake}"
+: "${GPUSOLVER2_ROCM:?set by CMake}"
 : "${GPUSOLVER2_ELPA_VER:=2026.02.002}"
 : "${GPUSOLVER2_CMAKE:=}"
 # Match the CUDA builder: a private Autoconf installation may be required
@@ -58,28 +47,10 @@ set -u
 : "${GPUSOLVER2_TOOL_PATH:=}"
 : "${GPUSOLVER2_JOBS:=$(nproc 2>/dev/null || echo 8)}"
 
-# The CMake configuration carries resolved MPI wrappers and LP64 providers.
-# Native make without this file continues to use its AOCL/OpenMPI defaults.
-if [ -n "${GPUSOLVER2_HOST_CONFIG:-}" ]; then
-  . "$GPUSOLVER2_HOST_CONFIG"
-fi
-: "${GPUSOLVER2_HOST_FC:=$GPUSOLVER2_ROCM/llvm/bin/flang}"
-: "${GPUSOLVER2_MPICC:=$GPUSOLVER2_MPI_BIN/mpicc}"
-: "${GPUSOLVER2_MPICXX:=$GPUSOLVER2_MPI_BIN/mpicxx}"
-: "${GPUSOLVER2_MPIFC:=$GPUSOLVER2_MPI_BIN/mpif90}"
-# Native make uses the same BLIS choice as CMake. Both variants are LP64.
-: "${GPUSOLVER2_AOCL_THREADING:=OPENMP}"
-case "$GPUSOLVER2_AOCL_THREADING" in
-  OPENMP) aocl_blas=blis-mt ;;
-  SEQUENTIAL) aocl_blas=blis ;;
-  *) echo "GPUSOLVER2_AOCL_THREADING must be OPENMP or SEQUENTIAL" >&2; exit 1 ;;
-esac
-: "${GPUSOLVER2_HOST_MATH:=-L$GPUSOLVER2_AOCL_LIB -lscalapack -lflame -l$aocl_blas -laoclutils}"
-: "${GPUSOLVER2_HOST_BLAS:=$GPUSOLVER2_AOCL_LIB/lib$aocl_blas.so}"
-: "${GPUSOLVER2_HOST_SCALAPACK:=$GPUSOLVER2_SCALAPACK_SO}"
-: "${GPUSOLVER2_HOST_LDFLAGS:=-L$GPUSOLVER2_MPI_LIBDIR -L$GPUSOLVER2_AOCL_LIB -L$GPUSOLVER2_AOCC_LIB -L$GPUSOLVER2_ROCM/lib}"
-: "${GPUSOLVER2_RUNTIME_PATH:=$GPUSOLVER2_ROCM/llvm/lib:$GPUSOLVER2_MPI_LIBDIR:$GPUSOLVER2_ROCM/lib:$GPUSOLVER2_AOCL_LIB:$GPUSOLVER2_AOCC_LIB}"
-: "${GPUSOLVER2_ELPA_MPI_OPTION:=}"
+# Use exactly the MPI wrappers, LP64 providers and runtime paths resolved
+# for the application, including when using MKL or OpenBLAS.
+: "${GPUSOLVER2_HOST_CONFIG:?set by CMake}"
+. "$GPUSOLVER2_HOST_CONFIG"
 
 DIST=$GPUSOLVER2_DIST
 SRC=$GPUSOLVER2_BUILD/src
@@ -97,10 +68,9 @@ mkdir -p "$SRC" "$BLD" "$STAMP" "$LOGS" "$P"
 # build, without deleting unrelated files in a user-supplied prefix.
 printf '%s\n' "$GPUSOLVER2_HIPCC" "$GPUSOLVER2_GPU_ARCH" \
   "$GPUSOLVER2_MPI_BIN" "$GPUSOLVER2_MPI_LIBDIR" "$GPUSOLVER2_ROCM" \
-  "$GPUSOLVER2_AOCL_LIB" "$GPUSOLVER2_AOCL_INC" "$GPUSOLVER2_AOCC_LIB" \
-  "$GPUSOLVER2_SCALAPACK_SO" "$GPUSOLVER2_ELPA_VER" "$GPUSOLVER2_HOST_CC" \
+  "$GPUSOLVER2_ELPA_VER" "$GPUSOLVER2_HOST_CC" \
   "$GPUSOLVER2_HOST_CXX" "$GPUSOLVER2_PREFIX" "$GPUSOLVER2_DIST" \
-  "$GPUSOLVER2_CMAKE" "$GPUSOLVER2_TOOL_PATH" "$GPUSOLVER2_AOCL_THREADING" > "$STAMP/toolchain.tmp"
+  "$GPUSOLVER2_CMAKE" "$GPUSOLVER2_TOOL_PATH" > "$STAMP/toolchain.tmp"
 # A build-script fix must also invalidate successful steps from older rules.
 cksum < "$0" >> "$STAMP/toolchain.tmp"
 if [ -n "${GPUSOLVER2_HOST_CONFIG:-}" ]; then
@@ -113,6 +83,14 @@ if ! cmp -s "$STAMP/toolchain.tmp" "$STAMP/toolchain.conf"; then
 else
   rm -f "$STAMP/toolchain.tmp"
 fi
+
+# A generator clean or a partial installation can remove archives while
+# the dependency's own configure stamps are still present.
+[ -f "$P/lib/libelpa_openmp.a" ] && [ -f "$P/include/elpa_openmp-$GPUSOLVER2_ELPA_VER/elpa/elpa.h" ] ||
+  rm -f "$STAMP/01_elpa.done"
+for lib in cosma_prefixed_pxgemm cosma costa_prefixed_scalapack costa Tiled-MM; do
+  [ -f "$P/lib/lib$lib.a" ] || rm -f "$STAMP/02_cosma.done"
+done
 
 V_CMAKE=3.31.12
 V_COSMA=2.8.4

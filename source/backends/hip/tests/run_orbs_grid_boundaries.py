@@ -1562,16 +1562,9 @@ def c_harness(sog):
     return "\n\n".join(parts)
 
 
-def static_checks(sources, makefile):
-    rule = re.search(r"^orbs_otf_hip\.o:.*\n\t(.*)$", makefile, re.MULTILINE)
-    if rule is None:
-        raise SystemExit("FAIL: no orbs_otf_hip.o rule in the makefile")
-    command = rule.group(1)
-    variables = dict(re.findall(r"^(\w+)\s*:?=(.*)$", makefile, re.MULTILINE))
-    for name in re.findall(r"\$\((\w+)\)", command):
-        command += " " + variables.get(name, "")
-    if "-ffp-contract=off" not in command:
-        raise SystemExit("FAIL: orbs_otf_hip.o is built without -ffp-contract=off")
+def static_checks(sources):
+    # tests/test_unified_build.py checks -ffp-contract=off in the actual
+    # CMake target options, including this translation unit.
     if "#pragma clang fp contract(off)" not in sources["orbs_otf_hip.cu"]:
         raise SystemExit("FAIL: orbs_otf_hip.cu lost '#pragma clang fp contract(off)'")
     table = function(sources["Set_Orbitals_Grid.c"], "Set_Orbitals_Grid_GPU")
@@ -1614,8 +1607,7 @@ def main():
     sources = {"orbs_otf_hip.cu": (source_dir / "orbs_otf_hip.cu").read_text(),
                "orbs_otf_hip.h": (headers / "orbs_otf_hip.h").read_text(),
                grid.name: native_source(grid, "HIP")}
-    makefile = (source_dir / "makefile") if (source_dir / "makefile").exists() else root / "source/backends/hip/Makefile"
-    static_checks(sources, makefile.read_text())
+    static_checks(sources)
 
     flags = ["-ffp-contract=off", "-fno-omit-frame-pointer"]
     with tempfile.TemporaryDirectory(prefix="openmx-orbs-test-") as directory:

@@ -12,9 +12,9 @@ call ("escape") are recorded per function.  A flow-insensitive, intra-procedural
 provenance of SSA values and -O0 allocas is enough for that; it never claims a
 callee does not write what it receives.
 
-Translation units default to the C sources of the Makefile's object list; the
+Translation units default to the C sources of source/application_sources.json; the
 CUDA/HIP, C++ and Fortran units get a separate lexical reference inventory.  The compiler
-flags default to the Makefile's include directories plus the few NVHPC headers
+flags default to the configured toolkit directories plus the few NVHPC headers
 (omp.h, openacc.h, accel.h) the sources include; pass --nvhpc-include to point
 at another SDK, or extra flags after --.
 
@@ -290,23 +290,17 @@ def compile_unit(args):
     return unit
 
 
-def make_variable(name, make_args, directory=SOURCE):
-    out = subprocess.run(["make", "-s", "-C", str(directory), *make_args,
-                          "--eval=print-%: ; @echo \"$($*)\"", f"print-{name}"],
-                         capture_output=True, text=True)
-    return out.stdout.strip() if out.returncode == 0 else ""
+def application_sources(directory):
+    manifest = json.loads((SOURCE / "application_sources.json").read_text())
+    backend = "cuda" if directory == SOURCE else "hip"
+    return [directory / name for name in manifest["shared"] + manifest[backend]]
 
 
-def default_units(make_args, directory=SOURCE):
-    objs = make_variable("OBJS", make_args, directory).split()
-    units = []
-    for obj in objs:
-        if obj.endswith(".o") and (directory / (obj[:-2] + ".c")).is_file():
-            units.append(directory / (obj[:-2] + ".c"))
-    return sorted(set(units))
+def default_units(directory=SOURCE):
+    return sorted(path for path in application_sources(directory) if path.suffix == ".c")
 
 
-def non_c_references(make_args, directory, common):
+def non_c_references(directory, common):
     """Conservative identifier inventory, separate from C IR access edges.
 
     Include only active native object-list sources. Do not count comments,
@@ -318,14 +312,7 @@ def non_c_references(make_args, directory, common):
     folded = defaultdict(set)
     for name in names:
         folded[name.casefold()].add(name)
-    files = set()
-    for obj in make_variable('OBJS', make_args, directory).split():
-        if not obj.endswith('.o') or '/' in obj:
-            continue
-        for suffix in ('.cpp', '.cu', '.f', '.f90', '.F90'):
-            path = directory / (obj[:-2] + suffix)
-            if path.is_file():
-                files.add(path)
+    files = [path for path in application_sources(directory) if path.suffix != ".c"]
     for path in sorted(files):
         source = path.read_text(errors='replace')
         if path.suffix.lower().startswith('.f'):
@@ -339,23 +326,32 @@ def non_c_references(make_args, directory, common):
     return [p.name for p in sorted(files)], refs
 
 
-def default_flags(make_args, nvhpc_include, tempdir):
+def default_flags(args, tempdir):
     flags = ["-x", "c", "-std=c11", "-fopenmp", "-w", "-D_DEFAULT_SOURCE",
              "-Wno-error=implicit-function-declaration",
              "-I", str(SOURCE), "-I", str(ROOT / "core" / "include")]
-    flags += make_variable("COMMON_INCLUDES", make_args).split()
-    elpa_include = make_variable("GPUSOLVER2_ELPA_INCLUDE", make_args)
-    if elpa_include:
-        flags += ["-I", elpa_include]
-    mpi_bin = make_variable("NVHPC_MPI_BIN", make_args)
-    if mpi_bin:
-        inc = subprocess.run([str(Path(mpi_bin) / "mpicc"), "--showme:incdirs"], capture_output=True, text=True)
+    defaults = dict(line.split("=", 1) for line in (ROOT / "cmake/cuda-defaults.conf").read_text().splitlines()
+                    if line.startswith("OPENMX_DEFAULT_"))
+    sdk = Path(args.nvhpc_root or os.environ.get("NVHPC_ROOT", defaults["OPENMX_DEFAULT_NVHPC_ROOT"]))
+    version = args.cuda_version or os.environ.get("NVHPC_CUDA_VERSION", defaults["OPENMX_DEFAULT_CUDA_VERSION"])
+    cuda = Path(f"/usr/local/cuda-{version}")
+    if not (cuda / "include/cuda.h").is_file():
+        cuda = sdk / "cuda" / version
+    cuda = Path(os.environ.get("NVHPC_CUDA_HOME", cuda))
+    target = cuda / "targets/x86_64-linux"
+    math = target if (target / "include/cusolverDn.h").is_file() else sdk / "math_libs" / version / "targets/x86_64-linux"
+    third = args.build_root / "native/source/third_party"
+    for directory in (math / "include", target / "include", cuda / "include",
+                      third / "fftw3-install/include", SOURCE / "third_party/fftw3/api",
+                      third / "gpusolver2-install/include/elpa_openmp-2026.02.002"):
+        if directory.is_dir():
+            flags += ["-I", str(directory)]
+    wrapper = Path(os.environ.get("NVHPC_MPI_BIN", sdk / "comm_libs/mpi/bin")) / "mpicc"
+    if wrapper.is_file():
+        inc = subprocess.run([str(wrapper), "--showme:incdirs"], capture_output=True, text=True)
         for d in inc.stdout.split():
             flags += ["-I", d]
-    if nvhpc_include is None:
-        bin_dir = make_variable("NVHPC_COMPILER_BIN", make_args)
-        if bin_dir:
-            nvhpc_include = Path(bin_dir).parent / "include"
+    nvhpc_include = args.nvhpc_include or sdk / "compilers/include"
     if nvhpc_include and Path(nvhpc_include).is_dir():
         # only the headers the sources need; the SDK's intrinsics headers do not build with clang
         private = Path(tempdir) / "nvhpc-include"
@@ -660,15 +656,15 @@ def main():
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--baseline-output", type=Path, help="also write the gate baseline (edges, statics, env, module globals) without the per-function detail")
     parser.add_argument("--check-no-new", action="store_true", help="fail when the report adds edges, statics or env variables to the baseline")
-    parser.add_argument("--hip-source", type=Path, help="audit the HIP Makefile C sources in a prepared native/source projection")
-    parser.add_argument("--units", type=Path, help="file with one source path per line (default: the Makefile's C objects)")
-    parser.add_argument("--make-arg", action="append", default=[], help="make variable for reading the Makefile (repeatable)")
-    parser.add_argument("--nvhpc-include", type=Path, help="NVHPC compilers/include (default: from the Makefile)")
+    parser.add_argument("--hip-source", type=Path, help="audit the HIP C sources in a prepared native/source projection")
+    parser.add_argument("--units", type=Path, help="file with one source path per line (default: the application manifest)")
+    parser.add_argument("--nvhpc-root", type=Path, help="NVIDIA HPC SDK installation")
+    parser.add_argument("--cuda-version", help="CUDA toolkit version, e.g. 13.5")
+    parser.add_argument("--build-root", type=Path, default=ROOT / "build/cuda", help="CMake build tree containing ELPA/FFTW")
+    parser.add_argument("--nvhpc-include", type=Path, help="NVHPC compilers/include (default: selected SDK)")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     parser.add_argument("flags", nargs=argparse.REMAINDER, help="extra compiler flags after --")
     args = parser.parse_args()
-    if not any(arg.startswith("GEMMUL8_GPU_ARCH=") for arg in args.make_arg):
-        args.make_arg.append("GEMMUL8_GPU_ARCH=" + ("gfx942" if args.hip_source else "120"))
     extra = args.flags[1:] if args.flags[:1] == ["--"] else args.flags
     with tempfile.TemporaryDirectory(prefix="openmx-global-usage-") as tempdir:
         if args.hip_source:
@@ -679,21 +675,21 @@ def main():
             stage = args.hip_source.absolute()
             flags = ["-std=gnu11", "-fopenmp", "-D__HIP_PLATFORM_AMD__", "-I" + str(stage),
                      "-I" + str(SOURCE / "third_party/fftw3/api"), *extra]
-            manifest = SOURCE / "backends/hip"
-            if (stage / "Makefile").resolve() != manifest / "Makefile":
+            record = stage.parents[1] / "selected-sources.json"
+            if not record.is_file() or json.loads(record.read_text()).get("backend") != "HIP":
                 parser.error("prepare the HIP build projection before auditing its C sources")
             flags += ["-I" + str(ROOT / "core/include"), "-Wno-error=implicit-function-declaration"]
-            units = default_units(args.make_arg, stage)
+            units = default_units(stage)
             for unit in units:
                 if (SOURCE / unit.name).is_file() and unit.resolve() != SOURCE / unit.name:
                     parser.error(f"stale HIP source projection for {unit.name}")
         else:
-            flags = default_flags(args.make_arg, args.nvhpc_include, tempdir) + extra
+            flags = default_flags(args, tempdir) + extra
         if args.units:
             units = [ROOT / line.strip() if not line.startswith("/") else Path(line.strip())
                      for line in args.units.read_text().splitlines() if line.strip()]
         elif not args.hip_source:
-            units = default_units(args.make_arg)
+            units = default_units()
         if not units:
             parser.exit(1, "no translation units found; pass --units\n")
         with concurrent.futures.ProcessPoolExecutor(max_workers=args.jobs) as pool:
@@ -707,7 +703,7 @@ def main():
         parser.exit(1, f"{GLOBALS_TU} was not analysed; cannot classify the common-header objects\n")
     report = build_report(results, common, globals_index, revision, hip=bool(args.hip_source))
     if not args.units:
-        files, references = non_c_references(args.make_arg, stage if args.hip_source else SOURCE, common)
+        files, references = non_c_references(stage if args.hip_source else SOURCE, common)
         report["non_c_units"] = files
         report["non_c_references"] = references
         report["summary"]["non-C units (lexical)"] = len(files)

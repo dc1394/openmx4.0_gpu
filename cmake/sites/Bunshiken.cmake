@@ -1,0 +1,10 @@
+# Institute for Molecular Science. Use the site's MPI with the SDK's LP64 ScaLAPACK.
+set(OPENMX_GPU_BACKEND CUDA CACHE STRING "")
+set(NVHPC_ROOT /apl/nvhpc/25.9/Linux_x86_64/25.9 CACHE PATH "")
+set(NVHPC_CUDA_VERSION 13.0 CACHE STRING "")
+set(NVHPC_CUDA_HOME "${NVHPC_ROOT}/cuda/${NVHPC_CUDA_VERSION}" CACHE PATH "")
+set(NVHPC_MPI_BIN /apl/openmpi/5.0.8/nv25/bin CACHE PATH "")
+set(NVHPC_MPI_LIBDIR /apl/openmpi/5.0.8/nv25/lib CACHE PATH "")
+set(_scalapack "${NVHPC_ROOT}/comm_libs/${NVHPC_CUDA_VERSION}/hpcx/hpcx-2.24/ompi/lib")
+set(NVPL_SCALAPACK_LIB "${_scalapack}/libscalapack_lp64.a" CACHE FILEPATH "")
+set(GPUSOLVER2_SCALAPACK_SO "${_scalapack}/libscalapack_lp64.so" CACHE FILEPATH "")

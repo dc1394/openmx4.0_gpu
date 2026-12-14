@@ -141,7 +141,7 @@ def main():
                              ("refine_maxima", "refine_result_finite")) + HARNESS
     env = os.environ.copy()
     defaults = dict(line.split("=", 1) for line in
-                    (root / "source/openmx_cuda_defaults.mk").read_text().splitlines()
+                    (root / "cmake/cuda-defaults.conf").read_text().splitlines()
                     if line.startswith("OPENMX_DEFAULT_"))
     sdk = Path(env.get("NVHPC_ROOT", defaults["OPENMX_DEFAULT_NVHPC_ROOT"]))
     version = env.get("NVHPC_CUDA_VERSION", defaults["OPENMX_DEFAULT_CUDA_VERSION"])

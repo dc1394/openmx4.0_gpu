@@ -15,7 +15,7 @@ RUN apt-get update && \
 FROM toolchain AS build
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-        git build-essential pkg-config cmake autoconf automake libtool libtool-bin \
+        git build-essential libstdc++-14-dev pkg-config cmake autoconf automake libtool libtool-bin \
         m4 patch unzip rsync wget curl && \
     rm -rf /var/lib/apt/lists/*
 
@@ -30,18 +30,16 @@ RUN cmake -S . -B build/hip \
         -DOPENMX_HIP_ROCM_ROOT=/opt/rocm \
         -DOPENMX_HIP_MPI=OPENMPI -DOPENMX_HIP_MPI_ROOT=/usr \
         -DOPENMX_HIP_LINALG=OPENBLAS \
+        -DOPENMX_BUILD_UTILITIES=ON -DBUILD_TESTING=OFF \
         -DOPENMX_BUILD_JOBS="$(nproc)"
 
 # One layer per expensive component, so that a failure resumes from the last one.
-RUN cmake --build build/hip --target openmx_core
-ENV NATIVE_OPTS="OPENMX_HOST_CONFIG=/openmx4.0_gpu/build/hip/hip-host-toolchain.mk OPENMX_SOURCE_ROOT=/openmx4.0_gpu/source OPENMX_CORE_LIBRARY=/openmx4.0_gpu/build/hip/core/libopenmx_core.so"
-RUN make -C build/hip/native/source ${NATIVE_OPTS} ARCH="${OPENMX_GPU_ARCH}" GPUSOLVER2_JOBS="$(nproc)" gpusolver2-stack
-RUN make -C build/hip/native/source -j"$(nproc)" ${NATIVE_OPTS} ARCH="${OPENMX_GPU_ARCH}" GPUSOLVER2_JOBS="$(nproc)" \
-        /openmx4.0_gpu/build/hip/native/source/third_party/magma/lib/libmagma.a
-RUN cmake --build build/hip
+RUN cmake --build build/hip --parallel "$(nproc)" --target openmx_core
+RUN cmake --build build/hip --target gpusolver2-stack
+RUN cmake --build build/hip --parallel "$(nproc)" --target magma-stack
+RUN cmake --build build/hip --parallel "$(nproc)" --target openmx_gemmul8
+RUN cmake --build build/hip --parallel "$(nproc)"
 RUN cmake --install build/hip
-# The post-processing tools; CMake builds only openmx.
-RUN make -C build/hip/native/source -j"$(nproc)" ${NATIVE_OPTS} ARCH="${OPENMX_GPU_ARCH}" GPUSOLVER2_JOBS="$(nproc)" DESTDIR=/openmx4.0_gpu/work all
 
 # Retain the work inputs, installed programs, data, notices and shared
 # libraries at their link-time paths. Exclude build trees and Git metadata.

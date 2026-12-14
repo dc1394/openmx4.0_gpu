@@ -1,115 +1,94 @@
 #!/usr/bin/env python3
-"""Exercise each production stack-scan link recipe with CPU-only tool doubles.
+"""Test the production two-stage CUDA link on a host-only CMake project.
 
-Failed compilation, relinking and cuobjdump calls must preserve the committed
-stack limit and remove the incomplete binary. A plain make retry must recover.
-The simulated resource report includes CPU-only objects, multiple architectures,
-and a linked library with a larger frame that must not affect OpenMX's limit.
+An interrupted scan, compilation or final link must not publish a new binary.
+The simulated dump includes a host object and an unrelated library kernel.
 """
-
-import os
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-MAKEFILES = ("Makefile", "Makefile.pegasus", "Makefile.bunshiken")
-
-COMPILER = r'''#!/usr/bin/env python3
-import os
-from pathlib import Path
-import sys
-args = sys.argv[1:]
-phase = os.environ.get("FAIL_PHASE", "")
-if "-c" in args:
-    if phase == "compile":
-        sys.exit(11)
-    limit = next(a.split("=", 1)[1] for a in args if a.startswith("-DOPENMX_GPU_KERNEL_STACK_BYTES="))
-    Path("set_cuda_default_device_from_local_rank.o").write_text(limit)
-else:
-    counter = Path("links")
-    count = int(counter.read_text()) + 1 if counter.exists() else 1
-    counter.write_text(str(count))
-    Path("openmx").write_text(Path("set_cuda_default_device_from_local_rank.o").read_text())
-    if phase == "relink" and count > 1:
-        sys.exit(12)
-'''
-
 DUMP = r'''#!/usr/bin/env python3
-import os
 from pathlib import Path
-import sys
+import os, sys
 name = Path(sys.argv[-1]).name
-phase = os.environ.get("FAIL_PHASE", "")
-if (phase == "object-scan" and name == "kernel.o") or (phase == "binary-scan" and name == "openmx"):
-    print("cuobjdump fatal: simulated scan error", file=sys.stderr)
-    sys.exit(13)
-if name != "openmx" and name != "kernel.o":
-    print("cuobjdump info: File '%s' does not contain device code" % name, file=sys.stderr)
-    sys.exit(255)
-if name == "kernel.o":
+phase = os.environ.get("FAIL_PHASE")
+if (phase == "object-scan" and name == "kernel.c.o") or (phase == "binary-scan" and name == "openmx_stack_probe"):
+    sys.exit("simulated cuobjdump error")
+if name == "kernel.c.o":
     print("\tFunction own_kernel:\n  REG:16 STACK:0 SHARED:0")
-else:
+elif name == "openmx_stack_probe":
     print("Function library_kernel:\n  REG:64 STACK:65536")
     print("arch = sm_80\n Function own_kernel:\n  REG:32 STACK:1536")
     print("arch = sm_120\n Function own_kernel:\n  REG:32 STACK:4096")
+else:
+    print("cuobjdump info: File does not contain device code", file=sys.stderr)
+    sys.exit(255)
+'''
+PROJECT = r'''cmake_minimum_required(VERSION 3.25.2)
+project(stack C)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(_native "${CMAKE_SOURCE_DIR}")
+set(CUOBJDUMP "${_native}/dump")
+add_library(openmx_gpu_runtime INTERFACE)
+add_library(openmx_compilation INTERFACE)
+add_library(openmx_main OBJECT main.c)
+add_library(device OBJECT kernel.c)
+set(_object_files "$<TARGET_OBJECTS:device>")
+include("${PROJECT_ROOT}/cmake/gpu/Program.cmake")
+include("${PROJECT_ROOT}/cmake/gpu/CudaStack.cmake")
+add_executable(application $<TARGET_OBJECTS:openmx_main> ${_object_files})
+set_property(TARGET openmx_cuda_init PROPERTY C_COMPILER_LAUNCHER "${_native}/launcher;compile")
+set_property(TARGET application PROPERTY C_LINKER_LAUNCHER "${_native}/launcher;relink")
+add_custom_target(publish ALL
+  COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:application>" openmx
+  DEPENDS application)
 '''
 
 
-def recipe(source: str) -> str:
-    lines = source.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("openmx:"))
-    end = start + 1
-    while end < len(lines) and lines[end].startswith("\t"):
-        end += 1
-    # Use the actual error-deletion policy, not one injected by this test.
-    deletion = "\n".join(line for line in lines if line.startswith(".DELETE_ON_ERROR:"))
-    return deletion + "\n" + "\n".join(lines[start:end]) + "\n"
-
-
-def run_case(makefile: str, phase: str, source: str) -> None:
-    with tempfile.TemporaryDirectory(prefix="openmx-stack-build-") as tmp:
-        work = Path(tmp)
-        for name, text in (("cc", COMPILER), ("dump", DUMP), ("force_rpath", "#!/bin/sh\nexit 0\n")):
-            path = work / name
-            path.write_text(text)
-            path.chmod(0o755)
-        for name in ("kernel.o", "host.o"):
-            (work / name).touch()
-        (work / "set_cuda_default_device_from_local_rank.o").write_text("1024")
-        (work / "gpu_kernel_stack.max").write_text("1024\n")
-        (work / "Makefile").write_text(
-            "CC=./cc\nCUOBJDUMP=./dump\nOBJS=kernel.o host.o set_cuda_default_device_from_local_rank.o\n"
-            + recipe(source)
-        )
-        env = dict(os.environ, FAIL_PHASE=phase)
-        failed = subprocess.run(["make", "openmx"], cwd=work, env=env, text=True, capture_output=True)
-        assert failed.returncode != 0, (makefile, phase, failed.stdout, failed.stderr)
-        assert not (work / "openmx").exists(), (makefile, phase, "failed binary retained")
-        assert (work / "gpu_kernel_stack.max").read_text() == "1024\n", (makefile, phase, "stamp committed too soon")
-        assert not list(work.glob("gpu_kernel_*.tmp")), (makefile, phase, "temporary files retained")
-        env.pop("FAIL_PHASE")
-        retry = subprocess.run(["make", "openmx"], cwd=work, env=env, text=True, capture_output=True)
-        assert retry.returncode == 0, (makefile, phase, retry.stdout, retry.stderr)
-        assert (work / "openmx").read_text() == "4096", (makefile, phase, "retry used stale limit")
-        assert (work / "gpu_kernel_stack.max").read_text() == "4096\n"
-        assert not list(work.glob("gpu_kernel_*.tmp"))
-        links = (work / "links").read_text()
-        subprocess.run(["make", "-s", "openmx"], cwd=work, env=env, check=True)
-        assert (work / "links").read_text() == links, (makefile, "incremental build relinked")
-
-
-def main() -> None:
-    revision = os.environ.get("OPENMX_TEST_REVISION")
-    for name in MAKEFILES:
-        if revision:
-            source = subprocess.check_output(["git", "show", f"{revision}:source/{name}"], cwd=ROOT, text=True)
-        else:
-            source = (ROOT / "source" / name).read_text()
-        for phase in ("compile", "relink", "object-scan", "binary-scan"):
-            run_case(name, phase, source)
-    print("PASS: all 3 stack-scan link recipes recover from 4 failure stages and preserve incremental builds")
+def run_case(phase):
+    with tempfile.TemporaryDirectory(prefix="openmx-stack-") as name:
+        work = Path(name)
+        build = work / "build"
+        (work / "CMakeLists.txt").write_text(PROJECT)
+        (work / "tools").mkdir()
+        (work / "tools/cuda_kernel_stack.py").symlink_to(ROOT / "tools/cuda_kernel_stack.py")
+        (work / "dump").write_text(DUMP)
+        (work / "dump").chmod(0o755)
+        (work / "launcher").write_text(
+            '#!/bin/sh\nif [ "$1" = "$FAIL_PHASE" ]; then echo "simulated $1 error" >&2; exit 11; fi\n'
+            'shift\nexec "$@"\n')
+        (work / "launcher").chmod(0o755)
+        (work / "main.c").write_text(
+            '#include <stdio.h>\nint limit(void);\nint main(void) { printf("%d", limit()); return 0; }\n')
+        (work / "kernel.c").write_text("void kernel(void) {}\n")
+        (work / "set_cuda_default_device_from_local_rank.c").write_text(
+            "#ifndef OPENMX_GPU_KERNEL_STACK_BYTES\n#define OPENMX_GPU_KERNEL_STACK_BYTES 0\n#endif\n"
+            "int limit(void) {return OPENMX_GPU_KERNEL_STACK_BYTES;}\n")
+        subprocess.run(["cmake", "-S", str(work), "-B", str(build), "-DPROJECT_ROOT=" + str(ROOT)],
+                       check=True, stdout=subprocess.DEVNULL)
+        command = ["cmake", "--build", str(build)]
+        failed = subprocess.run(command, env=dict(os.environ, FAIL_PHASE=phase), text=True, capture_output=True)
+        assert failed.returncode and "simulated" in failed.stdout + failed.stderr, (phase, failed.stdout, failed.stderr)
+        assert not (build / "openmx").exists()
+        assert not (build / "openmx_gpu_stack.tmp").exists()
+        if phase.endswith("-scan"):
+            assert not (build / "openmx_gpu_stack.h").exists()
+        subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+        assert subprocess.check_output([str(build / "openmx")]) == b"4096", phase
+        # A changed object can have the same stack requirement. Scan it
+        # once and ensure a subsequent build has nothing left to measure.
+        (work / "kernel.c").write_text("void kernel(void) { /* changed */ }\n")
+        subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+        linked = (build / "application").stat().st_mtime_ns
+        subprocess.run(command, env=dict(os.environ, FAIL_PHASE="binary-scan"),
+                       check=True, stdout=subprocess.DEVNULL)
+        assert (build / "application").stat().st_mtime_ns == linked, phase
 
 
 if __name__ == "__main__":
-    main()
+    for failure in ("compile", "relink", "object-scan", "binary-scan"):
+        run_case(failure)
+    print("PASS: failed CUDA builds recover and only publish a measured stack limit")

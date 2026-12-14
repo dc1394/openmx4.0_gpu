@@ -1,5 +1,5 @@
 # Resolve once and export the same host toolchain to the application, ELPA,
-# COSMA and MAGMA. Native make remains the HIP compilation engine.
+# COSMA and MAGMA.
 include("${CMAKE_CURRENT_LIST_DIR}/OpenMXHostLinalg.cmake")
 openmx_configure_linalg(OPENMX_HIP openmx_hip_scalapack_build hip-scalapack)
 set(OPENMX_HIP_FFTW_ROOT "" CACHE PATH "FFTW3 prefix (independent of BLAS/LAPACK)")
@@ -15,7 +15,7 @@ find_path(OPENMX_HIP_FFTW_INCLUDE_DIR fftw3.h ${_hip_fftw_search} PATH_SUFFIXES 
 find_library(OPENMX_HIP_FFTW_LIBRARY NAMES fftw3 ${_hip_fftw_search} PATH_SUFFIXES lib lib64 REQUIRED)
 
 # Flags in Autoconf LIBS must remain in order (absolute static archives can
-# be hoisted by libtool). Use -L/-l for ELPA, absolute paths for native make.
+# be hoisted by libtool). Use -L/-l for ELPA, absolute paths for the application.
 function(openmx_hip_library_flags output mode)
   set(flags)
   foreach(library IN LISTS ARGN)
@@ -51,27 +51,7 @@ list(REMOVE_DUPLICATES _hip_mpi_flags)
 openmx_hip_library_flags(_hip_mpi_link NATIVE ${_hip_mpi_flags})
 openmx_hip_library_flags(_hip_fortran_link NATIVE ${CMAKE_Fortran_IMPLICIT_LINK_LIBRARIES})
 
-# Put ROCm's OpenMP ahead of the AOCC/Intel runtimes, including transitive
-# dependencies. The application must work from a clean login shell.
-# Both ROCm layouts must precede system paths: on some clusters the login
-# node has llvm/lib while compute nodes expose only lib/llvm/lib. Loading
-# system libomp with ROCm libomptarget can crash during device initialization.
-set(_hip_runtime_dirs "${OPENMX_HIP_ROCM_ROOT}/llvm/lib"
-                      "${OPENMX_HIP_ROCM_ROOT}/lib/llvm/lib"
-                      "${OPENMX_HIP_ROCM_ROOT}/lib")
-# MPI must precede host BLAS directories: a system OpenBLAS prefix may also
-# contain a different OpenMPI with the same SONAME as the selected installation.
-foreach(library IN LISTS MPI_C_LIBRARIES MPI_Fortran_LIBRARIES OPENMX_HIP_LINALG_LIBRARIES OPENMX_HIP_FFTW_LIBRARY)
-  if(IS_ABSOLUTE "${library}")
-    get_filename_component(directory "${library}" DIRECTORY)
-    list(APPEND _hip_runtime_dirs "${directory}")
-  endif()
-endforeach()
-list(APPEND _hip_runtime_dirs ${CMAKE_Fortran_IMPLICIT_LINK_DIRECTORIES})
-if(OPENMX_HIP_LINALG STREQUAL "AOCL" AND OPENMX_HIP_AOCC_LIB)
-  list(APPEND _hip_runtime_dirs "${OPENMX_HIP_AOCC_LIB}")
-endif()
-list(REMOVE_DUPLICATES _hip_runtime_dirs)
+include("${CMAKE_CURRENT_LIST_DIR}/OpenMXHIPRuntime.cmake")
 # Some AOCL binary packages embed a build-machine RUNPATH in ScaLAPACK.
 # Such a DSO ignores the application's inherited RPATH for its own children.
 # Link those children explicitly, also validating its MPI SONAME. Never load
@@ -133,11 +113,6 @@ if(NOT MPI_Fortran_HAVE_F90_MODULE)
 endif()
 get_filename_component(_hip_mpi_bin "${OPENMX_HIP_RAW_MPI_C}" DIRECTORY)
 get_filename_component(_hip_mpi_prefix "${_hip_mpi_bin}/.." ABSOLUTE)
-# Make configuration is deliberately generated in the build tree. Direct
-# make users retain the original AOCL/OpenMPI defaults.
-set(_hip_make_config "${CMAKE_BINARY_DIR}/hip-host-toolchain.mk")
 set(_hip_stack_config "${CMAKE_BINARY_DIR}/hip-host-toolchain.sh")
-configure_file("${CMAKE_CURRENT_LIST_DIR}/OpenMXHIPToolchain.mk.in" "${_hip_make_config}" @ONLY)
 configure_file("${CMAKE_CURRENT_LIST_DIR}/OpenMXHIPToolchain.sh.in" "${_hip_stack_config}" @ONLY)
-list(APPEND _native_options "OPENMX_HOST_CONFIG=${_hip_make_config}")
 message(STATUS "HIP host numerical libraries: ${OPENMX_HIP_LINALG_RESOLVED}, MPI: ${OPENMX_HIP_MPI_RESOLVED}")
