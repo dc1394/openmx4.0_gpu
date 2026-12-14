@@ -11,6 +11,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <math.h>
 #include <time.h>
@@ -567,12 +568,6 @@ static void DFT_PrepareGpuSolverHSPackedCache_Cuda(OpenMXHamiltonianCache *cache
     }
 }
 
-/* for Band_DFT_NonCol_GB (added by T. B. Prayitno, supervised by Prof. F. Ishii)*/
-double *koSU,*koSL;
-dcomplex **SU_Band,**SL_Band;
-
-/* for DC_LNO */
-
 static double Calc_optical_conductivities_dielectric_functions(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic,
   int myid0,
   double **ko_col,
@@ -622,7 +617,8 @@ void Allocate_Free_Cluster_Col(int todo_flag, const OpenMXElectronicViews *elect
 void Allocate_Free_Cluster_NonCol(int todo_flag, const OpenMXElectronicViews *electronic);
 void Allocate_Free_Cluster_Col_LNO(int todo_flag, const OpenMXElectronicViews *electronic);
 void Allocate_Free_Band_Col(int todo_flag, const OpenMXElectronicViews *electronic);
-void Allocate_Free_Band_NonCol(int todo_flag, const OpenMXElectronicViews *electronic);
+static OpenMXSpinSpiralOverlap *Allocate_Free_Band_NonCol(int todo_flag, OpenMXCoreContext *core,
+                                                       const OpenMXElectronicViews *electronic);
 void Allocate_Free_NEGF_NonCol(int todo_flag);
 static OpenMXDFTGrid *Prepare_GridData(OpenMXCoreContext *core,const OpenMXMixingHistory *history);
 
@@ -778,10 +774,11 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
                        allocation of arrays
   *************************************************************/
 
+  OpenMXSpinSpiralOverlap *spiral=NULL;
   if      (Solver==2 && SpinP_switch<=1)  Allocate_Free_Cluster_Col(1, electronic);
   else if (Solver==2 && SpinP_switch==3)  Allocate_Free_Cluster_NonCol(1, electronic);
   else if (Solver==3 && SpinP_switch<=1)  Allocate_Free_Band_Col(1, electronic);
-  else if (Solver==3 && SpinP_switch==3)  Allocate_Free_Band_NonCol(1, electronic);
+  else if (Solver==3 && SpinP_switch==3)  spiral=Allocate_Free_Band_NonCol(1, core, electronic);
   else if (Solver==4 && SpinP_switch==3)  Allocate_Free_NEGF_NonCol(1);
   else if (Solver==12 && SpinP_switch<=1) Allocate_Free_Cluster_Col_LNO(1, electronic);
 
@@ -1501,7 +1498,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
           else if (GB_switch==1){
             /* added by T. B. Prayitno and supervised by Prof. F. Ishii*/
 	    time5 += Band_DFT_NonCol_GB(chemical, energies, LSCF_iter,
-					koSU,koSL, SU_Band,SL_Band,
+					spiral,
 					Kspace_grid1,Kspace_grid2,Kspace_grid3,
 					SpinP_switch,H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1, electronic);
 	  }
@@ -1671,7 +1668,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
           else if (GB_switch==1){
             /* added by T. B. Prayitno and supervised by Prof. F. Ishii*/
 	    time5 += Band_DFT_NonCol_GB(chemical, energies, LSCF_iter,
-					koSU,koSL, SU_Band,SL_Band,
+					spiral,
 					Kspace_grid1,Kspace_grid2,Kspace_grid3,
 					SpinP_switch,CntH,iCntHNL,CntOLP[0],DM[0],EDM,Eele0,Eele1, electronic);
 	  }
@@ -3951,7 +3948,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   if      (Solver==2 && SpinP_switch<=1)  Allocate_Free_Cluster_Col(2, electronic);
   else if (Solver==2 && SpinP_switch==3)  Allocate_Free_Cluster_NonCol(2, electronic);
   else if (Solver==3 && SpinP_switch<=1)  Allocate_Free_Band_Col(2, electronic);
-  else if (Solver==3 && SpinP_switch==3)  Allocate_Free_Band_NonCol(2, electronic);
+  else if (Solver==3 && SpinP_switch==3)  Allocate_Free_Band_NonCol(2, core, electronic);
   else if (Solver==4 && SpinP_switch==3)  Allocate_Free_NEGF_NonCol(2);
   else if (Solver==11){
     Divide_Conquer_LNO(solver_states.dclno,  "free",MD_iter,LSCF_iter,SucceedReadingDMfile,
@@ -4759,9 +4756,11 @@ void Allocate_Free_Band_Col(int todo_flag, const OpenMXElectronicViews *electron
 
 }
 
-void Allocate_Free_Band_NonCol(int todo_flag, const OpenMXElectronicViews *electronic)
+static OpenMXSpinSpiralOverlap *Allocate_Free_Band_NonCol(int todo_flag, OpenMXCoreContext *core,
+                                                       const OpenMXElectronicViews *electronic)
 {
   double *****H=electronic->H;
+  OpenMXSpinSpiralOverlap *spiral=NULL;
 
   static int firsttime=1;
   int ZERO=0, ONE=1,info,myid0,numprocs0,myid1,numprocs1,myid2,numprocs2;;
@@ -4784,6 +4783,11 @@ void Allocate_Free_Band_NonCol(int todo_flag, const OpenMXElectronicViews *elect
     n = 0;
     for (i=1; i<=atomnum; i++){
       wanA = WhatSpecies[i];
+      if (Spe_Total_CNO[wanA]<0 || Spe_Total_CNO[wanA]>(INT_MAX-2)/2-n) {
+        fprintf(stderr,"DFT: invalid noncollinear band orbital count\n");
+        MPI_Abort(mpi_comm_level1,1);
+        abort();
+      }
       n += Spe_Total_CNO[wanA];
     }
     n2 = 2*n;
@@ -5028,22 +5032,15 @@ void Allocate_Free_Band_NonCol(int todo_flag, const OpenMXElectronicViews *elect
     descinit_(descC2, &n2,  &n2,  &nblk2,  &nblk2,  &ZERO, &ZERO, &ictxt1_2, &na_rows2,  &info);
     descinit_(descS2, &n2,  &n2,  &nblk2,  &nblk2,  &ZERO, &ZERO, &ictxt1_2, &na_rows2,  &info);
 
-    /* for generalized Bloch theorem */
-    if (GB_switch){
-      koSU = (double*)malloc(sizeof(double)*(n+1));
-      koSL = (double*)malloc(sizeof(double)*(n+1));
-      SU_Band = (dcomplex**)malloc(sizeof(dcomplex*)*(n+1));
-      for (i=0; i<n+1; i++){
-        SU_Band[i] = (dcomplex*)malloc(sizeof(dcomplex)*(n+1));
-      }
-
-      SL_Band = (dcomplex**)malloc(sizeof(dcomplex*)*(n+1));
-      for (i=0; i<n+1; i++){
-        SL_Band[i] = (dcomplex*)malloc(sizeof(dcomplex)*(n+1));
+    if (GB_switch) {
+      char error[256];
+      spiral=openmx_core_prepare_spin_spiral(core,n,error,sizeof(error));
+      if (!spiral) {
+        fprintf(stderr,"DFT: %s\n",error);
+        MPI_Abort(mpi_comm_level1,1);
+        abort();
       }
     }
-
-    /* -------------------------------------- */
 
     /* PrintMemory */
 
@@ -5086,12 +5083,6 @@ void Allocate_Free_Band_NonCol(int todo_flag, const OpenMXElectronicViews *elect
       PrintMemory("Allocate_Free_Band_NonCol: Hs2_Cx",sizeof(dcomplex)*na_rows2*na_cols2,NULL);
       PrintMemory("Allocate_Free_Band_NonCol: Ss2_Cx",sizeof(dcomplex)*na_rows2*na_cols2,NULL);
       PrintMemory("Allocate_Free_Band_NonCol: Cs2_Cx",sizeof(dcomplex)*na_rows_max2*na_cols_max2,NULL);
-      if (GB_switch){
-	PrintMemory("Allocate_Free_Band_NonCol: koSU",sizeof(double)*(n+1),NULL);
-	PrintMemory("Allocate_Free_Band_NonCol: koSL",sizeof(double)*(n+1),NULL);
-	PrintMemory("Allocate_Free_Band_NonCol: SU_Band",sizeof(double)*(n+1)*(n+1),NULL);
-	PrintMemory("Allocate_Free_Band_NonCol: SL_Band",sizeof(double)*(n+1)*(n+1),NULL);
-      }
     }
     firsttime = 0;
 
@@ -5218,22 +5209,9 @@ void Allocate_Free_Band_NonCol(int todo_flag, const OpenMXElectronicViews *elect
     free(NPROCS_WD1);
     free(Comm_World1);
     free(NPROCS_ID1);
-
-    /* for generalized Bloch theorem */
-    if (GB_switch){
-      free(koSU);
-      free(koSL);
-      for (i=0; i<n+1; i++){
-        free(SU_Band[i]);
-      }
-      free(SU_Band);
-
-      for (i=0; i<n+1; i++){
-        free(SL_Band[i]);
-      }
-      free(SL_Band);
-    }
+    openmx_core_release_spin_spiral(core);
   }
+  return spiral;
 }
 
 void Allocate_Free_Cluster_Col(int todo_flag, const OpenMXElectronicViews *electronic)

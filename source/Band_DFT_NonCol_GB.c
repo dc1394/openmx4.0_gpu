@@ -26,10 +26,7 @@
 
 
 double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies *energies, int SCF_iter,
-                       double *koSU,
-                       double *koSL,
-		       dcomplex **SU,
-	               dcomplex **SL,
+                       OpenMXSpinSpiralOverlap *overlap,
                        int knum_i, int knum_j, int knum_k,
 		       int SpinP_switch,
 		       double *****nh,
@@ -41,7 +38,6 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 {
   double ******iDM=electronic->iDM;
 
-  static int firsttime=1;
   int i,j,k,l,n,n2,wan;
   int ii1,m,mn,lmn,lmax;
   int i1,j1,jj1,jj2,po,spin,n1;
@@ -242,6 +238,15 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
    int       k_op[knum_i][knum_j][knum_k]
   ****************************************************/
 
+  if (!overlap || overlap->orbitals!=n) {
+    fprintf(stderr,"Band_DFT_NonCol_GB: inconsistent overlap dimension\n");
+    MPI_Abort(mpi_comm_level1,1);
+    abort();
+  }
+  double *koSU=overlap->ko_upper, *koSL=overlap->ko_lower;
+  dcomplex (*SU)[n+1]=(dcomplex (*)[n+1])overlap->upper;
+  dcomplex (*SL)[n+1]=(dcomplex (*)[n+1])overlap->lower;
+
   VecFkw = (double*)malloc(sizeof(double)*n2);
   VecFkwE = (double*)malloc(sizeof(double)*n2);
 
@@ -286,14 +291,16 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
     PrintMemory
   ****************************************************/
 
-  if (firsttime){
+  if (overlap->report_memory) {
 
     PrintMemory("Band_DFT: ko",sizeof(double)*n2,NULL);
 	PrintMemory("Band_DFT: koU",sizeof(double)*n2,NULL);
     PrintMemory("Band_DFT: koL",sizeof(double)*n2,NULL); 
     PrintMemory("Band_DFT: H",sizeof(dcomplex)*n2*n2,NULL);
-    PrintMemory("Band_DFT: SU",sizeof(dcomplex)*n2*n2,NULL);
-    PrintMemory("Band_DFT: SL",sizeof(dcomplex)*n2*n2,NULL);
+    PrintMemory("Band_DFT: koSU",sizeof(double)*(n+1),NULL);
+    PrintMemory("Band_DFT: koSL",sizeof(double)*(n+1),NULL);
+    PrintMemory("Band_DFT: SU",sizeof(dcomplex)*(n+1)*(n+1),NULL);
+    PrintMemory("Band_DFT: SL",sizeof(dcomplex)*(n+1)*(n+1),NULL);
     PrintMemory("Band_DFT: C",sizeof(dcomplex)*n2*n2,NULL);
     PrintMemory("Band_DFT: M1",sizeof(double)*n2,NULL);
 
@@ -305,8 +312,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
           sizeof(int)*knum_i*knum_j*knum_k,NULL);
   }
 
-  /* for PrintMemory */
-  firsttime=0;
+  overlap->report_memory=0;
 
   /***********************************************
               k-points by regular mesh 
@@ -953,12 +959,12 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
     dtime(&Stime);
 
     if (parallel_mode==0){
-      EigenBand_lapack(SU,koU,n,n,1);
-	  EigenBand_lapack(SL,koL,n,n,1);
+      EigenBand_lapack(overlap->upper_rows,koU,n,n,1);
+	  EigenBand_lapack(overlap->lower_rows,koL,n,n,1);
     }
     else if (SCF_iter==1 || all_knum!=1){
-      Eigen_PHH(MPI_CommWD1[myworld1],SU,koU,n,n,1);
-	  Eigen_PHH(MPI_CommWD1[myworld1],SL,koL,n,n,1);
+      Eigen_PHH(MPI_CommWD1[myworld1],overlap->upper_rows,koU,n,n,1);
+	  Eigen_PHH(MPI_CommWD1[myworld1],overlap->lower_rows,koL,n,n,1);
     }
 	
     dtime(&Etime);
@@ -2068,12 +2074,12 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
       /* diagonalize S */
      
       if (parallel_mode==0){
-	    EigenBand_lapack(SU,koU,n,n,1);
-		EigenBand_lapack(SL,koL,n,n,1);
+	    EigenBand_lapack(overlap->upper_rows,koU,n,n,1);
+		EigenBand_lapack(overlap->lower_rows,koL,n,n,1);
       }
       else{
-	    Eigen_PHH(MPI_CommWD1[myworld1],SU,koU,n,n,1);
-		Eigen_PHH(MPI_CommWD1[myworld1],SL,koL,n,n,1);
+	    Eigen_PHH(MPI_CommWD1[myworld1],overlap->upper_rows,koU,n,n,1);
+		Eigen_PHH(MPI_CommWD1[myworld1],overlap->lower_rows,koL,n,n,1);
       }
 
       if (3<=level_stdout){

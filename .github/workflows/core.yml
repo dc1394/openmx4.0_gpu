@@ -225,6 +225,10 @@ jobs:
           python3 tests/test_suite_output.py
       - name: Compare two converged H2O steps and the final atomic forces
         run: python3 tests/run_scf_water.py build/cpu/openmx --ranks 2 --check-invalid
+      - name: Compare spin-spiral energies and forces with three MPI ranks without atoms
+        run: |
+          python3 tests/run_spin_spiral_regression.py --binary build/cpu/openmx \
+            --output build/cpu/spin-spiral --launcher "mpirun --oversubscribe --bind-to none"
       - name: Restart a variable-cell NPT calculation across two MPI launches
         run: python3 tests/run_npt_restart.py build/cpu/openmx
       - name: Check calculation-local contours, band energies and converged Cluster2 and EGAC calculations

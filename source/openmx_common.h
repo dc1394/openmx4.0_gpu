@@ -6,6 +6,7 @@
 #include "openmx_gpu_error.h"
 #include "openmx_core.h"
 #include "openmx_core_mixing.h"
+#include "openmx_core_spin_spiral.h"
 #include "openmx_core_energy.h"
 #include "openmx_core_chemical.h"
 #include "openmx_core_cwf.h"
@@ -2300,7 +2301,6 @@ extern int NOHS_L,NOHS_C,ProExpn_VNA,BufferL_ProVNA;
 extern int FT_files_save,FT_files_read;
 extern int NEB_Num_Images,neb_type_switch;
 extern double NEB_Spring_Const;
-extern int Min_Grid_Index[4],Max_Grid_Index[4];
 extern int Min_Grid_Index_D[4],Max_Grid_Index_D[4];
 extern int SO_factor_flag,Num_Leb_Grid;
 extern int Cell_Fixed_XYZ[4][4];
@@ -3451,10 +3451,7 @@ double ABC_BandCol(
   (added by T. B. Prayitno and supervised by Prof. F. Ishii)
 */
 double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies *energies, int SCF_iter,
-			  double *koSU,
-			  double *koSL,
-			  dcomplex **SU,
-			  dcomplex **SL,
+                       OpenMXSpinSpiralOverlap *overlap,
 			  int knum_i, int knum_j, int knum_k,
 			  int SpinP_switch,
 			  double *****nh,

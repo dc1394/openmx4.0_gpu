@@ -239,7 +239,6 @@ int NOHS_L = {0},NOHS_C = {0},ProExpn_VNA = {0},BufferL_ProVNA = {0};
 int FT_files_save = {0},FT_files_read = {0};
 int NEB_Num_Images = {0},neb_type_switch = {0};
 double NEB_Spring_Const = {0};
-int Min_Grid_Index[4] = {0},Max_Grid_Index[4] = {0};
 int Min_Grid_Index_D[4] = {0},Max_Grid_Index_D[4] = {0};
 int SO_factor_flag = {0},Num_Leb_Grid = {0};
 int Cell_Fixed_XYZ[4][4] = {0};

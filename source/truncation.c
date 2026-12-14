@@ -63,7 +63,7 @@ static void Set_RMI();
 static void Output_Connectivity(FILE *fp);
 static void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int CpyCell);
 static void Set_Inf_SndRcv();
-static void Construct_MPI_Data_Structure_Grid();
+static void Construct_MPI_Data_Structure_Grid(int Min_Grid_Index[4], int Max_Grid_Index[4]);
 static void Construct_ONAN(OpenMXEgacLayout egac);
 static void Set_up_for_DCLNO();
 
@@ -4010,7 +4010,8 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
 
   if (estimate_switch==0){
 
-    Construct_MPI_Data_Structure_Grid();
+    int Min_Grid_Index[4], Max_Grid_Index[4];
+    Construct_MPI_Data_Structure_Grid(Min_Grid_Index,Max_Grid_Index);
 
     Ng1 = Max_Grid_Index[1] - Min_Grid_Index[1] + 1;
     Ng2 = Max_Grid_Index[2] - Min_Grid_Index[2] + 1;
@@ -5439,7 +5440,7 @@ void Set_Inf_SndRcv()
 
 
 #pragma optimization_level 1
-void Construct_MPI_Data_Structure_Grid()
+static void Construct_MPI_Data_Structure_Grid(int Min_Grid_Index[4], int Max_Grid_Index[4])
 {
   static int firsttime=1;
   int i,j,k,Mc_AN,Gc_AN,wan,n1,n2,n3;
@@ -5482,6 +5483,14 @@ void Construct_MPI_Data_Structure_Grid()
  
   for (k=1; k<=3; k++){
 
+    /* Ranks without atoms receive no C points. They may still own
+       FFT slabs and must participate in all subsequent exchanges. */
+    if (Matomnum<=0) {
+      Min_Grid_Index[k]=0;
+      Max_Grid_Index[k]=-1;
+      continue;
+    }
+
     if      (k==1){ i = 2; j = 3; }
     else if (k==2){ i = 3; j = 1; }
     else if (k==3){ i = 1; j = 2; }
@@ -5501,9 +5510,6 @@ void Construct_MPI_Data_Structure_Grid()
     v[2] = coef*v[2];
     v[3] = coef*v[3];
 
-    MinV =  1.0e+10;
-    MaxV = -1.0e+10;
-
     for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
       Gc_AN = M2G[Mc_AN];
       wan  = WhatSpecies[Gc_AN];
@@ -5521,14 +5527,21 @@ void Construct_MPI_Data_Structure_Grid()
 
       Vec1 = Dot_Product(Cxyz,rgtv[k])*0.5/PI;
 
+      if (Mc_AN==1) MinV=MaxV=Vec0;
       if (Vec0<MinV) MinV = Vec0;
       if (Vec1<MinV) MinV = Vec1;
-      if (MaxV<Vec0) MaxV = Vec0;   
+      if (MaxV<Vec0) MaxV = Vec0;
       if (MaxV<Vec1) MaxV = Vec1;
     }
 
-    Min_Grid_Index[k] = (int)MinV;  /* buffer for GGA */
-    Max_Grid_Index[k] = (int)MaxV;  /* buffer for GGA */
+    /* The inclusive loops below need room for the final increment. */
+    if (!(MinV>=INT_MIN && MaxV<INT_MAX && MaxV-MinV<INT_MAX-1)) {
+      fprintf(stderr,"truncation: invalid grid C bounds on axis %d\n",k);
+      MPI_Abort(mpi_comm_level1,1);
+      abort();
+    }
+    Min_Grid_Index[k] = (int)MinV;
+    Max_Grid_Index[k] = (int)MaxV;
 
   } /* k */
 

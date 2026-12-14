@@ -1,6 +1,7 @@
 #pragma once
 
 #include "charge_prediction.hpp"
+#include "spin_spiral.hpp"
 #include "pao_compat.hpp"
 #include "species_compat.hpp"
 #include "vps_compat.hpp"
@@ -63,6 +64,8 @@ struct OpenMXCoreContext {
   std::unique_ptr<double[]> dft_grid_storage;
   OpenMXDFTGrid dft_grid{};
   bool dft_grid_used=false;
+  std::unique_ptr<openmx::core::SpinSpiralOverlap> spin_spiral;
+  bool spin_spiral_used=false;
   // Fixed-size domain state needs no separate heap/group construction. Keep
   // it alive until all native states borrowing it have drained.
   OpenMXMixingHistory mixing_history{};
