@@ -1,6 +1,8 @@
 #include <openmx/scf/poles.hpp>
 #include <openmx/scf/chemical.h>
 #include <openmx/scf/mixing.hpp>
+#include <openmx/scf/gram.hpp>
+#include <vector>
 
 #include <climits>
 #include <cmath>
@@ -155,6 +157,80 @@ void chemical()
   close(openmx_scf_mu_next(&h,1,2,0.1,0.1),0.08);
   close(openmx_scf_mu_next(&h,1,3,0.1,0.1),0.08);
 }
+void gram()
+{
+  using namespace openmx::scf;
+  ResidualGram cache;
+  auto step = [&](int iteration, int n, bool fast, bool expect_row,
+                  int spins=3, int points=5, int slots=7) {
+    std::vector<double> re(slots*spins*points), im(re.size()), matrix(slots*slots,-1);
+    for (int spin=0; spin<spins; ++spin)
+      for (int j=0; j<slots; ++j)
+        for (int k=0; k<points; ++k) {
+          const auto offset=(spin*slots+j)*points+k;
+          re[offset]=100*spin+7*(iteration-j)+k;
+          im[offset]=2*spin-3*(iteration-j)+5*k;
+        }
+    int products=0,reductions=0;
+    auto product = [&](bool row,int rows,int cols,const double* x,double* dest) {
+      check(row==expect_row && rows==points && cols==n+1 && rows>0,"wrong residual product");
+      ++products;
+      for (int j=0; j<(row ? 1 : cols); ++j)
+        for (int i=0; i<cols; ++i)
+          for (int k=0; k<points; ++k)
+            dest[j*cols+i]+=x[i*points+k]*x[(row ? 1 : j)*points+k];
+    };
+    auto sum = [&](const double* local,double* global,int count) {
+      check(count==(expect_row ? n+1 : (n+1)*(n+1)),"incorrect Gram reduction size");
+      ++reductions;
+      for (int i=0; i<count; ++i) global[i]=local[i]*2+7;
+    };
+    cache.compute({std::size_t(slots),std::size_t(spins),std::size_t(points),re,im},
+                  iteration,n,fast,matrix,product,sum);
+    check(products==(points ? 2*spins : 0) && reductions==1,"missing Gram operation");
+    for (int i=0; i<slots; ++i)
+      for (int j=0; j<slots; ++j) {
+        double expected=-1;
+        if (i<n && j<n) {
+          expected=7;
+          for (int spin=0; spin<spins; ++spin)
+            for (int k=0; k<points; ++k) {
+              const auto a=(spin*slots+i+1)*points+k;
+              const auto b=(spin*slots+j+1)*points+k;
+              expected+=2*(re[a]*re[b]+im[a]*im[b]);
+            }
+        }
+        check(matrix[i*slots+j]==expected,"wrong Gram entry or overwritten padding");
+      }
+  };
+
+  step(3,2,true,false);
+  step(4,3,true,true);
+  step(5,3,true,true);
+  step(7,3,true,false);   // gap
+  step(4,3,true,false);   // rewind
+  step(5,5,true,false);   // missing history
+  step(6,4,true,false);   // shrinking subspace
+  step(7,4,false,false);  // explicit full path
+  step(8,4,true,false);
+  step(9,4,true,false,2);
+  step(10,4,true,false,2,4);
+  step(11,4,true,false,2,4,8);
+  step(12,5,true,true,2,4,8);
+  step(13,4,true,false,1,0);
+  step(14,4,true,true,1,0);
+
+  std::vector<double> x(5), out(25,-1);
+  const auto unexpected=[](auto...){throw std::runtime_error("product before shape validation");};
+  for (const auto& invalid : {ResidualColumns{5,1,2,x,x},ResidualColumns{5,0,1,x,x},
+                              ResidualColumns{50000,1,0,{},{}},ResidualColumns{2,1,1,x,x}}) {
+    bool rejected=false;
+    try { cache.compute(invalid,3,2,true,out,unexpected,unexpected); }
+    catch (const std::invalid_argument&) { rejected=true; }
+    check(rejected,"invalid Gram shape accepted");
+  }
+}
+
 void mixing()
 {
   using namespace openmx::scf;
@@ -201,6 +277,7 @@ int main(int argc, char** argv)
     else if (name=="jobs") jobs();
     else if (name=="chemical") chemical();
     else if (name=="mixing") mixing();
+    else if (name=="gram") gram();
     else return 2;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

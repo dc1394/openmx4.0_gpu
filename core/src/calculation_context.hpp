@@ -12,6 +12,7 @@
 #include "local_basis_compat.hpp"
 #include "native_resources.hpp"
 #include <openmx_core_mixing.h>
+#include <openmx/scf/gram.hpp>
 #include <openmx_core_energy.h>
 #include <openmx_core_dynamics.h>
 #include <openmx_core_chemical.h>
@@ -24,6 +25,10 @@
 #include <openmx/core/radial.hpp>
 #include <openmx/basis/quadrature.hpp>
 #include <openmx/basis/real_harmonics.hpp>
+
+struct OpenMXResidualGram {
+  openmx::scf::ResidualGram matrix;
+};
 
 // Private definition shared by C ABI modules. No implicit/default context.
 // Declaration order keeps the runtime alive until all calculation storage has
@@ -53,6 +58,7 @@ struct OpenMXCoreContext {
   std::unique_ptr<OpenMXGridWorkspace,GridWorkspaceDelete> grid;
   std::unique_ptr<openmx::core::OlgCache> olg_cache;
   std::unique_ptr<double[]> potential_storage;
+  OpenMXResidualGram potential_gram, density_gram;
   OpenMXReciprocalHistory potential_history{};
   std::unique_ptr<double[]> dft_grid_storage;
   OpenMXDFTGrid dft_grid{};

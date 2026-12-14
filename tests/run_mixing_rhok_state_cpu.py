@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Exercise portable density-mixing state/control with the actual shared core.
 
-Compile production constructors, cache ownership and the unmodified preflight
-and memory-log blocks. MPI abort is modeled; no GPU or BLAS SDK is needed.
+Compile the production binding, fast-path selector and memory-log blocks.
+The numerical Gram tests link the complete calculation-owned implementation.
 """
 import argparse
 import os
@@ -32,16 +32,11 @@ def main():
     library = args.core_library.resolve(strict=True)
     text = (ROOT / 'source/DIIS_Mixing_Rhok.c').read_text()
     kerker = (ROOT / 'source/Kerker_Mixing_Rhok.c').read_text()
-    names = ['Mix_Fast_Enabled', 'MixRhok_Fast_Invalidate', 'MixRhok_FastResize',
+    names = ['Mix_Fast_Enabled',
              'MixRhok_Reset', 'Mixing_Rhok_Bind_Resources']
     bodies = [function(text, name) for name in names]
     generated = '\n'.join(body[:body.index('{')].rstrip() + ';' for body in bodies)
     generated += '\n' + '\n'.join(bodies)
-    normal = function(text, 'DIIS_Mixing_Rhok_Normal')
-    begin = normal.index('int use_fast = Mix_Fast_Enabled();')
-    end = normal.index('if (incremental){', begin)
-    generated += '\nstatic int preflight(MixingRhokState *state,int SCF_iter,int NumMix,int spinmax) {\n'
-    generated += normal[begin:end] + '\nreturn incremental;\n}\n'
     # Keep the actual logging condition/statements for all four paths. The
     # fixture invokes these blocks independently of their large grid loops.
     for source, prefix in [(text, 'diis'), (kerker, 'kerker')]:

@@ -6,6 +6,8 @@
 #include <exception>
 #include <limits>
 #include <memory>
+#include <span>
+#include <stdexcept>
 #include <utility>
 
 extern "C" OpenMXScfControl* openmx_core_scf_control(OpenMXCoreContext* context)
@@ -47,12 +49,12 @@ struct ReciprocalLayout {
     return nullptr;
   }
 
-  OpenMXReciprocalHistory view(double* data) const noexcept {
+  OpenMXReciprocalHistory view(double* data,OpenMXResidualGram& gram) const noexcept {
     if(!depth)return {};
     const auto component=[&](double* base) {
       return OpenMXReciprocalPlane{base,base+values,depth,spins,stride,width,0};
     };
-    return {component(data),component(data+plane)};
+    return {component(data),component(data+plane),&gram};
   }
 };
 void diagnostic(char* error,size_t capacity,const char* message) {
@@ -105,7 +107,8 @@ extern "C" int openmx_core_prepare_potential_history(OpenMXCoreContext* context,
   }
   try {
     auto data=std::make_unique<double[]>(2*layout.plane);
-    context->potential_history=layout.view(data.get());
+    context->potential_gram={};
+    context->potential_history=layout.view(data.get(),context->potential_gram);
     context->potential_storage=std::move(data);
     if(error && capacity)*error='\0';
     return 1;
@@ -132,8 +135,9 @@ extern "C" OpenMXDFTGrid* openmx_core_prepare_dft_grid(OpenMXCoreContext* contex
     const size_t n=layout.stride;
     auto data=std::make_unique<double[]>(scratch_rows*n+2*layout.plane);
     double* base=data.get();
+    context->density_gram={};
     context->dft_grid={base,base+n,slots ? base+2*n : nullptr,slots ? base+3*n : nullptr,
-                       layout.view(base+scratch_rows*n),!context->dft_grid_used};
+                       layout.view(base+scratch_rows*n,context->density_gram),!context->dft_grid_used};
     context->dft_grid_storage=std::move(data);
     context->dft_grid_used=true;
     if(error && capacity)*error='\0';
@@ -148,6 +152,7 @@ extern "C" void openmx_core_release_dft_grid(OpenMXCoreContext* context)
 {
   if(!context)return;
   context->dft_grid={};
+  context->density_gram={};
   context->dft_grid_storage.reset();
 }
 
@@ -160,7 +165,48 @@ extern "C" void openmx_core_release_potential_history(OpenMXCoreContext* context
 {
   if(!context)return;
   context->potential_history={};
+  context->potential_gram={};
   context->potential_storage.reset();
+}
+
+extern "C" int openmx_core_reciprocal_gram(const OpenMXReciprocalHistory* history,
+    int iteration,int active,int fast,double* matrix,size_t slots,
+    const OpenMXGramOperations* ops,char* error,size_t capacity)
+{
+  if(!history || !history->gram || !matrix || !ops || !ops->product || !ops->sum) {
+    diagnostic(error,capacity,"missing reciprocal Gram history, matrix or operations");
+    return 0;
+  }
+  const auto& re=history->real;
+  const auto& im=history->imag;
+  constexpr size_t limit=std::numeric_limits<int>::max();
+  if(slots<3 || slots>limit/slots || slots!=re.slots || slots!=im.slots ||
+     re.spins<1 || re.spins>3 || re.spins!=im.spins || re.points!=im.points ||
+     re.points>limit || re.points>std::numeric_limits<size_t>::max()/slots/re.spins ||
+     !re.residuals || !im.residuals) {
+    diagnostic(error,capacity,"inconsistent reciprocal Gram planes");
+    return 0;
+  }
+  try {
+    const auto count=slots*re.spins*re.points;
+    const openmx::scf::ResidualColumns columns{slots,re.spins,re.points,
+        {re.residuals,count},{im.residuals,count}};
+    history->gram->matrix.compute(columns,iteration,active,fast!=0,{matrix,slots*slots},
+        [&](bool row,int points,int width,const double* x,double* out) {
+          ops->product(ops->context,row,points,width,x,out);
+        },
+        [&](const double* local,double* reduced,int length) {
+          if(!ops->sum(ops->context,local,reduced,length))
+            throw std::runtime_error("reciprocal Gram reduction failed");
+        });
+    if(error && capacity)*error='\0';
+    return 1;
+  } catch(const std::exception& e) {
+    diagnostic(error,capacity,e.what());
+  } catch(...) {
+    diagnostic(error,capacity,"reciprocal Gram operation failed");
+  }
+  return 0;
 }
 
 extern "C" void openmx_core_shift_reciprocal_history(OpenMXReciprocalHistory* history,int rotate)

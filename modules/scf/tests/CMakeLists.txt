@@ -1,6 +1,6 @@
 add_executable(openmx_scf_tests test_scf.cpp)
 target_link_libraries(openmx_scf_tests PRIVATE OpenMX::scf)
-foreach(_case contours solver-errors jobs chemical mixing)
+foreach(_case contours solver-errors jobs chemical mixing gram)
   add_test(NAME scf-${_case} COMMAND openmx_scf_tests ${_case})
   set_tests_properties(scf-${_case} PROPERTIES LABELS "unit;scf" TIMEOUT 30)
 endforeach()

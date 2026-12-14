@@ -57,9 +57,26 @@ typedef struct {
   double *values, *residuals;
   size_t slots, spins, pitch, points, first;
 } OpenMXReciprocalPlane;
+typedef struct OpenMXResidualGram OpenMXResidualGram;
 typedef struct {
   OpenMXReciprocalPlane real, imag;
+  OpenMXResidualGram *gram; /* borrowed until this grid is released or replaced */
 } OpenMXReciprocalHistory;
+
+/* Product adds either X^T X or X^T x_1 to the destination. X is column-major
+   with points rows. Sum returns 1 on success. Both calls are synchronous. */
+typedef struct {
+  void *context;
+  void (*product)(void *context, int row, int points, int columns,
+                  const double *x, double *destination);
+  int (*sum)(void *context, const double *local, double *global, int count);
+} OpenMXGramOperations;
+
+/* Fill the active leading square of a [slots][slots] row-major matrix.
+   Success returns 1. Failure returns 0 without changing the output. */
+int openmx_core_reciprocal_gram(const OpenMXReciprocalHistory*, int iteration,
+    int active, int fast, double *matrix, size_t slots, const OpenMXGramOperations*,
+    char *error, size_t error_capacity);
 
 /* Inner-loop accessors. A row pointer is valid until the next shift,
    prepare, release, clear, finish or destruction of the calculation. */

@@ -251,7 +251,7 @@ endif()
 
 openmx_add_fault_test(openmx_mixing_history_tests test_mixing_history.cpp)
 target_link_libraries(openmx_mixing_history_tests PRIVATE OpenMX::core Threads::Threads)
-foreach(_case ownership reuse invalid failures lifetime concurrent reciprocal reciprocal-lifetime dft-grid settings)
+foreach(_case ownership reuse invalid failures lifetime concurrent reciprocal reciprocal-lifetime dft-grid settings gram)
   add_test(NAME "core-mixing-history-${_case}" COMMAND openmx_mixing_history_tests "${_case}")
   set_tests_properties("core-mixing-history-${_case}" PROPERTIES LABELS "unit;core;mixing" TIMEOUT 120)
 endforeach()

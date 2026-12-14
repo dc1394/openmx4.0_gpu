@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise production potential-mixing ownership with the actual shared core.
 
-Compile the actual state/cache, logging, entry, allocation and inverse bodies.
+Compile the actual binding, logging, entry, allocation and inverse bodies.
 The large numerical callback and MPI/LAPACK/eigensolver calls are modeled;
 independent inverse identities verify the native layouts and library contract.
 """
@@ -24,7 +24,7 @@ def main():
     args = parser.parse_args()
     library = args.core_library.resolve(strict=True)
     text = (ROOT / 'source/Mixing_V.c').read_text()
-    names = ['MixV_Fast_Enabled', 'MixVKSk_Fast_Invalidate', 'MixVKSk_FastResize',
+    names = ['MixV_Fast_Enabled',
              'MixV_Reset', 'Mixing_V_Bind_Resources',
              'Inverse', 'Complex_Inverse', 'MixV_ScratchOperation', 'Mixing_V']
     bodies = [function(text, name) for name in names]
@@ -34,10 +34,6 @@ def main():
         inverse = function(text, 'Inverse').replace('int method_flag=1;', 'int method_flag=' + str(method) + ';')
         generated += '\nnamespace ' + namespace + ' {\n' + inverse + '\n}\n'
     diis = function(text, 'DIIS_Mixing_VKSk')
-    begin = diis.index('int use_fast = MixV_Fast_Enabled();')
-    end = diis.index('if (incremental){', begin)
-    generated += '\nstatic int preflight(MixingVState *state,int SCF_iter,int NumMix,int spinmax) {\n'
-    generated += diis[begin:end] + '\nreturn incremental;\n}\n'
     for name, field in [('DIIS_Mixing_VKSk', 'diis_first'), ('Kerker_Mixing_VKSk', 'kerker_first')]:
         body = function(text, name)
         begin = body.index('if (state->' + field + ')')
@@ -53,7 +49,7 @@ def main():
     generated += '\nstatic int buffers(OpenMXSolverInvocation *scratch,MixingVState *state,double *result) {\n'
     generated += next(line for line in diis.splitlines() if 'const int history_slots=' in line) + '\n'
     generated += 'const int spinmax=3,My_Max_NumGridB=17,My_NumGridB_CB=2;\n'
-    generated += 'double *alden,*alden0,*gradF,*My_NMat,*NMat,*Kerker_weight;\n'
+    generated += 'double *alden,*alden0,*gradF,*Kerker_weight;\n'
     generated += 'int size_Re_OptVKSk,size_Kerker_weight;\n'
     generated += 'OpenMXSolverRealTensor A,IA,Re_OptVKSk,Im_OptVKSk;\n'
     generated += diis[begin:end] + '\n'
@@ -62,7 +58,7 @@ check(Re_OptVKSk.extent[0]==3 && Re_OptVKSk.extent[1]==17 && Im_OptVKSk.extent[1
 for(int spin=0;spin<3;++spin)for(int k=0;k<17;++k){
 openmx_solver_real_matrix_row(&Re_OptVKSk,spin)[k]=100*spin+k+.25;
 openmx_solver_real_matrix_row(&Im_OptVKSk,spin)[k]=-100*spin-k-.5;}
-alden[6]=1;alden0[6]=2;gradF[6]=3;My_NMat[48]=4;NMat[48]=5;Kerker_weight[1]=6;
+alden[6]=1;alden0[6]=2;gradF[6]=3;Kerker_weight[1]=6;
 check(openmx_solver_real_matrix_row(&Re_OptVKSk,2)[16]==216.25 && openmx_solver_real_matrix_row(&Im_OptVKSk,2)[16]==-216.5,"FFT row stride changed");
 *result=23.5;return 1;}\n'''
     with tempfile.TemporaryDirectory(prefix='openmx-mixing-v-workspace-') as directory:

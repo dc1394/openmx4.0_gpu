@@ -130,6 +130,94 @@ void reciprocal() {
     openmx::test::fail_allocation_after(-1);
   }
 }
+struct GramProbe {
+  int products=0, rows=0, count=0;
+  bool fail=false;
+  static void product(void* p,int row,int points,int columns,const double* x,double* out) {
+    auto& self=*static_cast<GramProbe*>(p);
+    ++self.products;
+    self.rows+=row;
+    for(int j=0;j<(row ? 1 : columns);++j)for(int i=0;i<columns;++i)
+      for(int k=0;k<points;++k)
+        out[j*columns+i]+=x[i*points+k]*x[(row ? 1 : j)*points+k];
+  }
+  static int sum(void* p,const double* local,double* out,int count) {
+    auto& self=*static_cast<GramProbe*>(p);
+    self.count=count;
+    for(int i=0;i<count;++i)out[i]=2*local[i];
+    return !self.fail;
+  }
+};
+
+void gram() {
+  auto c=calculation(),other=calculation();
+  const auto before=openmx::test::live_allocations();
+  char error[256];
+  auto* grid=openmx_core_prepare_dft_grid(c.get(),5,0,8,2,error,sizeof(error));
+  require(grid,error);
+  auto* density=&grid->density;
+  require(openmx_core_prepare_potential_history(c.get(),6,1,8,2,error,sizeof(error)),error);
+  auto* potential=openmx_core_potential_history(c.get());
+  require(openmx_core_prepare_potential_history(other.get(),6,1,8,2,error,sizeof(error)),error);
+  auto* second=openmx_core_potential_history(other.get());
+  require(density->gram && density->gram!=potential->gram && potential->gram!=second->gram,
+          "distinct calculations or grids share a Gram cache");
+
+  std::array<double,36> matrix;
+  auto run=[&](OpenMXReciprocalHistory* h,int iteration,bool row,bool fail,bool allocation_fault) {
+    matrix.fill(-1);
+    const auto& r=h->real;
+    for(auto* plane:{&h->real,&h->imag})
+      for(size_t s=0;s<r.spins;++s)for(int j=0;j<3;++j)
+        for(size_t k=0;k<r.points;++k)
+          openmx_mix_residual(plane,j,s)[k]=iteration-j+(plane==&h->real ? 2 : 5)+s+k;
+    GramProbe probe{};
+    probe.fail=fail;
+    const OpenMXGramOperations ops{&probe,GramProbe::product,GramProbe::sum};
+    // Once initialized, reusing a row must succeed with no new allocation.
+    if(allocation_fault || (row && !fail))openmx::test::fail_allocation_after(0);
+    const auto ok=openmx_core_reciprocal_gram(h,iteration,2,1,matrix.data(),r.slots,&ops,error,sizeof(error));
+    openmx::test::fail_allocation_after(-1);
+    if(fail || allocation_fault) {
+      require(!ok && *error,"Gram failure not reported");
+      for(double x:matrix)require(x==-1,"failed Gram call changed output");
+      return;
+    }
+    require(ok && !*error,error);
+    require(probe.count==(row ? 3 : 9) && probe.rows==(row ? probe.products : 0) &&
+            probe.products==(r.points ? 2*int(r.spins) : 0),"unexpected product or reduction");
+    for(int i=0;i<2;++i)for(int j=0;j<2;++j) {
+      double expected=0;
+      for(auto* plane:{&h->real,&h->imag})
+        for(size_t s=0;s<r.spins;++s)for(size_t k=0;k<r.points;++k)
+          expected+=2*openmx_mix_residual(plane,i+1,s)[k]*openmx_mix_residual(plane,j+1,s)[k];
+      require(matrix[i*r.slots+j]==expected,"incorrect reduced matrix");
+    }
+  };
+  run(density,3,false,false,true);
+  run(density,3,false,false,false);
+  run(potential,3,false,false,false);
+  run(second,3,false,false,false);
+  run(density,4,true,false,false);
+  run(potential,4,true,false,false);
+  run(second,4,true,false,false);
+  require(openmx_core_prepare_potential_history(c.get(),6,1,8,2,error,sizeof(error)),error);
+  run(potential,5,false,false,false); // same shape, different grid
+  run(potential,6,true,true,false);
+  run(potential,7,false,false,false);
+  run(second,5,true,false,false);
+  require(openmx_core_prepare_dft_grid(c.get(),5,0,0,0,error,sizeof(error))==grid,error);
+  run(density,5,false,false,false);
+  require(!openmx_core_reciprocal_gram(nullptr,1,2,1,nullptr,5,nullptr,error,sizeof(error)) && *error,
+          "missing Gram arguments accepted");
+  openmx::test::fail_allocation_after(0);
+  openmx_core_native_resources_clear(c.get());
+  openmx_core_finish(other.get());
+  openmx::test::fail_allocation_after(-1);
+  require(!density->gram && !potential->gram && !second->gram &&
+          openmx::test::live_allocations()==before,"Gram allocation survived finish");
+}
+
 void reciprocal_lifetime() {
   auto c=calculation(),other=calculation();
   char error[128];
@@ -285,6 +373,7 @@ int main(int argc,char** argv) {
     else if(name=="reciprocal")reciprocal();else if(name=="reciprocal-lifetime")reciprocal_lifetime();
     else if(name=="dft-grid")dft_grid();
     else if(name=="settings")settings();
+    else if(name=="gram")gram();
     else throw std::runtime_error("unknown mixing history test");
   }catch(const std::exception& e) {openmx::test::fail_allocation_after(-1);std::cerr<<e.what()<<'\n';return 1;}
 }

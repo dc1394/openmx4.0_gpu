@@ -10,6 +10,7 @@
 #include "openmx_mixing_v_workspace.h"
 #include "lapack_prototypes.h"
 #include "openmx_mixing_lapack.h"
+#include "openmx_mixing_gram.h"
 #include "tran_variables.h"
 #include <omp.h>
 
@@ -26,11 +27,6 @@ static void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *stat
 static void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTensor *a, const OpenMXSolverRealTensor *ia);
 static void Complex_Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTensor *a, const OpenMXSolverRealTensor *ia, const OpenMXSolverRealTensor *b, const OpenMXSolverRealTensor *ib);
 
-void F77_NAME(dgemv,DGEMV)(const char *trans, const int *m, const int *n,
-                           const double *alpha, const double *a, const int *lda,
-                           const double *x, const int *incx, const double *beta,
-                           double *y, const int *incy);
-
 /* Fast path of the KS-potential DIIS: same construction as in
    DIIS_Mixing_Rhok.c (incremental Gram row + slot-pointer rotation +
    memmove residual shift), active under scf.eigen.lib gpusolver and
@@ -40,26 +36,6 @@ static int MixV_Fast_Enabled(void)
 {
   if (scf_eigen_lib_flag != GPUSOLVER) return 0;
   return openmx_env_flag_at(OPENMX_ENV_MIX_FAST, 1);
-}
-
-static void MixVKSk_Fast_Invalidate(MixingVState *state)
-{
-  state->fast.valid = 0;
-  state->fast.last_scf_iter = -1;
-}
-
-/* Keep the existing free/allocate/layout-update order. The calculation
-   resource group also owns partial initialization and final cleanup. */
-static int MixVKSk_FastResize(MixingVState *state,int history,int spinmax)
-{
-  openmx_core_native_free(state->resources,state->fast.A);
-  state->fast.A=(double*)openmx_core_native_malloc(state->resources,1,
-      sizeof(double)*(size_t)history*(size_t)history,0);
-  if (!state->fast.A) return 0;
-  state->fast.l38=history;
-  state->fast.spinmax=spinmax;
-  MixVKSk_Fast_Invalidate(state);
-  return 1;
 }
 
 static double Mixing_V_Compute(OpenMXSolverInvocation *scratch, MixingVState *state,  int MD_iter,
@@ -144,13 +120,11 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
   int SCFi,SCFj,tno1,tno0,Cwan,Hwan,k1,k2,k3,kk2; 
   int pSCF_iter,size_Re_OptVKSk,size_Kerker_weight;
   int spinmax,MN,flag_nan,refiter,po3,po4,refiter2;
-  int N2D,GN,GNs,N3[4],BN_AB,M,N,K;
+  int N2D,GN,GNs,N3[4],BN_AB;
   double time1,time2,time3,time4,time5; 
   double Stime1,Etime1,scale;
   double *alden,*alden0,*gradF;
   OpenMXSolverRealTensor A,IA;
-  double *My_NMat,*NMat;
-  double alpha,beta;
   double tmp0,itmp0,tmp1;
   double im1,im2,re1,re2; 
   double OptRNorm,My_OptRNorm,sum0,sum1;
@@ -196,9 +170,6 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
   alden0 = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-alden0",history_slots);
   gradF = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-gradF",history_slots);
   
-  My_NMat = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-My_NMat",(size_t)history_slots*(size_t)history_slots);
-  NMat = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-NMat",(size_t)history_slots*(size_t)history_slots);
-
   A = OpenMX_Solver_OverwriteView(scratch,"mixv-DIIS_Mixing_VKSk-A",history_slots,history_slots);
   
   IA = OpenMX_Solver_OverwriteView(scratch,"mixv-DIIS_Mixing_VKSk-IA",history_slots,history_slots);
@@ -344,128 +315,7 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
 
     if (measure_time==1) dtime(&Stime1);
 
-    /* calculation of the norm matrix for the residual vectors */
-
-    {
-      int use_fast = MixV_Fast_Enabled();
-      int incremental = 0;
-
-      if (use_fast){
-        if (state->fast.A == NULL || state->fast.l38 != state->history->reciprocal_slots ||
-            state->fast.spinmax != spinmax){
-          if (!MixVKSk_FastResize(state,state->history->reciprocal_slots,spinmax)){
-            printf("Mixing_V: failed to allocate the Gram cache.\n");
-            MPI_Abort(mpi_comm_level1,1);
-          }
-        }
-        incremental = (state->fast.valid &&
-                       state->fast.last_scf_iter+1 == SCF_iter &&
-                       (NumMix == state->fast.last_nummix ||
-                        NumMix == state->fast.last_nummix+1));
-      }
-
-      if (incremental){
-
-        int l38 = state->fast.l38;
-        int inc1 = 1;
-        double *C = state->fast.A;
-        double *my_row = My_NMat;   /* scratch */
-        double *row = NMat;
-
-        for (i=NumMix-1; 1<=i; i--){
-          for (j=NumMix-1; 1<=j; j--){
-            C[i*l38+j] = C[(i-1)*l38+(j-1)];
-          }
-        }
-
-        M = NumMix + 1;
-        K = My_NumGridB_CB;
-        alpha = 1.0;
-        beta = 1.0;
-        for (i=0; i<M; i++) my_row[i] = 0.0;
-
-        for (spin=0; spin<spinmax; spin++){
-          F77_NAME(dgemv,DGEMV)( "T", &K, &M, &alpha,
-                                 openmx_mix_residual(re,0,spin), &K,
-                                 openmx_mix_residual(re,1,spin), &inc1,
-                                 &beta, my_row, &inc1);
-          F77_NAME(dgemv,DGEMV)( "T", &K, &M, &alpha,
-                                 openmx_mix_residual(im,0,spin), &K,
-                                 openmx_mix_residual(im,1,spin), &inc1,
-                                 &beta, my_row, &inc1);
-        }
-
-        MPI_Allreduce(my_row, row, M, MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
-
-        for (j=0; j<NumMix; j++){
-          C[j] = row[j+1];
-          C[j*l38] = row[j+1];
-        }
-
-        for (i=0; i<NumMix; i++){
-          for (j=0; j<NumMix; j++){
-            openmx_solver_real_matrix_row(&A,i)[j] = C[i*l38+j];
-          }
-        }
-      }
-
-      else{
-
-        for (i=0; i<history_slots*history_slots; i++) My_NMat[i] = 0.0;
-
-        for (spin=0; spin<spinmax; spin++){
-
-          M = NumMix + 1;
-          N = NumMix + 1;
-          K = My_NumGridB_CB;
-          alpha = 1.0;
-          beta = 1.0;
-
-          F77_NAME(dgemm,DGEMM)( "T","N", &M, &N, &K,
-                                 &alpha,
-                                 openmx_mix_residual(re,0,spin), &K,
-                                 openmx_mix_residual(re,0,spin), &K,
-                                 &beta,
-                                 My_NMat,
-                                 &M);
-
-          F77_NAME(dgemm,DGEMM)( "T","N", &M, &N, &K,
-                                 &alpha,
-                                 openmx_mix_residual(im,0,spin), &K,
-                                 openmx_mix_residual(im,0,spin), &K,
-                                 &beta,
-                                 My_NMat,
-                                 &M);
-        }
-
-        MPI_Allreduce(My_NMat, NMat, (NumMix+1)*(NumMix+1),
-                      MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
-
-        for (i=0; i<NumMix; i++){
-          for (j=0; j<NumMix; j++){
-            openmx_solver_real_matrix_row(&A,i)[j] = NMat[(i+1)*(NumMix+1)+(j+1)];
-          }
-        }
-
-        if (use_fast){
-          int l38 = state->fast.l38;
-          for (i=0; i<NumMix; i++){
-            for (j=0; j<NumMix; j++){
-              state->fast.A[i*l38+j] = openmx_solver_real_matrix_row(&A,i)[j];
-            }
-          }
-        }
-      }
-
-      if (use_fast){
-        state->fast.valid = 1;
-        state->fast.last_scf_iter = SCF_iter;
-        state->fast.last_nummix = NumMix;
-      }
-      else{
-        MixVKSk_Fast_Invalidate(state);
-      }
-    }
+    OpenMX_Mixing_Gram(state->potential,SCF_iter,NumMix,MixV_Fast_Enabled(),&A,mpi_comm_level1);
 
     if (measure_time==1){ 
       dtime(&Etime1);
@@ -1291,14 +1141,12 @@ OpenMXMixingVState *Mixing_V_Bind_Resources(OpenMXCoreContext *core)
   }
   MixingVState *state=(MixingVState*)metadata;
   if (!state->initialized) {
-    state->resources=owner;
     state->potential=openmx_core_potential_history(core);
     if(!openmx_core_mixing_history(core,&state->history,error,sizeof(error))) {
       fprintf(stderr,"OpenMX mixing history: %s\n",error);
       abort();
     }
     state->diis_first=state->kerker_first=1;
-    state->fast.last_scf_iter=-1;
     if(!openmx_core_band_energies(core,&state->energies,error,sizeof(error))) {
       fprintf(stderr,"OpenMX band energies: %s\n",error);
       abort();

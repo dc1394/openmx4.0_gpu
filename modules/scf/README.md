@@ -40,6 +40,14 @@ linker, as in [the example](examples/poles/CMakeLists.txt).
   counts. `restart_pulay_start` advances the Pulay start only for a small
   squared residual and an unchanged initial start. Call it after verifying
   a restart from a later MD step. Apply any live keyword changes afterwards.
+- [gram.hpp](include/openmx/scf/gram.hpp) computes the DIIS matrix of
+  weighted complex residuals. Use one `ResidualGram` per grid and history.
+  Its product callback adds either the full local matrix or the dot products
+  with the newest column. The sum callback reduces that buffer exactly once,
+  including when the local point count is zero. Neither callback is retained.
+  A consecutive step can reuse the reduced block when the layout is unchanged
+  and the active subspace stays the same size or grows by one. Replacing the
+  grid also resets the cache, even when the new dimensions match.
 - [poles.hpp](include/openmx/scf/poles.hpp) provides the owning
   `openmx::scf::PoleExpansion`. Its zero-based read-only spans expire on
   destruction, move or assignment. Construction rejects invalid arguments
