@@ -27,3 +27,8 @@ add_test(NAME io-package-consumer COMMAND "${CMAKE_COMMAND}"
   "-DCXX=${CMAKE_CXX_COMPILER}" "-DCC=${CMAKE_C_COMPILER}"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/package_consumer.cmake")
 set_tests_properties(io-package-consumer PROPERTIES LABELS "integration;io" TIMEOUT 600)
+
+add_executable(openmx_io_geometry_tests test_geometry_restart.cpp)
+target_link_libraries(openmx_io_geometry_tests PRIVATE OpenMX::io)
+add_test(NAME io-geometry-restart COMMAND openmx_io_geometry_tests)
+set_tests_properties(io-geometry-restart PROPERTIES LABELS "unit;io" TIMEOUT 30)

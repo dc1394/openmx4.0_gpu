@@ -41,17 +41,20 @@
 #define MIN(a,b) (((a)<(b))?  (a):(b))
 
 
+/* NEB progress belongs to the whole image path, across the separate
+   electronic calculations of its images. */
+typedef struct { double scaling, norm[6]; } NebStepHistory;
+
 static void allocate_arrays();
 static void free_arrays();
 static int read_input(char *file);
 static int generate_input_files(char *file, int iter);
 static void Calc_NEB_Gradients(double ***neb_atom_coordinates);
-static void Update_Coordinates(int iter, double ***neb_atom_coordinates);
+static void Update_Coordinates(NebStepHistory *steps, int iter, double ***neb_atom_coordinates);
 static void Make_XYZ_File(char fname[YOUSO10], double ***neb_atom_coordinates);
 static void Make_MD_File(char fname[YOUSO10], double ***neb_atom_coordinates);
 static void Generate_Restart_File(char fname[YOUSO10], double ***neb_atom_coordinates);
-static void Steepest_Decent(int iter, double ***neb_atom_coordinates, double norm, double Max_Force);
-static double DIIS_BFGS(int iter, double ***neb_atom_coordinates, double norm, double Max_Force);
+static double DIIS_BFGS(NebStepHistory *steps, int iter, double ***neb_atom_coordinates, double norm, double Max_Force);
 static void Estimate_Initial_Hessian();
 static void Inverse(int n, double **a, double **ia);
 
@@ -87,7 +90,8 @@ static int neb_failed(int local)
 }
 
 int neb(int argc, char *argv[], OpenMXCoreContext *core)
-{ 
+{
+  NebStepHistory steps={0};
   int iter,index_images;
   int po,i,j,k,p,h;
   int myid,numprocs;
@@ -474,7 +478,7 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
 
 	/* update the atomic structures of the images */
 	
-	Update_Coordinates(iter,neb_atom_coordinates);
+	Update_Coordinates(&steps,iter,neb_atom_coordinates);
 	
 	/* generate an input file for restarting */
 	
@@ -839,7 +843,7 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
 	
 	/* update the atomic structures of the images */
 	
-	Update_Coordinates(iter,neb_atom_coordinates);
+	Update_Coordinates(&steps,iter,neb_atom_coordinates);
 	
 	/* generate an input file for restarting */
 	
@@ -1249,7 +1253,7 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
       
       /* update the atomic structures of the images */
       
-      Update_Coordinates(iter,neb_atom_coordinates);
+      Update_Coordinates(&steps,iter,neb_atom_coordinates);
       
       /* generate an input file for restarting */
       
@@ -1815,7 +1819,7 @@ void Make_MD_File(char fname[YOUSO10], double ***neb_atom_coordinates)
 
 
 
-void Update_Coordinates(int iter, double ***neb_atom_coordinates)
+void Update_Coordinates(NebStepHistory *steps, int iter, double ***neb_atom_coordinates)
 {
   int p,j,k;
   double norm,dis,dif;
@@ -1869,11 +1873,8 @@ void Update_Coordinates(int iter, double ***neb_atom_coordinates)
              update atomic coordinates
   *********************************************/
 
-  Max_Step = DIIS_BFGS(iter, neb_atom_coordinates,norm,Max_Force);
+  Max_Step = DIIS_BFGS(steps,iter, neb_atom_coordinates,norm,Max_Force);
 
-  /*
-  Steepest_Decent(iter, neb_atom_coordinates,norm,Max_Force);
-  */
 
   /*********************************************
          save the history of optimization
@@ -1903,7 +1904,7 @@ void Update_Coordinates(int iter, double ***neb_atom_coordinates)
       }
 
       fprintf(fp_OPT,"  %3d  %15.8f  %15.8f  %15.8f  %15.8f    %15.8f\n",
-              iter,SD_scaling,Max_Force,Max_Step,norm,sum_E);
+              iter,steps->scaling,Max_Force,Max_Step,norm,sum_E);
 
       fclose(fp_OPT);
     }
@@ -1967,7 +1968,7 @@ void Update_Coordinates(int iter, double ***neb_atom_coordinates)
 
 
 
-double DIIS_BFGS(int iter, double ***neb_atom_coordinates, double norm, double Max_Force)
+double DIIS_BFGS(NebStepHistory *steps, int iter, double ***neb_atom_coordinates, double norm, double Max_Force)
 {
   int p,i,j,k,m,n,dim;
   int p1,i1,j1,p2,i2,j2;
@@ -2002,7 +2003,7 @@ double DIIS_BFGS(int iter, double ***neb_atom_coordinates, double norm, double M
     }      
 
     /****************************************************
-                      set up SD_scaling
+                      set up steps->scaling
     ****************************************************/
 
     dt = 41.3411*4.0;
@@ -2012,31 +2013,31 @@ double DIIS_BFGS(int iter, double ***neb_atom_coordinates, double norm, double M
 
     if (iter==1){
 
-      SD_scaling_user = Max_Force/BohrR/5.0;
-      SD_scaling = SD_scaling_user/(Max_Force+1.0e-10);
+      const double initial_step = Max_Force/BohrR/5.0;
+      steps->scaling = initial_step/(Max_Force+1.0e-10);
 
-      if (SD_max<SD_scaling) SD_scaling = SD_max;
-      if (SD_scaling<SD_min) SD_scaling = SD_min;
+      if (SD_max<steps->scaling) steps->scaling = SD_max;
+      if (steps->scaling<SD_min) steps->scaling = SD_min;
 
-      Past_Norm[1] = norm;
+      steps->norm[1] = norm;
     }
     else {
 
-      if (Past_Norm[1]<norm && iter%4==1){ 
-	SD_scaling = SD_scaling/4.0;
+      if (steps->norm[1]<norm && iter%4==1){
+	steps->scaling = steps->scaling/4.0;
       }
-      else if (Past_Norm[1]<Past_Norm[2] && norm<Past_Norm[1] && iter%4==1){
-	SD_scaling = SD_scaling*1.2;
+      else if (steps->norm[1]<steps->norm[2] && norm<steps->norm[1] && iter%4==1){
+	steps->scaling = steps->scaling*1.2;
       }
 
-      if (SD_max<SD_scaling) SD_scaling = SD_max;
-      if (SD_scaling<SD_min) SD_scaling = SD_min;
+      if (SD_max<steps->scaling) steps->scaling = SD_max;
+      if (steps->scaling<SD_min) steps->scaling = SD_min;
 
-      Past_Norm[5] = Past_Norm[4];
-      Past_Norm[4] = Past_Norm[3];
-      Past_Norm[3] = Past_Norm[2];
-      Past_Norm[2] = Past_Norm[1];
-      Past_Norm[1] = norm;
+      steps->norm[5] = steps->norm[4];
+      steps->norm[4] = steps->norm[3];
+      steps->norm[3] = steps->norm[2];
+      steps->norm[2] = steps->norm[1];
+      steps->norm[1] = norm;
     }
 
     /*************************************************************
@@ -2048,7 +2049,7 @@ double DIIS_BFGS(int iter, double ***neb_atom_coordinates, double norm, double M
       for (j=1; j<=atomnum; j++){
 	for (k=1; k<=3; k++){
 
-	  tmp = SD_scaling*neb_atom_coordinates[p][j][k+3];
+	  tmp = steps->scaling*neb_atom_coordinates[p][j][k+3];
 	  neb_atom_coordinates[p][j][k] -= tmp;
 	  if (Max_Step<fabs(tmp)) Max_Step = fabs(tmp);
 	}
@@ -2383,58 +2384,6 @@ double DIIS_BFGS(int iter, double ***neb_atom_coordinates, double norm, double M
 }
 
 
-
-
-
-
-
-void Steepest_Decent(int iter, double ***neb_atom_coordinates, double norm, double Max_Force)
-{
-  int p,j,k;
-  double SD_min,SD_max,SD_init;
-
-  /****************************************************
-   set up SD_scaling
-  ****************************************************/
-
-  SD_init = 0.1/(Max_Force+1.0e-10);
-  SD_max = SD_init*20.0;  
-  SD_min = SD_init*0.05;  
-
-  if (iter==1){
-    SD_scaling = 0.1/(Max_Force+1.0e-10);
-  }
-  else {
-
-    if (Past_Norm[1]<norm && iter%4==1){ 
-      SD_scaling = SD_scaling/4.0;
-    }
-    else if (Past_Norm[1]<Past_Norm[2] && norm<Past_Norm[1] && iter%4==1){
-      SD_scaling = SD_scaling*1.2;
-    }
-
-    Past_Norm[5] = Past_Norm[4];
-    Past_Norm[4] = Past_Norm[3];
-    Past_Norm[3] = Past_Norm[2];
-    Past_Norm[2] = Past_Norm[1];
-    Past_Norm[1] = norm;
-  }
-
-  if (SD_max<SD_scaling) SD_scaling = SD_max;
-  if (SD_scaling<SD_min) SD_scaling = SD_min;
-
-  /*************************************************************
-    update coordinate by the simple steepest decent (SD) method 
-  *************************************************************/
-
-  for (p=1; p<=NEB_Num_Images; p++){ 
-    for (j=1; j<=atomnum; j++){
-      for (k=1; k<=3; k++){
-        neb_atom_coordinates[p][j][k] -= SD_scaling*neb_atom_coordinates[p][j][k+3];
-      }
-    }
-  }      
-}
 
 
 

@@ -37,6 +37,36 @@ bool matches(const OpenMXDynamicsState* e,int n) {
 void zero(const OpenMXDynamicsState* e) {
   for(double value:snapshot(e))require(value==0,"fresh calculation inherited dynamics values");
 }
+void geometry() {
+  auto a=calculation(), b=calculation();
+  auto* state=values(a.get());
+  auto& history=state->optimizer;
+  // Two warm-up steps, two accelerated, two SD, then a new local cycle.
+  const int expected[]={0,0,1,2,0,0,1,2,0};
+  for (int i=1;i<=9;++i) {
+    const auto step=openmx_core_geometry_step(&history,i,3,2);
+    require((step.accelerated ? step.local_iteration : 0)==expected[i-1],"optimizer sequence changed");
+    if (!step.accelerated) require(step.reuse_scaling==(i!=5 && i!=9),"wrong SD reset");
+    if (i==4) {
+      require(history.local_iteration==3 && !history.accelerated && !history.accelerated_steps,
+              "wrong restart boundary");
+      auto restored=history;
+      auto next=openmx_core_geometry_step(&restored,5,3,4);
+      require(!next.accelerated && !next.reuse_scaling && restored.period==4,"restart input ignored");
+    }
+  }
+  history.previous_energy=-4.0;
+  state->optimization_period=9;
+  state->geometry_restart_loaded=1;
+  require(values(b.get())->optimizer.local_iteration==0,"optimizer states shared");
+  openmx_core_native_resources_clear(a.get());
+  state=values(a.get());
+  require(!state->geometry_restart_loaded && !state->optimization_period &&
+          !state->optimizer.local_iteration && !state->optimizer.previous_energy,"optimizer state survived reset");
+  auto first=openmx_core_geometry_step(&state->optimizer,1,1,1);
+  require(first.accelerated && first.local_iteration==1 && !state->optimizer.accelerated,
+          "immediate acceleration failed");
+}
 void ownership() {
   auto a=calculation(),b=calculation();auto* x=values(a.get());auto* y=values(b.get());
   require(x!=y,"two calculations share dynamics values");zero(x);zero(y);
@@ -113,7 +143,7 @@ void concurrent() {
 int main(int argc,char** argv) {
   try {
     require(argc==2,"expected dynamics energy test name");const std::string_view name=argv[1];
-    if(name=="ownership")ownership();else if(name=="reuse")reuse();else if(name=="invalid")invalid();
+    if(name=="geometry")geometry();else if(name=="ownership")ownership();else if(name=="reuse")reuse();else if(name=="invalid")invalid();
     else if(name=="allocation")allocation();else if(name=="lifetime")lifetime();else if(name=="concurrent")concurrent();
     else throw std::runtime_error("unknown dynamics energy test");
   }catch(const std::exception& error){openmx::test::fail_allocation_after(-1);std::cerr<<error.what()<<'\n';return 1;}

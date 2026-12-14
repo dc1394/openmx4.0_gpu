@@ -43,10 +43,7 @@ static void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPo
 static void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0);
 static void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0);
 static void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0);
-static void Geometry_Opt_DIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter);
-static void Geometry_Opt_DIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter);
-static void Geometry_Opt_DIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter);
-static void Geometry_Opt_RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter);
+static void Geometry_Opt_DIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int method);
 static void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, int diis_iter, int CellOpt_flag, double itv[4][4]);
 static void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0);
 static void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0, double dE_da[4][4], double itv[4][4]);
@@ -61,7 +58,7 @@ static void NPT_VS_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermod
 static void NPT_NH_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, int iter); /* added by MIZUHO for NPT-MD */
 static void NPT_NH_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, int iter); /* added by MIZUHO for NPT-MD */
 
-int SuccessReadingfiles;
+
 
 double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
 {
@@ -120,27 +117,12 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
 
   if (myid==Host_ID && MD_OutABC==1) Output_abc_file(thermo, iter);
 
-  /*********************************************** 
-    read restart files for geometry optimization
-    MD_switch==3: Steepest_Descent
-    MD_switch==4: Geometry_Opt_DIIS_EF
-    MD_switch==5: Geometry_Opt_DIIS_BFGS
-    MD_switch==6: Geometry_Opt_RF
-    MD_switch==7: Geometry_Opt_DIIS
-  ***********************************************/
-
-  if (iter==1 && GeoOpt_RestartFromFile){
-    if ( MD_switch==3 || MD_switch==4 || MD_switch==5 || MD_switch==6 || MD_switch==7 ){
-      if (RestartFiles4GeoOpt("read")){
-        SuccessReadingfiles = 1;
-        if (myid==Host_ID){
-          printf("Found restart files for geometry optimization\n");
-        }
-      }
-    }
-  }
-  else {
-    SuccessReadingfiles = 0;
+  dynamics->geometry_restart_loaded=0;
+  if (iter==1 && GeoOpt_RestartFromFile && MD_switch>=3 && MD_switch<=7) {
+    int found=RestartFiles4GeoOpt("read");
+    MPI_Allreduce(&found,&dynamics->geometry_restart_loaded,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+    if (dynamics->geometry_restart_loaded && myid==Host_ID)
+      printf("Found restart files for geometry optimization\n");
   }
 
   OpenMXMD *md=NULL;
@@ -171,10 +153,9 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
     case  1: VerletXYZ(md, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);               break;
     case  2: NVT_VS(md, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);                  break;  /* added by mari */
     case  3: Steepest_Descent(geometry, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter,1);      break;
-    case  4: Geometry_Opt_DIIS_EF(geometry, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);    break;
-    case  5: Geometry_Opt_DIIS_BFGS(geometry, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);  break;
-    case  6: Geometry_Opt_RF(geometry, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);         break;  /* added by hmweng */
-    case  7: Geometry_Opt_DIIS(geometry, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);       break;
+    case  4: case 5: case 6: case 7:
+      Geometry_Opt_DIIS(geometry,chemical,dynamics,thermo,energies,components,iter+MD_Current_Iter,MD_switch);
+      break;
     case  8:                                                break;  /* not used */
     case  9: NVT_NH(md, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);                  break;
     case 10:                                                break;  /* not used */
@@ -333,6 +314,36 @@ void VerletXYZ(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDyn
 
 
 
+/* Only the host accesses the sidecar. Publish complete records to every
+   rank so a missing or short file cannot split the MPI optimizer path. */
+static void geometry_checkpoint(OpenMXDynamicsState *dynamics, int rank,
+    const char *suffix, OpenMXIoGeometryFormat format, int save)
+{
+  if ((!save && !dynamics->geometry_restart_loaded) || (save && rank!=Host_ID)) return;
+  OpenMXIoGeometryState *state=&dynamics->optimizer;
+  int ok=0;
+  if (rank==Host_ID) {
+    char path[3*YOUSO10+32];
+    int length=snprintf(path,sizeof(path),"%s%s_rst/%s.rst4gopt.%s",filepath,filename,filename,suffix);
+    if (length>=0 && (size_t)length<sizeof(path)) {
+      if (save) {
+        state->correct_position=Correct_Position_flag;
+        ok=openmx_io_write_geometry_state(path,format,state);
+      } else {
+        ok=openmx_io_read_geometry_state(path,format,state);
+      }
+    }
+    if (!ok) fprintf(stderr,"Geometry optimization: cannot %s %s\n",save ? "write" : "read",path);
+  }
+  if (!save) {
+    MPI_Bcast(&ok,1,MPI_INT,Host_ID,mpi_comm_level1);
+    if (ok) {
+      MPI_Bcast(state,(int)sizeof(*state),MPI_BYTE,Host_ID,mpi_comm_level1);
+      if (format!=OPENMX_IO_GEO_EF_SCALE) Correct_Position_flag=state->correct_position;
+    }
+  }
+}
+
 void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int SD_scaling_flag)
 {
   /* 1au=2.4189*10^-2 fs, 1fs=41.341105 au */
@@ -346,8 +357,6 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
   int myid;
   char buf[fp_bsize];          /* setvbuf */
   char fileE[YOUSO10];
-  char file_name[YOUSO10];
-  FILE *fp;
 
   /* MPI */
   MPI_Comm_rank(mpi_comm_level1,&myid);
@@ -355,27 +364,7 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
   MD_Opt_OK = 0;
   Wscale = unified_atomic_mass_unit/electron_mass;
 
-  /******************************************
-              read *.rst4gopt.SD1
-  ******************************************/
-
-  if (SuccessReadingfiles){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.SD1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"rb")) != NULL){
-
-      fread(&Correct_Position_flag, sizeof(int), 1, fp);
-      fread(&SD_scaling,      sizeof(double), 1, fp);
-      fread(&SD_scaling_user, sizeof(double), 1, fp);
-      fread(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
+  geometry_checkpoint(dynamics,myid,"SD1",OPENMX_IO_GEO_SD,0);
 
   /****************************************************
    find the maximum value of force 
@@ -410,7 +399,7 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
   }
 
   /****************************************************
-   set up SD_scaling
+   set up dynamics->optimizer.scaling
   ****************************************************/
 
   dt = 41.3411*2.0;
@@ -423,33 +412,33 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
 
   if (iter==1 || SD_scaling_flag==0){
 
-    SD_scaling_user = Max_Force/BohrR/1.5;
-    SD_scaling = SD_scaling_user/(Max_Force+1.0e-10);
+    dynamics->optimizer.user_step = Max_Force/BohrR/1.5;
+    dynamics->optimizer.scaling = dynamics->optimizer.user_step/(Max_Force+1.0e-10);
 
-    if (SD_max<SD_scaling) SD_scaling = SD_max;
-    if (SD_scaling<SD_min) SD_scaling = SD_min;
+    if (SD_max<dynamics->optimizer.scaling) dynamics->optimizer.scaling = SD_max;
+    if (dynamics->optimizer.scaling<SD_min) dynamics->optimizer.scaling = SD_min;
   }
 
   else{
 
-    if (Past_Utot[1]<thermo->total){
-      SD_scaling = SD_scaling/2.0;
+    if (dynamics->optimizer.energy[1]<thermo->total){
+      dynamics->optimizer.scaling = dynamics->optimizer.scaling/2.0;
     }
-    else if (Past_Utot[1]<Past_Utot[2] && thermo->total<Past_Utot[1] && iter%4==1){
-      SD_scaling = SD_scaling*2.5;
+    else if (dynamics->optimizer.energy[1]<dynamics->optimizer.energy[2] && thermo->total<dynamics->optimizer.energy[1] && iter%4==1){
+      dynamics->optimizer.scaling = dynamics->optimizer.scaling*2.5;
     }
 
-    if (SD_max<SD_scaling) SD_scaling = SD_max;
-    if (SD_scaling<SD_min) SD_scaling = SD_min;
+    if (SD_max<dynamics->optimizer.scaling) dynamics->optimizer.scaling = SD_max;
+    if (dynamics->optimizer.scaling<SD_min) dynamics->optimizer.scaling = SD_min;
 
-    Past_Utot[5] = Past_Utot[4];
-    Past_Utot[4] = Past_Utot[3];
-    Past_Utot[3] = Past_Utot[2];
-    Past_Utot[2] = Past_Utot[1];
-    Past_Utot[1] = thermo->total;
+    dynamics->optimizer.energy[5] = dynamics->optimizer.energy[4];
+    dynamics->optimizer.energy[4] = dynamics->optimizer.energy[3];
+    dynamics->optimizer.energy[3] = dynamics->optimizer.energy[2];
+    dynamics->optimizer.energy[2] = dynamics->optimizer.energy[1];
+    dynamics->optimizer.energy[1] = thermo->total;
   }
   
-  if (myid==Host_ID && 0<level_stdout) printf("<Steepest_Descent>  SD_scaling=%15.12f\n",SD_scaling);
+  if (myid==Host_ID && 0<level_stdout) printf("<Steepest_Descent>  SD_scaling=%15.12f\n",dynamics->optimizer.scaling);
 
   /****************************************************
    write informatins to *.ene
@@ -468,8 +457,8 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
   if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
 
     /* avoid too large movement */
-    if ( Criterion_Max_Step<(Max_Force*SD_scaling) )
-      scale = Criterion_Max_Step/(Max_Force*SD_scaling);
+    if ( Criterion_Max_Step<(Max_Force*dynamics->optimizer.scaling) )
+      scale = Criterion_Max_Step/(Max_Force*dynamics->optimizer.scaling);
     else 
       scale = 1.0; 
 
@@ -479,7 +468,7 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
       const int Gc_AN = M2G[Mc_AN];
       for (int j=1; j<=3; j++){
 	if (atom_Fixed_XYZ[Gc_AN][j]==0){
-	  Gxyz[Gc_AN][j] = Gxyz[Gc_AN][j] - scale*SD_scaling*Gxyz[Gc_AN][16+j];
+	  Gxyz[Gc_AN][j] = Gxyz[Gc_AN][j] - scale*dynamics->optimizer.scaling*Gxyz[Gc_AN][16+j];
 	}
       }
     }
@@ -524,10 +513,10 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
 
       setvbuf(fp_SD,buf,_IOFBF,fp_bsize);  /* setvbuf */
 
-      if ( Criterion_Max_Step<(Max_Force*SD_scaling) )
+      if ( Criterion_Max_Step<(Max_Force*dynamics->optimizer.scaling) )
 	MaxStep = Criterion_Max_Step;
       else 
-	MaxStep = SD_scaling*Max_Force;
+	MaxStep = dynamics->optimizer.scaling*Max_Force;
 
       if (header_flag==1){
 
@@ -543,7 +532,7 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
       }
 
       fprintf(fp_SD,"  %3d  %15.8f  %15.8f  %15.8f  %15.8f\n",
-              iter,SD_scaling,Max_Force,MaxStep*BohrR, thermo->total);
+              iter,dynamics->optimizer.scaling,Max_Force,MaxStep*BohrR, thermo->total);
 
       fclose(fp_SD);
     }
@@ -584,27 +573,7 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
 
   } /* if (myid==Host_ID) */
 
-  /******************************************
-              save *.rst4gopt.SD1 
-  ******************************************/
-
-  if (myid==Host_ID){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.SD1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"wb")) != NULL){
-
-      fwrite(&Correct_Position_flag, sizeof(int), 1, fp);
-      fwrite(&SD_scaling,      sizeof(double), 1, fp);
-      fwrite(&SD_scaling_user, sizeof(double), 1, fp);
-      fwrite(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
+  geometry_checkpoint(dynamics,myid,"SD1",OPENMX_IO_GEO_SD,1);
 
 }
 
@@ -629,8 +598,6 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
   int myid;
   char buf[fp_bsize];          /* setvbuf */
   char fileE[YOUSO10];
-  char file_name[YOUSO10];
-  FILE *fp;
 
   /* MPI */
   MPI_Comm_rank(mpi_comm_level1,&myid);
@@ -638,27 +605,7 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
   MD_Opt_OK = 0;
   Wscale = unified_atomic_mass_unit/electron_mass;
 
-  /******************************************
-              read *.rst4gopt.SD1
-  ******************************************/
-
-  if (SuccessReadingfiles){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.SD1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"rb")) != NULL){
-
-      fread(&Correct_Position_flag, sizeof(int), 1, fp);
-      fread(&SD_scaling,      sizeof(double), 1, fp);
-      fread(&SD_scaling_user, sizeof(double), 1, fp);
-      fread(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
+  geometry_checkpoint(dynamics,myid,"SD1",OPENMX_IO_GEO_SD,0);
 
   /****************************************************
      calculate the inverse of a matrix consisiting 
@@ -821,7 +768,7 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
   }
 
   /****************************************************
-   set up SD_scaling
+   set up dynamics->optimizer.scaling
   ****************************************************/
 
   dt = 41.3411*2.0;
@@ -831,32 +778,32 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
 
   if (iter==1 || SD_scaling_flag==0){
 
-    SD_scaling_user = Max_Gradient/BohrR/1.5;
-    SD_scaling = SD_scaling_user/(Max_Gradient+1.0e-10);
+    dynamics->optimizer.user_step = Max_Gradient/BohrR/1.5;
+    dynamics->optimizer.scaling = dynamics->optimizer.user_step/(Max_Gradient+1.0e-10);
 
-    if (SD_max<SD_scaling) SD_scaling = SD_max;
-    if (SD_scaling<SD_min) SD_scaling = SD_min;
+    if (SD_max<dynamics->optimizer.scaling) dynamics->optimizer.scaling = SD_max;
+    if (dynamics->optimizer.scaling<SD_min) dynamics->optimizer.scaling = SD_min;
   }
 
   else{
-    if (Past_Utot[1]<(thermo->total+thermo->pressure_volume) && iter%3==1){
-      SD_scaling = SD_scaling/5.0;
+    if (dynamics->optimizer.energy[1]<(thermo->total+thermo->pressure_volume) && iter%3==1){
+      dynamics->optimizer.scaling = dynamics->optimizer.scaling/5.0;
     }
-    else if (Past_Utot[1]<Past_Utot[2] && (thermo->total+thermo->pressure_volume)<Past_Utot[1] && iter%4==1){
-      SD_scaling = SD_scaling*2.5;
+    else if (dynamics->optimizer.energy[1]<dynamics->optimizer.energy[2] && (thermo->total+thermo->pressure_volume)<dynamics->optimizer.energy[1] && iter%4==1){
+      dynamics->optimizer.scaling = dynamics->optimizer.scaling*2.5;
     }
 
-    if (SD_max<SD_scaling) SD_scaling = SD_max;
-    if (SD_scaling<SD_min) SD_scaling = SD_min;
+    if (SD_max<dynamics->optimizer.scaling) dynamics->optimizer.scaling = SD_max;
+    if (dynamics->optimizer.scaling<SD_min) dynamics->optimizer.scaling = SD_min;
 
-    Past_Utot[5] = Past_Utot[4];
-    Past_Utot[4] = Past_Utot[3];
-    Past_Utot[3] = Past_Utot[2];
-    Past_Utot[2] = Past_Utot[1];
-    Past_Utot[1] = thermo->total + thermo->pressure_volume;
+    dynamics->optimizer.energy[5] = dynamics->optimizer.energy[4];
+    dynamics->optimizer.energy[4] = dynamics->optimizer.energy[3];
+    dynamics->optimizer.energy[3] = dynamics->optimizer.energy[2];
+    dynamics->optimizer.energy[2] = dynamics->optimizer.energy[1];
+    dynamics->optimizer.energy[1] = thermo->total + thermo->pressure_volume;
   }
   
-  if (myid==Host_ID && 0<level_stdout) printf("<Steepest_Descent>  SD_scaling=%15.12f\n",SD_scaling);
+  if (myid==Host_ID && 0<level_stdout) printf("<Steepest_Descent>  SD_scaling=%15.12f\n",dynamics->optimizer.scaling);
 
   /****************************************************
    write informatins to *.ene
@@ -875,8 +822,8 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
   if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
 
     /* avoid too large movement */
-    if ( Criterion_Max_Step<(Max_Gradient*SD_scaling) )
-      scale = Criterion_Max_Step/(Max_Gradient*SD_scaling);
+    if ( Criterion_Max_Step<(Max_Gradient*dynamics->optimizer.scaling) )
+      scale = Criterion_Max_Step/(Max_Gradient*dynamics->optimizer.scaling);
     else 
       scale = 1.0; 
 
@@ -892,7 +839,7 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
       for (i=1; i<=3; i++){
 	for (j=1; j<=3; j++){
 	  if (Cell_Fixed_XYZ[i][j]==0){
-	    tv[i][j] = tv[i][j] - scale*SD_scaling*dE_da[i][j];
+	    tv[i][j] = tv[i][j] - scale*dynamics->optimizer.scaling*dE_da[i][j];
 	  }
 	}
       }
@@ -916,9 +863,9 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
 
           sum = sum/sqrt(tv[i][1]*tv[i][1]+tv[i][2]*tv[i][2]+tv[i][3]*tv[i][3]);
 
-          tv[i][1] = tv[i][1] - scale*SD_scaling*sum*tv[i][1];
-          tv[i][2] = tv[i][2] - scale*SD_scaling*sum*tv[i][2];
-          tv[i][3] = tv[i][3] - scale*SD_scaling*sum*tv[i][3];
+          tv[i][1] = tv[i][1] - scale*dynamics->optimizer.scaling*sum*tv[i][1];
+          tv[i][2] = tv[i][2] - scale*dynamics->optimizer.scaling*sum*tv[i][2];
+          tv[i][3] = tv[i][3] - scale*dynamics->optimizer.scaling*sum*tv[i][3];
 	}
       }
     }
@@ -938,9 +885,9 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
 	}
 	sum = sum/sqrt(tv[i][1]*tv[i][1]+tv[i][2]*tv[i][2]+tv[i][3]*tv[i][3]);
 
-        tv[i][1] = tv[i][1] - scale*SD_scaling*sum*tv[i][1];
-        tv[i][2] = tv[i][2] - scale*SD_scaling*sum*tv[i][2];
-        tv[i][3] = tv[i][3] - scale*SD_scaling*sum*tv[i][3];
+        tv[i][1] = tv[i][1] - scale*dynamics->optimizer.scaling*sum*tv[i][1];
+        tv[i][2] = tv[i][2] - scale*dynamics->optimizer.scaling*sum*tv[i][2];
+        tv[i][3] = tv[i][3] - scale*dynamics->optimizer.scaling*sum*tv[i][3];
       }
 
       for (i=1; i<=3; i++){
@@ -975,9 +922,9 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
 	}
 	sum = sum/sqrt(tv[i][1]*tv[i][1]+tv[i][2]*tv[i][2]+tv[i][3]*tv[i][3]);
 
-        tv[i][1] = tv[i][1] - scale*SD_scaling*sum*tv[i][1];
-        tv[i][2] = tv[i][2] - scale*SD_scaling*sum*tv[i][2];
-        tv[i][3] = tv[i][3] - scale*SD_scaling*sum*tv[i][3];
+        tv[i][1] = tv[i][1] - scale*dynamics->optimizer.scaling*sum*tv[i][1];
+        tv[i][2] = tv[i][2] - scale*dynamics->optimizer.scaling*sum*tv[i][2];
+        tv[i][3] = tv[i][3] - scale*dynamics->optimizer.scaling*sum*tv[i][3];
       }
 
       for (i=1; i<=3; i++){
@@ -1025,7 +972,7 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
       for (i=1; i<=3; i++){
 	for (j=1; j<=3; j++){
 	  if (Cell_Fixed_XYZ[i][j]==0){
-	    tv[i][j] = tv[i][j] - scale*SD_scaling*dE_da[i][j];
+	    tv[i][j] = tv[i][j] - scale*dynamics->optimizer.scaling*dE_da[i][j];
 	  }
 	}
       }
@@ -1044,7 +991,7 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
                          + Cell_Gxyz[Gc_AN][2]*tv[2][j]
                          + Cell_Gxyz[Gc_AN][3]*tv[3][j] + Grid_Origin[j];
           if (relax_atoms && atom_Fixed_XYZ[Gc_AN][j]==0)
-            Gxyz[Gc_AN][j] -= 0.2*scale*SD_scaling*Gxyz[Gc_AN][16+j];
+            Gxyz[Gc_AN][j] -= 0.2*scale*dynamics->optimizer.scaling*Gxyz[Gc_AN][16+j];
         }
       }
     }
@@ -1101,10 +1048,10 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
 
       setvbuf(fp_SD,buf,_IOFBF,fp_bsize);  /* setvbuf */
 
-      if ( Criterion_Max_Step<(Max_Gradient*SD_scaling) )
+      if ( Criterion_Max_Step<(Max_Gradient*dynamics->optimizer.scaling) )
 	MaxStep = Criterion_Max_Step;
       else 
-	MaxStep = SD_scaling*Max_Gradient;
+	MaxStep = dynamics->optimizer.scaling*Max_Gradient;
 
       if (header_flag==1){
 
@@ -1119,7 +1066,7 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
         fprintf(fp_SD,"                           (Hartree/Bohr)        (Ang)         (Hartree)        (Hartree)        (Ang^3)\n\n");
       }
       fprintf(fp_SD,"  %3d  %15.8f  %15.8f  %15.8f  %15.8f  %15.8f  %15.8f\n",
-              iter,SD_scaling,Max_Gradient,MaxStep*BohrR, thermo->total, thermo->total+thermo->pressure_volume,Cell_Volume*0.14818474347690476628);
+              iter,dynamics->optimizer.scaling,Max_Gradient,MaxStep*BohrR, thermo->total, thermo->total+thermo->pressure_volume,Cell_Volume*0.14818474347690476628);
       fclose(fp_SD);
     }
     else
@@ -1174,27 +1121,7 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
 
   } /* if (myid==Host_ID) */
 
-  /******************************************
-              save *.rst4gopt.SD1 
-  ******************************************/
-
-  if (myid==Host_ID){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.SD1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"wb")) != NULL){
-
-      fwrite(&Correct_Position_flag, sizeof(int), 1, fp);
-      fwrite(&SD_scaling,      sizeof(double), 1, fp);
-      fwrite(&SD_scaling_user, sizeof(double), 1, fp);
-      fwrite(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
+  geometry_checkpoint(dynamics,myid,"SD1",OPENMX_IO_GEO_SD,1);
 
 }
 
@@ -1232,55 +1159,9 @@ void Cell_Opt_RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *ch
 {
   int i,j,k,diis_iter;
   double dE_da[4][4],detA,itv[4][4],sum;
-  double sMD_TimeStep;
-  static int local_iter=1;
-  static int SD_iter=0,GDIIS_iter=0;
-  static int flag=0;
-  static int Every_iter;
-  char file_name[YOUSO10];
-  FILE *fp;
-  int tmp_array[10];
-  int everyiter,buf_iter;
   int myid;
-
   MPI_Comm_rank(mpi_comm_level1,&myid);
-
-  /******************************************
-              read *.rst4gopt.RF1
-  ******************************************/
-
-  if (SuccessReadingfiles){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.RF1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"rb")) != NULL){
-
-      fread(tmp_array, sizeof(int), 6, fp);
-
-      local_iter            = tmp_array[0];
-      SD_iter               = tmp_array[1];
-      GDIIS_iter            = tmp_array[2];
-      flag                  = tmp_array[3];
-      Every_iter            = tmp_array[4];
-      Correct_Position_flag = tmp_array[5];
- 
-      fread(&SD_scaling,      sizeof(double), 1, fp);
-      fread(&SD_scaling_user, sizeof(double), 1, fp);
-      fread(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
-
-  /****************************************************
-     calculate the inverse of a matrix consisiting 
-     of the cell vectors
-     and
-     calculate dE_da   
-  ****************************************************/
+  geometry_checkpoint(dynamics,myid,"RF1",OPENMX_IO_GEO_SEQUENCE,0);
 
   detA = tv[1][1]*tv[2][2]*tv[3][3]+tv[2][1]*tv[3][2]*tv[1][3]+tv[3][1]*tv[1][2]*tv[2][3]
         -tv[1][1]*tv[3][2]*tv[2][3]-tv[3][1]*tv[2][2]*tv[1][3]-tv[2][1]*tv[1][2]*tv[3][3];
@@ -1316,809 +1197,57 @@ void Cell_Opt_RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *ch
     }
   }
 
-  /* set parameters */
-
-  Every_iter = OptEveryDIIS;
-
-  if (iter<M_GDIIS_HISTORY)
-    diis_iter = iter;
-  else   
-    diis_iter = M_GDIIS_HISTORY;
-
-  /* increament of iter */
-
-  if (iter<OptStartDIIS){
-    flag = 0;     
-  }
-
-  else if (iter==OptStartDIIS){
-    flag = 1;     
-    GDIIS_iter++;
-  }
-
-  else if (flag==0){
-    SD_iter++; 
-  }  
-  else if (flag==1){
-    GDIIS_iter++;
-  }
-
-  /* SD */
-
-  if (flag==0){
-
-    if (SD_iter==1)
-      Cell_Opt_SD(chemical, dynamics, thermo, energies, components, iter,0);
-    else 
-      Cell_Opt_SD(chemical, dynamics, thermo, energies, components, iter,1);
-
+  const OpenMXGeometryStep step=openmx_core_geometry_step(&dynamics->optimizer,
+      iter,OptStartDIIS,dynamics->optimization_period);
+  diis_iter=iter<M_GDIIS_HISTORY ? iter : M_GDIIS_HISTORY;
+  if (!step.accelerated) {
+    Cell_Opt_SD(chemical,dynamics,thermo,energies,components,iter,step.reuse_scaling);
     Update_Cell_Opt_History(diis_iter,3,dE_da);
-
-    /* initialize local_iter */
-
-    local_iter = 1;
-
+  } else if (cellopt_switch>=5 && cellopt_switch<=7) {
+    RFC5(geometry,chemical,dynamics,thermo,energies,components,step.local_iteration,iter,dE_da,itv);
+  } else {
+    if (myid==Host_ID) fprintf(stderr,"Unsupported cell optimizer\n");
+    MPI_Abort(mpi_comm_level1,1);
+    return;
   }
-
-  /* RFC */
-
-  else {
- 
-    if (   cellopt_switch==5 
-        || cellopt_switch==6 
-        || cellopt_switch==7 ){
-
-       RFC5(geometry, chemical, dynamics, thermo, energies, components, local_iter,iter,dE_da,itv);
-
-    }
-    else {
-
-      if (myid==Host_ID){
-        printf("The optimizer is not supported.\n");
-      }
-
-      MPI_Finalize();
-      exit(1);
-    }
-
-    local_iter++;
-  }
-
-  /* check the number of iterations */
-
-  if (Every_iter<=SD_iter){
-    flag = 1;
-    SD_iter = 0;
-    GDIIS_iter = 0;
-  }
-  
-  else if (Every_iter<=GDIIS_iter){
-    flag = 0;
-    SD_iter = 0;
-    GDIIS_iter = 0;
-  }
-  
-  /******************************************
-              save *.rst4gopt.RF1 
-  ******************************************/
-
-  if (myid==Host_ID){
-  
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.RF1",filepath,filename,filename);
-  
-    if ((fp = fopen(file_name,"wb")) != NULL){
-  
-      tmp_array[0] = local_iter;
-      tmp_array[1] = SD_iter;
-      tmp_array[2] = GDIIS_iter;
-      tmp_array[3] = flag;
-      tmp_array[4] = Every_iter;
-      tmp_array[5] = Correct_Position_flag;
-   
-      fwrite(tmp_array, sizeof(int), 6, fp);
-  
-      fwrite(&SD_scaling,      sizeof(double), 1, fp);
-      fwrite(&SD_scaling_user, sizeof(double), 1, fp);
-      fwrite(&Past_Utot,       sizeof(double), 10, fp);
-  
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
-
+  geometry_checkpoint(dynamics,myid,"RF1",OPENMX_IO_GEO_SEQUENCE,1);
 }
 
-
-
-
-/*BEGIN hmweng*/
-void Geometry_Opt_RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter)
+static void Geometry_Opt_DIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int method)
 {
-  int i,iatom,k,diis_iter;
-  double sMD_TimeStep;
-  static int local_iter=1;
-  static int SD_iter=0,GDIIS_iter=0;
-  static int flag=0;
-  static int Every_iter;
-  char file_name[YOUSO10];
-  FILE *fp;
-  int tmp_array[10];
-  int everyiter,buf_iter;
-  int numprocs,myid,ID;  
-
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
+  int rank;
+  MPI_Comm_rank(mpi_comm_level1,&rank);
   MPI_Barrier(mpi_comm_level1);
+  const char *suffix = method==4 ? "EF1" : method==5 ? "BFGS1" : method==6 ? "RF1" : "DIIS1";
+  geometry_checkpoint(dynamics,rank,suffix,OPENMX_IO_GEO_SEQUENCE,0);
+  const OpenMXGeometryStep step=openmx_core_geometry_step(&dynamics->optimizer,
+      iter,OptStartDIIS,dynamics->optimization_period);
 
-  /******************************************
-              read *.rst4gopt.RF1
-  ******************************************/
-
-  if (SuccessReadingfiles){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.RF1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"rb")) != NULL){
-
-      fread(tmp_array, sizeof(int), 6, fp);
-
-      local_iter            = tmp_array[0];
-      SD_iter               = tmp_array[1];
-      GDIIS_iter            = tmp_array[2];
-      flag                  = tmp_array[3];
-      Every_iter            = tmp_array[4];
-      Correct_Position_flag = tmp_array[5];
- 
-      fread(&SD_scaling,      sizeof(double), 1, fp);
-      fread(&SD_scaling_user, sizeof(double), 1, fp);
-      fread(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
-
-  /* set parameters */
-
-  Every_iter = OptEveryDIIS;
-
-  if (iter<M_GDIIS_HISTORY)
-    diis_iter = iter;
-  else   
-    diis_iter = M_GDIIS_HISTORY;
-
-  /* increament of iter */
-
-  if (iter<OptStartDIIS){
-    flag = 0;     
-  }
-
-  else if (iter==OptStartDIIS){
-    flag = 1;     
-    GDIIS_iter++;
-  }
-
-  else if (flag==0){
-    SD_iter++; 
-  }  
-  else if (flag==1){
-    GDIIS_iter++;
-  }
-
-  /* SD */
-
-  if (flag==0){
-
-    if (SD_iter==1)
-      Steepest_Descent(geometry, chemical, dynamics, thermo, energies, components, iter,0);
-    else 
-      Steepest_Descent(geometry, chemical, dynamics, thermo, energies, components, iter,1);
-
-    /* shift one */
-
-    for (i=(diis_iter-2); 0<=i; i--) {
-      for (iatom=1; iatom<=atomnum; iatom++) {
-	for (k=1; k<=3; k++) {
-	  GxyzHistoryIn[i+1][iatom][k] = GxyzHistoryIn[i][iatom][k];
-	  GxyzHistoryR[i+1][iatom][k]  = GxyzHistoryR[i][iatom][k];
-	}
+  if (!step.accelerated) {
+    Steepest_Descent(geometry,chemical,dynamics,thermo,energies,components,iter,step.reuse_scaling);
+    const int count=iter<M_GDIIS_HISTORY ? iter : M_GDIIS_HISTORY;
+#pragma omp parallel for schedule(static) if(atomnum>=128)
+    for (int atom=1; atom<=atomnum; ++atom) {
+      for (int h=count-2; h>=0; --h) {
+        memcpy(GxyzHistoryIn[h+1][atom]+1,GxyzHistoryIn[h][atom]+1,3*sizeof(double));
+        memcpy(GxyzHistoryR[h+1][atom]+1,GxyzHistoryR[h][atom]+1,3*sizeof(double));
+      }
+      for (int k=1; k<=3; ++k) {
+        GxyzHistoryIn[0][atom][k]=Gxyz[atom][k];
+        GxyzHistoryR[0][atom][k]=atom_Fixed_XYZ[atom][k]==0 ? Gxyz[atom][16+k] : 0.0;
       }
     }
-
-    /* add GxyzHistoryIn and GxyzHisotryR */
-
-    for (iatom=1; iatom<=atomnum; iatom++) {
-      for (k=1; k<=3; k++) {
-        if (atom_Fixed_XYZ[iatom][k]==0){
-	  GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	  GxyzHistoryR[0][iatom][k]  = Gxyz[iatom][16+k];
-	}
-        else{
-	  GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	  GxyzHistoryR[0][iatom][k]  = 0.0;
-        }
-      }
-    }
-
-    /* initialize local_iter */
-
-    local_iter = 1;
-
-  }
-
-  /* GDIIS */
-
-  else {
-
-    RF(geometry, chemical, dynamics, thermo, energies, components, local_iter,iter);
-    local_iter++;
-  }
-
-  /* check the number of iterations */
-
-  if (Every_iter<=SD_iter){
-    flag = 1;
-    SD_iter = 0;
-    GDIIS_iter = 0;
-  }
-
-  else if (Every_iter<=GDIIS_iter){
-    flag = 0;
-    SD_iter = 0;
-    GDIIS_iter = 0;
-  }
-
-  /******************************************
-              save *.rst4gopt.RF1 
-  ******************************************/
-
-  if (myid==Host_ID){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.RF1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"wb")) != NULL){
-
-      tmp_array[0] = local_iter;
-      tmp_array[1] = SD_iter;
-      tmp_array[2] = GDIIS_iter;
-      tmp_array[3] = flag;
-      tmp_array[4] = Every_iter;
-      tmp_array[5] = Correct_Position_flag;
- 
-      fwrite(tmp_array, sizeof(int), 6, fp);
-
-      fwrite(&SD_scaling,      sizeof(double), 1, fp);
-      fwrite(&SD_scaling_user, sizeof(double), 1, fp);
-      fwrite(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
+  } else {
+    const int local=step.local_iteration;
+    switch (method) {
+      case 4: GDIIS_EF(geometry,chemical,dynamics,thermo,energies,components,local,iter); break;
+      case 5: GDIIS_BFGS(geometry,chemical,dynamics,thermo,energies,components,local,iter); break;
+      case 6: RF(geometry,chemical,dynamics,thermo,energies,components,local,iter); break;
+      case 7: GDIIS(geometry,chemical,dynamics,thermo,energies,components,local,iter); break;
     }
   }
-
+  geometry_checkpoint(dynamics,rank,suffix,OPENMX_IO_GEO_SEQUENCE,1);
 }
-/*END hmweng */
-
-
-void Geometry_Opt_DIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter)
-{
-  int i,iatom,k,diis_iter;
-  double sMD_TimeStep;
-  static int local_iter=1;
-  static int SD_iter=0,GDIIS_iter=0;
-  static int flag=0;
-  static int Every_iter;
-  char file_name[YOUSO10];
-  FILE *fp;
-  int tmp_array[10];
-  int everyiter,buf_iter;
-  int numprocs,myid,ID;  
-
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-  MPI_Barrier(mpi_comm_level1);
-
-  /******************************************
-              read *.rst4gopt.DIIS1
-  ******************************************/
-
-  if (SuccessReadingfiles){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.DIIS1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"rb")) != NULL){
-
-      fread(tmp_array, sizeof(int), 6, fp);
-
-      local_iter            = tmp_array[0];
-      SD_iter               = tmp_array[1];
-      GDIIS_iter            = tmp_array[2];
-      flag                  = tmp_array[3];
-      Every_iter            = tmp_array[4];
-      Correct_Position_flag = tmp_array[5];
- 
-      fread(&SD_scaling,      sizeof(double), 1, fp);
-      fread(&SD_scaling_user, sizeof(double), 1, fp);
-      fread(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
-
-  /* set parameters */
-
-  Every_iter = OptEveryDIIS;
-
-  if (iter<M_GDIIS_HISTORY)
-    diis_iter = iter;
-  else   
-    diis_iter = M_GDIIS_HISTORY;
-
-  /* increament of iter */
-
-  if (iter<OptStartDIIS){
-    flag = 0;     
-  }
-
-  else if (iter==OptStartDIIS){
-    flag = 1;     
-    GDIIS_iter++;
-  }
-
-  else if (flag==0){
-    SD_iter++; 
-  }  
-  else if (flag==1){
-    GDIIS_iter++;
-  }
-
-  /* SD */
-
-  if (flag==0){
-
-    if (SD_iter==1)
-      Steepest_Descent(geometry, chemical, dynamics, thermo, energies, components, iter,0);
-    else 
-      Steepest_Descent(geometry, chemical, dynamics, thermo, energies, components, iter,1);
-
-    /* shift one */
-
-    for (i=(diis_iter-2); 0<=i; i--) {
-      for (iatom=1; iatom<=atomnum; iatom++) {
-	for (k=1; k<=3; k++) {
-	  GxyzHistoryIn[i+1][iatom][k] = GxyzHistoryIn[i][iatom][k];
-	  GxyzHistoryR[i+1][iatom][k]  = GxyzHistoryR[i][iatom][k];
-	}
-      }
-    }
-
-    /* add GxyzHistoryIn and GxyzHisotryR */
-
-    for (iatom=1; iatom<=atomnum; iatom++) {
-      for (k=1; k<=3; k++) {
-        if (atom_Fixed_XYZ[iatom][k]==0){
-	  GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	  GxyzHistoryR[0][iatom][k]  = Gxyz[iatom][16+k];
-	}
-        else{
-	  GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	  GxyzHistoryR[0][iatom][k]  = 0.0;
-        }
-      }
-    }
-
-    /* initialize local_iter */
-
-    local_iter = 1;
-
-  }
-
-  /* GDIIS */
-
-  else {
-
-    GDIIS(geometry, chemical, dynamics, thermo, energies, components, local_iter,iter);
-    local_iter++;
-  }
-
-  /* check the number of iterations */
-
-  if (Every_iter<=SD_iter){
-    flag = 1;
-    SD_iter = 0;
-    GDIIS_iter = 0;
-  }
-
-  else if (Every_iter<=GDIIS_iter){
-    flag = 0;
-    SD_iter = 0;
-    GDIIS_iter = 0;
-  }
-
-  /******************************************
-              save *.rst4gopt.DIIS1 
-  ******************************************/
-
-  if (myid==Host_ID){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.DIIS1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"wb")) != NULL){
-
-      tmp_array[0] = local_iter;
-      tmp_array[1] = SD_iter;
-      tmp_array[2] = GDIIS_iter;
-      tmp_array[3] = flag;
-      tmp_array[4] = Every_iter;
-      tmp_array[5] = Correct_Position_flag;
- 
-      fwrite(tmp_array, sizeof(int), 6, fp);
-
-      fwrite(&SD_scaling,      sizeof(double), 1, fp);
-      fwrite(&SD_scaling_user, sizeof(double), 1, fp);
-      fwrite(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
-
-}
-
-
-
-
-void Geometry_Opt_DIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter)
-{
-  int i,iatom,k,diis_iter;
-  double sMD_TimeStep;
-  static int local_iter=1;
-  static int SD_iter=0,GDIIS_iter=0;
-  static int flag=0;
-  static int Every_iter;
-  char file_name[YOUSO10];
-  FILE *fp;
-  int tmp_array[10];
-  int everyiter,buf_iter;
-  int numprocs,myid,ID;  
-
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-  MPI_Barrier(mpi_comm_level1);
-
-  /******************************************
-              read *.rst4gopt.BFGS1
-  ******************************************/
-
-  if (SuccessReadingfiles){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.BFGS1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"rb")) != NULL){
-
-      fread(tmp_array, sizeof(int), 6, fp);
-
-      local_iter            = tmp_array[0];
-      SD_iter               = tmp_array[1];
-      GDIIS_iter            = tmp_array[2];
-      flag                  = tmp_array[3];
-      Every_iter            = tmp_array[4];
-      Correct_Position_flag = tmp_array[5];
- 
-      fread(&SD_scaling,      sizeof(double), 1, fp);
-      fread(&SD_scaling_user, sizeof(double), 1, fp);
-      fread(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
-
-  /* set parameters */
-
-  Every_iter = OptEveryDIIS;
-
-  if (iter<M_GDIIS_HISTORY)
-    diis_iter = iter;
-  else   
-    diis_iter = M_GDIIS_HISTORY;
-
-  /* increament of iter */
-
-  if (iter<OptStartDIIS){
-    flag = 0;     
-  }
-
-  else if (iter==OptStartDIIS){
-    flag = 1;     
-    GDIIS_iter++;
-  }
-
-  else if (flag==0){
-    SD_iter++; 
-  }  
-  else if (flag==1){
-    GDIIS_iter++;
-  }
-
-  /* SD */
-
-  if (flag==0){
-
-    if (SD_iter==1)
-      Steepest_Descent(geometry, chemical, dynamics, thermo, energies, components, iter,0);
-    else 
-      Steepest_Descent(geometry, chemical, dynamics, thermo, energies, components, iter,1);
-
-    /* shift one */
-
-    for (i=(diis_iter-2); 0<=i; i--) {
-      for (iatom=1; iatom<=atomnum; iatom++) {
-	for (k=1; k<=3; k++) {
-	  GxyzHistoryIn[i+1][iatom][k] = GxyzHistoryIn[i][iatom][k];
-	  GxyzHistoryR[i+1][iatom][k]  = GxyzHistoryR[i][iatom][k];
-	}
-      }
-    }
-
-    /* add GxyzHistoryIn and GxyzHisotryR */
-
-    for (iatom=1; iatom<=atomnum; iatom++) {
-      for (k=1; k<=3; k++) {
-        if (atom_Fixed_XYZ[iatom][k]==0){
-	  GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	  GxyzHistoryR[0][iatom][k]  = Gxyz[iatom][16+k];
-	}
-        else{
-	  GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	  GxyzHistoryR[0][iatom][k]  = 0.0;
-        }
-      }
-    }
-
-    /* initialize local_iter */
-
-    local_iter = 1;
-
-  }
-
-  /* GDIIS */
-
-  else {
-    GDIIS_BFGS(geometry, chemical, dynamics, thermo, energies, components, local_iter,iter);
-    local_iter++;
-  }
-
-  /* check the number of iterations */
-
-  if (Every_iter<=SD_iter){
-    flag = 1;
-    SD_iter = 0;
-    GDIIS_iter = 0;
-  }
-
-  else if (Every_iter<=GDIIS_iter){
-    flag = 0;
-    SD_iter = 0;
-    GDIIS_iter = 0;
-  }
-
-  /******************************************
-              save *.rst4gopt.BFGS1 
-  ******************************************/
-
-  if (myid==Host_ID){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.BFGS1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"wb")) != NULL){
-
-      tmp_array[0] = local_iter;
-      tmp_array[1] = SD_iter;
-      tmp_array[2] = GDIIS_iter;
-      tmp_array[3] = flag;
-      tmp_array[4] = Every_iter;
-      tmp_array[5] = Correct_Position_flag;
- 
-      fwrite(tmp_array, sizeof(int), 6, fp);
-
-      fwrite(&SD_scaling,      sizeof(double), 1, fp);
-      fwrite(&SD_scaling_user, sizeof(double), 1, fp);
-      fwrite(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
-}
-
-
-void Geometry_Opt_DIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter)
-{
-  int i,iatom,k,diis_iter;
-  double sMD_TimeStep;
-  static int local_iter=1;
-  static int SD_iter=0,GDIIS_iter=0;
-  static int flag=0;
-  static int Every_iter;
-  char file_name[YOUSO10];
-  FILE *fp;
-  int tmp_array[10];
-  int everyiter,buf_iter;
-  int numprocs,myid,ID;  
-
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-  MPI_Barrier(mpi_comm_level1);
-
-  /******************************************
-              read *.rst4gopt.EF1
-  ******************************************/
-
-  if (SuccessReadingfiles){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.EF1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"rb")) != NULL){
-
-      fread(tmp_array, sizeof(int), 6, fp);
-
-      local_iter            = tmp_array[0];
-      SD_iter               = tmp_array[1];
-      GDIIS_iter            = tmp_array[2];
-      flag                  = tmp_array[3];
-      Every_iter            = tmp_array[4];
-      Correct_Position_flag = tmp_array[5];
- 
-      fread(&SD_scaling,      sizeof(double), 1, fp);
-      fread(&SD_scaling_user, sizeof(double), 1, fp);
-      fread(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
-
-  /* set parameters */
-
-  Every_iter = OptEveryDIIS;
-
-  if (iter<M_GDIIS_HISTORY)
-    diis_iter = iter;
-  else   
-    diis_iter = M_GDIIS_HISTORY;
-
-  /* increament of iter */
-
-  if (iter<OptStartDIIS){
-    flag = 0;     
-  }
-
-  else if (iter==OptStartDIIS){
-    flag = 1;     
-    GDIIS_iter++;
-  }
-
-  else if (flag==0){
-    SD_iter++; 
-  }  
-  else if (flag==1){
-    GDIIS_iter++;
-  }
-
-  /* SD */
-
-  if (flag==0){
-
-    if (SD_iter==1)
-      Steepest_Descent(geometry, chemical, dynamics, thermo, energies, components, iter,0);
-    else 
-      Steepest_Descent(geometry, chemical, dynamics, thermo, energies, components, iter,1);
-
-    /* shift one */
-
-    for (i=(diis_iter-2); 0<=i; i--) {
-      for (iatom=1; iatom<=atomnum; iatom++) {
-	for (k=1; k<=3; k++) {
-	  GxyzHistoryIn[i+1][iatom][k] = GxyzHistoryIn[i][iatom][k];
-	  GxyzHistoryR[i+1][iatom][k]  = GxyzHistoryR[i][iatom][k];
-	}
-      }
-    }
-
-    /* add GxyzHistoryIn and GxyzHisotryR */
-
-    for (iatom=1; iatom<=atomnum; iatom++) {
-      for (k=1; k<=3; k++) {
-        if (atom_Fixed_XYZ[iatom][k]==0){
-	  GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	  GxyzHistoryR[0][iatom][k]  = Gxyz[iatom][16+k];
-	}
-        else{
-	  GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	  GxyzHistoryR[0][iatom][k]  = 0.0;
-        }
-      }
-    }
-
-    /* initialize local_iter */
-
-    local_iter = 1;
-
-  }
-
-  /* GDIIS */
-
-  else {
-
-    GDIIS_EF(geometry, chemical, dynamics, thermo, energies, components, local_iter,iter);
-    local_iter++;
-  }
-
-  /* check the number of iterations */
-
-  if (Every_iter<=SD_iter){
-    flag = 1;
-    SD_iter = 0;
-    GDIIS_iter = 0;
-  }
-
-  else if (Every_iter<=GDIIS_iter){
-    flag = 0;
-    SD_iter = 0;
-    GDIIS_iter = 0;
-  }
-
-  /******************************************
-              save *.rst4gopt.EF1 
-  ******************************************/
-
-  if (myid==Host_ID){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.EF1",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"wb")) != NULL){
-
-      tmp_array[0] = local_iter;
-      tmp_array[1] = SD_iter;
-      tmp_array[2] = GDIIS_iter;
-      tmp_array[3] = flag;
-      tmp_array[4] = Every_iter;
-      tmp_array[5] = Correct_Position_flag;
- 
-      fwrite(tmp_array, sizeof(int), 6, fp);
-
-      fwrite(&SD_scaling,      sizeof(double), 1, fp);
-      fwrite(&SD_scaling_user, sizeof(double), 1, fp);
-      fwrite(&Past_Utot,       sizeof(double), 10, fp);
-
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
-  
-}
-
-
 
 void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0)
 {
@@ -2127,7 +1256,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
   char *func_name="DIIS";
   double *A,*B,sumB;
   double mixing,force_Max;
-  static double sMD_TimeStep,dx_max=0.05; 
+  double sMD_TimeStep;
   double diff_dx,diff,Max_Step;
   int header_flag;
   INTEGER i,j,k,iatom;
@@ -2362,7 +1491,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
 
     if (2<=level_stdout){
 
-      printf("<%s> diff_x= %f , dE= %f\n",func_name, Max_Step, fabs(thermo->total-Past_Utot[1]) );
+      printf("<%s> diff_x= %f , dE= %f\n",func_name, Max_Step, fabs(thermo->total-dynamics->optimizer.energy[1]) );
 
       /* print atomic positions */
       printf("<%s> atomnum= %d\n",func_name,atomnum);
@@ -2377,10 +1506,10 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
 
   } /* if (MD_Opt_OK!=1 && iter!=MD_IterNumber) */
 
-  Past_Utot[1]=thermo->total;
+  dynamics->optimizer.energy[1]=thermo->total;
 
   Max_Force = force_Max;
-  SD_scaling_user = SD_scaling*Max_Force*0.2;
+  dynamics->optimizer.user_step = dynamics->optimizer.scaling*Max_Force*0.2;
 
 
   /*********************** end of "myid==Host_ID" **************************/
@@ -2439,7 +1568,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
       }
 
       fprintf(fp_SD,"  %3d  %15.8f  %15.8f  %15.8f  %15.8f\n",
-              iter0,SD_scaling,Max_Force,Max_Step*BohrR,thermo->total);
+              iter0,dynamics->optimizer.scaling,Max_Force,Max_Step*BohrR,thermo->total);
       fclose(fp_SD);
     }
     else{
@@ -2497,7 +1626,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
   double *A,*B,sumB;
   double mixing,force_Max;
   double itv[4][4];
-  static double sMD_TimeStep,dx_max=0.05; 
+  double sMD_TimeStep;
   double diff_dx;
   INTEGER i,j,k,iatom;
   int diis_iter;
@@ -2796,7 +1925,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
 
     if (2<=level_stdout){
 
-      printf("<%s> diff_x= %f , dE= %f\n",func_name, Max_Step, fabs(thermo->total-Past_Utot[1]) );
+      printf("<%s> diff_x= %f , dE= %f\n",func_name, Max_Step, fabs(thermo->total-dynamics->optimizer.energy[1]) );
 
       /* print atomic positions */
       printf("<%s> atomnum= %d\n",func_name,atomnum);
@@ -2809,10 +1938,10 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
       }   
     }
 
-    Past_Utot[1]=thermo->total;
+    dynamics->optimizer.energy[1]=thermo->total;
 
     Max_Force = force_Max;
-    SD_scaling_user = SD_scaling*Max_Force*0.2;
+    dynamics->optimizer.user_step = dynamics->optimizer.scaling*Max_Force*0.2;
   } /* if (MD_Opt_OK!=1 && iter!=MD_IterNumber) */
 
   /*********************** end of "myid==Host_ID" **************************/
@@ -2871,7 +2000,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
       }
 
       fprintf(fp_SD,"  %3d  %15.8f  %15.8f  %15.8f  %15.8f\n",
-              iter0,SD_scaling,Max_Force,Max_Step*BohrR,thermo->total);
+              iter0,dynamics->optimizer.scaling,Max_Force,Max_Step*BohrR,thermo->total);
       fclose(fp_SD);
     }
     else{
@@ -2927,7 +2056,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
   double *A,*B,sumB;
   double ntv[4][4];
   double mixing,force_Max,Max_Gradient;
-  static double sMD_TimeStep,dx_max=0.05; 
+  double sMD_TimeStep;
   double diff_dx;
   INTEGER i,j,k,iatom,icell;
   int diis_iter;
@@ -3302,7 +2431,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
 
     if (2<=level_stdout){
 
-      printf("<%s> diff_x= %f , dE= %f\n",func_name, Max_Step, fabs(thermo->total-Past_Utot[1]) );
+      printf("<%s> diff_x= %f , dE= %f\n",func_name, Max_Step, fabs(thermo->total-dynamics->optimizer.energy[1]) );
 
       /* print atomic positions */
       printf("<%s> atomnum= %d\n",func_name,atomnum);
@@ -3315,10 +2444,10 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
       }   
     }
 
-    Past_Utot[1]=thermo->total;
+    dynamics->optimizer.energy[1]=thermo->total;
 
     Max_Force = Max_Gradient;
-    SD_scaling_user = SD_scaling*Max_Force*0.2;
+    dynamics->optimizer.user_step = dynamics->optimizer.scaling*Max_Force*0.2;
 
   } /* if (MD_Opt_OK!=1 && iter!=MD_IterNumber) */
 
@@ -3394,7 +2523,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
       }
 
       fprintf(fp_SD,"  %3d  %15.8f  %15.8f  %15.8f  %15.8f  %15.8f  %15.8f\n",
-              iter0, SD_scaling, Max_Force, Max_Step*BohrR, thermo->total, thermo->total+thermo->pressure_volume,Cell_Volume*0.14818474347690476628);
+              iter0, dynamics->optimizer.scaling, Max_Force, Max_Step*BohrR, thermo->total, thermo->total+thermo->pressure_volume,Cell_Volume*0.14818474347690476628);
       fclose(fp_SD);
     }
     else{
@@ -3471,7 +2600,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
   double dt;
   double *A,*B,sumB;
   double mixing,force_Max;
-  static double sMD_TimeStep,dx_max=0.05; 
+  double sMD_TimeStep;
   double diff_dx,diff,Max_Step;
   INTEGER i,j,k,iatom;
   int diis_iter;
@@ -3731,7 +2860,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
 
     if (2<=level_stdout){
 
-      printf("<%s> diff_x= %f , dE= %f\n",func_name, Max_Step, fabs(thermo->total-Past_Utot[1]) );
+      printf("<%s> diff_x= %f , dE= %f\n",func_name, Max_Step, fabs(thermo->total-dynamics->optimizer.energy[1]) );
 
       /* print atomic positions */
       printf("<%s> atomnum= %d\n",func_name,atomnum);
@@ -3746,10 +2875,10 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
 
   } /* if (MD_Opt_OK!=1 && iter!=MD_IterNumber) */
 
-  Past_Utot[1]=thermo->total;
+  dynamics->optimizer.energy[1]=thermo->total;
 
   Max_Force = force_Max;
-  SD_scaling_user = SD_scaling*Max_Force*0.2;
+  dynamics->optimizer.user_step = dynamics->optimizer.scaling*Max_Force*0.2;
 
 
   /*********************** end of "myid==Host_ID" **************************/
@@ -3808,7 +2937,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
       }
 
       fprintf(fp_SD,"  %3d  %15.8f  %15.8f  %15.8f  %15.8f\n",
-              iter0,SD_scaling,Max_Force,Max_Step*BohrR,thermo->total);
+              iter0,dynamics->optimizer.scaling,Max_Force,Max_Step*BohrR,thermo->total);
       fclose(fp_SD);
     }
     else{
@@ -3865,13 +2994,12 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
 
   int m1,wan,wsp;
   int header_flag;
-  static double Utot0,scaling_factor;
   char *func_name="EF";
   double dt;
   double itv[4][4];
   double *A,*B,sumB;
   double mixing,force_Max;
-  static double sMD_TimeStep,dx_max=0.05; 
+  double sMD_TimeStep;
   double diff_dx,diff,Max_Step;
   INTEGER i,j,k,iatom;
   int diis_iter;
@@ -3880,9 +3008,6 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
   FILE *fp_crd,*fp_SD;
   char buf[fp_bsize];          /* setvbuf */
   char fileE[YOUSO10];
-  double tmp_array[10];
-  char file_name[YOUSO10];
-  FILE *fp;
 
   /* variables for MPI */
   int myid;
@@ -3890,27 +3015,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
   /* MPI myid */
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  /******************************************
-              read *.rst4gopt.EF2 
-  ******************************************/
-
-  if (SuccessReadingfiles){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.EF2",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"rb")) != NULL){
-
-      fread(tmp_array, sizeof(double), 2, fp);
-
-      Utot0          = tmp_array[0];
-      scaling_factor = tmp_array[1];
- 
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
+  geometry_checkpoint(dynamics,myid,"EF2",OPENMX_IO_GEO_EF_SCALE,0);
 
   /* share Gxyz */
   OpenMX_Geometry_Share_Atoms(geometry,Gxyz);
@@ -3952,7 +3057,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
   /* set the initial approximate Hessian */
 
   if (iter==1){
-    scaling_factor = 2.0;
+    dynamics->optimizer.ef_scale = 2.0;
     Estimate_Initial_Hessian(geometry, diis_iter,0,itv);
   }
   
@@ -4112,9 +3217,9 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
               and perform a quasi Newton method
     ************************************************************/
 
-    /* update scaling_factor */
+    /* update dynamics->optimizer.ef_scale */
 
-    if (Utot0<thermo->total && iter!=1) scaling_factor = 0.95*scaling_factor;
+    if (dynamics->optimizer.previous_energy<thermo->total && iter!=1) dynamics->optimizer.ef_scale = 0.95*dynamics->optimizer.ef_scale;
 
     /* initialize */
 
@@ -4139,7 +3244,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
 
 	m1++;
 
-	Gxyz[iatom][j] -= scaling_factor*Hessian[0][m1];
+	Gxyz[iatom][j] -= dynamics->optimizer.ef_scale*Hessian[0][m1];
       }
     }
 
@@ -4183,7 +3288,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
 
     if (2<=level_stdout){
 
-      printf("<%s> diff_x= %f , dE= %f\n",func_name, Max_Step, fabs(thermo->total-Past_Utot[1]) );
+      printf("<%s> diff_x= %f , dE= %f\n",func_name, Max_Step, fabs(thermo->total-dynamics->optimizer.energy[1]) );
 
       /* print atomic positions */
       printf("<%s> atomnum= %d\n",func_name,atomnum);
@@ -4198,14 +3303,14 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
 
   } /* if (MD_Opt_OK!=1 && iter!=MD_IterNumber) */
 
-  Past_Utot[1]=thermo->total;
+  dynamics->optimizer.energy[1]=thermo->total;
 
   Max_Force = force_Max;
-  SD_scaling_user = SD_scaling*Max_Force*0.2;
+  dynamics->optimizer.user_step = dynamics->optimizer.scaling*Max_Force*0.2;
 
   /* save Utot */
 
-  Utot0 = thermo->total;
+  dynamics->optimizer.previous_energy = thermo->total;
 
 
 
@@ -4266,7 +3371,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
       }
 
       fprintf(fp_SD,"  %3d  %15.8f  %15.8f  %15.8f  %15.8f\n",
-              iter0,SD_scaling,Max_Force,Max_Step*BohrR,thermo->total);
+              iter0,dynamics->optimizer.scaling,Max_Force,Max_Step*BohrR,thermo->total);
       fclose(fp_SD);
     }
     else{
@@ -4307,26 +3412,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
 
   } /* if (myid==Host_ID) */
 
-  /******************************************
-              save *.rst4gopt.EF2 
-  ******************************************/
-
-  if (myid==Host_ID){
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt.EF2",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"wb")) != NULL){
-
-      tmp_array[0] = Utot0;
-      tmp_array[1] = scaling_factor;
- 
-      fwrite(tmp_array, sizeof(double), 2, fp);
-      fclose(fp);
-    }    
-    else{
-      printf("Failure of saving %s\n",file_name);
-    }
-  }
+  geometry_checkpoint(dynamics,myid,"EF2",OPENMX_IO_GEO_EF_SCALE,1);
 
 }
 

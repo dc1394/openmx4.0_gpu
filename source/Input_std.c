@@ -629,7 +629,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
   input_double("MD.Opt.criterion",&MD_Opt_criterion,(double)0.0003);
   input_int("MD.Opt.DIIS.History",&M_GDIIS_HISTORY,2);
   input_int("MD.Opt.StartDIIS",&OptStartDIIS,1);
-  input_int("MD.Opt.EveryDIIS",&OptEveryDIIS,200000);
+  input_int("MD.Opt.EveryDIIS",&dynamics->optimization_period,200000);
 
   input_double("MD.EvsLC.Step",&MD_EvsLattice_Step,(double)0.4);
 
@@ -638,20 +638,11 @@ int Input_std(char *file, OpenMXCoreContext *core)
 
   input_logical("MD.Out.ABC",&MD_OutABC,0); /* default=off */
 
-  /*
-  input_double("MD.Initial.MaxStep",&SD_scaling_user,(double)0.02); 
-  */
-
   i=0;
   s_vec[i]="Schlegel" ;                  i_vec[i]=1;  i++;
   s_vec[i]="iden";                       i_vec[i]=0;  i++;
   s_vec[i]="FF" ;                        i_vec[i]=2;  i++;
   j = input_string2int("MD.Opt.Init.Hessian",&Initial_Hessian_flag, i, s_vec,i_vec);
-
-  /* Ang -> a.u. */
-  /*
-  SD_scaling_user /= BohrR;
-  */
 
   /*
   input_double("MD.Opt.DIIS.Mixing",&Gdiis_Mixing,(double)0.1);

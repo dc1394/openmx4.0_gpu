@@ -258,7 +258,7 @@ int MD_Opt_OK = {0},orbitalOpt_SCF = {0},orbitalOpt_MD = {0},orbitalOpt_per_MDIt
 int orbitalOpt_History = {0},orbitalOpt_StartPulay = {0},OrbOpt_OptMethod = {0};
 int orbitalOpt_Force_Skip = {0},Initial_Hessian_flag = {0};
 int NOHS_L = {0},NOHS_C = {0},ProExpn_VNA = {0},BufferL_ProVNA = {0};
-int M_GDIIS_HISTORY = {0},OptStartDIIS = {0},OptEveryDIIS = {0};
+int M_GDIIS_HISTORY = {0},OptStartDIIS = {0};
 int Extrapolated_Charge_History = {0};
 int FT_files_save = {0},FT_files_read = {0};
 int NEB_Num_Images = {0},neb_type_switch = {0};
@@ -274,9 +274,7 @@ double **CompTime = {0};
 char filename[YOUSO10] = {0},filepath[YOUSO10] = {0},command[YOUSO10] = {0};
 char restart_filename[YOUSO10] = {0};
 char DFT_DATA_PATH[YOUSO10] = {0};
-double Past_Utot[10] = {0},Past_Norm[10] = {0};
 double Max_Force = {0},GridVol = {0};
-double SD_scaling = {0},SD_scaling_user = {0};
 double Constraint_NCS_V = {0};
 double Mag_Field_Orbital = {0},Mag_Field_Spin = {0};
 double scf_fixed_origin[4] = {0};

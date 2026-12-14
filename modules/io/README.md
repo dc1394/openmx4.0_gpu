@@ -83,8 +83,18 @@ C++ からは `openmx/io/keyword_file.hpp`（`openmx::io::KeywordFile`、`Keywor
 `openmx/io/keyword_file.h`（`openmx_io_open`、`openmx_io_int`、`openmx_io_find` など。戻り値の規約は
 元の `input_*` と同じ）を使います。
 
+## 構造最適化の再開
+
+`openmx/io/geometry_restart.h` の `openmx_io_read_geometry_state` と
+`openmx_io_write_geometry_state` は `.rst4gopt.SD1`、`.DIIS1`、`.RF1`、
+`.BFGS1`、`.EF1`、`.EF2` の補助ファイルを扱います。既存のネイティブ形式で
+各項目を順に読み書きします。呼び出し側が初期化した `OpenMXIoGeometryState` のうち、
+指定した形式にある項目だけが読み取り成功時に置き換わります。関数は成功時に 1、
+長さの不一致や入出力エラーで 0 を返します。MPI ランク間の配布は本体が行います。
+
 ## テスト
 
+- `io-geometry-restart` は 3 形式のバイト列と復元対象、破損した入力で状態が変わらないことを確認します。
 - `io-legacy`: 凍結した元の `Inputtools.c` との一致（戻り値、値、エラー数、標準出力に出た診断の文面）。
   大文字小文字、タブ区切り、コメント、値のない行、不正な整数・実数・論理値、接尾辞付きの整数、
   ベクトルの不足、CRLF、`fscanf` / `fgets` + `ungetc` によるブロック読み、入れ子とエラー数の引き継ぎ。
