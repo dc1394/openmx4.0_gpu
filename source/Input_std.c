@@ -111,6 +111,32 @@ int Input_std(char *file, OpenMXCoreContext *core)
   double Uval,Jval;
   /******************/
 
+  /* Keywords that are read and checked here but have no consumer outside this
+     function.  Each value is either unused (the keyword stays accepted and its
+     value is checked as before) or only steers the reading below. */
+  int Av_num=0,T_switch=0,IS_switch=0;     /* orderN.AvNumTerminater, orderN.TerminatorType, orderN.InverseSolver */
+  int rlmax=0,rlmax_IS=0;                  /* orderN.RecursiveLevels, orderN.InvRecursiveLevels */
+  int EC_Sub_Dim=0,NOHS_L=0;               /* orderN.EC.Sub.Dim, orderN.NumHoppings */
+  double CN_Error=0.0;                     /* orderN.ChargeDeviation */
+  int BufferL_ProVNA=0;                    /* scf.BufferL.VNA */
+  int MPI_tunedgrid_flag=0;                /* scf.MPI.tuned.grids */
+  int scf_dclno_threading=0;               /* scf.dclno.threading */
+  double Criterion_MP_Special_Kpt=0.0;     /* scf.MP.criterion */
+  int FT_files_save=0,FT_files_read=0;     /* FT.files.save, FT.files.read */
+  double Given_Total_Charge=0.0;           /* Atoms.NetCharge */
+  int Calc_ABC_flag=0;                     /* calc.ABC.flag */
+  int Band_kPathUnit=0;                    /* 1 when <Band.kpath.UnitCell is given */
+  double Band_UnitCell[4][4]={{0.0}};      /* cell that the band, MO and NAO k-points refer to */
+  int Wannier_unit=0;                      /* Wannier.Initial.Projectors.Unit */
+  int Wannier_Output_kmesh=0;              /* Wannier.Output.kmesh */
+  double CWF_disentangling_Erange_Bottom=0.0,CWF_disentangling_Erange_Top=0.0;
+  int ESM_wall_switch=0;                   /* ESM.wall.switch */
+  double ESM_buffer_range=0.0;             /* ESM.buffer.range */
+  int unit_dftD=0;                         /* DFTD.Unit */
+  int empty_states_atom=0;                 /* atom named by <empty.states.orbitals */
+  int CDDF_analysis=0,CDDF_printk=0;       /* CDDF.analysis, CDDF.printk */
+  double CDDF_analysis_energy=0.0,CDDF_analysis_cutoff=0.0;
+
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
   MPI_Comm_rank(MPI_COMM_WORLD1,&myid_original);
@@ -156,7 +182,8 @@ int Input_std(char *file, OpenMXCoreContext *core)
     char fname[YOUSO10];
 
     sprintf(fname,"%s%s.std",filepath,filename);
-    MPI_spawn_stream = freopen(fname, "w", stdout);
+    FILE *spawn_stream = freopen(fname, "w", stdout);
+    (void)spawn_stream;
   }
 
   /* check range of level_stdout and level_fileout */
@@ -3433,8 +3460,6 @@ int Input_std(char *file, OpenMXCoreContext *core)
     BCR = 1.0;
   }
 
-  NOHS_C = NOHS_L;
-
   /* start EC */
 
   input_int("orderN.EC.Sub.Dim",&EC_Sub_Dim,400);
@@ -4005,7 +4030,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
   if (empty_states_flag) {
     char orbital[YOUSO10], *end;
     const char *shells="spdfg", *shell;
-    int l0,num=0;
+    int l0;
     long index;
     fp=input_find("<empty.states.orbitals");
     if (!fp || fscanf(fp,"%d %499s %499s",&empty_states_atom,Species,orbital)!=3 ||
@@ -4021,8 +4046,6 @@ int Input_std(char *file, OpenMXCoreContext *core)
       if (myid==Host_ID) fprintf(stderr,"Wrong orbital in empty.states.orbitals.\n");
       goto input_failed;
     }
-    for (l=0; l<l0; ++l) num+=(2*l+1)*Spe_Num_Basis[i][l];
-    empty_states_orbitals_sidx=num+(2*l0+1)*((int)index-1);
     empty_states_orbitals_num=2*l0+1;
   }
 

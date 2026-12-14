@@ -459,7 +459,9 @@ def markdown(report):
     lines += ["", "### Common-header objects referenced by no analysed C function", "",
               "Referenced by no other source either (deletion candidates): " + (", ".join(f"`{n}`" for n in safe) or "(none)"), ""]
     if outside:
-        lines += ["Referenced only outside the analysed C units (CUDA/C++/Fortran/HIP sources or other headers):", ""]
+        lines += ["Referenced only where the IR does not reach: CUDA/C++/Fortran/HIP sources, other headers, "
+                  "or code of an analysed unit that clang does not emit (an uncalled `static` function, "
+                  "an inactive preprocessor branch). Comments and string literals do not count:", ""]
         for n, hits in outside.items():
             lines.append(f"- `{n}`: " + ", ".join(f"`{h}`" for h in hits[:6]) + (" ..." if len(hits) > 6 else ""))
         lines.append("")
@@ -532,6 +534,18 @@ def build_report(units, common, globals_index, revision, hip=False):
     for p in others:
         try:
             texts[p] = p.read_text(errors="replace")
+        except OSError:
+            continue
+    # clang emits no IR for an uncalled static function or an inactive #if branch, so an
+    # analysed unit can still name an object the IR never shows (DFT.c printed UH2 from such
+    # a function).  Search the analysed sources too, without comments and string literals.
+    for u in units:
+        path = ROOT / u.source
+        if u.error or path.name == GLOBALS_TU or not path.is_file():
+            continue
+        try:
+            texts[path] = re.sub(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', ' ',
+                                 path.read_text(errors="replace"))
         except OSError:
             continue
     for name in unused_common:

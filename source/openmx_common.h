@@ -2212,12 +2212,11 @@ extern double *Number_of_Electrons_Species;
 extern double Grid_Origin[4];
 extern double dipole_moment[4][4];
 extern double Beta;
-extern double CN_Error,E_Temp,Original_E_Temp,BCR,LNO_Occ_Cutoff,orderN_LNO_Buffer;
+extern double E_Temp,Original_E_Temp,BCR,LNO_Occ_Cutoff,orderN_LNO_Buffer;
 extern double GP,GT,T,Weight,Cell_Volume;
 
 extern double UH2;
-extern double Ucoh,Udc,Uxc,Given_Total_Charge;
-extern double Criterion_MP_Special_Kpt;
+extern double Ucoh,Udc;
 extern double system_charge,Total_Num_Electrons;
 extern double Total_SpinS,Total_SpinSx,Total_SpinSy,Total_SpinSz;
 extern double Total_OrbitalMoment,Total_OrbitalMomentx;
@@ -2254,20 +2253,19 @@ extern int rediagonalize_flag_overlap_matrix;
 extern int rediagonalize_flag_overlap_matrix_ELPA1;
 extern int CntOrb_fileout,Num_CntOrb_Atoms;
 extern int num_non_eq_kpt,way_of_kpoint;
-extern int pop_anal_aow_flag,scf_dclno_threading;
+extern int pop_anal_aow_flag;
 extern int remake_headfile,OneD_Grid,Ngrid1,Ngrid2,Ngrid3;
 extern int TNumGrid,Kspace_grid1,Kspace_grid2,Kspace_grid3;
 extern int Ngrid_NormK;
-extern int Av_num,T_switch,IS_switch;
 extern int Correct_Position_flag;
-extern int rlmax_IS,XC_switch,PCC_switch,SpinP_switch,SpinP_switch_RestartFiles,SpeciesNum,real_SpeciesNum;
+extern int XC_switch,PCC_switch,SpinP_switch,SpinP_switch_RestartFiles,SpeciesNum,real_SpeciesNum;
 extern int Hub_U_switch,Hub_U_occupation;  /* --- added by MJ */
-extern int SO_switch,MPI_tunedgrid_flag,Voronoi_Charge_flag,Voronoi_OrbM_flag;
+extern int SO_switch,Voronoi_Charge_flag,Voronoi_OrbM_flag;
 extern int Constraint_NCS_switch,openmp_threads_num;
-extern int Zeeman_NCS_switch,Zeeman_NCO_switch,Polarization_ABC_flag,Calc_ABC_flag;
+extern int Zeeman_NCS_switch,Zeeman_NCO_switch,Polarization_ABC_flag;
 extern int atomnum;
 //int Catomnum,Latomnum,Ratomnum;
-extern int rlmax,Solver,dste_flag,Ngrid_fixed_flag,scf_eigen_lib_flag;
+extern int Solver,dste_flag,Ngrid_fixed_flag,scf_eigen_lib_flag;
 /* GPU support (added by H.Kawai, February 2024) */
 extern int SCF_Gpu_Num;
 /* scf.eigen.lib=gpusolver2: the mainline collinear/non-collinear cluster
@@ -2280,7 +2278,7 @@ extern int gpusolver2_flag;
    Cluster/Band. Other GPU kernels retain the GPUSOLVER arithmetic policy. */
 extern int gpusolver3_flag;
 extern int KrylovH_order,KrylovS_order,recalc_EM,EKC_invS_flag;
-extern int EC_Sub_Dim,Energy_Decomposition_flag;
+extern int Energy_Decomposition_flag;
 extern int EKC_Exact_invS_flag,EKC_expand_core_flag,orderN_FNAN_SNAN_flag;
 extern int MD_switch,PeriodicGamma_flag,Exc0_correction_flag;
 extern int Max_FNAN,Max_FSNAN,Max_GridN_Atom,Max_NumOLG,Max_OneD_Grids;
@@ -2297,16 +2295,15 @@ extern int E_Field_switch,Simple_InitCnt[10];
 extern int orbitalOpt_SCF,orbitalOpt_MD,orbitalOpt_per_MDIter;
 extern int orbitalOpt_History,orbitalOpt_StartPulay,OrbOpt_OptMethod;
 extern int orbitalOpt_Force_Skip;
-extern int NOHS_L,NOHS_C,ProExpn_VNA,BufferL_ProVNA;
-extern int FT_files_save,FT_files_read;
+extern int ProExpn_VNA;
 extern int NEB_Num_Images,neb_type_switch;
 extern double NEB_Spring_Const;
 extern int Min_Grid_Index_D[4],Max_Grid_Index_D[4];
 extern int SO_factor_flag,Num_Leb_Grid;
 extern int Cell_Fixed_XYZ[4][4];
 extern int empty_occupation_flag,empty_occupation_num;
-extern int empty_states_flag,empty_states_atom;
-extern int empty_states_orbitals_sidx,empty_states_orbitals_num;
+extern int empty_states_flag;
+extern int empty_states_orbitals_num;
 
 extern double **CompTime;
 
@@ -2362,8 +2359,7 @@ extern int cal_partial_charge;
 extern double ene_win_partial_charge;
 
 /* band dispersion */
-extern int Band_Nkpath,Band_kPathUnit;
-extern double Band_UnitCell[4][4];
+extern int Band_Nkpath;
 extern int *Band_N_perpath;
 extern double ***Band_kpath;
 extern char ***Band_kname;
@@ -2405,7 +2401,6 @@ extern double *****H_EGAC,****OLP_EGAC,*****DM_Snd_EGAC;
 extern dcomplex ****GD_EGAC,****GA_EGAC,***Sigma_EGAC;
 extern dcomplex **fGD_EGAC;
 extern int MPI_spawn_flag;
-extern FILE *MPI_spawn_stream;
 
 /* Wannier funtions by hmweng */
 
@@ -2416,7 +2411,6 @@ extern double Wannier_Outer_Window_Top;
 extern double Wannier_Inner_Window_Bottom;
 extern double Wannier_Inner_Window_Top;
 extern int Wannier_Initial_Guess;
-extern int Wannier_unit;
 extern int Wannier_Num_Kinds_Projectors;
 extern int Num_Wannier_Template_Projectors;
 extern int Wannier_grid1,Wannier_grid2,Wannier_grid3;
@@ -2438,7 +2432,7 @@ extern int Wannier_Min_Scheme, Wannier_Min_Secant_Steps;
 extern double Wannier_Min_StepLength, Wannier_Min_Secant_StepLength;
 extern double Wannier_Min_Conv_Criterion;
 extern int Wannier_Output_Overlap_Matrix, Wannier_Output_Projection_Matrix;
-extern int Wannier_Output_kmesh, Wannier_Readin_Overlap_Matrix,Wannier_Readin_Projection_Matrix;
+extern int Wannier_Readin_Overlap_Matrix,Wannier_Readin_Projection_Matrix;
 
 extern double **Wannier_Euler_Rotation_Angle; /* for each ProSpe */
 extern double ****Wannier_RotMat_for_Real_Func; /* Rotation Matrix of real Orbitals for each kind of projectors */
@@ -2447,8 +2441,6 @@ extern int **Wannier_Select_Matrix;
 extern double ***Wannier_Projector_Hybridize_Matrix;
 
 /* these will be deleted in future */
-extern double CWF_disentangling_Erange_Bottom;
-extern double CWF_disentangling_Erange_Top;
 extern double CWF_disentangling_smearing_kBT0;
 extern double CWF_disentangling_smearing_kBT1;
 extern double CWF_disentangling_smearing_bound;
@@ -2463,7 +2455,6 @@ extern int Wannier90_fileout;
 
 extern int Nrank_Rec_Coulomb,Ng1_Rec_Coulomb;
 extern double xmin_Rec_Coulomb,xmax_Rec_Coulomb;
-extern double *SVals_Coulomb,*SVecs_U_Coulomb,*SVecs_V_Coulomb,*qgrid_Rec_Coulomb;
 
 
 void Show_DFT_DATA(char *argv[]);
@@ -4459,12 +4450,11 @@ extern int Max_Num_Rcv_Grid_B_CA2CB;
 
 /** Effective Screening Medium (ESM) Method Calculation (added by T.Ohwaki) **/
 
-extern int ESM_switch,ESM_wall_switch;
+extern int ESM_switch;
 extern int ESM_direction; /* surface normal axis; 1:x,2:y,3:z (added by AdvanceSoft) */
 extern int iESM[4]; /* axis indices rearranged for ESM (added by AdvanceSoft) */
 extern double V_ESM;
 extern double ESM_wall_position,ESM_wall_height;
-extern double ESM_buffer_range;
 
  /**  ESM end  **/
 
@@ -4477,7 +4467,6 @@ extern double Arti_Grad;
 
 /* vdW  DFT-D added by okuno*/
 extern int dftD_switch;     /* okuno */
-extern int unit_dftD;       /* unit Au or Ang */
 extern double rcut_dftD;    /* cut-off parameter for DFT-D */
 extern double beta_dftD;    /* damping factor for DFT-D */
 extern double scal6_dftD;   /* global scaling  factor  */
@@ -4591,11 +4580,8 @@ extern double CDDF_AddMaxE; /* addition maximum energy for calculating conductiv
 extern double CDDF_max_eV,CDDF_min_eV;
 
 /* YTL-New-start */
-extern int CDDF_analysis;
-extern double CDDF_analysis_energy,CDDF_analysis_cutoff;
 extern double CDDF_Shift_ChemP; /* Shifted Chemical Potential */
 extern int CDDF_approach;
-extern int CDDF_printk; /* print k at n step in optical calculations */
 
 /* for calcuating matrix elements of position = <a|r|b> */
 extern double ****OLPpox;

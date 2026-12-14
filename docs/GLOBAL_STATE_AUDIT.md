@@ -80,17 +80,17 @@ python3 tools/check_backend_drift.py
 `source/` と `source/backends/hip/src/` に同名の C ファイルがあれば失敗します。
 `tests/test_unified_build.py` で両ビルドが共有元を参照していることも確認します。
 
-## 現状（2026-12-14、`23712f99` を基にした第135段階）
+## 現状（2026-12-14、`b8fa72e3` の後、入力解析だけが使う設定変数を局所化した時点）
 
 共通ソースをビルドごとに集計しているため、両列の数値は合算しません。
 
 | 項目 | CUDA | HIP |
 | --- | ---: | ---: |
 | 解析した C 翻訳単位 / 関数 | 296 / 3,943 | 295 / 4,189 |
-| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 851 | 851 |
-| うち、どこかの関数が参照するもの | 837 | 837 |
-| うち、どこかの関数が書くもの（直接または中身） | 642 | 642 |
-| (関数, オブジェクト) の組 | 11,945 | 12,002 |
+| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 813 | 813 |
+| うち、どこかの関数が参照するもの | 804 | 804 |
+| うち、どこかの関数が書くもの（直接または中身） | 634 | 634 |
+| (関数, オブジェクト) の組 | 11,912 | 11,969 |
 | 共通ヘッダー外で外部リンケージを持つ定義 | 216 | 216 |
 | ファイルスコープ `static` | 343 | 329 |
 | 関数内 `static` | 141 | 140 |
@@ -528,15 +528,15 @@ CUDA の C 翻訳単位で最も多くの関数が参照するのは `mpi_comm_l
 
 | 分類 | 個数 | 意味と、所有権の行き先 |
 | --- | ---: | --- |
-| input-configuration | 253 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
+| input-configuration | 220 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
 | allocated-array/contents-fixed | 276 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
 | allocated-array/contents-mutable | 68 | 確保は確保側だが、中身を他のモジュールが書く（`Gxyz`、`FNAN`、`time_per_atom` など）。計算状態オブジェクト |
 | shared-mutable | 138 | 複数の翻訳単位が書く。個別に判断が要る。`filename` / `filepath`（60 翻訳単位から `sprintf` される作業バッファ）、`List_YOUSO`、`Matomnum` など |
 | single-writer:*.c | 93 | 1 翻訳単位だけが書く。その翻訳単位の所有物にできる（`DFTD3vdW_init.c` 16、`DFT.c` 4 …） |
 | read-only | 9 | 解析対象の C からは書かれない。C++/CUDA 側か定数 |
-| unused | 14 | 解析した C の関数から参照されない。[利用一覧](GLOBAL_STATE_INVENTORY.md) で他のソースの参照も確認する |
+| unused | 9 | 解析した C の関数から参照されない。[利用一覧](GLOBAL_STATE_INVENTORY.md) で他のソースの参照も確認する |
 
-上位 2 分類（529 個、62%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
+上位 2 分類（496 個、61%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
 変えるだけで共通ヘッダーから外せます。移行作業の順序としては、この 2 分類を
 設定オブジェクトと構造表オブジェクトへ一括で移すのが、関数ごとの改修より少ない手数で
 最大の削減になります。
@@ -1161,3 +1161,42 @@ file-scope / 関数内 static 296 / 277、環境変数名 259、getenv の直接
 次のものは旧い厳密交換のコードの残りで、今回は削除していません。上の 4 個の変数の定義、
 `Allocate_Arrays()` の `case 15`、`Free_Arrays.c` の 4 つの解放、ビルドに入っていない
 `Expand_ReCoulomb_Kernel.c` です。
+
+## 入力解析の中だけで使う設定変数の局所化（2026-12-14）
+
+CUDA と HIP の両方の監査で `Input_std()` だけが読み書きしていた共通大域 33 個を、
+`Input_std()` の局所変数にしました。`.cu`、`.cpp`、Fortran、試験とツールも字面で検索し、
+ほかに参照がないことを確かめています。キーワードの受理、既定値、値の検査とエラーの文言は変わりません。
+
+| キーワードの系統 | 局所変数にしたもの |
+| --- | --- |
+| order-N | `Av_num`、`T_switch`、`IS_switch`、`rlmax`、`rlmax_IS`、`EC_Sub_Dim`、`NOHS_L`、`CN_Error` |
+| SCF と格子 | `BufferL_ProVNA`、`MPI_tunedgrid_flag`、`scf_dclno_threading`、`Criterion_MP_Special_Kpt`、`FT_files_save`、`FT_files_read`、`Given_Total_Charge`、`Calc_ABC_flag` |
+| バンドの k 経路 | `Band_kPathUnit`、`Band_UnitCell`（Band、MO、NAO の k 点の単位換算にだけ使う） |
+| Wannier と CWF | `Wannier_unit`、`Wannier_Output_kmesh`、`CWF_disentangling_Erange_Bottom`、`CWF_disentangling_Erange_Top` |
+| ESM、DFT-D | `ESM_wall_switch`、`ESM_buffer_range`、`unit_dftD` |
+| 光学計算、空準位 | `CDDF_analysis`、`CDDF_analysis_energy`、`CDDF_analysis_cutoff`、`CDDF_printk`、`empty_states_atom` |
+
+次の 3 個は、値を使う処理がないので代入ごと除きました。`NOHS_C`（`NOHS_L` の写し）、
+`empty_states_orbitals_sidx`（空準位の軌道の開始番号。`openmx_common.c` は軌道数
+`empty_states_orbitals_num` だけを使います）、`MPI_spawn_stream`（`freopen` の戻り値。
+標準出力の付け替えは変わりません）です。`Generate_Wannier.c` の `Wannier_Output_kmesh` は
+コメントの中だけの参照でした。
+
+参照されない 5 個（`SVals_Coulomb`、`SVecs_U_Coulomb`、`SVecs_V_Coulomb`、`qgrid_Rec_Coulomb`、`Uxc`）も
+宣言と定義を除きました。削除候補だった `UH2` は残しています。`DFT.c` の
+`Output_Energies_Forces` が出力に使っています。この関数は呼び出しがコメントになっている
+`static` 関数なので、clang が IR を出さず、監査からは見えませんでした。これを受けて
+`tools/audit_global_usage.py` は、削除候補を判定するときに解析した C ファイル自体も
+コメントと文字列を除いた字面で検索します。clang が出力しない関数と無効な分岐の参照も
+「IR の届かない参照」に数えます。局所変数の同名（`DFT.c` の `command` など）も拾うため、判定は安全側に倒れます。
+
+共通ヘッダーのオブジェクトは 851 → 813、参照されるものは 837 → 804、書かれるものは 642 → 634、
+参照組は CUDA 11,945 → 11,912、HIP 12,002 → 11,969（いずれも `Input_std` の 33 組）です。
+分類は input-configuration が 253 → 220、unused が 14 → 9 になりました。関数数、
+file-scope / 関数内 static、環境変数名は変わりません。`tools/audit_common_globals.py` の宣言数は 817 です。
+CPU 版（コンテナ）の 675 試験、CUDA 版の 680 試験、HIP 版のコンパイル検査、両方の監査ゲートで確認し、
+基準とインベントリを再生成しました。CUDA 版の試験のうち AddressSanitizer を使う 10 件は、この計算機の
+`vm.mmap_rnd_bits` ではシャドウメモリーの配置で起動に失敗することがあります。変更前も同じなので、
+失敗したものだけを `setarch x86_64 -R` と `ASAN_OPTIONS=use_sigaltstack=0` で再実行しました。
+スイート全体をこの設定で実行すると、MPI を使う試験が AddressSanitizer の下で異常終了します。
