@@ -80,17 +80,17 @@ python3 tools/check_backend_drift.py
 `source/` と `source/backends/hip/src/` に同名の C ファイルがあれば失敗します。
 `tests/test_unified_build.py` で両ビルドが共有元を参照していることも確認します。
 
-## 現状（2026-12-14、`b8fa72e3` の後、最局在ワニエ関数の入力と作業配列、分散力補正の設定と係数表を計算ごとの所有に移した時点）
+## 現状（2026-12-14、`b8fa72e3` の後、最局在ワニエ関数の入力と作業配列、分散力補正の設定と係数表を計算ごとの所有に移し、誰も読まない大域を除いた時点）
 
 共通ソースをビルドごとに集計しているため、両列の数値は合算しません。
 
 | 項目 | CUDA | HIP |
 | --- | ---: | ---: |
 | 解析した C 翻訳単位 / 関数 | 296 / 3,944 | 295 / 4,190 |
-| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 731 | 731 |
-| うち、どこかの関数が参照するもの | 722 | 722 |
-| うち、どこかの関数が書くもの（直接または中身） | 581 | 581 |
-| (関数, オブジェクト) の組 | 11,743 | 11,800 |
+| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 701 | 701 |
+| うち、どこかの関数が参照するもの | 692 | 692 |
+| うち、どこかの関数が書くもの（直接または中身） | 553 | 553 |
+| (関数, オブジェクト) の組 | 11,684 | 11,741 |
 | 共通ヘッダー外で外部リンケージを持つ定義 | 202 | 202 |
 | ファイルスコープ `static` | 342 | 328 |
 | 関数内 `static` | 140 | 139 |
@@ -520,23 +520,23 @@ hopping要素20/44組の不一致と以前のDIIS反復数差は保持してい�
 CWF分解値・hoppingの再現性と以前のDIIS反復数差は解決済みとは扱いません。
 
 CUDA の C 翻訳単位で最も多くの関数が参照するのは `mpi_comm_level1`（613 関数、156 翻訳単位）、
-`WhatSpecies`（536）、`natn`（395）です。関数側では `Free_Arrays.c` の `array0`（355 オブジェクト）、
-`Input_std`（279）、`Allocate_Arrays_with_context`（166）、
+`WhatSpecies`（536）、`natn`（395）です。関数側では `Free_Arrays.c` の `array0`（329 オブジェクト）、
+`Input_std`（275）、`Allocate_Arrays_with_context`（140）、
 `DFT`（106）、`truncation`（102）が上位にあります。
 
 ## 書き手による分類
 
 | 分類 | 個数 | 意味と、所有権の行き先 |
 | --- | ---: | --- |
-| input-configuration | 177 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
-| allocated-array/contents-fixed | 262 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
+| input-configuration | 174 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
+| allocated-array/contents-fixed | 237 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
 | allocated-array/contents-mutable | 68 | 確保は確保側だが、中身を他のモジュールが書く（`Gxyz`、`FNAN`、`time_per_atom` など）。計算状態オブジェクト |
 | shared-mutable | 133 | 複数の翻訳単位が書く。個別に判断が要る。`filename` / `filepath`（60 翻訳単位から `sprintf` される作業バッファ）、`List_YOUSO`、`Matomnum` など |
 | single-writer:*.c | 73 | 1 翻訳単位だけが書く。その翻訳単位の所有物にできる（`Coulomb_Interaction.c` 13、`SCF2File.c` 9 …） |
-| read-only | 9 | 解析対象の C からは書かれない。C++/CUDA 側か定数 |
+| read-only | 7 | 解析対象の C からは書かれない。C++/CUDA 側か定数 |
 | unused | 9 | 解析した C の関数から参照されない。[利用一覧](GLOBAL_STATE_INVENTORY.md) で他のソースの参照も確認する |
 
-上位 2 分類（439 個、60%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
+上位 2 分類（411 個、59%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
 変えるだけで共通ヘッダーから外せます。移行作業の順序としては、この 2 分類を
 設定オブジェクトと構造表オブジェクトへ一括で移すのが、関数ごとの改修より少ない手数で
 最大の削減になります。
@@ -1350,3 +1350,33 @@ io モジュール単体の試験 `io-dispersion`（GCC と clang、AddressSanit
 `DFTD.IntDirection 1 1 0`、カットオフの既定値、補正なしを含みます。`.out` は時刻と所要時間の行だけが
 異なり、`.md`、`.ene`、`.xyz`、cube ファイルなどはバイト単位で同一でした。標準出力は、時刻の行と
 コンテナのホスト名を除くと、2 プロセスの出力の混ざり方だけが異なりました。
+
+## 誰も読まない大域の除去（2026-12-14）
+
+監査で、確保と解放（`Allocate_Arrays()`、`Free_Arrays()`）や入力解析の中だけに現れ、
+計算からは一度も読まれない共通大域が 30 個見つかりました。字面の検索で、ほかのソース
+（C++、CUDA、Fortran、試験、ツール）にも参照がないことを確かめてから除きました。
+DFT 計算の結果と出力は変わりません。
+
+| 種類 | オブジェクト | 状況と処置 |
+| --- | --- | --- |
+| NBO の分配用の配列 | `NAO_Nkpoint`、`NAO_kpoint`、`rlmax_EC_NAO`、`rlmax_EC2_NAO`、`EKC_core_size_NAO`、`F_Snd_Num_NAO`、`S_Snd_Num_NAO`、`F_Rcv_Num_NAO`、`S_Rcv_Num_NAO`、`F_TopMAN_NAO`、`S_TopMAN_NAO`、`F_G2M_NAO`、`S_G2M_NAO`、`Snd_HFS_Size_NAO`、`Rcv_HFS_Size_NAO` | `Allocate_Arrays()` の `case 11` が確保するだけで、使う側がない。`NAO.Nkpoint` を読む入力はコメントで無効にされており、`NAO_Nkpoint` は常に 0 だった。確保と解放ごと除いた |
+| 原子ごとの配列 | `RNUM`、`RNUM2`、`Constraint_OrbitalAngle` | 確保される（`Constraint_OrbitalAngle` は 0 で埋める）だけで、読む処理がない。除いた |
+| エネルギー分解用の軌道別の原子密度 | `Arho_EH0_Orb` | `Energy.Decomposition` のときに `case 4` で確保されるが、値を書く処理も読む処理もない。中性原子密度の表と解放の判定（`alloc_first[32]`）は残し、`neutral-grid-native` 試験から軌道別の配列の検査を除いた |
+| 化学種の表の別名 | `Spe_OpenCore_flag`、`Number_of_Electrons_Species`、`Spe_Spe2Ban`、`Spe_Num_Mesh_VPS`、`Spe_PAO_LMAX`、`Spe_PAO_Mul` | 計算コンテキストが所有する化学種の表（`openmx_core_species_allocate`）を指すだけの大域ポインタ。計算は原子のビュー（`atomic->species`）から読む。`Input_std()` が `<Number.of.Electrons.Species` と `<scf.pcc.opencore` を書く先を `openmx_core_species_get` で得たビューに替え、別名を除いた |
+| 入力解析の中だけの値 | `X_Center_Coordinate`、`Y_Center_Coordinate`、`Z_Center_Coordinate`、`UnfoldBand_N_perpath` | 前者は `Set_In_First_Cell()` が座標の重心を書くだけ（重心は同じ関数の局所変数で使う）。後者は 0 で埋めた配列を確保して解放するだけ。どちらも除いた |
+| 常に 0 のフラグ | `MPI_spawn_flag` | 書く処理がなく、`Input_std()` の「MPI_spawn から呼ばれたときに標準出力をファイルへ付け替える」分岐は到達しない。元の OpenMX 4.0 でも同じで、分岐ごと除いた |
+
+`DFT.c` と `SetPara_DFT.c` のコメントの中にある `NAO_kpoint` と `Spe_Num_Mesh_VPS` は、
+無効にされた古いコードの一部なので残しています。
+
+共通ヘッダーのオブジェクトは 731 から 701 に、(関数, オブジェクト) の組は CUDA 版で
+11,743 から 11,684、HIP 版で 11,800 から 11,741 に減りました。宣言の検査
+（`tools/audit_common_globals.py`）の対象も 735 から 705 になります。
+
+確認したこと：CUDA 版のビルドと全試験 696 件、CPU 版（コンテナ）のビルドと全試験 691 件、
+HIP 版のコンパイル検査（135 単位）、CUDA 版と HIP 版の利用監査と宣言の検査（新しい参照なし）。
+変更前後の CPU 版で、エネルギー分解（`Methane_ED`）、クラスター法の NBO 解析（`EC_NAO`）、
+開殻芯の擬ポテンシャルを使うスピン分極のバンド計算（`NdCo5_OC` を 4×4×4 の k 点、
+SCF 25 回に縮めたもの）、`<Number.of.Electrons.Species` で電子数を変えた水分子、
+非共線のシリコンを 2 プロセスで実行し、出力が時刻を除いて一致することを確かめました。

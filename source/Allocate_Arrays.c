@@ -41,18 +41,12 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
         Spe_MaxL_Basis=views.basis_lmax;
         Spe_Num_Basis=views.basis_rows;
         Spe_Num_CBasis=views.contracted_basis_rows;
-        Spe_OpenCore_flag=views.open_core;
-        Number_of_Electrons_Species=views.electrons;
-        Spe_Spe2Ban=views.species_index;
         VPS_j_dependency=views.relativistic;
         Spe_Atom_Cut1=views.cutoff;
         Spe_Core_Charge=views.core_charge;
-        Spe_Num_Mesh_VPS=views.vps_mesh;
         Spe_Num_Mesh_PAO=views.pao_mesh;
         Spe_Total_VPS_Pro=views.projector_components;
         Spe_Num_RVPS=views.radial_projectors;
-        Spe_PAO_LMAX=views.pao_lmax;
-        Spe_PAO_Mul=views.pao_multiplicity;
         Spe_WhatAtom=views.atomic_number;
         Spe_Total_NO=views.orbitals;
         Spe_Total_CNO=views.contracted_orbitals;
@@ -128,8 +122,6 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
       } 
       WhatSpecies = (int*)malloc(sizeof(int)*(atomnum+1));
       GridN_Atom = (int*)malloc(sizeof(int)*(atomnum+1));
-      RNUM  = (int*)malloc(sizeof(int)*(atomnum+1));
-      RNUM2 = (int*)malloc(sizeof(int)*(atomnum+1));
       G2ID = (int*)malloc(sizeof(int)*(atomnum+1));
       F_G2M = (int*)malloc(sizeof(int)*(atomnum+1));
       S_G2M = (int*)malloc(sizeof(int)*(atomnum+1));
@@ -177,8 +169,6 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
         for(i=0; i<(atomnum+1); i++){
           Orbital_Moment_XYZ[i] = (double*)malloc(sizeof(double)*3);
 	}
-        Constraint_OrbitalAngle = (int*)malloc(sizeof(int)*(atomnum+1));
-        for(i=1; i<=atomnum; i++) Constraint_OrbitalAngle[i]=0; /* default='no constraint' */
       }
 
       /* arrays for LDA+U added by MJ */
@@ -391,23 +381,6 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
 
     case 4:
 
-      if (alloc_first[32]==0){
-
-        if (Energy_Decomposition_flag==1){
-
-	  for (i=0; i<SpeciesNum; i++){
-	    for (k=0; Arho_EH0_Orb[i][k]; k++){
-	      for (l=0; l<(Spe_MaxL_Basis[i]+1); l++){
-		free(Arho_EH0_Orb[i][k][l]);
-	      }
-   	      free(Arho_EH0_Orb[i][k]);
-	    }
-            free(Arho_EH0_Orb[i]);
-	  }
-          free(Arho_EH0_Orb);
-	}
-      }
-
       /* The calculation owns the flat numeric values. */
       {
         const OpenMXNeutralGridShape shape={SpeciesNum,Max_TGN_EH0};
@@ -417,22 +390,6 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
           fprintf(stderr,"Allocate_Arrays: neutral grid: %s\n",error);
           MPI_Abort(mpi_comm_level1,1);
           return;
-        }
-      }
-
-
-      if (Energy_Decomposition_flag==1){
-
-        Arho_EH0_Orb = (double****)malloc(sizeof(double***)*SpeciesNum);
-        for (i=0; i<SpeciesNum; i++){
-          /* A new geometry may have changed Max_TGN_EH0 before teardown. */
-          Arho_EH0_Orb[i] = (double***)calloc((size_t)Max_TGN_EH0+1,sizeof(double**));
-	  for (k=0; k<Max_TGN_EH0; k++){
-            Arho_EH0_Orb[i][k] = (double**)malloc(sizeof(double*)*(Spe_MaxL_Basis[i]+1));
-	    for (l=0; l<(Spe_MaxL_Basis[i]+1); l++){
-              Arho_EH0_Orb[i][k][l] = (double*)malloc(sizeof(double)*Spe_Num_Basis[i][l]);
-	    }
-	  }
         }
       }
 
@@ -539,40 +496,6 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
     NBO_FCenter = (int*)malloc(sizeof(int)*(Num_NBO_FCenter+1));
 
     Num_NHOs = (int*)malloc(sizeof(int)*(atomnum+1));
-
-    NAO_kpoint = (double**)malloc(sizeof(double*)*(NAO_Nkpoint+1));
-    for (i=0; i<(NAO_Nkpoint+1); i++){
-      NAO_kpoint[i] = (double*)malloc(sizeof(double)*4);
-    }
-
-    rlmax_EC_NAO = (int*)malloc(sizeof(int)*(atomnum+1));
-    for (i=0; i<=atomnum; i++){
-      rlmax_EC_NAO[i] = 0;
-    }
-
-    rlmax_EC2_NAO = (int*)malloc(sizeof(int)*(atomnum+1));
-    for (i=0; i<=atomnum; i++){
-      rlmax_EC2_NAO[i] = 0;
-    }
-
-    EKC_core_size_NAO = (int*)malloc(sizeof(int)*(atomnum+1));
-    for (i=0; i<=atomnum; i++){
-      EKC_core_size_NAO[i] = 0;
-    }
-
-    F_Snd_Num_NAO = (int*)malloc(sizeof(int)*Num_Procs);
-    S_Snd_Num_NAO = (int*)malloc(sizeof(int)*Num_Procs);
-    F_Rcv_Num_NAO = (int*)malloc(sizeof(int)*Num_Procs);
-    S_Rcv_Num_NAO = (int*)malloc(sizeof(int)*Num_Procs);
-
-    F_TopMAN_NAO = (int*)malloc(sizeof(int)*Num_Procs);
-    S_TopMAN_NAO = (int*)malloc(sizeof(int)*Num_Procs);
-
-    F_G2M_NAO = (int*)malloc(sizeof(int)*(atomnum+1));
-    S_G2M_NAO = (int*)malloc(sizeof(int)*(atomnum+1));
-
-    Snd_HFS_Size_NAO = (int*)malloc(sizeof(int)*Num_Procs);
-    Rcv_HFS_Size_NAO = (int*)malloc(sizeof(int)*Num_Procs);
 
     break;
 

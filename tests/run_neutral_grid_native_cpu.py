@@ -2,8 +2,8 @@
 """Check actual native grid allocation/free adapters with the real C++ owner.
 
 The production case-4 and final-release blocks are compiled as C11/C++17;
-only MPI abort is modeled. Optional orbital allocations exercise their legacy
-lifecycle. Wrong-shape and missing-release negative controls check the boundary.
+only MPI abort is modeled. Wrong-shape and missing-release negative controls
+check the boundary.
 """
 import argparse
 from pathlib import Path
@@ -26,8 +26,8 @@ def main():
     release = (ROOT/'source/Free_Arrays.c').read_text()
     begin = release.index('  /* Allocation_Arrays(4) */')
     release = release[begin:release.index('  if ( CWF_Calc==1', begin)]
-    native = ('static void native_allocate(OpenMXCoreContext *core){int i,k,l;switch(4){\n'+
-              allocation+'\n}}\nstatic void native_free(OpenMXCoreContext *core){int i,k,l;\n'+release+'\n}\n')
+    native = ('static void native_allocate(OpenMXCoreContext *core){switch(4){\n'+
+              allocation+'\n}}\nstatic void native_free(OpenMXCoreContext *core){\n'+release+'\n}\n')
     with tempfile.TemporaryDirectory(prefix='openmx-neutral-grid-native-') as directory:
         folder = Path(directory)
 

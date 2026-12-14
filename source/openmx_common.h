@@ -513,16 +513,6 @@ extern double *InitAngle1_Orbital;
 extern double **Orbital_Moment_XYZ;
 
 /*******************************************************
- int *Constraint_OrbitalAngle; 
-  flag for constraining the orbital moment angle of atomic 
-  projected orbital moment
-  size: Constraint_OrbitalAngle[atomnum+1]
-  allocation: call as Allocate_Arrays(1) in Input_std.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern int *Constraint_OrbitalAngle;
-
-/*******************************************************
  int *WhatSpecies; 
  array to specify species for each atom in the system 
   size: WhatSpecies[atomnum+1]
@@ -559,15 +549,6 @@ extern double *Spe_Atom_Cut1;
 extern double *Spe_Core_Charge;
 
 /*******************************************************
- int *Spe_Num_Mesh_VPS; 
- the number of grids for pseudo potentials
-  size: Spe_Num_Mesh_VPS[SpeciesNum]
-  allocation: call as Allocate_Arrays(2) in readfile.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern int *Spe_Num_Mesh_VPS;
-
-/*******************************************************
  int *Spe_Num_Mesh_PAO; 
  the number of grids for atomic orbitals
   size: Spe_Num_Mesh_PAO[SpeciesNum]
@@ -593,27 +574,6 @@ extern int *Spe_Total_VPS_Pro;
   free:       call as Free_Arrays(0) in openmx.c
 *******************************************************/
 extern int *Spe_Num_RVPS;
-
-/*******************************************************
- int *Spe_PAO_LMAX; 
- the maximum "l" component of atomic orbitals stored
- in the file of each species
-  size: Spe_PAO_LMAX[SpeciesNum]
-  allocation: call as Allocate_Arrays(2) in readfile.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern int *Spe_PAO_LMAX;
-
-/*******************************************************
- int *Spe_PAO_Mul; 
- the multiplicity of radial wave functions for each "l"
- component of atomic orbitals stored in the file of each
- species
-  size: Spe_PAO_Mul[SpeciesNum]
-  allocation: call as Allocate_Arrays(2) in readfile.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern int *Spe_PAO_Mul;
 
 /*******************************************************
  int *Spe_WhatAtom; 
@@ -726,17 +686,6 @@ extern int **ncn_onan1,**ncn_onan2,**ncn_onan3;
 extern double **Dis;
 
 
-
-/*******************************************************
- double ****Arho_EH0_Orb;
-  orbitally resolved atomic density on grids for 
-  calculating DecEH0 in Correction_Energy.c
-  size: Arho_EH0_Orb[SpeciesNum][Max_TGN_EH0][Spe_MaxL_Basis][Spe_Num_Basis]
-  allocation: call as Allocate_Arrays(4)
-              in Correcion_Energy.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern double ****Arho_EH0_Orb;
 
 
 /*******************************************************
@@ -1752,24 +1701,6 @@ extern double ***TRAN_DecMulP;
 extern int **NumOLG;
 
 /*******************************************************
- int *RNUM;
-  the number of initial recusion levels of each atom 
-  size: RNUM[atomnum+1]
-  allocation: call as Allocate_Arrays(1) in Input_std.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern int *RNUM;
-
-/*******************************************************
- int *RNUM2;
-  the number of current recusion levels of each atom 
-  size: RNUM2[atomnum+1]
-  allocation: call as Allocate_Arrays(1) in Input_std.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern int *RNUM2;
-
-/*******************************************************
  int ***RMI1;
   a table which converts local atomic index to global
   atomic index. 
@@ -1863,26 +1794,6 @@ extern int **Spe_Specified_Num;
   free:       call as Free_Arrays(0) in openmx.c
 *******************************************************/
 extern int ***Spe_Trans_Orbital;
-
-/*******************************************************
- int *Spe_OpenCore_flag;
-  flag to open core pseudopotential. In case of 1, partial 
-  core charge is fully spin-polarized. 
-  size: Spe_Spe2Ban[List_YOUSO[18]]
-  allocation: Allocation_Arrays(0) in Input_std()
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern int *Spe_OpenCore_flag;
-
-/*******************************************************
- int *Spe_Spe2Ban;
-  intermediate variable used in Correction_Energy.c
-  size: Spe_Spe2Ban[List_YOUSO[18]]
-  allocation: Allocation_Arrays(0) in Input_std()
-              of SetPara_DFT.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern int *Spe_Spe2Ban;
 
 /*******************************************************
  int *Bulk_Num_HOMOs;
@@ -2207,7 +2118,6 @@ extern double Stress_Tensor[9];
 extern double MD_applied_pressure;
 extern int MD_applied_pressure_flag[3];
 extern int Number_of_Electrons_Species_flag;
-extern double *Number_of_Electrons_Species;
 
 extern double Grid_Origin[4];
 extern double dipole_moment[4][4];
@@ -2229,7 +2139,6 @@ extern double W;
 extern double PAO_Nkmax,Grid_Ecut;
 extern double orbitalOpt_criterion,orbitalOpt_SD_step;
 extern double Restart_Spin_Angle_Theta,Restart_Spin_Angle_Phi;
-extern double X_Center_Coordinate,Y_Center_Coordinate,Z_Center_Coordinate;
 
 /* for VS4 (added by T.Ohwaki) */
 extern int num_AtGr,*AtomGr,*atnum_AtGr;
@@ -2400,7 +2309,6 @@ extern int Max_dim_GA_EGAC,Max_ONAN;
 extern double *****H_EGAC,****OLP_EGAC,*****DM_Snd_EGAC;
 extern dcomplex ****GD_EGAC,****GA_EGAC,***Sigma_EGAC;
 extern dcomplex **fGD_EGAC;
-extern int MPI_spawn_flag;
 
 /* Wannier funtions by hmweng: the settings and the projector tables of a
    calculation belong to its OpenMXCoreContext (openmx_core_wannier.h). */
@@ -2855,15 +2763,6 @@ extern double **NBO_CDMn_tmp, **NBO_OLPn_tmp, **NBO_Fock_tmp, ***NAO_vec_tmp;
 extern double **NAO_partial_pop,**NAO_ene_level;
 extern double ****NHOs_Coef,****NBOs_Coef_b,****NBOs_Coef_a;
 extern double NBO_SmallCellFrac[4][3];
-
-extern int NAO_Nkpoint;
-extern double **NAO_kpoint;
-
-extern int *rlmax_EC_NAO, *rlmax_EC2_NAO, *EKC_core_size_NAO;
-extern int *F_Snd_Num_NAO, *S_Snd_Num_NAO, *F_Rcv_Num_NAO, *S_Rcv_Num_NAO;
-extern int *F_TopMAN_NAO, *S_TopMAN_NAO;
-extern int *F_G2M_NAO, *S_G2M_NAO;
-extern int *Snd_HFS_Size_NAO, *Rcv_HFS_Size_NAO;
 
 void Calc_NAO_Cluster(double *****CDM, const OpenMXElectronicViews *electronic);
 void Calc_NAO_Band(
@@ -4446,7 +4345,6 @@ extern double **unfold_kpoint;
 extern char **unfold_kpoint_name;
 extern int UnfoldBand_path_flag;/* added by Fukuda 20231230 */
 extern int UnfoldBand_Nkpath;/* added by Fukuda 20231230 */
-extern int *UnfoldBand_N_perpath;/* added by Fukuda 20231230 */
 extern double ***UnfoldBand_kpath;/* added by Fukuda 20231230 */
 extern char ***UnfoldBand_kname; /* added by Fukuda 20231230 */
 extern int flag_unfold_origin;

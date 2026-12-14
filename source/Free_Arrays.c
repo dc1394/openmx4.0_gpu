@@ -707,20 +707,6 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
 
     if (alloc_first[32]==0){
       openmx_core_neutral_grid_release(core);
-
-      if (Energy_Decomposition_flag==1){
-
-	for (i=0; i<SpeciesNum; i++){
-	  for (k=0; Arho_EH0_Orb[i][k]; k++){
-	    for (l=0; l<(Spe_MaxL_Basis[i]+1); l++){
-	      free(Arho_EH0_Orb[i][k][l]);
-	    }
-	    free(Arho_EH0_Orb[i][k]);
-	  }
-	  free(Arho_EH0_Orb[i]);
-	}
-	free(Arho_EH0_Orb); Arho_EH0_Orb=NULL;
-      }
     }
   }
 
@@ -1089,7 +1075,6 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
       free(Orbital_Moment_XYZ[i]);
     }
     free(Orbital_Moment_XYZ);
-    free(Constraint_OrbitalAngle);
   }
 
   /* EGAC */
@@ -1424,29 +1409,6 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
     free(NBO_FCenter);
     free(Num_NHOs);
 
-    for (i=0; i<(NAO_Nkpoint+1); i++){
-      free(NAO_kpoint[i]);
-    }
-    free(NAO_kpoint);
-
-    free(rlmax_EC_NAO);
-    free(rlmax_EC2_NAO);
-    free(EKC_core_size_NAO);
-
-    free(F_Snd_Num_NAO);
-    free(S_Snd_Num_NAO);
-    free(F_Rcv_Num_NAO);
-    free(S_Rcv_Num_NAO);
-
-    free(F_TopMAN_NAO);
-    free(S_TopMAN_NAO);
-
-    free(F_G2M_NAO);
-    free(S_G2M_NAO);
-
-    free(Snd_HFS_Size_NAO);
-    free(Rcv_HFS_Size_NAO);
-
     for (k=0; k<=SpinP_switch; k++){
       for (i=0; i<Size_Total_Matrix; i++){
 	for (j=0; j<=atomnum; j++){
@@ -1518,8 +1480,6 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
   free(InitN_DSpin);
   free(WhatSpecies);
   free(GridN_Atom);
-  free(RNUM);
-  free(RNUM2);
   free(G2ID);
   free(F_G2M);
   free(S_G2M);
@@ -1594,7 +1554,6 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
     for (i=0; i<=unfold_Nkpoint; ++i) free(unfold_kpoint_name[i]);
     free(unfold_kpoint_name); unfold_kpoint_name=NULL;
   }
-  free(UnfoldBand_N_perpath); UnfoldBand_N_perpath=NULL;
   if (UnfoldBand_kpath) {
     for (i=0; i<=UnfoldBand_Nkpath; ++i) {
       for (j=0; j<3; ++j) free(UnfoldBand_kpath[i][j]);
@@ -1661,18 +1620,12 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
   Spe_MaxL_Basis=NULL;
   Spe_Num_Basis=NULL;
   Spe_Num_CBasis=NULL;
-  Spe_OpenCore_flag=NULL;
-  Number_of_Electrons_Species=NULL;
-  Spe_Spe2Ban=NULL;
   VPS_j_dependency=NULL;
   Spe_Atom_Cut1=NULL;
   Spe_Core_Charge=NULL;
-  Spe_Num_Mesh_VPS=NULL;
   Spe_Num_Mesh_PAO=NULL;
   Spe_Total_VPS_Pro=NULL;
   Spe_Num_RVPS=NULL;
-  Spe_PAO_LMAX=NULL;
-  Spe_PAO_Mul=NULL;
   Spe_WhatAtom=NULL;
   Spe_Total_NO=NULL;
   Spe_Total_CNO=NULL;

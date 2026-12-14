@@ -29,6 +29,7 @@
 #include "openmx_wannier_rotation.h"
 #include "openmx_core_wannier.h"
 #include "openmx_core_dispersion.h"
+#include "openmx_core_species.h"
 
 #define MAXBUF 4096
 #define Max_Num_WF_Projs 15
@@ -89,6 +90,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
   int num_wannier_total_projectors;
   OpenMXIoWannier *wannier=NULL;
   OpenMXIoDispersion *dispersion=NULL;
+  OpenMXSpeciesViews species_tables;
   int l,mul; /* added by MJ */
   int po=0;  /* error count */
   double r_vec[40],r_vec2[20];
@@ -176,16 +178,6 @@ int Input_std(char *file, OpenMXCoreContext *core)
   input_logical("memory.usage.fileout",&memoryusage_fileout,0); /* default=off */
   input_logical("monitoring.memory.usage",&monitoring_memory_usage,0); /* default=off */
 
-  /* if OpenMX was called by MPI_spawn. */
-
-  if (MPI_spawn_flag==1){
-    char fname[YOUSO10];
-
-    sprintf(fname,"%s%s.std",filepath,filename);
-    FILE *spawn_stream = freopen(fname, "w", stdout);
-    (void)spawn_stream;
-  }
-
   /* check range of level_stdout and level_fileout */
 
   if (level_stdout<-1 || 3<level_stdout){
@@ -259,6 +251,14 @@ int Input_std(char *file, OpenMXCoreContext *core)
 
   /* memory allocation */
   Allocate_Arrays_with_context(0,core);
+  {
+    /* the species tables of the calculation, written below */
+    char species_error[256];
+    if (!openmx_core_species_get(core,&species_tables,species_error,sizeof(species_error))) {
+      fprintf(stderr,"OpenMX species tables: %s\n",species_error);
+      goto input_failed;
+    }
+  }
 
   /*************************************************************
      for LDA+U
@@ -392,7 +392,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
       if (fscanf(fp,"%499s",Species)!=1) goto input_failed;
       j = Species2int(Species);
       if (j<0) goto input_failed;
-      if (fscanf(fp,"%lf", &Number_of_Electrons_Species[j])!=1) goto input_failed;
+      if (fscanf(fp,"%lf", &species_tables.electrons[j])!=1) goto input_failed;
     }
 
     if (! input_last("Number.of.Electrons.Species>") ) {
@@ -1143,9 +1143,9 @@ int Input_std(char *file, OpenMXCoreContext *core)
       if (fscanf(fp,"%499s",Species)!=1) goto input_failed;
       j = Species2int(Species);
       if (j<0) goto input_failed;
-      if (fscanf(fp,"%d", &Spe_OpenCore_flag[j])!=1) goto input_failed;
+      if (fscanf(fp,"%d", &species_tables.open_core[j])!=1) goto input_failed;
 
-      if (Spe_OpenCore_flag[j]==0 || Spe_OpenCore_flag[j]==1 || Spe_OpenCore_flag[j]==-1){
+      if (species_tables.open_core[j]==0 || species_tables.open_core[j]==1 || species_tables.open_core[j]==-1){
       }
       else{
         /* format error */
@@ -3810,7 +3810,6 @@ int Input_std(char *file, OpenMXCoreContext *core)
   {
     UnfoldBand_kpath=NULL;
     UnfoldBand_kname=NULL;
-    UnfoldBand_N_perpath=NULL;
     input_int("UnfoldBand.Nkpath",&UnfoldBand_Nkpath,0);
     if (2<=level_stdout) printf("UnfoldBand.Nkpath=%d\n",UnfoldBand_Nkpath);
 
@@ -3818,9 +3817,6 @@ int Input_std(char *file, OpenMXCoreContext *core)
     if (UnfoldBand_Nkpath>0) {
 
       /* allocate */
-
-      UnfoldBand_N_perpath=(int*)malloc(sizeof(int)*(UnfoldBand_Nkpath+1));
-      for (i=0; i<(UnfoldBand_Nkpath+1); i++) UnfoldBand_N_perpath[i] = 0;
 
       UnfoldBand_kpath = (double***)malloc(sizeof(double**)*(UnfoldBand_Nkpath+1));
       for (i=0; i<(UnfoldBand_Nkpath+1); i++){
@@ -5035,10 +5031,6 @@ static void Set_In_First_Cell()
   xc = xc/(double)atomnum;
   yc = yc/(double)atomnum;
   zc = zc/(double)atomnum;
-
-  X_Center_Coordinate = xc;
-  Y_Center_Coordinate = yc;
-  Z_Center_Coordinate = zc;
 
   for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
 
