@@ -62,12 +62,9 @@ static void Eigen_lapack3(double* a,double* eigenvalues,int n,int){
 
 MixRhok_ScratchArguments expected{};int selected=-1,behavior=0,callbacks=0;
 static void operation(int tag,OpenMXSolverInvocation* scratch,MixingRhokState* state,int control,double weight,
-    double*** real,double*** imag,double** residual_real,double** residual_imag,double* potential_real,
-    double* potential_imag,double* atomic_real,double* atomic_imag){
+    OpenMXDFTGrid* grid){
   check(state==expected.state && control==expected.control && weight==expected.weight,"scratch bridge changed scalar/state arguments");
-  check(real==expected.real && imag==expected.imag && residual_real==expected.residual_real && residual_imag==expected.residual_imag &&
-    potential_real==expected.potential_real && potential_imag==expected.potential_imag && atomic_real==expected.atomic_real && atomic_imag==expected.atomic_imag,
-    "scratch bridge changed borrowed array arguments");
+  check(grid && grid==expected.grid,"scratch bridge changed the borrowed DFT grid");
   selected=tag;callbacks++;
   auto real_view=OpenMX_Solver_OverwriteView(scratch,"bridge-real",3,7);
   auto complex_view=OpenMX_Solver_OverwriteComplexView(scratch,"bridge-complex",2,5);
@@ -78,9 +75,7 @@ static void operation(int tag,OpenMXSolverInvocation* scratch,MixingRhokState* s
 }
 #define MODEL_OPERATION(name,tag) \
 static void name(OpenMXSolverInvocation* scratch,MixingRhokState* state,int control,double weight, \
-    double*** real,double*** imag,double** residual_real,double** residual_imag,double* potential_real, \
-    double* potential_imag,double* atomic_real,double* atomic_imag){ \
-  operation(tag,scratch,state,control,weight,real,imag,residual_real,residual_imag,potential_real,potential_imag,atomic_real,atomic_imag); }
+    OpenMXDFTGrid* grid){ operation(tag,scratch,state,control,weight,grid); }
 MODEL_OPERATION(DIIS_Mixing_Rhok_Normal,0)
 MODEL_OPERATION(DIIS_Mixing_Rhok_NEGF,1)
 MODEL_OPERATION(Kerker_Mixing_Rhok_Normal,2)
@@ -90,13 +85,13 @@ MODEL_OPERATION(Kerker_Mixing_Rhok_NEGF,3)
 namespace {
 void invoke(bool kerker){
   const auto& a=expected;
-  if(kerker)Kerker_Mixing_Rhok(a.state,a.control,a.weight,a.real,a.imag,a.residual_real,a.residual_imag,a.potential_real,a.potential_imag,a.atomic_real,a.atomic_imag);
-  else DIIS_Mixing_Rhok(a.state,a.control,a.weight,a.real,a.imag,a.residual_real,a.residual_imag,a.potential_real,a.potential_imag,a.atomic_real,a.atomic_imag);
+  if(kerker)Kerker_Mixing_Rhok(a.state,a.control,a.weight,a.grid);
+  else DIIS_Mixing_Rhok(a.state,a.control,a.weight,a.grid);
 }
 void dispatch(){
-  MixingRhokState state{};double values[8][8]={};double* rows[8];for(int i=0;i<8;++i)rows[i]=values[i];
-  double** real[]={rows},**imag[]={rows+1};
-  expected={nullptr,&state,17,.375,real,imag,rows+2,rows+3,values[4],values[5],values[6],values[7]};
+  MixingRhokState state{};
+  OpenMXDFTGrid grid{};
+  expected={nullptr,&state,17,.375,&grid};
   for(bool kerker:{false,true})for(int route=0;route<3;++route){
     Solver=route?4:1;TRAN_Poisson_flag=route==2?2:0;
     for(behavior=0;behavior<3;++behavior){

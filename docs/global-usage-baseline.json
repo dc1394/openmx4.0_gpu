@@ -1,17 +1,17 @@
 {
 "scope": "global-state usage of the C translation units of the NVIDIA build",
-"revision": "c452730f",
+"revision": "e50a5ea7",
 "summary": {
 "translation units analysed": 296,
 "translation units not analysed": 0,
-"functions": 3913,
+"functions": 3917,
 "common-header objects (defined in openmx_globals.c)": 865,
 "common-header objects referenced by some function": 851,
 "common-header objects written by some function (direct or through)": 649,
-"function-object edges (common header)": 12052,
-"objects with external linkage defined outside openmx_globals.c": 295,
+"function-object edges (common header)": 12046,
+"objects with external linkage defined outside openmx_globals.c": 287,
 "file-scope statics": 343,
-"function-local statics": 145,
+"function-local statics": 144,
 "environment variables (names read, every unit)": 259,
 "functions calling getenv directly (outside openmx_env.c)": 0,
 "environment names missing from the registry": 0,
@@ -428,13 +428,6 @@
 "Allocate_Free_Electric_Polarization@source/Electric_Polarization_BandCol.c->memoryusage_fileout",
 "Allocate_Free_Electric_Polarization@source/Electric_Polarization_BandCol.c->mpi_comm_level1",
 "Allocate_Free_Electric_Polarization@source/Electric_Polarization_BandCol.c->natn",
-"Allocate_Free_GridData@source/DFT.c->List_YOUSO",
-"Allocate_Free_GridData@source/DFT.c->Mixing_switch",
-"Allocate_Free_GridData@source/DFT.c->My_Max_NumGridB",
-"Allocate_Free_GridData@source/DFT.c->My_NumGridB_CB",
-"Allocate_Free_GridData@source/DFT.c->SpinP_switch",
-"Allocate_Free_GridData@source/DFT.c->memoryusage_fileout",
-"Allocate_Free_GridData@source/DFT.c->mpi_comm_level1",
 "Allocate_Free_NEGF_NonCol@source/DFT.c->Spe_Total_CNO",
 "Allocate_Free_NEGF_NonCol@source/DFT.c->WhatSpecies",
 "Allocate_Free_NEGF_NonCol@source/DFT.c->atomnum",
@@ -3827,10 +3820,9 @@
 "DIIS_Mixing_Rhok_NEGF@source/DIIS_Mixing_Rhok.c->Ngrid2",
 "DIIS_Mixing_Rhok_NEGF@source/DIIS_Mixing_Rhok.c->Ngrid3",
 "DIIS_Mixing_Rhok_NEGF@source/DIIS_Mixing_Rhok.c->Num_Mixing_pDM",
-"DIIS_Mixing_Rhok_NEGF@source/DIIS_Mixing_Rhok.c->SpinP_switch",
 "DIIS_Mixing_Rhok_NEGF@source/DIIS_Mixing_Rhok.c->mpi_comm_level1",
 "DIIS_Mixing_Rhok_NEGF@source/DIIS_Mixing_Rhok.c->rtv",
-"DIIS_Mixing_Rhok_Normal.omp_outlined.22@source/DIIS_Mixing_Rhok.c->My_NumGridB_CB",
+"DIIS_Mixing_Rhok_Normal.omp_outlined.21@source/DIIS_Mixing_Rhok.c->My_NumGridB_CB",
 "DIIS_Mixing_Rhok_Normal.omp_outlined@source/DIIS_Mixing_Rhok.c->My_NumGridB_CB",
 "DIIS_Mixing_Rhok_Normal@source/DIIS_Mixing_Rhok.c->Density_Grid_B",
 "DIIS_Mixing_Rhok_Normal@source/DIIS_Mixing_Rhok.c->EveryPulay_SCF",
@@ -3844,7 +3836,6 @@
 "DIIS_Mixing_Rhok_Normal@source/DIIS_Mixing_Rhok.c->Ngrid2",
 "DIIS_Mixing_Rhok_Normal@source/DIIS_Mixing_Rhok.c->Ngrid3",
 "DIIS_Mixing_Rhok_Normal@source/DIIS_Mixing_Rhok.c->Num_Mixing_pDM",
-"DIIS_Mixing_Rhok_Normal@source/DIIS_Mixing_Rhok.c->SpinP_switch",
 "DIIS_Mixing_Rhok_Normal@source/DIIS_Mixing_Rhok.c->mpi_comm_level1",
 "DIIS_Mixing_Rhok_Normal@source/DIIS_Mixing_Rhok.c->rtv",
 "DIIS_Mixing_VKSk.omp_outlined.28@source/Mixing_V.c->My_NumGridB_CB",
@@ -6250,19 +6241,16 @@
 "Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->Density_Grid_B",
 "Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->GridVol",
 "Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->Kerker_factor",
-"Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->List_YOUSO",
 "Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->Max_Mixing_weight",
 "Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->Min_Mixing_weight",
 "Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->My_NumGridB_CB",
 "Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->Ngrid1",
 "Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->Ngrid2",
 "Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->Ngrid3",
-"Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->SpinP_switch",
 "Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->mpi_comm_level1",
 "Kerker_Mixing_Rhok_NEGF@source/Kerker_Mixing_Rhok.c->rtv",
 "Kerker_Mixing_Rhok_Normal@source/Kerker_Mixing_Rhok.c->Density_Grid_B",
 "Kerker_Mixing_Rhok_Normal@source/Kerker_Mixing_Rhok.c->Kerker_factor",
-"Kerker_Mixing_Rhok_Normal@source/Kerker_Mixing_Rhok.c->List_YOUSO",
 "Kerker_Mixing_Rhok_Normal@source/Kerker_Mixing_Rhok.c->Max_Mixing_weight",
 "Kerker_Mixing_Rhok_Normal@source/Kerker_Mixing_Rhok.c->Min_Mixing_weight",
 "Kerker_Mixing_Rhok_Normal@source/Kerker_Mixing_Rhok.c->My_NumGridB_AB",
@@ -6270,7 +6258,6 @@
 "Kerker_Mixing_Rhok_Normal@source/Kerker_Mixing_Rhok.c->Ngrid1",
 "Kerker_Mixing_Rhok_Normal@source/Kerker_Mixing_Rhok.c->Ngrid2",
 "Kerker_Mixing_Rhok_Normal@source/Kerker_Mixing_Rhok.c->Ngrid3",
-"Kerker_Mixing_Rhok_Normal@source/Kerker_Mixing_Rhok.c->SpinP_switch",
 "Kerker_Mixing_Rhok_Normal@source/Kerker_Mixing_Rhok.c->mpi_comm_level1",
 "Kerker_Mixing_Rhok_Normal@source/Kerker_Mixing_Rhok.c->rtv",
 "Kerker_Mixing_VKSk@source/Mixing_V.c->Kerker_factor",
@@ -7675,6 +7662,13 @@
 "Pot_NeutralAtom@source/Pot_NeutralAtom.c->atv",
 "Pot_NeutralAtom@source/Pot_NeutralAtom.c->natn",
 "Pot_NeutralAtom@source/Pot_NeutralAtom.c->ncn",
+"Prepare_GridData@source/DFT.c->List_YOUSO",
+"Prepare_GridData@source/DFT.c->Mixing_switch",
+"Prepare_GridData@source/DFT.c->My_Max_NumGridB",
+"Prepare_GridData@source/DFT.c->My_NumGridB_CB",
+"Prepare_GridData@source/DFT.c->SpinP_switch",
+"Prepare_GridData@source/DFT.c->memoryusage_fileout",
+"Prepare_GridData@source/DFT.c->mpi_comm_level1",
 "PrintMemory@source/PrintMemory.c->memoryusage_fileout",
 "PrintMemory_Fix@source/PrintMemory_Fix.c->List_YOUSO",
 "Print_CubeCData_CDensity@source/TRAN_CDen_Main.c->Ngrid1",
@@ -14460,13 +14454,6 @@
 },
 {
 "unit": "source/DFT.c",
-"function": "Allocate_Free_GridData",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/DFT.c",
 "function": "Allocate_Free_NEGF_NonCol",
 "variable": "firsttime",
 "type": "i32 1",
@@ -16489,24 +16476,6 @@
 "units": 1
 },
 {
-"name": "ImRhoAtomk",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "ImRhok",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "ImVk",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "IntNgrid1_e",
 "defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
@@ -16697,36 +16666,6 @@
 "defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 4
-},
-{
-"name": "ReRhoAtomk",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "ReRhok",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "ReVk",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Residual_ImRhok",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Residual_ReRhok",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
 },
 {
 "name": "S00_e",

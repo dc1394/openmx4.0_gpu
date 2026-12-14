@@ -33,7 +33,7 @@ def main():
     text = (ROOT / 'source/DIIS_Mixing_Rhok.c').read_text()
     kerker = (ROOT / 'source/Kerker_Mixing_Rhok.c').read_text()
     names = ['Mix_Fast_Enabled', 'MixRhok_Fast_Invalidate', 'MixRhok_FastResize',
-             'MixRhok_RotateSlots', 'MixRhok_Reset', 'Mixing_Rhok_Bind_Resources']
+             'MixRhok_Reset', 'Mixing_Rhok_Bind_Resources']
     bodies = [function(text, name) for name in names]
     generated = '\n'.join(body[:body.index('{')].rstrip() + ';' for body in bodies)
     generated += '\n' + '\n'.join(bodies)

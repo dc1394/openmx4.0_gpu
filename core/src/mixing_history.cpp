@@ -18,34 +18,99 @@ extern "C" int openmx_core_mixing_history(OpenMXCoreContext* context,
   return 1;
 }
 
-extern "C" int openmx_core_prepare_potential_history(OpenMXCoreContext* context,
-    int slots,int spin_mode,int pitch,int points,char* error,size_t capacity)
-{
-  const auto fail=[&](const char* message) {
-    if(error && capacity)std::snprintf(error,capacity,"%s",message);
-    return 0;
-  };
-  const size_t spins=spin_mode==0 ? 1 : spin_mode==1 ? 2 : spin_mode==3 ? 3 : 0;
-  if(!context || !spins || slots<3 || points<0 || pitch<points)
-    return fail("invalid reciprocal mixing dimensions");
-  // Even an empty MPI partition needs an addressable base for FFT/BLAS.
-  const size_t stride=pitch ? size_t(pitch) : 1;
-  const size_t width=points,depth=slots;
-  constexpr size_t limit=std::numeric_limits<std::ptrdiff_t>::max()/sizeof(double);
-  if(stride+width>limit/2/spins/depth)return fail("reciprocal mixing extent overflow");
-  const size_t values=stride*spins*depth,plane=values+width*spins*depth;
-  try {
-    auto data=std::make_unique<double[]>(2*plane);
+namespace {
+struct ReciprocalLayout {
+  size_t depth,spins,stride,width,values,plane;
+
+  // Count both complex components and any FFT scratch rows before
+  // forming products. A zero-point MPI partition still needs a base.
+  const char* prepare(int slots,int mode,int pitch,int points,size_t scratch_rows) noexcept {
+    spins=mode==0 ? 1 : mode==1 ? 2 : mode==3 ? 3 : 0;
+    if((slots && (slots<3 || !spins)) || points<0 || pitch<points)
+      return "invalid reciprocal mixing dimensions";
+    stride=pitch ? size_t(pitch) : 1;
+    width=points;
+    depth=slots;
+    constexpr size_t limit=std::numeric_limits<std::ptrdiff_t>::max()/sizeof(double);
+    if((scratch_rows && stride>limit/scratch_rows) ||
+       (depth && stride+width>(limit-stride*scratch_rows)/2/spins/depth))
+      return "reciprocal mixing extent overflow";
+    values=stride*spins*depth;
+    plane=values+width*spins*depth;
+    return nullptr;
+  }
+
+  OpenMXReciprocalHistory view(double* data) const noexcept {
+    if(!depth)return {};
     const auto component=[&](double* base) {
       return OpenMXReciprocalPlane{base,base+values,depth,spins,stride,width,0};
     };
-    context->potential_history={component(data.get()),component(data.get()+plane)};
+    return {component(data),component(data+plane)};
+  }
+};
+void diagnostic(char* error,size_t capacity,const char* message) {
+  if(error && capacity)std::snprintf(error,capacity,"%s",message);
+}
+}
+
+extern "C" int openmx_core_prepare_potential_history(OpenMXCoreContext* context,
+    int slots,int spin_mode,int pitch,int points,char* error,size_t capacity)
+{
+  ReciprocalLayout layout{};
+  if(!context || !slots) {
+    diagnostic(error,capacity,"missing calculation or potential history");
+    return 0;
+  }
+  if(auto reason=layout.prepare(slots,spin_mode,pitch,points,0)) {
+    diagnostic(error,capacity,reason);
+    return 0;
+  }
+  try {
+    auto data=std::make_unique<double[]>(2*layout.plane);
+    context->potential_history=layout.view(data.get());
     context->potential_storage=std::move(data);
     if(error && capacity)*error='\0';
     return 1;
   } catch(...) {
-    return fail("cannot allocate reciprocal mixing history");
+    diagnostic(error,capacity,"cannot allocate reciprocal mixing history");
+    return 0;
   }
+}
+
+extern "C" OpenMXDFTGrid* openmx_core_prepare_dft_grid(OpenMXCoreContext* context,
+    int slots,int spin_mode,int pitch,int points,char* error,size_t capacity)
+{
+  if(!context) {
+    diagnostic(error,capacity,"missing DFT grid calculation");
+    return nullptr;
+  }
+  const size_t scratch_rows=slots ? 4 : 2;
+  ReciprocalLayout layout{};
+  if(auto reason=layout.prepare(slots,spin_mode,pitch,points,scratch_rows)) {
+    diagnostic(error,capacity,reason);
+    return nullptr;
+  }
+  try {
+    const size_t n=layout.stride;
+    auto data=std::make_unique<double[]>(scratch_rows*n+2*layout.plane);
+    double* base=data.get();
+    context->dft_grid={base,base+n,slots ? base+2*n : nullptr,slots ? base+3*n : nullptr,
+                       layout.view(base+scratch_rows*n),!context->dft_grid_used};
+    context->dft_grid_storage=std::move(data);
+    context->dft_grid_used=true;
+    if(error && capacity)*error='\0';
+    return &context->dft_grid;
+  } catch(...) {
+    diagnostic(error,capacity,"cannot allocate DFT grid");
+    return nullptr;
+  }
+}
+
+extern "C" void openmx_core_release_dft_grid(OpenMXCoreContext* context)
+{
+  if(!context)return;
+  context->dft_grid={};
+  context->dft_grid_storage.reset();
 }
 
 extern "C" OpenMXReciprocalHistory* openmx_core_potential_history(OpenMXCoreContext* context)

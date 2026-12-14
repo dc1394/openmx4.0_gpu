@@ -125,6 +125,63 @@ void reciprocal_lifetime() {
   openmx_core_finish(c.get());
   require(openmx::test::live_allocations()==before,"finish leaked reciprocal history");
 }
+void dft_grid() {
+  auto c=calculation(),other=calculation();
+  char error[128];
+  auto prepare=[&](int slots,int mode,int pitch,int width) {
+    return openmx_core_prepare_dft_grid(c.get(),slots,mode,pitch,width,error,sizeof(error));
+  };
+  const auto before=openmx::test::live_allocations();
+  openmx::test::fail_allocation_after(0);
+  require(!prepare(5,0,11,7) && *error,"failed first grid reported success");
+  openmx::test::fail_allocation_after(-1);
+  auto* grid=prepare(0,0,11,7);
+  require(grid && grid->first_use && !*error,"first grid memory report suppressed");
+  require(grid->potential_imag==grid->potential_real+11 && !grid->atomic_real &&
+          !grid->atomic_imag && !grid->density.real.values && !grid->density.imag.residuals,
+          "Poisson-only grid allocated density buffers");
+  grid->potential_imag[10]=3;
+  openmx_core_release_dft_grid(c.get());
+  require(openmx::test::live_allocations()==before,"Poisson-only storage leaked");
+
+  require(openmx_core_prepare_potential_history(c.get(),4,1,13,9,error,sizeof(error)),error);
+  auto* v=openmx_core_potential_history(c.get());
+  v->real.values[0]=91;
+  openmx::test::fail_allocation_after(1);
+  grid=prepare(5,3,11,7);
+  require(grid && !grid->first_use && openmx::test::remaining_allocations()==0,
+          "expected one allocation per DFT call and one report per calculation");
+  openmx::test::fail_allocation_after(-1);
+  require(grid->potential_real[0]==0 && grid->potential_imag[10]==0 &&
+          grid->atomic_real==grid->potential_real+22 && grid->atomic_imag==grid->potential_real+33 &&
+          grid->density.real.values==grid->potential_real+44 && grid->density.imag.spins==3,
+          "incorrect DFT FFT layout");
+  grid->potential_imag[10]=49;
+  grid->atomic_real[10]=17;
+  grid->atomic_imag[10]=25;
+  openmx_mix_row(&grid->density.real,0,2)[6]=11;
+  openmx_mix_residual(&grid->density.imag,3,2)[6]=-13;
+  openmx_core_shift_reciprocal_history(&grid->density,1);
+  require(!prepare(-1,0,0,0) && !prepare(2,1,12,7) && !prepare(INT_MAX,3,INT_MAX,1) &&
+          !prepare(0,1,5,7) && *error,"bad DFT dimensions accepted");
+  openmx::test::fail_allocation_after(0);
+  require(!prepare(3,0,7,7) && *error,"failed grid replacement not reported");
+  openmx::test::fail_allocation_after(-1);
+  auto* other_grid=openmx_core_prepare_dft_grid(other.get(),5,3,11,7,error,sizeof(error));
+  require(other_grid && other_grid->first_use && other_grid->potential_imag[10]==0 &&
+          openmx_mix_row(&other_grid->density.real,1,2)[6]==0,"other calculation inherited grid");
+  require(grid->potential_imag[10]==49 && grid->atomic_real[10]==17 && grid->atomic_imag[10]==25 &&
+          openmx_mix_row(&grid->density.real,1,2)[6]==11 &&
+          openmx_mix_residual(&grid->density.imag,4,2)[6]==-13,"DFT buffers crossed or lost");
+  openmx_core_release_dft_grid(other.get());
+  openmx_core_release_dft_grid(c.get());
+  require(v->real.values[0]==91,"DFT release invalidated potential mixing");
+  openmx_core_native_resources_clear(c.get());
+  grid=prepare(3,0,0,0);
+  require(grid && grid->first_use && grid->density.real.points==0,"clear retained DFT state");
+  openmx_core_finish(c.get());
+  require(openmx::test::live_allocations()==before,"finish leaked DFT buffers");
+}
 void reuse() {
   auto c=calculation();auto* h=history(c.get());seed(h,7);
   openmx::test::fail_allocation_after(0);
@@ -190,6 +247,7 @@ int main(int argc,char** argv) {
     if(name=="ownership")ownership();else if(name=="reuse")reuse();else if(name=="invalid")invalid();
     else if(name=="failures")failures();else if(name=="lifetime")lifetime();else if(name=="concurrent")concurrent();
     else if(name=="reciprocal")reciprocal();else if(name=="reciprocal-lifetime")reciprocal_lifetime();
+    else if(name=="dft-grid")dft_grid();
     else throw std::runtime_error("unknown mixing history test");
   }catch(const std::exception& e) {openmx::test::fail_allocation_after(-1);std::cerr<<e.what()<<'\n';return 1;}
 }

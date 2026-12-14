@@ -11,14 +11,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
                  int SCF_iter,
                  int SCF_iter0,
                  int SucceedReadingDMfile,
-                 double ***ReRhok,
-                 double ***ImRhok,
-                 double **Residual_ReRhok,
-                 double **Residual_ImRhok,
-                 double *ReVk,
-                 double *ImVk,
-                 double *ReRhoAtomk,
-                 double *ImRhoAtomk, const OpenMXElectronicViews *electronic)
+                 OpenMXDFTGrid *grid, const OpenMXElectronicViews *electronic)
 {
   double ******DM=electronic->DM;
   double ******ResidualDM=electronic->ResidualDM;
@@ -116,31 +109,19 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
   else if (Mixing_switch==3){
 
     if (MD_iter==1 && SCF_iter0==1 && SucceedReadingDMfile==0){
-      Kerker_Mixing_Rhok(state, 0, history->weight,
-                         ReRhok,ImRhok,
-                         Residual_ReRhok,Residual_ImRhok,
-                         ReVk,ImVk,ReRhoAtomk,ImRhoAtomk);
+      Kerker_Mixing_Rhok(state, 0, history->weight,grid);
     }
 
     else if (MD_iter==1 && SCF_iter==1){
-      Kerker_Mixing_Rhok(state, 0, history->weight,
-                         ReRhok,ImRhok,
-                         Residual_ReRhok,Residual_ImRhok,
-                         ReVk,ImVk,ReRhoAtomk,ImRhoAtomk);
+      Kerker_Mixing_Rhok(state, 0, history->weight,grid);
     }
 
     else if ( (SCF_iter%30)==1) {
-      Kerker_Mixing_Rhok(state, 1,Max_Mixing_weight,
-                         ReRhok,ImRhok,
-                         Residual_ReRhok,Residual_ImRhok,
-                         ReVk,ImVk,ReRhoAtomk,ImRhoAtomk);
+      Kerker_Mixing_Rhok(state, 1,Max_Mixing_weight,grid);
     }
 
     else{
-      Kerker_Mixing_Rhok(state, 1,history->weight,
-                         ReRhok,ImRhok,
-                         Residual_ReRhok,Residual_ImRhok,
-                         ReVk,ImVk,ReRhoAtomk,ImRhoAtomk);
+      Kerker_Mixing_Rhok(state, 1,history->weight,grid);
     }
   }
 
@@ -151,34 +132,22 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
   else if (Mixing_switch==4){
  
     if (MD_iter==1 && SCF_iter==1){
-      Kerker_Mixing_Rhok(state, 0,history->weight,
-                         ReRhok,ImRhok,
-                         Residual_ReRhok,Residual_ImRhok,
-                         ReVk,ImVk,ReRhoAtomk,ImRhoAtomk);
+      Kerker_Mixing_Rhok(state, 0,history->weight,grid);
     }
 
     else if (SCF_iter<Pulay_SCF){
-      Kerker_Mixing_Rhok(state, 1,history->weight,
-                         ReRhok,ImRhok,
-                         Residual_ReRhok,Residual_ImRhok,
-                         ReVk,ImVk,ReRhoAtomk,ImRhoAtomk);
+      Kerker_Mixing_Rhok(state, 1,history->weight,grid);
     }
 
     else{
 
       if (6<SCF_iter){
 	DIIS_Mixing_Rhok(state, SCF_iter-(Pulay_SCF-3),
-			 history->weight,
-			 ReRhok,ImRhok,
-			 Residual_ReRhok,Residual_ImRhok,
-			 ReVk,ImVk,ReRhoAtomk,ImRhoAtomk);
+			 history->weight,grid);
       }
       else{
 	DIIS_Mixing_Rhok(state, SCF_iter,
-			 history->weight,
-			 ReRhok,ImRhok,
-			 Residual_ReRhok,Residual_ImRhok,
-			 ReVk,ImVk,ReRhoAtomk,ImRhoAtomk);
+			 history->weight,grid);
       }  
 
     }

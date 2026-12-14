@@ -59,6 +59,19 @@ OpenMXReciprocalHistory *openmx_core_potential_history(OpenMXCoreContext*);
 void openmx_core_release_potential_history(OpenMXCoreContext*);
 void openmx_core_shift_reciprocal_history(OpenMXReciprocalHistory*, int rotate);
 
+/* Per-DFT-call FFT buffers. The Poisson pair is always present. A positive
+   slot count also requests the atomic density and mixing history. The
+   caller borrows the descriptor until release, replacement or clear. */
+typedef struct {
+  double *potential_real, *potential_imag;
+  double *atomic_real, *atomic_imag;
+  OpenMXReciprocalHistory density;
+  int first_use;
+} OpenMXDFTGrid;
+OpenMXDFTGrid *openmx_core_prepare_dft_grid(OpenMXCoreContext*, int slots, int spin_mode,
+    int pitch, int points, char *error, size_t error_capacity);
+void openmx_core_release_dft_grid(OpenMXCoreContext*);
+
 typedef enum {
   OPENMX_MIXING_DENSITY_RATIO = 0,
   OPENMX_MIXING_KERKER_POTENTIAL_GAIN = 1

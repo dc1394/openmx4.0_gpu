@@ -407,10 +407,6 @@ double **ko_col,*ko_noncol,*ko,*koS;
 /* Calc_optical */
 dcomplex **H_Band_Col,**S_Band;
 
-/* grid data */
-double *ReVk,*ImVk,*ReRhoAtomk,*ImRhoAtomk;
-double ***ReRhok,***ImRhok,**Residual_ReRhok,**Residual_ImRhok;
-
 #if OPENMX_GPU_HIP
 static int DFT_SetHamiltonianOpenMPSelectedRank(int myid0)
 #else
@@ -628,7 +624,21 @@ void Allocate_Free_Cluster_Col_LNO(int todo_flag, const OpenMXElectronicViews *e
 void Allocate_Free_Band_Col(int todo_flag, const OpenMXElectronicViews *electronic);
 void Allocate_Free_Band_NonCol(int todo_flag, const OpenMXElectronicViews *electronic);
 void Allocate_Free_NEGF_NonCol(int todo_flag);
-void Allocate_Free_GridData(int todo_flag);
+static OpenMXDFTGrid *Prepare_GridData(OpenMXCoreContext *core);
+
+/* FFT selector 3 is reserved for the atomic density. The third spin
+   channel is the complex off-diagonal density (selector 4). */
+static double Transform_Mixing_Density(const OpenMXReciprocalHistory *density,int slot,int use_2d)
+{
+  double elapsed=0.0;
+  for (size_t spin=0;spin<density->real.spins;++spin) {
+    int component=spin==2 ? 4 : 1+(int)spin;
+    double *real=openmx_mix_row(&density->real,slot,spin);
+    double *imag=openmx_mix_row(&density->imag,slot,spin);
+    elapsed+=use_2d ? FFT2D_Density(component,real,imag) : FFT_Density(component,real,imag);
+  }
+  return elapsed;
+}
 
 double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 {
@@ -780,7 +790,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   DFT_ConfigureSetHamiltonianOpenACC(myid0);
 #endif
 
-  Allocate_Free_GridData(1);
+  OpenMXDFTGrid *grid=Prepare_GridData(core);
   if (Cnt_switch==1) Begin_Orbital_Optimization(core,atomic);
 
   /****************************************************
@@ -1125,41 +1135,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 
       if ( (Mixing_switch==3 || Mixing_switch==4) && SCF_iter==1) {
 
-        /* non-spin polarization */
-	if (SpinP_switch==0){
-          if (Solver!=4 || TRAN_Poisson_flag2==2){
-            time15 += FFT_Density(1,ReRhok[1][0],ImRhok[1][0]);
-	  }
-          else{
-            time15 += FFT2D_Density(1,ReRhok[1][0],ImRhok[1][0]);
-	  }
-	}
+        time15 += Transform_Mixing_Density(&grid->density,1,Solver==4 && TRAN_Poisson_flag2!=2);
 
-	/* collinear spin polarization */
-	else if (SpinP_switch==1) {
-	  if (Solver!=4 || TRAN_Poisson_flag2==2){
-            time15 += FFT_Density(1,ReRhok[1][0],ImRhok[1][0]);
-            time15 += FFT_Density(2,ReRhok[1][1],ImRhok[1][1]);
-	  }
-          else{
-            time15 += FFT2D_Density(1,ReRhok[1][0],ImRhok[1][0]);
-            time15 += FFT2D_Density(2,ReRhok[1][1],ImRhok[1][1]);
-          }
-	}
-
-	/* non-collinear spin polarization */
-	else if (SpinP_switch==3) {
-          if (Solver!=4 || TRAN_Poisson_flag2==2){
-            time15 += FFT_Density(1,ReRhok[1][0],ImRhok[1][0]);
-	    time15 += FFT_Density(2,ReRhok[1][1],ImRhok[1][1]);
-	    time15 += FFT_Density(4,ReRhok[1][2],ImRhok[1][2]);
-	  }
-          else{
-            time15 += FFT2D_Density(1,ReRhok[1][0],ImRhok[1][0]);
-	    time15 += FFT2D_Density(2,ReRhok[1][1],ImRhok[1][1]);
-	    time15 += FFT2D_Density(4,ReRhok[1][2],ImRhok[1][2]);
-          }
-	}
       }
 
       if (SpinP_switch==3) diagonalize_nc_density(Density_Grid_B);
@@ -1169,19 +1146,19 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       if (SucceedReadingDMfile && Cnt_switch==0) {
 
         if (core_hole_state_flag && Solver!=4 && ESM_switch==0){
-	  time4 += Poisson(2,ReVk,ImVk);
+	  time4 += Poisson(2,grid->potential_real,grid->potential_imag);
 	}
         else if (core_hole_state_flag && Solver!=4 && ESM_switch!=0){
-	  time4 += Poisson_ESM(2,ReVk,ImVk); ESM_switch = 0;
+	  time4 += Poisson_ESM(2,grid->potential_real,grid->potential_imag); ESM_switch = 0;
 	}
 	else if (Solver!=4 && ESM_switch==0){
-	  time4 += Poisson(1,ReVk,ImVk);
+	  time4 += Poisson(1,grid->potential_real,grid->potential_imag);
 	}
         else if (Solver!=4 && ESM_switch!=0){
-	  time4 += Poisson_ESM(1,ReVk,ImVk); /* added by Ohwaki */
+	  time4 += Poisson_ESM(1,grid->potential_real,grid->potential_imag); /* added by Ohwaki */
 	}
         else{
-	  time4 += TRAN_Poisson(ReVk,ImVk,SCF_iter,TRAN_SCF_Iter_Band,SucceedReadingDMfile);
+	  time4 += TRAN_Poisson(grid->potential_real,grid->potential_imag,SCF_iter,TRAN_SCF_Iter_Band,SucceedReadingDMfile);
 	}
 
 	/*
@@ -1214,13 +1191,13 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       else{
 
 	if (Solver!=4 && ESM_switch==0){
-	  time4 += Poisson(1,ReVk,ImVk);
+	  time4 += Poisson(1,grid->potential_real,grid->potential_imag);
 	}
         else if (Solver!=4 && ESM_switch!=0){
-	  time4 += Poisson_ESM(1,ReVk,ImVk); /* added by Ohwaki */
+	  time4 += Poisson_ESM(1,grid->potential_real,grid->potential_imag); /* added by Ohwaki */
 	}
 	else if (Solver==4){
-	  time4 += TRAN_Poisson(ReVk,ImVk,SCF_iter,TRAN_SCF_Iter_Band,SucceedReadingDMfile);
+	  time4 += TRAN_Poisson(grid->potential_real,grid->potential_imag,SCF_iter,TRAN_SCF_Iter_Band,SucceedReadingDMfile);
 	}
 
 #if OPENMX_GPU_HIP
@@ -1290,13 +1267,13 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       else                                                Cnt_kind = 0;
 
       if (Solver!=4 && ESM_switch==0){
-	time4 += Poisson(fft_charge_flag,ReVk,ImVk);
+	time4 += Poisson(fft_charge_flag,grid->potential_real,grid->potential_imag);
       }
       else if (Solver!=4 && ESM_switch!=0){
-        time4 += Poisson_ESM(fft_charge_flag,ReVk,ImVk); /* added by Ohwaki */
+        time4 += Poisson_ESM(fft_charge_flag,grid->potential_real,grid->potential_imag); /* added by Ohwaki */
       }
       else{
-	time4 += TRAN_Poisson(ReVk,ImVk,SCF_iter,TRAN_SCF_Iter_Band,SucceedReadingDMfile);
+	time4 += TRAN_Poisson(grid->potential_real,grid->potential_imag,SCF_iter,TRAN_SCF_Iter_Band,SucceedReadingDMfile);
       }
 
       /* construct matrix elements for LDA+U or Zeeman term, added by MJ */
@@ -2264,10 +2241,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       time6  += Mixing_DM(mixing_history, energies, mixing_dm, mixing_rhok, MD_iter,
 			  LSCF_iter-SCF_iter_shift,
 			  SCF_iter-SCF_iter_shift,
-			  SucceedReadingDMfile,
-			  ReRhok,ImRhok,
-			  Residual_ReRhok,Residual_ImRhok,
-			  ReVk,ImVk,ReRhoAtomk,ImRhoAtomk, electronic);
+			  SucceedReadingDMfile,grid,electronic);
 
       time11 += Set_Density_Grid(density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic, Cnt_kind,Calc_CntOrbital_ON,DM[0],Density_Grid_B, local_basis);
 
@@ -2296,50 +2270,17 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 			      My_NumGridB_AB, Density_Grid_B);
       }
 
-      /* non-spin polarization */
-      if (SpinP_switch==0){
-	if (Solver!=4 || TRAN_Poisson_flag2==2) time15 += FFT_Density(1,ReRhok[0][0],ImRhok[0][0]);
-	else                                    time15 += FFT2D_Density(1,ReRhok[0][0],ImRhok[0][0]);
-      }
-
-      /* collinear spin polarization */
-      else if (SpinP_switch==1) {
-	if (Solver!=4 || TRAN_Poisson_flag2==2){
-	  time15 += FFT_Density(1,ReRhok[0][0],ImRhok[0][0]);
-	  time15 += FFT_Density(2,ReRhok[0][1],ImRhok[0][1]);
-	}
-	else{
-	  time15 += FFT2D_Density(1,ReRhok[0][0],ImRhok[0][0]);
-	  time15 += FFT2D_Density(2,ReRhok[0][1],ImRhok[0][1]);
-	}
-      }
-
-      /* non-collinear spin polarization */
-      else if (SpinP_switch==3) {
-	if (Solver!=4 || TRAN_Poisson_flag2==2){
-	  time15 += FFT_Density(1,ReRhok[0][0],ImRhok[0][0]);
-	  time15 += FFT_Density(2,ReRhok[0][1],ImRhok[0][1]);
-	  time15 += FFT_Density(4,ReRhok[0][2],ImRhok[0][2]);
-	}
-	else{
-	  time15 += FFT2D_Density(1,ReRhok[0][0],ImRhok[0][0]);
-	  time15 += FFT2D_Density(2,ReRhok[0][1],ImRhok[0][1]);
-	  time15 += FFT2D_Density(4,ReRhok[0][2],ImRhok[0][2]);
-	}
-      }
+      time15 += Transform_Mixing_Density(&grid->density,0,Solver==4 && TRAN_Poisson_flag2!=2);
 
       if (SCF_iter==1){
-	if (Solver!=4 || TRAN_Poisson_flag2==2)  time15 += FFT_Density(3,ReRhoAtomk,ImRhoAtomk);
-	else                                     time15 += FFT2D_Density(3,ReRhoAtomk,ImRhoAtomk);
+	if (Solver!=4 || TRAN_Poisson_flag2==2)  time15 += FFT_Density(3,grid->atomic_real,grid->atomic_imag);
+	else                                     time15 += FFT2D_Density(3,grid->atomic_real,grid->atomic_imag);
       }
 
       time6 += Mixing_DM(mixing_history, energies, mixing_dm, mixing_rhok, MD_iter,
 			 LSCF_iter-SCF_iter_shift,
 			 SCF_iter-SCF_iter_shift,
-			 SucceedReadingDMfile,
-			 ReRhok,ImRhok,
-			 Residual_ReRhok,Residual_ImRhok,
-			 ReVk,ImVk,ReRhoAtomk,ImRhoAtomk, electronic);
+			 SucceedReadingDMfile,grid,electronic);
 
       if (SpinP_switch==3) diagonalize_nc_density(Density_Grid_B);
 
@@ -3417,44 +3358,12 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 
   if (Mixing_switch==3 || Mixing_switch==4) {
 
-    /* non-spin polarization */
-    if (SpinP_switch==0){
-      if (Solver!=4 || TRAN_Poisson_flag2==2)  time15 += FFT_Density(1,ReRhok[0][0],ImRhok[0][0]);
-      else                                     time15 += FFT2D_Density(1,ReRhok[0][0],ImRhok[0][0]);
-    }
-
-    /* collinear spin polarization */
-    else if (SpinP_switch==1) {
-      if (Solver!=4 || TRAN_Poisson_flag2==2){
-        time15 += FFT_Density(1,ReRhok[0][0],ImRhok[0][0]);
-        time15 += FFT_Density(2,ReRhok[0][1],ImRhok[0][1]);
-      }
-      else{
-        time15 += FFT2D_Density(1,ReRhok[0][0],ImRhok[0][0]);
-        time15 += FFT2D_Density(2,ReRhok[0][1],ImRhok[0][1]);
-      }
-    }
-    /* non-collinear spin polarization */
-    else if (SpinP_switch==3) {
-      if (Solver!=4 || TRAN_Poisson_flag2==2){
-        time15 += FFT_Density(1,ReRhok[0][0],ImRhok[0][0]);
-        time15 += FFT_Density(2,ReRhok[0][1],ImRhok[0][1]);
-        time15 += FFT_Density(4,ReRhok[0][2],ImRhok[0][2]);
-      }
-      else{
-        time15 += FFT2D_Density(1,ReRhok[0][0],ImRhok[0][0]);
-        time15 += FFT2D_Density(2,ReRhok[0][1],ImRhok[0][1]);
-        time15 += FFT2D_Density(4,ReRhok[0][2],ImRhok[0][2]);
-      }
-    }
+    time15 += Transform_Mixing_Density(&grid->density,0,Solver==4 && TRAN_Poisson_flag2!=2);
 
     time6 += Mixing_DM(mixing_history, energies, mixing_dm, mixing_rhok, 1,
                        LSCF_iter-SCF_iter_shift,
                        SCF_iter-SCF_iter_shift,
-                       SucceedReadingDMfile,
-		       ReRhok,ImRhok,
-		       Residual_ReRhok,Residual_ImRhok,
-		       ReVk,ImVk,ReRhoAtomk,ImRhoAtomk, electronic);
+                       SucceedReadingDMfile,grid,electronic);
   }
 
   /* write a restart file, it is important to save
@@ -4166,7 +4075,9 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
                       freeing of arrays
   *********************************************************/
 
-  Allocate_Free_GridData(2);
+  /* Separate the last Poisson use from grid release on all ranks. */
+  MPI_Barrier(mpi_comm_level1);
+  openmx_core_release_dft_grid(core);
   if (Cnt_switch==1) openmx_core_orbopt_end(core);
 
   if (Solver==4){
@@ -6106,127 +6017,34 @@ void Allocate_Free_NEGF_NonCol(int todo_flag)
   }
 }
 
-void Allocate_Free_GridData(int todo_flag)
+static OpenMXDFTGrid *Prepare_GridData(OpenMXCoreContext *core)
 {
-  static int firsttime=1;
-  int i,m,spinmax,spin;
-
+  char error[256];
+  const int density=(Mixing_switch==3 || Mixing_switch==4);
   MPI_Barrier(mpi_comm_level1);
+  OpenMXDFTGrid *grid=openmx_core_prepare_dft_grid(core,density ? List_YOUSO[38] : 0,
+      SpinP_switch,My_Max_NumGridB,My_NumGridB_CB,error,sizeof(error));
+  if (!grid) {
+    fprintf(stderr,"DFT: %s\n",error);
+    MPI_Abort(mpi_comm_level1,1);
+    abort();
+  }
 
-  /********************************************
-              allocation of arrays
-  ********************************************/
-
-  if (todo_flag==1){
-
-    ReVk = (double*)malloc(sizeof(double)*My_Max_NumGridB);
-    for (i=0; i<My_Max_NumGridB; i++) ReVk[i] = 0.0;
-
-    ImVk = (double*)malloc(sizeof(double)*My_Max_NumGridB);
-    for (i=0; i<My_Max_NumGridB; i++) ImVk[i] = 0.0;
-
-    if ( Mixing_switch==3 || Mixing_switch==4 ){
-
-      if      (SpinP_switch==0)  spinmax = 1;
-      else if (SpinP_switch==1)  spinmax = 2;
-      else if (SpinP_switch==3)  spinmax = 3;
-
-      ReRhoAtomk = (double*)malloc(sizeof(double)*My_Max_NumGridB);
-      for (i=0; i<My_Max_NumGridB; i++) ReRhoAtomk[i] = 0.0;
-
-      ImRhoAtomk = (double*)malloc(sizeof(double)*My_Max_NumGridB);
-      for (i=0; i<My_Max_NumGridB; i++) ImRhoAtomk[i] = 0.0;
-
-      ReRhok = (double***)malloc(sizeof(double**)*List_YOUSO[38]);
-      for (m=0; m<List_YOUSO[38]; m++){
-	ReRhok[m] = (double**)malloc(sizeof(double*)*spinmax);
-	for (spin=0; spin<spinmax; spin++){
-	  ReRhok[m][spin] = (double*)malloc(sizeof(double)*My_Max_NumGridB);
-	  for (i=0; i<My_Max_NumGridB; i++) ReRhok[m][spin][i] = 0.0;
-	}
-      }
-
-      ImRhok = (double***)malloc(sizeof(double**)*List_YOUSO[38]);
-      for (m=0; m<List_YOUSO[38]; m++){
-	ImRhok[m] = (double**)malloc(sizeof(double*)*spinmax);
-	for (spin=0; spin<spinmax; spin++){
-	  ImRhok[m][spin] = (double*)malloc(sizeof(double)*My_Max_NumGridB);
-	  for (i=0; i<My_Max_NumGridB; i++) ImRhok[m][spin][i] = 0.0;
-	}
-      }
-
-      Residual_ReRhok = (double**)malloc(sizeof(double*)*spinmax);
-      for (spin=0; spin<spinmax; spin++){
-	Residual_ReRhok[spin] = (double*)malloc(sizeof(double)*My_NumGridB_CB*List_YOUSO[38]);
-	for (i=0; i<My_NumGridB_CB*List_YOUSO[38]; i++) Residual_ReRhok[spin][i] = 0.0;
-      }
-
-      Residual_ImRhok = (double**)malloc(sizeof(double*)*spinmax);
-      for (spin=0; spin<spinmax; spin++){
-	Residual_ImRhok[spin] = (double*)malloc(sizeof(double)*My_NumGridB_CB*List_YOUSO[38]);
-	for (i=0; i<My_NumGridB_CB*List_YOUSO[38]; i++) Residual_ImRhok[spin][i] = 0.0;
-      }
-    }
-
-    /* PrintMemory */
-
-    if (firsttime && memoryusage_fileout) {
-      PrintMemory("Allocate_Free_GridData: ReVk",sizeof(double)*My_Max_NumGridB,NULL);
-      PrintMemory("Allocate_Free_GridData: ImVk",sizeof(double)*My_Max_NumGridB,NULL);
-      PrintMemory("Allocate_Free_GridData: ReRhoAtomk",sizeof(double)*My_Max_NumGridB,NULL);
-      PrintMemory("Allocate_Free_GridData: ImRhoAtomk",sizeof(double)*My_Max_NumGridB,NULL);
-      PrintMemory("Allocate_Free_GridData: ReRhok",sizeof(double)*List_YOUSO[38]*spinmax*My_Max_NumGridB,NULL);
-      PrintMemory("Allocate_Free_GridData: ImRhok",sizeof(double)*List_YOUSO[38]*spinmax*My_Max_NumGridB,NULL);
-      PrintMemory("Allocate_Free_GridData: Residual_ReRhok",sizeof(double)*List_YOUSO[38]*spinmax*My_NumGridB_CB,NULL);
-      PrintMemory("Allocate_Free_GridData: Residual_ImRhok",sizeof(double)*List_YOUSO[38]*spinmax*My_NumGridB_CB,NULL);
-    }
-    firsttime = 0;
-
-  } /* end of if (todo_flag==1) */
-
-  /********************************************
-               freeing of arrays
-  ********************************************/
-
-  if (todo_flag==2){
-
-    free(ReVk);
-    free(ImVk);
-
-    if ( Mixing_switch==3 || Mixing_switch==4 ){
-
-      if      (SpinP_switch==0)  spinmax = 1;
-      else if (SpinP_switch==1)  spinmax = 2;
-      else if (SpinP_switch==3)  spinmax = 3;
-
-      free(ReRhoAtomk);
-      free(ImRhoAtomk);
-
-      for (m=0; m<List_YOUSO[38]; m++){
-	for (spin=0; spin<spinmax; spin++){
-	  free(ReRhok[m][spin]);
-	}
-        free(ReRhok[m]);
-      }
-      free(ReRhok);
-
-      for (m=0; m<List_YOUSO[38]; m++){
-	for (spin=0; spin<spinmax; spin++){
-	  free(ImRhok[m][spin]);
-	}
-        free(ImRhok[m]);
-      }
-      free(ImRhok);
-
-      for (spin=0; spin<spinmax; spin++){
-	free(Residual_ReRhok[spin]);
-      }
-      free(Residual_ReRhok);
-
-      for (spin=0; spin<spinmax; spin++){
-	free(Residual_ImRhok[spin]);
-      }
-      free(Residual_ImRhok);
+  if (grid->first_use && memoryusage_fileout) {
+    const size_t row=sizeof(double)*(size_t)My_Max_NumGridB;
+    PrintMemory("Allocate_Free_GridData: ReVk",row,NULL);
+    PrintMemory("Allocate_Free_GridData: ImVk",row,NULL);
+    if (density) {
+      const OpenMXReciprocalPlane *plane=&grid->density.real;
+      const size_t rows=plane->slots*plane->spins;
+      const size_t residual=sizeof(double)*rows*plane->points;
+      PrintMemory("Allocate_Free_GridData: ReRhoAtomk",row,NULL);
+      PrintMemory("Allocate_Free_GridData: ImRhoAtomk",row,NULL);
+      PrintMemory("Allocate_Free_GridData: ReRhok",row*rows,NULL);
+      PrintMemory("Allocate_Free_GridData: ImRhok",row*rows,NULL);
+      PrintMemory("Allocate_Free_GridData: Residual_ReRhok",residual,NULL);
+      PrintMemory("Allocate_Free_GridData: Residual_ImRhok",residual,NULL);
     }
   }
+  return grid;
 }

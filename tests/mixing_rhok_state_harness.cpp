@@ -37,11 +37,6 @@ void seed(MixingRhokState* state,int iteration,int dimension,double tag){
   for(int i=0;i<state->fast.l38*state->fast.l38;i++)state->fast.A[i]=tag+i*.125;
 }
 void mode(const char* value){check(!openmx_env_set("OPENMX_MIX_FAST",value),"set density-mixing policy");}
-void rotation(){
-  double a=1,b=2,c=3,d=4;double* v[]={&a,&b,&c,&d};double** slots[]={v,v+1,v+2,v+3};
-  MixRhok_RotateSlots(slots,4);
-  check(slots[0]==v+3 && slots[1]==v && slots[2]==v+1 && slots[3]==v+2,"density history pointer rotation changed");
-}
 void failures(){
   auto first=calculation(),second=calculation();auto* a=Mixing_Rhok_Bind_Resources(first.get());auto* b=Mixing_Rhok_Bind_Resources(second.get());
   List_YOUSO[38]=7;mode("1");check(!preflight(a,4,3,1) && !preflight(b,4,3,1),"fresh preflight became incremental");seed(a,4,3,100);seed(b,4,3,200);
@@ -58,7 +53,6 @@ void failures(){
 }
 int main(){try{
   const auto initial=openmx::test::live_allocations();
-  rotation();
   for(int repeat=0;repeat<100;repeat++){
     auto first=calculation(),second=calculation();auto* a=Mixing_Rhok_Bind_Resources(first.get());auto* b=Mixing_Rhok_Bind_Resources(second.get());
     check(a!=b && a->resources!=b->resources,"density-mixing contexts share state");

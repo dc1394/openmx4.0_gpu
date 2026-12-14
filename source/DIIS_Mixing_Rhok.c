@@ -54,7 +54,7 @@ void F77_NAME(dgemv,DGEMV)(const char *trans, const int *m, const int *n,
     MPI_Allreduce; the rest of A comes from the host cache of the previous
     (already Allreduced, hence rank-uniform) matrix.  Any break in the
     SCF-iteration continuity falls back to the legacy dgemm+harvest.
-  - The O(List_YOUSO[38]*Ngrid) shifts become a pointer rotation of the
+  - The O(List_YOUSO[38]*Ngrid) shifts become an index rotation of the
     top-level Rhok slots (plus one slot copy: the legacy shift leaves
     slot 0 in place and the tail reads it) and a single memmove per spin
     for the flat residual matrix.  Both are bitwise-identical to the
@@ -87,104 +87,30 @@ static int MixRhok_FastResize(MixingRhokState *state, int history, int spinmax)
   return 1;
 }
 
-/* rotate the top slot pointers: afterwards slot m holds the former slot m-1
-   (m=1..nslot-1) and slot 0 is a recycled buffer overwritten by the caller */
-static void MixRhok_RotateSlots(double ***arr, int nslot)
+static void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *state,
+    int SCF_iter, double Mix_wgt, OpenMXDFTGrid *grid);
+static void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *state,
+    int SCF_iter, double Mix_wgt, OpenMXDFTGrid *grid);
+
+void DIIS_Mixing_Rhok(MixingRhokState *state, int SCF_iter, double Mix_wgt, OpenMXDFTGrid *grid)
 {
-  double **tmp = arr[nslot-1];
-  int m;
-  for (m=nslot-1; 0<m; m--) arr[m] = arr[m-1];
-  arr[0] = tmp;
+  MixRhok_NumericalOperation operation=(Solver!=4 || TRAN_Poisson_flag==2)
+      ? DIIS_Mixing_Rhok_Normal : DIIS_Mixing_Rhok_NEGF;
+  MixRhok_WithScratch(operation,state,SCF_iter,Mix_wgt,grid);
 }
 
-
-static void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *state, int SCF_iter,
-			      double Mix_wgt,
-			      double ***ReRhok,
-			      double ***ImRhok,
-			      double **Residual_ReRhok,
-			      double **Residual_ImRhok,
-			      double *ReVk,
-			      double *ImVk,
-			      double *ReRhoAtomk,
-			      double *ImRhoAtomk);
-
-
-static void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *state, int SCF_iter,
-				  double Mix_wgt,
-				  double ***ReRhok,
-				  double ***ImRhok,
-				  double **Residual_ReRhok,
-				  double **Residual_ImRhok,
-				  double *ReVk,
-				  double *ImVk,
-				  double *ReRhoAtomk,
-				  double *ImRhoAtomk);
-	
-void DIIS_Mixing_Rhok(MixingRhokState *state, int SCF_iter,
-                      double Mix_wgt,
-                      double ***ReRhok,
-                      double ***ImRhok,
-                      double **Residual_ReRhok,
-                      double **Residual_ImRhok,
-                      double *ReVk,
-                      double *ImVk,
-                      double *ReRhoAtomk,
-                      double *ImRhoAtomk)
+void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *state,
+    int SCF_iter, double Mix_wgt, OpenMXDFTGrid *grid)
 {
-
-  if (Solver!=4 || TRAN_Poisson_flag==2){
-
-    MixRhok_WithScratch(DIIS_Mixing_Rhok_Normal,state,
-			    SCF_iter,
-			    Mix_wgt,
-			    ReRhok,
-			    ImRhok,
-			    Residual_ReRhok,
-			    Residual_ImRhok,
-			    ReVk,
-			    ImVk,
-			    ReRhoAtomk,
-			    ImRhoAtomk);
-  }
-
-  else if (Solver==4){
-
-    MixRhok_WithScratch(DIIS_Mixing_Rhok_NEGF,state,
-			  SCF_iter,
-			  Mix_wgt,
-			  ReRhok,
-			  ImRhok,
-			  Residual_ReRhok,
-			  Residual_ImRhok,
-			  ReVk,
-			  ImVk,
-			  ReRhoAtomk,
-			  ImRhoAtomk);
-  }
-
-}
-
-
-
-
-void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *state, int SCF_iter,
-			     double Mix_wgt,
-			     double ***ReRhok,
-			     double ***ImRhok,
-			     double **Residual_ReRhok,
-			     double **Residual_ImRhok,
-			     double *ReVk,
-			     double *ImVk,
-			     double *ReRhoAtomk,
-			     double *ImRhoAtomk)
-{
+  const OpenMXReciprocalPlane *re=&grid->density.real, *im=&grid->density.imag;
+  double *ReVk=grid->potential_real, *ImVk=grid->potential_imag;
+  const double *ReRhoAtomk=grid->atomic_real, *ImRhoAtomk=grid->atomic_imag;
   int spin,Mc_AN,Gc_AN,wan1,TNO1,h_AN,Gh_AN;
   int wan2,TNO2,i,j,k,NumMix,NumSlide;
   int SCFi,SCFj,tno1,tno0,Cwan,Hwan,k1,k2,k3,kk2; 
   int pSCF_iter,size_Re_OptRhok,size_Kerker_weight;
   int spinmax,MN,flag_nan,refiter,po3,po4,refiter2;
-  int N2D,GN,GNs,N3[4],BN_AB,p0,p1,M,N,K;
+  int N2D,GN,GNs,N3[4],BN_AB,M,N,K;
   double time1,time2,time3,time4,time5; 
   double Stime1,Etime1,scale,be;
   double *alden,*alden0,*gradF;
@@ -226,9 +152,7 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
   G02 = Kerker_factor*Kerker_factor*G0*G0;
   G02p = (0.1*Kerker_factor*G0)*(0.1*Kerker_factor*G0);
 
-  if      (SpinP_switch==0)  spinmax = 1;
-  else if (SpinP_switch==1)  spinmax = 2;
-  else if (SpinP_switch==3)  spinmax = 3;
+  spinmax = (int)re->spins;
 
   /****************************************************
     allocation of arrays:
@@ -316,9 +240,7 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
       state->diis_first_normal=0;
     }
 
-    Kerker_Mixing_Rhok(state, 0,1.00,ReRhok,ImRhok,
-                       Residual_ReRhok,Residual_ImRhok,
-                       ReVk,ImVk,ReRhoAtomk,ImRhoAtomk);
+    Kerker_Mixing_Rhok(state, 0,1.00,grid);
   } 
 
   else if (SCF_iter==2){
@@ -330,8 +252,8 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
     for (spin=0; spin<spinmax; spin++){
       for (k=0; k<My_NumGridB_CB; k++){
 
-	Residual_ReRhok[spin][2*My_NumGridB_CB+k] = (ReRhok[0][spin][k] - ReRhok[1][spin][k])*Kerker_weight[k];
-	Residual_ImRhok[spin][2*My_NumGridB_CB+k] = (ImRhok[0][spin][k] - ImRhok[1][spin][k])*Kerker_weight[k];
+	openmx_mix_residual(re,2,spin)[k] = (openmx_mix_row(re,0,spin)[k] - openmx_mix_row(re,1,spin)[k])*Kerker_weight[k];
+	openmx_mix_residual(im,2,spin)[k] = (openmx_mix_row(im,0,spin)[k] - openmx_mix_row(im,1,spin)[k])*Kerker_weight[k];
 
       } /* k */
     } /* spin */
@@ -345,14 +267,12 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
     for (spin=0; spin<spinmax; spin++){
       for (k=0; k<My_NumGridB_CB; k++){
-	ReRhok[2][spin][k] = ReRhok[1][spin][k];
-	ImRhok[2][spin][k] = ImRhok[1][spin][k];
+	openmx_mix_row(re,2,spin)[k] = openmx_mix_row(re,1,spin)[k];
+	openmx_mix_row(im,2,spin)[k] = openmx_mix_row(im,1,spin)[k];
       }
     }
 
-    Kerker_Mixing_Rhok(state, 0,state->history->weight,ReRhok,ImRhok,
-                       Residual_ReRhok,Residual_ImRhok,
-                       ReVk,ImVk,ReRhoAtomk,ImRhoAtomk);
+    Kerker_Mixing_Rhok(state, 0,state->history->weight,grid);
   } 
 
   else {
@@ -366,8 +286,8 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
     for (spin=0; spin<spinmax; spin++){
       for (k=0; k<My_NumGridB_CB; k++){
 
-	Residual_ReRhok[spin][My_NumGridB_CB+k] = (ReRhok[0][spin][k] - ReRhok[1][spin][k])*Kerker_weight[k];
-	Residual_ImRhok[spin][My_NumGridB_CB+k] = (ImRhok[0][spin][k] - ImRhok[1][spin][k])*Kerker_weight[k];
+	openmx_mix_residual(re,1,spin)[k] = (openmx_mix_row(re,0,spin)[k] - openmx_mix_row(re,1,spin)[k])*Kerker_weight[k];
+	openmx_mix_residual(im,1,spin)[k] = (openmx_mix_row(im,0,spin)[k] - openmx_mix_row(im,1,spin)[k])*Kerker_weight[k];
 
       } /* k */
     } /* spin */
@@ -438,12 +358,12 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
         for (spin=0; spin<spinmax; spin++){
           F77_NAME(dgemv,DGEMV)( "T", &K, &M, &alpha,
-                                 Residual_ReRhok[spin], &K,
-                                 &Residual_ReRhok[spin][My_NumGridB_CB], &inc1,
+                                 openmx_mix_residual(re,0,spin), &K,
+                                 openmx_mix_residual(re,1,spin), &inc1,
                                  &beta, my_row, &inc1);
           F77_NAME(dgemv,DGEMV)( "T", &K, &M, &alpha,
-                                 Residual_ImRhok[spin], &K,
-                                 &Residual_ImRhok[spin][My_NumGridB_CB], &inc1,
+                                 openmx_mix_residual(im,0,spin), &K,
+                                 openmx_mix_residual(im,1,spin), &inc1,
                                  &beta, my_row, &inc1);
         }
 
@@ -475,16 +395,16 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
           F77_NAME(dgemm,DGEMM)( "T","N", &M, &N, &K,
                                  &alpha,
-                                 Residual_ReRhok[spin], &K,
-                                 Residual_ReRhok[spin], &K,
+                                 openmx_mix_residual(re,0,spin), &K,
+                                 openmx_mix_residual(re,0,spin), &K,
                                  &beta,
                                  My_NMat,
                                  &M);
 
           F77_NAME(dgemm,DGEMM)( "T","N", &M, &N, &K,
                                  &alpha,
-                                 Residual_ImRhok[spin], &K,
-                                 Residual_ImRhok[spin], &K,
+                                 openmx_mix_residual(im,0,spin), &K,
+                                 openmx_mix_residual(im,0,spin), &K,
                                  &beta,
                                  My_NMat,
                                  &M);
@@ -587,45 +507,14 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
     for (pSCF_iter=1; pSCF_iter<=NumMix; pSCF_iter++){
 
       tmp0 = alden[pSCF_iter]; 
-      p0 = pSCF_iter*My_NumGridB_CB;
 
-#pragma omp parallel shared(spinmax,My_NumGridB_CB,Re_OptRhok,Im_OptRhok,tmp0,p0,Residual_ReRhok,Residual_ImRhok)
-      {
-
-        int OMPID,Nthrds,k; 
-
-	OMPID = omp_get_thread_num();
-	Nthrds = omp_get_num_threads();
-
-	if (spinmax==1){
-	  for (k=My_NumGridB_CB*OMPID/Nthrds; k<My_NumGridB_CB*(OMPID+1)/Nthrds; k++){
-            openmx_solver_real_matrix_row(&Re_OptRhok,0)[k] += tmp0*Residual_ReRhok[0][p0+k];
-            openmx_solver_real_matrix_row(&Im_OptRhok,0)[k] += tmp0*Residual_ImRhok[0][p0+k];
-	  } /* k */
-	}
-
-	else if (spinmax==2){
-	  for (k=My_NumGridB_CB*OMPID/Nthrds; k<My_NumGridB_CB*(OMPID+1)/Nthrds; k++){
-            openmx_solver_real_matrix_row(&Re_OptRhok,0)[k] += tmp0*Residual_ReRhok[0][p0+k];
-            openmx_solver_real_matrix_row(&Im_OptRhok,0)[k] += tmp0*Residual_ImRhok[0][p0+k];
-            openmx_solver_real_matrix_row(&Re_OptRhok,1)[k] += tmp0*Residual_ReRhok[1][p0+k];
-            openmx_solver_real_matrix_row(&Im_OptRhok,1)[k] += tmp0*Residual_ImRhok[1][p0+k];
-	  } /* k */
-	}
-
-	else if (spinmax==3){
-	  for (k=My_NumGridB_CB*OMPID/Nthrds; k<My_NumGridB_CB*(OMPID+1)/Nthrds; k++){
-            openmx_solver_real_matrix_row(&Re_OptRhok,0)[k] += tmp0*Residual_ReRhok[0][p0+k];
-            openmx_solver_real_matrix_row(&Im_OptRhok,0)[k] += tmp0*Residual_ImRhok[0][p0+k];
-            openmx_solver_real_matrix_row(&Re_OptRhok,1)[k] += tmp0*Residual_ReRhok[1][p0+k];
-            openmx_solver_real_matrix_row(&Im_OptRhok,1)[k] += tmp0*Residual_ImRhok[1][p0+k];
-            openmx_solver_real_matrix_row(&Re_OptRhok,2)[k] += tmp0*Residual_ReRhok[2][p0+k];
-            openmx_solver_real_matrix_row(&Im_OptRhok,2)[k] += tmp0*Residual_ImRhok[2][p0+k];
-	  } /* k */
-	}
-
-      } /* #pragma omp parallel */
-
+#pragma omp parallel for collapse(2) schedule(static)
+      for (spin=0; spin<spinmax; ++spin) {
+        for (k=0; k<My_NumGridB_CB; ++k) {
+          openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k] += tmp0*openmx_mix_residual(re,pSCF_iter,spin)[k];
+          openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k] += tmp0*openmx_mix_residual(im,pSCF_iter,spin)[k];
+        }
+      }
     } /* pSCF_iter */
 
     if      (1.0e-2<=state->history->norm[0])                        coef_OptRho = 0.5;
@@ -654,8 +543,8 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
       
       for (spin=0; spin<spinmax; spin++){
         for (k=0; k<My_NumGridB_CB; k++){
-          ReRhok[0][spin][k] = 0.0;
-	  ImRhok[0][spin][k] = 0.0;
+          openmx_mix_row(re,0,spin)[k] = 0.0;
+	  openmx_mix_row(im,0,spin)[k] = 0.0;
 	}
       }
 
@@ -665,43 +554,13 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
 	tmp0 =  alden[pSCF_iter];
 
-#pragma omp parallel shared(tmp0,pSCF_iter,spinmax,My_NumGridB_CB,ReRhok,ImRhok) 
-	{
-
-          int OMPID,Nthrds,k; 
-
-	  OMPID = omp_get_thread_num();
-	  Nthrds = omp_get_num_threads();
-
-	  if (spinmax==1){
-  	    for (k=My_NumGridB_CB*OMPID/Nthrds; k<My_NumGridB_CB*(OMPID+1)/Nthrds; k++){
-	      ReRhok[0][0][k] += tmp0*ReRhok[pSCF_iter][0][k];
-	      ImRhok[0][0][k] += tmp0*ImRhok[pSCF_iter][0][k];
-	    } /* k */
-	  }
-
-	  else if (spinmax==2){
-  	    for (k=My_NumGridB_CB*OMPID/Nthrds; k<My_NumGridB_CB*(OMPID+1)/Nthrds; k++){
-	      ReRhok[0][0][k] += tmp0*ReRhok[pSCF_iter][0][k];
-	      ImRhok[0][0][k] += tmp0*ImRhok[pSCF_iter][0][k];
-	      ReRhok[0][1][k] += tmp0*ReRhok[pSCF_iter][1][k];
-	      ImRhok[0][1][k] += tmp0*ImRhok[pSCF_iter][1][k];
-	    } /* k */
-	  }
-
-	  else if (spinmax==3){
-  	    for (k=My_NumGridB_CB*OMPID/Nthrds; k<My_NumGridB_CB*(OMPID+1)/Nthrds; k++){
-	      ReRhok[0][0][k] += tmp0*ReRhok[pSCF_iter][0][k];
-	      ImRhok[0][0][k] += tmp0*ImRhok[pSCF_iter][0][k];
-	      ReRhok[0][1][k] += tmp0*ReRhok[pSCF_iter][1][k];
-	      ImRhok[0][1][k] += tmp0*ImRhok[pSCF_iter][1][k];
-	      ReRhok[0][2][k] += tmp0*ReRhok[pSCF_iter][2][k];
-	      ImRhok[0][2][k] += tmp0*ImRhok[pSCF_iter][2][k];
-	    } /* k */
-	  }
-
-	} /* #pragma omp parallel */
-
+#pragma omp parallel for collapse(2) schedule(static)
+        for (spin=0; spin<spinmax; ++spin) {
+          for (k=0; k<My_NumGridB_CB; ++k) {
+            openmx_mix_row(re,0,spin)[k] += tmp0*openmx_mix_row(re,pSCF_iter,spin)[k];
+            openmx_mix_row(im,0,spin)[k] += tmp0*openmx_mix_row(im,pSCF_iter,spin)[k];
+          }
+        }
       } /* pSCF_iter */
 
       /* Correction by optimized residual rho */
@@ -715,17 +574,17 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
           else 
             weight = 1.0/Kerker_weight[k];
 
-          ReRhok[0][spin][k] += coef_OptRho*openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k]*weight;
-          ImRhok[0][spin][k] += coef_OptRho*openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k]*weight;
+          openmx_mix_row(re,0,spin)[k] += coef_OptRho*openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k]*weight;
+          openmx_mix_row(im,0,spin)[k] += coef_OptRho*openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k]*weight;
 
 	  /* correction to large changing components */
 
-          tmp0 = ReRhok[0][spin][k] - ReRhok[1][spin][k];  
-          tmp1 = ImRhok[0][spin][k] - ImRhok[1][spin][k];  
+          tmp0 = openmx_mix_row(re,0,spin)[k] - openmx_mix_row(re,1,spin)[k];
+          tmp1 = openmx_mix_row(im,0,spin)[k] - openmx_mix_row(im,1,spin)[k];
 
           if ( maxima_step<(fabs(tmp0)+fabs(tmp1)) ){
-            ReRhok[0][spin][k] = sgn(tmp0)*maxima_step + ReRhok[1][spin][k]; 
-            ImRhok[0][spin][k] = sgn(tmp1)*maxima_step + ImRhok[1][spin][k];
+            openmx_mix_row(re,0,spin)[k] = sgn(tmp0)*maxima_step + openmx_mix_row(re,1,spin)[k];
+            openmx_mix_row(im,0,spin)[k] = sgn(tmp1)*maxima_step + openmx_mix_row(im,1,spin)[k];
           }
 
 	} /* k */
@@ -760,75 +619,15 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 	  wgt0  = Mix_wgt*weight;
 	  wgt1 =  1.0 - wgt0;
         
-	  ReRhok[0][spin][k] = wgt0*ReRhok[0][spin][k] + wgt1*ReRhok[1][spin][k];
-	  ImRhok[0][spin][k] = wgt0*ImRhok[0][spin][k] + wgt1*ImRhok[1][spin][k];
+	  openmx_mix_row(re,0,spin)[k] = wgt0*openmx_mix_row(re,0,spin)[k] + wgt1*openmx_mix_row(re,1,spin)[k];
+	  openmx_mix_row(im,0,spin)[k] = wgt0*openmx_mix_row(im,0,spin)[k] + wgt1*openmx_mix_row(im,1,spin)[k];
         
 	} /* k */
       } /* spin */
     } /* else */
 
-    /****************************************************
-                         shift of rho
-    ****************************************************/
+    openmx_core_shift_reciprocal_history(&grid->density,Mix_Fast_Enabled());
 
-    if (Mix_Fast_Enabled()){
-
-      /* pointer rotation == the legacy content shift; the legacy shift
-         leaves slot 0 in place (the tail below reads it), so restore its
-         content from the rotated slot 1 with one slot copy */
-
-      MixRhok_RotateSlots(ReRhok, List_YOUSO[38]);
-      MixRhok_RotateSlots(ImRhok, List_YOUSO[38]);
-      for (spin=0; spin<spinmax; spin++){
-        memcpy(ReRhok[0][spin], ReRhok[1][spin],
-               sizeof(double)*(size_t)My_NumGridB_CB);
-        memcpy(ImRhok[0][spin], ImRhok[1][spin],
-               sizeof(double)*(size_t)My_NumGridB_CB);
-      }
-    }
-    else{
-
-      for (pSCF_iter=(List_YOUSO[38]-1); 0<pSCF_iter; pSCF_iter--){
-
-        for (spin=0; spin<spinmax; spin++){
-          for (k=0; k<My_NumGridB_CB; k++){
-            ReRhok[pSCF_iter][spin][k] = ReRhok[pSCF_iter-1][spin][k];
-            ImRhok[pSCF_iter][spin][k] = ImRhok[pSCF_iter-1][spin][k];
-          }
-        }
-      }
-    }
-
-    /****************************************************
-                    shift of residual rho
-    ****************************************************/
-
-    if (Mix_Fast_Enabled()){
-
-      size_t nb = sizeof(double)*(size_t)My_NumGridB_CB;
-
-      for (spin=0; spin<spinmax; spin++){
-        memmove(&Residual_ReRhok[spin][My_NumGridB_CB], &Residual_ReRhok[spin][0],
-                nb*(size_t)(List_YOUSO[38]-1));
-        memmove(&Residual_ImRhok[spin][My_NumGridB_CB], &Residual_ImRhok[spin][0],
-                nb*(size_t)(List_YOUSO[38]-1));
-      }
-    }
-    else{
-
-      for (pSCF_iter=(List_YOUSO[38]-1); 0<pSCF_iter; pSCF_iter--){
-
-        p0 = pSCF_iter*My_NumGridB_CB;
-        p1 = (pSCF_iter-1)*My_NumGridB_CB;
-
-        for (spin=0; spin<spinmax; spin++){
-          for (k=0; k<My_NumGridB_CB; k++){
-            Residual_ReRhok[spin][p0+k] = Residual_ReRhok[spin][p1+k];
-            Residual_ImRhok[spin][p0+k] = Residual_ImRhok[spin][p1+k];
-          }
-        }
-      }
-    }
   } /* else */
 
   /****************************************************
@@ -840,8 +639,8 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
   for (spin=0; spin<spinmax; spin++){
 
     for (k=0; k<My_NumGridB_CB; k++){
-      ReVk[k] = ReRhok[0][spin][k];
-      ImVk[k] = ImRhok[0][spin][k];
+      ReVk[k] = openmx_mix_row(re,0,spin)[k];
+      ImVk[k] = openmx_mix_row(im,0,spin)[k];
     }
 
     if (spin==0 || spin==1){
@@ -873,17 +672,17 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
       set ReV2 and ImV2 which are used in Poisson.c
   ****************************************************/
 
-  if (SpinP_switch==0){
+  if (spinmax==1){
     for (k=0; k<My_NumGridB_CB; k++){
-      ReVk[k] = 2.0*ReRhok[0][0][k] - ReRhoAtomk[k];
-      ImVk[k] = 2.0*ImRhok[0][0][k] - ImRhoAtomk[k];
+      ReVk[k] = 2.0*openmx_mix_row(re,0,0)[k] - ReRhoAtomk[k];
+      ImVk[k] = 2.0*openmx_mix_row(im,0,0)[k] - ImRhoAtomk[k];
     }
   }
   
   else {
     for (k=0; k<My_NumGridB_CB; k++){
-      ReVk[k] = ReRhok[0][0][k] + ReRhok[0][1][k] - ReRhoAtomk[k];
-      ImVk[k] = ImRhok[0][0][k] + ImRhok[0][1][k] - ImRhoAtomk[k];
+      ReVk[k] = openmx_mix_row(re,0,0)[k] + openmx_mix_row(re,0,1)[k] - ReRhoAtomk[k];
+      ImVk[k] = openmx_mix_row(im,0,0)[k] + openmx_mix_row(im,0,1)[k] - ImRhoAtomk[k];
     }
   }
 
@@ -916,23 +715,17 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
 
 
-void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *state, int SCF_iter,
-			   double Mix_wgt,
-			   double ***ReRhok,
-			   double ***ImRhok,
-			   double **Residual_ReRhok,
-			   double **Residual_ImRhok,
-			   double *ReVk,
-			   double *ImVk,
-			   double *ReRhoAtomk,
-			   double *ImRhoAtomk)
+void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *state,
+    int SCF_iter, double Mix_wgt, OpenMXDFTGrid *grid)
 {
+  const OpenMXReciprocalPlane *re=&grid->density.real, *im=&grid->density.imag;
+  double *ReVk=grid->potential_real, *ImVk=grid->potential_imag;
   int spin,Mc_AN,Gc_AN,wan1,TNO1,h_AN,Gh_AN;
   int wan2,TNO2,i,j,k,NumMix,NumSlide;
   int SCFi,SCFj,tno1,tno0,Cwan,Hwan,n1,k1,k2,k3,kk2; 
   int pSCF_iter,size_Re_OptRhok,size_Kerker_weight;
   int spinmax,MN,flag_nan,M,N,K;
-  int N2D,GN,GNs,N3[4],BN_AB,p0,p1;
+  int N2D,GN,GNs,N3[4],BN_AB;
   double time1,time2,time3,time4,time5; 
   double Stime1,Etime1;
   double *alden,alpha,beta;
@@ -971,9 +764,7 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
   G02 = Kerker_factor*Kerker_factor*G0*G0;
   G02p = (0.1*Kerker_factor*G0)*(0.1*Kerker_factor*G0);
 
-  if      (SpinP_switch==0)  spinmax = 1;
-  else if (SpinP_switch==1)  spinmax = 2;
-  else if (SpinP_switch==3)  spinmax = 3;
+  spinmax = (int)re->spins;
 
   /****************************************************
     allocation of arrays:
@@ -1042,25 +833,25 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
 	sumL = 0.0;
 	sumR = 0.0; 
 
-	if (SpinP_switch==0){
+	if (spinmax==1){
 
 	  for (n1=0; n1<k1; n1++){
-	    sumL += 2.0*ReRhok[0][0][k+n1];
+	    sumL += 2.0*openmx_mix_row(re,0,0)[k+n1];
 	  }
 
 	  for (n1=k1+1; n1<Ngrid1; n1++){
-	    sumR += 2.0*ReRhok[0][0][k+n1];
+	    sumR += 2.0*openmx_mix_row(re,0,0)[k+n1];
 	  }
 	}
         
-	else if (SpinP_switch==1 || SpinP_switch==3){
+	else if (spinmax==2 || spinmax==3){
 
 	  for (n1=0; n1<k1; n1++){
-	    sumL += ReRhok[0][0][k+n1] + ReRhok[0][1][k+n1];
+	    sumL += openmx_mix_row(re,0,0)[k+n1] + openmx_mix_row(re,0,1)[k+n1];
 	  }
 
 	  for (n1=k1+1; n1<Ngrid1; n1++){
-	    sumR += ReRhok[0][0][k+n1] + ReRhok[0][1][k+n1];
+	    sumR += openmx_mix_row(re,0,0)[k+n1] + openmx_mix_row(re,0,1)[k+n1];
 	  }
 	}
 
@@ -1095,9 +886,7 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
       state->diis_first_negf=0;
     }
 
-    Kerker_Mixing_Rhok(state, 0, 1.0, ReRhok, ImRhok,
-                       Residual_ReRhok, Residual_ImRhok,
-                       ReVk,ImVk, ReRhoAtomk, ImRhoAtomk);
+    Kerker_Mixing_Rhok(state, 0, 1.0,grid);
   } 
 
   else if (SCF_iter==2){
@@ -1109,8 +898,8 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
     for (spin=0; spin<spinmax; spin++){
       for (k=0; k<My_NumGridB_CB; k++){
 
-	Residual_ReRhok[spin][2*My_NumGridB_CB+k] = (ReRhok[0][spin][k] - ReRhok[1][spin][k])*Kerker_weight[k];
-	Residual_ImRhok[spin][2*My_NumGridB_CB+k] = (ImRhok[0][spin][k] - ImRhok[1][spin][k])*Kerker_weight[k];
+	openmx_mix_residual(re,2,spin)[k] = (openmx_mix_row(re,0,spin)[k] - openmx_mix_row(re,1,spin)[k])*Kerker_weight[k];
+	openmx_mix_residual(im,2,spin)[k] = (openmx_mix_row(im,0,spin)[k] - openmx_mix_row(im,1,spin)[k])*Kerker_weight[k];
 
       } /* k */
     }
@@ -1124,14 +913,12 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
 
     for (spin=0; spin<spinmax; spin++){
       for (k=0; k<My_NumGridB_CB; k++){
-	ReRhok[2][spin][k] = ReRhok[1][spin][k];
-	ImRhok[2][spin][k] = ImRhok[1][spin][k];
+	openmx_mix_row(re,2,spin)[k] = openmx_mix_row(re,1,spin)[k];
+	openmx_mix_row(im,2,spin)[k] = openmx_mix_row(im,1,spin)[k];
       }
     }
 
-    Kerker_Mixing_Rhok(state, 0, state->history->weight, ReRhok, ImRhok,
-                       Residual_ReRhok, Residual_ImRhok,
-                       ReVk,ImVk, ReRhoAtomk, ImRhoAtomk);
+    Kerker_Mixing_Rhok(state, 0, state->history->weight,grid);
   }
 
   else {
@@ -1145,8 +932,8 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
     for (spin=0; spin<spinmax; spin++){
       for (k=0; k<My_NumGridB_CB; k++){
 
-	Residual_ReRhok[spin][My_NumGridB_CB+k] = (ReRhok[0][spin][k] - ReRhok[1][spin][k])*Kerker_weight[k];
-	Residual_ImRhok[spin][My_NumGridB_CB+k] = (ImRhok[0][spin][k] - ImRhok[1][spin][k])*Kerker_weight[k];
+	openmx_mix_residual(re,1,spin)[k] = (openmx_mix_row(re,0,spin)[k] - openmx_mix_row(re,1,spin)[k])*Kerker_weight[k];
+	openmx_mix_residual(im,1,spin)[k] = (openmx_mix_row(im,0,spin)[k] - openmx_mix_row(im,1,spin)[k])*Kerker_weight[k];
       }
     }
 
@@ -1184,16 +971,16 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
 
       F77_NAME(dgemm,DGEMM)( "T","N", &M, &N, &K, 
                              &alpha, 
-                             Residual_ReRhok[spin], &K, 
-                             Residual_ReRhok[spin], &K, 
+                             openmx_mix_residual(re,0,spin), &K,
+                             openmx_mix_residual(re,0,spin), &K,
                              &beta, 
                              My_NMat,
                              &M);
 
       F77_NAME(dgemm,DGEMM)( "T","N", &M, &N, &K, 
                              &alpha, 
-                             Residual_ImRhok[spin], &K, 
-                             Residual_ImRhok[spin], &K, 
+                             openmx_mix_residual(im,0,spin), &K,
+                             openmx_mix_residual(im,0,spin), &K,
                              &beta, 
                              My_NMat,
                              &M);
@@ -1220,11 +1007,11 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
 	for (spin=0; spin<spinmax; spin++){
           for (k=0; k<My_NumGridB_CB; k++){
 
-	    re1 = Residual_ReRhok[spin][SCFi*My_NumGridB_CB+k];
-	    im1 = Residual_ImRhok[spin][SCFi*My_NumGridB_CB+k];
+	    re1 = openmx_mix_residual(re,SCFi,spin)[k];
+	    im1 = openmx_mix_residual(im,SCFi,spin)[k];
 
-	    re2 = Residual_ReRhok[spin][SCFj*My_NumGridB_CB+k];
-	    im2 = Residual_ImRhok[spin][SCFj*My_NumGridB_CB+k];
+	    re2 = openmx_mix_residual(re,SCFj,spin)[k];
+	    im2 = openmx_mix_residual(im,SCFj,spin)[k];
 
 	    tmp0 += re1*re2 + im1*im2;
 	  }
@@ -1301,15 +1088,14 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
     for (pSCF_iter=1; pSCF_iter<=NumMix; pSCF_iter++){
 
       tmp0 =  alden[pSCF_iter]; 
-      p0 = pSCF_iter*My_NumGridB_CB;
 
       for (spin=0; spin<spinmax; spin++){
 	for (k=0; k<My_NumGridB_CB; k++){
 
 	  /* Pulay mixing */
 
-          openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k] += tmp0*Residual_ReRhok[spin][p0+k];
-          openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k] += tmp0*Residual_ImRhok[spin][p0+k];
+          openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k] += tmp0*openmx_mix_residual(re,pSCF_iter,spin)[k];
+          openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k] += tmp0*openmx_mix_residual(im,pSCF_iter,spin)[k];
 
 	} /* k */
       } /* spin */
@@ -1342,8 +1128,8 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
 
       for (spin=0; spin<spinmax; spin++){
         for (k=0; k<My_NumGridB_CB; k++){
-          ReRhok[0][spin][k] = 0.0;
-          ImRhok[0][spin][k] = 0.0;
+          openmx_mix_row(re,0,spin)[k] = 0.0;
+          openmx_mix_row(im,0,spin)[k] = 0.0;
 	}
       }
 
@@ -1356,8 +1142,8 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
         for (spin=0; spin<spinmax; spin++){
           for (k=0; k<My_NumGridB_CB; k++){
 
-	    ReRhok[0][spin][k] += tmp0*ReRhok[pSCF_iter][spin][k];
-	    ImRhok[0][spin][k] += tmp0*ImRhok[pSCF_iter][spin][k];
+	    openmx_mix_row(re,0,spin)[k] += tmp0*openmx_mix_row(re,pSCF_iter,spin)[k];
+	    openmx_mix_row(im,0,spin)[k] += tmp0*openmx_mix_row(im,pSCF_iter,spin)[k];
 
 	  } /* k */
 	} /* spin */
@@ -1370,17 +1156,17 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
  
 	  weight = 1.0/(Kerker_weight[k]*Kerker_weight[k]);
 
-          ReRhok[0][spin][k] += coef_OptRho*openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k]*weight;
-          ImRhok[0][spin][k] += coef_OptRho*openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k]*weight;
+          openmx_mix_row(re,0,spin)[k] += coef_OptRho*openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k]*weight;
+          openmx_mix_row(im,0,spin)[k] += coef_OptRho*openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k]*weight;
 
 	  /* correction to large changing components */
 
-          tmp0 = ReRhok[0][spin][k] - ReRhok[1][spin][k];  
-          tmp1 = ImRhok[0][spin][k] - ImRhok[1][spin][k];  
+          tmp0 = openmx_mix_row(re,0,spin)[k] - openmx_mix_row(re,1,spin)[k];
+          tmp1 = openmx_mix_row(im,0,spin)[k] - openmx_mix_row(im,1,spin)[k];
 
           if ( maxima_step<(fabs(tmp0)+fabs(tmp1)) ){
-            ReRhok[0][spin][k] = sgn(tmp0)*maxima_step + ReRhok[1][spin][k]; 
-            ImRhok[0][spin][k] = sgn(tmp1)*maxima_step + ImRhok[1][spin][k]; 
+            openmx_mix_row(re,0,spin)[k] = sgn(tmp0)*maxima_step + openmx_mix_row(re,1,spin)[k];
+            openmx_mix_row(im,0,spin)[k] = sgn(tmp1)*maxima_step + openmx_mix_row(im,1,spin)[k];
           }
 
 	} /* k */
@@ -1417,42 +1203,14 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
 	  wgt0  = Mix_wgt*weight;
 	  wgt1 =  1.0 - wgt0;
 
-	  ReRhok[0][spin][k] = wgt0*ReRhok[0][spin][k] + wgt1*ReRhok[1][spin][k];
-	  ImRhok[0][spin][k] = wgt0*ImRhok[0][spin][k] + wgt1*ImRhok[1][spin][k];
+	  openmx_mix_row(re,0,spin)[k] = wgt0*openmx_mix_row(re,0,spin)[k] + wgt1*openmx_mix_row(re,1,spin)[k];
+	  openmx_mix_row(im,0,spin)[k] = wgt0*openmx_mix_row(im,0,spin)[k] + wgt1*openmx_mix_row(im,1,spin)[k];
 
 	} /* k */
       } /* spin */
     } /* else */
 
-    /****************************************************
-                        shift of rho
-    ****************************************************/
-
-    for (pSCF_iter=(List_YOUSO[38]-1); 0<pSCF_iter; pSCF_iter--){
-      for (spin=0; spin<spinmax; spin++){
-        for (k=0; k<My_NumGridB_CB; k++){
-	  ReRhok[pSCF_iter][spin][k] = ReRhok[pSCF_iter-1][spin][k]; 
-	  ImRhok[pSCF_iter][spin][k] = ImRhok[pSCF_iter-1][spin][k]; 
-	}
-      }
-    }
-
-    /****************************************************
-                    shift of residual rho
-    ****************************************************/
-
-    for (pSCF_iter=(List_YOUSO[38]-1); 0<pSCF_iter; pSCF_iter--){
-
-      p0 = pSCF_iter*My_NumGridB_CB;
-      p1 = (pSCF_iter-1)*My_NumGridB_CB; 
-
-      for (spin=0; spin<spinmax; spin++){
-        for (k=0; k<My_NumGridB_CB; k++){
-	  Residual_ReRhok[spin][p0+k] = Residual_ReRhok[spin][p1+k];
-	  Residual_ImRhok[spin][p0+k] = Residual_ImRhok[spin][p1+k]; 
-	}
-      }
-    }
+    openmx_core_shift_reciprocal_history(&grid->density,0);
 
   } /* else */
 
@@ -1463,8 +1221,8 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
   for (spin=0; spin<spinmax; spin++){
 
     for (k=0; k<My_NumGridB_CB; k++){
-      ReVk[k] = ReRhok[0][spin][k];
-      ImVk[k] = ImRhok[0][spin][k];
+      ReVk[k] = openmx_mix_row(re,0,spin)[k];
+      ImVk[k] = openmx_mix_row(im,0,spin)[k];
     }
 /* revised by Y. Xiao for Noncollinear NEGF calculations */
   if (spin==0 || spin==1) {

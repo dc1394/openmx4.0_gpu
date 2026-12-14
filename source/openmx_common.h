@@ -2558,14 +2558,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
                  int SCF_iter,
                  int SCF_iter0,
                  int SucceedReadingDMfile,
-                 double ***ReRhok,
-                 double ***ImRhok,
-                 double **Residual_ReRhok,
-                 double **Residual_ImRhok,
-                 double *ReVk,
-                 double *ImVk,
-                 double *ReRhoAtomk,
-                 double *ImRhoAtomk, const OpenMXElectronicViews *electronic);
+                 OpenMXDFTGrid *grid, const OpenMXElectronicViews *electronic);
 
 double Mixing_H( OpenMXMixingHState *state, int MD_iter,
                  int SCF_iter,
@@ -2593,25 +2586,11 @@ void GR_Pulay_DM(OpenMXMixingDMState *state, int SCF_iter, double ******Residual
 
 void Kerker_Mixing_Rhok(OpenMXMixingRhokState *state, int Change_switch,
                         double Mix_wgt,
-                        double ***ReRhok,
-                        double ***ImRhok,
-                        double **Residual_ReRhok,
-                        double **Residual_ImRhok,
-                        double *ReVk,
-                        double *ImVk,
-                        double *ReRhoAtomk,
-                        double *ImRhoAtomk);
+                        OpenMXDFTGrid *grid);
 
 void DIIS_Mixing_Rhok(OpenMXMixingRhokState *state, int SCF_iter,
                       double Mix_wgt,
-                      double ***ReRhok,
-                      double ***ImRhok,
-                      double **Residual_ReRhok,
-                      double **Residual_ImRhok,
-                      double *ReVk,
-                      double *ImVk,
-                      double *ReRhoAtomk,
-                      double *ImRhoAtomk);
+                      OpenMXDFTGrid *grid);
 
  
 void Overlap_Cluster(double ****OLP, double **S,int *MP);
