@@ -3452,7 +3452,6 @@ double ABC_BandCol(
 */
 double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies *energies, int SCF_iter,
                        OpenMXSpinSpiralOverlap *overlap,
-			  int knum_i, int knum_j, int knum_k,
 			  int SpinP_switch,
 			  double *****nh,
 			  double *****ImNL,

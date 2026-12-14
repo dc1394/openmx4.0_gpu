@@ -20,6 +20,27 @@ OpenMXSpinSpiralPlan openmx_spin_spiral_plan(int points, int ranks, int rank,
 int openmx_spin_spiral_group(int points, int ranks, int target,
     int *members, size_t capacity);
 
+/* Modes follow scf.Generation.Kpoint. Mode 2 uses the already reduced
+   special points and integer weights instead of a tensor product. */
+typedef struct {
+  int mode, dimensions[3];
+  double shift;
+  int special_count;
+  const double *special[3];
+  const int *weights;
+} OpenMXSpinSpiralMeshInput;
+
+typedef struct {
+  int count, dimensions[3];
+  double total_weight;
+  const double *axes[3]; /* null for a reduced mesh */
+  const double *coordinates[3];
+  const int *weights;
+} OpenMXSpinSpiralMesh;
+
+/* Number of physical spinor eigenstates. Zero denotes an invalid input. */
+int openmx_spin_spiral_states(int orbitals, double electrons);
+
 /* The two spin channels retain their overlap eigensystems between SCF
    iterations at fixed geometry. Each matrix is row-major with pitch n+1.
    The row tables alias the same data for legacy eigensolver calls only. */
@@ -28,13 +49,14 @@ typedef struct {
   double *ko_upper, *ko_lower;
   dcomplex *upper, *lower;
   dcomplex **upper_rows, **lower_rows;
+  OpenMXSpinSpiralMesh mesh;
 } OpenMXSpinSpiralOverlap;
 
 /* Borrowed until the next successful prepare, release or calculation clear.
-   Preparation leaves numeric storage uninitialized. The first SCF iteration
-   writes it. Failure preserves the previous view and its data. */
+   The mesh is copied and the first SCF iteration writes the overlap data.
+   Failure preserves the previous view and its data. */
 OpenMXSpinSpiralOverlap *openmx_core_prepare_spin_spiral(OpenMXCoreContext *context,
-    int orbitals, char *error, size_t capacity);
+    int orbitals, const OpenMXSpinSpiralMeshInput *mesh, char *error, size_t capacity);
 void openmx_core_release_spin_spiral(OpenMXCoreContext *context);
 
 #ifdef __cplusplus

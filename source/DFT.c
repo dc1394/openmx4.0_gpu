@@ -1499,7 +1499,6 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
             /* added by T. B. Prayitno and supervised by Prof. F. Ishii*/
 	    time5 += Band_DFT_NonCol_GB(chemical, energies, LSCF_iter,
 					spiral,
-					Kspace_grid1,Kspace_grid2,Kspace_grid3,
 					SpinP_switch,H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1, electronic);
 	  }
 
@@ -1669,7 +1668,6 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
             /* added by T. B. Prayitno and supervised by Prof. F. Ishii*/
 	    time5 += Band_DFT_NonCol_GB(chemical, energies, LSCF_iter,
 					spiral,
-					Kspace_grid1,Kspace_grid2,Kspace_grid3,
 					SpinP_switch,CntH,iCntHNL,CntOLP[0],DM[0],EDM,Eele0,Eele1, electronic);
 	  }
 
@@ -4792,6 +4790,27 @@ static OpenMXSpinSpiralOverlap *Allocate_Free_Band_NonCol(int todo_flag, OpenMXC
     }
     n2 = 2*n;
 
+    if (GB_switch) {
+      char error[256];
+      OpenMXSpinSpiralMeshInput mesh={
+        .mode=way_of_kpoint, .dimensions={Kspace_grid1,Kspace_grid2,Kspace_grid3},
+        .shift=Shift_K_Point
+      };
+      if (mesh.mode==2) {
+        mesh.special_count=num_non_eq_kpt;
+        mesh.special[0]=NE_KGrids1;
+        mesh.special[1]=NE_KGrids2;
+        mesh.special[2]=NE_KGrids3;
+        mesh.weights=NE_T_k_op;
+      }
+      spiral=openmx_core_prepare_spin_spiral(core,n,&mesh,error,sizeof(error));
+      if (!spiral) {
+        fprintf(stderr,"DFT: %s\n",error);
+        MPI_Abort(mpi_comm_level1,1);
+        abort();
+      }
+    }
+
     is2 = (int*)malloc(sizeof(int)*numprocs0);
     ie2 = (int*)malloc(sizeof(int)*numprocs0);
 
@@ -5031,16 +5050,6 @@ static OpenMXSpinSpiralOverlap *Allocate_Free_Band_NonCol(int todo_flag, OpenMXC
     descinit_(descH2, &n2,  &n2,  &nblk2,  &nblk2,  &ZERO, &ZERO, &ictxt1_2, &na_rows2,  &info);
     descinit_(descC2, &n2,  &n2,  &nblk2,  &nblk2,  &ZERO, &ZERO, &ictxt1_2, &na_rows2,  &info);
     descinit_(descS2, &n2,  &n2,  &nblk2,  &nblk2,  &ZERO, &ZERO, &ictxt1_2, &na_rows2,  &info);
-
-    if (GB_switch) {
-      char error[256];
-      spiral=openmx_core_prepare_spin_spiral(core,n,error,sizeof(error));
-      if (!spiral) {
-        fprintf(stderr,"DFT: %s\n",error);
-        MPI_Abort(mpi_comm_level1,1);
-        abort();
-      }
-    }
 
     /* PrintMemory */
 

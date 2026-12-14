@@ -26,7 +26,7 @@ typedef struct {
   OpenMXChemicalPotentials *chemical;
   OpenMXBandEnergies *energies;
   OpenMXSpinSpiralOverlap *overlap;
-  int iteration, mesh[3], spin;
+  int iteration, spin;
   double *****nh, *****ImNL, ****CntOLP, *****CDM, *****EDM;
   double *Eele0, *Eele1;
   const OpenMXElectronicViews *electronic;
@@ -36,7 +36,6 @@ static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *
 
 double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies *energies, int SCF_iter,
                        OpenMXSpinSpiralOverlap *overlap,
-                       int knum_i, int knum_j, int knum_k,
 		       int SpinP_switch,
 		       double *****nh,
 		       double *****ImNL,
@@ -45,7 +44,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 		       double *****EDM,
 		       double Eele0[2], double Eele1[2], const OpenMXElectronicViews *electronic)
 {
-  SpinSpiralInput input={chemical,energies,overlap,SCF_iter,{knum_i,knum_j,knum_k},
+  SpinSpiralInput input={chemical,energies,overlap,SCF_iter,
                          SpinP_switch,nh,ImNL,CntOLP,CDM,EDM,Eele0,Eele1,electronic};
   return OpenMX_Solver_Run(SpinSpiral_Solve,&input);
 }
@@ -57,24 +56,22 @@ static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *
   OpenMXBandEnergies *energies=in->energies;
   OpenMXSpinSpiralOverlap *overlap=in->overlap;
   const int SCF_iter=in->iteration, SpinP_switch=in->spin;
-  const int knum_i=in->mesh[0], knum_j=in->mesh[1], knum_k=in->mesh[2];
   double *****nh=in->nh, *****ImNL=in->ImNL, ****CntOLP=in->CntOLP;
   double *****CDM=in->CDM, *****EDM=in->EDM;
   double *Eele0=in->Eele0, *Eele1=in->Eele1;
   double ******iDM=in->electronic->iDM;
 
-  int i,j,k,l,n,n2,wan;
+  int i,j,k,l,wan;
   int ii1,m,mn,lmn,lmax;
   int i1,j1,jj1,jj2,po,spin,n1;
   int ia,ib,ja,jb;
   int num2,RnB,l1,l2,l3,loop_num;
   int ct_AN,h_AN,wanA,tnoA,wanB,tnoB;
   int MA_AN,GA_AN,Anum;
-  double sum_weights;
   double Imdum2,Imsum,ImsumE;
   int LB_AN,GB_AN,Bnum;
   double EV_cut0;
-  double snum_i,snum_j,snum_k,k1,k2,k3,sum,sumi,Num_State,FermiF;
+  double k1,k2,k3,sum,sumi,Num_State,FermiF;
   double sum_r0,sum_i0;
   double sum_r1,sum_i1;
   double sum_r00,sum_i00;
@@ -83,14 +80,9 @@ static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *
   double sum_r11,sum_i11;
   double av_num;
   double x,Dnum,Dnum2,AcP,ChemP_MAX,ChemP_MIN;
-  double **EIGEN;
   double d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16;
   dcomplex Ctmp1,Ctmp2;
-  int ***k_op,*T_k_op,*T_k_ID;
-  int ii,ij,ik;
-  int T_knum,kloop,kloop0;
-  double *KGrids1,*KGrids2,*KGrids3;
-  double *T_KGrids1,*T_KGrids2,*T_KGrids3;
+  int kloop,kloop0;
   double u2,v2,uv,vu,tmp,tmp1;
   double My_Eele1[2]; 
   double kw,eig,Fkw;
@@ -128,10 +120,9 @@ static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *
   int *SP_Atoms;
   MPI_Comm *MPI_CommWD_CDM1=NULL;
 
-  double lumos;
   int Rn,AN;
   int size_H1;
-  int MaxN,ID;
+  int ID;
   int numprocs0,myid0;
   int numprocs1,myid1;
   MPI_Comm point_comm=MPI_COMM_NULL;
@@ -176,46 +167,16 @@ static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *
   time17 = 0.0;
   time18 = 0.0;
 
-  /****************************************************
-             calculation of the array size
-  ****************************************************/
-
-  n = 0;
-  for (i=1; i<=atomnum; i++){
-    wanA  = WhatSpecies[i];
-    n += Spe_Total_CNO[wanA];
+  if (!overlap) OpenMX_Solver_Failure("missing spin-spiral overlap");
+  const int n=overlap->orbitals, n2=2*n+2;
+  TZ=0.0;
+  for (i=1; i<=atomnum; ++i) {
+    wan=WhatSpecies[i];
+    TZ+=Spe_Core_Charge[wan];
   }
-  n2 = 2*n + 2;
+  const int MaxN=openmx_spin_spiral_states(n,TZ-system_charge);
+  if (!MaxN) OpenMX_Solver_Failure("invalid spin-spiral electron or orbital count");
 
-  /****************************************************
-                        find TZ
-  ****************************************************/
-
-  TZ = 0.0;
-  for (i=1; i<=atomnum; i++){
-    wan = WhatSpecies[i];
-    TZ += Spe_Core_Charge[wan];
-  }
-
-  /***********************************************
-     find the number of states to be solved 
-  ***********************************************/
-
-  lumos = (double)(TZ-system_charge)*0.200;
-  if (lumos<60.0) lumos = 200.0;
-  MaxN = (TZ-system_charge) + (int)lumos;
-  /* n2 includes two padding entries for the one-based arrays. */
-  if (2*n<MaxN) MaxN = 2*n;
-
-  /****************************************************
-   Allocation
-  ****************************************************/
-
-  if (!overlap || overlap->orbitals!=n) {
-    fprintf(stderr,"Band_DFT_NonCol_GB: inconsistent overlap dimension\n");
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
-  }
   double *koSU=overlap->ko_upper, *koSL=overlap->ko_lower;
   dcomplex (*SU)[n+1]=(dcomplex (*)[n+1])overlap->upper;
   dcomplex (*SL)[n+1]=(dcomplex (*)[n+1])overlap->lower;
@@ -231,21 +192,20 @@ static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *
   double *ko=OpenMX_Solver_OverwriteView(scratch,"spiral-eigenvalues",3,n2).values;
   double *koU=ko+n2, *koL=koU+n2;
 
-  KGrids1 = (double*)malloc(sizeof(double)*knum_i);
-  KGrids2 = (double*)malloc(sizeof(double)*knum_j);
-  KGrids3 = (double*)malloc(sizeof(double)*knum_k);
-
-  k_op=(int***)malloc(sizeof(int**)*knum_i);
-  for (i=0;i<knum_i; i++) {
-    k_op[i]=(int**)malloc(sizeof(int*)*knum_j);
-    for (j=0;j<knum_j; j++) {
-      k_op[i][j]=(int*)malloc(sizeof(int)*knum_k);
-    }
-  }
-  /*  k_op[0:knum_i-1][0:knum_j-1][0:knum_k-1] */
+  const OpenMXSpinSpiralMesh *mesh=&overlap->mesh;
+  const int T_knum=mesh->count;
+  const double sum_weights=mesh->total_weight;
+  const double *T_KGrids1=mesh->coordinates[0], *T_KGrids2=mesh->coordinates[1];
+  const double *T_KGrids3=mesh->coordinates[2];
+  const int *T_k_op=mesh->weights;
+  int *T_k_ID=OpenMX_Solver_Int(scratch,"spiral-roots",T_knum);
+  const OpenMXSolverRealTensor levels=OpenMX_Solver_OverwriteView(scratch,"spiral-levels",T_knum,n2);
+  double (*EIGEN)[n2]=(double (*)[n2])levels.values;
+  for (j=0; j<T_knum; ++j)
+    for (i=0; i<n2; ++i) EIGEN[j][i]=1.0e+5;
 
   /* Atom map and sparse storage counts. */
-  const size_t atom_slots=List_YOUSO[1];
+  const size_t atom_slots=(size_t)atomnum+1;
   MP=OpenMX_Solver_Int(scratch,"spiral-MP",atom_slots);
   order_GA=OpenMX_Solver_Int(scratch,"spiral-order",atom_slots+1);
   My_NZeros=OpenMX_Solver_IntView(scratch,"spiral-nonzeros",3,numprocs0).values;
@@ -259,8 +219,8 @@ static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *
   if (overlap->report_memory) {
 
     PrintMemory("Band_DFT: ko",sizeof(double)*n2,NULL);
-	PrintMemory("Band_DFT: koU",sizeof(double)*n2,NULL);
-    PrintMemory("Band_DFT: koL",sizeof(double)*n2,NULL); 
+    PrintMemory("Band_DFT: koU",sizeof(double)*n2,NULL);
+    PrintMemory("Band_DFT: koL",sizeof(double)*n2,NULL);
     PrintMemory("Band_DFT: H",sizeof(dcomplex)*n2*n2,NULL);
     PrintMemory("Band_DFT: koSU",sizeof(double)*(n+1),NULL);
     PrintMemory("Band_DFT: koSL",sizeof(double)*(n+1),NULL);
@@ -268,211 +228,19 @@ static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *
     PrintMemory("Band_DFT: SL",sizeof(dcomplex)*(n+1)*(n+1),NULL);
     PrintMemory("Band_DFT: C",sizeof(dcomplex)*n2*n2,NULL);
 
-    PrintMemory("Band_DFT: EIGEN",
-          sizeof(double)*List_YOUSO[27]*
-                         List_YOUSO[28]*
-                         List_YOUSO[29]*n2,NULL);
-    PrintMemory("Band_DFT: ko_op",
-          sizeof(int)*knum_i*knum_j*knum_k,NULL);
+    PrintMemory("Band_DFT: EIGEN",sizeof(double)*T_knum*n2,NULL);
+    PrintMemory("Band_DFT: k coordinates",sizeof(double)*3*T_knum,NULL);
+    PrintMemory("Band_DFT: k weights and roots",sizeof(int)*2*T_knum,NULL);
+    overlap->report_memory=0;
   }
 
-  overlap->report_memory=0;
-
-  /***********************************************
-              k-points by regular mesh 
-  ***********************************************/
-
-  /* GCenter (3) is the default mesh, including for spin spirals. */
-  if (way_of_kpoint==1 || way_of_kpoint==3){
-
-    snum_i = (double)knum_i;
-    snum_j = (double)knum_j;
-    snum_k = (double)knum_k;
-
-    for (i=0; i<knum_i; i++){
-      if (knum_i==1){
-	k1 = 0.0;
-      }
-      else {
-	k1 = (way_of_kpoint==3 ? (double)i/snum_i
-                             : -0.5 + (2.0*(double)i+1.0)/(2.0*snum_i))
-             + Shift_K_Point;
-      }
-      KGrids1[i]=k1;
-    }
-
-    for (i=0; i<knum_j; i++){
-      if (knum_j==1){
-	k1 = 0.0;
-      }
-      else {
-	k1 = (way_of_kpoint==3 ? (double)i/snum_j
-                             : -0.5 + (2.0*(double)i+1.0)/(2.0*snum_j))
-             - Shift_K_Point;
-      }
-      KGrids2[i] = k1;
-    }
-
-    for (i=0; i<knum_k; i++){
-      if (knum_k==1){
-	k1 = 0.0;
-      }
-      else {
-	k1 = (way_of_kpoint==3 ? (double)i/snum_k
-                             : -0.5 + (2.0*(double)i+1.0)/(2.0*snum_k))
-             + 2.0*Shift_K_Point;
-      }
-      KGrids3[i]=k1;
-    }
-
-    if (myid0==Host_ID && 0<level_stdout){
-      printf(" KGrids1: ");
-      for (i=0;i<=knum_i-1;i++) printf("%9.5f ",KGrids1[i]);
-      printf("\n");
-      printf(" KGrids2: ");
-      for (i=0;i<=knum_j-1;i++) printf("%9.5f ",KGrids2[i]);
-      printf("\n");
-      printf(" KGrids3: ");
-      for (i=0;i<=knum_k-1;i++) printf("%9.5f ",KGrids3[i]);
+  if (mesh->axes[0] && myid0==Host_ID && level_stdout>0) {
+    for (int axis=0; axis<3; ++axis) {
+      printf(" KGrids%d: ",axis+1);
+      for (i=0; i<mesh->dimensions[axis]; ++i) printf("%9.5f ",mesh->axes[axis][i]);
       printf("\n");
     }
-
-    /**************************************************************
-     k_op[i][j][k]: weight of DOS 
-                 =0   no calc.
-                 =1   G-point
-             note that there is no simple inversion symmetry for
-               the wave functions in noncollinear case 
-                 =1  other  
-    *************************************************************/
-
-    for (i=0; i<knum_i; i++) {
-      for (j=0; j<knum_j; j++) {
-	for (k=0; k<knum_k; k++) {
-	  k_op[i][j][k]=-999;
-	}
-      }
-    }
-
-    for (i=0;i<=knum_i-1;i++) {
-      for (j=0;j<=knum_j-1;j++) {
-	for (k=0;k<=knum_k-1;k++) {
-
-	  if ( k_op[i][j][k]==-999 ) {
-
-	    k_inversion(i,j,k,knum_i,knum_j,knum_k,&ii,&ij,&ik);
-	    if ( i==ii && j==ij && k==ik ) {
-	      /*
-		printf("* : %d %d %d (%f %f %f)\n",i,j,k,
-		KGrids1[i], KGrids2[j], KGrids3[k]);
-	      */
-	      k_op[i][j][k]    = 1;
-	    }
-
-	    else {
-
-	      /* note that there is no simple inversion symmetry for
-		 the wave functions in noncollinear case */
-
-	      k_op[i][j][k]    = 1;
-	      k_op[ii][ij][ik] = 1;
-	    }
-	  }
-
-	} /* k */
-      } /* j */
-    } /* i */
-
-    /***********************************
-       one-dimentionalize for MPI
-    ************************************/
-
-    T_knum = 0;
-    for (i=0; i<knum_i; i++){
-      for (j=0; j<knum_j; j++){
-	for (k=0; k<knum_k; k++){
-	  if (0<k_op[i][j][k]){
-	    T_knum++;
-	  }
-	}
-      }
-    }
-
-    /* allocation of arrays */
-
-    T_KGrids1 = (double*)malloc(sizeof(double)*T_knum);
-    T_KGrids2 = (double*)malloc(sizeof(double)*T_knum);
-    T_KGrids3 = (double*)malloc(sizeof(double)*T_knum);
-    T_k_op    = (int*)malloc(sizeof(int)*T_knum);
-    T_k_ID    = (int*)malloc(sizeof(int)*T_knum);
-
-    EIGEN = (double**)malloc(sizeof(double*)*T_knum);
-    for (j=0; j<T_knum; j++){
-      EIGEN[j] = (double*)malloc(sizeof(double)*n2);
-      for (i=0; i<n2; i++)  EIGEN[j][i] = 1.0e+5;
-    }
-
-    /* set T_KGrid1,2,3 and T_k_op */
-
-    T_knum = 0;
-    for (i=0; i<=(knum_i-1); i++){
-      for (j=0; j<=(knum_j-1); j++){
-	for (k=0; k<=(knum_k-1); k++){
-	  if (0<k_op[i][j][k]){
-
-	    T_KGrids1[T_knum] = KGrids1[i];
-	    T_KGrids2[T_knum] = KGrids2[j];
-	    T_KGrids3[T_knum] = KGrids3[k];
-
-	    T_k_op[T_knum]    = k_op[i][j][k];
-
-	    T_knum++;
-	  }
-	}
-      }
-    }
   }
-
-  /***********************************************
-                 Monkhorst-Pack k-points 
-  ***********************************************/
-
-  else if (way_of_kpoint==2){
-
-    T_knum = num_non_eq_kpt; 
-
-    T_KGrids1 = (double*)malloc(sizeof(double)*T_knum);
-    T_KGrids2 = (double*)malloc(sizeof(double)*T_knum);
-    T_KGrids3 = (double*)malloc(sizeof(double)*T_knum);
-    T_k_op    = (int*)malloc(sizeof(int)*T_knum);
-    T_k_ID    = (int*)malloc(sizeof(int)*T_knum);
-
-    EIGEN = (double**)malloc(sizeof(double*)*T_knum);
-    for (j=0; j<T_knum; j++){
-      EIGEN[j] = (double*)malloc(sizeof(double)*n2);
-      for (i=0; i<n2; i++)  EIGEN[j][i] = 1.0e+5;
-    }
-   
-    for (k=0; k<T_knum; k++){
-      T_KGrids1[k] = NE_KGrids1[k];
-      T_KGrids2[k] = NE_KGrids2[k];
-      T_KGrids3[k] = NE_KGrids3[k];
-      T_k_op[k]    = NE_T_k_op[k];
-    }
-  }
-
-  /***********************************************
-            calculate the sum of weights
-  ***********************************************/
-
-  sum_weights = 0.0;
-  for (k=0; k<T_knum; k++){
-    sum_weights += (double)T_k_op[k];
-  }
-
-  /***********************************************
-         allocate k-points into processors 
-  ***********************************************/
 
   /* One point per communicator when there are enough ranks. With more
      points than ranks, the second pass needs the eigenvectors again. */
@@ -2672,31 +2440,7 @@ static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *
     }  
   }
 
-  /****************************************************
-                       free arrays
-  ****************************************************/
-
-  free(KGrids1); free(KGrids2); free(KGrids3);
-
-  for (i=0;i<knum_i; i++) {
-    for (j=0;j<knum_j; j++) {
-      free(k_op[i][j]);
-    }
-    free(k_op[i]);
-  }
-  free(k_op);
-
-  free(T_KGrids1);
-  free(T_KGrids2);
-  free(T_KGrids3);
-  free(T_k_op);
-  free(T_k_ID);
-
-  for (j=0; j<T_knum; j++){
-    free(EIGEN[j]);
-  }
-  free(EIGEN);
-
+  /* Release collective handles before the invocation storage. */
   if (plan.distributed) {
     for (ID=0; ID<numprocs0; ++ID) {
       if (MPI_CommWD_CDM1[ID]!=MPI_COMM_NULL)

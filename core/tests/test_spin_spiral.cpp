@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 namespace {
+constexpr OpenMXSpinSpiralMeshInput gamma_mesh{3,{2,1,1},0.0,0,{},{}};
 void require(bool value,const char* why) { if(!value)throw std::runtime_error(why); }
 using Calculation=std::unique_ptr<OpenMXCoreContext,decltype(&openmx_core_destroy)>;
 Calculation calculation() {
@@ -17,7 +18,7 @@ Calculation calculation() {
 }
 OpenMXSpinSpiralOverlap* prepare(const Calculation& c,int n) {
   char error[128]="not cleared";
-  auto* view=openmx_core_prepare_spin_spiral(c.get(),n,error,sizeof(error));
+  auto* view=openmx_core_prepare_spin_spiral(c.get(),n,&gamma_mesh,error,sizeof(error));
   require(view && !*error,error);
   require(view->orbitals==n,"wrong orbital count");
   return view;
@@ -111,10 +112,10 @@ void check_failures() {
   auto c=calculation();
   const auto initial=openmx::test::live_allocations();
   char error[128];
-  require(!openmx_core_prepare_spin_spiral(nullptr,1,nullptr,0),"missing context accepted");
+  require(!openmx_core_prepare_spin_spiral(nullptr,1,&gamma_mesh,nullptr,0),"missing context accepted");
   openmx_core_release_spin_spiral(nullptr);
   openmx::test::fail_allocation_after(0);
-  auto* absent=openmx_core_prepare_spin_spiral(c.get(),1,error,sizeof(error));
+  auto* absent=openmx_core_prepare_spin_spiral(c.get(),1,&gamma_mesh,error,sizeof(error));
   openmx::test::fail_allocation_after(-1);
   require(!absent && *error,"first allocation failure was not reported");
   auto* view=prepare(c,3);
@@ -124,14 +125,14 @@ void check_failures() {
   const auto allocated=openmx::test::live_allocations();
   for(int bad:{-1,0,INT_MAX,(INT_MAX-2)/2}) {
     *error=0;
-    require(!openmx_core_prepare_spin_spiral(c.get(),bad,error,sizeof(error)) && *error,
+    require(!openmx_core_prepare_spin_spiral(c.get(),bad,&gamma_mesh,error,sizeof(error)) && *error,
             "invalid extent or byte overflow accepted");
   }
   bool replaced=false;
   for(int fail=0;fail<20;++fail) {
     *error=0;
     openmx::test::fail_allocation_after(fail);
-    auto* next=openmx_core_prepare_spin_spiral(c.get(),6,error,sizeof(error));
+    auto* next=openmx_core_prepare_spin_spiral(c.get(),6,&gamma_mesh,error,sizeof(error));
     openmx::test::fail_allocation_after(-1);
     if(next) {
       require(!next->report_memory && next->orbitals==6 && next->lower==next->upper+49,
