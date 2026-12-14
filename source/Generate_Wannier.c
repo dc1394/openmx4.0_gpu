@@ -54,23 +54,32 @@ struct timeval2 {
   long tv_sec;    /* second */
   long tv_usec;   /* microsecond */
 };
-int output_opt_mmn;
-static double r_latt[3][3];
-double ***sheet;
-dcomplex ***csheet;
-double **rguide;
-dcomplex *****Wannier_Coef; 
 
-int *Total_NumOrbs;
-int *FNAN_WP;
-int **natn_WP;
-int **ncn_WP;
-double ****OLP_WP;
-dcomplex *****OLPe;
+/* Branch cuts of ln M_nn(k,b) chosen from the guiding centres (after
+   wannier90): sheet is the phase of the cut, csheet is exp(i sheet).
+   Wannier() owns them for one calculation. */
+typedef struct {
+  double ***sheet;     /* [k][b][n] */
+  dcomplex ***csheet;  /* [k][b][n] */
+  double **rguide;     /* [3][n] guiding centres */
+} WannierBranchCuts;
 
-double ****fOLP;
-double *****fHks;
-double *****fiHks;
+/* Atoms within reach of each initial projector and the overlaps between the
+   projectors and the basis functions of those atoms. Generate_Wannier() owns
+   them for one calculation. */
+typedef struct {
+  int *FNAN_WP;       /* [p] number of neighbouring atoms */
+  int **natn_WP;      /* [p][h] atom */
+  int **ncn_WP;       /* [p][h] cell */
+  double ****OLP_WP;  /* [p][h][projector orbital][basis orbital] */
+} WannierProjectorNeighbours;
+
+/* OLP, Hks and iHks of all atoms, gathered on every process. */
+typedef struct {
+  double ****OLP;     /* [Gc_AN][h_AN][i][j] */
+  double *****Hks;    /* [spin][Gc_AN][h_AN][i][j] */
+  double *****iHks;   /* [spin][Gc_AN][h_AN][i][j], non-collinear only */
+} WannierGatheredMatrices;
 
 
 
@@ -89,11 +98,14 @@ static void Ascend_Ordering(double *xyz_value, int *ordering, int tot_atom);
 void EigenState_k(double k1, double k2, double k3, int *MP, int spinsize, 
                  int SpinP_switch, int fsize, int fsize2, int fsize3,  
                  dcomplex ***Wk1, double **EigenVal1, 
-      	         double ****OLP, double *****Hks, double *****iHks);
+                 double ****fOLP, double *****fHks, double *****fiHks,
+                  const int *Total_NumOrbs);
                            
-void Wannier_Center(double **wann_center, double *wann_r2, dcomplex ****Mmnkb,int wan_num, double **bvector, double *wb, int kpt_num, int tot_bvector);
+void Wannier_Center(double **wann_center, double *wann_r2, dcomplex ****Mmnkb,int wan_num, double **bvector, double *wb, int kpt_num, int tot_bvector,
+                    const WannierBranchCuts *cuts);
 void Output_WF_Spread(char *mode, double **wann_center, double *wann_r2, double omega_I, double omega_OD, double omega_D, int WANNUM);
-void Projection_Amatrix(dcomplex ****Amnk, double **kg, int spinsize, int fsize, int SpinP_switch, int kpt_num, int band_num,  int wan_num, dcomplex ****Wkall, int *MP, int ***Nk, const OpenMXIoWannier *settings, const OpenMXWannierProjectors *projectors);
+void Projection_Amatrix(dcomplex ****Amnk, double **kg, int spinsize, int fsize, int SpinP_switch, int kpt_num, int band_num,  int wan_num, dcomplex ****Wkall, int *MP, int ***Nk, const OpenMXIoWannier *settings, const OpenMXWannierProjectors *projectors,
+                        const WannierProjectorNeighbours *neighbours, const int *Total_NumOrbs);
 void Getting_Uk(dcomplex ****Amnk, int spinsize, int kpt_num, int band_num, int wan_num, dcomplex **** Uk, int ***Nk);
 void Udis_projector_frozen(dcomplex ****Uk,int ***Nk,int ***innerNk,int kpt_num, int spinsize, int band_num, int wan_num);
 void Disentangling_Bands(dcomplex ****Uk, dcomplex *****Mmnkb_zero, int spinsize, int kpt_num, int band_num, int wan_num, int ***Nk, int ***innerNk, double **kg, double **bvector, double *wb, int **kplusb, int tot_bvector, double ***eigen, const OpenMXIoWannier *settings);
@@ -102,47 +114,56 @@ void Initial_Guess_Mmnkb(dcomplex ****Uk, int spinsize, int kpt_num, int band_nu
 void Getting_Utilde(dcomplex ****Amnk, int spinsize, int kpt_num, int band_num, int wan_num, dcomplex ****Uk, double ***eigen);
 void Updating_Mmnkb(dcomplex ***Uk, int kpt_num, int band_num, int wan_num, dcomplex ****Mmnkb, dcomplex ****Mmnkb_zero, double **kg, double **bvector, int tot_bvector, int **kplusb);
 void Cal_Omega(double *omega_I, double *omega_OD, double *omega_D, dcomplex ****Mmnkb,
-	       double **wann_center, int wan_num, double **bvector, double *wb, int kpt_num, int tot_bvector);
-void Cal_Gradient(dcomplex ***Gmnk,dcomplex ****Mmnkb, double **wann_center, double **bvector, double *wb, int wan_num, int kpt_num, int tot_bvector, int *zero_Gk);
+	       double **wann_center, int wan_num, double **bvector, double *wb, int kpt_num, int tot_bvector,
+	       const WannierBranchCuts *cuts);
+void Cal_Gradient(dcomplex ***Gmnk,dcomplex ****Mmnkb, double **wann_center, double **bvector, double *wb, int wan_num, int kpt_num, int tot_bvector, int *zero_Gk,
+                   const WannierBranchCuts *cuts);
 void Cal_Ukmatrix(dcomplex ***deltaW, dcomplex ***Ukmatrix, int kpt_num, int wan_num);
 void Calc_rT_dot_d(dcomplex *rmnk, dcomplex *dmnk, int n, double *amod);
-void Gradient_at_next_x(dcomplex ***g, double wbtot, double alpha, dcomplex ***Uk, dcomplex ****m, int kpt_num, int WANNUM, double **kg, double **bvector, double **frac_bv, double *wb, int tot_bvector, int **kplusb, dcomplex *rimnk, double *omega_I, double *omega_OD, double *omega_D);
+void Gradient_at_next_x(dcomplex ***g, double wbtot, double alpha, dcomplex ***Uk, dcomplex ****m, int kpt_num, int WANNUM, double **kg, double **bvector, double **frac_bv, double *wb, int tot_bvector, int **kplusb, dcomplex *rimnk, double *omega_I, double *omega_OD, double *omega_D, const WannierBranchCuts *cuts);
 
-void new_Gradient(dcomplex ****m, int kpt_num, int WANNUM, double **bvector, double *wb, int tot_bvector, dcomplex *rimnk, double *omega_I, double *omega_OD, double *omega_D, double **wann_center, double *wann_r2);
+void new_Gradient(dcomplex ****m, int kpt_num, int WANNUM, double **bvector, double *wb, int tot_bvector, dcomplex *rimnk, double *omega_I, double *omega_OD, double *omega_D, double **wann_center, double *wann_r2, const WannierBranchCuts *cuts);
 
 void Taking_one_step(dcomplex ***Gmnk, double wbtot, double alpha, dcomplex ***Ukmatrix, dcomplex ****Mmnkb,
                      dcomplex ****Mmnkb_zero, int kpt_num, int WANNUM, double **kg, double **frac_bv,
                      int tot_bvector, int **kplusb);
-void Wannier_Interpolation(dcomplex ****Uk, double ***eigen, int spinsize, int SpinP_switch, int kpt_num, int band_num, int wan_num, int ***Nk, double rtv[4][4], double **kg, double ChemP, int r_num, int **rvect, int *ndegen, const OpenMXIoWannier *settings);
-void MLWF_Coef(dcomplex ****Uk,dcomplex ****Wkall,int ***Nk, int *MP, int kpt_num, int fsize3, int fsize, int spinsize,int SpinP_switch, int band_num,int wan_num,double **kg, int r_num, int **rvect, dcomplex *****Wannier_Coef);
+void Wannier_Interpolation(dcomplex ****Uk, double ***eigen, int spinsize, int SpinP_switch, int kpt_num, int band_num, int wan_num, int ***Nk, double rtv[4][4], double **kg, double ChemP, int r_num, int **rvect, int *ndegen, const OpenMXIoWannier *settings, double r_latt[3][3]);
+void MLWF_Coef(dcomplex ****Uk,dcomplex ****Wkall,int ***Nk, int *MP, int kpt_num, int fsize3, int fsize, int spinsize,int SpinP_switch, int band_num,int wan_num,double **kg, int r_num, int **rvect, dcomplex *****Wannier_Coef,
+               const int *Total_NumOrbs);
 void Wigner_Seitz_Vectors(double metric[3][3], double rtv[4][4], int knum_i, int knum_j, int knum_k, int *r_num, int **rvect, int *ndegen);
-void Center_Guide(dcomplex ****Mmnkb, int WANNUM, int *bdirection, int nbdir, int kpt_num, double **bvector, int tot_bvector);
+void Center_Guide(dcomplex ****Mmnkb, int WANNUM, int *bdirection, int nbdir, int kpt_num, double **bvector, int tot_bvector,
+                   WannierBranchCuts *cuts);
 double Invert3_mat(double smat[3][3], double **sinv);
 
-void OutData_WF(char *inputfile, int rnum, int **rvect, const OpenMXIoWannier *settings);
-void Calc_SpinDirection_WF(int rnum, int **rvect, const OpenMXIoWannier *settings);
+void OutData_WF(char *inputfile, int rnum, int **rvect, const OpenMXIoWannier *settings, dcomplex *****Wannier_Coef);
+void Calc_SpinDirection_WF(int rnum, int **rvect, const OpenMXIoWannier *settings, dcomplex *****Wannier_Coef);
 
-void MPI_comm_OLP_Hks_iHks(double ****OLP, double *****Hks, double *****iHks);
+WannierGatheredMatrices MPI_comm_OLP_Hks_iHks(double ****OLP, double *****Hks, double *****iHks);
 
 void Calc_Mmnkb(int k, int kk, double k1[4], double k2[4], double b[4], 
                 int bindx, int SpinP_switch, int *MP, double Sop[2], 
-		dcomplex *Wk1, dcomplex *Wk2, int fsize, int mm, int nn);
+		dcomplex *Wk1, dcomplex *Wk2, int fsize, int mm, int nn,
+                dcomplex *****OLPe, const int *Total_NumOrbs);
 
 void Overlap_Band_Wannier(double ****OLP,
 			  dcomplex **S,int *MP,
-			  double k1, double k2, double k3);
+			  double k1, double k2, double k3,
+			  const int *Total_NumOrbs);
 
 void Hamiltonian_Band_Wannier(double ****RH, dcomplex **H, int *MP,
-			      double k1, double k2, double k3);
+			      double k1, double k2, double k3,
+			      const int *Total_NumOrbs);
 
 void Hamiltonian_Band_NC_Wannier(double *****RH, double *****IH,
 		 		 dcomplex **H, int *MP,
-				 double k1, double k2, double k3);
+				 double k1, double k2, double k3,
+				 const int *Total_NumOrbs);
 
-void Calc_OLP_exp(int tot_bvector, double **bvector);
-void Find_NN_Projectors_Basis(const OpenMXWannierProjectors *projectors);
+dcomplex *****Calc_OLP_exp(int tot_bvector, double **bvector);
+void Find_NN_Projectors_Basis(const OpenMXWannierProjectors *projectors, WannierProjectorNeighbours *neighbours);
 void Set_OLP_Projector_Basis(const OpenMXRealHarmonicData *conversion, const OpenMXReciprocalViews *reciprocal,
-                             const OpenMXWannierProjectors *projectors, double ****OLP_WP);
+                             const OpenMXWannierProjectors *projectors,
+                             const WannierProjectorNeighbours *neighbours, double ****OLP_WP);
 
 
 void Wannier(int Solver, 
@@ -175,6 +196,7 @@ void Wannier(int Solver,
              int max_steps,
              const OpenMXIoWannier *input,
              const OpenMXWannierProjectors *projectors,
+             const WannierProjectorNeighbours *neighbours,
              char *inputfile);
 
 
@@ -218,11 +240,13 @@ void Generate_Wannier(char *inputfile, OpenMXCoreContext *core)
   int p,num,L,h_AN,Gh_AN,wan,tno,i;
   double ****tmpOLP;
   int tnum,num2;
+  int *Total_NumOrbs;
+  WannierProjectorNeighbours neighbours;
 
   /* allocations of arrays */
 
   Total_NumOrbs = (int*)malloc(sizeof(int)*(atomnum+1));
-  FNAN_WP = (int*)malloc(sizeof(int)*kinds);
+  neighbours.FNAN_WP = (int*)malloc(sizeof(int)*kinds);
 
   /* set of Total_NumOrbs */
 
@@ -234,11 +258,11 @@ void Generate_Wannier(char *inputfile, OpenMXCoreContext *core)
 
   /* analyze data structure of overlap between projectors and basis functions */
 
-    Find_NN_Projectors_Basis(&projectors);
+    Find_NN_Projectors_Basis(&projectors,&neighbours);
 
     /* allocate array */
 
-    OLP_WP = (double****)malloc(sizeof(double***)*kinds);
+    neighbours.OLP_WP = (double****)malloc(sizeof(double***)*kinds);
     tmpOLP = (double****)malloc(sizeof(double***)*kinds);
 
     for (p=0; p<kinds; p++){
@@ -248,24 +272,24 @@ void Generate_Wannier(char *inputfile, OpenMXCoreContext *core)
         num += (2*L+1)*projectors.count_l[p][L];
       }
 
-      OLP_WP[p] = (double***)malloc(sizeof(double**)*FNAN_WP[p]);
+      neighbours.OLP_WP[p] = (double***)malloc(sizeof(double**)*neighbours.FNAN_WP[p]);
 
-      tmpOLP[p] = (double***)malloc(sizeof(double**)*FNAN_WP[p]);
+      tmpOLP[p] = (double***)malloc(sizeof(double**)*neighbours.FNAN_WP[p]);
       tnum  = projectors.species[p];
       num2= Spe_Total_CNO[tnum];
    
-      for (h_AN=0; h_AN<FNAN_WP[p]; h_AN++){
+      for (h_AN=0; h_AN<neighbours.FNAN_WP[p]; h_AN++){
 
-        Gh_AN = natn_WP[p][h_AN];
+        Gh_AN = neighbours.natn_WP[p][h_AN];
         wan = WhatSpecies[Gh_AN];
         tno = Spe_Total_CNO[wan];  
 
-        OLP_WP[p][h_AN] = (double**)malloc(sizeof(double*)*num);
+        neighbours.OLP_WP[p][h_AN] = (double**)malloc(sizeof(double*)*num);
 
         tmpOLP[p][h_AN] = (double**)malloc(sizeof(double*)*num2);
 
         for (i=0; i<num; i++){
-          OLP_WP[p][h_AN][i] = (double*)malloc(sizeof(double)*tno);
+          neighbours.OLP_WP[p][h_AN][i] = (double*)malloc(sizeof(double)*tno);
         }
 
         for (i=0; i<num2; i++){
@@ -277,7 +301,7 @@ void Generate_Wannier(char *inputfile, OpenMXCoreContext *core)
 
     /* calculate overlap matrix between projectors and basis functions */
 
-    Set_OLP_Projector_Basis(&atomic.real_harmonics,reciprocal,&projectors,tmpOLP);
+    Set_OLP_Projector_Basis(&atomic.real_harmonics,reciprocal,&projectors,&neighbours,tmpOLP);
 
     for (p=0; p<kinds; p++){
 
@@ -287,8 +311,8 @@ void Generate_Wannier(char *inputfile, OpenMXCoreContext *core)
       }
       tnum  = projectors.species[p];
       num2= Spe_Total_CNO[tnum];
-      for(h_AN=0; h_AN<FNAN_WP[p]; h_AN++){
-        Gh_AN = natn_WP[p][h_AN];
+      for(h_AN=0; h_AN<neighbours.FNAN_WP[p]; h_AN++){
+        Gh_AN = neighbours.natn_WP[p][h_AN];
         wan = WhatSpecies[Gh_AN];
         tno = Spe_Total_CNO[wan];
         i=0; tnum=0; 
@@ -296,7 +320,7 @@ void Generate_Wannier(char *inputfile, OpenMXCoreContext *core)
           if(projectors.count_l[p][L]!=0){
             for(wan=0;wan<2*L+1;wan++){
               for(Gh_AN=0;Gh_AN<tno;Gh_AN++){
-                OLP_WP[p][h_AN][i][Gh_AN] = tmpOLP[p][h_AN][tnum][Gh_AN];
+                neighbours.OLP_WP[p][h_AN][i][Gh_AN] = tmpOLP[p][h_AN][tnum][Gh_AN];
               }
               i++;
               tnum++;
@@ -310,8 +334,8 @@ void Generate_Wannier(char *inputfile, OpenMXCoreContext *core)
     for (p=0; p<kinds; p++){
       tnum  = projectors.species[p];
       num2= Spe_Total_CNO[tnum];
-      for(h_AN=0; h_AN<FNAN_WP[p]; h_AN++){
-        Gh_AN = natn_WP[p][h_AN];
+      for(h_AN=0; h_AN<neighbours.FNAN_WP[p]; h_AN++){
+        Gh_AN = neighbours.natn_WP[p][h_AN];
         wan = WhatSpecies[Gh_AN];
         tno = Spe_Total_CNO[wan];
         for (i=0; i<num2; i++){
@@ -353,39 +377,39 @@ void Generate_Wannier(char *inputfile, OpenMXCoreContext *core)
           settings->kgrid[0], settings->kgrid[1], settings->kgrid[2],
           settings->max_shells,
           settings->min_max_steps,
-          settings, &projectors, inputfile);
+          settings, &projectors, &neighbours, inputfile);
 
   free(Total_NumOrbs);
 
-  if(settings->initial_guess){ /* hmweng: the projector overlaps exist only with an initial guess */
-    for (p=0; p<kinds; p++){
-      free(natn_WP[p]);
+  /* the neighbour tables and the overlaps of the initial projectors */
+
+  for (p=0; p<kinds; p++){
+    free(neighbours.natn_WP[p]);
+  }
+  free(neighbours.natn_WP);
+
+  for (p=0; p<kinds; p++){
+    free(neighbours.ncn_WP[p]);
+  }
+  free(neighbours.ncn_WP);
+
+  for (p=0; p<kinds; p++){
+
+    num = 0;
+    for (L=0; L<=3; L++){
+      num += (2*L+1)*projectors.count_l[p][L];
     }
-    free(natn_WP);
 
-    for (p=0; p<kinds; p++){
-      free(ncn_WP[p]);
-    }
-    free(ncn_WP);
-
-    for (p=0; p<kinds; p++){
-
-      num = 0;
-      for (L=0; L<=3; L++){
-	num += (2*L+1)*projectors.count_l[p][L];
+    for (h_AN=0; h_AN<neighbours.FNAN_WP[p]; h_AN++){
+      for (i=0; i<num; i++){
+        free(neighbours.OLP_WP[p][h_AN][i]);
       }
-   
-      for (h_AN=0; h_AN<FNAN_WP[p]; h_AN++){
-	for (i=0; i<num; i++){
-	  free(OLP_WP[p][h_AN][i]);
-	}
-	free(OLP_WP[p][h_AN]);
-      }
-      free(OLP_WP[p]);
+      free(neighbours.OLP_WP[p][h_AN]);
     }
-    free(OLP_WP);
-  } /*hmweng */
-  free(FNAN_WP);
+    free(neighbours.OLP_WP[p]);
+  }
+  free(neighbours.OLP_WP);
+  free(neighbours.FNAN_WP);
 }
 
 
@@ -395,13 +419,16 @@ void Generate_Wannier(char *inputfile, OpenMXCoreContext *core)
 
 #pragma optimization_level 1
 void Set_OLP_Projector_Basis(const OpenMXRealHarmonicData *conversion, const OpenMXReciprocalViews *reciprocal,
-                             const OpenMXWannierProjectors *projectors, double ****OLP_WP)
+                             const OpenMXWannierProjectors *projectors,
+                             const WannierProjectorNeighbours *neighbours, double ****OLP_WP)
 {
   /****************************************************
           Evaluate overlap and kinetic integrals
                  in the momentum space
   ****************************************************/
-  static int firsttime=1;
+  const int *FNAN_WP=neighbours->FNAN_WP;
+  int **natn_WP=neighbours->natn_WP;
+  int **ncn_WP=neighbours->ncn_WP;
   int l,m,L0,L1,Ls,M0,M1,Mul0,Mul1,k,p;
   int Mc_AN,Gc_AN,h_AN,Gh_AN,Rnh,i,j,Cwan,Hwan,num0,num1; 
   int Lmax_Four_Int,size_SumS0,size_TmpOLP;
@@ -788,8 +815,10 @@ void Set_OLP_Projector_Basis(const OpenMXRealHarmonicData *conversion, const Ope
 
 
 #pragma optimization_level 1
-void Find_NN_Projectors_Basis(const OpenMXWannierProjectors *projectors)
+void Find_NN_Projectors_Basis(const OpenMXWannierProjectors *projectors, WannierProjectorNeighbours *neighbours)
 {
+  int *FNAN_WP=neighbours->FNAN_WP;
+  int **natn_WP,**ncn_WP;
   int p,Rn,i,wan,k;
   double r1,r2,dx,dy,dz,r;  
 
@@ -866,13 +895,16 @@ void Find_NN_Projectors_Basis(const OpenMXWannierProjectors *projectors)
 
   }
 
+  neighbours->natn_WP=natn_WP;
+  neighbours->ncn_WP=ncn_WP;
 }
 
 
 
 #pragma optimization_level 1
-void Calc_OLP_exp(int tot_bvector, double **bvector)
+dcomplex *****Calc_OLP_exp(int tot_bvector, double **bvector)
 {
+  dcomplex *****OLPe;
   int Mc_AN,Gc_AN,tno0,tno1;
   int Cwan,h_AN,Gh_AN,Hwan;
   int b,i,j,num0,num;
@@ -1172,6 +1204,7 @@ void Calc_OLP_exp(int tot_bvector, double **bvector)
   }
   free(OLP_exp);
 
+  return OLPe;
 }
 
 
@@ -1213,10 +1246,17 @@ void Wannier(int Solver,
              int max_steps,
              const OpenMXIoWannier *input,
              const OpenMXWannierProjectors *projectors,
+             const WannierProjectorNeighbours *neighbours,
              char *inputfile)
 {
   /* Wannier90 output below changes the disentangling limit of this run only. */
   OpenMXIoWannier settings=*input;
+  WannierBranchCuts cuts;
+  dcomplex *****OLPe=NULL;
+  dcomplex *****Wannier_Coef=NULL;
+  double ****fOLP=NULL;
+  double *****fHks=NULL,*****fiHks=NULL;
+  double r_latt[3][3];
   int fsize,fsize2,fsize3,fsize4;
   int spin,spinsize,diag_flag;
   int i,j,k,l,hos,po,wan,hog2,valnonmag;
@@ -2010,17 +2050,22 @@ void Wannier(int Solver,
 
     /* calculation of <i\alpha|exp(-ib\dot r)|j\beta> */
 
-    Calc_OLP_exp( tot_bvector, bvector );
+    OLPe = Calc_OLP_exp( tot_bvector, bvector );
     if (myid==Host_ID){
       printf("Calculating the eigenvalues and eigenvectors......\n"); fflush(0);
     }
     /* MPI commutation of OLP, Hks, iHks */
 
-    MPI_comm_OLP_Hks_iHks( OLP, Hks, iHks );
+    {
+      const WannierGatheredMatrices gathered=MPI_comm_OLP_Hks_iHks( OLP, Hks, iHks );
+      fOLP=gathered.OLP;
+      fHks=gathered.Hks;
+      fiHks=gathered.iHks;
+    }
 
     /* For each k point: find its eigenvalue and wavefunction */
 
-#pragma omp parallel shared(myid,kpt_num,numprocs,kg,MP,spinsize,SpinP_switch,fsize,fsize2,fsize3,Wkall,EigenValall,OLP,Hks,iHks) private(k,OMPID,Nthrds,Nprocs)
+#pragma omp parallel shared(myid,kpt_num,numprocs,kg,MP,spinsize,SpinP_switch,fsize,fsize2,fsize3,Wkall,EigenValall,fOLP,fHks,fiHks,Total_NumOrbs) private(k,OMPID,Nthrds,Nprocs)
     {
     
     /* get info. on OpenMP */ 
@@ -2032,7 +2077,7 @@ void Wannier(int Solver,
     for( k=myid+numprocs*OMPID; k<kpt_num; k+=numprocs*Nthrds ){
 
       EigenState_k(kg[k][0], kg[k][1], kg[k][2], MP, spinsize, SpinP_switch, 
-		   fsize, fsize2, fsize3, Wkall[k], EigenValall[k], OLP, Hks, iHks );
+		   fsize, fsize2, fsize3, Wkall[k], EigenValall[k], fOLP, fHks, fiHks, Total_NumOrbs );
 
     } /* For each k point: find its eigenvalue and wavefunction */
     } /* #pragma omp parallel */
@@ -2638,7 +2683,7 @@ void Wannier(int Solver,
 
     odloop_num = spinsize*kpt_num*tot_bvector*BANDNUM*BANDNUM;
 
-#pragma omp parallel shared(odloop_num,myid,numprocs,kpt_num,tot_bvector,BANDNUM,kplusb,Nk,fsize3,kg,frac_bv,SpinP_switch,MP,Wkall,fsize,Mmnkb_zero) private(odloop,spin,itmp1,itmp2,itmp3,k,bindx,m,n,kk,m1,n1,k1,k2,bk,Sop,norm,OMPID,Nthrds,Nprocs)
+#pragma omp parallel shared(odloop_num,myid,numprocs,kpt_num,tot_bvector,BANDNUM,kplusb,Nk,fsize3,kg,frac_bv,SpinP_switch,MP,Wkall,fsize,Mmnkb_zero,OLPe,Total_NumOrbs) private(odloop,spin,itmp1,itmp2,itmp3,k,bindx,m,n,kk,m1,n1,k1,k2,bk,Sop,norm,OMPID,Nthrds,Nprocs)
     {
 
     /* get info. on OpenMP */ 
@@ -2708,7 +2753,7 @@ void Wannier(int Solver,
 
 
 	Calc_Mmnkb(k, kk, k1, k2,  bk, bindx, SpinP_switch, MP, Sop, 
-		   Wkall[k][spin][m1], Wkall[kk][spin][n1], fsize, m,n);
+		   Wkall[k][spin][m1], Wkall[kk][spin][n1], fsize, m,n, OLPe, Total_NumOrbs);
 
 
 	/*
@@ -3073,7 +3118,7 @@ void Wannier(int Solver,
  
   if (lprojection){
     Projection_Amatrix(Amnk, kg, spinsize, fsize, SpinP_switch, kpt_num, BANDNUM,  WANNUM, Wkall, MP, Nk,
-                       &settings, projectors);
+                       &settings, projectors, neighbours, Total_NumOrbs);
   }
 
   /* This Uk is that for disentangling attached bands with initial guess */
@@ -3229,32 +3274,32 @@ void Wannier(int Solver,
   free(Mmnkb_dis);
 
   /* From here seperate spin */
-  sheet=(double***)malloc(sizeof(double**)*kpt_num);
+  cuts.sheet=(double***)malloc(sizeof(double**)*kpt_num);
   for(k=0;k<kpt_num;k++){
-    sheet[k]=(double**)malloc(sizeof(double*)*tot_bvector);
+    cuts.sheet[k]=(double**)malloc(sizeof(double*)*tot_bvector);
     for(bindx=0;bindx<tot_bvector;bindx++){
-      sheet[k][bindx] = (double*)malloc(sizeof(double)*WANNUM);
+      cuts.sheet[k][bindx] = (double*)malloc(sizeof(double)*WANNUM);
       for(i=0;i<WANNUM;i++){
-        sheet[k][bindx][i] = 0.0;
+        cuts.sheet[k][bindx][i] = 0.0;
       } 
     } 
   }
-  csheet=(dcomplex***)malloc(sizeof(dcomplex**)*kpt_num);
+  cuts.csheet=(dcomplex***)malloc(sizeof(dcomplex**)*kpt_num);
   for(k=0;k<kpt_num;k++){
-    csheet[k]=(dcomplex**)malloc(sizeof(dcomplex*)*tot_bvector);
+    cuts.csheet[k]=(dcomplex**)malloc(sizeof(dcomplex*)*tot_bvector);
     for(bindx=0;bindx<tot_bvector;bindx++){
-      csheet[k][bindx] = (dcomplex*)malloc(sizeof(dcomplex)*WANNUM);     
+      cuts.csheet[k][bindx] = (dcomplex*)malloc(sizeof(dcomplex)*WANNUM);
       for(i=0;i<WANNUM;i++){
-        csheet[k][bindx][i].r = 1.0;
-        csheet[k][bindx][i].i = 0.0;
+        cuts.csheet[k][bindx][i].r = 1.0;
+        cuts.csheet[k][bindx][i].i = 0.0;
       } 
     } 
   }
-  rguide=(double**)malloc(sizeof(double*)*3);
+  cuts.rguide=(double**)malloc(sizeof(double*)*3);
   for(i=0;i<3;i++){
-    rguide[i]=(double*)malloc(sizeof(double)*WANNUM);
+    cuts.rguide[i]=(double*)malloc(sizeof(double)*WANNUM);
     for(j=0;j<WANNUM;j++){
-      rguide[i][j]=projectors->guide[i][j];
+      cuts.rguide[i][j]=projectors->guide[i][j];
     }
   }
 
@@ -3444,12 +3489,12 @@ void Wannier(int Solver,
     conv_total_omega=settings.min_criterion;
     sigma_0=-fabs(settings.min_secant_step_length);
     /* determine the sheet selection */
-    Center_Guide(Mmnkb, WANNUM, bdirection, nbdir, kpt_num, bvector, tot_bvector); 
+    Center_Guide(Mmnkb, WANNUM, bdirection, nbdir, kpt_num, bvector, tot_bvector, &cuts);
 
-    Wannier_Center(wann_center, wann_r2, Mmnkb, WANNUM, bvector, wb, kpt_num, tot_bvector);
+    Wannier_Center(wann_center, wann_r2, Mmnkb, WANNUM, bvector, wb, kpt_num, tot_bvector, &cuts);
 
     Cal_Omega(&omega_I, &omega_OD, &omega_D, Mmnkb, wann_center, WANNUM, bvector,
-	      wb, kpt_num, tot_bvector);
+	      wb, kpt_num, tot_bvector, &cuts);
 
     if (myid==Host_ID){
       printf("Initialized Wannier Function before optimization:\n");
@@ -3480,7 +3525,7 @@ void Wannier(int Solver,
    
         /* calculation of gradient */
 
-	Cal_Gradient(Gmnk,Mmnkb,wann_center,bvector,wb, WANNUM, kpt_num, tot_bvector, &zero_Gk); 
+	Cal_Gradient(Gmnk,Mmnkb,wann_center,bvector,wb, WANNUM, kpt_num, tot_bvector, &zero_Gk, &cuts);
 
 	/* get r0 and d0 */
 
@@ -3516,10 +3561,10 @@ void Wannier(int Solver,
 	Updating_Mmnkb( Ukmatrix, kpt_num, WANNUM, WANNUM, Mmnkb, M_zero, 
                         kg, frac_bv, tot_bvector,kplusb);
 
-	Wannier_Center(wann_center, wann_r2, Mmnkb, WANNUM, bvector, wb, kpt_num, tot_bvector);
+	Wannier_Center(wann_center, wann_r2, Mmnkb, WANNUM, bvector, wb, kpt_num, tot_bvector, &cuts);
 
 	Cal_Omega(&omega_I, &omega_OD, &omega_D, Mmnkb, wann_center, WANNUM, bvector,
-                  wb, kpt_num, tot_bvector);
+                  wb, kpt_num, tot_bvector, &cuts);
 
 	omega=omega_I+omega_OD+omega_D;
 
@@ -3552,7 +3597,7 @@ void Wannier(int Solver,
       delta_0=1.0;
       /* sigma_0=-2.0; */
       step=0;
-      Cal_Gradient(Gmnk,Mmnkb,wann_center,bvector,wb, WANNUM, kpt_num, tot_bvector, &zero_Gk); /* r0 */
+      Cal_Gradient(Gmnk,Mmnkb,wann_center,bvector,wb, WANNUM, kpt_num, tot_bvector, &zero_Gk, &cuts); /* r0 */
       /* get r0 and d0 */
       i=0;
       for(k=0;k<kpt_num;k++){
@@ -3594,7 +3639,7 @@ void Wannier(int Solver,
 	   return rimnk as the gradient at that step. Keep Ukmatrix, Mmnkb^zero and WF not updated. 
 	   f'(x+sigma*d) 
 	*/
-	Gradient_at_next_x(Gmnk, wbtot, sigma_0, Ukmatrix, M_zero, kpt_num, WANNUM, kg, bvector, frac_bv, wb, tot_bvector, kplusb, rimnk, &omega_I_next, &omega_OD_next, &omega_D_next);
+	Gradient_at_next_x(Gmnk, wbtot, sigma_0, Ukmatrix, M_zero, kpt_num, WANNUM, kg, bvector, frac_bv, wb, tot_bvector, kplusb, rimnk, &omega_I_next, &omega_OD_next, &omega_D_next, &cuts);
 	Calc_rT_dot_d(rimnk, dmnk, kpt_num*WANNUM*WANNUM, &yita_prev);
 	if(debugcg){
 
@@ -3608,7 +3653,7 @@ void Wannier(int Solver,
 	do{
 	  /* return the gradient rimnk at this Ukmatrix (Mmnkb). WF and spread are recalculated. f'(x) */
 
-	  new_Gradient(Mmnkb, kpt_num, WANNUM, bvector, wb, tot_bvector, rimnk, &omega_I, &omega_OD, &omega_D, wann_center, wann_r2);
+	  new_Gradient(Mmnkb, kpt_num, WANNUM, bvector, wb, tot_bvector, rimnk, &omega_I, &omega_OD, &omega_D, wann_center, wann_r2, &cuts);
 	  Calc_rT_dot_d(rimnk,dmnk, kpt_num*WANNUM*WANNUM, &yita);
 
 	  if(debugcg){
@@ -3639,7 +3684,7 @@ void Wannier(int Solver,
 	  }
 	  fflush(0);
 	}
-	new_Gradient(Mmnkb, kpt_num, WANNUM, bvector, wb, tot_bvector, rimnk, &omega_I, &omega_OD, &omega_D, wann_center, wann_r2);
+	new_Gradient(Mmnkb, kpt_num, WANNUM, bvector, wb, tot_bvector, rimnk, &omega_I, &omega_OD, &omega_D, wann_center, wann_r2, &cuts);
 	delta_old=delta_new;
 	Calc_rT_dot_d(rimnk,rmnk, kpt_num*WANNUM*WANNUM, &delta_mid);
 	Calc_rT_dot_d(rimnk,rimnk,kpt_num*WANNUM*WANNUM, &delta_new);
@@ -3875,25 +3920,25 @@ void Wannier(int Solver,
 
 
   for(i=0;i<3;i++){
-    free(rguide[i]);
+    free(cuts.rguide[i]);
   }
-  free(rguide);
+  free(cuts.rguide);
 
   for(k=0;k<kpt_num;k++){
     for(bindx=0;bindx<tot_bvector;bindx++){
-      free(csheet[k][bindx]);
+      free(cuts.csheet[k][bindx]);
     }/* b vector */
-    free(csheet[k]);
+    free(cuts.csheet[k]);
   }/* k point*/
-  free(csheet);
+  free(cuts.csheet);
 
   for(k=0;k<kpt_num;k++){
     for(bindx=0;bindx<tot_bvector;bindx++){
-      free(sheet[k][bindx]);
+      free(cuts.sheet[k][bindx]);
     }/* b vector */
-    free(sheet[k]);
+    free(cuts.sheet[k]);
   }/* k point*/
-  free(sheet);
+  free(cuts.sheet);
 
   for(i=0;i<BANDNUM;i++){
     free(tmpM[i]);
@@ -3912,7 +3957,7 @@ void Wannier(int Solver,
   free(Utilde);
 
   Wannier_Interpolation(Uk, eigen, spinsize, SpinP_switch, kpt_num, BANDNUM, WANNUM, Nk, rtv, kg, ChemP,r_num,rvect,ndegen,
-                        &settings);
+                        &settings, r_latt);
 
   if(settings.function_plot){
     Wannier_Coef=(dcomplex*****)malloc(sizeof(dcomplex****)*r_num);
@@ -3937,14 +3982,14 @@ void Wannier(int Solver,
   /* calculate Wannier_Coef */
 
     MLWF_Coef(Uk,Wkall,Nk,MP,kpt_num,fsize3,fsize, ki, SpinP_switch, 
-	    BANDNUM,WANNUM, kg, r_num, rvect,Wannier_Coef);
+	    BANDNUM,WANNUM, kg, r_num, rvect,Wannier_Coef, Total_NumOrbs);
 
   /* output of WFs to files in the cube format */
 
-    OutData_WF(inputfile,r_num,rvect,&settings);fflush(0);
+    OutData_WF(inputfile,r_num,rvect,&settings,Wannier_Coef);fflush(0);
 
     /*
-    if (SpinP_switch==3) Calc_SpinDirection_WF(r_num, rvect, &settings);
+    if (SpinP_switch==3) Calc_SpinDirection_WF(r_num, rvect, &settings, Wannier_Coef);
     */
 
   /* free arrays */
@@ -4116,7 +4161,8 @@ void Wannier(int Solver,
 #pragma optimization_level 1
 void MLWF_Coef(dcomplex ****Uk,dcomplex ****Wkall,int ***Nk, int *MP, int kpt_num, 
                int fsize3, int fsize, int spinsize, int SpinP_switch, int band_num,
-               int wan_num, double **kg, int r_num, int **rvect, dcomplex *****Wannier_Coef)
+               int wan_num, double **kg, int r_num, int **rvect, dcomplex *****Wannier_Coef,
+               const int *Total_NumOrbs)
 {
   int i,j,k,spin, rindx, nindx,aindx,oindx, ki;
   double sumr, sumi, phr, phi, kRn, sumr2, sumi2;
@@ -4319,8 +4365,12 @@ void MLWF_Coef(dcomplex ****Uk,dcomplex ****Wkall,int ***Nk, int *MP, int kpt_nu
 
 
 #pragma optimization_level 1
-void MPI_comm_OLP_Hks_iHks(double ****OLP, double *****Hks, double *****iHks)
+WannierGatheredMatrices MPI_comm_OLP_Hks_iHks(double ****OLP, double *****Hks, double *****iHks)
 {
+  double ****fOLP;
+  double *****fHks;
+  double *****fiHks=NULL;
+  WannierGatheredMatrices gathered;
   int Gc_AN,tno0,tno1,Cwan,h_AN,Hwan,Gh_AN;
   int i,j,k,num0,num,ID,Mc_AN;
   int numprocs,myid;
@@ -4627,6 +4677,10 @@ void MPI_comm_OLP_Hks_iHks(double ****OLP, double *****Hks, double *****iHks)
     free(vec0);
   }
 
+  gathered.OLP=fOLP;
+  gathered.Hks=fHks;
+  gathered.iHks=fiHks;
+  return gathered;
 }
 
 
@@ -4637,8 +4691,13 @@ void Projection_Amatrix(dcomplex ****Amnk, double **kg, int spinsize,
                         int fsize, int SpinP_switch, 
                         int kpt_num, int band_num,  int wan_num, 
                         dcomplex ****Wkall, int *MP, int ***Nk,
-                        const OpenMXIoWannier *settings, const OpenMXWannierProjectors *projectors)
+                        const OpenMXIoWannier *settings, const OpenMXWannierProjectors *projectors,
+                        const WannierProjectorNeighbours *neighbours, const int *Total_NumOrbs)
 {
+  const int *FNAN_WP=neighbours->FNAN_WP;
+  int **natn_WP=neighbours->natn_WP;
+  int **ncn_WP=neighbours->ncn_WP;
+  double ****OLP_WP=neighbours->OLP_WP;
   /* calculate the A matrix  */   
   int ct_AN, h_AN, Gh_AN, i,j,k, TNO1, TNO2;
   int spin, Rn, disentangle, BAND;
@@ -5804,7 +5863,10 @@ void Updating_Mmnkb(dcomplex ***Uk, int kpt_num, int band_num, int wan_num, dcom
 
 #pragma optimization_level 1
 void Wannier_Center(double **wann_center, double *wann_r2, dcomplex ****Mmnkb,int wan_num,
-                    double **bvector, double *wb, int kpt_num, int tot_bvector){
+                    double **bvector, double *wb, int kpt_num, int tot_bvector,
+                    const WannierBranchCuts *cuts){
+  double ***sheet=cuts->sheet;
+  dcomplex ***csheet=cuts->csheet;
   int i,j,k;
   int bindx, nindx;
   double norm,sum, nnr,nni;
@@ -5933,7 +5995,10 @@ void Wannier_Center(double **wann_center, double *wann_r2, dcomplex ****Mmnkb,in
 
 #pragma optimization_level 1
 void Cal_Omega(double *omega_I, double *omega_OD, double *omega_D, dcomplex ****Mmnkb, 
-	       double **wann_center, int wan_num, double **bvector, double *wb, int kpt_num, int tot_bvector){
+	       double **wann_center, int wan_num, double **bvector, double *wb, int kpt_num, int tot_bvector,
+	       const WannierBranchCuts *cuts){
+  double ***sheet=cuts->sheet;
+  dcomplex ***csheet=cuts->csheet;
   int i,j,k,m,n;
   int bindx, nindx;
   double norm,sum, i_sum, od_sum, d_sum, omg_i, omg_od, omg_d, nnr, nni;
@@ -6018,8 +6083,11 @@ void Cal_Omega(double *omega_I, double *omega_OD, double *omega_D, dcomplex ****
 #pragma optimization_level 1
 void  Cal_Gradient(dcomplex ***Gmnk,dcomplex ****Mmnkb, double **wann_center, 
                    double **bvector, double *wb, int wan_num, int kpt_num, 
-                   int tot_bvector, int *zero_Gk)
+                   int tot_bvector, int *zero_Gk,
+                   const WannierBranchCuts *cuts)
 {
+  double ***sheet=cuts->sheet;
+  dcomplex ***csheet=cuts->csheet;
   int i,j,k,m,n, bindx ;
   dcomplex ****Rmnkb;
   dcomplex ****R_tilde;
@@ -6552,7 +6620,8 @@ void Cal_Ukmatrix(dcomplex ***deltaW, dcomplex ***Ukmatrix, int kpt_num, int wan
 #pragma optimization_level 1
 void EigenState_k(double k1, double k2, double k3, int *MP, int spinsize, int SpinP_switch, 
                   int fsize, int fsize2, int fsize3,  dcomplex ***Wk1, double **EigenVal1, 
-    	          double ****OLP, double *****Hks, double *****iHks)
+                  double ****fOLP, double *****fHks, double *****fiHks,
+                  const int *Total_NumOrbs)
 {
   /*
     int spinsize (input variable)
@@ -6663,7 +6732,7 @@ void EigenState_k(double k1, double k2, double k3, int *MP, int spinsize, int Sp
   ky = k1*rtv[1][2] + k2*rtv[2][2] + k3*rtv[3][2];
   kz = k1*rtv[1][3] + k2*rtv[2][3] + k3*rtv[3][3];
 
-  Overlap_Band_Wannier(fOLP,S,MP,k1,k2,k3);
+  Overlap_Band_Wannier(fOLP,S,MP,k1,k2,k3,Total_NumOrbs);
   EigenBand_lapack(S,ko,fsize,fsize,1);
 
   for (l=1; l<=fsize; l++){
@@ -6711,7 +6780,7 @@ void EigenState_k(double k1, double k2, double k3, int *MP, int spinsize, int Sp
 
     if (SpinP_switch==0 || SpinP_switch==1){
 
-      Hamiltonian_Band_Wannier(fHks[spin],H,MP,k1,k2,k3);
+      Hamiltonian_Band_Wannier(fHks[spin],H,MP,k1,k2,k3,Total_NumOrbs);
 
       /****************************************************
                         M1 * U^t * H * U * M1
@@ -6813,7 +6882,7 @@ void EigenState_k(double k1, double k2, double k3, int *MP, int spinsize, int Sp
  
     else if (SpinP_switch==3){
 
-      Hamiltonian_Band_NC_Wannier(fHks,fiHks,H,MP,k1,k2,k3);
+      Hamiltonian_Band_NC_Wannier(fHks,fiHks,H,MP,k1,k2,k3,Total_NumOrbs);
 
       /* H * U * M1 */
 
@@ -6939,7 +7008,8 @@ void EigenState_k(double k1, double k2, double k3, int *MP, int spinsize, int Sp
 #pragma optimization_level 1
 void Calc_Mmnkb(int k, int kk, double k1[4], double k2[4], double b[4], 
                 int bindx, int SpinP_switch, int *MP, double Sop[2], 
-                dcomplex *Wk1, dcomplex *Wk2, int fsize, int mm, int nn)
+                dcomplex *Wk1, dcomplex *Wk2, int fsize, int mm, int nn,
+                dcomplex *****OLPe, const int *Total_NumOrbs)
 {
   int ct_AN,tnoA,Anum,h_AN;
   int i1,j1,l1,l2,l3,Rnh,Gh_AN,tnoB,Bnum;
@@ -7809,7 +7879,7 @@ void Calc_rT_dot_d(dcomplex *rmnk, dcomplex *dmnk, int n, double *amod){
 
 
 #pragma optimization_level 1
-void Gradient_at_next_x(dcomplex ***Gmnk, double wbtot, double alpha, dcomplex ***Ukmatrix, dcomplex ****Mmnkb_zero, int kpt_num, int WANNUM, double **kg, double **bvector, double **frac_bv, double *wb, int tot_bvector, int **kplusb, dcomplex *rimnk, double *omega_I, double *omega_OD, double *omega_D){
+void Gradient_at_next_x(dcomplex ***Gmnk, double wbtot, double alpha, dcomplex ***Ukmatrix, dcomplex ****Mmnkb_zero, int kpt_num, int WANNUM, double **kg, double **bvector, double **frac_bv, double *wb, int tot_bvector, int **kplusb, dcomplex *rimnk, double *omega_I, double *omega_OD, double *omega_D, const WannierBranchCuts *cuts){
   /* double ***wann_center, double **wann_r2){ */
   /* for yita_prev. Gmnk and Ukmatrix Mmnkb will not be changed during this subroutine */
   /*   taking one step alpha*d */
@@ -7910,14 +7980,14 @@ void Gradient_at_next_x(dcomplex ***Gmnk, double wbtot, double alpha, dcomplex *
   /* update Mmnk matrix by M_opt= Uk * M_zero * U(k+b) */
   Updating_Mmnkb(Uk, kpt_num, WANNUM, WANNUM, m, m_zero, kg, frac_bv, tot_bvector, kplusb);
 
-  Wannier_Center(wann_center, wann_r2, m, WANNUM, bvector, wb, kpt_num, tot_bvector);
+  Wannier_Center(wann_center, wann_r2, m, WANNUM, bvector, wb, kpt_num, tot_bvector, cuts);
   
-  Cal_Omega(omega_I, omega_OD, omega_D, m, wann_center, WANNUM, bvector, wb, kpt_num, tot_bvector);
+  Cal_Omega(omega_I, omega_OD, omega_D, m, wann_center, WANNUM, bvector, wb, kpt_num, tot_bvector, cuts);
   /*  Cal_Omega(omega_I, omega_OD, omega_D, m, wann_center, WANNUM, bvector, */
   /*                  wb, kpt_num, tot_bvector); */
    
   /* Gradients of spread function */
-  Cal_Gradient(g, m, wann_center, bvector, wb, WANNUM, kpt_num, tot_bvector, &i);
+  Cal_Gradient(g, m, wann_center, bvector, wb, WANNUM, kpt_num, tot_bvector, &i, cuts);
 
   bindx=0;
   for(k=0;k<kpt_num;k++){
@@ -8087,7 +8157,7 @@ void Output_WF_Spread(char *mode,
 
 
 #pragma optimization_level 1
-void new_Gradient(dcomplex ****m, int kpt_num, int WANNUM, double **bvector, double *wb, int tot_bvector, dcomplex *rimnk, double *omega_I, double *omega_OD, double *omega_D, double **wann_center, double *wann_r2){
+void new_Gradient(dcomplex ****m, int kpt_num, int WANNUM, double **bvector, double *wb, int tot_bvector, dcomplex *rimnk, double *omega_I, double *omega_OD, double *omega_D, double **wann_center, double *wann_r2, const WannierBranchCuts *cuts){
   int i,j,k, bindx;
   double *wk;
   dcomplex ***g;         
@@ -8104,12 +8174,12 @@ void new_Gradient(dcomplex ****m, int kpt_num, int WANNUM, double **bvector, dou
     }
   }
 
-  Wannier_Center(wann_center, wann_r2, m, WANNUM, bvector, wb, kpt_num, tot_bvector);
+  Wannier_Center(wann_center, wann_r2, m, WANNUM, bvector, wb, kpt_num, tot_bvector, cuts);
 
-  Cal_Omega(omega_I, omega_OD, omega_D, m, wann_center, WANNUM, bvector, wb, kpt_num, tot_bvector);
+  Cal_Omega(omega_I, omega_OD, omega_D, m, wann_center, WANNUM, bvector, wb, kpt_num, tot_bvector, cuts);
 
   /* Gradients of spread function */
-  Cal_Gradient(g, m, wann_center, bvector, wb, WANNUM, kpt_num, tot_bvector, &i);
+  Cal_Gradient(g, m, wann_center, bvector, wb, WANNUM, kpt_num, tot_bvector, &i, cuts);
 
   bindx=0;
   for(k=0;k<kpt_num;k++){
@@ -8951,7 +9021,7 @@ void Getting_Zmatrix(dcomplex **Zmat, int presentk, double *wb, int tot_bvector,
 
 #pragma optimization_level 1
 void Wannier_Interpolation(dcomplex ****Uk, double ***eigen, int spinsize, int SpinP_switch, int kpt_num, int band_num, int wan_num, int ***Nk, double rtv[4][4], double **kg, double ChemP, int r_num, int**rvect, int *ndegen,
-                           const OpenMXIoWannier *settings){
+                           const OpenMXIoWannier *settings, double r_latt[3][3]){
   int i,j,k,l, spin, rpt, num_kpath, npath;
   int BAND;
   double **kpath;
@@ -9708,8 +9778,12 @@ void Udis_projector_frozen(dcomplex ****Uk,int ***Nk,int ***innerNk,int kpt_num,
 
 #pragma optimization_level 1
 void Center_Guide( dcomplex ****Mmnkb, int WANNUM, int *bdirection, 
-                   int nbdir, int kpt_num, double **bvector, int tot_bvector)
+                   int nbdir, int kpt_num, double **bvector, int tot_bvector,
+                   WannierBranchCuts *cuts)
 {
+  double ***sheet=cuts->sheet;
+  dcomplex ***csheet=cuts->csheet;
+  double **rguide=cuts->rguide;
   /* This subroutine will follow wannier90 to get the optimal cut of sheet in ln() function */
     
   int i,j,k,nindx,bindx;
@@ -10022,7 +10096,7 @@ double Invert3_mat(double smat[3][3], double **sinv)
 
 
 #pragma optimization_level 1
-void OutData_WF(char *inputfile, int rnum, int **rvect, const OpenMXIoWannier *settings)
+void OutData_WF(char *inputfile, int rnum, int **rvect, const OpenMXIoWannier *settings, dcomplex *****Wannier_Coef)
 {
   int Mc_AN,Gc_AN,Cwan,NO0,spin,Nc;
   int kloop,Mh_AN,h_AN,Gh_AN,Rnh,Hwan;
@@ -10410,7 +10484,7 @@ void OutData_WF(char *inputfile, int rnum, int **rvect, const OpenMXIoWannier *s
 
 
 #pragma optimization_level 1
-void Calc_SpinDirection_WF(int rnum, int **rvect, const OpenMXIoWannier *settings)
+void Calc_SpinDirection_WF(int rnum, int **rvect, const OpenMXIoWannier *settings, dcomplex *****Wannier_Coef)
 {
   int Mc_AN,Gc_AN,Cwan,NO0,spin,Nc;
   int kloop,Mh_AN,h_AN,Gh_AN,Rnh,Hwan;
@@ -10616,7 +10690,8 @@ void Calc_SpinDirection_WF(int rnum, int **rvect, const OpenMXIoWannier *setting
 #pragma optimization_level 1
 void Overlap_Band_Wannier(double ****fOLP,
 			  dcomplex **S,int *MP,
-			  double k1, double k2, double k3)
+			  double k1, double k2, double k3,
+			  const int *Total_NumOrbs)
 {
   int i,j,wanA,wanB,tnoA,tnoB,Anum,Bnum,NUM,GA_AN,LB_AN,GB_AN;
   int l1,l2,l3,Rn,n2;
@@ -10710,7 +10785,8 @@ void Overlap_Band_Wannier(double ****fOLP,
 
 #pragma optimization_level 1
 void Hamiltonian_Band_Wannier(double ****RH, dcomplex **H, int *MP,
-			      double k1, double k2, double k3)
+			      double k1, double k2, double k3,
+			      const int *Total_NumOrbs)
 {
   int i,j,wanA,wanB,tnoA,tnoB,Anum,Bnum,NUM,GA_AN,LB_AN,GB_AN;
   int l1,l2,l3,Rn,n2;
@@ -10803,7 +10879,8 @@ void Hamiltonian_Band_Wannier(double ****RH, dcomplex **H, int *MP,
 #pragma optimization_level 1
 void Hamiltonian_Band_NC_Wannier(double *****RH, double *****IH,
 				 dcomplex **H, int *MP,
-				 double k1, double k2, double k3)
+				 double k1, double k2, double k3,
+				 const int *Total_NumOrbs)
 {
   int i,j,k,wanA,wanB,tnoA,tnoB,Anum,Bnum;
   int NUM,GA_AN,LB_AN,GB_AN;

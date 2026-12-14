@@ -80,7 +80,7 @@ python3 tools/check_backend_drift.py
 `source/` と `source/backends/hip/src/` に同名の C ファイルがあれば失敗します。
 `tests/test_unified_build.py` で両ビルドが共有元を参照していることも確認します。
 
-## 現状（2026-12-14、`b8fa72e3` の後、最局在ワニエ関数の入力を計算ごとの所有に移した時点）
+## 現状（2026-12-14、`b8fa72e3` の後、最局在ワニエ関数の入力と作業配列を計算ごとの所有に移した時点）
 
 共通ソースをビルドごとに集計しているため、両列の数値は合算しません。
 
@@ -91,9 +91,9 @@ python3 tools/check_backend_drift.py
 | うち、どこかの関数が参照するもの | 760 | 760 |
 | うち、どこかの関数が書くもの（直接または中身） | 609 | 609 |
 | (関数, オブジェクト) の組 | 11,850 | 11,907 |
-| 共通ヘッダー外で外部リンケージを持つ定義 | 216 | 216 |
-| ファイルスコープ `static` | 343 | 329 |
-| 関数内 `static` | 141 | 140 |
+| 共通ヘッダー外で外部リンケージを持つ定義 | 202 | 202 |
+| ファイルスコープ `static` | 342 | 328 |
+| 関数内 `static` | 140 | 139 |
 | 環境変数名（id 経由の読み取りを含む） | 259 | 293 |
 | `getenv` を直接呼ぶ関数（`openmx_env.c` 以外） | 0 | 0 |
 | レジストリに無い環境変数名 | 0 | 0 |
@@ -1272,3 +1272,32 @@ Wannier 計算の入力 3 例（`work/wf_example/Si.dat`、非共線の `work/wf
 Wannier90 用の出力をする `work/Si-Wannier90.dat`）を MPI 2 プロセスで実行しました。
 `.amn`、`.mmn`、`.eig`、`.win`、`.HWR`、補間したバンド、ワニエ関数の cube ファイルはバイト単位で同一で、
 標準出力と `.out` は時刻と所要時間の行だけが異なりました。
+
+## ワニエ関数の計算の作業配列（2026-12-14）
+
+`Generate_Wannier.c` は、ワニエ関数の計算 1 回分の状態を、外部リンケージを持つファイルスコープの
+変数 14 個と `static` の `r_latt` に置いていました。これらを、所有する呼び出しの局所変数にしました。
+受け渡しは引数で行い、関連するものはファイル内の小さな構造体 3 種類にまとめています。
+
+| 変数 | 持ち主と受け渡し |
+| --- | --- |
+| `WannierProjectorNeighbours`（`FNAN_WP`、`natn_WP`、`ncn_WP`、`OLP_WP`） | `Generate_Wannier()` の局所変数。`Find_NN_Projectors_Basis()` が埋め、`Set_OLP_Projector_Basis()` と `Projection_Amatrix()` が読む |
+| `WannierBranchCuts`（`sheet`、`csheet`、`rguide`） | `Wannier()` の局所変数。`Center_Guide()` が決め、`Wannier_Center()`、`Cal_Omega()`、`Cal_Gradient()` と、それらを呼ぶ `Gradient_at_next_x()`、`new_Gradient()` が読む |
+| `WannierGatheredMatrices`（`fOLP`、`fHks`、`fiHks`） | `MPI_comm_OLP_Hks_iHks()` が全原子分を集めて返す。`Wannier()` が `EigenState_k()` に渡し、解放する |
+| `OLPe` | `Calc_OLP_exp()` が返し、`Calc_Mmnkb()` が引数で受け取る |
+| `Wannier_Coef` | `Wannier()` の局所変数。`MLWF_Coef()`、`OutData_WF()`、`Calc_SpinDirection_WF()` に渡す |
+| `Total_NumOrbs` | `Generate_Wannier()` の局所変数。`Wannier()` から 7 関数に渡す |
+| `r_latt` | `Wannier()` の局所変数。`Wannier_Interpolation()` に渡す |
+
+`EigenState_k()` は、使っていなかった引数 `OLP`、`Hks`、`iHks` の代わりに、集めた行列を受け取ります。
+読み手のない `output_opt_mmn` と、関数内 `static` の `firsttime` は除きました。射影子の近接表と重なりは
+`Wannier.Initial.Guess` の値にかかわらず確保されるのに、解放は初期推定を使うときだけでした。
+いまは常に解放します。OpenMP の並列領域には、共有の局所変数として行列とその寸法を渡しています。
+nvc の誤コンパイル（並列領域に局所的な配列から、定数の添字でポインタの成員を読む処理）に当たる形はありません。
+
+共通ヘッダー外で外部リンケージを持つ定義は両バックエンドで 216 → 202 になりました。ファイルスコープの
+`static` は CUDA が 343 → 342、HIP が 329 → 328、関数内の `static` は CUDA が 141 → 140、HIP が 140 → 139 です。
+共通大域の参照組は変わりません。CPU 版（コンテナ）の 683 試験はすべて通りました。CUDA 版の 688 試験では、
+AddressSanitizer の起動に失敗した 9 件を前節と同じ方法で再実行し、すべて通りました。HIP 版のコンパイル検査と
+両方の監査ゲートも通っています。前節の Wannier 計算の入力 3 例も、変更前とバイト単位で同じ出力になりました
+（標準出力と `.out` の時刻と所要時間の行を除きます）。

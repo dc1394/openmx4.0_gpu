@@ -9,9 +9,9 @@
 "common-header objects referenced by some function": 760,
 "common-header objects written by some function (direct or through)": 609,
 "function-object edges (common header)": 11907,
-"objects with external linkage defined outside openmx_globals.c": 216,
-"file-scope statics": 329,
-"function-local statics": 140,
+"objects with external linkage defined outside openmx_globals.c": 202,
+"file-scope statics": 328,
+"function-local statics": 139,
 "environment variables (names read, every unit)": 293,
 "functions calling getenv directly (outside openmx_env.c)": 0,
 "environment names missing from the registry": 0,
@@ -12350,12 +12350,6 @@
 "const": false
 },
 {
-"unit": "source/Generate_Wannier.c",
-"name": "r_latt",
-"type": "[3 x [3 x double]] zeroinitializer",
-"const": false
-},
-{
 "unit": "source/Inputtools.c",
 "name": "files",
 "type": "ptr null",
@@ -14327,13 +14321,6 @@
 "const": false
 },
 {
-"unit": "source/Generate_Wannier.c",
-"function": "Set_OLP_Projector_Basis",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
 "unit": "source/Hamiltonian_Band.c",
 "function": "Hamiltonian_Band",
 "variable": "firsttime",
@@ -16128,12 +16115,6 @@
 "units": 2
 },
 {
-"name": "FNAN_WP",
-"defined_in": "source/Generate_Wannier.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "FNAN_e",
 "defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
@@ -16314,22 +16295,10 @@
 "units": 1
 },
 {
-"name": "OLP_WP",
-"defined_in": "source/Generate_Wannier.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "OLP_e",
 "defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 9
-},
-{
-"name": "OLPe",
-"defined_in": "source/Generate_Wannier.c",
-"type": "ptr null",
-"units": 1
 },
 {
 "name": "OLPpo",
@@ -16662,12 +16631,6 @@
 "units": 1
 },
 {
-"name": "Total_NumOrbs",
-"defined_in": "source/Generate_Wannier.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "Tran_bias_neq_cutoff",
 "defined_in": "source/openmx_common.c",
 "type": "double 0.000000e+00",
@@ -16718,12 +16681,6 @@
 {
 "name": "Vec0",
 "defined_in": "source/neb.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Wannier_Coef",
-"defined_in": "source/Generate_Wannier.c",
 "type": "ptr null",
 "units": 1
 },
@@ -16788,12 +16745,6 @@
 "units": 1
 },
 {
-"name": "csheet",
-"defined_in": "source/Generate_Wannier.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "d",
 "defined_in": "source/Calc_optical.c",
 "type": "i32 3",
@@ -16851,24 +16802,6 @@
 "name": "eta2",
 "defined_in": "source/Calc_optical.c",
 "type": "double 0.000000e+00",
-"units": 1
-},
-{
-"name": "fHks",
-"defined_in": "source/Generate_Wannier.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "fOLP",
-"defined_in": "source/Generate_Wannier.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "fiHks",
-"defined_in": "source/Generate_Wannier.c",
-"type": "ptr null",
 "units": 1
 },
 {
@@ -16956,22 +16889,10 @@
 "units": 1
 },
 {
-"name": "natn_WP",
-"defined_in": "source/Generate_Wannier.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "natn_e",
 "defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 10
-},
-{
-"name": "ncn_WP",
-"defined_in": "source/Generate_Wannier.c",
-"type": "ptr null",
-"units": 1
 },
 {
 "name": "ncn_e",
@@ -17004,12 +16925,6 @@
 "units": 1
 },
 {
-"name": "output_opt_mmn",
-"defined_in": "source/Generate_Wannier.c",
-"type": "i32 0",
-"units": 0
-},
-{
 "name": "pi",
 "defined_in": "source/Generating_MP_Special_Kpt.c",
 "type": "double 0.000000e+00",
@@ -17025,18 +16940,6 @@
 "name": "read_mode",
 "defined_in": "source/OutData.c",
 "type": "[20 x i8] zeroinitializer",
-"units": 1
-},
-{
-"name": "rguide",
-"defined_in": "source/Generate_Wannier.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "sheet",
-"defined_in": "source/Generate_Wannier.c",
-"type": "ptr null",
 "units": 1
 },
 {
