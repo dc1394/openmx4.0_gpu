@@ -164,7 +164,19 @@ class Unit:
         reads, writes, writes_through, escapes, address_taken, env = (set(), set(), set(), set(), set(), set())
         self.current_address_calls = defaultdict(set)
         derived = defaultdict(set)   # SSA value or alloca -> globals it derives from
+        # SSA value -> globals whose own storage it addresses (an element of a fixed-size
+        # global array, reached by getelementptr/casts with no load in between).  A load
+        # from such an address reads the object itself, like tv[i][j]; clang names the
+        # global in the load only when every index is a constant.
+        storage = defaultdict(set)
+        held = defaultdict(set)      # alloca -> globals whose storage the pointer it holds addresses
         allocas = set()
+
+        def storage_of(operand_text):
+            found = set()
+            for value in RE_SSA.findall(operand_text):
+                found |= storage.get(value, set())
+            return found
 
         def origins(operand_text):
             found = set()
@@ -200,8 +212,12 @@ class Unit:
                     # loaded POINTER carries provenance on (an integer index does not)
                     direct = [g for g in globs if g not in self.strings]
                     note_direct(direct, reads)
+                    note_direct(sorted(storage_of(rest)), reads)
                     if rest.startswith("ptr,") or rest.startswith("ptr "):
                         derived[value] = set(direct) | src
+                        for slot in RE_SSA.findall(rest):
+                            if slot in held:
+                                storage[value] |= held[slot]
                 elif op == "getelementptr":
                     # provenance of the base pointer only, never of the indices
                     base = RE_GEP_BASE.match(rest)
@@ -209,11 +225,14 @@ class Unit:
                     base_globs = [g for g in global_operands(base_text) if g not in self.strings]
                     note_direct([g for g in globs if g in self.strings], reads)
                     derived[value] = set(base_globs) | origins(base_text)
+                    storage[value] = set(base_globs) | storage_of(base_text)
                 elif op in ("bitcast", "addrspacecast"):
                     derived[value] = set(g for g in globs if g not in self.strings) | src
+                    storage[value] = set(g for g in globs if g not in self.strings) | storage_of(rest)
                 elif op in ("phi", "select"):
                     if rest.startswith("ptr") or rest.startswith("i1 "):
                         derived[value] = set(g for g in globs if g not in self.strings) | src
+                        storage[value] = set(g for g in globs if g not in self.strings) | storage_of(rest)
                 elif op == "call" or op == "invoke":
                     self._call(rest, globs, src, escapes, address_taken, env)
                     if rest.startswith("ptr "):
@@ -240,6 +259,7 @@ class Unit:
                         for t in RE_SSA.findall(target_text):
                             if t in allocas:
                                 derived[t] |= set(value_globs) | origins(value_text)
+                                held[t] |= set(value_globs) | storage_of(value_text)
                     note_direct([g for g in global_operands(value_text) if g in self.strings], reads)
                 else:
                     note_direct(globs, writes)
