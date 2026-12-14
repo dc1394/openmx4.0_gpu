@@ -7,4 +7,5 @@
 #include "../modules/io/include/openmx/io/settings.h"
 #include "../modules/io/include/openmx/io/npt_energy.h"
 #include "../modules/io/include/openmx/io/md_schedule.h"
+#include "../modules/io/include/openmx/io/optimization.h"
 #endif

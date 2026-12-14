@@ -42,3 +42,8 @@ add_executable(openmx_io_md_schedule_tests test_md_schedule.cpp)
 target_link_libraries(openmx_io_md_schedule_tests PRIVATE OpenMX::io)
 add_test(NAME io-md-schedule COMMAND openmx_io_md_schedule_tests)
 set_tests_properties(io-md-schedule PROPERTIES LABELS "unit;io" TIMEOUT 30)
+
+add_executable(openmx_io_optimization_tests test_optimization.cpp)
+target_link_libraries(openmx_io_optimization_tests PRIVATE OpenMX::io)
+add_test(NAME io-optimization COMMAND openmx_io_optimization_tests)
+set_tests_properties(io-optimization PROPERTIES LABELS "unit;io" TIMEOUT 30)

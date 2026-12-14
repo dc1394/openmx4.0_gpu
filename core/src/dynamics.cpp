@@ -4,6 +4,16 @@
 #include <climits>
 #include <cmath>
 
+extern "C" int openmx_core_next_iteration(int* local_step,int previous_steps,
+    const OpenMXIoOptimization* optimization,int converged)
+{
+  if (!local_step || !optimization || converged || *local_step<1 || previous_steps<0 ||
+      optimization->max_iterations<=previous_steps) return 0;
+  if (*local_step>=optimization->max_iterations-previous_steps) return 0;
+  ++*local_step;
+  return 1;
+}
+
 extern "C" int openmx_core_cell_scan(OpenMXCellScan* scan, OpenMXCellScanMode mode,
     int iteration, double cell[4][4])
 {

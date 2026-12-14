@@ -607,15 +607,20 @@ int Input_std(char *file, OpenMXCoreContext *core)
 
   /* MD.maxIter */
 
-  input_int("MD.maxIter",&MD_IterNumber,1);
-  if (MD_IterNumber<1){
-    printf("MD_IterNumber=%i should be over 0.\n",MD_IterNumber);
-    po++;
-  }
-
-  if (MD_switch==16 && MD_IterNumber!=7){ /* delta-factor */
-    printf("MD_IterNumber=%i should be 7 for the delta-factor calculation.\n",MD_IterNumber);
-    po++;
+  {
+    char message[160];
+    dynamics->converged=0;
+    if (!openmx_io_read_optimization(input_keyword_files(),0,&dynamics->optimization,
+                                     message,sizeof(message))) {
+      if (myid==Host_ID) fprintf(stderr,"%serrors in the inputfile\n",message);
+      goto input_failed;
+    }
+    /* The legacy coordinate allocation and release still use this extent. */
+    M_GDIIS_HISTORY=dynamics->optimization.diis_history;
+    if (MD_switch==16 && dynamics->optimization.max_iterations!=7) {
+      if (myid==Host_ID) fprintf(stderr,"MD.maxIter must be 7 for the delta-factor calculation.\n");
+      goto input_failed;
+    }
   }
 
   input_int("MD.Current.Iter",&dynamics->previous_steps,0);
@@ -630,32 +635,10 @@ int Input_std(char *file, OpenMXCoreContext *core)
     po++;
   }
 
-  input_double("MD.Opt.criterion",&MD_Opt_criterion,(double)0.0003);
-  input_int("MD.Opt.DIIS.History",&M_GDIIS_HISTORY,2);
-  input_int("MD.Opt.StartDIIS",&OptStartDIIS,1);
-  input_int("MD.Opt.EveryDIIS",&dynamics->optimization_period,200000);
-
   input_double("MD.EvsLC.Step",&dynamics->scan.step_percent,(double)0.4);
 
   i_vec[0]=1; i_vec[1]=1, i_vec[2]=1;
   input_intv("MD.EvsLC.flag",3,dynamics->scan.direction,i_vec);
-
-  input_logical("MD.Out.ABC",&MD_OutABC,0); /* default=off */
-
-  i=0;
-  s_vec[i]="Schlegel" ;                  i_vec[i]=1;  i++;
-  s_vec[i]="iden";                       i_vec[i]=0;  i++;
-  s_vec[i]="FF" ;                        i_vec[i]=2;  i++;
-  j = input_string2int("MD.Opt.Init.Hessian",&Initial_Hessian_flag, i, s_vec,i_vec);
-
-  /*
-  input_double("MD.Opt.DIIS.Mixing",&Gdiis_Mixing,(double)0.1);
-  */
-
-  if (19<M_GDIIS_HISTORY){
-    printf("MD.Opt.DIIS.History should be lower than 19.\n");
-    goto input_failed;
-  }
 
   /* Schedule state is local to this input, including when a block is absent. */
   OpenMXCellDynamics *cell=&dynamics->cell;
@@ -1619,7 +1602,6 @@ int Input_std(char *file, OpenMXCoreContext *core)
   default = off
   *****************************************************/
 
-  input_logical("geoopt.restart",&GeoOpt_RestartFromFile, 0); 
 
   /*****************************************************
         Exc0.correction.flag and scf.Num.Leb.Grid
@@ -1957,7 +1939,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
 
             /* ended by T.Ohwaki */
 
-            if (GeoOpt_RestartFromFile==0){
+            if (dynamics->optimization.restart==0){
 
 	      Gxyz[i][k] = Gxyz[i][k] - (double)itmp;
 
@@ -1986,7 +1968,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
 
             /* ended by T.Ohwaki */
 
-            if (GeoOpt_RestartFromFile==0){
+            if (dynamics->optimization.restart==0){
 
 	      Gxyz[i][k] = Gxyz[i][k] + (double)(abs(itmp)+1);
 
@@ -5048,7 +5030,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
        Atomic positions are not adjusted in Ver. 3.6
   ****************************************************/
 
-  if (Solver!=4 && GeoOpt_RestartFromFile!=1) Set_In_First_Cell(); 
+  if (Solver!=4 && dynamics->optimization.restart!=1) Set_In_First_Cell();
 
   /****************************************************
                  Gxyz -> His_Gxyz[0]

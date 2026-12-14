@@ -3,6 +3,7 @@
 #include "openmx_core.h"
 #include "../../modules/io/include/openmx/io/geometry_restart.h"
 #include "../../modules/io/include/openmx/io/md_schedule.h"
+#include "../../modules/io/include/openmx/io/optimization.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -69,14 +70,20 @@ typedef struct {
   /* Zero-initialized per calculation. A restart restores progress, but the
      current input controls the interval for subsequent method switches. */
   OpenMXIoGeometryState optimizer;
-  int optimization_period;
   int geometry_restart_loaded;
 
   double time_step_fs;
   int previous_steps;
   int initial_velocity_given;
   OpenMXIoMDSchedule temperature_control;
+  OpenMXIoOptimization optimization;
+  int converged;
 } OpenMXDynamicsState;
+
+/* After completing one local step, advance only if the absolute limit
+   permits it. The last step remains observable, including at INT_MAX. */
+int openmx_core_next_iteration(int *local_step, int previous_steps,
+    const OpenMXIoOptimization *optimization, int converged);
 
 /* Apply the NPT velocity-scaling rule and publish this step's target. */
 double openmx_core_npt_velocity_scale(OpenMXDynamicsState *state, int iteration);

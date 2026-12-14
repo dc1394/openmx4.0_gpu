@@ -83,6 +83,14 @@ C++ からは `openmx/io/keyword_file.hpp`（`openmx::io::KeywordFile`、`Keywor
 `openmx/io/keyword_file.h`（`openmx_io_open`、`openmx_io_int`、`openmx_io_find` など。戻り値の規約は
 元の `input_*` と同じ）を使います。
 
+## MD と NEB の反復設定
+
+`openmx/io/optimization.h` の `openmx_io_read_optimization` は反復上限、力の閾値、
+DIIS の履歴長・開始位置・切り替え間隔、初期ヘッセ行列、ABC 出力、再開指定をまとめて読みます。
+履歴長の既定値は通常の MD で 2、NEB の経路で 3 です。NEB は従来どおり Schlegel の
+初期ヘッセ行列を使います。関数は既定値を含め正常に読めた場合に 1 を返し、
+不正な場合は出力を変更せず 0 を返します。
+
 ## 温度・圧力の制御点
 
 `openmx/io/md_schedule.h` の `openmx_io_read_md_schedule` は `MD.TempControl` と
@@ -113,6 +121,7 @@ fs と原子質量単位、Nosé–Hoover（NH）の両値は原子単位です�
 - `io-geometry-restart` は 3 形式のバイト列と復元対象、破損した入力で状態が変わらないことを確認します。
 - `io-npt-energy` は NPT の 4 方式でヘッダー、列順、桁数、再開時の追記と書き込み失敗を確認します。
 - `io-md-schedule` は 3 形式の制御点と数値・順序・個数・タグの異常を検査します。
+- `io-optimization` は MD と NEB の既定値、明示指定、異常入力を検査します。
 - `io-legacy`: 凍結した元の `Inputtools.c` との一致（戻り値、値、エラー数、標準出力に出た診断の文面）。
   大文字小文字、タブ区切り、コメント、値のない行、不正な整数・実数・論理値、接尾辞付きの整数、
   ベクトルの不足、CRLF、`fscanf` / `fgets` + `ungetc` によるブロック読み、入れ子とエラー数の引き継ぎ。

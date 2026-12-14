@@ -756,13 +756,15 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
     }
 
     CompTime[myid0][3] += DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core);
-    if (myid0==Host_ID) iterout(dynamics, thermo, MD_iter,dynamics->time_step_fs*MD_iter,filepath,filename);
+    if (myid0==Host_ID) {
+      const int step=MD_iter+dynamics->previous_steps;
+      iterout(dynamics,thermo,step,dynamics->time_step_fs*step,filepath,filename);
+    }
 
     if (ML_flag==0) CompTime[myid0][4] += MD_pac(core, MD_iter,argv[1]);
 
-    MD_iter++;
-
-  } while(MD_Opt_OK==0 && MD_iter<=MD_IterNumber);
+  } while (openmx_core_next_iteration(&MD_iter,dynamics->previous_steps,
+                                       &dynamics->optimization,dynamics->converged));
 
   int output_status=EXIT_SUCCESS;
   if ( TRAN_output_hks ) {

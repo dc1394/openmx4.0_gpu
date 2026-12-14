@@ -183,19 +183,19 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
     if (Solver!=4 || TRAN_SCF_skip==0){
 
       CompTime[myid][3] += DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core);
-      iterout(dynamics, thermo, MD_iter+dynamics->previous_steps,dynamics->time_step_fs*(MD_iter+dynamics->previous_steps-1),filepath,filename);
+      const int step=MD_iter+dynamics->previous_steps;
+      iterout(dynamics,thermo,step,dynamics->time_step_fs*(step-1),filepath,filename);
 
       /* MD or geometry optimization */
 
       if (ML_flag==0) CompTime[myid][4] += MD_pac(core, MD_iter,argv[1]);
     }
     else{
-      MD_Opt_OK = 1;
+      dynamics->converged = 1;
     }
 
-    MD_iter++;
-
-  } while(MD_Opt_OK==0 && (MD_iter+dynamics->previous_steps)<=MD_IterNumber);
+  } while (openmx_core_next_iteration(&MD_iter,dynamics->previous_steps,
+                                       &dynamics->optimization,dynamics->converged));
 
   int output_status=EXIT_SUCCESS;
   if ( TRAN_output_hks ) {

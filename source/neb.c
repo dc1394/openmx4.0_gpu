@@ -25,6 +25,7 @@
 #include <unistd.h>
 #include "openmx_common.h"
 #include "Inputtools.h"
+#include "openmx_io.h"
 #include "lapack_prototypes.h"
 
 #define MAXBUF 1024
@@ -43,11 +44,16 @@
 
 /* NEB progress belongs to the whole image path, across the separate
    electronic calculations of its images. */
-typedef struct { double scaling, norm[6]; } NebStepHistory;
+/* Path controls must survive each image's readfile and core reset. */
+typedef struct {
+  OpenMXIoOptimization optimization;
+  int converged;
+  double scaling, norm[6];
+} NebStepHistory;
 
-static void allocate_arrays();
-static void free_arrays();
-static int read_input(char *file);
+static void allocate_arrays(int history);
+static void free_arrays(int history);
+static int read_input(char *file, NebStepHistory *steps);
 static int generate_input_files(char *file, int iter);
 static void Calc_NEB_Gradients(double ***neb_atom_coordinates);
 static void Update_Coordinates(NebStepHistory *steps, int iter, double ***neb_atom_coordinates);
@@ -159,7 +165,7 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
   ****************************************************/
 
   if (strlen(argv[1])+16>=sizeof(fname_original)) return EXIT_FAILURE;
-  if (neb_failed(read_input(argv[1]))) return EXIT_FAILURE;
+  if (neb_failed(read_input(argv[1],&steps))) return EXIT_FAILURE;
 
   fnjoint(filepath,filename,fileXYZ);
   fnjoint(filepath,filename,fileMD);
@@ -369,7 +375,7 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
       ****************************************************/
     
       iter = 1;  
-      MD_Opt_OK = 0;
+      steps.converged = 0;
       dtime(&f0time);
       do {
 #ifdef LEAK_DETECT
@@ -483,16 +489,14 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
 	/* generate an input file for restarting */
 	
 	Generate_Restart_File(fname_original,neb_atom_coordinates); 
-	
-	/* increment of iter */
-      
-	iter++;
+
+
       
 #ifdef LEAK_DETECT
 	leak_detect_check();
 #endif
 
-      } while (MD_Opt_OK==0 && iter<=MD_IterNumber);
+      } while (openmx_core_next_iteration(&iter,0,&steps.optimization,steps.converged));
 
       MPI_Barrier(MPI_COMM_WORLD1);
     
@@ -524,7 +528,7 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
     
       /* freeing of arrays */
     
-      free_arrays();
+      free_arrays(steps.optimization.diis_history);
     
       /* show a final message */
     
@@ -724,7 +728,7 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
       ****************************************************/
       
       iter = 1;  
-      MD_Opt_OK = 0;
+      steps.converged = 0;
       dtime(&b0time);
       
       do {
@@ -848,12 +852,10 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
 	/* generate an input file for restarting */
 	
 	Generate_Restart_File(fname_original,neb_atom_coordinates); 
+
+
 	
-	/* increment of iter */
-	
-	iter++;
-	
-      } while (MD_Opt_OK==0 && iter<=MD_IterNumber);
+      } while (openmx_core_next_iteration(&iter,0,&steps.optimization,steps.converged));
       
       dtime(&b1time);
       
@@ -897,7 +899,7 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
       
       /* freeing of arrays */
       
-      free_arrays();
+      free_arrays(steps.optimization.diis_history);
       
       /* show a final message */
       dtime(&c1time);
@@ -1129,7 +1131,7 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
     ****************************************************/
     
     iter = 1;  
-    MD_Opt_OK = 0;
+    steps.converged = 0;
     dtime(&b0time);
 
     do {
@@ -1258,12 +1260,10 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
       /* generate an input file for restarting */
       
       Generate_Restart_File(fname_original,neb_atom_coordinates); 
+
+
       
-      /* increment of iter */
-      
-      iter++;
-      
-    } while (MD_Opt_OK==0 && iter<=MD_IterNumber);
+    } while (openmx_core_next_iteration(&iter,0,&steps.optimization,steps.converged));
     
     dtime(&b1time);
     
@@ -1307,7 +1307,7 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
     
     /* freeing of arrays */
     
-    free_arrays();
+    free_arrays(steps.optimization.diis_history);
     
     /* show a final message */
     dtime(&c1time);
@@ -1867,7 +1867,7 @@ void Update_Coordinates(NebStepHistory *steps, int iter, double ***neb_atom_coor
     }
   }      
 
-  if (Max_Force<MD_Opt_criterion) MD_Opt_OK = 1;
+  if (Max_Force<steps->optimization.force_tolerance) steps->converged = 1;
 
   /*********************************************
              update atomic coordinates
@@ -1987,7 +1987,7 @@ double DIIS_BFGS(NebStepHistory *steps, int iter, double ***neb_atom_coordinates
                        SD method
   ****************************************************/
 
-  if (iter<OptStartDIIS){
+  if (iter<steps->optimization.diis_start){
 
     /*************************************************************
                    store coordinates and gradients
@@ -2056,7 +2056,7 @@ double DIIS_BFGS(NebStepHistory *steps, int iter, double ***neb_atom_coordinates
       }
     }      
 
-  } /* if (iter<OptStartDIIS) */
+  } /* if (iter<steps->optimization.diis_start) */
 
   /****************************************************
                     DIIS + BFGS method
@@ -2072,7 +2072,7 @@ double DIIS_BFGS(NebStepHistory *steps, int iter, double ***neb_atom_coordinates
       for (j=1; j<=atomnum; j++){
 	for (k=1; k<=6; k++){
 
-          for (m=(M_GDIIS_HISTORY-1); 0<m; m--){
+          for (m=(steps->optimization.diis_history-1); 0<m; m--){
   	    His_neb_atom_coordinates[m][p][j][k] = His_neb_atom_coordinates[m-1][p][j][k];
 	  }
 
@@ -2085,8 +2085,8 @@ double DIIS_BFGS(NebStepHistory *steps, int iter, double ***neb_atom_coordinates
           estimate an optimum coordinates by the DIIS method
     *************************************************************/
 
-    dim = iter - OptStartDIIS + 1;
-    if (M_GDIIS_HISTORY<dim) dim = M_GDIIS_HISTORY;
+    dim = iter - steps->optimization.diis_start + 1;
+    if (steps->optimization.diis_history<dim) dim = steps->optimization.diis_history;
 
     /* allocation of arrays */
 
@@ -2162,7 +2162,7 @@ double DIIS_BFGS(NebStepHistory *steps, int iter, double ***neb_atom_coordinates
 
     if (info!=0) {
       printf(" ERROR in dsysv_, info=%d\n",info);
-      MD_Opt_OK =1; 
+      steps->converged = 1;
       goto Last_Step;
     }
 
@@ -2204,7 +2204,7 @@ double DIIS_BFGS(NebStepHistory *steps, int iter, double ***neb_atom_coordinates
            update an approximate Hessian by the BFGS method 
     *************************************************************/
 
-    if (iter==OptStartDIIS){
+    if (iter==steps->optimization.diis_start){
 
       for (p1=1; p1<=NEB_Num_Images; p1++){
 	for (i1=1; i1<=atomnum; i1++){
@@ -2834,7 +2834,7 @@ int generate_input_files(char *file, int iter)
 
 
 
-int read_input(char *file)
+int read_input(char *file, NebStepHistory *steps)
 {
   int i,j,k,p;
   int SpinP_switch;
@@ -2877,7 +2877,13 @@ int read_input(char *file)
 
   input_int("MD.NEB.Number.Images",&NEB_Num_Images,10);
   input_double("MD.NEB.Spring.Const",&NEB_Spring_Const,0.4); /* hartree/bohr^2  */
-  input_int("MD.maxIter",&MD_IterNumber,1);
+  char message[160];
+  if (!openmx_io_read_optimization(input_keyword_files(),1,&steps->optimization,
+                                   message,sizeof(message))) {
+    if (myid==Host_ID) fprintf(stderr,"%s",message);
+    input_close();
+    return EXIT_FAILURE;
+  }
   
   input_int("MD.NEB.Parallel.Number",&PN,0);
 
@@ -2888,14 +2894,12 @@ int read_input(char *file)
   input_int("Atoms.Number",&atomnum,0);
   input_int("Species.Number",&SpeciesNum,0);
 
-  input_int("MD.Opt.DIIS.History",&M_GDIIS_HISTORY,3);
-
-  if (atomnum<1 || SpeciesNum<1 || NEB_Num_Images<1 || MD_IterNumber<1 ||
-      PN<0 || M_GDIIS_HISTORY<1 || strlen(filepath)+strlen(filename)+32>=YOUSO10) {
+  if (atomnum<1 || SpeciesNum<1 || NEB_Num_Images<1 ||
+      PN<0 || strlen(filepath)+strlen(filename)+32>=YOUSO10) {
     input_close();
     return EXIT_FAILURE;
   }
-  allocate_arrays();
+  allocate_arrays(steps->optimization.diis_history);
 
   /*********************************************************
                      read the unit cell
@@ -3494,7 +3498,7 @@ int read_input(char *file)
 }
 
 
-void allocate_arrays()
+void allocate_arrays(int history)
 {
   int i,j,k,m;
   int p1,i1,j1,p2,i2,j2;
@@ -3516,8 +3520,8 @@ void allocate_arrays()
     }
   }
 
-  His_neb_atom_coordinates = (double****)malloc(sizeof(double***)*(M_GDIIS_HISTORY+2));
-  for (m=0; m<(M_GDIIS_HISTORY+2); m++){
+  His_neb_atom_coordinates = (double****)malloc(sizeof(double***)*(history+2));
+  for (m=0; m<(history+2); m++){
     His_neb_atom_coordinates[m] = (double***)malloc(sizeof(double**)*(NEB_Num_Images+2));
     for (i=0; i<(NEB_Num_Images+2); i++){
       His_neb_atom_coordinates[m][i] = (double**)malloc(sizeof(double*)*(atomnum+1));
@@ -3603,7 +3607,7 @@ void allocate_arrays()
 
 
 
-void free_arrays()
+void free_arrays(int history)
 {
   int m,i,j,k;
   int p1,i1,j1,p2,i2,j2;
@@ -3624,7 +3628,7 @@ void free_arrays()
   }
   free(tmp_neb_atom_coordinates);
 
-  for (m=0; m<(M_GDIIS_HISTORY+2); m++){
+  for (m=0; m<(history+2); m++){
     for (i=0; i<(NEB_Num_Images+2); i++){
       for (j=0; j<(atomnum+1); j++){
 	free(His_neb_atom_coordinates[m][i][j]);
@@ -3730,33 +3734,7 @@ void Estimate_Initial_Hessian()
     invHessian[i] = (double*)malloc(sizeof(double)*(3*atomnum+2));
   }
 
-  /*******************************************
-           set Initial_Hessian_flag
-  *******************************************/
-
-  Initial_Hessian_flag = 1;
-
-  /*******************************************
-                 loop for p
-  *******************************************/
-
-  for (p=0; p<=(NEB_Num_Images+1); p++){ 
-
-    /*******************************************
-               the identity matrix 
-    *******************************************/
-
-    if (Initial_Hessian_flag==0){
-
-      int i,j;
-
-      for (i=0; i<3*atomnum; i++){     
-	for (j=0; j<3*atomnum; j++){     
-	  invHessian[i][j] = 0.0;
-	}
-	invHessian[i][i] = 1.0;
-      }
-    }
+  for (p=0; p<=(NEB_Num_Images+1); p++){
 
     /**************************************************************
       A model Hessian proposed by H.B. Schlegel
@@ -3767,7 +3745,7 @@ void Estimate_Initial_Hessian()
       J. Mol. Str. (Theochem) 398-399, 55 (1997).
     **************************************************************/
 
-    else if (Initial_Hessian_flag==1){
+    {
 
       int i,j,k,I,J;
       int Mc_AN,Gc_AN,h_AN,Gh_AN,Rn;
@@ -3857,7 +3835,7 @@ void Estimate_Initial_Hessian()
            
       Inverse(3*atomnum-1,Hessian,invHessian);
 
-    } /* end of else if (Initial_Hessian_flag==1) */
+    }
 
     /* store inverse Hessian to InvHess */
 

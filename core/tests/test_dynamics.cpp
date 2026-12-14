@@ -3,6 +3,7 @@
 #include <openmx_core_native_resources.h>
 #include "allocation_faults.hpp"
 #include <array>
+#include <climits>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -144,6 +145,38 @@ void npt() {
           !state->cell.log_started && !state->cell.pressure.count && !state->cell.barostat_mass &&
           !state->heat_bath_mass && !state->langevin_friction,"stale NPT or thermostat values");
 }
+void iterations() {
+  auto a=calculation(),b=calculation();
+  auto* first=values(a.get());
+  auto* second=values(b.get());
+  first->optimization.max_iterations=7;
+  first->previous_steps=4;
+  first->optimization.force_tolerance=1e-6;
+  first->optimization.diis_history=5;
+  second->optimization.max_iterations=10;
+  second->converged=1;
+  int local=1;
+  auto next=[&](OpenMXDynamicsState* run) {
+    return openmx_core_next_iteration(&local,run->previous_steps,&run->optimization,run->converged);
+  };
+  require(next(first) && local==2,"lost restarted step");
+  require(!next(second) && local==2,"advanced a converged calculation");
+  require(next(first) && local==3 && !next(first) && local==3,"restart exceeded absolute limit");
+  first->optimization.max_iterations=INT_MAX;
+  first->previous_steps=0;
+  local=INT_MAX-1;
+  require(next(first) && local==INT_MAX && !next(first) && local==INT_MAX,"iteration overflow");
+  local=1;
+  first->previous_steps=INT_MAX;
+  require(!next(first) && local==1,"exhausted offset");
+  require(!openmx_core_next_iteration(nullptr,0,&first->optimization,0) &&
+          !openmx_core_next_iteration(&local,0,nullptr,0),"invalid iteration arguments");
+  openmx_core_native_resources_clear(a.get());
+  first=values(a.get());
+  require(!first->optimization.max_iterations && !first->optimization.force_tolerance &&
+          !first->optimization.diis_history && !first->previous_steps && second->converged,
+          "iteration state leaked across owners");
+}
 void geometry() {
   auto a=calculation(), b=calculation();
   auto* state=values(a.get());
@@ -163,12 +196,12 @@ void geometry() {
     }
   }
   history.previous_energy=-4.0;
-  state->optimization_period=9;
+  state->optimization.diis_period=9;
   state->geometry_restart_loaded=1;
   require(values(b.get())->optimizer.local_iteration==0,"optimizer states shared");
   openmx_core_native_resources_clear(a.get());
   state=values(a.get());
-  require(!state->geometry_restart_loaded && !state->optimization_period &&
+  require(!state->geometry_restart_loaded && !state->optimization.diis_period &&
           !state->optimizer.local_iteration && !state->optimizer.previous_energy,"optimizer state survived reset");
   auto first=openmx_core_geometry_step(&state->optimizer,1,1,1);
   require(first.accelerated && first.local_iteration==1 && !state->optimizer.accelerated,
@@ -250,7 +283,8 @@ void concurrent() {
 int main(int argc,char** argv) {
   try {
     require(argc==2,"expected dynamics energy test name");const std::string_view name=argv[1];
-    if(name=="temperature")temperature();else if(name=="cell")cell();else if(name=="npt")npt();
+    if(name=="iterations")iterations();else if(name=="temperature")temperature();
+    else if(name=="cell")cell();else if(name=="npt")npt();
     else if(name=="geometry")geometry();else if(name=="ownership")ownership();else if(name=="reuse")reuse();else if(name=="invalid")invalid();
     else if(name=="allocation")allocation();else if(name=="lifetime")lifetime();else if(name=="concurrent")concurrent();
     else throw std::runtime_error("unknown dynamics energy test");

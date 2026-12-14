@@ -45,11 +45,11 @@ static void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *c
 static void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0);
 static void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0);
 static void Geometry_Opt_DIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int method);
-static void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, int diis_iter, int CellOpt_flag, double itv[4][4]);
+static void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimization *options, int diis_iter, int CellOpt_flag, double itv[4][4]);
 static void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0);
 static void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0, double dE_da[4][4], double itv[4][4]);
 static void Cell_Scan(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, OpenMXCellScanMode mode);
-static int RestartFiles4GeoOpt(char *mode);
+static int RestartFiles4GeoOpt(const char *mode, int history);
 static void Output_abc_file(OpenMXThermodynamicEnergies *thermo, int iter);
 static void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int SD_scaling_flag);
 static void Cell_Opt_RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter);
@@ -115,11 +115,11 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
     printf("*******************************************************\n\n"); 
   }
 
-  if (myid==Host_ID && MD_OutABC==1) Output_abc_file(thermo, iter);
+  if (myid==Host_ID && dynamics->optimization.output_abc==1) Output_abc_file(thermo, iter);
 
   dynamics->geometry_restart_loaded=0;
-  if (iter==1 && GeoOpt_RestartFromFile && MD_switch>=3 && MD_switch<=7) {
-    int found=RestartFiles4GeoOpt("read");
+  if (iter==1 && dynamics->optimization.restart && MD_switch>=3 && MD_switch<=7) {
+    int found=RestartFiles4GeoOpt("read",dynamics->optimization.diis_history);
     MPI_Allreduce(&found,&dynamics->geometry_restart_loaded,1,MPI_INT,MPI_MIN,mpi_comm_level1);
     if (dynamics->geometry_restart_loaded && myid==Host_ID)
       printf("Found restart files for geometry optimization\n");
@@ -184,7 +184,7 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
       cell.origin[i]=Grid_Origin[i+1];
     }
     const OpenMXMDHistory history={Cell_Gxyz,His_Gxyz,GxyzHistoryIn,
-                                   Extrapolated_Charge_History,M_GDIIS_HISTORY+1};
+                                   Extrapolated_Charge_History,dynamics->optimization.diis_history+1};
     Correct_Position_flag=OpenMX_MD_Finish(md,records,&cell,&history);
     /* Langevin reports the force on atom 1 after the owners exchange it. */
     if (records==OPENMX_MD_RECORD_LANGEVIN && myid==Host_ID) {
@@ -210,10 +210,10 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
   ***********************************************/
 
   if ( MD_switch==3 || MD_switch==4 || MD_switch==5 || MD_switch==6 || MD_switch==7 ){
-    RestartFiles4GeoOpt("write");
+    RestartFiles4GeoOpt("write",dynamics->optimization.diis_history);
   }
 
-  MPI_Bcast(&MD_Opt_OK, 1, MPI_INT, Host_ID, mpi_comm_level1);
+  MPI_Bcast(&dynamics->converged, 1, MPI_INT, Host_ID, mpi_comm_level1);
 
   dtime(&TEtime);
   time0 = TEtime - TStime;
@@ -234,11 +234,11 @@ void NoMD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamic
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  MD_Opt_OK = 1;
+  dynamics->converged = 1;
 
   if (myid==Host_ID){ 
 
-    if (MD_Opt_OK==1 || iter==MD_IterNumber){
+    if (dynamics->converged==1 || iter==dynamics->optimization.max_iterations){
 
       strcpy(fileCoord,".crd");
       fnjoint(filepath,filename,fileCoord);
@@ -292,7 +292,7 @@ void VerletXYZ(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDyn
   MPI_Comm_rank(mpi_comm_level1,&myid);
   const double dt=41.3411*dynamics->time_step_fs;
   const double mass_scale=unified_atomic_mass_unit/electron_mass;
-  MD_Opt_OK=0;
+  dynamics->converged=0;
 
   if (iter!=1) {
     const OpenMXMDStep kick={OPENMX_MD_VERLET_KICK,dt,0.0,0.0};
@@ -306,7 +306,7 @@ void VerletXYZ(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDyn
     iterout_md(chemical,dynamics,thermo,energies,components,iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
-  if (iter==1 || iter!=MD_IterNumber) {
+  if (iter==1 || iter!=dynamics->optimization.max_iterations) {
     const OpenMXMDStep drift={OPENMX_MD_VERLET_DRIFT,dt,0.0,0.0};
     OpenMX_MD_Move(md,drift,mass_scale,1.0,NULL,NULL);
   }
@@ -362,7 +362,7 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
   /* MPI */
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  MD_Opt_OK = 0;
+  dynamics->converged = 0;
   Wscale = unified_atomic_mass_unit/electron_mass;
 
   geometry_checkpoint(dynamics,myid,"SD1",OPENMX_IO_GEO_SD,0);
@@ -391,9 +391,9 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
 
   MPI_Allreduce(&My_Max_Force, &Max_Force, 1, MPI_DOUBLE, MPI_MAX, mpi_comm_level1);
 
-  if (Max_Force<MD_Opt_criterion){
+  if (Max_Force<dynamics->optimization.force_tolerance){
 
-    MD_Opt_OK = 1;
+    dynamics->converged = 1;
 
     /* show a message if the geometry optimization was achieved or not. */
     if (myid==Host_ID) printf("\nThe geometry optimization was achieved.\n");
@@ -455,7 +455,7 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
     move atoms
   ****************************************************/
 
-  if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
+  if (!dynamics->converged && iter!=dynamics->optimization.max_iterations){
 
     /* avoid too large movement */
     if ( Criterion_Max_Step<(Max_Force*dynamics->optimizer.scaling) )
@@ -488,7 +488,7 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
       printf("<Steepest_Descent>  |Maximum force| (Hartree/Bohr) =%15.12f\n",
              Max_Force);
       printf("<Steepest_Descent>  Criterion       (Hartree/Bohr) =%15.12f\n",
-	     MD_Opt_criterion);
+	     dynamics->optimization.force_tolerance);
 
       printf("\n");
       for (i=1; i<=atomnum; i++){
@@ -540,7 +540,7 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
     else
       printf("Error(7) in MD_pac.c\n");
 
-    if (MD_Opt_OK==1 || iter==MD_IterNumber){
+    if (dynamics->converged==1 || iter==dynamics->optimization.max_iterations){
 
       strcpy(fileCoord,".crd");
       fnjoint(filepath,filename,fileCoord);
@@ -603,7 +603,7 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
   /* MPI */
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  MD_Opt_OK = 0;
+  dynamics->converged = 0;
   Wscale = unified_atomic_mass_unit/electron_mass;
 
   geometry_checkpoint(dynamics,myid,"SD1",OPENMX_IO_GEO_SD,0);
@@ -757,12 +757,12 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
   }
 
   /****************************************************
-   MD_Opt_OK
+   dynamics->converged
   ****************************************************/
 
-  if (Max_Gradient<MD_Opt_criterion){
+  if (Max_Gradient<dynamics->optimization.force_tolerance){
 
-     MD_Opt_OK = 1;
+     dynamics->converged = 1;
 
     /* show a message if the geometry optimization was achieved or not. */
     if (myid==Host_ID) printf("\nThe geometry optimization was achieved.\n");
@@ -820,7 +820,7 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
     update lattice vectors and cartesian coordinates
   ****************************************************/
 
-  if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
+  if (!dynamics->converged && iter!=dynamics->optimization.max_iterations){
 
     /* avoid too large movement */
     if ( Criterion_Max_Step<(Max_Gradient*dynamics->optimizer.scaling) )
@@ -1009,7 +1009,7 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
       printf("<Steepest_Descent>  |Maximum dE/da| (Hartree/Bohr) =%15.12f\n",
              Max_Gradient);
       printf("<Steepest_Descent>  Criterion       (Hartree/Bohr) =%15.12f\n",
-	     MD_Opt_criterion);
+	     dynamics->optimization.force_tolerance);
 
       printf("\n");
       printf(" Cell vectors and derivatives of total energy with respect to them\n");
@@ -1073,7 +1073,7 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
     else
       printf("Error(7) in MD_pac.c\n");
 
-    if (MD_Opt_OK==1 || iter==MD_IterNumber){
+    if (dynamics->converged==1 || iter==dynamics->optimization.max_iterations){
 
       strcpy(fileCoord,".crd");
       fnjoint(filepath,filename,fileCoord);
@@ -1199,8 +1199,8 @@ void Cell_Opt_RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *ch
   }
 
   const OpenMXGeometryStep step=openmx_core_geometry_step(&dynamics->optimizer,
-      iter,OptStartDIIS,dynamics->optimization_period);
-  diis_iter=iter<M_GDIIS_HISTORY ? iter : M_GDIIS_HISTORY;
+      iter,dynamics->optimization.diis_start,dynamics->optimization.diis_period);
+  diis_iter=iter<dynamics->optimization.diis_history ? iter : dynamics->optimization.diis_history;
   if (!step.accelerated) {
     Cell_Opt_SD(chemical,dynamics,thermo,energies,components,iter,step.reuse_scaling);
     Update_Cell_Opt_History(diis_iter,3,dE_da);
@@ -1222,11 +1222,11 @@ static void Geometry_Opt_DIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalP
   const char *suffix = method==4 ? "EF1" : method==5 ? "BFGS1" : method==6 ? "RF1" : "DIIS1";
   geometry_checkpoint(dynamics,rank,suffix,OPENMX_IO_GEO_SEQUENCE,0);
   const OpenMXGeometryStep step=openmx_core_geometry_step(&dynamics->optimizer,
-      iter,OptStartDIIS,dynamics->optimization_period);
+      iter,dynamics->optimization.diis_start,dynamics->optimization.diis_period);
 
   if (!step.accelerated) {
     Steepest_Descent(geometry,chemical,dynamics,thermo,energies,components,iter,step.reuse_scaling);
-    const int count=iter<M_GDIIS_HISTORY ? iter : M_GDIIS_HISTORY;
+    const int count=iter<dynamics->optimization.diis_history ? iter : dynamics->optimization.diis_history;
 #pragma omp parallel for schedule(static) if(atomnum>=128)
     for (int atom=1; atom<=atomnum; ++atom) {
       for (int h=count-2; h>=0; --h) {
@@ -1277,10 +1277,10 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
   /* share Gxyz */
   OpenMX_Geometry_Share_Atoms(geometry,Gxyz);
 
-  if (iter<M_GDIIS_HISTORY)
+  if (iter<dynamics->optimization.diis_history)
     diis_iter = iter;
   else   
-    diis_iter = M_GDIIS_HISTORY;
+    diis_iter = dynamics->optimization.diis_history;
 
   /* shift one */
 
@@ -1330,7 +1330,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
 
   if (2<=level_stdout){
     printf("<%s>  |Maximum force| (Hartree/Bohr) = %15.12f tuned_dt= %f\n",func_name,force_Max, sMD_TimeStep);
-    printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, MD_Opt_criterion);
+    printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, dynamics->optimization.force_tolerance);
   }
 
   OpenMX_Geometry_Prepare_DIIS(geometry,GxyzHistoryR,atomnum,diis_iter,&A,&B);
@@ -1349,7 +1349,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
   /* lapack routine */
 
   if (2<=level_stdout){
-    printf("M_GDIIS_HISTORY=%2d diis_iter=%2d\n",M_GDIIS_HISTORY,diis_iter);
+    printf("M_GDIIS_HISTORY=%2d diis_iter=%2d\n",dynamics->optimization.diis_history,diis_iter);
   }
 
   const int info=OpenMX_Geometry_Solve_DIIS(geometry,diis_iter,A,B);
@@ -1360,7 +1360,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
     printf("<%s> ERROR, aborting\n",func_name);
     printf("<%s> \n",func_name);
 
-    MD_Opt_OK =1; 
+    dynamics->converged = 1;
     /* no change */
 
     goto Last_Bcast ;
@@ -1376,9 +1376,9 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
     printf("%lf\n",B[diis_iter]);
   }
 
-  if (force_Max<MD_Opt_criterion ){
+  if (force_Max<dynamics->optimization.force_tolerance ){
 
-     MD_Opt_OK = 1;
+     dynamics->converged = 1;
 
     /* show a message if the geometry optimization was achieved or not. */
     if (myid==Host_ID) printf("\nThe geometry optimization was achieved.\n");
@@ -1394,7 +1394,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
     iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
-  if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
+  if (!dynamics->converged && iter!=dynamics->optimization.max_iterations){
 
     /* initialize */
 
@@ -1505,7 +1505,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
       }   
     }
 
-  } /* if (MD_Opt_OK!=1 && iter!=MD_IterNumber) */
+  } /* if (!dynamics->converged && iter!=dynamics->optimization.max_iterations) */
 
   dynamics->optimizer.energy[1]=thermo->total;
 
@@ -1517,7 +1517,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
 
  Last_Bcast: 
 
-  MPI_Bcast(&MD_Opt_OK,1,MPI_INT, Host_ID, mpi_comm_level1);
+  MPI_Bcast(&dynamics->converged,1,MPI_INT, Host_ID, mpi_comm_level1);
 
   OpenMX_Geometry_Publish(geometry,Gxyz,NULL);
 
@@ -1528,7 +1528,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
       printf("<%s>  |Maximum force| (Hartree/Bohr) =%15.12f\n",
 	     func_name,Max_Force);fflush(stdout);
       printf("<%s>  Criterion       (Hartree/Bohr) =%15.12f\n",
-	     func_name,MD_Opt_criterion);fflush(stdout);
+	     func_name,dynamics->optimization.force_tolerance);fflush(stdout);
 
       printf("\n");
       for (i=1; i<=atomnum; i++){
@@ -1576,7 +1576,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
       printf("Could not open a file in MD_pac.!\n");
     }
 
-    if (MD_Opt_OK==1 || iter0==MD_IterNumber){
+    if (dynamics->converged==1 || iter0==dynamics->optimization.max_iterations){
 
       strcpy(fileCoord,".crd");
       fnjoint(filepath,filename,fileCoord);
@@ -1648,10 +1648,10 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
 
   /* set diis_iter */
 
-  if (iter<M_GDIIS_HISTORY)
+  if (iter<dynamics->optimization.diis_history)
     diis_iter = iter;
   else   
-    diis_iter = M_GDIIS_HISTORY;
+    diis_iter = dynamics->optimization.diis_history;
 
   /* shift one */
 
@@ -1684,10 +1684,10 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
 
   if (iter%30==1){
 
-    if (iter0<M_GDIIS_HISTORY)
-      Estimate_Initial_Hessian(geometry, iter0-1,0,itv);
+    if (iter0<dynamics->optimization.diis_history)
+      Estimate_Initial_Hessian(geometry, &dynamics->optimization, iter0-1,0,itv);
     else   
-      Estimate_Initial_Hessian(geometry, M_GDIIS_HISTORY-1,0,itv);
+      Estimate_Initial_Hessian(geometry, &dynamics->optimization, dynamics->optimization.diis_history-1,0,itv);
   }
 
   if (myid!=Host_ID) goto Last_Bcast; 
@@ -1711,7 +1711,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
 
   if (2<=level_stdout){
     printf("<%s>  |Maximum force| (Hartree/Bohr) = %15.12f tuned_dt= %f\n",func_name,force_Max, sMD_TimeStep);
-    printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, MD_Opt_criterion);
+    printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, dynamics->optimization.force_tolerance);
   }
 
   OpenMX_Geometry_Prepare_DIIS(geometry,GxyzHistoryR,atomnum,diis_iter,&A,&B);
@@ -1730,7 +1730,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
   /* lapack routine */
 
   if (2<=level_stdout){
-    printf("M_GDIIS_HISTORY=%2d diis_iter=%2d\n",M_GDIIS_HISTORY,diis_iter);
+    printf("M_GDIIS_HISTORY=%2d diis_iter=%2d\n",dynamics->optimization.diis_history,diis_iter);
   }
 
   const int info=OpenMX_Geometry_Solve_DIIS(geometry,diis_iter,A,B);
@@ -1741,7 +1741,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
     printf("<%s> ERROR, aborting\n",func_name);
     printf("<%s> \n",func_name);
 
-    MD_Opt_OK =1; 
+    dynamics->converged = 1;
     /* no change */
 
     goto Last_Bcast ;
@@ -1757,9 +1757,9 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
     printf("%lf\n",B[diis_iter]);
   }
 
-  if (force_Max<MD_Opt_criterion ){
+  if (force_Max<dynamics->optimization.force_tolerance ){
 
-    MD_Opt_OK = 1;
+    dynamics->converged = 1;
     Max_Force = force_Max;
 
     /* show a message if the geometry optimization was achieved or not. */
@@ -1776,7 +1776,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
     iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
-  if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
+  if (!dynamics->converged && iter!=dynamics->optimization.max_iterations){
 
     /* initialize */
 
@@ -1943,13 +1943,13 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
 
     Max_Force = force_Max;
     dynamics->optimizer.user_step = dynamics->optimizer.scaling*Max_Force*0.2;
-  } /* if (MD_Opt_OK!=1 && iter!=MD_IterNumber) */
+  } /* if (!dynamics->converged && iter!=dynamics->optimization.max_iterations) */
 
   /*********************** end of "myid==Host_ID" **************************/
 
  Last_Bcast: 
 
-  MPI_Bcast(&MD_Opt_OK,1,MPI_INT, Host_ID, mpi_comm_level1);
+  MPI_Bcast(&dynamics->converged,1,MPI_INT, Host_ID, mpi_comm_level1);
 
   OpenMX_Geometry_Publish(geometry,Gxyz,NULL);
 
@@ -1960,7 +1960,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
       printf("<%s>  |Maximum force| (Hartree/Bohr) =%15.12f\n",
 	     func_name,Max_Force);fflush(stdout);
       printf("<%s>  Criterion       (Hartree/Bohr) =%15.12f\n",
-	     func_name,MD_Opt_criterion);fflush(stdout);
+	     func_name,dynamics->optimization.force_tolerance);fflush(stdout);
 
       printf("\n");
       for (i=1; i<=atomnum; i++){
@@ -2008,7 +2008,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
       printf("Could not open a file in MD_pac.!\n");
     }
 
-    if (MD_Opt_OK==1 || iter0==MD_IterNumber){
+    if (dynamics->converged==1 || iter0==dynamics->optimization.max_iterations){
 
       strcpy(fileCoord,".crd");
       fnjoint(filepath,filename,fileCoord);
@@ -2083,10 +2083,10 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
 
   /* set diis_iter */
 
-  if (iter<M_GDIIS_HISTORY)
+  if (iter<dynamics->optimization.diis_history)
     diis_iter = iter;
   else   
-    diis_iter = M_GDIIS_HISTORY;
+    diis_iter = dynamics->optimization.diis_history;
 
   Update_Cell_Opt_History(diis_iter,nvecs,dE_da);
 
@@ -2094,10 +2094,10 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
 
   if (iter==1){
 
-    if (iter0<M_GDIIS_HISTORY)
-      Estimate_Initial_Hessian(geometry, iter0-1,1,itv);
+    if (iter0<dynamics->optimization.diis_history)
+      Estimate_Initial_Hessian(geometry, &dynamics->optimization, iter0-1,1,itv);
     else
-      Estimate_Initial_Hessian(geometry, M_GDIIS_HISTORY-1,1,itv);
+      Estimate_Initial_Hessian(geometry, &dynamics->optimization, dynamics->optimization.diis_history-1,1,itv);
   }
 
   if (myid!=Host_ID) goto Last_Bcast;
@@ -2118,7 +2118,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
 
   if (2<=level_stdout){
     printf("<%s>  |Maximum gradient| (Hartree/Bohr) = %15.12f tuned_dt= %f\n",func_name,Max_Gradient, sMD_TimeStep);
-    printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, MD_Opt_criterion);
+    printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, dynamics->optimization.force_tolerance);
   }
 
   OpenMX_Geometry_Prepare_DIIS(geometry,GxyzHistoryR,atomnum+nvecs,diis_iter,&A,&B);
@@ -2137,7 +2137,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
   /* lapack routine */
 
   if (2<=level_stdout){
-    printf("<%s> M_GDIIS_HISTORY=%2d diis_iter=%2d\n",func_name,M_GDIIS_HISTORY,diis_iter);
+    printf("<%s> M_GDIIS_HISTORY=%2d diis_iter=%2d\n",func_name,dynamics->optimization.diis_history,diis_iter);
   }
 
   const int info=OpenMX_Geometry_Solve_DIIS(geometry,diis_iter,A,B);
@@ -2148,7 +2148,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
     printf("<%s> ERROR, aborting\n",func_name);
     printf("<%s> \n",func_name);
 
-    MD_Opt_OK =1; 
+    dynamics->converged = 1;
     /* no change */
 
     goto Last_Bcast ;
@@ -2164,8 +2164,8 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
     printf("%lf\n",B[diis_iter]);
   }
 
-  if (Max_Gradient<MD_Opt_criterion ){
-    MD_Opt_OK = 1;
+  if (Max_Gradient<dynamics->optimization.force_tolerance ){
+    dynamics->converged = 1;
     Max_Force = Max_Gradient;
 
     /* show a message if the geometry optimization was achieved or not. */
@@ -2182,7 +2182,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
     iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
-  if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
+  if (!dynamics->converged && iter!=dynamics->optimization.max_iterations){
 
     /* initialize Gxyz */
 
@@ -2450,14 +2450,14 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
     Max_Force = Max_Gradient;
     dynamics->optimizer.user_step = dynamics->optimizer.scaling*Max_Force*0.2;
 
-  } /* if (MD_Opt_OK!=1 && iter!=MD_IterNumber) */
+  } /* if (!dynamics->converged && iter!=dynamics->optimization.max_iterations) */
 
 
   /*********************** end of "myid==Host_ID" **************************/
 
  Last_Bcast: 
 
-  MPI_Bcast(&MD_Opt_OK,1,MPI_INT, Host_ID, mpi_comm_level1);
+  MPI_Bcast(&dynamics->converged,1,MPI_INT, Host_ID, mpi_comm_level1);
 
   OpenMX_Geometry_Publish(geometry,Gxyz,tv);
 
@@ -2470,7 +2470,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
       printf("<%s>  |Maximum force| (Hartree/Bohr) =%15.12f\n",
 	     func_name,Max_Force);fflush(stdout);
       printf("<%s>  Criterion       (Hartree/Bohr) =%15.12f\n",
-	     func_name,MD_Opt_criterion);fflush(stdout);
+	     func_name,dynamics->optimization.force_tolerance);fflush(stdout);
 
       printf("\n");
       printf(" Cell vectors and derivatives of total energy with respect to them\n");
@@ -2531,7 +2531,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
       printf("Could not open a file in MD_pac.!\n");
     }
 
-    if (MD_Opt_OK==1 || iter0==MD_IterNumber){
+    if (dynamics->converged==1 || iter0==dynamics->optimization.max_iterations){
 
       strcpy(fileCoord,".crd");
       fnjoint(filepath,filename,fileCoord);
@@ -2620,10 +2620,10 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
   /* share Gxyz */
   OpenMX_Geometry_Share_Atoms(geometry,Gxyz);
 
-  if (iter<M_GDIIS_HISTORY)
+  if (iter<dynamics->optimization.diis_history)
     diis_iter = iter;
   else   
-    diis_iter = M_GDIIS_HISTORY;
+    diis_iter = dynamics->optimization.diis_history;
 
   /* shift one */
 
@@ -2651,7 +2651,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
 
   if (2<=level_stdout && myid==Host_ID){
     printf("<%s>  |Maximum force| (Hartree/Bohr) = %15.12f tuned_dt= %f\n",func_name,force_Max, sMD_TimeStep);
-    printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, MD_Opt_criterion);
+    printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, dynamics->optimization.force_tolerance);
   }
 
   /* add GxyzHistoryIn and GxyzHisotryR */
@@ -2692,7 +2692,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
   /* lapack routine */
 
   if (2<=level_stdout){
-    printf("M_GDIIS_HISTORY=%2d diis_iter=%2d\n",M_GDIIS_HISTORY,diis_iter);
+    printf("M_GDIIS_HISTORY=%2d diis_iter=%2d\n",dynamics->optimization.diis_history,diis_iter);
   }
 
   const int info=OpenMX_Geometry_Solve_DIIS(geometry,diis_iter,A,B);
@@ -2703,7 +2703,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
     printf("<%s> ERROR, aborting\n",func_name);
     printf("<%s> \n",func_name);
 
-    MD_Opt_OK =1; 
+    dynamics->converged = 1;
     /* no change */
 
     goto Last_Bcast ;
@@ -2719,9 +2719,9 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
     printf("%lf\n",B[diis_iter]);
   }
 
-  if (force_Max<MD_Opt_criterion ){
+  if (force_Max<dynamics->optimization.force_tolerance ){
 
-     MD_Opt_OK = 1;
+     dynamics->converged = 1;
 
     /* show a message if the geometry optimization was achieved or not. */
     if (myid==Host_ID) printf("\nThe geometry optimization was achieved.\n");
@@ -2737,7 +2737,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
     iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
-  if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
+  if (!dynamics->converged && iter!=dynamics->optimization.max_iterations){
 
     /* initialize */
 
@@ -2874,7 +2874,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
       }   
     }
 
-  } /* if (MD_Opt_OK!=1 && iter!=MD_IterNumber) */
+  } /* if (!dynamics->converged && iter!=dynamics->optimization.max_iterations) */
 
   dynamics->optimizer.energy[1]=thermo->total;
 
@@ -2886,7 +2886,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
 
  Last_Bcast: 
 
-  MPI_Bcast(&MD_Opt_OK,1,MPI_INT, Host_ID, mpi_comm_level1);
+  MPI_Bcast(&dynamics->converged,1,MPI_INT, Host_ID, mpi_comm_level1);
 
   OpenMX_Geometry_Publish(geometry,Gxyz,NULL);
 
@@ -2897,7 +2897,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
       printf("<%s>  |Maximum force| (Hartree/Bohr) =%15.12f\n",
 	     func_name,Max_Force);fflush(stdout);
       printf("<%s>  Criterion       (Hartree/Bohr) =%15.12f\n",
-	     func_name,MD_Opt_criterion);fflush(stdout);
+	     func_name,dynamics->optimization.force_tolerance);fflush(stdout);
 
       printf("\n");
       for (i=1; i<=atomnum; i++){
@@ -2945,7 +2945,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
       printf("Could not open a file in MD_pac.!\n");
     }
 
-    if (MD_Opt_OK==1 || iter0==MD_IterNumber){
+    if (dynamics->converged==1 || iter0==dynamics->optimization.max_iterations){
 
       strcpy(fileCoord,".crd");
       fnjoint(filepath,filename,fileCoord);
@@ -3023,10 +3023,10 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
 
   /* set diis_iter */
 
-  if (iter<M_GDIIS_HISTORY)
+  if (iter<dynamics->optimization.diis_history)
     diis_iter = iter;
   else   
-    diis_iter = M_GDIIS_HISTORY;
+    diis_iter = dynamics->optimization.diis_history;
 
   /* shift one */
 
@@ -3059,7 +3059,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
 
   if (iter==1){
     dynamics->optimizer.ef_scale = 2.0;
-    Estimate_Initial_Hessian(geometry, diis_iter,0,itv);
+    Estimate_Initial_Hessian(geometry, &dynamics->optimization, diis_iter,0,itv);
   }
   
   if (myid!=Host_ID)   goto Last_Bcast; 
@@ -3090,7 +3090,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
 
   if (2<=level_stdout){
     printf("<%s>  |Maximum force| (Hartree/Bohr) = %15.12f tuned_dt= %f\n",func_name,force_Max, sMD_TimeStep);
-    printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, MD_Opt_criterion);
+    printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, dynamics->optimization.force_tolerance);
   }
 
   OpenMX_Geometry_Prepare_DIIS(geometry,GxyzHistoryR,atomnum,diis_iter,&A,&B);
@@ -3109,7 +3109,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
   /* lapack routine */
 
   if (2<=level_stdout){
-    printf("M_GDIIS_HISTORY=%2d diis_iter=%2d\n",M_GDIIS_HISTORY,diis_iter);
+    printf("M_GDIIS_HISTORY=%2d diis_iter=%2d\n",dynamics->optimization.diis_history,diis_iter);
   }
 
   const int info=OpenMX_Geometry_Solve_DIIS(geometry,diis_iter,A,B);
@@ -3120,7 +3120,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
     printf("<%s> ERROR, aborting\n",func_name);
     printf("<%s> \n",func_name);
 
-    MD_Opt_OK =1; 
+    dynamics->converged = 1;
     /* no change */
 
     goto Last_Bcast ;
@@ -3136,9 +3136,9 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
     printf("%lf\n",B[diis_iter]);
   }
 
-  if (force_Max<MD_Opt_criterion ){
+  if (force_Max<dynamics->optimization.force_tolerance ){
 
-     MD_Opt_OK = 1;
+     dynamics->converged = 1;
 
     /* show a message if the geometry optimization was achieved or not. */
     if (myid==Host_ID) printf("\nThe geometry optimization was achieved.\n");
@@ -3154,7 +3154,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
     iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   } 
 
-  if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
+  if (!dynamics->converged && iter!=dynamics->optimization.max_iterations){
 
     /* initialize */
 
@@ -3302,7 +3302,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
       }   
     }
 
-  } /* if (MD_Opt_OK!=1 && iter!=MD_IterNumber) */
+  } /* if (!dynamics->converged && iter!=dynamics->optimization.max_iterations) */
 
   dynamics->optimizer.energy[1]=thermo->total;
 
@@ -3319,7 +3319,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
 
  Last_Bcast: 
 
-  MPI_Bcast(&MD_Opt_OK,1,MPI_INT, Host_ID, mpi_comm_level1);
+  MPI_Bcast(&dynamics->converged,1,MPI_INT, Host_ID, mpi_comm_level1);
 
   OpenMX_Geometry_Publish(geometry,Gxyz,NULL);
 
@@ -3331,7 +3331,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
       printf("<%s>  |Maximum force| (Hartree/Bohr) =%15.12f\n",
 	     func_name,Max_Force);fflush(stdout);
       printf("<%s>  Criterion       (Hartree/Bohr) =%15.12f\n",
-	     func_name,MD_Opt_criterion);fflush(stdout);
+	     func_name,dynamics->optimization.force_tolerance);fflush(stdout);
 
       printf("\n");
       for (i=1; i<=atomnum; i++){
@@ -3379,7 +3379,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
       printf("Could not open a file in MD_pac.!\n");
     }
 
-    if (MD_Opt_OK==1 || iter0==MD_IterNumber){
+    if (dynamics->converged==1 || iter0==dynamics->optimization.max_iterations){
 
       strcpy(fileCoord,".crd");
       fnjoint(filepath,filename,fileCoord);
@@ -3489,7 +3489,7 @@ void NVT_VS(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
   /* MPI */
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  MD_Opt_OK = 0;
+  dynamics->converged = 0;
   dt = 41.3411*dynamics->time_step_fs;
   dt2 = dt*dt;
   Wscale = unified_atomic_mass_unit/electron_mass;
@@ -3546,7 +3546,7 @@ void NVT_VS(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
 
     /* do scaling */
 
-    if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
+    if (!dynamics->converged && iter!=dynamics->optimization.max_iterations){
 
       const OpenMXMDStep drift={OPENMX_MD_SCALE_DRIFT,dt,dt2,0.0};
       OpenMX_MD_Move(md,drift,Wscale,x,NULL,NULL);
@@ -3608,7 +3608,7 @@ void NVT_Langevin(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynam
   double dt,dt2,Wscale;
   int Mc_AN,Gc_AN,j;
 
-  MD_Opt_OK = 0;
+  dynamics->converged = 0;
   dt = 41.3411*dynamics->time_step_fs;
   dt2 = dt*dt;
   Wscale = unified_atomic_mass_unit/electron_mass;
@@ -3704,7 +3704,7 @@ void NVT_VS2(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynam
   /* MPI */
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  MD_Opt_OK = 0;
+  dynamics->converged = 0;
   dt = 41.3411*dynamics->time_step_fs;
   dt2 = dt*dt;
   Wscale = unified_atomic_mass_unit/electron_mass;
@@ -3786,7 +3786,7 @@ void NVT_VS2(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynam
 
     /* do scaling */
 
-    if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
+    if (!dynamics->converged && iter!=dynamics->optimization.max_iterations){
 
       const OpenMXMDStep drift={OPENMX_MD_SCALE_DRIFT,dt,dt2,0.0};
       OpenMX_MD_Move(md,drift,Wscale,1.0,Atomic_Scale,NULL);
@@ -3850,7 +3850,7 @@ void NVT_VS4(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynam
   /* MPI */
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  MD_Opt_OK = 0;
+  dynamics->converged = 0;
   dt = 41.3411*dynamics->time_step_fs;
   dt2 = dt*dt;
   Wscale = unified_atomic_mass_unit/electron_mass;
@@ -3945,7 +3945,7 @@ void NVT_VS4(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynam
 
     /* do scaling */
 
-    if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
+    if (!dynamics->converged && iter!=dynamics->optimization.max_iterations){
 
       const OpenMXMDStep drift={OPENMX_MD_SCALE_DRIFT,dt,dt2,0.0};
       OpenMX_MD_Move(md,drift,Wscale,1.0,AtomGr_Scale,AtomGr);
@@ -4007,7 +4007,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
   /* MPI */
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  MD_Opt_OK = 0;
+  dynamics->converged = 0;
   dt = 41.3411*dynamics->time_step_fs;
   Wscale = unified_atomic_mass_unit/electron_mass;
 
@@ -4166,7 +4166,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
        R(t)    ->  R(t+dt) 
     *****************************************************/
 
-    if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
+    if (!dynamics->converged && iter!=dynamics->optimization.max_iterations){
 
       const OpenMXMDStep step={OPENMX_MD_VERLET_DRIFT,dt,0.0,dynamics->nose_friction};
       OpenMX_MD_Move(md,step,Wscale,1.0,NULL,NULL);
@@ -4228,7 +4228,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
       first step in velocity Verlet
     ****************************************************/
 
-    if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
+    if (!dynamics->converged && iter!=dynamics->optimization.max_iterations){
 
       const OpenMXMDStep step={OPENMX_MD_VERLET_DRIFT,dt,0.0,0.0};
       OpenMX_MD_Move(md,step,Wscale,1.0,NULL,NULL);
@@ -4303,7 +4303,7 @@ void Calc_Temp_Atoms(OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies 
 
 
 
-int RestartFiles4GeoOpt(char *mode)
+int RestartFiles4GeoOpt(const char *mode, int history)
 {
   int i,j,num;
   int success_flag;
@@ -4324,7 +4324,7 @@ int RestartFiles4GeoOpt(char *mode)
 
       if ( (fp = fopen(file_name,"wb")) != NULL ){
 
-	num = M_GDIIS_HISTORY + 1;
+	num = history + 1;
       
 	for(i=0; i<num; i++) {
 	  for(j=0; j<(atomnum+1); j++) {
@@ -4394,7 +4394,7 @@ int RestartFiles4GeoOpt(char *mode)
 
     if ((fp = fopen(file_name,"rb")) != NULL){
 
-      num = M_GDIIS_HISTORY + 1;
+      num = history + 1;
       
       for(i=0; i<num; i++) {
 	for(j=0; j<(atomnum+1); j++) {
@@ -4561,7 +4561,7 @@ void Output_abc_file(OpenMXThermodynamicEnergies *thermo, int iter)
 }
 
 
-void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, int diis_iter, int CellOpt_flag, double itv[4][4])
+void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimization *options, int diis_iter, int CellOpt_flag, double itv[4][4])
 {
   int myid;
 
@@ -4573,7 +4573,7 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, int diis_iter, int Ce
                the identity matrix 
   *******************************************/
 
-  if (Initial_Hessian_flag==0){
+  if (options->initial_hessian==0){
     if (myid!=Host_ID) return;
     const int n=3*atomnum+(CellOpt_flag==1 ? 9 : 0);
 #pragma omp parallel for schedule(static) if(n>=256)
@@ -4592,7 +4592,7 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, int diis_iter, int Ce
       J. Mol. Str. (Theochem) 398-399, 55 (1997).
   **************************************************************/
 
-  else if (Initial_Hessian_flag==1){
+  else if (options->initial_hessian==1){
     const OpenMXSchlegelModel model={
       .local_atoms=Matomnum,
       .local_to_global=M2G,
@@ -4635,7 +4635,7 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, int diis_iter, int Ce
     an approximate Hessian by force fitting
   *******************************************/
 
-  else if (Initial_Hessian_flag==2){
+  else if (options->initial_hessian==2){
 
     int Gc_AN,Mc_AN,i,j,p,Rn;
     int wsp1,wsp2,m1,m2;
@@ -4871,8 +4871,8 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, int diis_iter, int Ce
 
     /* allocation of arrays */
 
-    GLJ = (double***)malloc(sizeof(double**)*(M_GDIIS_HISTORY+1));
-    for (p=0; p<(M_GDIIS_HISTORY+1); p++){
+    GLJ = (double***)malloc(sizeof(double**)*(options->diis_history+1));
+    for (p=0; p<(options->diis_history+1); p++){
       GLJ[p] = (double**)malloc(sizeof(double*)*(Matomnum+1));
       for (Mc_AN=0; Mc_AN<=Matomnum; Mc_AN++){
 	GLJ[p][Mc_AN] = (double*)malloc(sizeof(double)*4);
@@ -5226,7 +5226,7 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, int diis_iter, int Ce
 
     /* freeing of arrays */
 
-    for (p=0; p<(M_GDIIS_HISTORY+1); p++){
+    for (p=0; p<(options->diis_history+1); p++){
       for (Mc_AN=0; Mc_AN<=Matomnum; Mc_AN++){
 	free(GLJ[p][Mc_AN]);
       }
