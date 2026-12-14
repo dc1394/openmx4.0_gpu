@@ -412,6 +412,13 @@ include openmx_core.mk
 
 # These interfaces also reach legacy objects through openmx_common.h.
 # Rebuild consumers when a native API mapping or backend selection changes.
+# Keep standalone Make builds working. Never apply make recipes, generated
+# header dependencies or clean rules to objects owned by CMake.
+ifneq ($(strip $(OPENMX_CMAKE_TASK_OBJECTS)),)
+OBJS := $(filter-out openmx_gpu_task_cpu.o openmx_gpu_task_packet.o openmx_gpu_vector_packet.o openmx_gpu_bilinear_pack.o,$(OBJS))
+endif
+OPENMX_APPLICATION_OBJECTS = $(OBJS) $(OPENMX_CMAKE_TASK_OBJECTS)
+
 OPENMX_GPU_INTERFACE_HEADERS = openmx_gpu_backend.h openmx_gpu_runtime.h \
  openmx_gpu_blas.h openmx_gpu_solver.h openmx_gpu_complex.h \
  openmx_gpu_device.h openmx_gpu_error.h openmx_gpu_policy.h openmx_gpu_views.h
@@ -564,7 +571,7 @@ openmx_api.o: openmx_api.c openmx_api.h openmx_startup.h openmx_common.h
 	$(CC) -c $< -o $@
 openmx_api_f08.o: openmx_api_f08.f90
 	$(FC) -c $< -o $@
-libopenmx_api.a: $(filter-out openmx.o,$(OBJS)) openmx_api.o
+libopenmx_api.a: $(filter-out openmx.o,$(OPENMX_APPLICATION_OBJECTS)) openmx_api.o
 	rm -f $@
 	$(AR) rcs $@ $(filter %.o,$^)
 libopenmx_api_f08.a: openmx_api_f08.o
@@ -573,8 +580,8 @@ api-clean:
 	rm -f libopenmx_api.a libopenmx_api_f08.a openmx_api_f08.mod
 clean: api-clean
 
-openmx:	$(FFTW3_LIB) $(GEMMUL8_LIB) $(OBJS) force_rpath
-	$(CC) $(OBJS) $(STACK) $(GEMMUL8_LIB) $(LIB) -lm -o openmx
+openmx:	$(FFTW3_LIB) $(GEMMUL8_LIB) $(OPENMX_APPLICATION_OBJECTS) force_rpath
+	$(CC) $(OPENMX_APPLICATION_OBJECTS) $(STACK) $(GEMMUL8_LIB) $(LIB) -lm -o openmx
 	@set -e; \
 	trap 'rm -f gpu_kernel_names.tmp gpu_kernel_res.tmp gpu_kernel_err.tmp gpu_kernel_stack.max.tmp' EXIT HUP INT TERM; \
 	: > gpu_kernel_names.tmp; \
@@ -590,7 +597,7 @@ openmx:	$(FFTW3_LIB) $(GEMMUL8_LIB) $(OBJS) force_rpath
 	if [ "$$max" != "$$(cat gpu_kernel_stack.max 2>/dev/null)" ]; then \
 	  echo "GPU kernel stack frames: up to $$max bytes per thread; relinking with that limit in the device initialization"; \
 	  $(CC) -DOPENMX_GPU_KERNEL_STACK_BYTES=$$max -c set_cuda_default_device_from_local_rank.c; \
-	  $(CC) $(OBJS) $(STACK) $(GEMMUL8_LIB) $(LIB) -lm -o openmx; \
+	  $(CC) $(OPENMX_APPLICATION_OBJECTS) $(STACK) $(GEMMUL8_LIB) $(LIB) -lm -o openmx; \
 	  printf '%s\n' "$$max" > gpu_kernel_stack.max.tmp; \
 	  mv gpu_kernel_stack.max.tmp gpu_kernel_stack.max; \
 	fi
@@ -751,7 +758,7 @@ openmx_mo_device.o: openmx_mo_device.cu openmx_mo_device.h openmx_gpu_memory.hpp
 	$(NVCC_GEMMUL8_ENV) $(NVCC) $(NVCC_GEMMUL8_FLAGS) -c $< -o $@
 openmx_md_gpu.o: openmx_md_gpu.cu openmx_md_gpu.h openmx_gpu_memory.hpp ../core/include/openmx_core_md.h ../core/include/openmx_md_integrator.hpp
 	$(NVCC_GEMMUL8_ENV) $(NVCC) $(filter-out -std=c++20,$(NVCC_GEMMUL8_FLAGS)) -std=c++17 --fmad=false -c $< -o $@
-openmx_band_kpath_gpu.o: openmx_band_kpath_gpu.cu openmx_band_kpath.h openmx_band_dos.h openmx_gpu_memory.hpp openmx_gpu_workers.h openmx_mgpu_runtime.h
+openmx_band_kpath_gpu.o: openmx_band_kpath_gpu.cu openmx_band_overlap_gpu.hpp openmx_band_kpath.h openmx_band_dos.h openmx_gpu_memory.hpp openmx_gpu_workers.h openmx_mgpu_runtime.h
 	$(NVCC_GEMMUL8_ENV) $(NVCC) $(NVCC_GEMMUL8_FLAGS) -c $< -o $@
 Band_DFT_MO.o: Band_DFT_MO.c openmx_common.h openmx_band_kpath.h openmx_exact_exchange.h
 	$(CC) -c Band_DFT_MO.c

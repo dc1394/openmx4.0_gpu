@@ -11,12 +11,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 tools/check_backend_drift.py
   hip:
-    name: ${{ matrix.arch == 'gfx942' && 'hip' || 'hip (gfx1200)' }}
+    name: ${{ matrix.arch == 'gfx942' && 'hip' || format('hip ({0})', matrix.arch) }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        arch: [gfx942, gfx1200]
+        arch: [gfx90a, gfx942, gfx1100, gfx1200]
     container: rocm/dev-ubuntu-24.04:7.2-complete
     steps:
       - uses: actions/checkout@v4

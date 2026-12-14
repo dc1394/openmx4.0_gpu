@@ -2,7 +2,7 @@
 #define OPENMX_GPU_TASK_LAYOUT_H
 /* Internal wire layout and final publication shared by the C controller and
    the C++ worker. Both compile the same arithmetic and copy operations. */
-#include "openmx_gpu_task.h"
+#include "openmx_gpu_task_types.h"
 #include <stdint.h>
 #include <string.h>
 /* All payload sections start on a 16-byte boundary, including float and

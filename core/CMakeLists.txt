@@ -77,13 +77,21 @@ endif()
 set(Kokkos_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
 set(Kokkos_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(Kokkos_ENABLE_BENCHMARKS OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(kokkos
-  URL https://github.com/kokkos/kokkos/releases/download/5.2.2/kokkos-5.2.2.tar.gz
-  URL_HASH SHA256=d6557aaef39302282a15f9c770433d1fcdf4e961dfd6d9ed726b9d0d0f546b9f
-  PATCH_COMMAND "${CMAKE_COMMAND}" "-DKOKKOS_SOURCE_DIR=<SOURCE_DIR>"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/OpenMXKokkosGfx1200.cmake"
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/OpenMXKokkos.cmake")
 FetchContent_MakeAvailable(kokkos)
+
+option(OPENMX_CORE_SYCL_MKL "Build the optional SYCL oneMKL dense adapter" OFF)
+if(OPENMX_CORE_SYCL_MKL)
+  if(NOT OPENMX_CORE_BACKEND STREQUAL "SYCL")
+    message(FATAL_ERROR "OPENMX_CORE_SYCL_MKL requires OPENMX_CORE_BACKEND=SYCL")
+  endif()
+  find_package(MKL CONFIG REQUIRED)
+  add_library(openmx_sycl_dense STATIC src/sycl_dense.cpp)
+  add_library(OpenMX::sycl_dense ALIAS openmx_sycl_dense)
+  target_include_directories(openmx_sycl_dense PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  target_link_libraries(openmx_sycl_dense PUBLIC Kokkos::kokkos PRIVATE MKL::MKL_SYCL::BLAS MKL::MKL_SYCL::LAPACK)
+  target_compile_features(openmx_sycl_dense PUBLIC cxx_std_20)
+endif()
 
 option(OPENMX_CORE_SANITIZERS "Enable address/undefined sanitizers in host core code" OFF)
 option(OPENMX_CORE_FORCE_KOKKOS_MDSPAN "Use Kokkos/mdspan even if std::mdspan is available" OFF)

@@ -52,6 +52,9 @@ typedef struct {
    upload queues a copy of `bytes` bytes in the order of device work. The
      library keeps the source alive and unchanged until finish, including
      when a later operation fails. Synchronous upload also works.
+   Between finishes, uploads target disjoint input ranges which have not
+     been used since the previous finish. A backend may prefetch a second
+     centre while the first computes. It must order reads after uploads.
    download copies `bytes` bytes to the host and returns when the copy is
      done. It is called after finish.
    dgemm is the product of the dense backend (above) on device memory.
@@ -430,6 +433,8 @@ int openmx_exx_add_blocks_abfs(const OpenMXExxState *state, long first_abf, long
    it in a matrix with M_xy(R) = M_yx(-R)^T by their mean.  The largest
    difference of such a pair before the call is written to asymmetry, which
    may be NULL. */
+int openmx_exx_symmetrize_gamma(const OpenMXExxState *state, double *values, double *asymmetry,
+                                char *error, size_t capacity);
 int openmx_exx_symmetrize_blocks(const OpenMXExxState *state, double *values, double *asymmetry,
                                  char *error, size_t capacity);
 

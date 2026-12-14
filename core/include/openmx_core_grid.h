@@ -78,6 +78,22 @@ typedef struct {
 } OpenMXGridPackedHamiltonian;
 int openmx_core_grid_hamiltonian_packed(const OpenMXGridPackedHamiltonian*,int mode);
 
+/* A ragged capacity task. The three element-offset arrays have count+1
+   entries starting at zero. Each pair has one padded output as above.
+   The caller owns all storage. Host dispatch validates the entire task
+   before writing any output, and selects the SIMD table once per task. */
+typedef struct { int n0,n1,points; } OpenMXGridPairShape;
+typedef struct {
+  size_t count;
+  int spins,extent;
+  double volume;
+  const OpenMXGridPairShape *pairs;
+  const size_t *left_offset,*right_offset,*potential_offset;
+  const double *left,*right,*potential;
+  double *output;
+} OpenMXGridHamiltonianBatch;
+int openmx_core_grid_hamiltonian_batch(const OpenMXGridHamiltonianBatch*,int mode);
+
 #ifdef __cplusplus
 }
 #endif

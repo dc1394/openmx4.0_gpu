@@ -3254,6 +3254,8 @@ void check_device(const System& system, const DeviceForm& form, Numbers& random,
           device.count[FakeDevice::allocate_call] == device.count[FakeDevice::release_call] &&
           device.count[FakeDevice::download_call] == 1,name+": wrong calls of the device");
   require(device.bytes == device.allocated,name+": accept is told other bytes than the allocations take");
+  if (atoms>1) require(device.prefetches>0 && device.count[FakeDevice::finish_call]==static_cast<long>((atoms+1)/2),
+                       name+": centre panels were not paired");
   require(device.multiplications == device.all_products,
           name+": accept is told other multiplications than the products of the device have in all");
   Worst worst(name+": device against the dense backend (relative)",1e-12);
@@ -4075,6 +4077,11 @@ void check_device_half_gradients(const System& system, const std::string& name, 
             device.count[FakeDevice::download_call] == static_cast<long>(3*parts) &&
             device.count[FakeDevice::allocate_call] == device.count[FakeDevice::release_call],
             what+": accept is told other sizes than the call takes, or wrong calls of the device");
+    // In the Gamma half build only b >= a contribute. At the last atom
+    // dtw contains only the on-site T block, exactly the size of dt.
+    if (&form == &forms[0] && system.abf_count.back() != 0)
+      require(device.download_bytes.back() == device.download_bytes.at(3*parts-3),
+              what+": downloaded derivatives for atoms the last centre did not reach");
     Worst worst(what+": weights on the device against the host (relative)",1e-12);
     compare(device_weights,worst);
     worst.finish();

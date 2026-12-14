@@ -1,6 +1,6 @@
 #ifndef OPENMX_GPU_VECTOR_WORKER_H
 #define OPENMX_GPU_VECTOR_WORKER_H
-#include "openmx_gpu_vector.h"
+#include "openmx_gpu_vector_types.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

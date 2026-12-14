@@ -32,6 +32,9 @@ class CMakeDriverTest(unittest.TestCase):
             'set(OPENMX_CORE_BACKEND SERIAL CACHE STRING "")\n'
             'add_library(openmx_core SHARED core.c)\n')
         (self.repo / "source/Makefile").write_text("# Native make is substituted by the fixture.\n")
+        self.host_sources = ("task_cpu", "task_packet", "vector_packet", "bilinear_pack")
+        for name in self.host_sources:
+            (self.repo / f"source/openmx_gpu_{name}.cpp").write_text(f"int {name}() {{ return 0; }}\n")
         self.payload = self.root / "payload"
         self.payload.write_bytes(b"#!/bin/sh\nexit 0\n")
         self.native_make = self.root / "native-make"
@@ -153,6 +156,10 @@ class CMakeDriverTest(unittest.TestCase):
         self.assertTrue(os.access(work, os.X_OK))
         args = json.loads((self.build / "native/source/native-args.json").read_text())
         self.assertIn("GEMMUL8_GPU_ARCH=80", args)
+        objects, = (arg for arg in args if arg.startswith("OPENMX_CMAKE_TASK_OBJECTS="))
+        for name in self.host_sources:
+            self.assertIn(f"openmx_gpu_{name}.cpp.o", objects)
+            self.assertTrue(any(self.build.rglob(f"openmx_gpu_{name}.cpp.o")))
         self.payload.write_bytes(b"#!/bin/sh\nexit 2\n")
         self.configure("-DOPENMX_COPY_TO_WORK=OFF")
         self.build_application()

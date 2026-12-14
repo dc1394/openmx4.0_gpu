@@ -1,4 +1,4 @@
-#include "openmx_gpu_bilinear.h"
+#include "openmx_gpu_bilinear_types.h"
 #include "openmx_host_memory.h"
 #include <cstdlib>
 #include <cstring>

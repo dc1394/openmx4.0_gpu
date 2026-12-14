@@ -471,34 +471,15 @@ static void ExactExchange_Sum(double *values, size_t count, MPI_Comm comm)
   }
 }
 
-/* (M + M^T)/2 in place. Returns the largest |M_ij - M_ji| before. */
-static double ExactExchange_Symmetrize(double *matrix, int n)
-{
-  double largest=0.0;
-  for (int i=0; i<n; i++) {
-    for (int j=i+1; j<n; j++) {
-      const double upper=matrix[(size_t)i*n+j],lower=matrix[(size_t)j*n+i];
-      const double value=0.5*(upper+lower);
-      if (largest<fabs(upper-lower)) largest = fabs(upper-lower);
-      matrix[(size_t)i*n+j] = value;
-      matrix[(size_t)j*n+i] = value;
-    }
-  }
-  return largest;
-}
-
-/* The same for one spin channel in the form of the state: the means of
-   M_xy(R) and the transpose of M_yx(-R) for the blocks of the site form. */
+/* Compute the mean and measure the original skew in one traversal. */
 static double ExactExchange_Symmetrize_Channel(const OpenMXExactExchangeState *state, double *matrix, MPI_Comm comm,
                                                const char *where)
 {
   double largest=0.0;
-  if (state->sites) {
-    char error[512];
-    if (openmx_exx_symmetrize_blocks(state->module,matrix,&largest,error,sizeof(error))!=0)
-      ExactExchange_Abort(comm,where,error);
-  }
-  else largest = ExactExchange_Symmetrize(matrix,state->orbitals);
+  char error[512];
+  const int failed=state->sites ? openmx_exx_symmetrize_blocks(state->module,matrix,&largest,error,sizeof(error))
+                                : openmx_exx_symmetrize_gamma(state->module,matrix,&largest,error,sizeof(error));
+  if (failed!=0) ExactExchange_Abort(comm,where,error);
   return largest;
 }
 

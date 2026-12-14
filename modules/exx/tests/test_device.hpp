@@ -67,14 +67,18 @@ class FakeDevice {
     std::fill(std::begin(count),std::end(count),0L);
     calls = 0;
     sequence.clear();
+    download_bytes.clear();
     failed = false;
     breach.clear();
     pending_ = false;
     uploads_.clear();
+    borrowed_.clear();
+    prefetches=0;
     owner_ = std::this_thread::get_id();
   }
 
   // The record since reset().
+  long prefetches = 0;
   long accepted = 0;                 // calls of accept
   double multiplications = 0.0;      // the arguments of the last accept
   std::size_t bytes = 0;
@@ -84,6 +88,7 @@ class FakeDevice {
   long count[kinds] = {};            // calls of every kind
   long calls = 0;                    // calls that can fail
   std::vector<Kind> sequence;        // their kinds, in order
+  std::vector<std::size_t> download_bytes;
   bool failed = false;               // a call failed
   std::string breach;                // the first breach of the contract, empty without one
 
@@ -198,10 +203,15 @@ class FakeDevice {
   {
     FakeDevice& d = self(context);
     const bool fail = d.enter(upload_call);
-    if (d.pending_) d.note("upload is called while work is pending");
+    if (d.pending_) ++d.prefetches;
     if (!d.inside(target,bytes,"the target of an upload") || source == nullptr || fail) return fail ? 1 : 2;
     // Retain the address until its first consumer or finish, as an async
     // runtime may do. This exercises the lifetime of temporary host panels.
+    for (const auto& panel : d.borrowed_)
+      if (address(target) < address(panel.target)+panel.bytes && address(panel.target) < address(target)+bytes)
+        d.note("new upload overwrote an in-flight panel");
+    if (d.pending_) d.prefetched_.push_back({target,source,bytes});
+    d.borrowed_.push_back({target,source,bytes});
     d.uploads_.push_back({target,source,bytes});
     return 0;
   }
@@ -212,6 +222,7 @@ class FakeDevice {
     const bool fail = d.enter(download_call);
     if (d.pending()) d.note("download is called while work is pending");
     if (!d.inside(source,bytes,"the source of a download") || target == nullptr || fail) return fail ? 1 : 2;
+    d.download_bytes.push_back(bytes);
     std::memcpy(target,source,bytes);
     return 0;
   }
@@ -337,6 +348,11 @@ class FakeDevice {
     FakeDevice& d = self(context);
     const bool fail = d.enter(finish_call);
     d.complete_uploads();
+    for (const auto& panel : d.prefetched_)
+      if (std::memcmp(panel.target,panel.source,panel.bytes)!=0)
+        d.note("borrowed panel changed before finish");
+    d.prefetched_.clear();
+    d.borrowed_.clear();
     d.pending_ = false;
     return fail ? 1 : 0;
   }
@@ -344,7 +360,7 @@ class FakeDevice {
   OpenMXExxDevice table_;
   std::map<std::uintptr_t,std::size_t> blocks_;   // first byte and size of every live block
   bool pending_ = false;
-  std::vector<Upload> uploads_;
+  std::vector<Upload> uploads_, borrowed_, prefetched_;
   std::thread::id owner_ = std::this_thread::get_id();
 };
 

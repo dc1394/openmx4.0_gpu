@@ -1,0 +1,51 @@
+name: SCF performance and accuracy
+on:
+  schedule:
+    - cron: '15 20 * * 6'
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Reference revision of this repository
+        type: string
+        default: de2202e567189a4ec1183f6068c07aa2eb0eba6c
+
+permissions:
+  contents: read
+
+jobs:
+  water:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: ${{ inputs.baseline || 'de2202e567189a4ec1183f6068c07aa2eb0eba6c' }}
+          persist-credentials: false
+      - name: Install a common CPU toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gfortran openmpi-bin libopenmpi-dev libscalapack-openmpi-dev libopenblas-dev libfftw3-dev autoconf automake libtool libtool-bin m4 pkg-config unzip
+      - name: Build both revisions on this runner
+        run: |
+          for tree in baseline candidate; do
+            git -C "$tree" rev-parse HEAD | tee "$tree-revision.txt"
+            cmake -S "$tree" -B "build/$tree" -DCMAKE_BUILD_TYPE=Release \
+              -DOPENMX_GPU_BACKEND=CPU -DOPENMX_CPU_COMPILER=GCC \
+              -DOPENMX_CPU_MPI=OPENMPI -DOPENMX_CPU_LINALG=OPENBLAS \
+              -DOPENMX_COPY_TO_WORK=OFF -DOPENMX_BUILD_JOBS=2 -DBUILD_TESTING=OFF
+            cmake --build "build/$tree" --target openmx --parallel 2
+          done
+      - name: Compare paired H2O runs
+        run: python3 candidate/tests/run_scf_regression.py build/baseline/openmx build/candidate/openmx
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scf-regression
+          path: |
+            scf-regression.json
+            *-revision.txt

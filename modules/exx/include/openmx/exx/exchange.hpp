@@ -201,6 +201,9 @@ double block_asymmetry(const System& system, const BlockLayout& layout, std::spa
 
 // Replaces each such pair of elements by its mean.
 void symmetrize_blocks(const System& system, const BlockLayout& layout, std::span<double> values);
+// Measure asymmetry while forming the mean, with one pass over the pairs.
+double symmetrize_and_measure(const System& system, const BlockLayout& layout, std::span<double> values);
+double symmetrize_gamma(const System& system, std::span<double> values);
 
 // ---- Gamma form -------------------------------------------------------------
 

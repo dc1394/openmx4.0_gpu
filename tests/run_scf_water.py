@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "work/input_example"
@@ -56,6 +57,72 @@ def check_rejections(binary, source):
             print(f"Rejected {key} {value}")
 
 
+def water_source(solver):
+    source = (EXAMPLE / "H2O.dat").read_text()
+    source = re.sub(r"(?im)^scf\.eigen\.lib\s+\S+", f"scf.eigen.lib {solver}", source)
+    source += f"\nDATA.PATH {ROOT / 'DFT_DATA19'}\n"
+    return source
+
+
+def compare(result, reference):
+    if len(result) != 2 or len(reference) != 2:
+        raise ValueError("missing energies or forces")
+    deltas = {}
+    for label, values, expected, tolerance in zip(("Utot", "forces"), result, reference, (1.0e-7, 1.0e-6)):
+        if len(values) != len(expected) or not all(map(math.isfinite, values + expected)):
+            raise ValueError(f"invalid {label} in comparison")
+        delta = max(abs(a - b) for a, b in zip(values, expected))
+        if delta > tolerance:
+            raise ValueError(f"{label} maximum difference {delta:.3e} exceeds {tolerance:.1e}")
+        deltas[label] = delta
+    return deltas
+
+
+def execute_water(binary, source, ranks, path):
+    if ranks < 1:
+        raise ValueError("MPI rank count must be positive")
+    (path / "H2O.dat").write_text(source)
+    command = [str(binary.resolve()), "H2O.dat", "-nt", "1"]
+    if ranks > 1:
+        command = ["mpiexec", "-n", str(ranks), *command]
+    started = perf_counter()
+    run = subprocess.run(command, cwd=path, timeout=180, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, errors="replace",
+                         env=dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
+                                  MKL_NUM_THREADS="1"))
+    return run, perf_counter() - started
+
+
+def run_water(binary, source, ranks):
+    with tempfile.TemporaryDirectory(prefix="openmx-water-") as folder:
+        path = Path(folder)
+        run, wall = execute_water(binary, source, ranks, path)
+        try:
+            run.check_returncode()
+            if ("The calculation was normally finished." not in run.stdout or
+                    "The SCF was not fully achieved" in run.stdout or
+                    run.stdout.count("The SCF was achieved at MD=") != 2):
+                raise ValueError("expected two converged MD steps and a normal exit")
+            result = read_result(path / "H2O.out")
+            return result, run.stdout, wall
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            print(run.stdout[-4000:])
+            raise
+
+
+def check_stop_diagnostic(binary, ranks):
+    source = re.sub(r"(?im)^scf\.maxIter\s+.*$", "scf.maxIter 2", water_source("elpa2"))
+    with tempfile.TemporaryDirectory(prefix="openmx-water-limit-") as folder:
+        run, _ = execute_water(binary, source + "\nscf.fp32.enable off\n", ranks, Path(folder))
+        run.check_returncode()
+        messages = re.findall(r"SCF unconverged after 2 steps \(limit 2\), residual (\S+), "
+                              r"scf\.criterion (\S+), .*scf\.fp32\.enable=off", run.stdout)
+        if len(messages) != 2 or not all(float(residual) > float(target) == 1.e-10
+                                          for residual, target in messages):
+            raise ValueError(f"missing nonconvergence diagnostic\n{run.stdout[-2400:]}")
+        print("Detected both unconverged steps at scf.maxIter=2")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -63,34 +130,13 @@ def main():
     parser.add_argument("--ranks", type=int, default=1)
     parser.add_argument("--check-invalid", action="store_true", help="also check malformed numeric keywords")
     args = parser.parse_args()
-    reference = read_result(EXAMPLE / "H2O.out")
-    with tempfile.TemporaryDirectory(prefix="openmx-water-") as folder:
-        path = Path(folder)
-        source = (EXAMPLE / "H2O.dat").read_text()
-        source = re.sub(r"(?im)^scf\.eigen\.lib\s+\S+", f"scf.eigen.lib {args.solver}", source)
-        source += f"\nDATA.PATH {ROOT / 'DFT_DATA19'}\n"
-        (path / "H2O.dat").write_text(source)
-        command = [str(args.binary.resolve()), "H2O.dat", "-nt", "1"]
-        if args.ranks > 1:
-            command = ["mpiexec", "-n", str(args.ranks), *command]
-        run = subprocess.run(command, cwd=path, timeout=180, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True, errors="replace",
-                             env=dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
-                                      MKL_NUM_THREADS="1"))
-        try:
-            run.check_returncode()
-            result = read_result(path / "H2O.out")
-            for label, values, expected, tolerance in zip(("Utot", "forces"), result, reference,
-                                                           (1.0e-7, 1.0e-6)):
-                delta = max(abs(a - b) for a, b in zip(values, expected))
-                print(f"H2O {label} max absolute difference {delta:.3e} (limit {tolerance:.1e})")
-                if delta > tolerance:
-                    raise ValueError(f"{label}: {values} vs {expected}")
-        except (OSError, ValueError, subprocess.CalledProcessError):
-            print(run.stdout[-4000:])
-            raise
+    source = water_source(args.solver)
+    result, _, _ = run_water(args.binary, source, args.ranks)
+    for label, delta in compare(result, read_result(EXAMPLE / "H2O.out")).items():
+        print(f"H2O {label} max absolute difference {delta:.3e}")
     if args.check_invalid:
         check_rejections(args.binary.resolve(), source)
+        check_stop_diagnostic(args.binary, args.ranks)
 
 
 if __name__ == "__main__":

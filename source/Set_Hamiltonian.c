@@ -725,7 +725,8 @@ static void Set_Hamiltonian_Stream_PairCPU(int,int,int,int, const OpenMXElectron
 static void Set_Hamiltonian_Stream_PairRangeCPU(int,int,int,int,int,int, const OpenMXElectronicViews *electronic);
 #endif /* OPENMX_GPU_HIP */
 static size_t SetH_capacity_bytes(int cnt_kind);
-typedef struct {int n0,n1,points;} SetHCapacityPair;
+#include "openmx_core_grid_element.h"
+typedef OpenMXGridPairShape SetHCapacityPair;
 typedef struct {int spins,max_no;double volume;} SetHCapacityParameters;
 static void SetH_capacity_kernel(size_t first,size_t n,const void *parameters,void *const v[],int gpu)
 {
@@ -743,14 +744,8 @@ static void SetH_capacity_kernel(size_t first,size_t n,const void *parameters,vo
 #else
         const int mode=OpenMX_HostSimdGridMode(OPENMX_ENV_SETHAM_SIMD);
 #endif
-        int done=1;
-        for(size_t pair=0;pair<n && done;pair++) {
-            OpenMXGridPackedHamiltonian host={pairs[pair].n0,pairs[pair].n1,
-                pairs[pair].points,spins,(size_t)max_no,volume,
-                a+pa[pair],b+pb[pair],w+pw[pair],out+pair*(size_t)spins*max_no*max_no};
-            done=openmx_core_grid_hamiltonian_packed(&host,mode);
-        }
-        if(done)return;
+        const OpenMXGridHamiltonianBatch batch={n,spins,max_no,volume,pairs,pa,pb,pw,a,b,w,out};
+        if(openmx_core_grid_hamiltonian_batch(&batch,mode))return;
     }
 #if OPENMX_GPU_HIP
     const size_t plane=(size_t)max_no*max_no,stride=(size_t)spins*plane;
@@ -762,31 +757,18 @@ static void SetH_capacity_kernel(size_t first,size_t n,const void *parameters,vo
         const size_t pair=element/stride,local=element%stride;
         const int n0=pairs[pair].n0,n1=pairs[pair].n1,points=pairs[pair].points;
         const int spin=(int)(local/plane),i=(int)((local%plane)/max_no),j=(int)(local%max_no);
-        double sum=0;
-
-        if(i<n0 && j<n1) {
-
-            for(int k=0;k<points;k++) {
-                double weight=volume*w[pw[pair]+(size_t)k*spins+spin];
-                sum+=(weight*a[pa[pair]+(size_t)k*n0+i])*b[pb[pair]+(size_t)k*n1+j];
-            }
-        }
-        out[element]=sum;
+        out[element]=openmx_grid_hamiltonian_element(n0,n1,points,spins,volume,
+            a+pa[pair],b+pb[pair],w+pw[pair],spin,i,j);
 #else
 #pragma acc parallel loop gang deviceptr(pairs,pa,pb,pw,a,b,w,out) if(gpu)
     for(size_t pair=0;pair<n;pair++) {
         const int n0=pairs[pair].n0,n1=pairs[pair].n1,points=pairs[pair].points;
+        const size_t plane=(size_t)max_no*max_no,stride=(size_t)spins*plane;
 #pragma acc loop vector
-        for(int e=0;e<spins*max_no*max_no;e++) {
-            int spin=e/(max_no*max_no),ij=e%(max_no*max_no),i=ij/max_no,j=ij%max_no;double sum=0;
-            if(i<n0 && j<n1) {
-#pragma acc loop seq
-                for(int k=0;k<points;k++) {
-                    double weight=volume*w[pw[pair]+(size_t)k*spins+spin];
-                    sum+=(weight*a[pa[pair]+(size_t)k*n0+i])*b[pb[pair]+(size_t)k*n1+j];
-                }
-            }
-            out[pair*(size_t)spins*max_no*max_no+e]=sum;
+        for(size_t e=0;e<stride;e++) {
+            const int spin=(int)(e/plane),i=(int)((e%plane)/max_no),j=(int)(e%max_no);
+            out[pair*stride+e]=openmx_grid_hamiltonian_element(n0,n1,points,spins,volume,
+                a+pa[pair],b+pb[pair],w+pw[pair],spin,i,j);
         }
 #endif /* OPENMX_GPU_HIP */
     }

@@ -19,8 +19,8 @@
      CUDA and HIP also offer modules/exx the device for whole calls
      (Exact_Exchange_Device_Table). modules/exx then keeps its arrays on
      the device for the call and asks for products and moves of elements
-     there. Transfers, products and moves run in order on one stream per
-     backend. The calculation owns the reusable allocations
+     there. Products and moves stay ordered. A separate stream prefetches
+     independent centre panels. The calculation owns the reusable allocations
      and returns them before other post-SCF stages need the memory.
 
      The functions take every input as an argument and read no global
@@ -29,6 +29,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "openmx_gpu_backend.h"
 #include "openmx_gpu_runtime.h"
 #include "openmx_gpu_blas.h"
@@ -127,6 +128,14 @@ static OpenMXGpuError ExactExchange_Device_Release_Bound(OpenMXExactExchangeDevi
     const int moved=current!=device->blas_device;
     if (moved && (status=OpenMXGpuSetDevice(device->blas_device))!=OPENMX_GPU_SUCCESS)
       return status;
+    if (device->upload_pending) (void)OpenMXGpuStreamSynchronize((OpenMXGpuStream)device->upload_stream);
+    if (device->upload_ready) (void)OpenMXGpuEventDestroy((OpenMXGpuEvent)device->upload_ready);
+    if (device->upload_stream) (void)OpenMXGpuStreamDestroy((OpenMXGpuStream)device->upload_stream);
+    if (device->upload_stage.pointer) (void)OpenMXGpuFreeHost(device->upload_stage.pointer);
+    device->upload_stage = (OpenMXExactExchangeBuffer){0};
+    device->upload_stream = device->upload_ready = NULL;
+    device->serial_uploads = device->compute_queued = device->upload_pending = 0;
+    device->staged = 0;
     ExactExchange_Device_Free_Buffers(device->product_buffers,3);
     ExactExchange_Device_Free_Buffers(&device->arena,1);
     (void)OpenMXBlasDestroy((OpenMXBlasHandle)device->blas);
@@ -506,15 +515,85 @@ static void ExactExchange_Device_Release_Block(void *context, void *pointer)
   (void)pointer;
 }
 
-/* The caller retains the input through finish. Put the copy ahead of its
-   consumers on the same queue. */
+/* A second panel may arrive after the first GEMM. Its input slices do
+   not alias anything touched by the first centre. Only allocate the extra
+   queue when this actually happens. Resource pressure leaves a serial path. */
+static int ExactExchange_Device_Upload_Stream(OpenMXExactExchangeDevice *device)
+{
+  if (device->serial_uploads) return 0;
+  if (device->upload_stream) return 1;
+  OpenMXGpuStream stream=NULL;
+  OpenMXGpuEvent ready=NULL;
+  OpenMXGpuError status=OpenMXGpuStreamCreateWithFlags(&stream,OPENMX_GPU_STREAM_NONBLOCKING);
+  if (status==OPENMX_GPU_SUCCESS)
+    status=OpenMXGpuEventCreateWithFlags(&ready,OPENMX_GPU_EVENT_DISABLE_TIMING);
+  if (status!=OPENMX_GPU_SUCCESS) {
+    if (stream) (void)OpenMXGpuStreamDestroy(stream);
+    if (status!=OPENMX_GPU_OUT_OF_MEMORY) {
+      (void)ExactExchange_Device_Call_Fail(device,OPENMX_EXACT_EXCHANGE_DEVICE_STREAM,(int)status);
+      return -1;
+    }
+    openmx_gpu_consume_oom();
+    device->serial_uploads=1;
+    return 0;
+  }
+  device->upload_stream=(void*)stream;
+  device->upload_ready=(void*)ready;
+  return 1;
+}
+
 static int ExactExchange_Device_Upload(void *context, void *target, const void *source, size_t bytes)
 {
   OpenMXExactExchangeDevice *device=(OpenMXExactExchangeDevice*)context;
-  const OpenMXGpuError done=OpenMXGpuMemcpyAsync(target,source,bytes,OPENMX_GPU_COPY_HOST_TO_DEVICE,
-                                               (OpenMXGpuStream)device->call_stream);
+  OpenMXGpuStream stream=(OpenMXGpuStream)device->call_stream;
+  if (device->compute_queued) {
+    const int available=ExactExchange_Device_Upload_Stream(device);
+    if (available<0) return 1;
+    if (available) {
+      /* Pageable host memory can block the issuing thread. Stage at most
+         8 MiB per rank and 64 MiB per shared GPU, once per calculation. */
+      if (!device->upload_stage.pointer && !device->upload_stage.bytes) {
+        const size_t ranks=device->sharing_ranks>8 ? (size_t)device->sharing_ranks : 8;
+        const size_t cap=(64*1024*1024)/ranks;
+        const size_t size=cap<device->call_bytes ? cap : device->call_bytes;
+        void *host=NULL;
+        const OpenMXGpuError status=OpenMXGpuHostAlloc(&host,size,OPENMX_GPU_HOST_ALLOC_PORTABLE);
+        if (status==OPENMX_GPU_SUCCESS) device->upload_stage=(OpenMXExactExchangeBuffer){host,size};
+        else if (status==OPENMX_GPU_OUT_OF_MEMORY) {
+          openmx_gpu_consume_oom();
+          device->serial_uploads=1;
+        }
+        else return ExactExchange_Device_Call_Fail(device,OPENMX_EXACT_EXCHANGE_DEVICE_ALLOCATION,(int)status);
+      }
+      if (bytes<=device->upload_stage.bytes-device->staged) {
+        unsigned char *panel=(unsigned char*)device->upload_stage.pointer+device->staged;
+        memcpy(panel,source,bytes);
+        source=panel;
+        device->staged+=bytes;
+        stream=(OpenMXGpuStream)device->upload_stream;
+        device->upload_pending=1;
+      }
+    }
+  }
+  const OpenMXGpuError done=OpenMXGpuMemcpyAsync(target,source,bytes,OPENMX_GPU_COPY_HOST_TO_DEVICE,stream);
   if (done!=OPENMX_GPU_SUCCESS)
     return ExactExchange_Device_Call_Fail(device,OPENMX_EXACT_EXCHANGE_DEVICE_UPLOAD,(int)done);
+  return 0;
+}
+
+/* One dependency for all index, length and V uploads of the next centre.
+   Wait on the compute stream, never on the host or the entire device. */
+static int ExactExchange_Device_Before_Compute(OpenMXExactExchangeDevice *device)
+{
+  device->compute_queued=1;
+  if (!device->upload_pending) return 0;
+  OpenMXGpuEvent ready=(OpenMXGpuEvent)device->upload_ready;
+  OpenMXGpuError status=OpenMXGpuEventRecord(ready,(OpenMXGpuStream)device->upload_stream);
+  if (status==OPENMX_GPU_SUCCESS)
+    status=OpenMXGpuStreamWaitEvent((OpenMXGpuStream)device->call_stream,ready,0);
+  if (status!=OPENMX_GPU_SUCCESS)
+    return ExactExchange_Device_Call_Fail(device,OPENMX_EXACT_EXCHANGE_DEVICE_STREAM,(int)status);
+  device->upload_pending=0;
   return 0;
 }
 
@@ -539,6 +618,7 @@ static int ExactExchange_Device_Call_Dgemm(void *context, char transa, char tran
                                            double beta, double *c, int ldc)
 {
   OpenMXExactExchangeDevice *device=(OpenMXExactExchangeDevice*)context;
+  if (ExactExchange_Device_Before_Compute(device)) return 1;
   const OpenMXBlasOperation operation_a=transa=='N' ? OPENMX_BLAS_OP_N : OPENMX_BLAS_OP_T;
   const OpenMXBlasOperation operation_b=transb=='N' ? OPENMX_BLAS_OP_N : OPENMX_BLAS_OP_T;
   const int large=device->minimum_work<=(double)m*(double)n*(double)k;
@@ -570,15 +650,15 @@ static int ExactExchange_Device_Move(void *context, int rows, int columns, const
                                      double *target, const OpenMXExxDeviceIndex *target_index, const double *source,
                                      const OpenMXExxDeviceIndex *source_index)
 {
-#if OPENMX_GPU_HIP
   OpenMXExactExchangeDevice *device=(OpenMXExactExchangeDevice*)context;
+  if (ExactExchange_Device_Before_Compute(device)) return 1;
+#if OPENMX_GPU_HIP
   const OpenMXGpuStream stream=(OpenMXGpuStream)device->call_stream;
   const OpenMXGpuError moved=Exact_Exchange_HIP_Move(stream,rows,columns,lengths,alpha,add,
                                                      target,*target_index,source,*source_index);
   if (moved!=OPENMX_GPU_SUCCESS)
     return ExactExchange_Device_Call_Fail(device,OPENMX_EXACT_EXCHANGE_DEVICE_PRODUCT,(int)moved);
 #else
-  (void)context;
   const long long target_stride=target_index->stride,target_step=target_index->step;
   const long long *target_rows=target_index->rows,*target_columns=target_index->columns;
   const long long source_stride=source_index->stride,source_step=source_index->step;
@@ -609,7 +689,16 @@ static int ExactExchange_Device_Move(void *context, int rows, int columns, const
 static int ExactExchange_Device_Finish(void *context)
 {
   OpenMXExactExchangeDevice *device=(OpenMXExactExchangeDevice*)context;
-  const OpenMXGpuError done=OpenMXGpuStreamSynchronize((OpenMXGpuStream)device->call_stream);
+  /* A rejected copy, event or product can leave the transfer stream
+     unjoined. Drain both queues before a host panel or arena is reused. */
+  OpenMXGpuError done=OpenMXGpuStreamSynchronize((OpenMXGpuStream)device->call_stream);
+  if (device->upload_pending || (done!=OPENMX_GPU_SUCCESS && device->staged)) {
+    const OpenMXGpuError copied=OpenMXGpuStreamSynchronize((OpenMXGpuStream)device->upload_stream);
+    if (done==OPENMX_GPU_SUCCESS) done=copied;
+  }
+  device->upload_pending=0;
+  device->compute_queued=0;
+  device->staged=0;
   if (done!=OPENMX_GPU_SUCCESS)
     return ExactExchange_Device_Call_Fail(device,OPENMX_EXACT_EXCHANGE_DEVICE_WAIT,(int)done);
   return 0;

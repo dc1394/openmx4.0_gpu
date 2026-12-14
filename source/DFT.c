@@ -620,7 +620,6 @@ static double Calc_optical_conductivities_dielectric_functions(OpenMXChemicalPot
   dcomplex *Hs_Cx, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis);
 
 static void Output_Energies_Forces(const OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, FILE *fp);
-static double dUele;
 static void Read_SCF_keywords();
 
 void Allocate_Free_Cluster_Col(int todo_flag, const OpenMXElectronicViews *electronic);
@@ -719,7 +718,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   const OpenMXAtomicViews *atomic=&atomic_views;
   static int firsttime=1;
   double ECE[20],Eele0[2],Eele1[2];
-  double pUele,ChemP_e0[2];
+  double pUele,ChemP_e0[2],dUele=1.0;
   double Norm1,Norm2,Norm3,Norm4,Norm5;
   double TotalE;
   double S_coordinate[3];
@@ -2519,6 +2518,20 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   if (Cnt_switch==0 && Exact_Exchange_Enabled(exact_exchange)){
     if (!Exact_Exchange_Outer_Converged(exact_exchange)) scf_convergence_flag = 0;
     Exact_Exchange_Report_Scf(exact_exchange, mpi_comm_level1, po, DFTSCF_loop);
+  }
+
+  if (myid0==Host_ID && (2<=level_stdout || (!scf_convergence_flag && 0<level_stdout))){
+    printf("<DFT>  SCF %s after %d steps (limit %d), residual %.6e, scf.criterion %.6e",
+           scf_convergence_flag ? "converged" : "unconverged", SCF_iter, SCF_MAX,
+           sqrt(fabs(mixing_history->norm[0])), SCF_Criterion);
+    if (Solver!=4 && 1<SCF_iter) printf(", |delta Uele| %.6e", dUele);
+    printf(", scf.fp32.enable=%s", openmx_fp32_requested() ? "on" : "off");
+    if (scf_precision.usage && 0<scf_precision.step && scf_precision.step<=SCF_iter)
+      printf(", FP64 confirmation started at step %d", scf_precision.step);
+    else
+      printf(", no mixed-step confirmation triggered");
+    printf("\n");
+    fflush(stdout);
   }
 
   /* an SCF cut by scf.maxIter (changed through the _SCF_keywords file) on a

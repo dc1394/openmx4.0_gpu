@@ -36,8 +36,9 @@
    go to the products above. A call without room is counted and the device
    stays in use; a device call that fails for another reason switches the
    device off for the calls and for the products, as above. Transfers,
-   products and moves run in order on one stream. CUDA borrows the OpenACC
-   queue's stream and HIP uses the device's private stream.
+   products and moves share a compute queue. A second stream can prefetch
+   the next centre into disjoint storage. An event orders the first consumer.
+   CUDA borrows the OpenACC compute stream. HIP uses a private stream.
    Products with at least minimum_work multiplications go through the
    GEMMul8 bridge when the caller sets gemmul8; the others are FP64, and a
    call on the device may have none of the first kind. */
@@ -74,6 +75,10 @@ typedef struct {
 typedef struct {
   void *blas;                  /* handle of the BLAS on the device; NULL until the first product */
   void *product_stream;        /* owned nonblocking stream for standalone products and HIP calls */
+  void *upload_stream, *upload_ready; /* owned stream and completion event */
+  OpenMXExactExchangeBuffer upload_stage; /* pinned host panel */
+  size_t staged;
+  int compute_queued, upload_pending, serial_uploads;
   int blas_device;             /* device the handle belongs to */
   int disabled;                /* a device call failed: the host computes every later product */
   int failure;                 /* OPENMX_EXACT_EXCHANGE_DEVICE_..., the call that failed */

@@ -1326,7 +1326,7 @@ class DeviceWork {
     std::vector<long long> list;
     std::vector<int> lengths;
     std::vector<double> v;
-  } centre_upload;
+  } centre_upload, spare_upload;
 
   // target(r, c) = alpha source(r, c), or += with add, for r < rows and c <
   // length[r] (columns without lengths; columns is the largest length).
@@ -1628,8 +1628,8 @@ struct DeviceLists {
   std::vector<Group> groups;
 };
 
-// Uploads the lists and the V blocks of a part of a centre atom: the work of
-// the centre before has finished.
+// A build uses a separate host panel and device slice for each centre
+// in flight. Derivatives finish before the host consumes each part.
 DeviceLists upload_lists(const System& system, const CentrePart& share, const DeviceCentre& c, DeviceArrays& d,
                          DeviceWork& work)
 {
@@ -1774,8 +1774,8 @@ void device_group(const System& system, const CentrePart& share, const DeviceCen
 
 // The contribution of the ABFs of a part of one centre atom on the device,
 // factor times it added to K there.  The lists and the V blocks of the
-// centre are uploaded first: the work of the centre before has finished.
-// The work of this centre is finished at the end.
+// centre are uploaded first. The caller drains the queue before recycling
+// any of the borrowed host or device panels.
 void device_centre(const System& system, const CentrePart& share, double factor, const DeviceCentre& c,
                    DeviceArrays& d, DeviceWork& work)
 {
@@ -1819,7 +1819,6 @@ void device_centre(const System& system, const CentrePart& share, double factor,
   else
     work.move(ell,s,nullptr,factor,true,d.k,Side{0,d.list+at.row,1,nullptr},d.dloc,
               Side{signed_size(s),nullptr,1,nullptr});
-  work.finish();
 }
 
 // The derivatives of the ABFs of a part of one centre atom on the device, as
@@ -1839,10 +1838,11 @@ void device_centre(const System& system, const CentrePart& share, double factor,
 // half build, dv[g] has the weight 2 factor s_g, and every group adds
 //   dtw[B] [(Q,nu)][l] += 2 factor sum_P V[P][Q] H[P][(nu,l)]
 // through dtq; the first group of an atom in the part copies instead of
-// adding.  dtw comes back whole after dt and dv, and w[x] gets the T
-// blocks of the atoms that a group reached, the others stay empty.
+// adding. Pack only reached atoms into dtw, in first-use order, so one
+// download suffices even when the centre touches few atoms on this rank.
 void device_derivatives(const System& system, const CentrePart& share, double factor, const DeviceCentre& c,
-                        DeviceArrays& d, DeviceWork& work, std::vector<double>& dt, std::vector<std::vector<double>>& dv,
+                        DeviceArrays& d, DeviceWork& work, std::vector<double>& staging,
+                        std::vector<double>& dt, std::vector<std::vector<double>>& dv,
                         std::vector<std::vector<double>>* w = nullptr)
 {
   const std::size_t a = share.atom, np = share.last-share.first, ua = system.orbital_count[a], s = c.s;
@@ -1854,7 +1854,9 @@ void device_derivatives(const System& system, const CentrePart& share, double fa
 
   using Side = DeviceWork::Side;
   const auto signed_size = [](std::size_t value) { return static_cast<long long>(value); };
-  std::vector<char> touched(w != nullptr ? system.orbital_count.size() : 0,0);
+  constexpr auto absent = std::numeric_limits<std::size_t>::max();
+  std::vector<std::size_t> offsets(w != nullptr ? system.orbital_count.size() : 0,absent);
+  std::size_t packed = 0;
   DeviceVBatch batch;
   for (std::size_t ib = 0; ib < c.groups.size(); ++ib) {
     device_group(system,share,c,at,ib,DeviceUse::derivatives,d,work,batch);
@@ -1868,9 +1870,13 @@ void device_derivatives(const System& system, const CentrePart& share, double fa
     work.multiply_transposed(np,nq,ub*lb,d.h,d.t+d.t_offset[b],d.dv+at.groups[ib].v,weight);  // dv[g]
     if (w != nullptr) {
       work.transposed_multiply(nq,ub*lb,np,d.v+at.groups[ib].v,d.h,d.dtq,2.0*factor);       // V^T H
-      work.move(nq*ub,lb,nullptr,1.0,touched[b] != 0,d.dtw+d.t_offset[b],Side{signed_size(lb),nullptr,1,nullptr},
+      const bool add = offsets[b] != absent;
+      if (!add) {
+        offsets[b] = packed;
+        packed += d.t_offset[b+1]-d.t_offset[b];
+      }
+      work.move(nq*ub,lb,nullptr,1.0,add,d.dtw+offsets[b],Side{signed_size(lb),nullptr,1,nullptr},
                 d.dtq,Side{signed_size(lb),nullptr,1,nullptr});                           // dtw[B] (+)= V^T H
-      touched[b] = 1;
     }
   }
   work.multiply_transposed(rows,ell,s,d.bracket,d.dloc,d.dt,2.0*factor);                  // dt
@@ -1880,21 +1886,21 @@ void device_derivatives(const System& system, const CentrePart& share, double fa
   work.download(dt.data(),d.dt,dt.size()*sizeof(double));
   std::size_t total = 0;
   for (const DeviceGroup& group : c.groups) total += np*system.abf_count[group.atom];
-  std::vector<double> all(total);
-  work.download(all.data(),d.dv,all.size()*sizeof(double));
+  staging.resize(std::max(total,packed));
+  work.download(staging.data(),d.dv,total*sizeof(double));
   dv.resize(c.groups.size());
   for (std::size_t ib = 0; ib < c.groups.size(); ++ib) {
-    const auto from = all.begin()+static_cast<std::ptrdiff_t>(at.groups[ib].v);
+    const auto from = staging.begin()+static_cast<std::ptrdiff_t>(at.groups[ib].v);
     dv[ib].assign(from,from+static_cast<std::ptrdiff_t>(np*system.abf_count[c.groups[ib].atom]));
   }
   if (w != nullptr) {
-    const std::size_t size = d.t_offset.back();
-    const auto blocks = std::make_unique_for_overwrite<double[]>(size);
-    work.download(blocks.get(),d.dtw,size*sizeof(double));
-    w->assign(touched.size(),std::vector<double>());
-    for (std::size_t x = 0; x < touched.size(); ++x)
-      if (touched[x] != 0)
-        (*w)[x].assign(blocks.get()+d.t_offset[x],blocks.get()+d.t_offset[x+1]);
+    work.download(staging.data(),d.dtw,packed*sizeof(double));
+    w->assign(offsets.size(),std::vector<double>());
+    for (std::size_t x = 0; x < offsets.size(); ++x) {
+      if (offsets[x] == absent) continue;
+      const auto* from = staging.data()+offsets[x];
+      (*w)[x].assign(from,from+(d.t_offset[x+1]-d.t_offset[x]));
+    }
   }
 }
 
@@ -1944,21 +1950,45 @@ bool device_range(const System& system, const std::vector<CentrePart>& parts, do
       device.finish == nullptr || parts.empty())
     return false;
   const DeviceCallShape shape = device_call_shape(system.orbital_count.size(),parts,form);
+  // Only the V block and the two index panels are double buffered. The
+  // large product scratch and the K accumulator stay on the compute queue.
+  // Bound extra storage per rank, even for a pathological centre.
+  auto allocated = shape.work;
+  const bool pair = parts.size()>1 && allocated.v<=524288 && allocated.list<=262144 &&
+                    allocated.length<=524288; // at most 8 MiB
+  if (pair) {
+    allocated.v *= 2;
+    allocated.list *= 2;
+    allocated.length *= 2;
+  }
   if (shape.work.largest_product < minimum_work ||
       device.accept(device.context,device_multiplications(shape.work,DeviceUse::build),
-                   DeviceArrays::bytes(shape.work,k.size(),shape.t_total)) != 1)
+                   DeviceArrays::bytes(allocated,k.size(),shape.t_total)) != 1)
     return false;
 
   const auto result = std::make_unique_for_overwrite<double[]>(k.size());
   const double nothing = 0.0;
   try {
     DeviceWork work(device);
-    DeviceArrays d(work,shape.work,k.size(),shape.t_size);
+    DeviceArrays d(work,allocated,k.size(),shape.t_size);
+    d.capacity = shape.work;
+    auto* const v = d.v;
+    auto* const list = d.list;
+    auto* const length = d.length;
     work.upload(d.density,density.data(),density.size()*sizeof(double));
     work.upload(d.k,k.data(),k.size()*sizeof(double));
     upload_t_blocks(shape,form,d,work);
     work.upload(d.zero,&nothing,sizeof(double));
-    for (const CentrePart& part : parts) device_centre(system,part,factor,form.plan(part.atom),d,work);
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+      const auto& part = parts[i];
+      const bool second = pair && i%2;
+      d.v = second ? v+shape.work.v : v;
+      d.list = second ? list+shape.work.list : list;
+      d.length = second ? length+shape.work.length : length;
+      device_centre(system,part,factor,form.plan(part.atom),d,work);
+      if (!pair || second || i+1 == parts.size()) work.finish();
+      else std::swap(work.centre_upload,work.spare_upload);
+    }
     work.download(result.get(),d.k,k.size()*sizeof(double));
   } catch (const DeviceStop&) {
     return false;
@@ -1998,10 +2028,10 @@ std::size_t device_gradient_range(const System& system, const std::vector<Centre
     work.upload(d.density,density.data(),density.size()*sizeof(double));
     upload_t_blocks(shape,form,d,work);
     work.upload(d.zero,&nothing,sizeof(double));
-    std::vector<double> dt;
+    std::vector<double> dt, staging;
     std::vector<std::vector<double>> dv, w;
     for (const CentrePart& part : parts) {
-      device_derivatives(system,part,factor,form.plan(part.atom),d,work,dt,dv,half ? &w : nullptr);
+      device_derivatives(system,part,factor,form.plan(part.atom),d,work,staging,dt,dv,half ? &w : nullptr);
       visit(part,form.gradient(part,dt,dv,half ? &w : nullptr));
       ++done;
     }
@@ -2598,12 +2628,20 @@ double block_asymmetry(const System& system, const BlockLayout& layout, std::spa
 
 void symmetrize_blocks(const System& system, const BlockLayout& layout, std::span<double> values)
 {
+  (void)symmetrize_and_measure(system,layout,values);
+}
+
+double symmetrize_and_measure(const System& system, const BlockLayout& layout, std::span<double> values)
+{
   if (values.size() != layout.elements()) throw std::invalid_argument("the array does not have the size of the layout");
+  double largest = 0.0;
   for_mirrored(system,layout,[&](std::size_t e, std::size_t f) {
+    largest = std::max(largest,std::fabs(values[e]-values[f]));
     const double mean = 0.5*(values[e]+values[f]);
     values[e] = mean;
     values[f] = mean;
   });
+  return largest;
 }
 
 // ---- Gamma form ------------------------------------------------------------
@@ -2677,18 +2715,41 @@ bool add_exchange_gamma_half_abfs(const System& system, std::size_t first, std::
   return gamma_abfs(system,first,last,factor,density,k,backend,true);
 }
 
-void mirror_gamma(const System& system, std::span<double> values)
+// Keep both tiles of a transpose pair in cache. Each off-diagonal pair
+// belongs to exactly one iteration, including in a partial last tile.
+template<bool mean>
+static double combine_gamma(const System& system, std::span<double> values)
 {
   const std::size_t n = orbital_total(system);
   check_dense(n,values.size(),"the matrix is not N x N");
-  for (std::size_t i = 0; i < n; ++i) {
-    values[i*n+i] *= 2.0;
-    for (std::size_t j = i+1; j < n; ++j) {
-      const double sum = values[i*n+j]+values[j*n+i];
-      values[i*n+j] = sum;
-      values[j*n+i] = sum;
+  constexpr std::size_t tile = 32;
+  double largest = 0.0;
+  for (std::size_t row = 0; row < n; row += tile) {
+    const auto end = std::min(row+tile,n);
+    if constexpr (!mean)
+      for (auto i = row; i < end; ++i) values[i*n+i] *= 2.0;
+    for (auto col = row; col < n; col += tile) {
+      const auto last = std::min(col+tile,n);
+      for (auto i = row; i < end; ++i)
+        for (auto j = std::max(i+1,col); j < last; ++j) {
+          const double a = values[i*n+j], b = values[j*n+i];
+          if constexpr (mean) largest = std::max(largest,std::fabs(a-b));
+          const double value = mean ? 0.5*(a+b) : a+b;
+          values[i*n+j] = values[j*n+i] = value;
+        }
     }
   }
+  return largest;
+}
+
+double symmetrize_gamma(const System& system, std::span<double> values)
+{
+  return combine_gamma<true>(system,values);
+}
+
+void mirror_gamma(const System& system, std::span<double> values)
+{
+  (void)combine_gamma<false>(system,values);
 }
 
 bool add_exchange_gamma_range(const System& system, std::size_t first, std::size_t last, double factor,

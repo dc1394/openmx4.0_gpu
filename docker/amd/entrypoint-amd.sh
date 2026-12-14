@@ -15,6 +15,10 @@ elif [ ! -e "$work_link" ]; then
     ln -sT "$work_target" "$work_link"
 fi
 
-# Flat MPI runs can exceed Docker's default 8 MB stack limit.
-ulimit -s unlimited 2>/dev/null || true
+# The historical entrypoint-only patch image contains no shared helper.
+if [ -r /openmx-runtime-limits.sh ]; then
+    . /openmx-runtime-limits.sh
+else
+    ulimit -s unlimited 2>/dev/null || true
+fi
 exec "$@"

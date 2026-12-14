@@ -852,12 +852,10 @@ int Input_std(char *file, OpenMXCoreContext *core)
        explicit on: without the keyword they stay in FP64 on every device
        (docs/EXX_IMPLEMENTATION_GUIDE.md, section 11). */
     exx_gemmul8 = (gemmul8_enable==1);
-    if (gemmul8_enable==0 && myid==Host_ID && 2<=level_stdout){
-#if OPENMX_GPU_HIP
-      printf("<Input_std> scf.gemmul8.enable=off: GPU dense GEMMs use plain hipBLAS instead of GEMMul8.\n");
-#else
-      printf("<Input_std> scf.gemmul8.enable=off: GPU dense GEMMs use plain cuBLAS instead of GEMMul8.\n");
-#endif
+    if (myid==Host_ID && 2<=level_stdout && scf_eigen_lib_flag==GPUSOLVER){
+      printf("<Input_std> GPU GEMM policy scf.gemmul8.enable=%s, EXX products %s.\n",
+             gemmul8_enable<0 ? "auto" : (gemmul8_enable ? "on" : "off"),
+             exx_gemmul8 ? "eligible for GEMMul8" : "use native FP64");
     }
   }
 

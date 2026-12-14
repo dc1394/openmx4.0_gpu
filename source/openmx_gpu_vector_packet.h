@@ -1,6 +1,6 @@
 #ifndef OPENMX_GPU_VECTOR_PACKET_H
 #define OPENMX_GPU_VECTOR_PACKET_H
-#include "openmx_gpu_vector.h"
+#include "openmx_gpu_vector_types.h"
 #include <stdint.h>
 
 /* Internal native wire layout. Encoders zero header padding; decoders also

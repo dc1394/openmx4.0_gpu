@@ -1,6 +1,6 @@
 # OpenMX 本体の C++ / Kokkos 移行
 
-作業ブランチは `refactor/cpp-kokkos-core`。移行開始点は
+当初の作業ブランチは `refactor/cpp-kokkos-core`、現在は `main` で作業しています。移行開始点は
 `4d8c7e0f01133927dbd76ce24f0e44d2ceb2f87e` です。
 この文書は完了した移行単位と、残っている作業を記録します。
 OpenMX 本体全体の C++ 化、大域変数ゼロ、全カーネルの Kokkos 化はまだ完了していません。
@@ -250,6 +250,23 @@ OMP_NUM_THREADS=2 OMP_PROC_BIND=false ctest --test-dir build/core-openmp --outpu
 利用できません。`core-tensor` テストの出力で `mdspan=std` / `mdspan=Kokkos` を確認できます。
 `-DOPENMX_CORE_FORCE_KOKKOS_MDSPAN=ON` で後者を明示的に検証できます。
 
+### ハミルトニアンの一括積分とホスト処理の分離
+
+`Set_Hamiltonian.c` の容量不足時の処理は、原子対ごとの大きさ、3 本のオフセット配列、
+軌道、ポテンシャル、出力を `OpenMXGridHamiltonianBatch` で渡します。
+CPU では `openmx_core_grid_hamiltonian_batch` が全原子対の形状とオフセットを検査してから
+SIMD の関数表を一度選びます。GPU を使わない計算では Kokkos の初期化は不要です。
+OpenACC、OpenMP target と `openmx::core::submit_grid_hamiltonian` は
+`openmx_core_grid_element.h` の積分式を共有し、各行列要素の格子点を同じ順序で足します。
+Kokkos の呼び出し側は実行空間とそのメモリー空間で有効な配列を渡し、実行完了まで
+配列を保持します。本体は従来どおり、各 GPU のワーカーに対応する指示文で並列化します。
+
+CUDA/HIP の CMake ビルドでは、タスクの CPU 復旧と 3 種類のパケット生成を
+`openmx_task_host` の 4 個の C++ オブジェクトとして作ります。転送データの型を
+MPI 関数宣言から分離したため、このターゲットは MPI や GPU のヘッダーを必要としません。
+実行ファイルと API アーカイブが同じオブジェクトを使います。直接の Make ビルドは
+引き続き各バックエンドでこれらをコンパイルできます。
+
 ### Intel / SYCL コア
 
 ```sh
@@ -267,6 +284,23 @@ CPU で実行します。`Context::last_fallback()` で理由を取得でき、
 要求された場合の CPU 実行も区別できます。
 IntelLLVM には `-fp-model=precise -ffp-contract=off` を適用し、
 公開インライン関数を使う側にも同じ演算規則を伝えます。
+
+oneMKL を利用できる環境では、次の設定で `OpenMX::sycl_dense` を追加できます。
+既定では無効です。`SyclDense` は列優先の FP64 行列を Kokkos のビューで受け取り、
+同じキューで GEMM と実対称固有値分解を実行します。作業配列はインスタンスが所有し、
+再利用します。利用には FP64 とデバイス USM が必要です。
+
+```sh
+cmake -S core -B build/core-sycl -DOPENMX_CORE_BACKEND=SYCL \
+  -DCMAKE_CXX_COMPILER=icpx -DOPENMX_HOST_SIMD_CXX_COMPILER=g++ \
+  -DOPENMX_CORE_SYCL_MKL=ON -DMKL_DIR="$MKLROOT/lib/cmake/mkl" -DBUILD_TESTING=ON
+cmake --build build/core-sycl --parallel 4 --target openmx_grid_hamiltonian_tests openmx_sycl_dense_tests
+ctest --test-dir build/core-sycl -R 'core-(grid-assembly-execution-space|sycl-dense)' --output-on-failure
+```
+
+2026-12-14 に oneAPI 2026.0、`ONEAPI_DEVICE_SELECTOR=opencl:cpu` で積分値、
+固有値、固有ベクトルの残差と直交性を確認しました。Intel GPU 上の検証、
+本体のデバイス選択・MPI 分散・複素エルミート固有値分解への接続は残っています。
 
 ### OpenMX 本体と CUDA
 

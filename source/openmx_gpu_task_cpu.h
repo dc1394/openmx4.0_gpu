@@ -1,6 +1,6 @@
 #ifndef OPENMX_GPU_TASK_CPU_H
 #define OPENMX_GPU_TASK_CPU_H
-#include "openmx_gpu_task.h"
+#include "openmx_gpu_task_types.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

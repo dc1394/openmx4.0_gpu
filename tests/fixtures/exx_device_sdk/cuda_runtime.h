@@ -17,6 +17,14 @@ enum {
   cudaErrorNoDevice = 100,
   cudaErrorUnknown = 999
 };
+typedef struct OpenMXTestEvent *cudaEvent_t;
+enum { cudaEventDisableTiming=2, cudaHostAllocPortable=1 };
+cudaError_t cudaHostAlloc(void **p, size_t size, unsigned flags);
+cudaError_t cudaFreeHost(void *p);
+cudaError_t cudaEventCreateWithFlags(cudaEvent_t *event, unsigned flags);
+cudaError_t cudaEventDestroy(cudaEvent_t event);
+cudaError_t cudaEventRecord(cudaEvent_t event, cudaStream_t stream);
+cudaError_t cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event, unsigned flags);
 enum cudaMemcpyKind {
   cudaMemcpyHostToHost = 0,
   cudaMemcpyHostToDevice = 1,

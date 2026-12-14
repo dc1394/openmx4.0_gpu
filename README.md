@@ -411,6 +411,10 @@ is changed. Set `-DOPENMX_CORE_HOST_SVE=OFF` to keep NEON without SVE.
 The private SVE ABI uses ARM ACLE with Kokkos's SIMD interface, including
 masked tails and the half-width FP32/index vectors needed by these kernels.
 It does not depend on Kokkos 5.2.2's incomplete SVE conversion support.
+Linux CI cross-compiles the standalone host library and uses QEMU to
+exercise the 128-, 256- and 512-bit variants. Each run checks the selected
+width, masked loads and stores, and a padded Hamiltonian against scalar
+results. These tests do not measure ARM hardware performance.
 NEON FP64-to-FP32 conversion follows ordinary scalar rounding, including
 ties, instead of the round-to-odd conversion in Kokkos 5.2.2.
 For ARM numerical validation with real MPI calculations, see
@@ -454,10 +458,12 @@ an ongoing migration; most application globals and legacy GPU kernels remain.
 See the [C++ core migration guide](docs/CPP_CORE_MIGRATION.md) for ownership,
 CUDA/HIP configuration, tests and the remaining work.
 
-The standalone core also supports a Kokkos SYCL build with an Intel SYCL
-compiler. Device capabilities are described without vendor SDK types; a SYCL
-device lacking FP64 uses the CPU radial implementation. Intel GPU support in
-the full application and a Metal implementation remain future work.
+The standalone Kokkos core supports SYCL. The radial transform checks FP64
+support and can fall back to the CPU. The packed Hamiltonian kernel accepts
+device-resident arrays on a caller-provided execution space. With oneMKL,
+`-DOPENMX_CORE_SYCL_MKL=ON` also builds the optional FP64 GEMM and symmetric
+eigensolver adapter. See the [SYCL tests](docs/CPP_CORE_MIGRATION.md#intel--sycl-コア).
+The full application still requires a CPU, CUDA or HIP build.
 The [2026-10-20 review response](docs/CODE_REVIEW_20261020.md) records these
 boundaries, GPU error-handling fixes and validation.
 
@@ -473,7 +479,11 @@ ctest --test-dir build/core-host --output-on-failure
 
 Both backends use the same GPU worker, memory-view, density-matrix, dense
 transform, multi-GPU GEMM and MAGMA transaction code in `source/`. The
-`openmx_gpu_*.h` interfaces select native CUDA or HIP APIs at compile time.
+`openmx_task_host` CMake target builds CPU recovery and task, vector and
+bilinear packing without MPI or accelerator headers. The native Makefiles
+still build the offload code and support direct builds. The ROCm CI matrix
+checks compilation for `gfx90a`, `gfx942`, `gfx1100` and `gfx1200`.
+The `openmx_gpu_*.h` interfaces select native CUDA or HIP APIs at compile time.
 Backend-specific solver policies and OpenACC/OpenMP target kernels retain
 their respective implementations; see [shared code](docs/GPU_BACKENDS.md#共通コードとバックエンド境界).
 
@@ -492,7 +502,18 @@ Hiroyuki Kawai (Niigata Univ.)</br>
 X account: [@dc1394](https://x.com/dc1394)
 
 ## How to enable GPU acceleration
-GPU acceleration is enabled by default: "scf.eigen.lib" defaults to "gpusolver", so no extra input line is required. Writing it explicitly is of course still fine:
+
+Start with the default `scf.eigen.lib gpusolver`. Use a more specific setting
+when testing a solver or distributing a large dense calculation.
+
+| `scf.eigen.lib` | When to use it | What happens under memory pressure |
+|---|---|---|
+| `gpusolver` | Default for a single GPU, Band, Cluster and local solvers | Ordinary dense Cluster and Band try host-backed MAGMA when one GPU is too small. Multi-node Cluster can continue to distributed ELPA/COSMA. CPU recovery is available. |
+| `gpusolver2` | Cluster only, to distribute diagonalization over MPI ranks using ELPA GPU and COSMA | ELPA CPU kernels and ScaLAPACK can complete a solve. Other solver types are rejected. |
+| `gpusolver3` | Force host-backed MAGMA for ordinary single-node Cluster or Band. Requires a MAGMA build and usable GPUs. | GPU allocation failures permit CPU recovery. The solver does not retry with cuSOLVER. Missing GPU initialization or unsupported output combinations can stop the job. |
+| `elpa2` | CPU reference, including EXX and post-processing | GPU execution is disabled. |
+
+For example, a GPU calculation can use the following settings.
 
 ```ini
 scf.XcType                  GGA-PBE    # LDA|LSDA-CA|LSDA-PW|GGA-PBE
@@ -712,7 +733,7 @@ calculations that follow the SCF loop. Reducing `scf.maxIter` at run time
 can require one extra FP64 step if the new limit is reached during a mixed
 step.
 
-To use FP64 throughout the SCF while retaining GEMMul8, set both keywords.
+To disable optional FP32 arithmetic while retaining GEMMul8, set both keywords.
 
 ```text
 scf.fp32.enable     off
@@ -730,6 +751,25 @@ The input setting overrides requests for optional FP32/DF from
 `OPENMX_ORBS_EVAL_PRECISION`, `OPENMX_MAGMA_FP32` and `OPENMX_GS2_FP32_PROBE`.
 GEMMul8 and cuSOLVER's FP64 fixed-point emulation remain governed by their
 own settings. Orbital and VNA projector tables retain their float storage.
+
+### Checking convergence and precision
+
+Use `level.of.stdout 2` to see the requested GEMM policy, SCF step count,
+residual, energy change when available, and the start of FP64 confirmation
+when triggered. The automatic policy keeps EXX products in native FP64.
+Only an explicit `scf.gemmul8.enable on` makes them eligible for GEMMul8.
+Eligibility depends on the product, available workspace and runtime overrides.
+An FP64 confirmation step does not change that independent GEMM setting.
+
+An unconverged step prints a summary even at level 1. A normal process exit
+alone does not establish convergence. Check every MD step and, for PBE0/HSE06,
+the outer exchange iteration. The displayed residual is the square root of
+the absolute mixing norm. The stopping rule also uses the change in band
+energy, so `scf.criterion` is not a bound on differences in total energies
+or forces between builds. For a sensitive case such as `cghelgeo.dat`,
+compare converged runs with the same geometry, initial density and MPI layout.
+Start with both precision switches off, change one at a time and compare
+every force component. See the [regression procedure](docs/PERFORMANCE_REGRESSION.md).
 
 ### Corrected precision option: NVIDIA verification (RTX 5080, 2026-11-09)
 
@@ -1032,7 +1072,7 @@ Built during configuration or the first build:
 
 | Library | Version | Used for | Backend | Location |
 |---|---|---|---|---|
-| Kokkos / bundled mdspan | 5.2.2 | C++ core execution and multidimensional views | Serial, OpenMP, CUDA, HIP; SYCL in the standalone core | CMake FetchContent; pinned release and SHA-256 in `core/CMakeLists.txt` |
+| Kokkos / bundled mdspan | 5.2.2 | C++ core execution and multidimensional views | Serial, OpenMP, CUDA, HIP; SYCL in the standalone core | CMake FetchContent; pinned release and SHA-256 in `cmake/OpenMXKokkos.cmake` |
 | ELPA | 2026.02.002 | CPU eigensolvers ("elpa1", "elpa2") and "gpusolver2" | both | `source/third_party/dist/` |
 | COSMA, COSTA, Tiled-MM | 2.8.4 and the commits it pins | distributed matrix products of "gpusolver2" | both | `source/third_party/dist/` |
 | GEMMul8 | v3.5.7 | FP64 matrix products emulated on integer tensor cores | both | Git submodule `source/third_party/GEMMul8` |
@@ -1437,6 +1477,20 @@ Use `--build-arg GEMMUL8_GPU_ARCHS="80 90 120"` for a smaller NVIDIA
 architecture list. See the [AMD build notes](docker/amd/README.md) for
 ROCm targets. Both runtime stages retain the inputs, data, tools and
 shared libraries used by OpenMX.
+
+### Container startup checks
+
+For images built from this checkout, start with
+`--shm-size=4gb --ulimit stack=-1:-1` if permitted by the host. Both
+entrypoints warn when less than 1 GiB is free in `/dev/shm`. They raise the
+soft stack limit to the container's hard limit and warn if the result is
+8 MiB or less. These warnings leave the requested command running.
+
+The NVIDIA entrypoint defaults to `OPENMX_MPS=auto` and tries to start MPS
+when a GPU is visible. Set `-e OPENMX_MPS=0` to opt out, or
+`-e OPENMX_MPS=1` to request a warning if the device is missing. The AMD
+entrypoint does not use MPS. Published images retain the behavior of their
+respective source revisions.
 
 ### NVIDIA image
 

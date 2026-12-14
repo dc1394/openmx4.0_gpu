@@ -35,7 +35,8 @@ FIXTURE = r'''
 #include "openmx_core_grid.h"
 #include "openmx_gpu_task.c"
 #include "gpu_task_native_probe.h"
-typedef struct {int n0,n1,points;} SetHCapacityPair;
+#include "openmx_core_grid_element.h"
+typedef OpenMXGridPairShape SetHCapacityPair;
 typedef struct {int spins,max_no;double volume;} SetHCapacityParameters;
 @SETH_CAPACITY@
 

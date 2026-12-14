@@ -721,6 +721,18 @@ int openmx_exx_add_geometry_gradient_pairs(const OpenMXExxState* state, const do
   });
 }
 
+int openmx_exx_symmetrize_gamma(const OpenMXExxState* state, double* values, double* asymmetry, char* error,
+                                size_t capacity)
+{
+  return guarded(error,capacity,[&] {
+    const System& system = complete(state,"symmetrization needs a prepared structure");
+    if (values == nullptr) throw std::invalid_argument("no array to make symmetric");
+    const std::size_t n = state->offset.back();
+    const double before = symmetrize_gamma(system,std::span<double>(values,n*n));
+    if (asymmetry) *asymmetry = before;
+  });
+}
+
 int openmx_exx_symmetrize_blocks(const OpenMXExxState* state, double* values, double* asymmetry, char* error,
                                  size_t capacity)
 {
@@ -728,8 +740,7 @@ int openmx_exx_symmetrize_blocks(const OpenMXExxState* state, double* values, do
     const BlockLayout& layout = required_layout(state);
     if (values == nullptr) throw std::invalid_argument("no array to make symmetric");
     const std::span<double> array(values,layout.elements());
-    const double before = block_asymmetry(*state->system,layout,array);
-    symmetrize_blocks(*state->system,layout,array);
+    const double before = symmetrize_and_measure(*state->system,layout,array);
     if (asymmetry != nullptr) *asymmetry = before;
   });
 }

@@ -129,6 +129,7 @@ RUN apt-get update && \
 ENV PATH=/openmx4.0_gpu/work:${PATH}
 
 WORKDIR /work
+COPY --chmod=644 docker/runtime-limits.sh /openmx-runtime-limits.sh
 COPY --chmod=755 docker/nvidia/entrypoint.sh /entrypoint.sh
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["/bin/bash"]

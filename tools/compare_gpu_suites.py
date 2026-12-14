@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare individual or --together suite runs, including every force component.
+"""Compare two .out files or suite runs, including every force component.
 
 Either layout can be compared with the other or with its bundled references.
 Timings use each case's native elapsed time, even when cases share one MPI job.
@@ -13,29 +13,76 @@ from pathlib import Path
 import re
 
 
-def read_output(path):
+def check_convergence(path, count, steps):
+    trajectory = path.with_suffix('.md')
+    with trajectory.open() as stream:
+        frames = 0
+        for line in stream:
+            if not line.strip():
+                continue
+            frames += 1
+            if int(line) != count:
+                raise ValueError(f'{trajectory}: atom count changed at frame {frames}')
+            header = next(stream, '')
+            if not re.search(r'\bscf_conv=\s*1\s*$', header):
+                raise ValueError(f'{trajectory}: missing or unconverged SCF at frame {frames}')
+            for _ in range(count):
+                if not next(stream, '').strip():
+                    raise ValueError(f'{trajectory}: incomplete frame {frames}')
+        if not frames or (steps and steps != frames):
+            raise ValueError(f'{trajectory}: {frames} frames for {steps} total energies')
+
+
+def read_output(path, require_converged=False):
     text = path.read_text()
-    summary = re.search(r'^\s*Utot\.\s+(\S+)', text, re.M)
-    if summary:
-        energy = float(summary[1])
-    else:
-        # Cluster-LNO omits the final Utot. summary. Use the last MD energy,
-        # while preferring the summary in normal outputs containing both.
-        energies = re.findall(r'^\s*Utot\s*=\s*(\S+)', text, re.M)
-        if not energies:
-            raise ValueError(f'Missing total energy: {path}')
-        energy = float(energies[-1])
-    block = re.search(r'<coordinates.forces\s*\n\s*(\d+)\s*\n', text)
-    count = int(block[1])
+    summaries = re.findall(r'^\s*Utot\.\s+(\S+)', text, re.M)
+    # Cluster-LNO can omit the Utot. summary. In both formats use the last
+    # energy with the final force block, including in multi-step outputs.
+    energies = summaries or re.findall(r'^\s*Utot\s*=\s*(\S+)', text, re.M)
+    if not energies:
+        raise ValueError(f'Missing total energy: {path}')
+    energy = float(energies[-1])
+    _, marker, block = text.rpartition('<coordinates.forces')
+    lines = block.strip().splitlines()
+    if not marker or not lines:
+        raise ValueError(f'Missing forces: {path}')
+    count = int(lines[0])
+    if count < 1 or len(lines) < count + 2 or lines[count+1].strip() != 'coordinates.forces>':
+        raise ValueError(f'Incomplete force block: {path}')
     atoms, forces = [], []
-    for line in text[block.end():].splitlines()[:count]:
+    for line in lines[1:count+1]:
         fields = line.split()
+        if len(fields) < 8:
+            raise ValueError(f'Incomplete force record: {path}')
         atoms.append((int(fields[0]), fields[1], *map(float, fields[2:5])))
         forces.extend(map(float, fields[5:8]))
-    if len(forces) != 3 * count or not all(map(math.isfinite, [energy, *forces])):
+    if (not all(map(math.isfinite, [energy, *forces])) or
+            any(not all(map(math.isfinite, atom[2:])) for atom in atoms)):
         raise ValueError(f'Incomplete or nonfinite output: {path}')
-    grids = tuple(int(re.search(rf'^\s*Num.Grid{i}\.\s+(\d+)', text, re.M)[1]) for i in (1, 2, 3))
-    return energy, atoms, forces, grids
+    grids = []
+    for i in (1, 2, 3):
+        values = re.findall(rf'^\s*Num.Grid{i}\.\s+(\d+)', text, re.M)
+        if not values:
+            raise ValueError(f'Missing grid dimension {i}: {path}')
+        grids.append(int(values[-1]))
+    if require_converged:
+        check_convergence(path, count, len(summaries))
+    return energy, atoms, forces, tuple(grids)
+
+
+def differences(before, after, args):
+    be, ba, bf, bg = read_output(before, args.require_converged and not args.reference)
+    ce, ca, cf, cg = read_output(after, args.require_converged)
+    # Bundled coordinates can differ in the last printed decimal place.
+    tolerance = 1.000001e-5 if args.reference else 0.0
+    same_atoms = len(ba) == len(ca) and all(
+        x[:2] == y[:2] and all(abs(u-v) <= tolerance for u, v in zip(x[2:], y[2:]))
+        for x, y in zip(ba, ca))
+    if not same_atoms or bg != cg:
+        raise ValueError(f'{after}: atom positions or integration grids differ')
+    de = abs(be - ce)
+    df = max(abs(x-y) for x, y in zip(bf, cf))
+    return de, df, de <= args.energy_tolerance and df <= args.force_tolerance
 
 
 def main():
@@ -46,9 +93,22 @@ def main():
                         help='check one run directory against the bundled references')
     parser.add_argument('--energy-tolerance', type=float, default=1e-7)
     parser.add_argument('--force-tolerance', type=float, default=1e-7)
+    parser.add_argument('--require-converged', action='store_true',
+                        help='require scf_conv=1 for every frame in each run’s .md file')
     args = parser.parse_args()
+    if not all(math.isfinite(x) and x >= 0 for x in (args.energy_tolerance, args.force_tolerance)):
+        parser.error('tolerances must be finite and nonnegative')
     if args.reference == (args.candidate is not None):
         parser.error('provide two run directories, or --reference and one run directory')
+    if args.baseline.is_file() or (args.candidate and args.candidate.is_file()):
+        if args.reference or not args.baseline.is_file() or not args.candidate.is_file():
+            parser.error('provide two .out files or two suite directories')
+        try:
+            de, df, ok = differences(args.baseline, args.candidate, args)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        print(f"abs ΔE {de:.6g} Ha, max abs ΔF {df:.6g} Ha/bohr, {'OK' if ok else 'FAIL'}")
+        return int(not ok)
     if args.reference:
         args.candidate = args.baseline
     def results(folder):
@@ -89,20 +149,7 @@ def main():
             if reference:
                 parent /= input_directory
             return parent / (system + '.out')
-        be, ba, bf, bg = read_output(output(args.baseline, args.reference))
-        ce, ca, cf, cg = read_output(output(args.candidate))
-        # Bundled references print coordinates to five decimal places and
-        # occasionally round the last digit differently from this release.
-        position_tolerance = 1.000001e-5 if args.reference else 0.0
-        same_atoms = len(ba) == len(ca) and all(
-            x[:2] == y[:2] and all(abs(u-v) <= position_tolerance
-                                  for u, v in zip(x[2:], y[2:]))
-            for x, y in zip(ba, ca))
-        if not same_atoms or bg != cg:
-            raise ValueError(f'{name}: atom positions or integration grids differ')
-        de = abs(be - ce)
-        df = max(abs(x-y) for x, y in zip(bf, cf))
-        ok = de <= args.energy_tolerance and df <= args.force_tolerance
+        de, df, ok = differences(output(args.baseline, args.reference), output(args.candidate), args)
         failed |= not ok
         ct = c['elapsed_seconds']
         bt = 'reference' if args.reference else f"{b['elapsed_seconds']:.2f}"

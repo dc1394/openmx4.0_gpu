@@ -978,6 +978,14 @@ int main(void)
   table.parallel_for = NULL;
   table.threads = 0;
 
+  for (i=0; i<N*N; ++i) other[i]=(double)i;
+  CHECK(openmx_exx_symmetrize_gamma(state,other,&asymmetry,message,sizeof message)==0);
+  CHECK(asymmetry==(double)(N-1)*(N-1));
+  for (i=0; i<N*N; ++i) CHECK(other[i]==0.5*(i/N+i%N)*(N+1));
+  CHECK(openmx_exx_symmetrize_gamma(state,other,&asymmetry,NULL,0)==0 && asymmetry==0);
+  CHECK(openmx_exx_symmetrize_gamma(state,NULL,NULL,message,sizeof message)!=0);
+  CHECK(openmx_exx_symmetrize_gamma(NULL,other,NULL,NULL,0)!=0);
+
   /* Equations (4) and (15).  The exchange energy of occupied orbitals is
      negative. */
   sum = 0.0;

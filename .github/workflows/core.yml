@@ -175,6 +175,30 @@ jobs:
       - name: Test contours, chemical potentials, partitioning and installed C and C++ interfaces
         run: ctest --test-dir build/scf --output-on-failure --no-tests=error
 
+  sve-emulation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install AArch64 cross compiler and user-mode emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-aarch64-linux-gnu qemu-user
+      - name: Build the standalone Kokkos SIMD library
+        run: |
+          cmake -S core/host_simd -B build/sve -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+            -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ -DBUILD_TESTING=ON \
+            -DOPENMX_CORE_HOST_SIMD=ON -DOPENMX_CORE_HOST_SVE=ON
+          cmake --build build/sve --target openmx_sve_abi_tests --parallel 2
+      - name: Require each fixed-width ABI to run at its own thread vector length
+        shell: bash
+        run: |
+          for bits in 128 256 512; do
+            qemu-aarch64 -L /usr/aarch64-linux-gnu -cpu "max,sve-max-vq=$((bits / 128))" \
+              -E LD_LIBRARY_PATH="$PWD/build/sve/lib" build/sve/openmx_sve_abi_tests | tee "build/sve/$bits.log"
+            grep -Fx "SVE$bits: PASS" "build/sve/$bits.log"
+          done
+
   cpu-application:
     runs-on: ubuntu-24.04
     strategy:
@@ -192,9 +216,13 @@ jobs:
       - name: Build the full CPU application without a GPU SDK
         run: |
           cmake -S . -B build/cpu -DOPENMX_GPU_BACKEND=CPU -DOPENMX_CPU_COMPILER=${{ matrix.compiler }} -DOPENMX_CPU_MPI=OPENMPI -DOPENMX_CPU_LINALG=OPENBLAS -DOPENMX_BUILD_API=ON -DOPENMX_COPY_TO_WORK=OFF -DOPENMX_BUILD_JOBS=2
-          cmake --build build/cpu --target openmx openmx_api_smoke openmx_api_f08 openmx_cpu_numerics openmx_grid_assembly_tests openmx_host_simd_boundary_tests openmx_chemical_tests openmx_electronic_matrix_tests --parallel 2
+          cmake --build build/cpu --target openmx openmx_api_smoke openmx_api_f08 openmx_cpu_numerics openmx_grid_assembly_tests openmx_grid_hamiltonian_tests openmx_host_simd_boundary_tests openmx_chemical_tests openmx_electronic_matrix_tests --parallel 2
       - name: Check CPU kernels and accelerator boundaries
         run: ctest --test-dir build/cpu -R '^(core-(grid-assembly|host-simd-boundary)|dclno-residue-pool|build-backend-isolation|cpu-build-accelerator-boundary|cpu-api-|cpu-numerical-toolchain|environment-registry)' --output-on-failure
+      - name: Check timing and numerical regression gates
+        run: |
+          python3 tests/test_scf_regression.py
+          python3 tests/test_suite_output.py
       - name: Compare two converged H2O steps and the final atomic forces
         run: python3 tests/run_scf_water.py build/cpu/openmx --ranks 2 --check-invalid
       - name: Restart a variable-cell NPT calculation across two MPI launches

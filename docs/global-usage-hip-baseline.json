@@ -4,13 +4,13 @@
 "summary": {
 "translation units analysed": 295,
 "translation units not analysed": 0,
-"functions": 4155,
+"functions": 4157,
 "common-header objects (defined in openmx_globals.c)": 869,
 "common-header objects referenced by some function": 855,
 "common-header objects written by some function (direct or through)": 653,
 "function-object edges (common header)": 12143,
 "objects with external linkage defined outside openmx_globals.c": 295,
-"file-scope statics": 330,
+"file-scope statics": 329,
 "function-local statics": 144,
 "environment variables (names read, every unit)": 293,
 "functions calling getenv directly (outside openmx_env.c)": 0,
@@ -12290,12 +12290,6 @@
 "unit": "source/DFT.c",
 "name": "NBLK",
 "type": "i32 128",
-"const": false
-},
-{
-"unit": "source/DFT.c",
-"name": "dUele",
-"type": "double 0.000000e+00",
 "const": false
 },
 {

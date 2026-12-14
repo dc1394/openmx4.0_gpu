@@ -46,13 +46,15 @@
 enum {
   CALL_GET_DEVICE, CALL_SET_DEVICE, CALL_CREATE, CALL_DESTROY, CALL_QUERY, CALL_MALLOC, CALL_FREE, CALL_COPY,
   CALL_DGEMM, CALL_SYNCHRONIZE, CALL_LAST_ERROR, CALL_BRIDGE, CALL_ACC_STREAM, CALL_GET_STREAM,
-  CALL_SET_STREAM, CALL_STREAM_CREATE, CALL_STREAM_DESTROY, CALL_KINDS
+  CALL_SET_STREAM, CALL_STREAM_CREATE, CALL_STREAM_DESTROY, CALL_EVENT, CALL_WAIT, CALL_HOST, CALL_KINDS
 };
 
 enum { LIVE_SLOTS = 32 };
 
 struct OpenMXTestBlasContext { int device; cudaStream_t stream; };
 struct OpenMXTestStream { int queue; };
+struct OpenMXTestEvent { int recorded; };
+static struct OpenMXTestEvent upload_event;
 
 /* the stream of the queue of the whole calls, and another one that a caller
    may have given the handle */
@@ -82,6 +84,7 @@ typedef struct {
   int pending;                /* a product on the queue that nothing waited for yet */
   cudaStream_t pending_stream;
   int streams;
+  int events, pinned, uploading;
   int wrong;                  /* calls that broke the rules of the model */
 } Model;
 
@@ -97,7 +100,7 @@ static void check(int ok, const char *message)
 
 static void model_reset(void)
 {
-  check(model.live_count==0 && model.handles==0 && model.streams==0,
+  check(model.live_count==0 && model.handles==0 && model.streams==0 && !model.events && !model.pinned && !model.uploading,
         "the model is reset with device memory, a handle or a stream alive");
   memset(&model,0,sizeof(model));
   model.usable = 1;
@@ -225,7 +228,8 @@ cudaError_t cudaMemcpyAsync(void *destination, const void *source, size_t bytes,
                             cudaStream_t stream)
 {
   const int to_device=kind==cudaMemcpyHostToDevice;
-  model_queue(stream);
+  if (model.pinned && stream==&product_stream && to_device) model.uploading=1;
+  else model_queue(stream);
   const int device_slot=model_slot(to_device ? destination : source);
   const int host_slot=model_slot(to_device ? source : destination);
   if ((kind!=cudaMemcpyHostToDevice && kind!=cudaMemcpyDeviceToHost) || device_slot<0 || 0<=host_slot
@@ -242,6 +246,56 @@ cudaError_t cudaMemcpyAsync(void *destination, const void *source, size_t bytes,
     return failed;
   }
   memcpy(destination,source,bytes);
+  return cudaSuccess;
+}
+
+cudaError_t cudaHostAlloc(void **p, size_t size, unsigned flags)
+{
+  if (model_fails(CALL_HOST,cudaErrorMemoryAllocation)) return cudaErrorMemoryAllocation;
+  check(flags==cudaHostAllocPortable && !model.pinned,"invalid pinned allocation");
+  *p=malloc(size);
+  model.pinned=1;
+  return cudaSuccess;
+}
+
+cudaError_t cudaFreeHost(void *p)
+{
+  check(model.pinned && !model.uploading,"pinned memory still in use");
+  free(p);
+  model.pinned=0;
+  return cudaSuccess;
+}
+
+cudaError_t cudaEventCreateWithFlags(cudaEvent_t *event, unsigned flags)
+{
+  check(!model.events && flags==cudaEventDisableTiming,"invalid event creation");
+  *event=&upload_event;
+  upload_event.recorded=0;
+  model.events++;
+  return cudaSuccess;
+}
+
+cudaError_t cudaEventDestroy(cudaEvent_t event)
+{
+  check(event==&upload_event && !model.uploading && model.events==1,"event still in use");
+  model.events--;
+  return cudaSuccess;
+}
+
+cudaError_t cudaEventRecord(cudaEvent_t event, cudaStream_t stream)
+{
+  check(model.uploading && stream==&product_stream && event==&upload_event,"event on wrong queue");
+  if (model_fails(CALL_EVENT,cudaErrorUnknown)) return cudaErrorUnknown;
+  event->recorded=1;
+  return cudaSuccess;
+}
+
+cudaError_t cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event, unsigned flags)
+{
+  check(stream==&queue_stream && event->recorded && !flags,"compute did not wait for upload");
+  if (model_fails(CALL_WAIT,cudaErrorUnknown)) return cudaErrorUnknown;
+  model.uploading=0;
+  event->recorded=0;
   return cudaSuccess;
 }
 
@@ -265,6 +319,10 @@ cudaError_t cudaStreamDestroy(cudaStream_t stream)
 
 cudaError_t cudaStreamSynchronize(cudaStream_t stream)
 {
+  if (stream==&product_stream && model.uploading) {
+    model.uploading=0;
+    return cudaSuccess;
+  }
   if (model.pending && model.pending_stream!=stream) model.wrong++;
   model.pending = 0;
   const int failed=model_fails(CALL_SYNCHRONIZE,cudaErrorUnknown);
@@ -1489,6 +1547,43 @@ static void retained_workspaces(void)
         "the release kept workspace or broke stream ordering");
 }
 
+/* Two disjoint centres, including failure with an unjoined upload. */
+static void prefetched_panels(void)
+{
+  const int paths[]={-1,CALL_STREAM_CREATE,CALL_HOST,CALL_COPY,CALL_EVENT,CALL_WAIT};
+  for (size_t i=0; i<sizeof(paths)/sizeof(*paths); ++i) {
+    OpenMXExactExchangeDevice device;
+    OpenMXExxDevice table;
+    model_reset();
+    const OpenMXExxDevice *t=call_device(&device,&table);
+    void *c=t->context;
+    const double a=2,b=3;
+    double result=0;
+    const OpenMXExxDeviceIndex one={1,NULL,1,NULL};
+    check(t->accept(c,60,4*sizeof(double))==1,"prefetch call refused");
+    double *memory=t->allocate(c,4*sizeof(double));
+    check(memory && !t->upload(c,memory,&a,sizeof(double)) &&
+          !t->move(c,1,1,NULL,1,0,memory+2,&one,memory,&one),"first centre failed");
+    model.fail_kind=paths[i];
+    model.fail_at=paths[i]==CALL_COPY ? 2 : paths[i]<0 ? 0 : 1;
+    if (paths[i]==CALL_STREAM_CREATE) model.fail_status=cudaErrorMemoryAllocation;
+    int failed=t->upload(c,memory+1,&b,sizeof(double));
+    if (!failed) failed=t->move(c,1,1,NULL,1,0,memory+3,&one,memory+1,&one);
+    check(!t->finish(c) && !model.uploading,"unfinished panel upload");
+    if (paths[i]==CALL_COPY || paths[i]==CALL_EVENT || paths[i]==CALL_WAIT) {
+      check(failed && device.disabled,"transfer failure went unnoticed");
+    } else {
+      check(!failed && !t->download(c,&result,memory+3,sizeof(double)) && result==b,
+            "second centre or serial fallback failed");
+      if (paths[i]<0) check(model.count[CALL_WAIT]==1,"missing transfer dependency");
+    }
+    t->release(c,memory);
+    check(Exact_Exchange_Device_Call_End(&device)==!failed,"incorrect panel accounting");
+    Exact_Exchange_Device_Release(&device);
+    check(!model.wrong && !model.pending && !model.uploading,"unsafe panel cleanup");
+  }
+}
+
 int main(void)
 {
   products_on_the_device();
@@ -1501,6 +1596,7 @@ int main(void)
   calls_without_room();
   calls_that_fail();
   retained_workspaces();
+  prefetched_panels();
   model_reset();
   printf("exx device product: ok\n");
   return 0;

@@ -1,6 +1,6 @@
 #ifndef OPENMX_GPU_TASK_PACKET_H
 #define OPENMX_GPU_TASK_PACKET_H
-#include "openmx_gpu_task.h"
+#include "openmx_gpu_task_types.h"
 #include <stdint.h>
 
 /* Internal wire header, shared with the C transport tests. Payload sections

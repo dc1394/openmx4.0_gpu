@@ -72,6 +72,10 @@ def main():
     else:
         host_cxx = [str(Path(shlex.split(args.cc)[0]).with_name("nvc++")), "-Mnofma"]
     jobs.append((host_cxx + ["-std=c++17", "-O3", "-fPIC", "-fopenmp", *include], "openmx_band_kpath_cpu.cpp"))
+    # Native and CMake-driven builds share these MPI-independent record types.
+    # Deliberately omit the MPI and device SDK include flags.
+    jobs += [(host_cxx + ["-std=c++17", "-O2", "-fPIC"], "openmx_gpu_" + name + ".cpp")
+             for name in ("task_cpu", "task_packet", "vector_packet", "bilinear_pack")]
     jobs.append((host_cxx + ["-std=c++17", "-O3", "-fopenmp", *mpi, *include], "openmx_mo_grid.cpp"))
     md_flags = ["-ffp-contract=off"] if args.backend == "HIP" else ["--fmad=false"]
     jobs.append((cxx + md_flags, "openmx_md_gpu.cu"))

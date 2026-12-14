@@ -23,7 +23,7 @@ body=(root/'source/openmx_gpu_task.c').read_text().replace('#include <cuda_runti
 source=native_source(root/'source/Set_Hamiltonian.c')
 base=source[source.index('typedef struct {int spins,nc,hub,hch,vna;'):source.index('static void Set_Hamiltonian_Base_OpenACC(',source.index('typedef struct {int spins,nc,hub,hch,vna;'))]
 if args.backend=='HIP':source=native_source(root / "source/Set_Hamiltonian.c", "HIP")
-pair=source[source.index('typedef struct {int n0,n1,points;}'):source.index('/* Enter once per quadrature phase')]
+pair=source[source.index('#include "openmx_core_grid_element.h"'):source.index('/* Enter once per quadrature phase')]
 # openmx_host_simd.c is not linked: a kernel that takes its packed host mode
 # from the host SIMD policy runs once per grid SIMD mode this processor
 # executes (the policy's choice when OPENMX_SETHAM_SIMD is set).
@@ -38,11 +38,11 @@ static inline int OpenMX_HostSimdGridMode(int env_id){
 ''' % int(policy_kernel)
 main=r'''
 static int host_packed_calls;
-int __real_openmx_core_grid_hamiltonian_packed(const OpenMXGridPackedHamiltonian*,int);
-int __wrap_openmx_core_grid_hamiltonian_packed(const OpenMXGridPackedHamiltonian *p,int mode){
+int __real_openmx_core_grid_hamiltonian_batch(const OpenMXGridHamiltonianBatch*,int);
+int __wrap_openmx_core_grid_hamiltonian_batch(const OpenMXGridHamiltonianBatch *p,int mode){
   host_packed_calls++;
   if(harness_policy_kernel && openmx_env_at(OPENMX_ENV_SETHAM_SIMD)==NULL)assert(mode==harness_grid_mode);
-  return __real_openmx_core_grid_hamiltonian_packed(p,mode);
+  return __real_openmx_core_grid_hamiltonian_batch(p,mode);
 }
 int main(void){
  enum{N=7,MAX=3};double a[N],b[N*4],c[N],d[N*4],e[N*4],out[N*4+2];int cases=0;
@@ -93,5 +93,5 @@ with tempfile.TemporaryDirectory(prefix='openmx-hamiltonian-') as folder:
  (p/"cuda_runtime.h").write_text("/* Runtime mock is provided by the fixture prefix. */\n")
  (p/"openmx_gpu_device.h").write_text("/* Rank availability mock is provided by the fixture prefix. */\n")
  (p/'check.c').write_text('#include "openmx_core_grid.h"\n'+prefix+body+base+policy+pair+main)
- compile_task_test(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O1','-g','-Wno-unknown-pragmas','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(p),'-I'+str(root/'source'),str(p/'check.c'),str(library),'-Wl,-rpath,'+str(library.parent),'-Wl,--wrap=openmx_core_grid_hamiltonian_packed','-lm','-o',str(p/'check')],check=True)
+ compile_task_test(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O1','-g','-Wno-unknown-pragmas','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(p),'-I'+str(root/'source'),str(p/'check.c'),str(library),'-Wl,-rpath,'+str(library.parent),'-Wl,--wrap=openmx_core_grid_hamiltonian_batch','-lm','-o',str(p/'check')],check=True)
  subprocess.run([str(p/'check')],check=True,timeout=60)

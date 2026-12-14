@@ -390,6 +390,13 @@ OBJS += Band_DFT_kpath_parallel.o openmx_band_kpath_cpu.o openmx_band_kpath_gpu.
         openmx_mo_grid.o openmx_mo_device.o openmx_md_gpu.o \
         Exact_Exchange.o Exact_Exchange_Device.o Exact_Exchange_Host.o exact_exchange_device_hip.o
 
+# Keep standalone Make builds working. Never apply make recipes, generated
+# header dependencies or clean rules to objects owned by CMake.
+ifneq ($(strip $(OPENMX_CMAKE_TASK_OBJECTS)),)
+OBJS := $(filter-out openmx_gpu_task_cpu.o openmx_gpu_task_packet.o openmx_gpu_vector_packet.o openmx_gpu_bilinear_pack.o,$(OBJS))
+endif
+OPENMX_APPLICATION_OBJECTS = $(OBJS) $(OPENMX_CMAKE_TASK_OBJECTS)
+
 OPENMX_GPU_INTERFACE_HEADERS = openmx_gpu_backend.h openmx_gpu_runtime.h \
  openmx_gpu_blas.h openmx_gpu_solver.h openmx_gpu_complex.h \
  openmx_gpu_device.h openmx_gpu_error.h openmx_gpu_policy.h openmx_gpu_views.h
@@ -473,7 +480,7 @@ openmx_api_f08.o: openmx_api_f08.f90 openmx_api_mpi.f90 $(OPENMX_BUILD_CONFIG)
 	  echo "HIP Fortran API: mpi_f08 unavailable, using integer MPI communicators"; \
 	  $(FC) -c openmx_api_mpi.f90 -o $@; \
 	fi
-libopenmx_api.a: $(filter-out openmx.o,$(OBJS)) openmx_api.o
+libopenmx_api.a: $(filter-out openmx.o,$(OPENMX_APPLICATION_OBJECTS)) openmx_api.o
 	rm -f $@
 	$(AR) rcs $@ $(filter %.o,$^)
 libopenmx_api_f08.a: openmx_api_f08.o
@@ -483,8 +490,8 @@ api-clean:
 	      openmx_api.o openmx_api_f08.o
 clean: api-clean
 
-openmx:	$(FFTW3_LIB) $(GEMMUL8_LIB) $(MAGMA_LIB) $(OBJS)
-	$(CC) $(OBJS) $(STACK) $(MAGMA_LIB) $(GEMMUL8_LIB) $(LIB) -lm -o openmx
+openmx:	$(FFTW3_LIB) $(GEMMUL8_LIB) $(MAGMA_LIB) $(OPENMX_APPLICATION_OBJECTS)
+	$(CC) $(OPENMX_APPLICATION_OBJECTS) $(STACK) $(MAGMA_LIB) $(GEMMUL8_LIB) $(LIB) -lm -o openmx
 	
 #
 #
@@ -640,7 +647,7 @@ openmx_mo_device.o: openmx_mo_device.cu openmx_mo_device.h openmx_gpu_memory.hpp
 	$(HIPCC) $(HIPCC_GEMMUL8_FLAGS) -c $< -o $@
 openmx_md_gpu.o: openmx_md_gpu.cu openmx_md_gpu.h openmx_gpu_memory.hpp ../core/include/openmx_core_md.h ../core/include/openmx_md_integrator.hpp
 	$(HIPCC) $(HIPCC_GEMMUL8_FLAGS) -c $< -o $@
-openmx_band_kpath_gpu.o: openmx_band_kpath_gpu.cu openmx_band_kpath.h openmx_band_dos.h openmx_gpu_memory.hpp openmx_gpu_workers.h openmx_mgpu_runtime.h
+openmx_band_kpath_gpu.o: openmx_band_kpath_gpu.cu openmx_band_overlap_gpu.hpp openmx_band_kpath.h openmx_band_dos.h openmx_gpu_memory.hpp openmx_gpu_workers.h openmx_mgpu_runtime.h
 	$(HIPCC) $(HIPCC_GEMMUL8_FLAGS) -c $< -o $@
 Exact_Exchange.o: Exact_Exchange.c openmx_exact_exchange.h openmx_exact_exchange_device.h openmx_exact_exchange_host.h openmx_exx.h ../modules/exx/include/openmx/exx/exx.h openmx_host_simd.h openmx_gpu_architecture.h openmx_gpu_collective.h openmx_gpu_device.h openmx_mgpu_runtime.h
 	$(CC_NOACC_O3) -c $<

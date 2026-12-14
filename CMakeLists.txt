@@ -97,7 +97,16 @@ set(_native "${CMAKE_BINARY_DIR}/native/source")
 if(_backend STREQUAL "CPU")
   include(cmake/OpenMXCPU.cmake)
 else()
+  # These four host translation units exchange C records with the native
+  # workers. They need neither MPI headers nor a device compiler.
+  enable_language(CXX)
+  add_library(openmx_task_host OBJECT
+    source/openmx_gpu_task_cpu.cpp source/openmx_gpu_task_packet.cpp
+    source/openmx_gpu_vector_packet.cpp source/openmx_gpu_bilinear_pack.cpp)
+  target_compile_features(openmx_task_host PRIVATE cxx_std_17)
+  set_target_properties(openmx_task_host PROPERTIES POSITION_INDEPENDENT_CODE ON)
   set(_native_options "GPUSOLVER2_JOBS=${OPENMX_BUILD_JOBS}" ${OPENMX_MAKE_OPTIONS})
+  list(APPEND _native_options "OPENMX_CMAKE_TASK_OBJECTS=$<JOIN:$<TARGET_OBJECTS:openmx_task_host>, >")
   list(APPEND _native_options "OPENMX_CORE_LIBRARY=$<TARGET_FILE:openmx_core>")
   if(_backend STREQUAL "HIP")
     include(cmake/OpenMXHIP.cmake)
@@ -130,7 +139,7 @@ else()
       ${_copy_to_work}
       USES_TERMINAL VERBATIM)
   set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES "${CMAKE_BINARY_DIR}/openmx")
-  add_dependencies(openmx openmx_core)
+  add_dependencies(openmx openmx_core openmx_task_host)
   if(TARGET openmx_hip_scalapack_build)
     add_dependencies(openmx openmx_hip_scalapack_build)
   endif()
@@ -305,6 +314,9 @@ if(BUILD_TESTING)
     ENVIRONMENT "OPENMX_CORE_LIBRARY=$<TARGET_FILE:openmx_core>" TIMEOUT 120)
   add_test(NAME cmake-driver
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_cmake_driver.py")
+  add_test(NAME scf-regression-gates
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_scf_regression.py")
+  set_tests_properties(scf-regression-gates PROPERTIES LABELS "unit;scf" TIMEOUT 30)
   add_test(NAME arm-cpu-validation
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_arm_cpu_validation.py")
   set_tests_properties(arm-cpu-validation PROPERTIES LABELS "unit;cpu" TIMEOUT 30)

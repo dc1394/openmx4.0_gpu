@@ -1,5 +1,6 @@
 #include "openmx_gpu_runtime.h"
 #include "openmx_band_kpath.h"
+#include "openmx_band_overlap_gpu.hpp"
 #include "openmx_band_dos.h"
 #include "openmx_gpu_memory.hpp"
 #include "openmx_gpu_workers.h"
@@ -38,7 +39,8 @@ using openmx::gpu::DeviceBuffer;
 constexpr int threads = 128;
 constexpr double two_pi = 6.283185307179586476925;
 constexpr size_t device_reserve = size_t{512} << 20;
-constexpr int jacobi_max_order = 32;
+using openmx::band::jacobi_max_order;
+static_assert(threads >= jacobi_max_order);
 constexpr int min_batched_points = 8;
 
 struct BlockGroup {
@@ -328,20 +330,21 @@ struct NativeEigensolver {
         if (handle) (void)OpenMXSolverDestroy(handle);
     }
 
-    bool solve(int order, Z *matrix, double *values, bool vectors)
+    bool solve(int order, Z *matrix, double *values, bool vectors, double *resident = nullptr)
     {
         const auto job = vectors ? OPENMX_SOLVER_EIG_VECTOR : no_vectors;
         if (!handle && OpenMXSolverCreate(&handle) != OPENMX_SOLVER_SUCCESS) return false;
         if (!info && !info.allocate(1)) return false;
-        if (eigenvalues.size() < (size_t)order) {
+        if (!resident && eigenvalues.size() < (size_t)order) {
             eigenvalues.reset();
             if (!eigenvalues.allocate(order)) return false;
         }
+        double *spectrum = resident ? resident : eigenvalues.get();
         int &required = work_size[vectors];
         if (previous_order[vectors] != order) {
             int queried = 0;
             if (OpenMXKPathZheevdBufferSize(handle, job, OPENMX_BLAS_FILL_LOWER, order, matrix,
-                                          order, eigenvalues.get(), &queried) != OPENMX_SOLVER_SUCCESS ||
+                                          order, spectrum, &queried) != OPENMX_SOLVER_SUCCESS ||
                 queried < 0) return false;
             required = queried;
             previous_order[vectors] = order;
@@ -352,13 +355,13 @@ struct NativeEigensolver {
             if (!work.allocate(required)) return false;
         }
         if (OpenMXKPathZheevd(handle, job, OPENMX_BLAS_FILL_LOWER, order, matrix, order,
-                            eigenvalues.get(), work.get(), required, info.get()) != OPENMX_SOLVER_SUCCESS)
+                            spectrum, work.get(), required, info.get()) != OPENMX_SOLVER_SUCCESS)
             return false;
 
         int result = 0;
         return OpenMXGpuMemcpy(&result, info.get(), sizeof(result), OPENMX_GPU_COPY_DEVICE_TO_HOST) ==
                    OPENMX_GPU_SUCCESS && result == 0 &&
-               OpenMXGpuMemcpy(values, eigenvalues.get(), (size_t)order * sizeof(*values),
+               OpenMXGpuMemcpy(values, spectrum, (size_t)order * sizeof(*values),
                                OPENMX_GPU_COPY_DEVICE_TO_HOST) == OPENMX_GPU_SUCCESS;
     }
 };
@@ -507,12 +510,19 @@ struct Workspace {
 
     bool orthogonalize(int n, double *eigen)
     {
+#if OPENMX_GPU_HIP
         if (!diagonalize(n, s.get(), eigen, true)) return false;
+        const bool upload = true; // The MAGMA/hipSOLVER wrappers return host values.
+#else
+        if (!solver.solve(n,s.get(),eigen,true,overlap_values.get()) || !good_spectrum(n,eigen))
+            return false;
+        const bool upload = eigen[0] < 0.0; // Sorted spectrum, only clipped values change.
+#endif
         for (int i = 0; i < n; ++i) {
             if (eigen[i] < 0.0) eigen[i] = 1.0e-14;
             if (eigen[i] == 0.0) return false;
         }
-        if (OpenMXGpuMemcpy(overlap_values.get(), eigen, (size_t)n * sizeof(*eigen),
+        if (upload && OpenMXGpuMemcpy(overlap_values.get(), eigen, (size_t)n * sizeof(*eigen),
                             OPENMX_GPU_COPY_HOST_TO_DEVICE) != OPENMX_GPU_SUCCESS) return false;
         scale_overlap<<<(s.size() + threads - 1) / threads, threads>>>(n, s.get(), overlap_values.get());
         return OpenMXGpuGetLastError() == OPENMX_GPU_SUCCESS;
@@ -712,11 +722,16 @@ struct BatchedEigensolver {
             spectrum, work.get(), (int)work.size(), info.get(), parameters, count) == OPENMX_SOLVER_SUCCESS;
     }
 
-    bool read(int order, int count, const double *spectrum, double *values)
+    bool succeeded(int count)
     {
         return OpenMXGpuMemcpy(statuses.data(), info.get(), (size_t)count * sizeof(int),
                                OPENMX_GPU_COPY_DEVICE_TO_HOST) == OPENMX_GPU_SUCCESS &&
-               std::all_of(statuses.begin(), statuses.begin() + count, [](int i) { return i == 0; }) &&
+               std::all_of(statuses.begin(), statuses.begin() + count, [](int i) { return i == 0; });
+    }
+
+    bool read(int order, int count, const double *spectrum, double *values)
+    {
+        return succeeded(count) &&
                OpenMXGpuMemcpy(values, spectrum, (size_t)count * order * sizeof(double),
                                OPENMX_GPU_COPY_DEVICE_TO_HOST) == OPENMX_GPU_SUCCESS;
     }
@@ -728,7 +743,6 @@ bool solve_batched(Workspace &w, const OpenMXKPathMatrices &m, int order, int po
 {
     constexpr int max_batch = 64;
     constexpr size_t batch_limit = size_t{32} << 20;
-    constexpr double min_overlap_ratio = 1.0e-5;
     const int n = m.order;
     const bool project_bands=weights || atomic;
     const size_t projected_count=project_bands ? (size_t)order*dos->count : 0;
@@ -787,29 +801,20 @@ bool solve_batched(Workspace &w, const OpenMXKPathMatrices &m, int order, int po
         for (int spin = 0; spin < m.spin_channels; ++spin) {
             const bool overlap_needed = spin == 0 || m.lno;
             const auto assemble_batch = [&](OpenMXGpuStream stream) {
-                return (spin != 0 || w.phase_rows({}, count, device_points.get(), phases.get(), stream)) &&
+                const bool assembled = (spin != 0 || w.phase_rows({}, count, device_points.get(), phases.get(), stream)) &&
                     w.construct(m, order, spin, count, phases.get(), overlap_needed ? s.get() : nullptr, h.get(), stream) &&
                     (!project_bands || !overlap_needed || OpenMXGpuMemcpyAsync(original.get(),s.get(),(size_t)count*w.s.size()*sizeof(Z),
                         OPENMX_GPU_COPY_DEVICE_TO_DEVICE,stream)==OPENMX_GPU_SUCCESS) &&
                     (!overlap_needed || solver.enqueue(n, count, s.get(), overlap_values.get(), true, stream));
+                if (!assembled || !overlap_needed) return assembled;
+                openmx::band::check_and_scale_overlap<<<count, threads, 0, stream>>>(
+                    n, m.overlap_cutoff, s.get(), overlap_values.get(), solver.info.get());
+                return OpenMXGpuGetLastError() == OPENMX_GPU_SUCCESS;
             };
             if (!assembly_graphs[spin].submit(overlap_needed ? capture_stream : nullptr, solver.handle,
                                                assemble_batch, replays))
                 return false;
-            if (overlap_needed) {
-                if (!solver.read(n, count, overlap_values.get(), values.data())) return false;
-                /* The standard solver applies the overlap penalties. Also use
-                   it when scaling could amplify the Jacobi solver's error. */
-                for (int k = 0; k < count; ++k) {
-                    const double *row = values.data() + (size_t)k * n;
-                    if (!good_spectrum(n, row)) return false;
-                    const double limit = std::max({0.0, m.overlap_cutoff, row[n - 1] * min_overlap_ratio});
-                    if (row[0] <= limit) return false;
-                }
-                scale_overlap<<<dim3((w.s.size() + threads - 1) / threads, count), threads>>>(
-                    n, s.get(), overlap_values.get());
-                if (OpenMXGpuGetLastError() != OPENMX_GPU_SUCCESS) return false;
-            }
+            if (overlap_needed && !solver.succeeded(count)) return false;
 
             if (!transform_batch(w,n,order,count,s.get(),h.get(),scratch.get())) return false;
             const auto solve_hamiltonian = [&](OpenMXGpuStream stream) {

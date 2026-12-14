@@ -431,3 +431,38 @@ extern "C" int openmx_core_grid_hamiltonian_packed(const OpenMXGridPackedHamilto
     kernels->packed_hamiltonian(*p);
   });
 }
+
+extern "C" int openmx_core_grid_hamiltonian_batch(const OpenMXGridHamiltonianBatch* batch,int mode) {
+  return checked(nullptr,0,[&] {
+    const auto* kernels=openmx_host_grid_kernels(mode);
+    require(batch && kernels,"missing Hamiltonian batch/unsupported SIMD mode");
+    const auto& b=*batch;
+    require(valid_spins(b.spins) && b.extent>0,"invalid Hamiltonian batch dimensions");
+    if(!b.count)return;
+    const auto stride=mul(mul(size_t(b.extent),size_t(b.extent)),size_t(b.spins));
+    (void)mul(mul(b.count,stride),sizeof(double));
+    (void)mul(b.count,sizeof(OpenMXGridPairShape));
+    require(b.pairs && b.left_offset && b.right_offset && b.potential_offset && b.output,
+            "missing Hamiltonian batch storage");
+    const auto check=[](const size_t* offsets,size_t index,size_t expected,const double* data) {
+      require((index || !offsets[0]) && offsets[index+1]==add(offsets[index],expected),
+              "invalid Hamiltonian pair offsets");
+      (void)mul(offsets[index+1],sizeof(double));
+      require(!expected || data,"missing Hamiltonian pair input");
+    };
+    for(size_t n=0;n<b.count;++n) {
+      const auto& p=b.pairs[n];
+      require(p.n0>=0 && p.n0<=b.extent && p.n1>=0 && p.n1<=b.extent && p.points>=0,
+              "invalid Hamiltonian pair dimensions");
+      check(b.left_offset,n,mul(size_t(p.points),size_t(p.n0)),b.left);
+      check(b.right_offset,n,mul(size_t(p.points),size_t(p.n1)),b.right);
+      check(b.potential_offset,n,mul(size_t(p.points),size_t(b.spins)),b.potential);
+    }
+    for(size_t n=0;n<b.count;++n) {
+      const auto& p=b.pairs[n];
+      kernels->packed_hamiltonian({p.n0,p.n1,p.points,b.spins,size_t(b.extent),b.volume,
+          b.left ? b.left+b.left_offset[n] : nullptr,b.right ? b.right+b.right_offset[n] : nullptr,
+          b.potential ? b.potential+b.potential_offset[n] : nullptr,b.output+n*stride});
+    }
+  });
+}
