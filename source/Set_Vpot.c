@@ -19,6 +19,7 @@
 #include <math.h>
 #include <time.h>
 #include "openmx_common.h"
+#include "openmx_mixing_v_internal.h"
 #include "openmx_env.h"
 #include "mpi.h"
 #include <omp.h>
@@ -326,22 +327,10 @@ void Set_Vpot(OpenMXMixingVState *mixing_v,const OpenMXAtomicViews *atomic, int 
      FFT of VKS, where FFT_Density is used for FFT 
     *********************************************/
 
-    /* non-spin polarization */
-    if (SpinP_switch==0){
-      time15 += FFT_Density(6,ReVKSk[0][0],ImVKSk[0][0]);
-    }
-
-    /* collinear spin polarization */
-    else if (SpinP_switch==1) {
-      time15 += FFT_Density(6,ReVKSk[0][0],ImVKSk[0][0]);
-      time15 += FFT_Density(7,ReVKSk[0][1],ImVKSk[0][1]);
-    }
-
-    /* non-collinear spin polarization */
-    else if (SpinP_switch==3) {
-      time15 += FFT_Density(6,ReVKSk[0][0],ImVKSk[0][0]);
-      time15 += FFT_Density(7,ReVKSk[0][1],ImVKSk[0][1]);
-      time15 += FFT_Density(8,ReVKSk[0][2],ImVKSk[0][2]);
+    const OpenMXReciprocalHistory *potential=mixing_v->potential;
+    for (spin=0; spin<(int)potential->real.spins; ++spin) {
+      time15 += FFT_Density(6+spin,openmx_mix_row(&potential->real,0,spin),
+                                    openmx_mix_row(&potential->imag,0,spin));
     }
 
     /********************************************* 

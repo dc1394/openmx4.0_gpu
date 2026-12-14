@@ -1164,44 +1164,12 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
       }
     }
 
-    /* if ( Mixing_switch==7 ) */
-
-    if ( Mixing_switch==7 ){
-
-      int spinmax;
-
-      if      (SpinP_switch==0)  spinmax = 1;
-      else if (SpinP_switch==1)  spinmax = 2;
-      else if (SpinP_switch==3)  spinmax = 3;
-
-      ReVKSk = (double***)malloc(sizeof(double**)*List_YOUSO[38]);
-      for (m=0; m<List_YOUSO[38]; m++){
-	ReVKSk[m] = (double**)malloc(sizeof(double*)*spinmax);
-	for (spin=0; spin<spinmax; spin++){
-	  ReVKSk[m][spin] = (double*)malloc(sizeof(double)*My_Max_NumGridB);
-	  for (i=0; i<My_Max_NumGridB; i++) ReVKSk[m][spin][i] = 0.0;
-	}
-      }
-
-      ImVKSk = (double***)malloc(sizeof(double**)*List_YOUSO[38]);
-      for (m=0; m<List_YOUSO[38]; m++){
-	ImVKSk[m] = (double**)malloc(sizeof(double*)*spinmax);
-	for (spin=0; spin<spinmax; spin++){
-	  ImVKSk[m][spin] = (double*)malloc(sizeof(double)*My_Max_NumGridB);
-	  for (i=0; i<My_Max_NumGridB; i++) ImVKSk[m][spin][i] = 0.0;
-	}
-      }
-
-      Residual_ReVKSk = (double**)malloc(sizeof(double*)*spinmax);
-      for (spin=0; spin<spinmax; spin++){
-	Residual_ReVKSk[spin] = (double*)malloc(sizeof(double)*My_NumGridB_CB*List_YOUSO[38]);
-	for (i=0; i<My_NumGridB_CB*List_YOUSO[38]; i++) Residual_ReVKSk[spin][i] = 0.0;
-      }
-
-      Residual_ImVKSk = (double**)malloc(sizeof(double*)*spinmax);
-      for (spin=0; spin<spinmax; spin++){
-	Residual_ImVKSk[spin] = (double*)malloc(sizeof(double)*My_NumGridB_CB*List_YOUSO[38]);
-	for (i=0; i<My_NumGridB_CB*List_YOUSO[38]; i++) Residual_ImVKSk[spin][i] = 0.0;
+    if (Mixing_switch==7) {
+      char error[256];
+      if (!openmx_core_prepare_potential_history(core,List_YOUSO[38],SpinP_switch,
+              My_Max_NumGridB,My_NumGridB_CB,error,sizeof(error))) {
+        fprintf(stderr,"truncation: %s\n",error);
+        MPI_Abort(mpi_comm_level1,1); abort();
       }
     }
 
@@ -4484,42 +4452,7 @@ void free_arrays_truncation0(OpenMXCoreContext *core)
       free(Vpot_Grid_B);
     }
 
-    /* if ( Mixing_switch==7 ) */
-
-    if ( Mixing_switch==7 ){
-
-      int spinmax;
-
-      if      (SpinP_switch==0)  spinmax = 1;
-      else if (SpinP_switch==1)  spinmax = 2;
-      else if (SpinP_switch==3)  spinmax = 3;
-
-      for (m=0; m<List_YOUSO[38]; m++){
-	for (spin=0; spin<spinmax; spin++){
-	  free(ReVKSk[m][spin]);
-	}
-        free(ReVKSk[m]);
-      }
-      free(ReVKSk);
-
-      for (m=0; m<List_YOUSO[38]; m++){
-	for (spin=0; spin<spinmax; spin++){
-	  free(ImVKSk[m][spin]);
-	}
-        free(ImVKSk[m]);
-      }
-      free(ImVKSk);
-
-      for (spin=0; spin<spinmax; spin++){
-	free(Residual_ReVKSk[spin]);
-      }
-      free(Residual_ReVKSk);
-
-      for (spin=0; spin<spinmax; spin++){
-	free(Residual_ImVKSk[spin]);
-      }
-      free(Residual_ImVKSk);
-    }
+    openmx_core_release_potential_history(core);
 
     /* if (ProExpn_VNA==off) */
     if (ProExpn_VNA==0){

@@ -26,6 +26,39 @@ typedef struct {
 int openmx_core_mixing_history(OpenMXCoreContext*, OpenMXMixingHistory **out,
     char *error, size_t error_capacity);
 
+/* Reciprocal-space mixing uses padded FFT rows [slot][spin][pitch] and
+   tightly packed BLAS columns [spin][slot][points]. Only the FFT slots
+   rotate. These views borrow one calculation's storage. */
+typedef struct {
+  double *values, *residuals;
+  size_t slots, spins, pitch, points, first;
+} OpenMXReciprocalPlane;
+typedef struct {
+  OpenMXReciprocalPlane real, imag;
+} OpenMXReciprocalHistory;
+
+/* Inner-loop accessors. A row pointer is valid until the next shift,
+   prepare, release, clear, finish or destruction of the calculation. */
+static inline double *openmx_mix_row(const OpenMXReciprocalPlane *plane, size_t slot, size_t spin)
+{
+  size_t physical=plane->first+slot;
+  if (physical>=plane->slots) physical-=plane->slots;
+  return plane->values+(physical*plane->spins+spin)*plane->pitch;
+}
+static inline double *openmx_mix_residual(const OpenMXReciprocalPlane *plane, size_t slot, size_t spin)
+{
+  return plane->residuals+(spin*plane->slots+slot)*plane->points;
+}
+
+/* Prepare a zeroed RMM-DIISV history for spin modes 0, 1 or 3. The
+   descriptor address is stable across grid changes. A failed prepare
+   preserves the current layout and data. Mutations require exclusive use. */
+int openmx_core_prepare_potential_history(OpenMXCoreContext*, int slots, int spin_mode,
+    int pitch, int points, char *error, size_t error_capacity);
+OpenMXReciprocalHistory *openmx_core_potential_history(OpenMXCoreContext*);
+void openmx_core_release_potential_history(OpenMXCoreContext*);
+void openmx_core_shift_reciprocal_history(OpenMXReciprocalHistory*, int rotate);
+
 typedef enum {
   OPENMX_MIXING_DENSITY_RATIO = 0,
   OPENMX_MIXING_KERKER_POTENTIAL_GAIN = 1

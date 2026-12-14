@@ -1021,52 +1021,6 @@ extern double **Vpot_Grid;
 extern double **Vpot_Grid_B;
 
 /*******************************************************
- double ***ReVKSk;
-  real part of Kohn-Sham effective potentials 
-  on reciprocal grids in the partition B
-  size: ReVKSk[List_YOUSO[38]]
-              [1, 2, or 3]
-              [My_Max_NumGridB]
-  allocation: allocate in truncation.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern double ***ReVKSk;
-
-/*******************************************************
- double ***ImVKSk;
-  imaginary part of Kohn-Sham effective potentials 
-  on reciprocal grids in the partition B
-  size: ImVKSk[List_YOUSO[38]]
-              [1, 2, or 3]
-              [My_Max_NumGridB]
-  allocation: allocate in truncation.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern double ***ImVKSk;
-
-/*******************************************************
- double **Residual_ReVKSk;
-  real part of residual for Kohn-Sham effective potentials 
-  on reciprocal grids in the partition B
-  size: Residual_ReVKSk[1, 2, or 3]
-                       [My_NumGridB_CB*List_YOUSO[38]]
-  allocation: allocate in truncation.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern double **Residual_ReVKSk;
-
-/*******************************************************
- double **Residual_ImVKSk;
-  imaginary part of residual for Kohn-Sham effective potentials 
-  on reciprocal grids in the partition B
-  size: Residual_ImVKSk[1, 2, or 3]
-                       [My_NumGridB_CB*List_YOUSO[38]]
-  allocation: allocate in truncation.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern double **Residual_ImVKSk;
-
-/*******************************************************
  Type_Orbs_Grid ***Orbs_Grid;
   values of basis orbitals on grids
   size: Orbs_Grid[Matomnum+1]

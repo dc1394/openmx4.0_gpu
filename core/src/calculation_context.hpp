@@ -52,6 +52,8 @@ struct OpenMXCoreContext {
   std::unique_ptr<openmx::core::OrbitalOptimization> orbital_optimization;
   std::unique_ptr<OpenMXGridWorkspace,GridWorkspaceDelete> grid;
   std::unique_ptr<openmx::core::OlgCache> olg_cache;
+  std::unique_ptr<double[]> potential_storage;
+  OpenMXReciprocalHistory potential_history{};
   // Fixed-size domain state needs no separate heap/group construction. Keep
   // it alive until all native states borrowing it have drained.
   OpenMXMixingHistory mixing_history{};

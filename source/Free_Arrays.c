@@ -259,42 +259,7 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
       free(Vpot_Grid_B);
     }
 
-    /* if ( Mixing_switch==7 ) */
-
-    if ( Mixing_switch==7 ){
-
-      int spinmax;
-
-      if      (SpinP_switch==0)  spinmax = 1;
-      else if (SpinP_switch==1)  spinmax = 2;
-      else if (SpinP_switch==3)  spinmax = 3;
-
-      for (m=0; m<List_YOUSO[38]; m++){
-	for (spin=0; spin<spinmax; spin++){
-	  free(ReVKSk[m][spin]);
-	}
-        free(ReVKSk[m]);
-      }
-      free(ReVKSk);
-
-      for (m=0; m<List_YOUSO[38]; m++){
-	for (spin=0; spin<spinmax; spin++){
-	  free(ImVKSk[m][spin]);
-	}
-        free(ImVKSk[m]);
-      }
-      free(ImVKSk);
-
-      for (spin=0; spin<spinmax; spin++){
-	free(Residual_ReVKSk[spin]);
-      }
-      free(Residual_ReVKSk);
-
-      for (spin=0; spin<spinmax; spin++){
-	free(Residual_ImVKSk[spin]);
-      }
-      free(Residual_ImVKSk);
-    }
+    openmx_core_release_potential_history(core);
 
     /* if (ProExpn_VNA==off) */
     if (ProExpn_VNA==0){

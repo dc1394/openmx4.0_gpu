@@ -116,6 +116,7 @@ extern "C" void openmx_core_native_resources_clear(OpenMXCoreContext* context) {
     } catch (...) {return;}
     retired.clear();
     context->mixing_history={};
+    openmx_core_release_potential_history(context);
     context->band_energies={};
     context->energy_components={};
     context->thermodynamic_energies={};

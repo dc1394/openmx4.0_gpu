@@ -92,11 +92,6 @@ void seed(MixingVState* state,int iteration,int dimension,double tag){
   for(int i=0;i<state->fast.l38*state->fast.l38;i++)state->fast.A[i]=tag+i*.125;
 }
 void mode(const char* value){check(!openmx_env_set("OPENMX_MIX_FAST",value),"set density-mixing policy");}
-void rotation(){
-  double a=1,b=2,c=3,d=4;double* v[]={&a,&b,&c,&d};double** slots[]={v,v+1,v+2,v+3};
-  MixVKSk_RotateSlots(slots,4);
-  check(slots[0]==v+3 && slots[1]==v && slots[2]==v+1 && slots[3]==v+2,"density history pointer rotation changed");
-}
 void failures(){
   auto first=calculation(),second=calculation();auto* a=Mixing_V_Bind_Resources(first.get());auto* b=Mixing_V_Bind_Resources(second.get());
   List_YOUSO[38]=7;mode("1");check(!preflight(a,4,3,1) && !preflight(b,4,3,1),"fresh preflight became incremental");seed(a,4,3,100);seed(b,4,3,200);
@@ -214,9 +209,9 @@ void scope_and_inverses(){
 
 int main(){try{
   const auto initial=openmx::test::live_allocations();
-  rotation();
   for(int repeat=0;repeat<100;repeat++){
     auto first=calculation(),second=calculation();auto* a=Mixing_V_Bind_Resources(first.get());auto* b=Mixing_V_Bind_Resources(second.get());
+    check(a->potential==openmx_core_potential_history(first.get()) && a->potential!=b->potential,"potential grid crossed calculations");
     check(a!=b && a->resources!=b->resources,"density-mixing contexts share state");
     OpenMXMixingHistory* owned=nullptr;char history_error[256];check(openmx_core_mixing_history(first.get(),&owned,history_error,sizeof(history_error)) && a->history==owned && b->history!=owned,"potential mixing borrowed the wrong shared history");flags(a);flags(b);
     check(!a->fast.valid && a->fast.last_scf_iter==-1 && !a->fast.A,"new Gram cache lost its initial sentinels");

@@ -2,6 +2,7 @@
 #include <openmx_core_native_resources.h>
 #include "allocation_faults.hpp"
 #include <array>
+#include <climits>
 #include <cstring>
 #include <iostream>
 #include <memory>
@@ -40,6 +41,89 @@ void ownership() {
   auto a=calculation(),b=calculation();auto* x=history(a.get());auto* y=history(b.get());
   require(x!=y,"calculations share mixing history");zero(x);zero(y);
   for(int n=1;n<=100;++n) {seed(x,n);check(x,n);zero(y);seed(y,-n);check(x,n);check(y,-n);*y={};}
+}
+void reciprocal() {
+  auto c=calculation();
+  auto* h=openmx_core_potential_history(c.get());
+  char error[128];
+  require(h && !h->real.values && !h->imag.values,"unprepared history is not empty");
+  for(int mode:{0,1,3}) {
+    const size_t spins=mode==3 ? 3 : mode+1;
+    require(openmx_core_prepare_potential_history(c.get(),5,mode,11,7,error,sizeof(error)),error);
+    require(openmx_core_potential_history(c.get())==h,"preparation moved descriptor");
+    for(auto* p:{&h->real,&h->imag}) {
+      require(p->slots==5 && p->spins==spins && p->pitch==11 && p->points==7 && !p->first,
+              "unexpected reciprocal layout");
+      for(size_t slot=0;slot<5;++slot)for(size_t spin=0;spin<spins;++spin) {
+        auto* row=openmx_mix_row(p,slot,spin);
+        auto* residual=openmx_mix_residual(p,slot,spin);
+        require(row==p->values+(slot*spins+spin)*11,"padded FFT row mismatch");
+        require(residual==p->residuals+(spin*5+slot)*7,"BLAS column stride mismatch");
+        for(int k=0;k<11;++k) {
+          require(row[k]==0 && (k>=7 || residual[k]==0),"previous grid leaked into a new history");
+          if(k>=7)row[k]=-1;
+        }
+      }
+    }
+    // Alternate rotations and physical shifts across multiple wraps.
+    openmx::test::fail_allocation_after(0);
+    for(int step=1;step<=24;++step) {
+      for(auto* p:{&h->real,&h->imag})for(size_t spin=0;spin<spins;++spin) {
+        for(int k=0;k<7;++k) {
+          const double tag=step*1000+(p==&h->imag ? 500 : 0)+spin*10+k;
+          openmx_mix_row(p,0,spin)[k]=tag;
+          openmx_mix_residual(p,0,spin)[k]=-tag;
+        }
+      }
+      auto* old=openmx_mix_row(&h->real,0,0);
+      const bool rotate=step%3!=0;
+      openmx_core_shift_reciprocal_history(h,rotate);
+      require(old==openmx_mix_row(&h->real,rotate ? 1 : 0,0),"unexpected rotation");
+      for(auto* p:{&h->real,&h->imag})for(size_t spin=0;spin<spins;++spin) {
+        for(int slot=0;slot<5;++slot) {
+          const int age=slot ? slot-1 : 0;
+          for(int k=0;k<7;++k) {
+            const double tag=step<=age ? 0 : (step-age)*1000+(p==&h->imag ? 500 : 0)+spin*10+k;
+            require(openmx_mix_row(p,slot,spin)[k]==tag,"wrong FFT history after shift");
+            require(openmx_mix_residual(p,slot,spin)[k]==-tag,"wrong residual after shift");
+          }
+          require(openmx_mix_row(p,slot,spin)[7]==-1,"history shift clobbered FFT padding");
+        }
+      }
+    }
+    openmx::test::fail_allocation_after(-1);
+  }
+}
+void reciprocal_lifetime() {
+  auto c=calculation(),other=calculation();
+  char error[128];
+  auto prepare=[&](int n,int spin,int pitch,int points) {
+    return openmx_core_prepare_potential_history(c.get(),n,spin,pitch,points,error,sizeof(error));
+  };
+  const auto before=openmx::test::live_allocations();
+  require(prepare(3,3,7,5),error);
+  auto* h=openmx_core_potential_history(c.get());
+  auto* saved=h->real.values;
+  saved[0]=47;
+  require(!openmx_core_potential_history(other.get())->real.values,"shared potential backing store");
+  require(!prepare(2,0,7,5) && !prepare(3,2,7,5) && !prepare(3,1,2,5) &&
+          !prepare(3,3,0,-1) && !prepare(INT_MAX,3,INT_MAX,0) && *error,"invalid grid accepted");
+  openmx::test::fail_allocation_after(0);
+  require(!prepare(7,1,10,6) && *error,"allocation failure unreported");
+  openmx::test::fail_allocation_after(-1);
+  require(h->real.values==saved && saved[0]==47 && h->real.slots==3,"failed resize lost grid");
+  openmx_core_release_potential_history(c.get());
+  openmx_core_release_potential_history(c.get());
+  require(!h->real.values && !h->imag.residuals && openmx::test::live_allocations()==before,
+          "release left a dangling view or allocation");
+  require(prepare(3,0,0,0),error);
+  openmx_core_shift_reciprocal_history(h,1);
+  openmx_core_native_resources_clear(c.get());
+  require(!openmx_core_potential_history(c.get())->real.values && openmx::test::live_allocations()==before,
+          "empty partition survived clear");
+  require(prepare(5,1,13,9),error);
+  openmx_core_finish(c.get());
+  require(openmx::test::live_allocations()==before,"finish leaked reciprocal history");
 }
 void reuse() {
   auto c=calculation();auto* h=history(c.get());seed(h,7);
@@ -105,6 +189,7 @@ int main(int argc,char** argv) {
     require(argc==2,"expected a history test name");const std::string_view name=argv[1];
     if(name=="ownership")ownership();else if(name=="reuse")reuse();else if(name=="invalid")invalid();
     else if(name=="failures")failures();else if(name=="lifetime")lifetime();else if(name=="concurrent")concurrent();
+    else if(name=="reciprocal")reciprocal();else if(name=="reciprocal-lifetime")reciprocal_lifetime();
     else throw std::runtime_error("unknown mixing history test");
   }catch(const std::exception& e) {openmx::test::fail_allocation_after(-1);std::cerr<<e.what()<<'\n';return 1;}
 }

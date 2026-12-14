@@ -25,7 +25,7 @@ def main():
     library = args.core_library.resolve(strict=True)
     text = (ROOT / 'source/Mixing_V.c').read_text()
     names = ['MixV_Fast_Enabled', 'MixVKSk_Fast_Invalidate', 'MixVKSk_FastResize',
-             'MixVKSk_RotateSlots', 'MixV_Reset', 'Mixing_V_Bind_Resources',
+             'MixV_Reset', 'Mixing_V_Bind_Resources',
              'Inverse', 'Complex_Inverse', 'MixV_ScratchOperation', 'Mixing_V']
     bodies = [function(text, name) for name in names]
     generated = '\n'.join(body[:body.index('{')].rstrip() + ';' for body in bodies)
