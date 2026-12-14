@@ -2,13 +2,12 @@
 #define OPENMX_CORE_DYNAMICS_H
 #include "openmx_core.h"
 #include "../../modules/io/include/openmx/io/geometry_restart.h"
+#include "../../modules/io/include/openmx/io/md_schedule.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Cell matrices retain OpenMX's one-based lattice and Cartesian indices.
-   The pressure knots, in contrast, occupy [0, pressure_count). */
-enum { OPENMX_MAX_PRESSURE_KNOTS = 29 };
+/* Cell matrices retain OpenMX's one-based lattice and Cartesian indices. */
 typedef struct {
   double velocity[4][4];
   double initial_metric[4][4]; /* Wentzcovitch F0, including on restart */
@@ -16,9 +15,7 @@ typedef struct {
   double temperature_tolerance;
   int restriction;
   int log_started;
-  int pressure_count;
-  int pressure_step[OPENMX_MAX_PRESSURE_KNOTS];
-  double pressure[OPENMX_MAX_PRESSURE_KNOTS]; /* Hartree / Bohr^3 */
+  OpenMXIoMDSchedule pressure; /* converted to Hartree / Bohr^3 */
 } OpenMXCellDynamics;
 
 typedef struct {
@@ -42,6 +39,20 @@ double openmx_core_cell_pressure(const OpenMXCellDynamics *cell, int iteration);
    cell. Other values retain the unrestricted tensor. */
 void openmx_core_restrict_cell(int restriction, double driving[4][4]);
 
+typedef enum {
+  OPENMX_TEMP_SCALING, /* NVT: (previous, end], scaling interval resets at each knot */
+  OPENMX_TEMP_RAMP,    /* NVT Langevin and NH: [start, next), no synthetic first point */
+  OPENMX_TEMP_NPT      /* (previous, end], form the interpolation fraction first */
+} OpenMXTemperatureRule;
+
+typedef struct {
+  int active, rescale;
+  double target, retention;
+} OpenMXTemperatureStep;
+
+OpenMXTemperatureStep openmx_core_temperature_step(const OpenMXIoMDSchedule *schedule,
+    int iteration, OpenMXTemperatureRule rule);
+
 /* Per-calculation thermostat, cell and geometry state. */
 typedef struct {
   double temperature;
@@ -60,7 +71,15 @@ typedef struct {
   OpenMXIoGeometryState optimizer;
   int optimization_period;
   int geometry_restart_loaded;
+
+  double time_step_fs;
+  int previous_steps;
+  int initial_velocity_given;
+  OpenMXIoMDSchedule temperature_control;
 } OpenMXDynamicsState;
+
+/* Apply the NPT velocity-scaling rule and publish this step's target. */
+double openmx_core_npt_velocity_scale(OpenMXDynamicsState *state, int iteration);
 
 typedef struct {
   int accelerated;     /* 0: steepest descent, 1: the requested optimizer */

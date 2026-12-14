@@ -618,11 +618,15 @@ int Input_std(char *file, OpenMXCoreContext *core)
     po++;
   }
 
-  input_int("MD.Current.Iter",&MD_Current_Iter,0);
+  input_int("MD.Current.Iter",&dynamics->previous_steps,0);
+  if (dynamics->previous_steps<0 || dynamics->previous_steps>=INT_MAX-1) {
+    if (myid==Host_ID) fprintf(stderr,"Invalid MD.Current.Iter.\n");
+    goto input_failed;
+  }
 
-  input_double("MD.TimeStep",&MD_TimeStep,(double)0.5);
-  if (MD_TimeStep<0.0){
-    printf("MD.TimeStep=%lf should be over 0.\n",MD_TimeStep);
+  input_double("MD.TimeStep",&dynamics->time_step_fs,(double)0.5);
+  if (dynamics->time_step_fs<0.0){
+    printf("MD.TimeStep=%lf should be over 0.\n",dynamics->time_step_fs);
     po++;
   }
 
@@ -653,84 +657,30 @@ int Input_std(char *file, OpenMXCoreContext *core)
     goto input_failed;
   }
 
-  if (MD_switch==2 || MD_switch==9 || MD_switch==11 || MD_switch==14 || MD_switch==15
-      || MD_switch==27 || MD_switch==28 || MD_switch==29 || MD_switch==30){
-
-    if ( (fp=input_find("<MD.TempControl")) != NULL ) {
-
-      if (fscanf(fp,"%i",&TempNum)!=1 || TempNum<1 || TempNum>=30) {
-        if (myid==Host_ID) fprintf(stderr,"Invalid Temp control count (expected 1..29).\n");
-        goto input_failed;
-      }
-
-      /* added by mari */
-      /* added by MIZUHO for NPT-MD */
-
-      if (MD_switch==2 || MD_switch==11 || MD_switch==14 || MD_switch==27 || MD_switch==28 ) {
-
-	/* NVT_VS or NVT_VS2 or NVT_VS4 or NPT_VS_PR or NPT_VS_WV */
-
-	NumScale[0] = 0;
-
-	for (i=1; i<=TempNum; i++){  
-	  fscanf(fp,"%d %d %lf %lf",&NumScale[i],&IntScale[i],
-                                    &TempScale[i],&RatScale[i]);
-	  TempPara[i][1] = NumScale[i];
-	  TempPara[i][2] = TempScale[i];
-	}
-
-        TempPara[0][1] = 0;
-	TempPara[0][2] = TempPara[1][2];
-      }
-
-      /* added by mari */
-      /* added by MIZUHO for NPT-MD */
-      else if (MD_switch==9 || MD_switch==15 || MD_switch==29 || MD_switch==30) {
-
-	/* NVT_NH or NVT_Langevin or NPT_NH_PR or NPT_NH_WV  */
-
-	for (i=1; i<=TempNum; i++){  
-	  fscanf(fp,"%lf %lf",&TempPara[i][1],&TempPara[i][2]);
-	}  
-
-        TempPara[0][1] = 0;
-	TempPara[0][2] = TempPara[1][2];
-      }
-
-      if ( ! input_last("MD.TempControl>") ) {
-	/* format error */
-	printf("Format error for MD.TempControl\n");
-	po++;
-      }
-
-    }
-  }
-
-  /* These fields belong to the new run even when input is read again. */
+  /* Schedule state is local to this input, including when a block is absent. */
   OpenMXCellDynamics *cell=&dynamics->cell;
   *cell=(OpenMXCellDynamics){0};
   dynamics->scan.initialized=0;
-  if ((fp=input_find("<MD.CellPressureControl"))!=NULL) {
-    if (fscanf(fp,"%i",&cell->pressure_count)!=1 ||
-        cell->pressure_count<1 || cell->pressure_count>OPENMX_MAX_PRESSURE_KNOTS) {
-      if (myid==Host_ID) fprintf(stderr,"Invalid Pre control count (expected 1..29).\n");
+  dynamics->temperature_control=(OpenMXIoMDSchedule){0};
+  dynamics->target_temperature=0.0;
+  {
+    char message[160];
+    const int scaling=MD_switch==2 || MD_switch==11 || MD_switch==14 || MD_switch==27 || MD_switch==28;
+    const int thermostat=MD_switch==9 || MD_switch==15 || MD_switch==29 || MD_switch==30;
+    if ((scaling || thermostat) && openmx_io_read_md_schedule(input_keyword_files(),
+        scaling ? OPENMX_IO_MD_VELOCITY_SCALING : OPENMX_IO_MD_THERMOSTAT,
+        &dynamics->temperature_control,message,sizeof(message))<0) {
+      if (myid==Host_ID) fprintf(stderr,"%s",*message ? message : "Cannot read MD.TempControl.\n");
       goto input_failed;
     }
-    for (i=0;i<cell->pressure_count;++i) {
-      double step,pressure;
-      if (fscanf(fp,"%lf %lf",&step,&pressure)!=2 || !isfinite(step) ||
-          step<0 || step>INT_MAX || step!=floor(step) || !isfinite(pressure) ||
-          (i && step<=cell->pressure_step[i-1])) {
-        if (myid==Host_ID) fprintf(stderr,"Invalid MD.CellPressureControl row %d.\n",i+1);
-        goto input_failed;
-      }
-      cell->pressure_step[i]=(int)step;
-      cell->pressure[i]=pressure*0.3398827*0.0001; /* GPa to Hartree/Bohr^3 */
+    if (openmx_io_read_md_schedule(input_keyword_files(),OPENMX_IO_MD_PRESSURE,
+        &cell->pressure,message,sizeof(message))<0) {
+      if (myid==Host_ID) fprintf(stderr,"%s",*message ? message : "Cannot read MD.CellPressureControl.\n");
+      goto input_failed;
     }
-    if ( ! input_last("MD.CellPressureControl>") ) {
-      /* format error */
-      printf("Format error for MD.CellPressureControl\n");
-      po++;
+    for (i=0;i<cell->pressure.count;++i) {
+      double *value=&cell->pressure.points[i].value;
+      *value=*value*0.3398827*0.0001; /* GPa to Hartree/Bohr^3 */
     }
   }
 
@@ -2909,13 +2859,13 @@ int Input_std(char *file, OpenMXCoreContext *core)
              set initial velocities for MD
   ****************************************************/
 
-  MD_Init_Velocity = 0;
+  dynamics->initial_velocity_given = 0;
 
   /* at this moment */
 
   if ( (fp=input_find("<MD.Init.Velocity")) != NULL ) {
 
-    MD_Init_Velocity = 1;
+    dynamics->initial_velocity_given = 1;
 
     for (i=1; i<=atomnum; i++){  
 
@@ -2953,7 +2903,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
 
   if ( (fp=input_find("<MD.Init.Velocity.Prev")) != NULL ) {
 
-    MD_Init_Velocity = 1;
+    dynamics->initial_velocity_given = 1;
 
     for (i=1; i<=atomnum; i++){  
 

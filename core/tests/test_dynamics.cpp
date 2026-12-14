@@ -66,20 +66,61 @@ void cell() {
   require(!values(a.get())->scan.initialized && !values(a.get())->scan.step_percent &&
           values(b.get())->scan.initialized,"scan lifetime");
 }
+void temperature() {
+  auto a=calculation(), b=calculation();
+  auto* state=values(a.get());
+  auto& schedule=state->temperature_control;
+  auto step=[&](int iteration,OpenMXTemperatureRule rule=OPENMX_TEMP_SCALING) {
+    return openmx_core_temperature_step(&schedule,iteration,rule);
+  };
+  require(!step(1).active && !openmx_core_temperature_step(nullptr,1,OPENMX_TEMP_NPT).active,
+          "missing schedule applied");
+  schedule={3,{{2,300,2,0.5},{6,500,3,0.25},{9,200,1,0.75}}};
+  require(!step(0).active && step(1).target==300 && !step(1).rescale,"initial plateau");
+  require(step(2).rescale && step(2).retention==0.5 && step(2).target==300,"first end point");
+  require(step(3).target==350 && !step(3).rescale && step(5).rescale && step(5).target==450,
+          "scaling period did not reset");
+  require(step(6).target==500 && step(6).retention==0.25 && step(7).target==400 &&
+          step(9).rescale && !step(10).active,"falling segment or end");
+  require(!step(1,OPENMX_TEMP_RAMP).active && step(2,OPENMX_TEMP_RAMP).active &&
+          !step(2,OPENMX_TEMP_RAMP).rescale && step(6,OPENMX_TEMP_RAMP).retention==0.75 &&
+          !step(9,OPENMX_TEMP_RAMP).active,"NH or Langevin interval boundaries");
+  require(step(5,OPENMX_TEMP_NPT).target==450,"NPT target");
+  state->temperature=150;
+  state->cell.temperature_tolerance=500;
+  require(openmx_core_npt_velocity_scale(state,1)==std::sqrt(1.5) &&
+          state->target_temperature==300,"initial NPT scaling");
+  require(openmx_core_npt_velocity_scale(state,2)==1.0,"NPT tolerance");
+  state->cell.temperature_tolerance=0;
+  require(openmx_core_npt_velocity_scale(state,3)==1.0 && state->target_temperature==350,
+          "NPT target during non-scaling step");
+  state->temperature=0;
+  require(openmx_core_npt_velocity_scale(state,5)==1.0,"stationary atoms");
+  schedule.points[0].interval=0;
+  require(!step(2).rescale,"zero scaling interval");
+  schedule.count=1;
+  require(!step(2,OPENMX_TEMP_RAMP).active && step(2).active,"single control point");
+  state->previous_steps=12;
+  state->time_step_fs=0.25;
+  state->initial_velocity_given=1;
+  require(values(b.get())->temperature_control.count==0,"schedule shared between calculations");
+  openmx_core_native_resources_clear(a.get());
+  state=values(a.get());
+  require(!state->previous_steps && !state->time_step_fs && !state->initial_velocity_given &&
+          !state->temperature_control.count && !state->temperature_control.points[0].value,
+          "stale MD controls");
+}
 void npt() {
   auto a=calculation(), b=calculation();
   auto* state=values(a.get());
   auto& cell=state->cell;
   require(openmx_core_cell_pressure(&cell,1)==0,"missing pressure is not zero");
-  cell.pressure_count=3;
-  cell.pressure_step[0]=5;cell.pressure[0]=4;
-  cell.pressure_step[1]=9;cell.pressure[1]=12;
-  cell.pressure_step[2]=15;cell.pressure[2]=0;
+  cell.pressure={3,{{5,4,0,0},{9,12,0,0},{15,0,0,0}}};
   require(openmx_core_cell_pressure(&cell,1)==4 && openmx_core_cell_pressure(&cell,5)==4 &&
           openmx_core_cell_pressure(&cell,7)==8 && openmx_core_cell_pressure(&cell,9)==12 &&
           openmx_core_cell_pressure(&cell,10)==10 && openmx_core_cell_pressure(&cell,15)==0 &&
           openmx_core_cell_pressure(&cell,42)==0,"pressure interpolation or bounds");
-  cell.pressure_count=1;
+  cell.pressure.count=1;
   require(openmx_core_cell_pressure(&cell,500)==4,"lost last imposed pressure");
   double force[4][4]={{13},{0,1,2,3},{0,4,5,6},{0,7,8,9}};
   openmx_core_restrict_cell(0,force);
@@ -100,7 +141,7 @@ void npt() {
   openmx_core_native_resources_clear(a.get());
   state=values(a.get());
   require(state->cell.velocity[1][3]==0 && state->cell.initial_metric[2][2]==0 &&
-          !state->cell.log_started && !state->cell.pressure_count && !state->cell.barostat_mass &&
+          !state->cell.log_started && !state->cell.pressure.count && !state->cell.barostat_mass &&
           !state->heat_bath_mass && !state->langevin_friction,"stale NPT or thermostat values");
 }
 void geometry() {
@@ -209,7 +250,7 @@ void concurrent() {
 int main(int argc,char** argv) {
   try {
     require(argc==2,"expected dynamics energy test name");const std::string_view name=argv[1];
-    if(name=="cell")cell();else if(name=="npt")npt();
+    if(name=="temperature")temperature();else if(name=="cell")cell();else if(name=="npt")npt();
     else if(name=="geometry")geometry();else if(name=="ownership")ownership();else if(name=="reuse")reuse();else if(name=="invalid")invalid();
     else if(name=="allocation")allocation();else if(name=="lifetime")lifetime();else if(name=="concurrent")concurrent();
     else throw std::runtime_error("unknown dynamics energy test");

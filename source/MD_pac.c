@@ -146,31 +146,33 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
   if ((MD_switch>=3 && MD_switch<=7) || MD_switch==18)
     geometry=OpenMX_Geometry_Begin(core,mpi_comm_level1,Host_ID,atomnum,G2ID);
 
-  /* Call a subroutine based on MD_switch */
+  /* Lattice scans count from their initial cell. All other methods
+     continue the step number recorded by the preceding run. */
 
+  const int step=iter+dynamics->previous_steps;
   switch (MD_switch) {
-    case  0: NoMD(chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);                    break;
-    case  1: VerletXYZ(md, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);               break;
-    case  2: NVT_VS(md, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);                  break;  /* added by mari */
-    case  3: Steepest_Descent(geometry, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter,1);      break;
+    case  0: NoMD(chemical, dynamics, thermo, energies, components, step); break;
+    case  1: VerletXYZ(md, chemical, dynamics, thermo, energies, components, step); break;
+    case  2: NVT_VS(md, chemical, dynamics, thermo, energies, components, step); break;  /* added by mari */
+    case  3: Steepest_Descent(geometry, chemical, dynamics, thermo, energies, components, step,1); break;
     case  4: case 5: case 6: case 7:
-      Geometry_Opt_DIIS(geometry,chemical,dynamics,thermo,energies,components,iter+MD_Current_Iter,MD_switch);
+      Geometry_Opt_DIIS(geometry,chemical,dynamics,thermo,energies,components,step,MD_switch);
       break;
     case  8:                                                break;  /* not used */
-    case  9: NVT_NH(md, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);                  break;
+    case  9: NVT_NH(md, chemical, dynamics, thermo, energies, components, step); break;
     case 10:                                                break;  /* not used */
-    case 11: NVT_VS2(md, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);                 break;  /* added by Ohwaki */
+    case 11: NVT_VS2(md, chemical, dynamics, thermo, energies, components, step); break;  /* added by Ohwaki */
     case 12: Cell_Scan(chemical, dynamics, thermo, energies, components, iter, OPENMX_SCAN_EVSLC); break;
-    case 14: NVT_VS4(md, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);                 break;  /* added by Ohwaki */
-    case 15: NVT_Langevin(md, dynamics, thermo, iter+MD_Current_Iter);            break;  /* added by Ohwaki */
+    case 14: NVT_VS4(md, chemical, dynamics, thermo, energies, components, step); break;  /* added by Ohwaki */
+    case 15: NVT_Langevin(md, dynamics, thermo, step); break;  /* added by Ohwaki */
     case 16: Cell_Scan(chemical, dynamics, thermo, energies, components, iter, OPENMX_SCAN_DELTA); break;
-    case 17: Cell_Opt_SD(chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter,1);           break;
-    case 18: Cell_Opt_RF(geometry, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);             break;
+    case 17: Cell_Opt_SD(chemical, dynamics, thermo, energies, components, step,1); break;
+    case 18: Cell_Opt_RF(geometry, chemical, dynamics, thermo, energies, components, step); break;
     /* added by MIZUHO for NPT-MD */
-    case 27: NPT_VS_PR(md, dynamics, thermo, iter+MD_Current_Iter);               break;
-    case 28: NPT_VS_WV(md, dynamics, thermo, iter+MD_Current_Iter);               break;
-    case 29: NPT_NH_PR(md, dynamics, thermo, iter+MD_Current_Iter);               break;
-    case 30: NPT_NH_WV(md, dynamics, thermo, iter+MD_Current_Iter);               break;
+    case 27: NPT_VS_PR(md, dynamics, thermo, step); break;
+    case 28: NPT_VS_WV(md, dynamics, thermo, step); break;
+    case 29: NPT_NH_PR(md, dynamics, thermo, step); break;
+    case 30: NPT_NH_WV(md, dynamics, thermo, step); break;
   }
 
   if (md) {
@@ -187,9 +189,8 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
     /* Langevin reports the force on atom 1 after the owners exchange it. */
     if (records==OPENMX_MD_RECORD_LANGEVIN && myid==Host_ID) {
       char fileE[YOUSO10];
-      const int step=iter+MD_Current_Iter;
       sprintf(fileE,"%s%s.ene",filepath,filename);
-      iterout_md(chemical,dynamics,thermo,energies,components,step,MD_TimeStep*(step-1),fileE);
+      iterout_md(chemical,dynamics,thermo,energies,components,step,dynamics->time_step_fs*(step-1),fileE);
     }
   }
 
@@ -197,7 +198,7 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
 
   if (Runtest_flag==0){
 
-    Make_InputFile_with_FinalCoord(dynamics, fname_input,iter+MD_Current_Iter);
+    Make_InputFile_with_FinalCoord(dynamics, fname_input,step);
   }
 
   /*********************************************** 
@@ -277,7 +278,7 @@ void NoMD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamic
 
   if (myid==Host_ID){  
     sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
 }
@@ -289,7 +290,7 @@ void VerletXYZ(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDyn
 {
   int myid;
   MPI_Comm_rank(mpi_comm_level1,&myid);
-  const double dt=41.3411*MD_TimeStep;
+  const double dt=41.3411*dynamics->time_step_fs;
   const double mass_scale=unified_atomic_mass_unit/electron_mass;
   MD_Opt_OK=0;
 
@@ -302,7 +303,7 @@ void VerletXYZ(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDyn
   if (myid==Host_ID) {
     char fileE[YOUSO10];
     sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical,dynamics,thermo,energies,components,iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical,dynamics,thermo,energies,components,iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
   if (iter==1 || iter!=MD_IterNumber) {
@@ -447,7 +448,7 @@ void Steepest_Descent(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotential
   if (myid==Host_ID){  
 
     sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
   /****************************************************
@@ -812,7 +813,7 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
   if (myid==Host_ID){  
 
     sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
   /****************************************************
@@ -1390,7 +1391,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
   if (myid==Host_ID){  
 
     sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
   if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
@@ -1772,7 +1773,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
   if (myid==Host_ID){  
 
     sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
   if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
@@ -2178,7 +2179,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
   if (myid==Host_ID){  
 
     sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
   if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
@@ -2733,7 +2734,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
   if (myid==Host_ID){  
 
     sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
   if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
@@ -3150,7 +3151,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
   if (myid==Host_ID){  
     
     sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   } 
 
   if (MD_Opt_OK!=1 && iter!=MD_IterNumber){
@@ -3482,7 +3483,6 @@ void NVT_VS(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
 
   double dt,dt2,x;
   double Wscale;
-  int i;
   int myid;
   char fileE[YOUSO10];
 
@@ -3490,7 +3490,7 @@ void NVT_VS(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
   MD_Opt_OK = 0;
-  dt = 41.3411*MD_TimeStep;
+  dt = 41.3411*dynamics->time_step_fs;
   dt2 = dt*dt;
   Wscale = unified_atomic_mass_unit/electron_mass;
 
@@ -3516,14 +3516,10 @@ void NVT_VS(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
   /* calculation of temperature (K) */
   dynamics->temperature = thermo->ionic_kinetic/(1.5*kB*(double)atomnum)*eV2Hartree;
   
-  /* calculation of a given temperature (K) */
-  for (i=1; i<=TempNum; i++) {
-    if( (iter>NumScale[i-1]) && (iter<=NumScale[i]) ) {
-      dynamics->target_temperature = TempPara[i-1][2] + (TempPara[i][2] - TempPara[i-1][2])*
-          ((double)iter-(double)TempPara[i-1][1])/((double)TempPara[i][1]-(double)TempPara[i-1][1]);
-    }
-  }
-  
+  const OpenMXTemperatureStep control=openmx_core_temperature_step(
+      &dynamics->temperature_control,iter,OPENMX_TEMP_SCALING);
+  if (control.active) dynamics->target_temperature=control.target;
+
   /****************************************************
    write informatins to *.ene
   ****************************************************/
@@ -3533,7 +3529,7 @@ void NVT_VS(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
     sprintf(fileE,"%s%s.ene",filepath,filename);
 
     /* corrected on 2016/1/19 by ADO */
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
   
   /****************************************************
@@ -3543,25 +3539,9 @@ void NVT_VS(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
   if(iter!=1) {
 
     x = 1.0;
-    for (i=1; i<=TempNum; i++) {
-
-      if( (iter>NumScale[i-1]) && (iter<=NumScale[i]) ) {
-
-        /**************************************************
-         find a scaling parameter, x, when MD step matches
-         at the step where the temperature scaling is made.
-         Otherwise, x = 1.0.
-        **************************************************/
-
-        if((iter-NumScale[i-1])%IntScale[i]==0) {
-
-          dynamics->target_temperature = TempPara[i-1][2] + (TempPara[i][2] - TempPara[i-1][2])*
-               ((double)iter-(double)TempPara[i-1][1])/((double)TempPara[i][1]-(double)TempPara[i-1][1]);
- 
-          x = dynamics->target_temperature + (dynamics->temperature-dynamics->target_temperature)*RatScale[i];
-          x = sqrt(1.5*kB*x/(thermo->ionic_kinetic*eV2Hartree)*(double)atomnum);
-        }
-      }
+    if (control.rescale && thermo->ionic_kinetic>0.0) {
+      x=control.target+(dynamics->temperature-control.target)*control.retention;
+      x=sqrt(1.5*kB*x/(thermo->ionic_kinetic*eV2Hartree)*(double)atomnum);
     }
 
     /* do scaling */
@@ -3626,26 +3606,16 @@ void NVT_Langevin(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynam
   ****************************************************/
 
   double dt,dt2,Wscale;
-  int Mc_AN,Gc_AN,i,j;
+  int Mc_AN,Gc_AN,j;
 
   MD_Opt_OK = 0;
-  dt = 41.3411*MD_TimeStep;
+  dt = 41.3411*dynamics->time_step_fs;
   dt2 = dt*dt;
   Wscale = unified_atomic_mass_unit/electron_mass;
 
-  /* calculation of a given temperature (K) */
-
-  i = 1;
-  do {
-    if ( TempPara[i][1]<=iter && iter<TempPara[i+1][1] ){
-
-      dynamics->target_temperature = TempPara[i][2] + (TempPara[i+1][2] - TempPara[i][2])*
-                 ((double)iter - (double)TempPara[i][1])
-                /((double)TempPara[i+1][1] - (double)TempPara[i][1]);
-
-    }
-    i++;
-  } while (i<=(TempNum-1));
+  const OpenMXTemperatureStep control=openmx_core_temperature_step(
+      &dynamics->temperature_control,iter,OPENMX_TEMP_RAMP);
+  if (control.active) dynamics->target_temperature=control.target;
 
   /****************************************************
    add random forces on Gxyz[17-19]
@@ -3726,7 +3696,7 @@ void NVT_VS2(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynam
 
   double *Atomic_Temp,*Atomic_Ukc,*Atomic_Scale;
 
-  int Mc_AN,Gc_AN,i,j;
+  int Mc_AN,Gc_AN,j;
   int myid;
 
   char fileE[YOUSO10];
@@ -3735,7 +3705,7 @@ void NVT_VS2(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynam
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
   MD_Opt_OK = 0;
-  dt = 41.3411*MD_TimeStep;
+  dt = 41.3411*dynamics->time_step_fs;
   dt2 = dt*dt;
   Wscale = unified_atomic_mass_unit/electron_mass;
 
@@ -3788,7 +3758,7 @@ void NVT_VS2(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynam
   if (myid==Host_ID){  
 
     sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
   /****************************************************
@@ -3802,29 +3772,15 @@ void NVT_VS2(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynam
       Atomic_Scale[Gc_AN] = 1.0;
     }
 
-    for (i=1; i<=TempNum; i++) {
-
-      if( (iter>NumScale[i-1]) && (iter<=NumScale[i]) ) {
-
-        /*************************************************************
-         find a scaling parameter, Atomic_Scale, when MD step matches
-         at the step where the temperature scaling is made.
-         Otherwise, Atomic_Scale = 1.0.
-        *************************************************************/
-
-        if((iter-NumScale[i-1])%IntScale[i]==0) {
-
-          dynamics->target_temperature = TempPara[i-1][2] + (TempPara[i][2] - TempPara[i-1][2])*
-               ((double)iter-(double)TempPara[i-1][1])/((double)TempPara[i][1]-(double)TempPara[i-1][1]);
- 
-          for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
-            Gc_AN = M2G[Mc_AN];
-
-            Atomic_Scale[Gc_AN] = sqrt((dynamics->target_temperature + (Atomic_Temp[Gc_AN]-dynamics->target_temperature)*RatScale[i])/Atomic_Temp[Gc_AN]);
-
-          }
-
-        }
+    const OpenMXTemperatureStep control=openmx_core_temperature_step(
+        &dynamics->temperature_control,iter,OPENMX_TEMP_SCALING);
+    if (control.rescale) {
+      dynamics->target_temperature=control.target;
+      for (Mc_AN=1;Mc_AN<=Matomnum;++Mc_AN) {
+        const int index=M2G[Mc_AN];
+        const double current=Atomic_Temp[index];
+        if (current>0.0)
+          Atomic_Scale[index]=sqrt((control.target+(current-control.target)*control.retention)/current);
       }
     }
 
@@ -3886,7 +3842,7 @@ void NVT_VS4(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynam
   double dt,dt2;
   double Wscale;
 
-  int Mc_AN,Gc_AN,i,j,k;
+  int Mc_AN,Gc_AN,j,k;
   int myid;
 
   char fileE[YOUSO10];
@@ -3895,7 +3851,7 @@ void NVT_VS4(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynam
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
   MD_Opt_OK = 0;
-  dt = 41.3411*MD_TimeStep;
+  dt = 41.3411*dynamics->time_step_fs;
   dt2 = dt*dt;
   Wscale = unified_atomic_mass_unit/electron_mass;
 
@@ -3962,7 +3918,7 @@ void NVT_VS4(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynam
 
   if (myid==Host_ID){
     sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
   }
 
   /****************************************************
@@ -3975,29 +3931,15 @@ void NVT_VS4(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynam
     AtomGr_Scale[k] = 1.0;
   }
 
-    for (i=1; i<=TempNum; i++) {
-
-      if( (iter>NumScale[i-1]) && (iter<=NumScale[i]) ) {
-
-        /*************************************************************
-         find a scaling parameter, Atomic_Scale, when MD step matches
-         at the step where the temperature scaling is made.
-         Otherwise, Atomic_Scale = 1.0.
-        *************************************************************/
-
-        if((iter-NumScale[i-1])%IntScale[i]==0) {
-
-          dynamics->target_temperature = TempPara[i-1][2] + (TempPara[i][2] - TempPara[i-1][2])*
-                     ((double)iter - (double)TempPara[i-1][1])
-                    /((double)TempPara[i][1] - (double)TempPara[i-1][1]);
-
-          for (k=1; k<=num_AtGr; k++){
-
-            AtomGr_Scale[k] = sqrt((dynamics->target_temperature + (Temp_AtGr[k]-dynamics->target_temperature)*RatScale[i])/Temp_AtGr[k]);
-
-          }
-
-        }
+    const OpenMXTemperatureStep control=openmx_core_temperature_step(
+        &dynamics->temperature_control,iter,OPENMX_TEMP_SCALING);
+    if (control.rescale) {
+      dynamics->target_temperature=control.target;
+      for (k=1;k<=num_AtGr;++k) {
+        const int index=k;
+        const double current=Temp_AtGr[index];
+        if (current>0.0)
+          AtomGr_Scale[index]=sqrt((control.target+(current-control.target)*control.retention)/current);
       }
     }
 
@@ -4058,7 +4000,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
 
   ****************************************************/
 
-  int i,myid,NH_switch;
+  int myid;
   double dt,Wscale;
   char fileE[YOUSO10];
 
@@ -4066,25 +4008,12 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
   MD_Opt_OK = 0;
-  dt = 41.3411*MD_TimeStep;
+  dt = 41.3411*dynamics->time_step_fs;
   Wscale = unified_atomic_mass_unit/electron_mass;
 
-  /* find a given temperature by a linear interpolation */
-
-  NH_switch = 0;
-  i = 1;
-  do {
-
-    if ( TempPara[i][1]<=iter && iter<TempPara[i+1][1] ){
-
-      dynamics->target_temperature = TempPara[i][2] + (TempPara[i+1][2] - TempPara[i][2])*
-            ((double)iter-(double)TempPara[i][1])/((double)TempPara[i+1][1]-(double)TempPara[i][1]);
-
-      NH_switch = 1; 
-    }
-
-    i++;
-  } while (NH_switch==0 && i<=(TempNum-1));  
+  const OpenMXTemperatureStep control=openmx_core_temperature_step(
+      &dynamics->temperature_control,iter,OPENMX_TEMP_RAMP);
+  if (control.active) dynamics->target_temperature=control.target;
 
   /****************************************************
                 Velocity Verlet algorithm
@@ -4115,7 +4044,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
     if (myid==Host_ID){  
 
       sprintf(fileE,"%s%s.ene",filepath,filename);
-      iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+      iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
     }
 
     /****************************************************
@@ -4138,7 +4067,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
 
   }
 
-  else if (NH_switch==1) {
+  else if (control.active) {
 
     /*****************************************************
      second step:
@@ -4225,7 +4154,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
     if (myid==Host_ID){  
 
       sprintf(fileE,"%s%s.ene",filepath,filename);
-      iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+      iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
     }
 
     /*****************************************************
@@ -4292,7 +4221,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
     if (myid==Host_ID){
 
       sprintf(fileE,"%s%s.ene",filepath,filename);
-      iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
+      iterout_md(chemical, dynamics, thermo, energies, components, iter,dynamics->time_step_fs*(iter-1),fileE);
     }
 
     /****************************************************
@@ -4323,7 +4252,7 @@ static void Cell_Scan(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsSt
   if (rank==Host_ID) {
     char fileE[2*YOUSO10+8];
     snprintf(fileE,sizeof(fileE),"%s%s.ene",filepath,filename);
-    iterout_md(chemical,dynamics,thermo,energies,components,iter,MD_TimeStep*(iter-1),fileE);
+    iterout_md(chemical,dynamics,thermo,energies,components,iter,dynamics->time_step_fs*(iter-1),fileE);
   }
   if (!openmx_core_cell_scan(&dynamics->scan,mode,iter,tv)) return;
   for (int atom=1;atom<=atomnum;++atom) {
@@ -4338,12 +4267,11 @@ static void Cell_Scan(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsSt
 
 void Calc_Temp_Atoms(OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, int iter)
 {
-  int i,Mc_AN,Gc_AN,j,My_Nr,Nr;
-  double My_Ukc,sum,Wscale,dt,v;
+  int Mc_AN,Gc_AN,j,My_Nr,Nr;
+  double My_Ukc,sum,Wscale;
 
   /* calculation of temperature (K) of the atomic system */
 
-  dt = 41.3411*MD_TimeStep;
   Wscale = unified_atomic_mass_unit/electron_mass;
   thermo->ionic_kinetic = 0.0;
   My_Ukc = 0.0;
@@ -4367,19 +4295,9 @@ void Calc_Temp_Atoms(OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies 
 
   dynamics->temperature = thermo->ionic_kinetic/(0.5*kB*(double)Nr)*eV2Hartree;
 
-  /* for old version */
-  /*
-  Temp = Ukc/(1.5*kB*(double)atomnum)*eV2Hartree;
-  */
-
-  /* calculation of given temperature (K) of the atomic system */
-
-  for (i=1; i<=TempNum; i++) {
-    if( (iter>TempPara[i-1][1]) && (iter<=TempPara[i][1]) ) {
-      dynamics->target_temperature = TempPara[i-1][2] + (TempPara[i][2] - TempPara[i-1][2])*
-          ((double)iter-(double)TempPara[i-1][1])/((double)TempPara[i][1]-(double)TempPara[i-1][1]);
-    }
-  }
+  const OpenMXTemperatureStep control=openmx_core_temperature_step(
+      &dynamics->temperature_control,iter,OPENMX_TEMP_SCALING);
+  if (control.active) dynamics->target_temperature=control.target;
 }
 
 
@@ -5447,7 +5365,7 @@ static void npt_energy(OpenMXDynamicsState *dynamics, const OpenMXThermodynamicE
   const int vs=method==OPENMX_IO_NPT_VS_PR || method==OPENMX_IO_NPT_VS_WV;
   OpenMXCellDynamics *cell=&dynamics->cell;
   const OpenMXIoNptEnergy record={
-    method,iter,vs ? MD_TimeStep : dt,
+    method,iter,vs ? dynamics->time_step_fs : dt,
     vs ? cell->barostat_mass/(unified_atomic_mass_unit/electron_mass) : cell->barostat_mass,
     fabs(volume),dynamics->temperature,
     (getStress(1,1,volume)+getStress(2,2,volume)+getStress(3,3,volume))*29.42*1000/3.0,
@@ -5529,7 +5447,7 @@ void NPT_VS_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  double dt = 41.3411*MD_TimeStep;
+  double dt = 41.3411*dynamics->time_step_fs;
   double Wscale = unified_atomic_mass_unit/electron_mass;
 
   /* Old restart inputs may omit the default mass even for iter>1. */
@@ -5598,26 +5516,7 @@ void NPT_VS_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   // calc kinetic temperature
   dynamics->temperature = 2.0/(3.0*atomnum*(kB/eV2Hartree)) * thermo->ionic_kinetic;
 
-  // calc given temperature and scaling factor
-  double scale = 1.0;
-  for( i=1; i<=TempNum; i++ ){
-    int iter_begin    = TempPara[i-1][1];
-    int iter_end      = TempPara[i][1];
-
-    if( iter_begin<iter && iter<=iter_end ){
-      double x = (double)(iter-iter_begin)/(iter_end-iter_begin);
-      dynamics->target_temperature = TempPara[i-1][2] + (TempPara[i][2] - TempPara[i-1][2])*x;
-      if( iter==1 || (iter-iter_begin) % IntScale[i] ==0 && fabs(dynamics->target_temperature-dynamics->temperature)>dynamics->cell.temperature_tolerance ){
-	double s = RatScale[i];
-	scale = dynamics->temperature<dynamics->target_temperature*1.0e-8 ? 1.0 :
-	  sqrt( (dynamics->target_temperature + (dynamics->temperature-dynamics->target_temperature)*s)/dynamics->temperature );
-      }
-      break;
-    }
-  }
-
-  //  printf("GivenTemp %f Temp %f\n", GivenTemp, Temp );
-
+  const double scale=openmx_core_npt_velocity_scale(dynamics,iter);
   const double GivenPres=openmx_core_cell_pressure(&dynamics->cell,iter);
 
   NPT_Drift(coords,dcoords,dt,Wscale,scale,Wa);
@@ -5773,7 +5672,7 @@ void NPT_VS_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  double dt = 41.3411*MD_TimeStep;
+  double dt = 41.3411*dynamics->time_step_fs;
   double Wscale = unified_atomic_mass_unit/electron_mass;
 
   /* Old restart inputs may omit the default mass even for iter>1. */
@@ -5929,26 +5828,7 @@ void NPT_VS_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   // calc kinetic temperature
   dynamics->temperature = 2.0/(3.0*atomnum*(kB/eV2Hartree)) * thermo->ionic_kinetic;
 
-  // calc given temperature and scaling factor
-  double scale = 1.0;
-  for( i=1; i<=TempNum; i++ ){
-    int iter_begin    = TempPara[i-1][1];
-    int iter_end      = TempPara[i][1];
-
-    if( iter_begin<iter && iter<=iter_end ){
-      double x = (double)(iter-iter_begin)/(iter_end-iter_begin);
-      dynamics->target_temperature = TempPara[i-1][2] + (TempPara[i][2] - TempPara[i-1][2])*x;
-      if( iter==1 || (iter-iter_begin) % IntScale[i] ==0 && fabs(dynamics->target_temperature-dynamics->temperature)>dynamics->cell.temperature_tolerance ){
-	double s = RatScale[i];
-	scale = dynamics->temperature<dynamics->target_temperature*1.0e-8 ? 1.0 :
-	  sqrt( (dynamics->target_temperature + (dynamics->temperature-dynamics->target_temperature)*s)/dynamics->temperature );
-      }
-      break;
-    }
-  }
-
-  //  printf("GivenTemp %f Temp %f\n", GivenTemp, Temp );
-
+  const double scale=openmx_core_npt_velocity_scale(dynamics,iter);
   const double GivenPres=openmx_core_cell_pressure(&dynamics->cell,iter);
 
   NPT_Drift(coords,dcoords,dt,Wscale,scale,Wa);
@@ -6113,7 +5993,7 @@ void NPT_NH_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  double dt = 41.3411*MD_TimeStep;
+  double dt = 41.3411*dynamics->time_step_fs;
   double Wscale = unified_atomic_mass_unit/electron_mass;
 
   /* Old restart inputs may omit the default mass even for iter>1. */
@@ -6181,17 +6061,9 @@ void NPT_NH_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   // calc kinetic temperature
   dynamics->temperature = 2.0/(3.0*atomnum*(kB/eV2Hartree)) * thermo->ionic_kinetic;
 
-  // calc given temperature
-  for( i=1; i<=TempNum; i++ ){
-    int iter_begin    = TempPara[i-1][1];
-    int iter_end      = TempPara[i][1];
-
-    if( iter_begin<iter && iter<=iter_end ){
-      double x = (double)(iter-iter_begin)/(iter_end-iter_begin);
-      dynamics->target_temperature = TempPara[i-1][2] + (TempPara[i][2] - TempPara[i-1][2])*x;
-      break;
-    }
-  }
+  const OpenMXTemperatureStep control=openmx_core_temperature_step(
+      &dynamics->temperature_control,iter,OPENMX_TEMP_NPT);
+  if (control.active) dynamics->target_temperature=control.target;
 
   //---- NH PR Step 7. evolve Nose-Hoover thermostat
 
@@ -6360,7 +6232,7 @@ void NPT_NH_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  double dt = 41.3411*MD_TimeStep;
+  double dt = 41.3411*dynamics->time_step_fs;
   double Wscale = unified_atomic_mass_unit/electron_mass;
 
   /* Old restart inputs may omit the default mass even for iter>1. */
@@ -6516,17 +6388,9 @@ void NPT_NH_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   // calc kinetic temperature
   dynamics->temperature = 2.0/(3.0*atomnum*(kB/eV2Hartree)) * thermo->ionic_kinetic;
 
-  // calc given temperature
-  for( i=1; i<=TempNum; i++ ){
-    int iter_begin    = TempPara[i-1][1];
-    int iter_end      = TempPara[i][1];
-
-    if( iter_begin<iter && iter<=iter_end ){
-      double x = (double)(iter-iter_begin)/(iter_end-iter_begin);
-      dynamics->target_temperature = TempPara[i-1][2] + (TempPara[i][2] - TempPara[i-1][2])*x;
-      break;
-    }
-  }
+  const OpenMXTemperatureStep control=openmx_core_temperature_step(
+      &dynamics->temperature_control,iter,OPENMX_TEMP_NPT);
+  if (control.active) dynamics->target_temperature=control.target;
 
   //---- NH WV Step 7. evolve Nose-Hoover thermostat
   double NH_dzeta = atomnum*(kB/eV2Hartree)*(dynamics->temperature-dynamics->target_temperature)/(dynamics->heat_bath_mass*Wscale);

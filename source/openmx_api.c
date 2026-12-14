@@ -183,7 +183,7 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
     if (Solver!=4 || TRAN_SCF_skip==0){
 
       CompTime[myid][3] += DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core);
-      iterout(dynamics, thermo, MD_iter+MD_Current_Iter,MD_TimeStep*(MD_iter+MD_Current_Iter-1),filepath,filename);
+      iterout(dynamics, thermo, MD_iter+dynamics->previous_steps,dynamics->time_step_fs*(MD_iter+dynamics->previous_steps-1),filepath,filename);
 
       /* MD or geometry optimization */
 
@@ -195,7 +195,7 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
 
     MD_iter++;
 
-  } while(MD_Opt_OK==0 && (MD_iter+MD_Current_Iter)<=MD_IterNumber);
+  } while(MD_Opt_OK==0 && (MD_iter+dynamics->previous_steps)<=MD_IterNumber);
 
   int output_status=EXIT_SUCCESS;
   if ( TRAN_output_hks ) {

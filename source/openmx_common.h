@@ -2283,8 +2283,7 @@ extern double *Number_of_Electrons_Species;
 
 extern double Grid_Origin[4];
 extern double dipole_moment[4][4];
-extern double TempPara[30][3];
-extern double MD_TimeStep,Beta;
+extern double Beta;
 extern double CN_Error,E_Temp,Original_E_Temp,BCR,LNO_Occ_Cutoff,orderN_LNO_Buffer;
 extern double GP,GT,T,Weight,Cell_Volume;
 
@@ -2307,10 +2306,6 @@ extern double orbitalOpt_criterion,MD_Opt_criterion,orbitalOpt_SD_step;
 extern double Restart_Spin_Angle_Theta,Restart_Spin_Angle_Phi;
 extern int MD_OutABC;
 extern double X_Center_Coordinate,Y_Center_Coordinate,Z_Center_Coordinate;
-/* added by mari (May 2004) */
-extern double TempScale[30],RatScale[30];
-extern int IntScale[30],NumScale[30];
-/* added by mari (May 2004) */
 
 /* for VS4 (added by T.Ohwaki) */
 extern int num_AtGr,*AtomGr,*atnum_AtGr;
@@ -2338,8 +2333,8 @@ extern int pop_anal_aow_flag,scf_dclno_threading;
 extern int remake_headfile,OneD_Grid,Ngrid1,Ngrid2,Ngrid3;
 extern int TNumGrid,Kspace_grid1,Kspace_grid2,Kspace_grid3;
 extern int DFTSCF_loop,Ngrid_NormK;
-extern int Mixing_switch,MD_IterNumber,MD_Current_Iter,Av_num,T_switch,IS_switch;
-extern int MD_Init_Velocity,Correct_Position_flag;
+extern int Mixing_switch,MD_IterNumber,Av_num,T_switch,IS_switch;
+extern int Correct_Position_flag;
 extern int rlmax_IS,XC_switch,PCC_switch,SpinP_switch,SpinP_switch_RestartFiles,SpeciesNum,real_SpeciesNum;
 extern int Hub_U_switch,Hub_U_occupation;  /* --- added by MJ */
 extern int SO_switch,MPI_tunedgrid_flag,Voronoi_Charge_flag,Voronoi_OrbM_flag;
@@ -2368,7 +2363,7 @@ extern int Max_Nd,Max_TGN_EH0,CellNN_flag;
 extern int NN_B_AB2CA_S,NN_B_AB2CA_R,NN_B_CA2CB_S,NN_B_CA2CB_R;
 extern int NN_A2B_S,NN_A2B_R,NN_B2C_S,NN_B2C_R,NN_B2D_S,NN_B2D_R;
 extern int List_YOUSO[NYOUSO];
-extern int TempNum,TCpyCell,CpyCell;
+extern int TCpyCell,CpyCell;
 extern int Runtest_flag;
 extern int Num_Mixing_pDM,level_stdout,level_fileout,HS_fileout;
 extern int memoryusage_fileout,monitoring_memory_usage;

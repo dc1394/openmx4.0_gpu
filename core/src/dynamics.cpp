@@ -25,19 +25,66 @@ extern "C" int openmx_core_cell_scan(OpenMXCellScan* scan, OpenMXCellScanMode mo
   return 1;
 }
 
+namespace {
+bool populated(const OpenMXIoMDSchedule& schedule) {
+  return schedule.count>0 && schedule.count<=OPENMX_IO_MAX_MD_POINTS;
+}
+}
+
 extern "C" double openmx_core_cell_pressure(const OpenMXCellDynamics* cell, int iteration)
 {
-  if (!cell || cell->pressure_count<=0 || cell->pressure_count>OPENMX_MAX_PRESSURE_KNOTS) return 0.0;
-  if (iteration<=cell->pressure_step[0]) return cell->pressure[0];
-  for (int i=1;i<cell->pressure_count;++i) {
-    const int end=cell->pressure_step[i];
-    if (iteration<=end) {
-      const double start=cell->pressure_step[i-1];
-      const double x=(iteration-start)/(end-start);
-      return cell->pressure[i-1]+(cell->pressure[i]-cell->pressure[i-1])*x;
+  if (!cell || !populated(cell->pressure)) return 0.0;
+  const auto& schedule=cell->pressure;
+  if (iteration<=schedule.points[0].step) return schedule.points[0].value;
+  for (int i=1;i<schedule.count;++i) {
+    const auto& end=schedule.points[i];
+    if (iteration<=end.step) {
+      const auto& start=schedule.points[i-1];
+      const double x=(iteration-start.step)/(end.step-start.step);
+      return start.value+(end.value-start.value)*x;
     }
   }
-  return cell->pressure[cell->pressure_count-1];
+  return schedule.points[schedule.count-1].value;
+}
+
+extern "C" OpenMXTemperatureStep openmx_core_temperature_step(const OpenMXIoMDSchedule* schedule,
+    int iteration, OpenMXTemperatureRule rule)
+{
+  if (!schedule || !populated(*schedule) || iteration<1) return {};
+  const bool ramp=rule==OPENMX_TEMP_RAMP;
+  if (!ramp && rule!=OPENMX_TEMP_SCALING && rule!=OPENMX_TEMP_NPT) return {};
+  const auto* points=schedule->points;
+  // Scaling and NPT use the first temperature from step zero. The NVT
+  // thermostats are only active inside the explicitly supplied ramp.
+  for (int i=ramp ? 1 : 0;i<schedule->count;++i) {
+    const auto& end=points[i];
+    const double start=i ? points[i-1].step : 0.0;
+    if (ramp ? (iteration<start || iteration>=end.step)
+             : (iteration<=start || iteration>end.step)) continue;
+    const double initial=i ? points[i-1].value : end.value;
+    const double delta=end.value-initial;
+    const double elapsed=iteration-start, length=end.step-start;
+    // NPT formed the fraction before multiplying. Keep both operation
+    // orders to avoid changing the last bit of a thermostat target.
+    const double target=initial+(rule==OPENMX_TEMP_NPT ? delta*(elapsed/length) : delta*elapsed/length);
+    const bool due=!ramp && end.interval>0 && elapsed>=0 && elapsed<=INT_MAX &&
+                   static_cast<int>(elapsed)%end.interval==0;
+    return {1,due,target,end.retention};
+  }
+  return {};
+}
+
+extern "C" double openmx_core_npt_velocity_scale(OpenMXDynamicsState* state, int iteration)
+{
+  if (!state) return 1.0;
+  const auto step=openmx_core_temperature_step(&state->temperature_control,iteration,OPENMX_TEMP_NPT);
+  if (!step.active) return 1.0;
+  state->target_temperature=step.target;
+  const double current=state->temperature;
+  if (iteration!=1 && (!step.rescale ||
+      std::abs(step.target-current)<=state->cell.temperature_tolerance)) return 1.0;
+  if (current<=0.0 || current<step.target*1.0e-8) return 1.0;
+  return std::sqrt((step.target+(current-step.target)*step.retention)/current);
 }
 
 extern "C" void openmx_core_restrict_cell(int restriction, double driving[4][4])

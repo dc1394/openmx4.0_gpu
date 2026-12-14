@@ -121,6 +121,8 @@ void InitV(OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo)
   double ax,ay,az,tmp,Wscale,sum,v,sumPx,sumPy,sumPz,scale;
   int j,Gc_AN,myid,numprocs;
 
+  const double initial_temperature=dynamics->temperature_control.count
+    ? dynamics->temperature_control.points[0].value : 0.0;
   srand(1);
 
   Wscale = unified_atomic_mass_unit/electron_mass;
@@ -138,7 +140,7 @@ void InitV(OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo)
          MD_switch==28 || // NPT_VS_WV
          MD_switch==29 || // NPT_NH_PR
          MD_switch==30 )  // NPT_NH_WV
-       && MD_Init_Velocity==0 ){
+       && dynamics->initial_velocity_given==0 ){
 
     if (myid==Host_ID){
 
@@ -148,7 +150,7 @@ void InitV(OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo)
 
       for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
 
-        v = sqrt(3.0*kB*TempPara[1][2]/(Gxyz[Gc_AN][20]*Wscale*eV2Hartree));
+        v = sqrt(3.0*kB*initial_temperature/(Gxyz[Gc_AN][20]*Wscale*eV2Hartree));
 
 	ax = rnd(1.0);
 	ay = rnd(1.0);
@@ -196,7 +198,7 @@ void InitV(OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo)
     }
   }
 
-  else if (MD_Init_Velocity==0) {
+  else if (dynamics->initial_velocity_given==0) {
 
     for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
       Gxyz[Gc_AN][24] = 0.0;
@@ -227,9 +229,9 @@ void InitV(OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo)
 
   /* calculation of temperature (K) and rescale v */
   dynamics->temperature = thermo->ionic_kinetic/(1.5*kB*(double)atomnum)*eV2Hartree;
-  scale = sqrt(TempPara[1][2]/(dynamics->temperature+1.0e-13));
+  scale = sqrt(initial_temperature/(dynamics->temperature+1.0e-13));
 
-  if (MD_Init_Velocity==0){
+  if (dynamics->initial_velocity_given==0){
 
     for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
       Gxyz[Gc_AN][24] *= scale;

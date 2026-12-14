@@ -37,3 +37,8 @@ add_executable(openmx_io_npt_tests test_npt_energy.cpp)
 target_link_libraries(openmx_io_npt_tests PRIVATE OpenMX::io)
 add_test(NAME io-npt-energy COMMAND openmx_io_npt_tests)
 set_tests_properties(io-npt-energy PROPERTIES LABELS "unit;io" TIMEOUT 30)
+
+add_executable(openmx_io_md_schedule_tests test_md_schedule.cpp)
+target_link_libraries(openmx_io_md_schedule_tests PRIVATE OpenMX::io)
+add_test(NAME io-md-schedule COMMAND openmx_io_md_schedule_tests)
+set_tests_properties(io-md-schedule PROPERTIES LABELS "unit;io" TIMEOUT 30)

@@ -33,9 +33,8 @@ double Udc=0,Ucoh=0;
 double Weight=0,Cell_Volume=1,GP=0,GT=0,Max_Force=0,Total_SpinS=0,BohrR=.529177;
 double tv[4][4]={},coordinates[2][32]={};double* Gxyz[]={coordinates[0],coordinates[1]};
 char filepath[YOUSO10]="./",filename[YOUSO10]="fixture";
-int MD_Init_Velocity=1,TempNum=1;
 int fixed_axes[2][4]={};int* atom_Fixed_XYZ[]={fixed_axes[0],fixed_axes[1]};
-double unified_atomic_mass_unit=2,electron_mass=1,kB=.5,MD_TimeStep=.25,TempPara[30][3]={};
+double unified_atomic_mass_unit=2,electron_mass=1,kB=.5;
 double rnd(double width){return width*(std::rand()/(double)RAND_MAX-.5);}
 
 std::map<std::string,double> nose_input;
@@ -298,8 +297,12 @@ void kinetic_updates(){
   *a={12.25,-1,2.5};*b={-17.25,-2,-3.5};
   auto* components_a=components(first.get());components_a->kinetic=99;
   auto* da=dynamics(first.get());auto* db=dynamics(second.get());
-  MD_switch=1;MD_Init_Velocity=1;fixed_axes[1][2]=1;coordinates[1][20]=2;
-  TempNum=1;TempPara[0][1]=0;TempPara[1][1]=10;TempPara[0][2]=300;TempPara[1][2]=400;
+  MD_switch=1;fixed_axes[1][2]=1;coordinates[1][20]=2;
+  for(auto* owner:{da,db}){
+    owner->initial_velocity_given=1;
+    owner->time_step_fs=.25;
+    owner->temperature_control={2,{{0,300,0,0},{10,400,0,0}}};
+  }
   coordinates[1][24]=.2;coordinates[1][25]=.3;coordinates[1][26]=.4;
   InitV(da,a);equal(a->ionic_kinetic,.4);equal(da->temperature,.4/(1.5*.5)*eV2Hartree);
   equal(b->ionic_kinetic,-2);equal(a->total,12.25);equal(a->pressure_volume,2.5);
@@ -309,7 +312,7 @@ void kinetic_updates(){
   equal(da->target_temperature,350);equal(da->temperature,.4/.5*eV2Hartree);
   equal(a->ionic_kinetic,.4);equal(b->total,-17.25);equal(b->pressure_volume,-3.5);
   equal(components_a->kinetic,99);
-  openmx_core_finish(first.get());a=totals(first.get());da=dynamics(first.get());MD_switch=0;MD_Init_Velocity=0;
+  openmx_core_finish(first.get());a=totals(first.get());da=dynamics(first.get());MD_switch=0;
   InitV(da,a);equal(a->ionic_kinetic,0);equal(a->total,0);equal(a->pressure_volume,0);equal(b->ionic_kinetic,1.6);
   equal(da->temperature,0);equal(da->target_temperature,0);equal(db->target_temperature,400);
   fixed_axes[1][2]=0;

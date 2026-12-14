@@ -83,6 +83,15 @@ C++ からは `openmx/io/keyword_file.hpp`（`openmx::io::KeywordFile`、`Keywor
 `openmx/io/keyword_file.h`（`openmx_io_open`、`openmx_io_int`、`openmx_io_find` など。戻り値の規約は
 元の `input_*` と同じ）を使います。
 
+## 温度・圧力の制御点
+
+`openmx/io/md_schedule.h` の `openmx_io_read_md_schedule` は `MD.TempControl` と
+`MD.CellPressureControl` を読み取ります。速度スケーリングの入力は各点のステップ番号、
+間隔、温度（K）、係数です。熱浴と圧力制御ではステップ番号と温度（K）または圧力（GPa）を指定します。
+制御点は 1〜29 個で、ステップ番号は昇順、速度スケーリングの間隔は正の整数です。
+戻り値は成功時に 1、ブロックがないときに 0、エラー時に −1 です。出力は成功時にだけ更新します。
+圧力の単位変換と指定ステップでの補間は呼び出し側が行います。
+
 ## 構造最適化の再開
 
 `openmx/io/geometry_restart.h` の `openmx_io_read_geometry_state` と
@@ -103,6 +112,7 @@ fs と原子質量単位、Nosé–Hoover（NH）の両値は原子単位です�
 
 - `io-geometry-restart` は 3 形式のバイト列と復元対象、破損した入力で状態が変わらないことを確認します。
 - `io-npt-energy` は NPT の 4 方式でヘッダー、列順、桁数、再開時の追記と書き込み失敗を確認します。
+- `io-md-schedule` は 3 形式の制御点と数値・順序・個数・タグの異常を検査します。
 - `io-legacy`: 凍結した元の `Inputtools.c` との一致（戻り値、値、エラー数、標準出力に出た診断の文面）。
   大文字小文字、タブ区切り、コメント、値のない行、不正な整数・実数・論理値、接尾辞付きの整数、
   ベクトルの不足、CRLF、`fscanf` / `fgets` + `ungetc` によるブロック読み、入れ子とエラー数の引き継ぎ。
