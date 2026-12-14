@@ -77,6 +77,8 @@ int main(int argc, char **argv)
         Ua[1] = u; Us[0] = Ua; Ku = Us; Ea[1] = ecr; Es[0] = Ea; EC = Es;
         memcpy(H_DC, H, sizeof(double)*(size_t)n*n);
         per_call(state, NULL, n, m3, msize2, Ku, EC, H_DC, KU, Cref, koref);
+        /* The previous shape ends with hipBLAS, which disables GEMMul8 size queries. */
+        openmx_gemmul8SetEnabled(1);
         printf("n=%5d m3=%4d GEMMul8 workspace (H*u1, u1^T*C, back transformation): %.1f / %.1f / %.1f MiB\n",
                n, m3, openmx_gemmul8DWorkspaceSize(n, m3, n)/1048576.0,
                openmx_gemmul8DWorkspaceSize(m3, m3, n)/1048576.0,
