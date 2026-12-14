@@ -45,11 +45,11 @@ static void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *c
 static void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0);
 static void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0);
 static void Geometry_Opt_DIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int method);
-static void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimization *options, int diis_iter, int CellOpt_flag, double itv[4][4]);
+static void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXDynamicsState *dynamics, int diis_iter, int CellOpt_flag, double itv[4][4]);
 static void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0);
 static void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0, double dE_da[4][4], double itv[4][4]);
 static void Cell_Scan(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, OpenMXCellScanMode mode);
-static int RestartFiles4GeoOpt(const char *mode, int history);
+static int RestartFiles4GeoOpt(const char *mode, const OpenMXDynamicsState *dynamics);
 static void Output_abc_file(OpenMXThermodynamicEnergies *thermo, int iter);
 static void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int SD_scaling_flag);
 static void Cell_Opt_RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter);
@@ -119,7 +119,7 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
 
   dynamics->geometry_restart_loaded=0;
   if (iter==1 && dynamics->optimization.restart && MD_switch>=3 && MD_switch<=7) {
-    int found=RestartFiles4GeoOpt("read",dynamics->optimization.diis_history);
+    int found=RestartFiles4GeoOpt("read",dynamics);
     MPI_Allreduce(&found,&dynamics->geometry_restart_loaded,1,MPI_INT,MPI_MIN,mpi_comm_level1);
     if (dynamics->geometry_restart_loaded && myid==Host_ID)
       printf("Found restart files for geometry optimization\n");
@@ -183,8 +183,7 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
       memcpy(cell.reciprocal[i],rtv[i+1]+1,3*sizeof(double));
       cell.origin[i]=Grid_Origin[i+1];
     }
-    const OpenMXMDHistory history={Cell_Gxyz,His_Gxyz,GxyzHistoryIn,
-                                   Extrapolated_Charge_History,dynamics->optimization.diis_history+1};
+    const OpenMXMDHistory history={Cell_Gxyz,dynamics->history.charge,dynamics->history.positions};
     Correct_Position_flag=OpenMX_MD_Finish(md,records,&cell,&history);
     /* Langevin reports the force on atom 1 after the owners exchange it. */
     if (records==OPENMX_MD_RECORD_LANGEVIN && myid==Host_ID) {
@@ -210,7 +209,7 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
   ***********************************************/
 
   if ( MD_switch==3 || MD_switch==4 || MD_switch==5 || MD_switch==6 || MD_switch==7 ){
-    RestartFiles4GeoOpt("write",dynamics->optimization.diis_history);
+    RestartFiles4GeoOpt("write",dynamics);
   }
 
   MPI_Bcast(&dynamics->converged, 1, MPI_INT, Host_ID, mpi_comm_level1);
@@ -1127,31 +1126,37 @@ void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *
 }
 
 
-static void Update_Cell_Opt_History(int count, int vectors, const double gradient[4][4])
+static void Update_Atomic_History(const OpenMXDynamicsState *dynamics, int count)
 {
+  openmx_core_shift_geometry(dynamics->history,count);
 #pragma omp parallel for schedule(static) if(atomnum>=128)
   for (int atom=1; atom<=atomnum; ++atom) {
-    for (int step=count-2; step>=0; --step) {
-      memcpy(GxyzHistoryIn[step+1][atom]+1,GxyzHistoryIn[step][atom]+1,3*sizeof(double));
-      memcpy(GxyzHistoryR[step+1][atom]+1,GxyzHistoryR[step][atom]+1,3*sizeof(double));
-    }
-    memcpy(GxyzHistoryIn[0][atom]+1,Cell_Gxyz[atom]+1,3*sizeof(double));
+    memcpy(openmx_history_site(dynamics->history.positions,0,atom)+1,Gxyz[atom]+1,3*sizeof(double));
+    double *residual=openmx_history_site(dynamics->history.residuals,0,atom);
+    for (int k=1; k<=3; ++k)
+      residual[k]=atom_Fixed_XYZ[atom][k]==0 ? Gxyz[atom][16+k] : 0.0;
+  }
+}
+
+static void Update_Cell_Opt_History(const OpenMXDynamicsState *dynamics, int count, int vectors,
+                                    const double gradient[4][4])
+{
+  openmx_core_shift_geometry(dynamics->history,count);
+#pragma omp parallel for schedule(static) if(atomnum>=128)
+  for (int atom=1; atom<=atomnum; ++atom) {
+    memcpy(openmx_history_site(dynamics->history.positions,0,atom)+1,Cell_Gxyz[atom]+1,3*sizeof(double));
     for (int i=1; i<=3; ++i) {
       double sum=0.0;
       if (atom_Fixed_XYZ[atom][i]!=1)
         for (int j=1; j<=3; ++j) sum+=Gxyz[atom][16+j]*tv[i][j];
-      Gxyz[atom][13+i]=GxyzHistoryR[0][atom][i]=sum;
+      Gxyz[atom][13+i]=openmx_history_site(dynamics->history.residuals,0,atom)[i]=sum;
     }
   }
 
   for (int v=1; v<=vectors; ++v) {
     const int site=atomnum+v;
-    for (int step=count-2; step>=0; --step) {
-      memcpy(GxyzHistoryIn[step+1][site]+1,GxyzHistoryIn[step][site]+1,3*sizeof(double));
-      memcpy(GxyzHistoryR[step+1][site]+1,GxyzHistoryR[step][site]+1,3*sizeof(double));
-    }
-    memcpy(GxyzHistoryIn[0][site]+1,tv[v]+1,3*sizeof(double));
-    memcpy(GxyzHistoryR[0][site]+1,gradient[v]+1,3*sizeof(double));
+    memcpy(openmx_history_site(dynamics->history.positions,0,site)+1,tv[v]+1,3*sizeof(double));
+    memcpy(openmx_history_site(dynamics->history.residuals,0,site)+1,gradient[v]+1,3*sizeof(double));
   }
 }
 
@@ -1203,7 +1208,7 @@ void Cell_Opt_RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *ch
   diis_iter=iter<dynamics->optimization.diis_history ? iter : dynamics->optimization.diis_history;
   if (!step.accelerated) {
     Cell_Opt_SD(chemical,dynamics,thermo,energies,components,iter,step.reuse_scaling);
-    Update_Cell_Opt_History(diis_iter,3,dE_da);
+    Update_Cell_Opt_History(dynamics,diis_iter,3,dE_da);
   } else if (cellopt_switch>=5 && cellopt_switch<=7) {
     RFC5(geometry,chemical,dynamics,thermo,energies,components,step.local_iteration,iter,dE_da,itv);
   } else {
@@ -1227,17 +1232,7 @@ static void Geometry_Opt_DIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalP
   if (!step.accelerated) {
     Steepest_Descent(geometry,chemical,dynamics,thermo,energies,components,iter,step.reuse_scaling);
     const int count=iter<dynamics->optimization.diis_history ? iter : dynamics->optimization.diis_history;
-#pragma omp parallel for schedule(static) if(atomnum>=128)
-    for (int atom=1; atom<=atomnum; ++atom) {
-      for (int h=count-2; h>=0; --h) {
-        memcpy(GxyzHistoryIn[h+1][atom]+1,GxyzHistoryIn[h][atom]+1,3*sizeof(double));
-        memcpy(GxyzHistoryR[h+1][atom]+1,GxyzHistoryR[h][atom]+1,3*sizeof(double));
-      }
-      for (int k=1; k<=3; ++k) {
-        GxyzHistoryIn[0][atom][k]=Gxyz[atom][k];
-        GxyzHistoryR[0][atom][k]=atom_Fixed_XYZ[atom][k]==0 ? Gxyz[atom][16+k] : 0.0;
-      }
-    }
+    Update_Atomic_History(dynamics,count);
   } else {
     const int local=step.local_iteration;
     switch (method) {
@@ -1282,32 +1277,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
   else   
     diis_iter = dynamics->optimization.diis_history;
 
-  /* shift one */
-
-  for (i=(diis_iter-2); 0<=i; i--) {
-    for (iatom=1; iatom<=atomnum; iatom++) {
-      for (k=1; k<=3; k++) {
-	GxyzHistoryIn[i+1][iatom][k] = GxyzHistoryIn[i][iatom][k];
-	GxyzHistoryR[i+1][iatom][k]  = GxyzHistoryR[i][iatom][k];
-      }
-    }
-  }
-
-  /* add GxyzHistoryIn and GxyzHisotryR */
-
-  for (iatom=1; iatom<=atomnum; iatom++)   {
-
-    for (k=1;k<=3;k++) {
-      if (atom_Fixed_XYZ[iatom][k]==0){
-	GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	GxyzHistoryR[0][iatom][k]  = Gxyz[iatom][16+k];
-      }
-      else{
-	GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	GxyzHistoryR[0][iatom][k]  = 0.0;
-      }
-    }
-  }
+  Update_Atomic_History(dynamics,diis_iter);
 
   if (myid!=Host_ID)   goto Last_Bcast; 
 
@@ -1333,7 +1303,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
     printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, dynamics->optimization.force_tolerance);
   }
 
-  OpenMX_Geometry_Prepare_DIIS(geometry,GxyzHistoryR,atomnum,diis_iter,&A,&B);
+  OpenMX_Geometry_Prepare_DIIS(geometry,dynamics->history.residuals,atomnum,diis_iter,&A,&B);
 
   if (2<=level_stdout){
     printf("<%s>  DIIS matrix\n",func_name);
@@ -1410,7 +1380,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
       for (j=1; j<=3; j++) {
 	if (atom_Fixed_XYZ[iatom][j]==0){
 	  for (i=0; i<diis_iter; i++) {
-	    Gxyz[iatom][j] += GxyzHistoryR[i][iatom][j]*B[i];
+	    Gxyz[iatom][j] += openmx_history_site(dynamics->history.residuals,i,iatom)[j]*B[i];
 	  }
 	}
       }
@@ -1451,7 +1421,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
     for (iatom=1;iatom<=atomnum;iatom++) {
       for (j=1;j<=3;j++) {
 	for (i=0; i<diis_iter; i++) {
-	  Gxyz[iatom][j] += GxyzHistoryIn[i][iatom][j]*B[i]; 
+	  Gxyz[iatom][j] += openmx_history_site(dynamics->history.positions,i,iatom)[j]*B[i];
 	}
       }
     }
@@ -1464,7 +1434,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
     for (iatom=1; iatom<=atomnum; iatom++) {
       for (j=1; j<=3; j++) {
 
-        diff = fabs(Gxyz[iatom][j] - GxyzHistoryIn[0][iatom][j]);
+        diff = fabs(Gxyz[iatom][j] - openmx_history_site(dynamics->history.positions,0,iatom)[j]);
         if (Max_Step<diff) Max_Step = diff;
       }
     }
@@ -1474,8 +1444,8 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
       for (iatom=1; iatom<=atomnum; iatom++) {
 	for (j=1; j<=3; j++) {
 
-	  diff = Gxyz[iatom][j] - GxyzHistoryIn[0][iatom][j];
-	  Gxyz[iatom][j] = GxyzHistoryIn[0][iatom][j] + diff/Max_Step*Criterion_Max_Step;
+	  diff = Gxyz[iatom][j] - openmx_history_site(dynamics->history.positions,0,iatom)[j];
+	  Gxyz[iatom][j] = openmx_history_site(dynamics->history.positions,0,iatom)[j] + diff/Max_Step*Criterion_Max_Step;
 	}
       }
     }
@@ -1485,7 +1455,7 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
     for (iatom=1; iatom<=atomnum; iatom++) {
       for (j=1; j<=3; j++) {
 
-        diff = fabs(Gxyz[iatom][j] - GxyzHistoryIn[0][iatom][j]);
+        diff = fabs(Gxyz[iatom][j] - openmx_history_site(dynamics->history.positions,0,iatom)[j]);
         if (Max_Step<diff) Max_Step = diff;
       }
     }
@@ -1653,41 +1623,16 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
   else   
     diis_iter = dynamics->optimization.diis_history;
 
-  /* shift one */
-
-  for (i=(diis_iter-2); 0<=i; i--) {
-    for (iatom=1; iatom<=atomnum; iatom++) {
-      for (k=1; k<=3; k++) {
-	GxyzHistoryIn[i+1][iatom][k] = GxyzHistoryIn[i][iatom][k];
-	GxyzHistoryR[i+1][iatom][k]  = GxyzHistoryR[i][iatom][k];
-      }
-    }
-  }
-
-  /* add GxyzHistoryIn and GxyzHisotryR */
-
-  for (iatom=1; iatom<=atomnum; iatom++)   {
-
-    for (k=1;k<=3;k++) {
-      if (atom_Fixed_XYZ[iatom][k]==0){
-	GxyzHistoryIn[0][iatom][k] =  Gxyz[iatom][k];
-	GxyzHistoryR[0][iatom][k]  =  Gxyz[iatom][16+k];
-      }
-      else{
-	GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	GxyzHistoryR[0][iatom][k]  = 0.0;
-      }
-    }
-  }
+  Update_Atomic_History(dynamics,diis_iter);
 
   /* set the initial approximate Hessian */
 
   if (iter%30==1){
 
     if (iter0<dynamics->optimization.diis_history)
-      Estimate_Initial_Hessian(geometry, &dynamics->optimization, iter0-1,0,itv);
+      Estimate_Initial_Hessian(geometry, dynamics, iter0-1,0,itv);
     else   
-      Estimate_Initial_Hessian(geometry, &dynamics->optimization, dynamics->optimization.diis_history-1,0,itv);
+      Estimate_Initial_Hessian(geometry, dynamics, dynamics->optimization.diis_history-1,0,itv);
   }
 
   if (myid!=Host_ID) goto Last_Bcast; 
@@ -1714,7 +1659,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
     printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, dynamics->optimization.force_tolerance);
   }
 
-  OpenMX_Geometry_Prepare_DIIS(geometry,GxyzHistoryR,atomnum,diis_iter,&A,&B);
+  OpenMX_Geometry_Prepare_DIIS(geometry,dynamics->history.residuals,atomnum,diis_iter,&A,&B);
 
   if (2<=level_stdout){
     printf("<%s>  DIIS matrix\n",func_name);
@@ -1792,7 +1737,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
       for (j=1; j<=3; j++) {
 	if (atom_Fixed_XYZ[iatom][j]==0){
 	  for (i=0; i<diis_iter; i++) {
-	    Gxyz[iatom][j] += GxyzHistoryR[i][iatom][j]*B[i];
+	    Gxyz[iatom][j] += openmx_history_site(dynamics->history.residuals,i,iatom)[j]*B[i];
 	  }
 	}
       }
@@ -1811,12 +1756,12 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
      update an approximate Hessian matrix 
    
      H_k = H_{k-1} + y*y^t/(s^t*y) - H_{k-1}*s * s^t * H_{k-1}^t /(s^t * H_{k-1} * s)
-     y = GxyzHistoryR[0][iatom][k]  - GxyzHistoryR[1][iatom][k]
-     s = GxyzHistoryIn[0][iatom][k] - GxyzHistoryIn[1][iatom][k]
+     y = current gradient - previous gradient
+     s = current position - previous position
     *********************************************************************************/
 
     if (iter!=1)
-      OpenMX_Geometry_BFGS(geometry,Hessian,GxyzHistoryIn,GxyzHistoryR,atomnum,OPENMX_GEOMETRY_RF_HESSIAN);
+      OpenMX_Geometry_BFGS(geometry,Hessian,dynamics->history.positions,dynamics->history.residuals,atomnum,OPENMX_GEOMETRY_RF_HESSIAN);
 
     /*
     if (myid==Host_ID){  
@@ -1875,7 +1820,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
       for (j=1;j<=3;j++) {
 
 	for (i=0; i<diis_iter; i++) {
-	  Gxyz[iatom][j] += GxyzHistoryIn[i][iatom][j]*B[i]; 
+	  Gxyz[iatom][j] += openmx_history_site(dynamics->history.positions,i,iatom)[j]*B[i];
 	}
 
 	/* a quasi Newton method */ 
@@ -1894,7 +1839,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
     for (iatom=1; iatom<=atomnum; iatom++) {
       for (j=1; j<=3; j++) {
 
-        diff = fabs(Gxyz[iatom][j] - GxyzHistoryIn[0][iatom][j]);
+        diff = fabs(Gxyz[iatom][j] - openmx_history_site(dynamics->history.positions,0,iatom)[j]);
         if (Max_Step<diff) Max_Step = diff;
       }
     }
@@ -1904,8 +1849,8 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
       for (iatom=1; iatom<=atomnum; iatom++) {
 	for (j=1; j<=3; j++) {
 
-	  diff = Gxyz[iatom][j] - GxyzHistoryIn[0][iatom][j];
-	  Gxyz[iatom][j] = GxyzHistoryIn[0][iatom][j] + diff/Max_Step*Criterion_Max_Step;
+	  diff = Gxyz[iatom][j] - openmx_history_site(dynamics->history.positions,0,iatom)[j];
+	  Gxyz[iatom][j] = openmx_history_site(dynamics->history.positions,0,iatom)[j] + diff/Max_Step*Criterion_Max_Step;
 	}
       }
     }
@@ -1915,7 +1860,7 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
     for (iatom=1; iatom<=atomnum; iatom++) {
       for (j=1; j<=3; j++) {
 
-        diff = fabs(Gxyz[iatom][j] - GxyzHistoryIn[0][iatom][j]);
+        diff = fabs(Gxyz[iatom][j] - openmx_history_site(dynamics->history.positions,0,iatom)[j]);
         if (Max_Step<diff) Max_Step = diff;
       }
     }
@@ -2088,16 +2033,16 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
   else   
     diis_iter = dynamics->optimization.diis_history;
 
-  Update_Cell_Opt_History(diis_iter,nvecs,dE_da);
+  Update_Cell_Opt_History(dynamics,diis_iter,nvecs,dE_da);
 
   /* set the initial approximate Hessian */
 
   if (iter==1){
 
     if (iter0<dynamics->optimization.diis_history)
-      Estimate_Initial_Hessian(geometry, &dynamics->optimization, iter0-1,1,itv);
+      Estimate_Initial_Hessian(geometry, dynamics, iter0-1,1,itv);
     else
-      Estimate_Initial_Hessian(geometry, &dynamics->optimization, dynamics->optimization.diis_history-1,1,itv);
+      Estimate_Initial_Hessian(geometry, dynamics, dynamics->optimization.diis_history-1,1,itv);
   }
 
   if (myid!=Host_ID) goto Last_Bcast;
@@ -2121,7 +2066,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
     printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, dynamics->optimization.force_tolerance);
   }
 
-  OpenMX_Geometry_Prepare_DIIS(geometry,GxyzHistoryR,atomnum+nvecs,diis_iter,&A,&B);
+  OpenMX_Geometry_Prepare_DIIS(geometry,dynamics->history.residuals,atomnum+nvecs,diis_iter,&A,&B);
 
   if (2<=level_stdout && myid==0){
     printf("<%s>  DIIS matrix\n",func_name);
@@ -2206,7 +2151,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
     for (iatom=1; iatom<=atomnum; iatom++) {
       for (j=1; j<=3; j++) {
 	for (i=0; i<diis_iter; i++) {
-	  Gxyz[iatom][j] += GxyzHistoryR[i][iatom][j]*B[i];
+	  Gxyz[iatom][j] += openmx_history_site(dynamics->history.residuals,i,iatom)[j]*B[i];
 	}
       }
     }
@@ -2216,7 +2161,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
     for (icell=1; icell<=nvecs; icell++) {
       for (j=1; j<=3; j++) {
 	for (i=0; i<diis_iter; i++) {
-	  Gxyz[atomnum+icell][j] += GxyzHistoryR[i][atomnum+icell][j]*B[i];
+	  Gxyz[atomnum+icell][j] += openmx_history_site(dynamics->history.residuals,i,atomnum+icell)[j]*B[i];
 	}
       }
     }
@@ -2237,12 +2182,12 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
      update an approximate Hessian matrix 
    
      H_k = H_{k-1} + y*y^t/(s^t*y) - H_{k-1}*s * s^t * H_{k-1}^t /(s^t * H_{k-1} * s)
-     y = GxyzHistoryR[0][iatom][k]  - GxyzHistoryR[1][iatom][k]
-     s = GxyzHistoryIn[0][iatom][k] - GxyzHistoryIn[1][iatom][k]
+     y = current gradient - previous gradient
+     s = current position - previous position
     *********************************************************************************/
 
     if (iter!=1)
-      OpenMX_Geometry_BFGS(geometry,Hessian,GxyzHistoryIn,GxyzHistoryR,atomnum+nvecs,OPENMX_GEOMETRY_RF_HESSIAN);
+      OpenMX_Geometry_BFGS(geometry,Hessian,dynamics->history.positions,dynamics->history.residuals,atomnum+nvecs,OPENMX_GEOMETRY_RF_HESSIAN);
 
     /* taking account of constraints for lattice vectors */
 
@@ -2336,7 +2281,7 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
       for (int j=1; j<=3; ++j) {
         double mixed=0.0;
         for (int step=0; step<diis_iter; ++step)
-          mixed+=GxyzHistoryIn[step][site][j]*B[step];
+          mixed+=openmx_history_site(dynamics->history.positions,step,site)[j]*B[step];
         Cell_Gxyz[site][j]=mixed+Hessian[0][3*(site-1)+j];
       }
     }
@@ -2625,17 +2570,6 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
   else   
     diis_iter = dynamics->optimization.diis_history;
 
-  /* shift one */
-
-  for (i=(diis_iter-2); 0<=i; i--) {
-    for (iatom=1; iatom<=atomnum; iatom++) {
-      for (k=1; k<=3; k++) {
-	GxyzHistoryIn[i+1][iatom][k] = GxyzHistoryIn[i][iatom][k];
-	GxyzHistoryR[i+1][iatom][k]  = GxyzHistoryR[i][iatom][k];
-      }
-    }
-  }
-
   /* Max of force */
 
   force_Max=0.0;
@@ -2654,21 +2588,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
     printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, dynamics->optimization.force_tolerance);
   }
 
-  /* add GxyzHistoryIn and GxyzHisotryR */
-
-  for (iatom=1; iatom<=atomnum; iatom++)   {
-
-    for (k=1;k<=3;k++) {
-      if (atom_Fixed_XYZ[iatom][k]==0){
-	GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	GxyzHistoryR[0][iatom][k]  = Gxyz[iatom][16+k];
-      }
-      else{
-	GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	GxyzHistoryR[0][iatom][k]  = 0.0;
-      }
-    }
-  }
+  Update_Atomic_History(dynamics,diis_iter);
 
   if (myid!=Host_ID)  goto Last_Bcast; 
 
@@ -2676,7 +2596,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
 
   /* allocation of arrays */
 
-  OpenMX_Geometry_Prepare_DIIS(geometry,GxyzHistoryR,atomnum,diis_iter,&A,&B);
+  OpenMX_Geometry_Prepare_DIIS(geometry,dynamics->history.residuals,atomnum,diis_iter,&A,&B);
 
   if (2<=level_stdout){
     printf("<%s>  DIIS matrix\n",func_name);
@@ -2753,7 +2673,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
       for (j=1; j<=3; j++) {
 	if (atom_Fixed_XYZ[iatom][j]==0){
 	  for (i=0; i<diis_iter; i++) {
-	    Gxyz[iatom][j] += GxyzHistoryR[i][iatom][j]*B[i];
+	    Gxyz[iatom][j] += openmx_history_site(dynamics->history.residuals,i,iatom)[j]*B[i];
 	  }
 	}
       }
@@ -2771,8 +2691,8 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
     /************************************************************
      update an approximate inverse of Hessian matrix 
 
-     y = GxyzHistoryR[0][iatom][k]  - GxyzHistoryR[1][iatom][k]
-     s = GxyzHistoryIn[0][iatom][k] - GxyzHistoryIn[1][iatom][k]
+     y = current gradient - previous gradient
+     s = current position - previous position
     ************************************************************/
 
     if (iter==1){
@@ -2785,7 +2705,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
     }
 
     else {
-      OpenMX_Geometry_BFGS(geometry,InvHessian,GxyzHistoryIn,GxyzHistoryR,atomnum,
+      OpenMX_Geometry_BFGS(geometry,InvHessian,dynamics->history.positions,dynamics->history.residuals,atomnum,
                           OPENMX_GEOMETRY_INVERSE_HESSIAN);
     }
 
@@ -2810,7 +2730,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
       for (j=1; j<=3; j++) {
 
 	for (i=0; i<diis_iter; i++) {
-	  Gxyz[iatom][j] += GxyzHistoryIn[i][iatom][j]*B[i]; 
+	  Gxyz[iatom][j] += openmx_history_site(dynamics->history.positions,i,iatom)[j]*B[i];
 	}
 
 	/* a quasi Newton method */ 
@@ -2829,7 +2749,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
     for (iatom=1; iatom<=atomnum; iatom++) {
       for (j=1; j<=3; j++) {
 
-        diff = fabs(Gxyz[iatom][j] - GxyzHistoryIn[0][iatom][j]);
+        diff = fabs(Gxyz[iatom][j] - openmx_history_site(dynamics->history.positions,0,iatom)[j]);
         if (Max_Step<diff) Max_Step = diff;
       }
     }
@@ -2839,8 +2759,8 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
       for (iatom=1; iatom<=atomnum; iatom++) {
 	for (j=1; j<=3; j++) {
 
-	  diff = Gxyz[iatom][j] - GxyzHistoryIn[0][iatom][j];
-	  Gxyz[iatom][j] = GxyzHistoryIn[0][iatom][j] + diff/Max_Step*Criterion_Max_Step;
+	  diff = Gxyz[iatom][j] - openmx_history_site(dynamics->history.positions,0,iatom)[j];
+	  Gxyz[iatom][j] = openmx_history_site(dynamics->history.positions,0,iatom)[j] + diff/Max_Step*Criterion_Max_Step;
 	}
       }
     }
@@ -2850,7 +2770,7 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
     for (iatom=1; iatom<=atomnum; iatom++) {
       for (j=1; j<=3; j++) {
 
-        diff = fabs(Gxyz[iatom][j] - GxyzHistoryIn[0][iatom][j]);
+        diff = fabs(Gxyz[iatom][j] - openmx_history_site(dynamics->history.positions,0,iatom)[j]);
         if (Max_Step<diff) Max_Step = diff;
       }
     }
@@ -3028,38 +2948,13 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
   else   
     diis_iter = dynamics->optimization.diis_history;
 
-  /* shift one */
-
-  for (i=(diis_iter-2); 0<=i; i--) {
-    for (iatom=1; iatom<=atomnum; iatom++) {
-      for (k=1; k<=3; k++) {
-	GxyzHistoryIn[i+1][iatom][k] = GxyzHistoryIn[i][iatom][k];
-	GxyzHistoryR[i+1][iatom][k]  = GxyzHistoryR[i][iatom][k];
-      }
-    }
-  }
-
-  /* add GxyzHistoryIn and GxyzHisotryR */
-
-  for (iatom=1; iatom<=atomnum; iatom++)   {
-
-    for (k=1; k<=3; k++) {
-      if (atom_Fixed_XYZ[iatom][k]==0){
-	GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	GxyzHistoryR[0][iatom][k]  = Gxyz[iatom][16+k];
-      }
-      else{
-	GxyzHistoryIn[0][iatom][k] = Gxyz[iatom][k];
-	GxyzHistoryR[0][iatom][k]  = 0.0;
-      }
-    }
-  }
+  Update_Atomic_History(dynamics,diis_iter);
 
   /* set the initial approximate Hessian */
 
   if (iter==1){
     dynamics->optimizer.ef_scale = 2.0;
-    Estimate_Initial_Hessian(geometry, &dynamics->optimization, diis_iter,0,itv);
+    Estimate_Initial_Hessian(geometry, dynamics, diis_iter,0,itv);
   }
   
   if (myid!=Host_ID)   goto Last_Bcast; 
@@ -3093,7 +2988,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
     printf("<%s>  Criterion      (Hartree/Bohr) = %15.12f\n", func_name, dynamics->optimization.force_tolerance);
   }
 
-  OpenMX_Geometry_Prepare_DIIS(geometry,GxyzHistoryR,atomnum,diis_iter,&A,&B);
+  OpenMX_Geometry_Prepare_DIIS(geometry,dynamics->history.residuals,atomnum,diis_iter,&A,&B);
 
   if (2<=level_stdout){
     printf("<%s>  DIIS matrix\n",func_name);
@@ -3170,7 +3065,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
       for (j=1; j<=3; j++) {
 	if (atom_Fixed_XYZ[iatom][j]==0){
 	  for (i=0; i<diis_iter; i++) {
-	    Gxyz[iatom][j] += GxyzHistoryR[i][iatom][j]*B[i];
+	    Gxyz[iatom][j] += openmx_history_site(dynamics->history.residuals,i,iatom)[j]*B[i];
 	  }
 	}
       }
@@ -3203,12 +3098,12 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
       update an approximate Hessian matrix
 
       H_k = H_{k-1} + y*y^t/(s^t*y) - H_{k-1}*s * s^t * H_{k-1}^t /(s^t * H_{k-1} * s)
-      y = GxyzHistoryR[0][iatom][k]  - GxyzHistoryR[1][iatom][k]
-      s = GxyzHistoryIn[0][iatom][k] - GxyzHistoryIn[1][iatom][k]
+     y = current gradient - previous gradient
+     s = current position - previous position
     ***********************************************************************************/
 
     if (iter!=1)
-      OpenMX_Geometry_BFGS(geometry,Hessian,GxyzHistoryIn,GxyzHistoryR,atomnum,OPENMX_GEOMETRY_EF_HESSIAN);
+      OpenMX_Geometry_BFGS(geometry,Hessian,dynamics->history.positions,dynamics->history.residuals,atomnum,OPENMX_GEOMETRY_EF_HESSIAN);
 
     const double min_eigenvalue=atomnum<=4 ? 0.10 : 0.005;
     OpenMX_Geometry_EF_Step(geometry,Hessian,min_eigenvalue,scf_eigen_lib_flag==GPUSOLVER,level_stdout);
@@ -3237,7 +3132,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
 	/* DIIS coordinate */
 
 	for (i=0; i<diis_iter; i++) {
-	  Gxyz[iatom][j] += GxyzHistoryIn[i][iatom][j]*B[i]; 
+	  Gxyz[iatom][j] += openmx_history_site(dynamics->history.positions,i,iatom)[j]*B[i];
 	}
 
 
@@ -3257,7 +3152,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
     for (iatom=1; iatom<=atomnum; iatom++) {
       for (j=1; j<=3; j++) {
 
-        diff = fabs(Gxyz[iatom][j] - GxyzHistoryIn[0][iatom][j]);
+        diff = fabs(Gxyz[iatom][j] - openmx_history_site(dynamics->history.positions,0,iatom)[j]);
         if (Max_Step<diff) Max_Step = diff;
       }
     }
@@ -3267,8 +3162,8 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
       for (iatom=1; iatom<=atomnum; iatom++) {
 	for (j=1; j<=3; j++) {
 
-	  diff = Gxyz[iatom][j] - GxyzHistoryIn[0][iatom][j];
-	  Gxyz[iatom][j] = GxyzHistoryIn[0][iatom][j] + diff/Max_Step*Criterion_Max_Step;
+	  diff = Gxyz[iatom][j] - openmx_history_site(dynamics->history.positions,0,iatom)[j];
+	  Gxyz[iatom][j] = openmx_history_site(dynamics->history.positions,0,iatom)[j] + diff/Max_Step*Criterion_Max_Step;
 	}
       }
     }
@@ -3278,7 +3173,7 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
     for (iatom=1; iatom<=atomnum; iatom++) {
       for (j=1; j<=3; j++) {
 
-        diff = fabs(Gxyz[iatom][j] - GxyzHistoryIn[0][iatom][j]);
+        diff = fabs(Gxyz[iatom][j] - openmx_history_site(dynamics->history.positions,0,iatom)[j]);
         if (Max_Step<diff) Max_Step = diff;
       }
     }
@@ -4303,9 +4198,10 @@ void Calc_Temp_Atoms(OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies 
 
 
 
-int RestartFiles4GeoOpt(const char *mode, int history)
+int RestartFiles4GeoOpt(const char *mode, const OpenMXDynamicsState *dynamics)
 {
-  int i,j,num;
+  int i;
+  const OpenMXCoordinateHistory history=dynamics->history;
   int success_flag;
   int numprocs,myid;
   char file_name[YOUSO10];
@@ -4324,23 +4220,13 @@ int RestartFiles4GeoOpt(const char *mode, int history)
 
       if ( (fp = fopen(file_name,"wb")) != NULL ){
 
-	num = history + 1;
-      
-	for(i=0; i<num; i++) {
-	  for(j=0; j<(atomnum+1); j++) {
-	    fwrite(GxyzHistoryIn[i][j], sizeof(double), 4, fp);
-	  }
-	}
-
-	for(i=0; i<num; i++) {
-	  for(j=0; j<(atomnum+1); j++) {
-	    fwrite(GxyzHistoryR[i][j], sizeof(double), 4, fp);
-	  }
-	}
-
-	for(i=0; i<Extrapolated_Charge_History; i++) {
-	  fwrite(His_Gxyz[i], sizeof(double), atomnum*3, fp);
-	}
+	/* The native file omits the three cell-vector slots. */
+	const size_t length=4*((size_t)atomnum+1);
+	for (i=0; i<history.positions.count; ++i)
+	  fwrite(openmx_history_frame(history.positions,i),sizeof(double),length,fp);
+	for (i=0; i<history.residuals.count; ++i)
+	  fwrite(openmx_history_frame(history.residuals,i),sizeof(double),length,fp);
+	fwrite(history.charge.data,sizeof(double),history.charge.stride*history.charge.count,fp);
 
 	/* Geometry_Opt_DIIS_EF */
 	if (MD_switch==4){
@@ -4394,23 +4280,13 @@ int RestartFiles4GeoOpt(const char *mode, int history)
 
     if ((fp = fopen(file_name,"rb")) != NULL){
 
-      num = history + 1;
-      
-      for(i=0; i<num; i++) {
-	for(j=0; j<(atomnum+1); j++) {
-	  fread(GxyzHistoryIn[i][j], sizeof(double), 4, fp);
-	}
-      }
-
-      for(i=0; i<num; i++) {
-	for(j=0; j<(atomnum+1); j++) {
-	  fread(GxyzHistoryR[i][j], sizeof(double), 4, fp);
-	}
-      }
-
-      for(i=0; i<Extrapolated_Charge_History; i++) {
-	fread(His_Gxyz[i], sizeof(double), atomnum*3, fp);
-      }
+      /* The native file omits the three cell-vector slots. */
+      const size_t length=4*((size_t)atomnum+1);
+      for (i=0; i<history.positions.count; ++i)
+        fread(openmx_history_frame(history.positions,i),sizeof(double),length,fp);
+      for (i=0; i<history.residuals.count; ++i)
+        fread(openmx_history_frame(history.residuals,i),sizeof(double),length,fp);
+      fread(history.charge.data,sizeof(double),history.charge.stride*history.charge.count,fp);
 
       /* Geometry_Opt_DIIS_EF */
       if (MD_switch==4){
@@ -4561,7 +4437,7 @@ void Output_abc_file(OpenMXThermodynamicEnergies *thermo, int iter)
 }
 
 
-void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimization *options, int diis_iter, int CellOpt_flag, double itv[4][4])
+void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXDynamicsState *dynamics, int diis_iter, int CellOpt_flag, double itv[4][4])
 {
   int myid;
 
@@ -4573,7 +4449,7 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimiz
                the identity matrix 
   *******************************************/
 
-  if (options->initial_hessian==0){
+  if (dynamics->optimization.initial_hessian==0){
     if (myid!=Host_ID) return;
     const int n=3*atomnum+(CellOpt_flag==1 ? 9 : 0);
 #pragma omp parallel for schedule(static) if(n>=256)
@@ -4592,7 +4468,7 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimiz
       J. Mol. Str. (Theochem) 398-399, 55 (1997).
   **************************************************************/
 
-  else if (options->initial_hessian==1){
+  else if (dynamics->optimization.initial_hessian==1){
     const OpenMXSchlegelModel model={
       .local_atoms=Matomnum,
       .local_to_global=M2G,
@@ -4635,7 +4511,7 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimiz
     an approximate Hessian by force fitting
   *******************************************/
 
-  else if (options->initial_hessian==2){
+  else if (dynamics->optimization.initial_hessian==2){
 
     int Gc_AN,Mc_AN,i,j,p,Rn;
     int wsp1,wsp2,m1,m2;
@@ -4871,8 +4747,8 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimiz
 
     /* allocation of arrays */
 
-    GLJ = (double***)malloc(sizeof(double**)*(options->diis_history+1));
-    for (p=0; p<(options->diis_history+1); p++){
+    GLJ = (double***)malloc(sizeof(double**)*(dynamics->optimization.diis_history+1));
+    for (p=0; p<(dynamics->optimization.diis_history+1); p++){
       GLJ[p] = (double**)malloc(sizeof(double*)*(Matomnum+1));
       for (Mc_AN=0; Mc_AN<=Matomnum; Mc_AN++){
 	GLJ[p][Mc_AN] = (double*)malloc(sizeof(double)*4);
@@ -4972,9 +4848,9 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimiz
 	    Gh_AN = natn[Gc_AN][h_AN];
 	    Rn = ncn[Gc_AN][h_AN];
 
-            d[1] = GxyzHistoryIn[p][Gc_AN][1] - GxyzHistoryIn[p][Gh_AN][1] - atv[Rn][1];
-            d[2] = GxyzHistoryIn[p][Gc_AN][2] - GxyzHistoryIn[p][Gh_AN][2] - atv[Rn][2];
-            d[3] = GxyzHistoryIn[p][Gc_AN][3] - GxyzHistoryIn[p][Gh_AN][3] - atv[Rn][3];
+            d[1] = openmx_history_site(dynamics->history.positions,p,Gc_AN)[1] - openmx_history_site(dynamics->history.positions,p,Gh_AN)[1] - atv[Rn][1];
+            d[2] = openmx_history_site(dynamics->history.positions,p,Gc_AN)[2] - openmx_history_site(dynamics->history.positions,p,Gh_AN)[2] - atv[Rn][2];
+            d[3] = openmx_history_site(dynamics->history.positions,p,Gc_AN)[3] - openmx_history_site(dynamics->history.positions,p,Gh_AN)[3] - atv[Rn][3];
 	    r = sqrt(d[1]*d[1]+d[2]*d[2]+d[3]*d[3]);
 
 	    g[1] = d[1]/r;
@@ -4997,9 +4873,9 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimiz
 	    GLJ[p][Mc_AN][3] += g[3]*df_dr;
 	  }
 
-	  dgx = GLJ[p][Mc_AN][1] - GxyzHistoryR[p][Gc_AN][1];
-	  dgy = GLJ[p][Mc_AN][2] - GxyzHistoryR[p][Gc_AN][2];
-	  dgz = GLJ[p][Mc_AN][3] - GxyzHistoryR[p][Gc_AN][3];
+	  dgx = GLJ[p][Mc_AN][1] - openmx_history_site(dynamics->history.residuals,p,Gc_AN)[1];
+	  dgy = GLJ[p][Mc_AN][2] - openmx_history_site(dynamics->history.residuals,p,Gc_AN)[2];
+	  dgz = GLJ[p][Mc_AN][3] - openmx_history_site(dynamics->history.residuals,p,Gc_AN)[3];
       
 	  My_Q += 0.5*(dgx*dgx+dgy*dgy+dgz*dgz);  
 
@@ -5044,9 +4920,9 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimiz
 	    Gh_AN = natn[Gc_AN][h_AN];
 	    Rn = ncn[Gc_AN][h_AN];
 
-            d[1] = GxyzHistoryIn[p][Gc_AN][1] - GxyzHistoryIn[p][Gh_AN][1] - atv[Rn][1];
-            d[2] = GxyzHistoryIn[p][Gc_AN][2] - GxyzHistoryIn[p][Gh_AN][2] - atv[Rn][2];
-            d[3] = GxyzHistoryIn[p][Gc_AN][3] - GxyzHistoryIn[p][Gh_AN][3] - atv[Rn][3];
+            d[1] = openmx_history_site(dynamics->history.positions,p,Gc_AN)[1] - openmx_history_site(dynamics->history.positions,p,Gh_AN)[1] - atv[Rn][1];
+            d[2] = openmx_history_site(dynamics->history.positions,p,Gc_AN)[2] - openmx_history_site(dynamics->history.positions,p,Gh_AN)[2] - atv[Rn][2];
+            d[3] = openmx_history_site(dynamics->history.positions,p,Gc_AN)[3] - openmx_history_site(dynamics->history.positions,p,Gh_AN)[3] - atv[Rn][3];
 	    r = sqrt(d[1]*d[1]+d[2]*d[2]+d[3]*d[3]);
 
 	    g[1] = d[1]/r;
@@ -5073,9 +4949,9 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimiz
 	    dg_dsig[2] = g[2]*d2f_dsigdr;
 	    dg_dsig[3] = g[3]*d2f_dsigdr;
 
-  	    dgx = GLJ[p][Mc_AN][1] - GxyzHistoryR[p][Gc_AN][1];
-	    dgy = GLJ[p][Mc_AN][2] - GxyzHistoryR[p][Gc_AN][2];
-	    dgz = GLJ[p][Mc_AN][3] - GxyzHistoryR[p][Gc_AN][3];
+            dgx = GLJ[p][Mc_AN][1] - openmx_history_site(dynamics->history.residuals,p,Gc_AN)[1];
+	    dgy = GLJ[p][Mc_AN][2] - openmx_history_site(dynamics->history.residuals,p,Gc_AN)[2];
+	    dgz = GLJ[p][Mc_AN][3] - openmx_history_site(dynamics->history.residuals,p,Gc_AN)[3];
 
 	    dQ_dep[Mc_AN][h_AN]  += dgx*dg_dep[1] + dgy*dg_dep[2] + dgz*dg_dep[3];
 	    dQ_dsig[Mc_AN][h_AN] += dgx*dg_dsig[1] + dgy*dg_dsig[2] + dgz*dg_dsig[3];
@@ -5089,7 +4965,7 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimiz
 
 	  /*
           printf("DDD1 p=%2d Gc_AN=%2d %15.12f %15.12f\n",
-                       p,Gc_AN,GLJ[p][Mc_AN][1],GxyzHistoryR[p][Gc_AN][1]);
+                       p,Gc_AN,GLJ[p][Mc_AN][1],openmx_history_site(dynamics->history.residuals,p,Gc_AN)[1]);
 	  */
 
 	} /* Mc_AN */
@@ -5226,7 +5102,7 @@ void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXIoOptimiz
 
     /* freeing of arrays */
 
-    for (p=0; p<(options->diis_history+1); p++){
+    for (p=0; p<(dynamics->optimization.diis_history+1); p++){
       for (Mc_AN=0; Mc_AN<=Matomnum; Mc_AN++){
 	free(GLJ[p][Mc_AN]);
       }

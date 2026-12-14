@@ -615,8 +615,6 @@ int Input_std(char *file, OpenMXCoreContext *core)
       if (myid==Host_ID) fprintf(stderr,"%serrors in the inputfile\n",message);
       goto input_failed;
     }
-    /* The legacy coordinate allocation and release still use this extent. */
-    M_GDIIS_HISTORY=dynamics->optimization.diis_history;
     if (MD_switch==16 && dynamics->optimization.max_iterations!=7) {
       if (myid==Host_ID) fprintf(stderr,"MD.maxIter must be 7 for the delta-factor calculation.\n");
       goto input_failed;
@@ -1313,8 +1311,9 @@ int Input_std(char *file, OpenMXCoreContext *core)
   input_int("scf.Mixing.StartPulay",&Pulay_SCF,6); 
   Pulay_SCF_original = Pulay_SCF;
   input_int("scf.Mixing.EveryPulay",&EveryPulay_SCF,1);
-  input_int("scf.ExtCharge.History",&Extrapolated_Charge_History,3);
-  if (Extrapolated_Charge_History<1 || Extrapolated_Charge_History>INT_MAX-3) goto input_failed;
+  int charge_depth;
+  input_int("scf.ExtCharge.History",&charge_depth,3);
+  if (charge_depth<1 || charge_depth>INT_MAX-3) goto input_failed;
   
   if (Pulay_SCF<4 && Mixing_switch==1){
     if (myid==Host_ID){
@@ -5032,17 +5031,14 @@ int Input_std(char *file, OpenMXCoreContext *core)
 
   if (Solver!=4 && dynamics->optimization.restart!=1) Set_In_First_Cell();
 
-  /****************************************************
-                 Gxyz -> His_Gxyz[0]
-  ****************************************************/
-
-  k = 0;
-  for (i=1; i<=atomnum; i++){
-    His_Gxyz[0][k] = Gxyz[i][1]; k++;       
-    His_Gxyz[0][k] = Gxyz[i][2]; k++;       
-    His_Gxyz[0][k] = Gxyz[i][3]; k++;       
+  if (!openmx_core_prepare_coordinate_history(core,atomnum,dynamics->optimization.diis_history,
+                                               charge_depth,dynamics_error,sizeof(dynamics_error))) {
+    if (myid==Host_ID) fprintf(stderr,"OpenMX coordinate history: %s\n",dynamics_error);
+    goto input_failed;
   }
-  
+  for (i=1; i<=atomnum; ++i)
+    memcpy(dynamics->history.charge.data+3*(size_t)(i-1),Gxyz[i]+1,3*sizeof(double));
+
   /****************************************************
           generate Monkhorst-Pack k-points 
   ****************************************************/

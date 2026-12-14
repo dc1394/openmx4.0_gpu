@@ -365,33 +365,6 @@ extern int *OrbPol_flag ;          /* --- added by MJ and TO  */
 *******************************************************/
 extern double **Gxyz;
 
-/********************************************************
- double ***GxyzHistoryIn;
-  History of atomic global coordinates
-  size GxyzHistoryIn[M_GDIIS_HISTORY+1][atomnum+4][4];
-  allocation: call as Allocate_Arrays(1) in Input_std.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern double ***GxyzHistoryIn;
-
-/********************************************************
- double ***GxyzHistoryR;
-  History of residual global coordinates
-  size GxyzHistoryR[M_GDIIS_HISTORY+1][atomnum+4][4];
-  allocation: call as Allocate_Arrays(1) in Input_std.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern double ***GxyzHistoryR;
-
-/********************************************************
- double **His_Gxyz;
-  history of atomic global coordinates for charge extrapolation
-  size His_Gxyz[Extrapolated_Charge_History][3*atomnum];
-  allocation: call as Allocate_Arrays(1) in Input_std.c
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern double **His_Gxyz;
-
 /*******************************************************
  int **atom_Fixed_XYZ;
   atomic global coordinates, =0 relax, =1 fix position
@@ -2373,8 +2346,6 @@ extern int orbitalOpt_SCF,orbitalOpt_MD,orbitalOpt_per_MDIter;
 extern int orbitalOpt_History,orbitalOpt_StartPulay,OrbOpt_OptMethod;
 extern int orbitalOpt_Force_Skip;
 extern int NOHS_L,NOHS_C,ProExpn_VNA,BufferL_ProVNA;
-extern int M_GDIIS_HISTORY;
-extern int Extrapolated_Charge_History;
 extern int FT_files_save,FT_files_read;
 extern int NEB_Num_Images,neb_type_switch;
 extern double NEB_Spring_Const;
@@ -2795,7 +2766,7 @@ double deri_dampingF(double rcut, double r);
 void xyz2spherical(double x, double y, double z,
                    double xo, double yo, double zo,
                    double S_coordinate[3]);
-int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double *****CntH, double *etime, const OpenMXElectronicViews *electronic);
+int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double *****CntH, double *etime, const OpenMXElectronicViews *electronic, OpenMXHistoryFrames charge);
 void FT_PAO(OpenMXCoreContext *core, int device);
 void FT_NLP(OpenMXCoreContext *core, int device);
 void FT_ProExpn_VNA(OpenMXCoreContext *core, int device);

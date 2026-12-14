@@ -3,6 +3,7 @@
 
 #include "mpi.h"
 #include "openmx_core.h"
+#include "../core/include/openmx_core_coordinate_history.h"
 
 typedef struct OpenMXGeometryOpt OpenMXGeometryOpt;
 
@@ -28,7 +29,7 @@ void OpenMX_Geometry_Schlegel(OpenMXGeometryOpt *, double **hessian,
     const OpenMXSchlegelModel *, const double (*cell)[4], const double (*inverse_cell)[4]);
 
 /* Normalized residual Gram matrix with the DIIS constraint row and column. */
-void OpenMX_Geometry_Prepare_DIIS(OpenMXGeometryOpt *, double ***residual, int sites,
+void OpenMX_Geometry_Prepare_DIIS(OpenMXGeometryOpt *, OpenMXHistoryFrames residual, int sites,
     int count, double **matrix, double **weights);
 int OpenMX_Geometry_Solve_DIIS(OpenMXGeometryOpt *, int count, double *matrix, double *weights);
 
@@ -39,7 +40,7 @@ typedef enum {
 } OpenMXGeometryUpdate;
 
 void OpenMX_Geometry_BFGS(OpenMXGeometryOpt *, double **hessian,
-    double ***positions, double ***gradients, int sites, OpenMXGeometryUpdate update);
+    OpenMXHistoryFrames positions, OpenMXHistoryFrames gradients, int sites, OpenMXGeometryUpdate update);
 /* Apply the inverse Hessian to xyz[][1:3], writing to its scratch row 0. */
 void OpenMX_Geometry_Apply_Inverse(OpenMXGeometryOpt *, double **inverse, double **xyz);
 

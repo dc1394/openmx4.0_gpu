@@ -36,9 +36,12 @@ static void check(OpenMXCoreContext *core, int rank, int peers,
                   OpenMXMDRecords kind, int phase)
 {
   enum { atoms=145, width=40 };
-  double xyz[atoms+1][width], fractions[atoms+1][4], charge[3*atoms];
-  double frames[atoms+1][4];
-  double *xyz_rows[atoms+1], *frac_rows[atoms+1], *frame_rows[atoms+1];
+  double xyz[atoms+1][width], fractions[atoms+1][4];
+  char error[128];
+  assert(openmx_core_prepare_coordinate_history(core,atoms,1,1,error,sizeof(error)));
+  const OpenMXCoordinateHistory frames=openmx_core_coordinate_history(core);
+  double *charge=frames.charge.data;
+  double *xyz_rows[atoms+1], *frac_rows[atoms+1];
   int owners[atoms+1], local[atoms+1], fixed[atoms+1][4], *fixed_rows[atoms+1];
   int owned=0;
   const double lengths[]={8,16,32}, origin[]={0.5,-1.0,1.25};
@@ -54,21 +57,18 @@ static void check(OpenMXCoreContext *core, int rank, int peers,
     if (owner) local[++owned]=g;
     xyz_rows[g]=xyz[g];
     frac_rows[g]=fractions[g];
-    frame_rows[g]=frames[g];
     fixed_rows[g]=fixed[g];
     for (int c=0; c<width; ++c) xyz[g][c]=owner ? field(g,c) : -99.0;
     for (int d=0; d<3; ++d) {
       const double x=position(g,d)*lengths[d]+origin[d];
       if (owner) xyz[g][d+1]=x;
       fixed[g][d+1]=(g+d)%7==0;
-      frames[g][d+1]=x+0.0625;
+      openmx_history_site(frames.positions,0,g)[d+1]=x+0.0625;
       charge[3*(g-1)+d]=x-0.125;
     }
   }
   const OpenMXMDAtoms input={atoms,owned,owners,local,xyz_rows,fixed_rows};
-  double *charge_frames[]={charge};
-  double **geometry_frames[]={frame_rows};
-  const OpenMXMDHistory history={frac_rows,charge_frames,geometry_frames,1,1};
+  const OpenMXMDHistory history={frac_rows,frames.charge,frames.positions};
   OpenMXMD *md=OpenMX_MD_Begin(core,MPI_COMM_WORLD,&input,0,0);
   if (kind==OPENMX_MD_RECORD_VERLET) {
     const OpenMXMDStep kick={OPENMX_MD_VERLET_KICK,0.25,0.0,0.0};
@@ -82,7 +82,7 @@ static void check(OpenMXCoreContext *core, int rank, int peers,
       const double shift=f<0.0 ? 3.0 : f>1.0 ? -2.0 : 0.0;
       const double x=(f+shift)*lengths[d]+origin[d];
       assert(xyz[g][d+1]==x);
-      assert(frames[g][d+1]==x+0.0625);
+      assert(openmx_history_site(frames.positions,0,g)[d+1]==x+0.0625);
       assert(charge[3*(g-1)+d]==x-0.125);
       if (owners[g]==rank) assert(fractions[g][d+1]==f+shift);
     }

@@ -104,7 +104,7 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
   int i,j,k,ii,l,L,n,ct_AN,h_AN,wan,al,tno,Cwan,Nc;
   int tno0,tno1,tno2,Mc_AN,Gc_AN,Gh_AN,Hwan,m,so,s1,s2;
   int q_AN,Gq_AN,Qwan,Lmax,spe,ns,nc,spin,fan;
-  int num,n2,wanA,wanB,Gi,MAnum,Mh_AN,NO1;
+  int n2,wanA,wanB,Gi,MAnum,Mh_AN,NO1;
   int Anum,p,vsize,NUM;
   int numprocs,myid,ID;
   int a,b,c; /* S.Ryee */
@@ -1082,30 +1082,6 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
   }
   free(Gxyz);
 
-  num = M_GDIIS_HISTORY + 1;
-
-  for(i=0; i<num; i++) {
-    for(j=0; j<(atomnum+4); j++) {
-      free(GxyzHistoryIn[i][j]);
-    }
-    free(GxyzHistoryIn[i]);
-  }
-  free(GxyzHistoryIn);
-
-  for(i=0; i<num; i++) {
-    for(j=0; j<(atomnum+4); j++) {
-      free(GxyzHistoryR[i][j]);
-    }
-    free(GxyzHistoryR[i]);
-  }
-  free(GxyzHistoryR);
-
-  num = Extrapolated_Charge_History;
-
-  for(i=0; i<num; i++) {
-    free(His_Gxyz[i]);
-  }
-  free(His_Gxyz);
 
   for(i=0; i<=atomnum; i++){
     free(atom_Fixed_XYZ[i]);

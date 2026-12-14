@@ -3,6 +3,62 @@
 #include <cstdio>
 #include <climits>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <utility>
+
+extern "C" int openmx_core_prepare_coordinate_history(OpenMXCoreContext* core, int atoms,
+    int diis_depth, int charge_depth, char* error, size_t capacity)
+{
+  auto fail=[&](const char* reason) {
+    if (error && capacity) std::snprintf(error,capacity,"%s",reason);
+    return 0;
+  };
+  if (!core || atoms<1 || atoms>INT_MAX-4 || diis_depth<1 || diis_depth>19 ||
+      charge_depth<1 || charge_depth>INT_MAX-3) return fail("invalid coordinate history dimensions");
+
+  // Check before forming products, including on 32-bit hosts. All offsets
+  // fit in a ptrdiff_t even when expressed as bytes.
+  constexpr std::size_t limit=std::numeric_limits<std::ptrdiff_t>::max()/sizeof(double);
+  const auto n=static_cast<std::size_t>(atoms);
+  const auto frames=static_cast<std::size_t>(diis_depth)+1;
+  const auto charges=static_cast<std::size_t>(charge_depth);
+  if (n+4>limit/8/frames) return fail("geometry history extent overflow");
+  const auto stride=4*(n+4), geometry=stride*frames;
+  if (n>(limit-2*geometry)/3/charges) return fail("charge history extent overflow");
+  const auto charge_stride=3*n;
+  try {
+    auto data=std::make_unique<double[]>(2*geometry+charge_stride*charges);
+    const OpenMXCoordinateHistory view{
+      {data.get(),stride,diis_depth+1},
+      {data.get()+geometry,stride,diis_depth+1},
+      {data.get()+2*geometry,charge_stride,charge_depth}
+    };
+    core->coordinate_history=std::move(data);
+    core->dynamics.history=view;
+    if (error && capacity) *error='\0';
+    return 1;
+  } catch (...) {
+    return fail("cannot allocate coordinate history");
+  }
+}
+
+extern "C" OpenMXCoordinateHistory openmx_core_coordinate_history(const OpenMXCoreContext* core)
+{
+  return core ? core->dynamics.history : OpenMXCoordinateHistory{};
+}
+
+extern "C" void openmx_core_shift_geometry(OpenMXCoordinateHistory history, int active_frames)
+{
+  if (active_frames<2 || active_frames>history.positions.count ||
+      active_frames>history.residuals.count) return;
+  for (const auto series : {history.positions,history.residuals}) {
+    std::memmove(series.data+series.stride,series.data,
+                 static_cast<std::size_t>(active_frames-1)*series.stride*sizeof(double));
+  }
+}
 
 extern "C" int openmx_core_next_iteration(int* local_step,int previous_steps,
     const OpenMXIoOptimization* optimization,int converged)

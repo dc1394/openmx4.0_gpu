@@ -17,7 +17,7 @@ void Allocate_Arrays(int wherefrom)
 void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
 {
   int i,j,k,ii,L,ct_AN,wan,p,l,al,so,spin;
-  int Lmax,num,m,n,spe;
+  int Lmax,m,n,spe;
 
   switch(wherefrom){  
 
@@ -104,35 +104,6 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
         for (j=0; j<YOUSO26; j++){
           Gxyz[i][j] = 0.0;
         }
-      }
-
-      num = M_GDIIS_HISTORY + 1;
-      
-      GxyzHistoryIn= (double***)malloc(sizeof(double**)*num);
-      for(i=0; i<num; i++) {
-        GxyzHistoryIn[i] = (double**)malloc(sizeof(double*)*(atomnum+4));
-        for(j=0; j<(atomnum+4); j++) {
-          GxyzHistoryIn[i][j] = (double*)malloc(sizeof(double)*4);
-          for (k=0; k<4; k++){
-            GxyzHistoryIn[i][j][k] = 0.0;
-	  }
-	}
-      }
-
-      GxyzHistoryR= (double***)malloc(sizeof(double**)*num);
-      for(i=0; i<num; i++) {
-        GxyzHistoryR[i] = (double**)malloc(sizeof(double*)*(atomnum+4));
-        for(j=0; j<(atomnum+4); j++) {
-          GxyzHistoryR[i][j] = (double*)malloc(sizeof(double)*4);
-          for (k=0; k<4; k++){
-            GxyzHistoryR[i][j][k] = 0.0;
-          }
-	}
-      }
-
-      His_Gxyz = (double**)malloc(sizeof(double*)*Extrapolated_Charge_History);
-      for(i=0; i<Extrapolated_Charge_History; i++) {
-        His_Gxyz[i] = (double*)calloc(3*(size_t)atomnum,sizeof(double));
       }
 
       atom_Fixed_XYZ = (int**)malloc(sizeof(int*)*(atomnum+1));

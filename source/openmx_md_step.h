@@ -3,6 +3,7 @@
 
 #include "mpi.h"
 #include "openmx_core.h"
+#include "../core/include/openmx_core_coordinate_history.h"
 #include "../core/include/openmx_core_md.h"
 
 typedef struct OpenMXMD OpenMXMD;
@@ -16,9 +17,7 @@ typedef struct {
 
 typedef struct {
   double **fractional;
-  double **charge_history;
-  double ***geometry_history;
-  int charge_frames, geometry_frames;
+  OpenMXHistoryFrames charge_history, geometry_history;
 } OpenMXMDHistory;
 
 typedef enum {

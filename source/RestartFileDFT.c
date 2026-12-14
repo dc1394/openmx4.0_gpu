@@ -30,13 +30,13 @@
 
 static int  Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic);
 static void Output_HKS(int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic);
-static void Output_Charge_Density(int MD_iter);
-static int Input_Charge_Density(int MD_iter, double *extpln_coes);
+static void Output_Charge_Density(int MD_iter, int depth);
+static int Input_Charge_Density(int MD_iter, double *extpln_coes, int depth);
 static void Inverse(int n, double **a, double **ia);
-static void Extp_Charge(int MD_iter, double *extpln_coes);
+static void Extp_Charge(int MD_iter, double *extpln_coes, OpenMXHistoryFrames charge);
 
 
-int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double *****CntH, double *etime, const OpenMXElectronicViews *electronic)
+int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double *****CntH, double *etime, const OpenMXElectronicViews *electronic, OpenMXHistoryFrames charge)
 {
   int ret,ret1;
   int numprocs,myid;
@@ -64,7 +64,7 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
 
     MPI_Barrier(mpi_comm_level1);
 
-    Output_Charge_Density(MD_iter);
+    Output_Charge_Density(MD_iter,charge.count);
   }
 
   /* read */
@@ -74,9 +74,9 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
 
     /* allocation */
 
-    extpln_coes = (double*)malloc(sizeof(double)*(Extrapolated_Charge_History+2)); 
+    extpln_coes = (double*)malloc(sizeof(double)*(charge.count+2));
 
-    Extp_Charge(MD_iter,extpln_coes);
+    Extp_Charge(MD_iter,extpln_coes,charge);
 
     /* read H */
 
@@ -89,7 +89,7 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
 
     /* read charge density */
 
-    ret1 = Input_Charge_Density(MD_iter,extpln_coes);
+    ret1 = Input_Charge_Density(MD_iter,extpln_coes,charge.count);
 
     /* pohao 2017. 8. 25 */
     if (Use_of_Collinear_Restart==0){
@@ -113,7 +113,7 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
   
 
  
-void Extp_Charge(int MD_iter, double *extpln_coes)
+void Extp_Charge(int MD_iter, double *extpln_coes, OpenMXHistoryFrames charge)
 {
   int i,j,k;
   int flag_nan,flag_improper;
@@ -129,35 +129,35 @@ void Extp_Charge(int MD_iter, double *extpln_coes)
 
   /* initialization of extpln_coes */
 
-  for (i=0; i<Extrapolated_Charge_History; i++){
+  for (i=0; i<charge.count; i++){
     extpln_coes[i] = 0.0;
   }
   extpln_coes[0] = 1.0;
 
   if (Cnt_switch==1) return;
 
-  if (Extrapolated_Charge_History<MD_iter && 1<Extrapolated_Charge_History){
+  if (charge.count<MD_iter && 1<charge.count){
 
     /* allocation */
 
-    A = (double**)malloc(sizeof(double*)*(Extrapolated_Charge_History+2));
-    for (i=0; i<(Extrapolated_Charge_History+2); i++){
-      A[i] = (double*)malloc(sizeof(double)*(Extrapolated_Charge_History+2));
+    A = (double**)malloc(sizeof(double*)*(charge.count+2));
+    for (i=0; i<(charge.count+2); i++){
+      A[i] = (double*)malloc(sizeof(double)*(charge.count+2));
     }
 
-    IA = (double**)malloc(sizeof(double*)*(Extrapolated_Charge_History+2));
-    for (i=0; i<(Extrapolated_Charge_History+2); i++){
-      IA[i] = (double*)malloc(sizeof(double)*(Extrapolated_Charge_History+2));
+    IA = (double**)malloc(sizeof(double*)*(charge.count+2));
+    for (i=0; i<(charge.count+2); i++){
+      IA[i] = (double*)malloc(sizeof(double)*(charge.count+2));
     }
  
-    B = (double*)malloc(sizeof(double)*(Extrapolated_Charge_History+2));
+    B = (double*)malloc(sizeof(double)*(charge.count+2));
 
     /* find the current number of history */
 
     NumHis = MD_iter - 1;
     
-    if (Extrapolated_Charge_History<NumHis){
-      NumHis = Extrapolated_Charge_History;
+    if (charge.count<NumHis){
+      NumHis = charge.count;
     }
 
     /* make the matrix A */
@@ -167,7 +167,7 @@ void Extp_Charge(int MD_iter, double *extpln_coes)
 
         sum = rnd(1.0e-16);
         for (k=0; k<3*atomnum; k++){
-          sum += His_Gxyz[i][k]*His_Gxyz[j][k];       
+          sum += openmx_history_frame(charge,i)[k]*openmx_history_frame(charge,j)[k];
 	}
 
         A[i][j] = sum;
@@ -183,9 +183,9 @@ void Extp_Charge(int MD_iter, double *extpln_coes)
       k = 0;
 
       for (j=1; j<=atomnum; j++){
-	sum += His_Gxyz[i][k]*Gxyz[j][1]; k++;       
-	sum += His_Gxyz[i][k]*Gxyz[j][2]; k++;       
-	sum += His_Gxyz[i][k]*Gxyz[j][3]; k++;       
+	sum += openmx_history_frame(charge,i)[k]*Gxyz[j][1]; k++;
+	sum += openmx_history_frame(charge,i)[k]*Gxyz[j][2]; k++;
+	sum += openmx_history_frame(charge,i)[k]*Gxyz[j][3]; k++;
       }
 
       B[i] = sum; 
@@ -222,7 +222,7 @@ void Extp_Charge(int MD_iter, double *extpln_coes)
     }
 
     if (flag_nan==1){
-      for (i=0; i<Extrapolated_Charge_History; i++){
+      for (i=0; i<charge.count; i++){
         extpln_coes[i] = 0.0;
       }
       extpln_coes[0] = 1.0;
@@ -245,7 +245,7 @@ void Extp_Charge(int MD_iter, double *extpln_coes)
     if (0.001<fabs(sum-1.0)) flag_improper = 1;
 
     if (flag_improper==1){
-      for (i=0; i<Extrapolated_Charge_History; i++){
+      for (i=0; i<charge.count; i++){
         extpln_coes[i] = 0.0;
       }
       extpln_coes[0] = 1.0;
@@ -255,34 +255,24 @@ void Extp_Charge(int MD_iter, double *extpln_coes)
                    free 
     ********************************/
 
-    for (i=0; i<(Extrapolated_Charge_History+2); i++){
+    for (i=0; i<(charge.count+2); i++){
       free(A[i]);
     }
     free(A);
  
-    for (i=0; i<(Extrapolated_Charge_History+2); i++){
+    for (i=0; i<(charge.count+2); i++){
       free(IA[i]);
     }
     free(IA);
 
     free(B);
 
-  } /* if (Extrapolated_Charge_History<MD_iter && 1<Extrapolated_Charge_History) */   
+  } /* if (charge.count<MD_iter && 1<charge.count) */
 
-  /* shift His_Gxyz */
-
-  for (i=(Extrapolated_Charge_History-2); 0<=i; i--){
-    for (k=0; k<3*atomnum; k++){
-      His_Gxyz[i+1][k] = His_Gxyz[i][k];
-    }
-  }
-
-  k = 0;
-  for (i=1; i<=atomnum; i++){
-    His_Gxyz[0][k] = Gxyz[i][1]; k++;       
-    His_Gxyz[0][k] = Gxyz[i][2]; k++;       
-    His_Gxyz[0][k] = Gxyz[i][3]; k++;       
-  }
+  if (charge.count>1)
+    memmove(charge.data+charge.stride,charge.data,(charge.count-1)*charge.stride*sizeof(double));
+  for (i=1; i<=atomnum; ++i)
+    memcpy(charge.data+3*(size_t)(i-1),Gxyz[i]+1,3*sizeof(double));
 }
 
 
@@ -297,13 +287,13 @@ void Inverse(int n, double **a, double **ia)
     allocation of arrays: 
   ***************************************************/
 
-  a0 = (double**)malloc(sizeof(double*)*(Extrapolated_Charge_History+3));
-  for (i=0; i<(Extrapolated_Charge_History+3); i++){
-    a0[i] = (double*)malloc(sizeof(double)*(Extrapolated_Charge_History+3));
+  a0 = (double**)malloc(sizeof(double*)*(n+4));
+  for (i=0; i<(n+4); i++){
+    a0[i] = (double*)malloc(sizeof(double)*(n+4));
   }
 
-  ko = (double*)malloc(sizeof(double)*(Extrapolated_Charge_History+3));
-  iko = (double*)malloc(sizeof(double)*(Extrapolated_Charge_History+3));
+  ko = (double*)malloc(sizeof(double)*(n+4));
+  iko = (double*)malloc(sizeof(double)*(n+4));
 
   /***************************************************
     calculate the inverse
@@ -340,7 +330,7 @@ void Inverse(int n, double **a, double **ia)
     freeing of arrays: 
   ***************************************************/
 
-  for (i=0; i<(Extrapolated_Charge_History+3); i++){
+  for (i=0; i<(n+4); i++){
     free(a0[i]);
   }
   free(a0);
@@ -875,7 +865,7 @@ void Output_HKS(int MD_iter, double *Uele, double *****CH , const OpenMXElectron
 
 
 
-void Output_Charge_Density(int MD_iter)
+void Output_Charge_Density(int MD_iter, int depth)
 {
   int i,spin,BN;
   int numprocs,myid;
@@ -932,7 +922,7 @@ void Output_Charge_Density(int MD_iter)
 
     /* shift the index of stored data */
 
-    for (i=(Extrapolated_Charge_History-2); 0<=i; i--){
+    for (i=(depth-2); 0<=i; i--){
  
       sprintf(fileCD1,"%s%s_rst/%s.crst%i_%i_%i",filepath,filename,filename,spin,myid,i);
       sprintf(fileCD2,"%s%s_rst/%s.crst%i_%i_%i",filepath,filename,filename,spin,myid,i+1);
@@ -984,7 +974,7 @@ void Output_Charge_Density(int MD_iter)
 
 
 
-int Input_Charge_Density(int MD_iter, double *extpln_coes)
+int Input_Charge_Density(int MD_iter, double *extpln_coes, int depth)
 {
   double phi[2],theta[2],si_sq,co_sq,sc, Qx; /*pohao*/
   double Re11,Re22,Re12,Im12;    /*pohao*/
@@ -1023,7 +1013,7 @@ int Input_Charge_Density(int MD_iter, double *extpln_coes)
   if (valid){
     /* Only read spin components present in the checkpoint. */
     for (spin=0; spin<=i_vec[4] && valid; spin++){
-      for (i=0; i<Extrapolated_Charge_History; i++){
+      for (i=0; i<depth; i++){
 
 	sprintf(fileCD,"%s%s_rst/%s.crst%i_%i_%i",filepath,restart_filename,restart_filename,spin,myid,i);
 

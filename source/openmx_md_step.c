@@ -403,10 +403,10 @@ static int unpack_record(OpenMXMD *md, const RecordField fields[3], const OpenMX
      faces on one step. Every rank has the same history before wrapping. */
   for (int axis=0; axis<3; ++axis) if (in[axis]!=0.0) {
     changed=1;
-    for (int f=0; f<history->charge_frames; ++f)
-      translate_frame(history->charge_history[f]+3*(size_t)(atom-1),cell,axis,in[axis]);
-    for (int f=0; f<history->geometry_frames; ++f)
-      translate_frame(history->geometry_history[f][atom]+1,cell,axis,in[axis]);
+    for (int f=0; f<history->charge_history.count; ++f)
+      translate_frame(openmx_history_frame(history->charge_history,f)+3*(size_t)(atom-1),cell,axis,in[axis]);
+    for (int f=0; f<history->geometry_history.count; ++f)
+      translate_frame(openmx_history_site(history->geometry_history,f,atom)+1,cell,axis,in[axis]);
   }
   return changed;
 }

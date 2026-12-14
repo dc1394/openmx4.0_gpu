@@ -1,6 +1,7 @@
 #ifndef OPENMX_CORE_DYNAMICS_H
 #define OPENMX_CORE_DYNAMICS_H
 #include "openmx_core.h"
+#include "openmx_core_coordinate_history.h"
 #include "../../modules/io/include/openmx/io/geometry_restart.h"
 #include "../../modules/io/include/openmx/io/md_schedule.h"
 #include "../../modules/io/include/openmx/io/optimization.h"
@@ -78,6 +79,7 @@ typedef struct {
   OpenMXIoMDSchedule temperature_control;
   OpenMXIoOptimization optimization;
   int converged;
+  OpenMXCoordinateHistory history;
 } OpenMXDynamicsState;
 
 /* After completing one local step, advance only if the absolute limit

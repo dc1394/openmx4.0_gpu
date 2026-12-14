@@ -39,6 +39,57 @@ bool matches(const OpenMXDynamicsState* e,int n) {
 void zero(const OpenMXDynamicsState* e) {
   for(double value:snapshot(e))require(value==0,"fresh calculation inherited dynamics values");
 }
+void history() {
+  const auto initial=openmx::test::live_allocations();
+  {
+    auto a=calculation(),b=calculation();
+    char error[96];
+    require(!openmx_core_coordinate_history(nullptr).positions.data &&
+            !openmx_core_coordinate_history(a.get()).charge.data,"unexpected initial view");
+    require(openmx_core_prepare_coordinate_history(a.get(),3,4,2,error,sizeof(error)) && !*error,
+            "could not allocate history");
+    const auto h=openmx_core_coordinate_history(a.get());
+    require(h.positions.count==5 && h.residuals.count==5 && h.charge.count==2 &&
+            h.positions.stride==28 && h.residuals.stride==28 && h.charge.stride==9 &&
+            values(a.get())->history.positions.data==h.positions.data,"wrong frame layout");
+    require(h.residuals.data==h.positions.data+5*28 && h.charge.data==h.residuals.data+5*28,
+            "history is not contiguous");
+    for (int i=0;i<2*5*28+2*9;++i) require(h.positions.data[i]==0,"uninitialized coordinate");
+    openmx_history_frame(h.charge,1)[8]=73;
+    for (int i=0;i<5;++i) {
+      openmx_history_site(h.positions,i,3)[2]=i+1;
+      openmx_history_site(h.residuals,i,6)[3]=-(i+1);
+    }
+    openmx_core_shift_geometry(h,1);
+    openmx_core_shift_geometry(h,6);
+    openmx_core_shift_geometry(h,4);
+    const int expected[]={1,1,2,3,5};
+    for (int i=0;i<5;++i) {
+      require(openmx_history_site(h.positions,i,3)[2]==expected[i] &&
+              openmx_history_site(h.residuals,i,6)[3]==-expected[i],"wrong active history window");
+    }
+    require(openmx_core_prepare_coordinate_history(b.get(),1,1,1,nullptr,0) &&
+            !openmx_core_coordinate_history(b.get()).charge.data[0],"independent history corrupted");
+    for (const auto dims:std::array<std::array<int,3>,7>{{
+          {0,2,1},{1,0,1},{1,20,1},{1,2,0},{1,2,INT_MAX},{INT_MAX,2,1},{INT_MAX-4,19,INT_MAX-3}}})
+      require(!openmx_core_prepare_coordinate_history(a.get(),dims[0],dims[1],dims[2],error,sizeof(error)) &&
+              *error,"invalid extent accepted");
+    openmx::test::fail_allocation_after(0);
+    const bool allocated=openmx_core_prepare_coordinate_history(a.get(),1,2,1,error,sizeof(error));
+    openmx::test::fail_allocation_after(-1);
+    require(!allocated && *error && openmx_core_coordinate_history(a.get()).charge.data==h.charge.data &&
+            openmx_history_frame(h.charge,1)[8]==73,"failed replacement or shift damaged charge");
+    require(openmx_core_prepare_coordinate_history(a.get(),1,19,1,error,sizeof(error)) &&
+            openmx_core_coordinate_history(a.get()).positions.count==20,"replacement failed");
+    openmx_core_native_resources_clear(a.get());
+    require(!openmx_core_coordinate_history(a.get()).positions.data &&
+            openmx_core_coordinate_history(b.get()).charge.count==1,"clear leaked across contexts");
+    openmx_core_finish(b.get());
+    require(!openmx_core_coordinate_history(b.get()).charge.data,"finish kept history");
+  }
+  require(initial==openmx::test::live_allocations(),"coordinate history leaked");
+}
+
 void cell() {
   auto a=calculation(), b=calculation();
   auto* state=values(a.get());
@@ -283,7 +334,7 @@ void concurrent() {
 int main(int argc,char** argv) {
   try {
     require(argc==2,"expected dynamics energy test name");const std::string_view name=argv[1];
-    if(name=="iterations")iterations();else if(name=="temperature")temperature();
+    if(name=="history")history();else if(name=="iterations")iterations();else if(name=="temperature")temperature();
     else if(name=="cell")cell();else if(name=="npt")npt();
     else if(name=="geometry")geometry();else if(name=="ownership")ownership();else if(name=="reuse")reuse();else if(name=="invalid")invalid();
     else if(name=="allocation")allocation();else if(name=="lifetime")lifetime();else if(name=="concurrent")concurrent();

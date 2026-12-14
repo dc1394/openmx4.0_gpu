@@ -37,7 +37,7 @@ double readfile(char *argv[], OpenMXCoreContext *core)
       char prefix[YOUSO10];
       int len=snprintf(prefix,sizeof(prefix),"%s%s_rst/%s",filepath,restart_filename,restart_filename);
       state[0]=(len<0 || (size_t)len>=sizeof(prefix)) ? -1 :
-          openmx_restart_layout(prefix,ranks,Extrapolated_Charge_History,&state[1],Use_of_Collinear_Restart);
+          openmx_restart_layout(prefix,ranks,openmx_core_coordinate_history(core).charge.count,&state[1],Use_of_Collinear_Restart);
       if (state[0]<0 || (!state[0] && Use_of_Collinear_Restart))
         fprintf(stderr,"Could not validate or repartition restart %s.\n",prefix);
     }

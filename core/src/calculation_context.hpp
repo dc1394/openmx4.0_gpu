@@ -57,6 +57,7 @@ struct OpenMXCoreContext {
   OpenMXBandEnergies band_energies{};
   OpenMXEnergyComponents energy_components{};
   OpenMXThermodynamicEnergies thermodynamic_energies{};
+  std::unique_ptr<double[]> coordinate_history;
   OpenMXDynamicsState dynamics{};
   OpenMXChemicalPotentials chemical{};
   struct PoleDelete {

@@ -1080,7 +1080,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       SucceedReadingDMfile = 0;
       if (Scf_RestartFromFile==1 && ((Cnt_switch==1 && Cnt_Now!=1) || Cnt_switch==0 ) ) {
 
-	My_SucceedReadingDMfile = RestartFileDFT("read",MD_iter,&energies->band,H,CntH,&etime, electronic);
+	My_SucceedReadingDMfile = RestartFileDFT("read",MD_iter,&energies->band,H,CntH,&etime, electronic,openmx_core_coordinate_history(core).charge);
 
         /* Calling RestartFileDFT overwrites HNL.
         Thus, we call Set_Nonlocal again, since HNL depends on basis functions. */
@@ -3368,7 +3368,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   *****************************************************/
 
   if (Scf_RestartToFile && SpinP_switch!=3){
-    RestartFileDFT("write",MD_iter,&energies->band,H,CntH,&etime, electronic);
+    RestartFileDFT("write",MD_iter,&energies->band,H,CntH,&etime, electronic,openmx_core_coordinate_history(core).charge);
     time13 += etime;
     MPI_Barrier(mpi_comm_level1);
   }
@@ -3448,7 +3448,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
      charge density before calling diagonalize_nc_density */
 
   if (Scf_RestartToFile && SpinP_switch==3){
-    RestartFileDFT("write",MD_iter,&energies->band,H,CntH,&etime, electronic);
+    RestartFileDFT("write",MD_iter,&energies->band,H,CntH,&etime, electronic,openmx_core_coordinate_history(core).charge);
     time13 += etime;
     MPI_Barrier(mpi_comm_level1);
   }

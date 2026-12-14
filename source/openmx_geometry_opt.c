@@ -268,15 +268,17 @@ void OpenMX_Geometry_Schlegel(OpenMXGeometryOpt *g, double **hessian,
   }
 }
 
-static void residual_gram(OpenMXGeometryOpt *g, double ***residual, int sites, int count, double *gram)
+static void residual_gram(OpenMXGeometryOpt *g, OpenMXHistoryFrames residual, int sites, int count, double *gram)
 {
   const int n=3*sites, ld=count+1;
   if (!g->dot || n<128) {
     for (int i=0; i<count; ++i) for (int j=0; j<=i; ++j) {
       double sum=0.0;
-      for (int a=1; a<=sites; ++a)
-        sum+=residual[i][a][1]*residual[j][a][1]+residual[i][a][2]*residual[j][a][2]
-             +residual[i][a][3]*residual[j][a][3];
+      for (int a=1; a<=sites; ++a) {
+        const double *u=openmx_history_site(residual,i,a);
+        const double *v=openmx_history_site(residual,j,a);
+        sum+=u[1]*v[1]+u[2]*v[2]+u[3]*v[3];
+      }
       gram[i*ld+j]=gram[j*ld+i]=sum;
     }
     return;
@@ -284,13 +286,13 @@ static void residual_gram(OpenMXGeometryOpt *g, double ***residual, int sites, i
   double *history=reserve(g,&g->scratch,(size_t)count*n,sizeof(double));
   for (int i=0; i<count; ++i)
     for (int a=1; a<=sites; ++a)
-      memcpy(history+(size_t)i*n+3*(a-1),residual[i][a]+1,3*sizeof(double));
+      memcpy(history+(size_t)i*n+3*(a-1),openmx_history_site(residual,i,a)+1,3*sizeof(double));
 #pragma omp parallel for schedule(static,1) if((size_t)count*count*n>=65536)
   for (int i=0; i<count; ++i) for (int j=0; j<=i; ++j)
     gram[i*ld+j]=gram[j*ld+i]=g->dot(history+(size_t)i*n,history+(size_t)j*n,n);
 }
 
-void OpenMX_Geometry_Prepare_DIIS(OpenMXGeometryOpt *g, double ***residual, int sites,
+void OpenMX_Geometry_Prepare_DIIS(OpenMXGeometryOpt *g, OpenMXHistoryFrames residual, int sites,
     int count, double **matrix, double **weights)
 {
   const int n=count+1;
@@ -333,7 +335,7 @@ static void matvec(OpenMXGeometryOpt *g, double **a, const double *x, double *y,
 }
 
 void OpenMX_Geometry_BFGS(OpenMXGeometryOpt *g, double **a,
-    double ***positions, double ***gradients, int sites, OpenMXGeometryUpdate update)
+    OpenMXHistoryFrames positions, OpenMXHistoryFrames gradients, int sites, OpenMXGeometryUpdate update)
 {
   const int n=3*sites;
   double *s=reserve(g,&g->scratch,2*(size_t)n,sizeof(double));
@@ -341,8 +343,8 @@ void OpenMX_Geometry_BFGS(OpenMXGeometryOpt *g, double **a,
   for (int atom=1; atom<=sites; ++atom) {
     for (int k=1; k<=3; ++k) {
       const int i=3*(atom-1)+k-1;
-      s[i]=positions[0][atom][k]-positions[1][atom][k];
-      y[i]=gradients[0][atom][k]-gradients[1][atom][k];
+      s[i]=openmx_history_site(positions,0,atom)[k]-openmx_history_site(positions,1,atom)[k];
+      y[i]=openmx_history_site(gradients,0,atom)[k]-openmx_history_site(gradients,1,atom)[k];
     }
   }
   const int inverse=update==OPENMX_GEOMETRY_INVERSE_HESSIAN;
