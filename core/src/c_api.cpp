@@ -1060,6 +1060,8 @@ extern "C" void openmx_core_finish(OpenMXCoreContext* context)
     context->wannier_projectors.reset();
     context->dispersion_tables=OpenMXDispersionTables{};
     context->dispersion_owner.reset();
+    context->unfolding_input=openmx::io::UnfoldingInput{};
+    context->unfolding_view=OpenMXUnfoldingInput{};
     context->species.reset();
     context->radial_quadrature.reset();
     context->neutral_quadrature.reset();

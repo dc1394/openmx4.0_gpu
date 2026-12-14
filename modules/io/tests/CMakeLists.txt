@@ -57,3 +57,8 @@ add_executable(openmx_io_dispersion_tests test_dispersion.cpp)
 target_link_libraries(openmx_io_dispersion_tests PRIVATE OpenMX::io)
 add_test(NAME io-dispersion COMMAND openmx_io_dispersion_tests)
 set_tests_properties(io-dispersion PROPERTIES LABELS "unit;io" TIMEOUT 30)
+
+add_executable(openmx_io_unfolding_tests test_unfolding.cpp)
+target_link_libraries(openmx_io_unfolding_tests PRIVATE OpenMX::io)
+add_test(NAME io-unfolding COMMAND openmx_io_unfolding_tests)
+set_tests_properties(io-unfolding PROPERTIES LABELS "unit;io" TIMEOUT 30)

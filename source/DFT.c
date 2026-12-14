@@ -36,6 +36,7 @@
 #include "openmx_exact_exchange.h"
 #include "openmx_scf_precision.h"
 #include "openmx_io.h"
+#include "openmx_core_unfolding.h"
 #include "mpi.h"
 #include "tran_prototypes.h"
 #include "lapack_prototypes.h"
@@ -3885,12 +3886,17 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
          Calc. of unfolded weight at given k-points
   *****************************************************/
 
-  if (unfold_electronic_band==1 && ((UnfoldBand_Nkpath>0) || (unfold_Nkpoint>0)) && (Solver==2 || Solver==3) ){
-    if (Cnt_switch==0){
-      Unfolding_Bands(chemical, SpinP_switch, H, iHNL, OLP[0]);
-    }
-    else {
-      Unfolding_Bands(chemical, SpinP_switch, CntH, iCntHNL, CntOLP[0]);
+  {
+    const OpenMXUnfoldingInput *unfolding = openmx_core_unfolding(core);
+    const OpenMXIoUnfolding *unfold = &unfolding->settings;
+
+    if (unfold->enabled==1 && ((unfold->path_count>0) || (unfold->kpoint_count>0)) && (Solver==2 || Solver==3) ){
+      if (Cnt_switch==0){
+        Unfolding_Bands(unfolding, chemical, SpinP_switch, H, iHNL, OLP[0]);
+      }
+      else {
+        Unfolding_Bands(unfolding, chemical, SpinP_switch, CntH, iCntHNL, CntOLP[0]);
+      }
     }
   }
   /* end for unfolding */

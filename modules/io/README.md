@@ -150,6 +150,23 @@ s8、sr6、a1、a2 の既定値は GGA-PBE 用か否かで変わるため、呼�
 `version.dftD` が 2 でも 3 でもないときは 0 を返し、ほかは 1 を返します。どちらでも出力を書きます。
 原子ごとの `<DFTD.periodicity` ブロックは本体が読みます。
 
+## バンドアンフォールディングの設定
+
+`openmx/io/unfolding.hpp` の `openmx::io::read_unfolding` は `Unfolding.Electronic.Band` と、
+アンフォールディングを行う場合の参照セル（`<Unfolding.ReferenceVectors`、`<Unfolding.Referenceorigin`）、
+エネルギーの窓、原子の対応（`<Unfolding.Map`）、k 点（`Unfolding.Nkpoint`、`<Unfolding.kpoint`、
+`Unfolding.desired_totalnkpt`）を読みます。経路（`UnfoldBand.Nkpath`、`<UnfoldBand.kpath`）は
+アンフォールディングをしない場合も読みます。値は C の型（`openmx/io/unfolding.h` の
+`OpenMXIoUnfolding`、k 点と経路の要素）にまとめ、可変長の表は `std::vector` で返します。
+読む順序、既定値、メッセージの文面は元の `Input_std()` と同じです。参照ベクトルと原点は
+`Atoms.UnitVectors.Unit` が Ang のとき `OPENMX_IO_BOHR_RADIUS_ANGSTROM` で割って Bohr に、
+エネルギーは `OPENMX_IO_HARTREE_EV`（本体の `eV2Hartree` と同じ値）で割って Hartree にします。
+参照ベクトルがなければ単位胞、原子の対応がなければ各原子を自分自身に対応させます。
+単位胞、原子数、使えない固有値ソルバーの名前は呼び出し側が渡します。メッセージ、k 点の一覧、
+経路の一覧は別々の出力先（`OpenMXIoUnfoldingStreams`）に書き、どれも NULL にできます。
+戻り値は元の読み取りが入力の最後にまとめて報告していた書式の誤りの数で、元の読み取りが
+その場で止めていた入力（負の個数、読めない k 点や経路の行）では -1 です。どちらでも出力を書きます。
+
 ## テスト
 
 - `io-geometry-restart` は 3 形式のバイト列と復元対象、破損した入力で状態が変わらないことを確認します。
@@ -160,6 +177,8 @@ s8、sr6、a1、a2 の既定値は GGA-PBE 用か否かで変わるため、呼�
   （うち 5 種類はメッセージの文面）、書式の誤りの数え方を検査します。
 - `io-dispersion` は補正をしない場合、DFT-D2 と DFT-D3（GGA-PBE 用とそれ以外、両方の減衰関数）の既定値、
   Ang の換算を含む全項目の明示指定、不正な版の文面、書式の誤りの数え方を検査します。
+- `io-unfolding` はアンフォールディングをしない場合と既定値、Ang と AU の明示指定、書式の誤りの数と
+  文面、使えないソルバーでの無効化、その場で止める入力、ラベルの長さの上限を検査します。
 - `io-legacy`: 凍結した元の `Inputtools.c` との一致（戻り値、値、エラー数、標準出力に出た診断の文面）。
   大文字小文字、タブ区切り、コメント、値のない行、不正な整数・実数・論理値、接尾辞付きの整数、
   ベクトルの不足、CRLF、`fscanf` / `fgets` + `ungetc` によるブロック読み、入れ子とエラー数の引き継ぎ。

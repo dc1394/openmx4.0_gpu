@@ -30,6 +30,7 @@
 #include "openmx_core_wannier.h"
 #include "openmx_core_dispersion.h"
 #include "openmx_core_species.h"
+#include "openmx_core_unfolding.h"
 
 #define MAXBUF 4096
 #define Max_Num_WF_Projs 15
@@ -3667,212 +3668,38 @@ int Input_std(char *file, OpenMXCoreContext *core)
                Unfolding Band Structure
   ****************************************************/
 
-  input_logical("Unfolding.Electronic.Band",&unfold_electronic_band,0);
+  /* The Unfolding.* keywords and the UnfoldBand.* path (added by M. Fukuda)
+     are input of this calculation. Messages, details and format errors are
+     those of the original reader. */
+  {
+    const char *solver_names[12]={"Recursion","Cluster","Band","NEGF","DC","GDC",
+                                  "Cluster-DIIS","Kryloqv","Cluster2","EGAC","DC-LNO","Cluster-LNO"};
+    OpenMXIoUnfoldingCell unfolding_cell;
+    OpenMXIoUnfoldingStreams unfolding_streams;
+    char unfolding_error[256];
+    int unfolding_status;
 
-  if (unfold_electronic_band==1) {
-
-    unfold_abc=(double**)malloc(sizeof(double*)*3);
-    for (i=0; i<3; i++) unfold_abc[i]=(double*)malloc(sizeof(double)*3);
-    if ( (fp=input_find("<Unfolding.ReferenceVectors")) != NULL ) {
-      for (i=0; i<3; i++){
-        fscanf(fp,"%lf %lf %lf",&unfold_abc[i][0],&unfold_abc[i][1],&unfold_abc[i][2]);
-      }
-      if (!input_last("Unfolding.ReferenceVectors>")) {
-        /* format error */
-        printf("Format error in Unfolding.ReferenceVectors\n");
-        po++;
-      }
-      /* Ang to AU */
-      if (unitvector_unit==0) {
-        for (i=0; i<3; i++){
-          unfold_abc[i][0] = unfold_abc[i][0]/BohrR;
-          unfold_abc[i][1] = unfold_abc[i][1]/BohrR;
-          unfold_abc[i][2] = unfold_abc[i][2]/BohrR;
-        }
-      }
+    for (i=0; i<3; i++){
+      for (j=0; j<3; j++) unfolding_cell.cell[i][j] = tv[i+1][j+1];
     }
-    else {
-      for (i=0; i<3; i++) {
-        unfold_abc[i][0] = tv[i+1][1];
-        unfold_abc[i][1] = tv[i+1][2];
-        unfold_abc[i][2] = tv[i+1][3];
-      }
-    }
-
-    flag_unfold_origin = 0;
-    unfold_origin=(double*)malloc(sizeof(double)*3);
-    if ( (fp=input_find("<Unfolding.Referenceorigin")) != NULL ) {
-        fscanf(fp,"%lf %lf %lf",&unfold_origin[0],&unfold_origin[1],&unfold_origin[2]);
-      if (!input_last("Unfolding.Referenceorigin>")) {
-        /* format error */
-        printf("Format error in Unfolding.Referenceorigin\n");
-        po++;
-      }
-      /* Ang to AU */
-      if (unitvector_unit==0) {
-        for (i=0; i<3; i++) unfold_origin[i] = unfold_origin[i]/BohrR;
-      }
-      flag_unfold_origin = 1;
-    }
-    else {
-      /* default value will be calculated later on */
-      unfold_origin[0]=-0.9999900023114;
-      unfold_origin[1]=-0.9999900047614;
-      unfold_origin[2]=-0.9999900058914;
-    }
-
-    input_double("Unfolding.LowerBound",&unfold_lbound,-10.); 
-    input_double("Unfolding.UpperBound",&unfold_ubound,10.);  /* in eV */
-    if (unfold_lbound>=unfold_ubound){
-      printf("Unfolding: Lower bound must be lower than the upper bound.\n");
-      po++;
-    }
-    unfold_lbound=unfold_lbound/eV2Hartree;
-    unfold_ubound=unfold_ubound/eV2Hartree;
-
-    unfold_mapN2n=(int*)malloc(sizeof(int)*atomnum);
-    if ( (fp=input_find("<Unfolding.Map")) != NULL ) {
-      for (i=0; i<atomnum; i++){
-        fscanf(fp,"%i %i",&j,&unfold_mapN2n[i]);
-        if ((j!=i+1)||(unfold_mapN2n[i]<0)) { printf("Format error in Unfolding.Map! (Values cannot be negative.)\n"); po++;}
-      }
-      if (!input_last("Unfolding.Map>")) {
-      /* format error */
-      printf("Format error in Unfolding.Map\n");
-      po++;
-      }
-    }
-    else {
-      for (i=0; i<atomnum; i++) unfold_mapN2n[i]=i;
-    }
-
+    unfolding_cell.angstrom = (unitvector_unit==0);
+    unfolding_cell.atom_count = atomnum;
+    unfolding_cell.unsupported_solver = NULL;
     if (Solver!=2 && Solver!=3){
-
-      s_vec[0]="Recursion";     s_vec[1]="Cluster";   s_vec[2]="Band";
-      s_vec[3]="NEGF";          s_vec[4]="DC";        s_vec[5]="GDC";
-      s_vec[6]="Cluster-DIIS";  s_vec[7]="Kryloqv";   s_vec[8]="Cluster2";  
-      s_vec[9]="EGAC";          s_vec[10]="DC-LNO";   s_vec[11]="Cluster-LNO";
-
-      printf("Unfolding.fileout=ON is not supported in case of scf.EigenvalueSolver=%s\n",
-             s_vec[Solver-1]);
-      printf("Unfolding.fileout is changed to OFF\n");
-      unfold_electronic_band = 0;
+      unfolding_cell.unsupported_solver = (1<=Solver && Solver<=12) ? solver_names[Solver-1] : "unknown";
     }
+    unfolding_streams.messages = stdout;
+    unfolding_streams.details = (2<=level_stdout) ? stdout : NULL;
+    unfolding_streams.path_details = (myid==Host_ID && 2<=level_stdout) ? stdout : NULL;
 
-    /* for bulk */
-    
-    input_int("Unfolding.Nkpoint",&unfold_Nkpoint,0);
-    if (unfold_Nkpoint<0 || unfold_Nkpoint==INT_MAX){
-      printf("Invalid Unfolding.Nkpoint.\n");
+    unfolding_status = openmx_core_unfolding_read(core,input_keyword_files(),&unfolding_cell,&unfolding_streams,
+                                                  unfolding_error,sizeof(unfolding_error));
+    if (unfolding_status<0){
+      if (unfolding_error[0]) fprintf(stderr,"OpenMX unfolding input: %s\n",unfolding_error);
       goto input_failed;
     }
-    
-    input_int("Unfolding.desired_totalnkpt",&unfold_nkpts,0);
-    if (unfold_nkpts<0){
-      printf("Unfolding.desired_totalnkpt must be positive.\n");
-      po++;
-    }
-    
-    /* memory allocation */
-    unfold_kpoint = (double**)malloc(sizeof(double*)*(unfold_Nkpoint+1));
-    for (i=0; i<(unfold_Nkpoint+1); i++){
-      unfold_kpoint[i] = (double*)malloc(sizeof(double)*4);
-    }
-
-    unfold_kpoint_name = (char**)malloc(sizeof(char*)*(unfold_Nkpoint+1));
-    for (i=0; i<(unfold_Nkpoint+1); i++){
-      unfold_kpoint_name[i] = (char*)malloc(sizeof(char)*YOUSO10);
-    }
-
-    if ( (fp=input_find("<Unfolding.kpoint")) != NULL ) {
-      for (i=0; i<unfold_Nkpoint; i++){
-        if (fscanf(fp,"%499s %lf %lf %lf",
-               unfold_kpoint_name[i],
-               &unfold_kpoint[i][1],
-               &unfold_kpoint[i][2],
-               &unfold_kpoint[i][3])!=4) goto input_failed;
-
-        if (2<=level_stdout){
-          printf("<Input_std>  Unfolding.kpoint %2d  %10.6f  %10.6f  %10.6f\n",
-                 i,unfold_kpoint[i][1],unfold_kpoint[i][2],unfold_kpoint[i][3]);
-        }
-      }
-      if (!input_last("Unfolding.kpoint>")) {
-        /* format error */
-        printf("Format error for Unfolding.kpoint\n");
-        po++;
-      }
-    }
+    po += unfolding_status;
   }
-
-  /* added by M.Fukuda 20231230 */
-  /* for arbitrary path choice as same as the electronic band path */
-  {
-    UnfoldBand_kpath=NULL;
-    UnfoldBand_kname=NULL;
-    input_int("UnfoldBand.Nkpath",&UnfoldBand_Nkpath,0);
-    if (2<=level_stdout) printf("UnfoldBand.Nkpath=%d\n",UnfoldBand_Nkpath);
-
-    if (UnfoldBand_Nkpath<0 || UnfoldBand_Nkpath==INT_MAX) goto input_failed;
-    if (UnfoldBand_Nkpath>0) {
-
-      /* allocate */
-
-      UnfoldBand_kpath = (double***)malloc(sizeof(double**)*(UnfoldBand_Nkpath+1));
-      for (i=0; i<(UnfoldBand_Nkpath+1); i++){
-        UnfoldBand_kpath[i] = (double**)malloc(sizeof(double*)*3);
-        for (j=0; j<3; j++){
-          UnfoldBand_kpath[i][j] = (double*)malloc(sizeof(double)*4);
-          for (k=0; k<4; k++) UnfoldBand_kpath[i][j][k] = 0.0;
-        }
-      }
-
-      UnfoldBand_kname = (char***)malloc(sizeof(char**)*(UnfoldBand_Nkpath+1));
-      for (i=0; i<(UnfoldBand_Nkpath+1); i++){
-        UnfoldBand_kname[i] = (char**)malloc(sizeof(char*)*3);
-        for (j=0; j<3; j++){
-          UnfoldBand_kname[i][j] = (char*)malloc(sizeof(char)*YOUSO10);
-        }
-      }
-
-      /* end of allocation */
-
-      if (myid==Host_ID && 2<=level_stdout) printf("kpath\n");
-
-      if ( (fp=input_find("<UnfoldBand.kpath")) !=NULL ) {
-        for (i=1; i<=UnfoldBand_Nkpath; i++) {
-          if (fscanf(fp,"%lf %lf %lf %lf %lf %lf %499s %499s",
-           &UnfoldBand_kpath[i][1][1], &UnfoldBand_kpath[i][1][2],&UnfoldBand_kpath[i][1][3],
-           &UnfoldBand_kpath[i][2][1], &UnfoldBand_kpath[i][2][2],&UnfoldBand_kpath[i][2][3],
-           UnfoldBand_kname[i][1],UnfoldBand_kname[i][2])!=8) goto input_failed;
-
-      if (myid==Host_ID && 2<=level_stdout){
-            printf("(%lf %lf %lf) (%lf %lf %lf) %s %s\n",
-            UnfoldBand_kpath[i][1][1], UnfoldBand_kpath[i][1][2],UnfoldBand_kpath[i][1][3],
-            UnfoldBand_kpath[i][2][1], UnfoldBand_kpath[i][2][2],UnfoldBand_kpath[i][2][3],
-            UnfoldBand_kname[i][1],UnfoldBand_kname[i][2]);
-      }
-
-        }
-        if ( ! input_last("UnfoldBand.kpath>") ) {
-           /* format error */
-           printf("Format error near UnfoldBand.kpath>\n");
-           po++;
-        }
-
-        UnfoldBand_path_flag = 1;
-      }
-      else {
-        UnfoldBand_path_flag = 0;
-        /* format error */
-              printf("<UnfoldBand.kpath is necessary.\n");
-              po++;
-      }
-      //if (UnfoldBand_kPathUnit){
-      //  kpath_changeunit( tv, UnfoldBand_UnitCell, UnfoldBand_Nkpath, UnfoldBand_kpath );
-      //}
-    }
-  } /* end Fukuda */
 
   /* end unfolding */
 
@@ -4665,7 +4492,8 @@ int Input_std(char *file, OpenMXCoreContext *core)
        no exchange matrix, or decompose an energy without the exact exchange */
     if (HS_fileout!=0)                conflict[conflicts++] = "HS.fileout";
     if (wannier->enabled!=0)          conflict[conflicts++] = "Wannier.Func.Calc";
-    if (unfold_electronic_band!=0)    conflict[conflicts++] = "Unfolding.Electronic.Band";
+    if (openmx_core_unfolding(core)->settings.enabled!=0)
+                                      conflict[conflicts++] = "Unfolding.Electronic.Band";
     if (Polarization_ABC_flag!=0)     conflict[conflicts++] = "scf.Polarization.ABC";
     if (CWF_Calc!=0)                  conflict[conflicts++] = "CWF.Calc";
     if (Energy_Decomposition_flag!=0) conflict[conflicts++] = "Energy.Decomposition";

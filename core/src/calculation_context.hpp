@@ -21,6 +21,8 @@
 #include <openmx_core_chemical.h>
 #include <openmx_core_poles.h>
 #include <openmx_core_cwf.h>
+#include <openmx_core_unfolding.h>
+#include <openmx/io/unfolding.hpp>
 #include "cwf_observables.hpp"
 #include "grid_assembly.hpp"
 #include "olg_cache.hpp"
@@ -93,6 +95,9 @@ struct OpenMXCoreContext {
   // The views borrow dispersion_owner's storage; release clears both.
   OpenMXDispersionTables dispersion_tables{};
   std::unique_ptr<openmx::core::compat::DispersionTablesOwner> dispersion_owner;
+  // The view borrows unfolding_input's storage; a read or finish refreshes both.
+  openmx::io::UnfoldingInput unfolding_input;
+  OpenMXUnfoldingInput unfolding_view{};
   openmx::core::CwfObservables cwf_observables;
   NativeResourceGroups native_resources;
 };

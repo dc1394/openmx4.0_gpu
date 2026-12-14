@@ -22,6 +22,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "openmx_common.h"
+#include "openmx_core_unfolding.h"
 #include "mpi.h"
 #include <omp.h>
 
@@ -46,7 +47,7 @@ static double Cell_Volume_c;
 
 static int nkpath;
 static double*** kpath;
-static char*** kname;
+static const char*** kname;
 
 static double *T_KGrids1;
 static double *T_KGrids2;
@@ -57,59 +58,67 @@ static double *T_kGrids3;
 static double *T_kdis;
 static double **T_kpath_kdis;
 
-static void set_nkpath();
-static void set_kpath();
+static void set_nkpath(const OpenMXUnfoldingInput *input);
+static void set_kpath(const OpenMXUnfoldingInput *input);
 static void free_kpath();
-static void determine_kpts();
+static void determine_kpts(int desired_kpoints);
 static void set_KGrids();
 static void free_KGrids();
 static double volume(const double* a,const double* b,const double* c);
 static double dot(const double* v1,const double* v2);
 static double distwovec(const double* a,const double* b);
 static void getnorbperatom();
-static void abc_by_ABC(double** S);
 
 static void Merge_unfolding_output(const char* file_EV, const int digit, const int numprocs);
 static void update_mapN2n(int* mapN2n);
-static void set_atv_for_conceptual_cell(double** lattice, double* origin, int* mapN2n);
+static void set_atv_for_conceptual_cell(const double lattice[3][3], const double* origin, int origin_given,
+                                        int* mapN2n);
 static int  set_tabr4RN(int*** tabr4RN, double* auto_origin, double* mergin);
 static void free_atv_for_conceptual_cell();
-static void generate_gnuplot_example(int SpinP_switch);
+static void generate_gnuplot_example(const OpenMXIoUnfolding *settings, int SpinP_switch);
 
-static void Unfolding_Bands_Col(const OpenMXChemicalPotentials *chemical,
-                                int SpinP_switch, 
+static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
+                                const OpenMXChemicalPotentials *chemical,
+                                int SpinP_switch,
                                 double *****nh,
                                 double ****CntOLP);
 
-static void Unfolding_Bands_NonCol(const OpenMXChemicalPotentials *chemical,
-                                   int SpinP_switch, 
+static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
+                                   const OpenMXChemicalPotentials *chemical,
+                                   int SpinP_switch,
                                    double *****nh,
                                    double *****ImNL,
                                    double ****CntOLP);
 
 
-void Unfolding_Bands(const OpenMXChemicalPotentials *chemical,
-                      int SpinP_switch, 
+void Unfolding_Bands(const OpenMXUnfoldingInput *input,
+                      const OpenMXChemicalPotentials *chemical,
+                      int SpinP_switch,
                       double *****nh,
                       double *****ImNL,
                       double ****CntOLP)
 {
   if (SpinP_switch==0 || SpinP_switch==1){
-    Unfolding_Bands_Col(chemical,  SpinP_switch, nh, CntOLP);
+    Unfolding_Bands_Col(input, chemical,  SpinP_switch, nh, CntOLP);
   }
   else if (SpinP_switch==3){
-    Unfolding_Bands_NonCol(chemical,  SpinP_switch, nh, ImNL, CntOLP);
+    Unfolding_Bands_NonCol(input, chemical,  SpinP_switch, nh, ImNL, CntOLP);
   }
 }
 
 
 
-static void Unfolding_Bands_Col(const OpenMXChemicalPotentials *chemical,
+static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
+                                const OpenMXChemicalPotentials *chemical,
                                 int SpinP_switch, 
                                 double *****nh,
                                 double ****CntOLP)
 {
 
+  const double unfold_lbound = input->settings.lower_bound;
+  const double unfold_ubound = input->settings.upper_bound;
+  const double *unfold_origin = input->settings.origin;
+  int *unfold_mapN2n;
   double coe;
   double* a;
   double* b;
@@ -193,6 +202,9 @@ static void Unfolding_Bands_Col(const OpenMXChemicalPotentials *chemical,
   } 
   dtime(&TStime);
 
+  /* Renumber a copy of the map; the input keeps the map that was read. */
+  unfold_mapN2n = (int*)malloc(sizeof(int)*atomnum);
+  for (i=0; i<atomnum; i++) unfold_mapN2n[i] = input->atom_map[i];
   update_mapN2n(unfold_mapN2n);
 
   /****************************************************
@@ -201,19 +213,21 @@ static void Unfolding_Bands_Col(const OpenMXChemicalPotentials *chemical,
   
   getnorbperatom();
 
-  set_nkpath();
-  set_kpath();
+  set_nkpath(input);
+  set_kpath(input);
 
   exitcode=0;
 
-  set_atv_for_conceptual_cell(unfold_abc,unfold_origin,unfold_mapN2n);
+  set_atv_for_conceptual_cell(input->settings.reference_vectors,unfold_origin,input->settings.origin_given,
+                              unfold_mapN2n);
 
   if (exitcode==1) {
+    free(unfold_mapN2n);
     return;
   }
 
   coe=Cell_Volume/Cell_Volume_c;
-  determine_kpts();
+  determine_kpts(input->settings.desired_kpoints);
 
   /*****************************************************
         allocation of arrays for eigenvalue problem 
@@ -522,7 +536,7 @@ static void Unfolding_Bands_Col(const OpenMXChemicalPotentials *chemical,
 
   /* for gnuplot example */
   if (myid==Host_ID){
-    generate_gnuplot_example(SpinP_switch);
+    generate_gnuplot_example(&input->settings,SpinP_switch);
   }
   /* end gnuplot example */
 
@@ -1183,6 +1197,7 @@ static void Unfolding_Bands_Col(const OpenMXChemicalPotentials *chemical,
 
   free(np);
   free(num_mapn2N);
+  free(unfold_mapN2n);
   free(count_k4S);
   free(K);
 
@@ -1259,13 +1274,18 @@ static void Unfolding_Bands_Col(const OpenMXChemicalPotentials *chemical,
 
 
 
-static void Unfolding_Bands_NonCol(const OpenMXChemicalPotentials *chemical,
+static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
+                                   const OpenMXChemicalPotentials *chemical,
                                    int SpinP_switch, 
                                    double *****nh,
                                    double *****ImNL,
                                    double ****CntOLP)
 {
 
+  const double unfold_lbound = input->settings.lower_bound;
+  const double unfold_ubound = input->settings.upper_bound;
+  const double *unfold_origin = input->settings.origin;
+  int *unfold_mapN2n;
   double coe;
   double* a;
   double* b;
@@ -1355,6 +1375,9 @@ static void Unfolding_Bands_NonCol(const OpenMXChemicalPotentials *chemical,
 
   dtime(&TStime);
 
+  /* Renumber a copy of the map; the input keeps the map that was read. */
+  unfold_mapN2n = (int*)malloc(sizeof(int)*atomnum);
+  for (i=0; i<atomnum; i++) unfold_mapN2n[i] = input->atom_map[i];
   update_mapN2n(unfold_mapN2n);
 
   /****************************************************
@@ -1375,22 +1398,24 @@ static void Unfolding_Bands_NonCol(const OpenMXChemicalPotentials *chemical,
 
   getnorbperatom();
 
-  set_nkpath();
-  set_kpath();
+  set_nkpath(input);
+  set_kpath(input);
 
   exitcode=0;
 
-  set_atv_for_conceptual_cell(unfold_abc,unfold_origin,unfold_mapN2n);
+  set_atv_for_conceptual_cell(input->settings.reference_vectors,unfold_origin,input->settings.origin_given,
+                              unfold_mapN2n);
 
   if (exitcode==1) {
     free(a);
     free(b);
     free(c);
+    free(unfold_mapN2n);
     return;
   }
 
   coe=Cell_Volume/Cell_Volume_c;
-  determine_kpts();
+  determine_kpts(input->settings.desired_kpoints);
 
   MP = (int*)malloc(sizeof(int)*List_YOUSO[1]);
   order_GA = (int*)malloc(sizeof(int)*(List_YOUSO[1]+1));
@@ -1699,7 +1724,7 @@ static void Unfolding_Bands_NonCol(const OpenMXChemicalPotentials *chemical,
 
   /* for gnuplot example */
   if (myid==Host_ID){
-    generate_gnuplot_example(SpinP_switch);
+    generate_gnuplot_example(&input->settings,SpinP_switch);
   }
   /* end gnuplot example */
 
@@ -2363,6 +2388,7 @@ static void Unfolding_Bands_NonCol(const OpenMXChemicalPotentials *chemical,
 
   free(np);
   free(num_mapn2N);
+  free(unfold_mapN2n);
   free(count_k4S);
   free(K);
 
@@ -2526,26 +2552,6 @@ void update_mapN2n(int* mapN2n) {
 static double distwovec(const double* a, const double* b) {return sqrt((a[2]-b[2])*(a[2]-b[2])+(a[1]-b[1])*(a[1]-b[1])+(a[0]-b[0])*(a[0]-b[0]));}
 
 
-/* abc = S ABC */
-void abc_by_ABC(double ** S) { 
-  double detABC=tv[1][1]*tv[2][2]*tv[3][3]+tv[2][1]*tv[3][2]*tv[1][3]+tv[3][1]*tv[1][2]*tv[2][3]-tv[3][1]*tv[2][2]*tv[1][3]-tv[1][2]*tv[2][1]*tv[3][3]-tv[1][1]*tv[3][2]*tv[2][3];
-  int i,j,k;
-  double** inv = (double**)malloc(sizeof(double*)*3);
-  for (i=0; i<3; i++) inv[i]=(double*)malloc(sizeof(double)*3); 
-  inv[0][0]=(tv[2][2]*tv[3][3]-tv[3][2]*tv[2][3])/detABC;
-  inv[0][1]=(tv[1][3]*tv[3][2]-tv[3][3]*tv[1][2])/detABC;
-  inv[0][2]=(tv[1][2]*tv[2][3]-tv[2][2]*tv[1][3])/detABC;
-  inv[1][0]=(tv[2][3]*tv[3][1]-tv[3][3]*tv[2][1])/detABC;
-  inv[1][1]=(tv[1][1]*tv[3][3]-tv[3][1]*tv[1][3])/detABC;
-  inv[1][2]=(tv[1][3]*tv[2][1]-tv[2][3]*tv[1][1])/detABC;
-  inv[2][0]=(tv[2][1]*tv[3][2]-tv[3][1]*tv[2][2])/detABC;
-  inv[2][1]=(tv[1][2]*tv[3][1]-tv[3][2]*tv[1][1])/detABC;
-  inv[2][2]=(tv[1][1]*tv[2][2]-tv[2][1]*tv[1][2])/detABC;
-  for (i=0; i<3; i++) for (j=0; j<3; j++) S[i][j]=0.;
-  for (i=0; i<3; i++) for (j=0; j<3; j++) for (k=0; k<3; k++) S[i][j]+=unfold_abc[i][k]*inv[k][j];
-  for (i=0; i<3; i++) free(inv[i]); free(inv);
-}
-
 static double dot(const double* v1,const double* v2) {
   double dotsum=0.;
   int i;
@@ -2644,7 +2650,8 @@ int set_tabr4RN(int*** tabr4RN,
 }
 
 /* assign each R N with r */
-void set_atv_for_conceptual_cell(double** lattice, double* origin, int* mapN2n) {
+void set_atv_for_conceptual_cell(const double lattice[3][3], const double* origin, int origin_given,
+                                 int* mapN2n) {
   /*** 
    Set the following valuables:
    tv_c, rtv_c
@@ -2740,7 +2747,7 @@ void set_atv_for_conceptual_cell(double** lattice, double* origin, int* mapN2n) 
   //printf("CpyCell, TCpyCell = %d %d\n",CpyCell, TCpyCell);
 
 
-  if(flag_unfold_origin==1){
+  if(origin_given==1){
     for (i=0; i<3; i++){
       auto_origin[i+1] = origin[i];
     }
@@ -2780,7 +2787,7 @@ void set_atv_for_conceptual_cell(double** lattice, double* origin, int* mapN2n) 
       printf("Failed in set auto_origin.\n");
       printf("Cannot assign atoms in the reference cell properly! Could be due to more than one same atom in the reference cell!\n");
       printf("Check the input file, maybe the structure is highly disordered or you need to set the reference origin by yourself!\n\n");
-      if(flag_unfold_origin==1){
+      if(origin_given==1){
         printf("unfold_origin = %f %f %f \n",origin[0],origin[1],origin[2]);
       }
       else{
@@ -2955,18 +2962,18 @@ void free_atv_for_conceptual_cell() {
 
 }
 
-void set_nkpath() {
+void set_nkpath(const OpenMXUnfoldingInput *input) {
 
-  if( UnfoldBand_path_flag == 0 ){
-    nkpath = unfold_Nkpoint - 1;
+  if( input->settings.path_given == 0 ){
+    nkpath = input->settings.kpoint_count - 1;
   }
-  else if( UnfoldBand_path_flag == 1 ){
-    nkpath = UnfoldBand_Nkpath;
+  else if( input->settings.path_given == 1 ){
+    nkpath = input->settings.path_count;
   }
 
 }
 
-void set_kpath() {
+void set_kpath(const OpenMXUnfoldingInput *input) {
 
   int i,j,k;
 
@@ -2979,32 +2986,32 @@ void set_kpath() {
     }
   }
 
-  kname = (char***)malloc(sizeof(char**)*(nkpath+1));
+  kname = (const char***)malloc(sizeof(const char**)*(nkpath+1));
   for (i=0; i<(nkpath+1); i++){
-    kname[i] = (char**)malloc(sizeof(char*)*3);
+    kname[i] = (const char**)malloc(sizeof(const char*)*3);
     //for (j=0; j<3; j++){
     //  kname[i][j] = (char*)malloc(sizeof(char)*YOUSO10);
     //}
   }
 
-  if( UnfoldBand_path_flag == 0 ){
+  if( input->settings.path_given == 0 ){
     for (i=1; i<=nkpath; i++) {
       for (j=1; j<=3; j++) {
-        kpath[i][1][j] = unfold_kpoint[i-1][j];
-        kpath[i][2][j] = unfold_kpoint[i  ][j];
+        kpath[i][1][j] = input->kpoints[i-1].k[j-1];
+        kpath[i][2][j] = input->kpoints[i  ].k[j-1];
       } 
-      kname[i][1] = unfold_kpoint_name[i-1];
-      kname[i][2] = unfold_kpoint_name[i  ];
+      kname[i][1] = input->kpoints[i-1].label;
+      kname[i][2] = input->kpoints[i  ].label;
     } 
   }
-  else if( UnfoldBand_path_flag == 1 ){
+  else if( input->settings.path_given == 1 ){
     for (i=1; i<=nkpath; i++) {
       for (j=1; j<=3; j++) {
-        kpath[i][1][j] = UnfoldBand_kpath[i][1][j];
-        kpath[i][2][j] = UnfoldBand_kpath[i][2][j];
+        kpath[i][1][j] = input->path[i-1].k[0][j-1];
+        kpath[i][2][j] = input->path[i-1].k[1][j-1];
       } 
-      kname[i][1] = UnfoldBand_kname[i][1];
-      kname[i][2] = UnfoldBand_kname[i][2];
+      kname[i][1] = input->path[i-1].label[0];
+      kname[i][2] = input->path[i-1].label[1];
     } 
 
   }
@@ -3039,7 +3046,7 @@ void free_kpath() {
 }
 
 
-void determine_kpts() {
+void determine_kpts(int desired_kpoints) {
 
   int i,j;
     
@@ -3053,12 +3060,12 @@ void determine_kpts() {
   np = (int*)malloc(sizeof(int)*(nkpath+1));
   np[0] = 0;
 
-  if (unfold_nkpts<=nkpath) {
+  if (desired_kpoints<=nkpath) {
     for (i=1; i<=nkpath; i++) np[i]=2;
     totnkpts=nkpath+1;
   } 
   else {
-    double intvl=dis/(unfold_nkpts-1);
+    double intvl=dis/(desired_kpoints-1);
     for (i=1; i<=nkpath; i++) {
       np[i]=
         (int)(sqrt(pow((kpath[i][2][1]-kpath[i][1][1])*rtv_c[1][1]+(kpath[i][2][2]-kpath[i][1][2])*rtv_c[2][1]+(kpath[i][2][3]-kpath[i][1][3])*rtv_c[3][1],2)+
@@ -3278,7 +3285,7 @@ void Merge_unfolding_output(const char* file_EV, const int digit, const int nump
 
 }
 
-void generate_gnuplot_example(int SpinP_switch){
+void generate_gnuplot_example(const OpenMXIoUnfolding *settings, int SpinP_switch){
 
   char file_EV[YOUSO10];
   FILE *fp_EV0;
@@ -3294,7 +3301,7 @@ void generate_gnuplot_example(int SpinP_switch){
     fclose(fp_EV0);
   }
 
-  fprintf(fp_EV0,"set yrange [%f:%f]\n",unfold_lbound*eV2Hartree,unfold_ubound*eV2Hartree); 
+  fprintf(fp_EV0,"set yrange [%f:%f]\n",settings->lower_bound*eV2Hartree,settings->upper_bound*eV2Hartree);
   fprintf(fp_EV0,"set ylabel 'Energy (eV)'\n");
 
   //printf("UnfoldBand_path_flag = %d\n",UnfoldBand_path_flag);fflush(stdout);
@@ -3317,7 +3324,7 @@ void generate_gnuplot_example(int SpinP_switch){
 
   for (kloopi=1; kloopi<nkpath; kloopi++) {
     fprintf(fp_EV0,"set arrow nohead from ");
-    fprintf(fp_EV0,"%f,%f to %f,%f\n",T_kpath_kdis[kloopi][2],unfold_lbound*eV2Hartree,T_kpath_kdis[kloopi][2],unfold_ubound*eV2Hartree);
+    fprintf(fp_EV0,"%f,%f to %f,%f\n",T_kpath_kdis[kloopi][2],settings->lower_bound*eV2Hartree,T_kpath_kdis[kloopi][2],settings->upper_bound*eV2Hartree);
   }
 
   fprintf(fp_EV0,"set style circle radius 0\n");

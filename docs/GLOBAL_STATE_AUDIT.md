@@ -80,17 +80,17 @@ python3 tools/check_backend_drift.py
 `source/` と `source/backends/hip/src/` に同名の C ファイルがあれば失敗します。
 `tests/test_unified_build.py` で両ビルドが共有元を参照していることも確認します。
 
-## 現状（2026-12-14、`b8fa72e3` の後、最局在ワニエ関数の入力と作業配列、分散力補正の設定と係数表を計算ごとの所有に移し、誰も読まない大域を除いた時点）
+## 現状（2026-12-14、`b8fa72e3` の後、最局在ワニエ関数の入力と作業配列、分散力補正の設定と係数表、バンドアンフォールディングの入力を計算ごとの所有に移し、誰も読まない大域を除いた時点）
 
 共通ソースをビルドごとに集計しているため、両列の数値は合算しません。
 
 | 項目 | CUDA | HIP |
 | --- | ---: | ---: |
 | 解析した C 翻訳単位 / 関数 | 296 / 3,944 | 295 / 4,190 |
-| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 701 | 701 |
-| うち、どこかの関数が参照するもの | 692 | 692 |
-| うち、どこかの関数が書くもの（直接または中身） | 553 | 553 |
-| (関数, オブジェクト) の組 | 11,684 | 11,741 |
+| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 686 | 686 |
+| うち、どこかの関数が参照するもの | 677 | 677 |
+| うち、どこかの関数が書くもの（直接または中身） | 541 | 541 |
+| (関数, オブジェクト) の組 | 11,632 | 11,689 |
 | 共通ヘッダー外で外部リンケージを持つ定義 | 202 | 202 |
 | ファイルスコープ `static` | 342 | 328 |
 | 関数内 `static` | 140 | 139 |
@@ -520,23 +520,23 @@ hopping要素20/44組の不一致と以前のDIIS反復数差は保持してい�
 CWF分解値・hoppingの再現性と以前のDIIS反復数差は解決済みとは扱いません。
 
 CUDA の C 翻訳単位で最も多くの関数が参照するのは `mpi_comm_level1`（613 関数、156 翻訳単位）、
-`WhatSpecies`（536）、`natn`（395）です。関数側では `Free_Arrays.c` の `array0`（329 オブジェクト）、
-`Input_std`（275）、`Allocate_Arrays_with_context`（140）、
+`WhatSpecies`（536）、`natn`（395）です。関数側では `Free_Arrays.c` の `array0`（319 オブジェクト）、
+`Input_std`（260）、`Allocate_Arrays_with_context`（140）、
 `DFT`（106）、`truncation`（102）が上位にあります。
 
 ## 書き手による分類
 
 | 分類 | 個数 | 意味と、所有権の行き先 |
 | --- | ---: | --- |
-| input-configuration | 174 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
-| allocated-array/contents-fixed | 237 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
+| input-configuration | 167 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
+| allocated-array/contents-fixed | 229 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
 | allocated-array/contents-mutable | 68 | 確保は確保側だが、中身を他のモジュールが書く（`Gxyz`、`FNAN`、`time_per_atom` など）。計算状態オブジェクト |
 | shared-mutable | 133 | 複数の翻訳単位が書く。個別に判断が要る。`filename` / `filepath`（60 翻訳単位から `sprintf` される作業バッファ）、`List_YOUSO`、`Matomnum` など |
 | single-writer:*.c | 73 | 1 翻訳単位だけが書く。その翻訳単位の所有物にできる（`Coulomb_Interaction.c` 13、`SCF2File.c` 9 …） |
 | read-only | 7 | 解析対象の C からは書かれない。C++/CUDA 側か定数 |
 | unused | 9 | 解析した C の関数から参照されない。[利用一覧](GLOBAL_STATE_INVENTORY.md) で他のソースの参照も確認する |
 
-上位 2 分類（411 個、59%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
+上位 2 分類（396 個、58%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
 変えるだけで共通ヘッダーから外せます。移行作業の順序としては、この 2 分類を
 設定オブジェクトと構造表オブジェクトへ一括で移すのが、関数ごとの改修より少ない手数で
 最大の削減になります。
@@ -1380,3 +1380,40 @@ HIP 版のコンパイル検査（135 単位）、CUDA 版と HIP 版の利用�
 開殻芯の擬ポテンシャルを使うスピン分極のバンド計算（`NdCo5_OC` を 4×4×4 の k 点、
 SCF 25 回に縮めたもの）、`<Number.of.Electrons.Species` で電子数を変えた水分子、
 非共線のシリコンを 2 プロセスで実行し、出力が時刻を除いて一致することを確かめました。
+
+## バンドアンフォールディングの入力の所有（2026-12-14）
+
+バンドアンフォールディングの入力（`Unfolding.*` と、M. Fukuda が加えた経路 `UnfoldBand.*`）を
+置いていた共通大域 15 個を除き、入力を計算コンテキストの所有にしました。除いたのは
+`unfold_electronic_band`、`unfold_abc`、`unfold_origin`、`flag_unfold_origin`、`unfold_lbound`、
+`unfold_ubound`、`unfold_mapN2n`、`unfold_Nkpoint`、`unfold_nkpts`、`unfold_kpoint`、
+`unfold_kpoint_name`、`UnfoldBand_Nkpath`、`UnfoldBand_kpath`、`UnfoldBand_kname`、
+`UnfoldBand_path_flag` です。DFT 計算の結果と出力は変わりません。
+
+| 場所 | 変更 |
+| --- | --- |
+| `modules/io` | `openmx::io::read_unfolding`（`unfolding.hpp`、型は C から使える `unfolding.h`）が、元の `Input_std()` と同じ順序、既定値、文面でキーワードとブロックを読む。参照セルと原点は Bohr、エネルギーの窓は Hartree に換算し、原子の対応、k 点、経路は `std::vector` で返す。書式の誤りの数（元の `po` に足していた数）か、元の読み取りがその場で止めていた入力では -1 を返す |
+| `core` | `openmx_core_unfolding.h` の `openmx_core_unfolding_read` が読んだ入力を計算コンテキストに置き、`openmx_core_unfolding` が `OpenMXUnfoldingInput`（設定と三つの表の借用ポインタ）を返す。読み直しで置き換わり、`openmx_core_finish` で空になる。確保に失敗したときは前の入力を保つ |
+| `Input_std()` | 単位胞、`Atoms.UnitVectors.Unit`、原子数、使えないソルバーの名前と、元と同じ三つの出力先（メッセージは全ランク、`level.of.stdout` 2 以上で k 点の一覧は全ランク、経路の一覧はホストだけ）を渡して読む。-1 なら `input_failed` へ、それ以外は `po` に足す。ハイブリッド汎関数と両立しない設定の検査もビューを読む |
+| `DFT()` | 実行条件をビューから読み、ビューを `Unfolding_Bands()` に渡す |
+| `Unfolding_Bands.c` | 補助関数は必要な値を引数で受け取る（新しい `static` はない）。原子の対応は呼び出しごとに写しを作って番号を振り直す（振り直しは冪等なので、元の大域をその場で書き換えていた結果と同じ）。k 点のラベルはコンテキストの記憶域を指す（`kname` は `const char***`）。呼ばれていなかった `abc_by_ABC` を除いた |
+| `Free_Arrays()` | アンフォールディングの配列の解放を除いた |
+
+正しい入力での動作は変わりません。違いは壊れた入力だけで、元はブロックの数値を読めなかったときや
+`Unfolding.Nkpoint` が正なのに `<Unfolding.kpoint` がないとき、参照ベクトル、原点、原子の対応、
+k 点に未初期化の値が残りましたが、今は 0 です。
+
+単体試験は `io-unfolding`（GCC と clang、AddressSanitizer と UBSan）と、コアの
+`core-unfolding-input-*`（読み取り、置き換え、終了と独立した計算、不正な引数、確保の失敗、並行）です。
+共通ヘッダーのオブジェクトは 701 から 686 に、(関数, オブジェクト) の組は CUDA 版で
+11,684 から 11,632、HIP 版で 11,741 から 11,689 に、宣言の検査の対象は 705 から 690 になりました。
+
+確認したこと：CUDA 版のビルドと全試験 703 件、CPU 版（コンテナ）のビルドと全試験 698 件、
+HIP 版のコンパイル検査（135 単位）、`modules/io` の単独ビルドの試験（GCC と clang）、
+CUDA 版と HIP 版の利用監査と宣言の検査（新しい参照なし）。変更前後の CPU 版で、
+`work/unfolding_example` の `BCC_Fe_C_SP_Perfect`、`BCC_Fe_NC_SO_Disorder`、`SiC_C_NSP_P`、
+`SiC_C_SP_V`、`SiC_NC_SO_P`、`SiC_Primitive`（SCF を 30 回までにしたもの）と、
+`SiC_C_NSP_P` に経路 `UnfoldBand.kpath`（3 区間）と `Unfolding.Referenceorigin` を加えて
+`level.of.stdout` を 2 にしたもの、`SiC_Primitive` のソルバーをクラスター法と DC
+（アンフォールディングを止める通知が出る）に変えたものを 2 プロセスで実行し、アンフォールディングの
+出力と再開ファイルを含む 348 ファイルが時刻を除いて一致することを確かめました。

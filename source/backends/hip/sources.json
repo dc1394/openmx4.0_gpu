@@ -834,6 +834,7 @@
     "openmx_core_cluster2.h",
     "openmx_core_core_hole.h",
     "openmx_core_dispersion.h",
+    "openmx_core_unfolding.h",
     "openmx_core_dsvna.h",
     "openmx_core_dynamics.h",
     "openmx_core_electronic.h",

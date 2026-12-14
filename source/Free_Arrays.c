@@ -1539,37 +1539,6 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
     free(COHP_CellB3);
   }
 
-  /* Input_std owns the unfolding paths for the whole MD run. */
-  if (unfold_abc) {
-    for (i=0; i<3; ++i) free(unfold_abc[i]);
-    free(unfold_abc); unfold_abc=NULL;
-  }
-  free(unfold_origin); unfold_origin=NULL;
-  free(unfold_mapN2n); unfold_mapN2n=NULL;
-  if (unfold_kpoint) {
-    for (i=0; i<=unfold_Nkpoint; ++i) free(unfold_kpoint[i]);
-    free(unfold_kpoint); unfold_kpoint=NULL;
-  }
-  if (unfold_kpoint_name) {
-    for (i=0; i<=unfold_Nkpoint; ++i) free(unfold_kpoint_name[i]);
-    free(unfold_kpoint_name); unfold_kpoint_name=NULL;
-  }
-  if (UnfoldBand_kpath) {
-    for (i=0; i<=UnfoldBand_Nkpath; ++i) {
-      for (j=0; j<3; ++j) free(UnfoldBand_kpath[i][j]);
-      free(UnfoldBand_kpath[i]);
-    }
-    free(UnfoldBand_kpath); UnfoldBand_kpath=NULL;
-  }
-  if (UnfoldBand_kname) {
-    for (i=0; i<=UnfoldBand_Nkpath; ++i) {
-      for (j=0; j<3; ++j) free(UnfoldBand_kname[i][j]);
-      free(UnfoldBand_kname[i]);
-    }
-    free(UnfoldBand_kname); UnfoldBand_kname=NULL;
-  }
-  UnfoldBand_path_flag=0;
-
   /* The atom lists are allocated at input, before the first analysis. */
   free(LNAO_Atoms); LNAO_Atoms=NULL;
   if (LNBO_Atoms) {

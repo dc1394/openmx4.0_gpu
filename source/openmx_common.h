@@ -3346,7 +3346,9 @@ double Band_DFT_Dosout(OpenMXChemicalPotentials *chemical,  int knum_i, int knum
                         double ****CntOLP , const OpenMXElectronicViews *electronic,
                         struct OpenMXExactExchangeState *exact_exchange);
 
-void Unfolding_Bands(const OpenMXChemicalPotentials *chemical,
+struct OpenMXUnfoldingInput;
+void Unfolding_Bands(const struct OpenMXUnfoldingInput *input,
+		     const OpenMXChemicalPotentials *chemical,
 		     int SpinP_switch, 
 		     double *****nh,
 		     double *****ImNL,
@@ -4333,22 +4335,8 @@ extern double Arti_Grad;
    tables of a calculation belong to its OpenMXCoreContext
    (openmx_core_dispersion.h). */
 
-/* unfolding added by Chi-Cheng Lee */
-extern double **unfold_abc;
-extern double *unfold_origin;
-extern int *unfold_mapN2n;
-extern double unfold_lbound,unfold_ubound;
-extern int unfold_electronic_band;
-extern int unfold_Nkpoint;
-extern int unfold_nkpts;
-extern double **unfold_kpoint;
-extern char **unfold_kpoint_name;
-extern int UnfoldBand_path_flag;/* added by Fukuda 20231230 */
-extern int UnfoldBand_Nkpath;/* added by Fukuda 20231230 */
-extern double ***UnfoldBand_kpath;/* added by Fukuda 20231230 */
-extern char ***UnfoldBand_kname; /* added by Fukuda 20231230 */
-extern int flag_unfold_origin;
-/* end unfolding */
+/* unfolding added by Chi-Cheng Lee: the input of a calculation belongs to its
+   OpenMXCoreContext (openmx_core_unfolding.h). */
 
 /* scalapack */
 
