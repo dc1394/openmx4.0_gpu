@@ -1369,7 +1369,7 @@ extern double ***CWF_Guiding_MOs;
  double ******HisH1;
   historical matrix elements corresponding to "H" in
   the Kohn-Sham matrix elements
-  size: HisH1[List_YOUSO[39]]
+  size: HisH1[hamiltonian_slots]
              [SpinP_switch+1]
              [Matomnum+1]
              [FNAN[Gc_AN]+1]
@@ -1384,7 +1384,7 @@ extern double ***CWF_Guiding_MOs;
  double ******HisH2;
   historical matrix elements corresponding to "iHNL" in
   the Kohn-Sham matrix elements
-  size: HisH2[List_YOUSO[39]]
+  size: HisH2[hamiltonian_slots]
              [SpinP_switch]
              [Matomnum+1]
              [FNAN[Gc_AN]+1]
@@ -1399,7 +1399,7 @@ extern double ***CWF_Guiding_MOs;
  double ******ResidualH1;
   historical matrix elements corresponding to "H" in
   the Kohn-Sham matrix elements
-  size: ResidualH1[List_YOUSO[39]]
+  size: ResidualH1[hamiltonian_slots]
                   [SpinP_switch+1]
                   [Matomnum+1]
                   [FNAN[Gc_AN]+1]
@@ -1414,7 +1414,7 @@ extern double ***CWF_Guiding_MOs;
  double ******ResidualH2;
   residual matrix elements corresponding to "iHNL" in
   the Kohn-Sham matrix elements
-  size: ResidualH2[List_YOUSO[39]]
+  size: ResidualH2[hamiltonian_slots]
                   [SpinP_switch]
                   [Matomnum+1]
                   [FNAN[Gc_AN]+1]
@@ -1514,7 +1514,7 @@ extern double ***TRAN_DecMulP;
 /*******************************************************
  double ******DM;
   current and old density matrices
-  size: DM[List_YOUSO[16]]
+  size: DM[density_slots]
           [SpinP_switch+1]
           [Matomnum+1]
           [FNAN[Gc_AN]+1]
@@ -1584,7 +1584,7 @@ extern double ***TRAN_DecMulP;
 /*******************************************************
  double ****DM_onsite;     --- added by MJ
    current 'onsite' density matrices
-  ; same with ******DM, but [List_YOUSO[16] = 0],[FNAN[Gc_AN]+1 = 0]
+  ; same with ******DM, but [density_slots = 0],[FNAN[Gc_AN]+1 = 0]
    i.e. DM_onsite[][][][][] is defined as DM[0][][][0][][].
    To make DM_onsite physically meaninful(H_Hub must be Hermitian),
    it is set to be diagonal in the U_Mulliken_Charge.c.
@@ -1661,7 +1661,7 @@ extern double ***TRAN_DecMulP;
   current and old residual real density matrices, which are
   defined as the difference between input and output
   density matrices
-  size: ResidualDM[List_YOUSO[16]]
+  size: ResidualDM[density_slots]
                   [SpinP_switch+1]
                   [Matomnum+1]
                   [FNAN[Gc_AN]+1]
@@ -1677,7 +1677,7 @@ extern double ***TRAN_DecMulP;
   current and old residual imaginary density matrices,
   which are defined as the difference between input and
   output density matrices
-  size: iResidualDM[List_YOUSO[16]]
+  size: iResidualDM[density_slots]
                    [2]
                    [Matomnum+1]
                    [FNAN[Gc_AN]+1]
@@ -1717,7 +1717,7 @@ extern double ***TRAN_DecMulP;
 /*******************************************************
  double ******iDM;
   imaginary density matrix
-  size: iDM[List_YOUSO[16]]
+  size: iDM[density_slots]
            [2]
            [Matomnum+1]
            [FNAN[Gc_AN]+1]
@@ -2257,7 +2257,7 @@ extern int pop_anal_aow_flag,scf_dclno_threading;
 extern int remake_headfile,OneD_Grid,Ngrid1,Ngrid2,Ngrid3;
 extern int TNumGrid,Kspace_grid1,Kspace_grid2,Kspace_grid3;
 extern int Ngrid_NormK;
-extern int Mixing_switch,Av_num,T_switch,IS_switch;
+extern int Av_num,T_switch,IS_switch;
 extern int Correct_Position_flag;
 extern int rlmax_IS,XC_switch,PCC_switch,SpinP_switch,SpinP_switch_RestartFiles,SpeciesNum,real_SpeciesNum;
 extern int Hub_U_switch,Hub_U_occupation;  /* --- added by MJ */

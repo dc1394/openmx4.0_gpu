@@ -19,6 +19,7 @@ OpenMXScfControl *openmx_core_scf_control(OpenMXCoreContext*);
 typedef struct {
   double minimum_weight, maximum_weight, kerker_factor;
   int history_length, pulay_start, configured_start, pulay_interval, control_temperature;
+  int method; /* validated scf.Mixing.Type, published with the slot counts */
 } OpenMXMixingSettings;
 
 /* Mixing values and histories shared by the methods of one calculation. The
@@ -36,7 +37,7 @@ typedef struct {
   int density_slots, reciprocal_slots, hamiltonian_slots;
 } OpenMXMixingHistory;
 
-/* Validate the method's input and set the three history sizes as one
+/* Validate the input and set the mixing method and three history sizes as one
    operation. On failure leave the history and configured start unchanged. */
 int openmx_core_mixing_prepare(OpenMXMixingHistory*, int method, char *error, size_t capacity);
 void openmx_core_mixing_restart(OpenMXMixingHistory*, int iteration, int limit);

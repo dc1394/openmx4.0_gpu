@@ -621,12 +621,18 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
     fprintf(stderr,"Invalid electronic neighbor capacity\n");
     MPI_Abort(mpi_comm_level1,1); abort();
   }
+  char electronic_error[256];
+  OpenMXMixingHistory *mixing_history=NULL;
+  if (!openmx_core_mixing_history(core,&mixing_history,electronic_error,sizeof(electronic_error))) {
+    fprintf(stderr,"Electronic mixing history: %s\n",electronic_error);
+    MPI_Abort(mpi_comm_level1,1); abort();
+  }
   const OpenMXElectronicMatrixInput electronic_input={
     .atoms=atomnum, .local_atoms=Matomnum, .first_halo_atoms=MatomnumF,
     .second_halo_atoms=MatomnumS, .species=SpeciesNum,
-    .spin=SpinP_switch, .spin_orbit=SO_switch, .mixing=Mixing_switch,
-    .nonlocal_components=List_YOUSO[5], .density_history=List_YOUSO[16],
-    .hamiltonian_history=List_YOUSO[39], .scratch_orbitals=List_YOUSO[7],
+    .spin=SpinP_switch, .spin_orbit=SO_switch, .mixing=mixing_history->settings.method,
+    .nonlocal_components=List_YOUSO[5], .density_history=mixing_history->density_slots,
+    .hamiltonian_history=mixing_history->hamiltonian_slots, .scratch_orbitals=List_YOUSO[7],
     .scratch_neighbors=List_YOUSO[8]+1, .scratch_projectors=List_YOUSO[20],
     .contracted=Cnt_switch==1, .core_hole=core_hole_state_flag==1, .xmcd=xmcd_calc==1,
     .interactions=Hub_U_switch==1 || Constraint_NCS_switch>=1 ||
@@ -641,7 +647,6 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
     .first_to_global=F_M2G, .second_to_global=S_M2G, .neighbors=FNAN, .neighbor_atoms=natn
   };
   OpenMXElectronicViews electronic_storage;
-  char electronic_error[256];
   if (!openmx_core_electronic_allocate(core,&electronic_input,&electronic_storage,
                                       electronic_error,sizeof(electronic_error))) {
     fprintf(stderr,"Electronic matrix allocation: %s\n",electronic_error);
@@ -1164,9 +1169,9 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
       }
     }
 
-    if (Mixing_switch==7) {
+    if (mixing_history->settings.method==OPENMX_SCF_MIX_DIIS_V) {
       char error[256];
-      if (!openmx_core_prepare_potential_history(core,List_YOUSO[38],SpinP_switch,
+      if (!openmx_core_prepare_potential_history(core,mixing_history->reciprocal_slots,SpinP_switch,
               My_Max_NumGridB,My_NumGridB_CB,error,sizeof(error))) {
         fprintf(stderr,"truncation: %s\n",error);
         MPI_Abort(mpi_comm_level1,1); abort();

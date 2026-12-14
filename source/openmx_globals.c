@@ -204,7 +204,7 @@ int pop_anal_aow_flag = {0},scf_dclno_threading = {0};
 int remake_headfile = {0},OneD_Grid = {0},Ngrid1 = {0},Ngrid2 = {0},Ngrid3 = {0};
 int TNumGrid = {0},Kspace_grid1 = {0},Kspace_grid2 = {0},Kspace_grid3 = {0};
 int Ngrid_NormK = {0};
-int Mixing_switch = {0},Av_num = {0},T_switch = {0},IS_switch = {0};
+int Av_num = {0},T_switch = {0},IS_switch = {0};
 int Correct_Position_flag = {0};
 int rlmax_IS = {0},XC_switch = {0},PCC_switch = {0},SpinP_switch = {0},SpinP_switch_RestartFiles = {0},SpeciesNum = {0},real_SpeciesNum = {0};
 int Hub_U_switch = {0},Hub_U_occupation = {0};

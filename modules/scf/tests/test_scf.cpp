@@ -172,6 +172,7 @@ void mixing()
     catch (const std::invalid_argument&) { return true; }
     return false;
   };
+  check(rejected(MixingMethod::diis_v,5,INT_MIN,1),"negative start can overflow the step offset");
   check(rejected(MixingMethod::diis,5,3,1),"invalid DIIS start");
   check(rejected(MixingMethod::adiis,0,5,1),"empty ADIIS subspace");
   check(rejected(MixingMethod::diis_h,INT_MAX,5,1),"overflow in extra Hamiltonian slots");

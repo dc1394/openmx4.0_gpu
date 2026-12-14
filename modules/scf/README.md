@@ -31,7 +31,10 @@ linker, as in [the example](examples/poles/CMakeLists.txt).
 
 ## Numerical contract
 
-- [mixing.hpp](include/openmx/scf/mixing.hpp) calculates density, reciprocal
+- [mixing.h](include/openmx/scf/mixing.h) defines the C and C++ method identifiers
+  and the rules for selecting density matrix, reciprocal density and
+  Hamiltonian storage. Input, allocation and the SCF loop use the same rules.
+  [mixing.hpp](include/openmx/scf/mixing.hpp) calculates density, reciprocal
   and Hamiltonian history sizes for the eight native mixing methods.
   `mixing_layout` rejects invalid dimensions before forming native integer
   counts. `restart_pulay_start` advances the Pulay start only for a small

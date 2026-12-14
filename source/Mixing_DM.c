@@ -36,11 +36,11 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
   dtime(&TStime);
 
   /* In case of rmm-diish or rmm-diisv, then return. */
-  if ( Cnt_switch!=1 && (Mixing_switch==5 || Mixing_switch==7) ) return 0.0; 
+  if ( Cnt_switch!=1 && (mix->method==OPENMX_SCF_MIX_DIIS_H || mix->method==OPENMX_SCF_MIX_DIIS_V) ) return 0.0;
 
   /* In case of (rmm-diis || rmm-adiis) && SCF_iter<(Pulay_SCF/2)), then return. */
   if ( Cnt_switch!=1 && SucceedReadingDMfile!=1 
-       && (Mixing_switch==1 || Mixing_switch==6) && SCF_iter<=(mix->pulay_start/2) && Solver!=4){
+       && openmx_scf_starts_with_hamiltonian(mix->method) && SCF_iter<=(mix->pulay_start/2) && Solver!=4){
 
     return 0.0; 
   }
@@ -49,7 +49,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
                      Simple Mixing
   *******************************************************/
 
-  if (Mixing_switch==0){
+  if (mix->method==OPENMX_SCF_MIX_SIMPLE){
 
     if (MD_iter==1 && SCF_iter==1){
 
@@ -70,7 +70,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
     Direct Inversion in the Iterative Subspace (DIIS)
   *******************************************************/
 
-  else if (Mixing_switch==1){
+  else if (mix->method==OPENMX_SCF_MIX_DIIS){
 
     if (SCF_iter==1){
       DIIS_Mixing_DM(dm_state, 1,ResidualDM,iResidualDM, electronic);
@@ -90,7 +90,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
      Guaranteed-Reduction Pulay's method (GR-Pulay method)
   *********************************************************/
 
-  else if (Mixing_switch==2){
+  else if (mix->method==OPENMX_SCF_MIX_GR_PULAY){
     if (SCF_iter==1){
       GR_Pulay_DM(dm_state, 1,ResidualDM, electronic);
     }
@@ -107,7 +107,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
                Kerker simple mixing in k-space
   *********************************************************/
 
-  else if (Mixing_switch==3){
+  else if (mix->method==OPENMX_SCF_MIX_KERKER){
 
     if (MD_iter==1 && SCF_iter0==1 && SucceedReadingDMfile==0){
       Kerker_Mixing_Rhok(state, 0, history->weight,grid);
@@ -130,7 +130,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
    RMM-DIIS mixing with Kerker's weighting factor in k-space
   *********************************************************/
 
-  else if (Mixing_switch==4){
+  else if (mix->method==OPENMX_SCF_MIX_DIIS_K){
  
     if (MD_iter==1 && SCF_iter==1){
       Kerker_Mixing_Rhok(state, 0,history->weight,grid);
@@ -161,7 +161,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
     Direct Inversion in the Iterative Subspace (DIIS)
   *******************************************************/
 
-  else if (Mixing_switch==6){
+  else if (mix->method==OPENMX_SCF_MIX_ADIIS){
 
     if (SCF_iter<=(mix->pulay_start-1)){
       Simple_Mixing_DM(history, energies,1,history->weight,DM[0],DM[1],DM[2],
@@ -177,7 +177,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
   *******************************************************/
 
   else {
-    printf("Mixing_switch=%i is not supported.\n",Mixing_switch);
+    printf("scf.Mixing.Type=%i is not supported.\n",mix->method);
     MPI_Finalize();
     exit(0);
   }

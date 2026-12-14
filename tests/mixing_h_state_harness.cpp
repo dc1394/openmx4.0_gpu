@@ -19,7 +19,7 @@ const void* const MPI_IN_PLACE=reinterpret_cast<void*>(1);
 using MPI_Comm=int;
 struct PreflightAllocationAbort:std::exception {};
 int level_stdout=0,Matomnum=2,SpinP_switch=0;
-int atomnum=2,SpeciesNum=2,Spe_Total_CNO[]={2,3},List_YOUSO[40]={};
+int atomnum=2,SpeciesNum=2,Spe_Total_CNO[]={2,3};
 int M2G[]={0,1,2},WhatSpecies[]={0,0,1},FNAN[]={0,1,1},Spe_Total_NO[]={2,3};
 int neighbors[3][2]={{0,0},{1,2},{2,1}};
 int* natn[]={neighbors[0],neighbors[1],neighbors[2]};
@@ -233,7 +233,6 @@ int incremental_rows(OpenMXSolverInvocation* scratch,void*,double* result){
   Matomnum=2;*result=0;return 1;
 }
 int inverse_workspaces(OpenMXSolverInvocation* scratch,void*,double* result){
-  List_YOUSO[39]=7;
   auto a=OpenMX_Solver_OverwriteView(scratch,"test-matrix",7,7);
   auto inverse=OpenMX_Solver_OverwriteView(scratch,"test-inverse",7,7);
   for(auto values:{std::array<double,3>{4,1.25,3},std::array<double,3>{0,2,0},std::array<double,3>{2,0,0}}){

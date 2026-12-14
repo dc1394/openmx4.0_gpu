@@ -72,7 +72,7 @@ void Set_Vpot(OpenMXMixingVState *mixing_v,const OpenMXAtomicViews *atomic, int 
   /* stage profile of this routine: OPENMX_BAND_PROFILE=1 prints one
      SETVPOTPROF line per rank and SCF step (xc = Set_XC_Grid, d2b = the
      Vxc D->B copy, vna, asm = the Vpot_Grid_B assembly, mix = the
-     Mixing_switch==7 FFT+Mixing_V, b2c = the B->C redistribution) */
+     RMM-DIISV FFT+Mixing_V, b2c = the B->C redistribution) */
   double vp_t0, vp_t1, vp_xc = 0.0, vp_d2b = 0.0, vp_vna = 0.0, vp_asm = 0.0, vp_mix = 0.0, vp_b2c = 0.0;
   const int vp_prof = openmx_env_flag_at(OPENMX_ENV_BAND_PROFILE, 0);
 #if OPENMX_GPU_HIP
@@ -314,12 +314,12 @@ void Set_Vpot(OpenMXMixingVState *mixing_v,const OpenMXAtomicViews *atomic, int 
 
   /*****************************************************
     RMM-DIISV:
-    if (Mixing_switch==7), 
+    For RMM-DIISV,
     mixing of potential is performed here.
   *****************************************************/
 
   dtime(&vp_t1); vp_asm = vp_t1 - vp_t0; vp_t0 = vp_t1;
-  if ( Mixing_switch==7 ){
+  if (mixing_v->history->settings.method==OPENMX_SCF_MIX_DIIS_V){
 
     time15 = 0.0;
 

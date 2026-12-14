@@ -11,7 +11,7 @@
 
 int mpi_comm_level1=0,atomnum=1,Matomnum=1,SpeciesNum=1;
 int M2G[]={0,1},WhatSpecies[]={0,0},Spe_Total_CNO[]={1},FNAN[]={0,0},neighbor[]={1};
-int* natn[]={neighbor,neighbor};int List_YOUSO[60]={};
+int* natn[]={neighbor,neighbor};
 int SpinP_switch=3,SO_switch=1,Hub_U_switch=0,Constraint_NCS_switch=0,Zeeman_NCS_switch=0,Zeeman_NCO_switch=0;
 int log_kind=0,prints[2]={};
 struct AllocationAbort:std::exception {};
@@ -100,7 +100,7 @@ void dispatch(){
   }
 }
 int inverses(OpenMXSolverInvocation* scratch,void*,double* result){
-  List_YOUSO[16]=7;auto a=OpenMX_Solver_OverwriteView(scratch,"input",7,7),b=OpenMX_Solver_OverwriteView(scratch,"inverse",7,7);
+  auto a=OpenMX_Solver_OverwriteView(scratch,"input",7,7),b=OpenMX_Solver_OverwriteView(scratch,"inverse",7,7);
   for(auto inverse:{diis::Inverse,adiis::Inverse,gr::Inverse}){
     for(int size:{1,3,2,4,3}){
       std::fill(a.values,a.values+49,-71);std::fill(b.values,b.values+49,-91);

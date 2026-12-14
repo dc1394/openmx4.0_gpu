@@ -624,7 +624,7 @@ void Allocate_Free_Cluster_Col_LNO(int todo_flag, const OpenMXElectronicViews *e
 void Allocate_Free_Band_Col(int todo_flag, const OpenMXElectronicViews *electronic);
 void Allocate_Free_Band_NonCol(int todo_flag, const OpenMXElectronicViews *electronic);
 void Allocate_Free_NEGF_NonCol(int todo_flag);
-static OpenMXDFTGrid *Prepare_GridData(OpenMXCoreContext *core);
+static OpenMXDFTGrid *Prepare_GridData(OpenMXCoreContext *core,const OpenMXMixingHistory *history);
 
 /* FFT selector 3 is reserved for the atomic density. The third spin
    channel is the complex off-diagonal density (selector 4). */
@@ -792,7 +792,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   DFT_ConfigureSetHamiltonianOpenACC(myid0);
 #endif
 
-  OpenMXDFTGrid *grid=Prepare_GridData(core);
+  OpenMXDFTGrid *grid=Prepare_GridData(core,mixing_history);
   if (Cnt_switch==1) Begin_Orbital_Optimization(core,atomic);
 
   /****************************************************
@@ -1135,7 +1135,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
        FFT of the initial density for k-space charge mixing
       *****************************************************/
 
-      if ( (Mixing_switch==3 || Mixing_switch==4) && SCF_iter==1) {
+      if ( openmx_scf_mixes_density_grid(mix->method) && SCF_iter==1) {
 
         time15 += Transform_Mixing_Density(&grid->density,1,Solver==4 && TRAN_Poisson_flag2!=2);
 
@@ -1300,20 +1300,20 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
     } /* else for if (SCF!=1) */
 
     /****************************************************
-     In case of RMM-DIISH (Mixing_switch==5), the mixing
+     In case of RMM-DIISH, the mixing
      of Hamiltonian matrix elements is performed before
      the eigenvalue problem.
 
-     Even for (Mixing_switch==1 || Mixing_switch==6),
+     Even for RMM-DIIS and RMM-ADIIS,
      during (LSCF_iter-SCF_iter_shift)<=(Pulay_SCF/2)
      Mixing_H is used instead of Mixing_DM.
      In Mixing_DM the function call is imediately returned
      during (LSCF_iter-SCF_iter_shift)<=(Pulay_SCF/2).
     ****************************************************/
 
-    if ( Mixing_switch==5
+    if ( mix->method==OPENMX_SCF_MIX_DIIS_H
        || ( Cnt_switch!=1 && SucceedReadingDMfile!=1
-       && (Mixing_switch==1 || Mixing_switch==6)
+       && openmx_scf_starts_with_hamiltonian(mix->method)
        && (LSCF_iter-SCF_iter_shift)<=(mix->pulay_start/2))
        && Solver!=4 ){
 
@@ -1804,7 +1804,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
        energies of two steps and passes as well when the mixing has hardly
        moved the density (docs/EXX_IMPLEMENTATION_GUIDE.md, section 6.6). */
     if (Cnt_switch==0 && Exact_Exchange_Active(exact_exchange)
-        && !Exact_Exchange_Inner_Stop_Allowed(exact_exchange, Mixing_switch, SCF_iter-exx_inner_start,
+        && !Exact_Exchange_Inner_Stop_Allowed(exact_exchange, mix->method, SCF_iter-exx_inner_start,
                                               sqrt(fabs(mixing_history->norm[0])), scf_control->criterion)) po = 0;
 
     if (po) po = OpenMX_ScfPrecisionStop(&scf_precision, SCF_iter, SCF_MAX, po, mpi_comm_level1);
@@ -2126,7 +2126,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
            so that no extrapolation takes a residual that was measured with
            the exchange matrix before; the offset depends on the mixer.
            scf.maxIter counts the steps of each inner SCF. */
-        int shift = Exact_Exchange_Mixing_Offset(Mixing_switch, mix->pulay_start, LSCF_iter);
+        int shift = Exact_Exchange_Mixing_Offset(mix->method, mix->pulay_start, LSCF_iter);
         if (0<=shift) SCF_iter_shift = shift;
         exx_inner_start = SCF_iter;
         po = 0;
@@ -2235,10 +2235,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
      simple, RMM-DIIS, or GR-Pulay mixing for density matrix
     ********************************************************/
 
-    if (    Mixing_switch==0
-	 || Mixing_switch==1
-	 || Mixing_switch==2
-         || Mixing_switch==6 ){
+    if (openmx_scf_mixes_density_matrix(mix->method)){
 
       time6  += Mixing_DM(mixing_history, energies, mixing_dm, mixing_rhok, MD_iter,
 			  LSCF_iter-SCF_iter_shift,
@@ -2262,7 +2259,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
         Kerker or RMM-DIISK mixing for density in k-space
     ********************************************************/
 
-    else if (Mixing_switch==3 || Mixing_switch==4) {
+    else if (openmx_scf_mixes_density_grid(mix->method)) {
 
       time11 += Set_Density_Grid(density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic, Cnt_kind,Calc_CntOrbital_ON,DM[0],Density_Grid_B, local_basis);
 
@@ -2295,7 +2292,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
      RMM-DIISV mixing for Kohn-Sham potential in k-space
     **********************************************************/
 
-    else if (Mixing_switch==5 || Mixing_switch==7){
+    else if (mix->method==OPENMX_SCF_MIX_DIIS_H || mix->method==OPENMX_SCF_MIX_DIIS_V){
 
       time11 += Set_Density_Grid(density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic,  Cnt_kind,Calc_CntOrbital_ON,DM[0],Density_Grid_B , local_basis);
 
@@ -2374,7 +2371,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 	}
       }
 
-      if (Mixing_switch==0 && 0<level_stdout){
+      if (mix->method==OPENMX_SCF_MIX_SIMPLE && 0<level_stdout){
         printf("<DFT>  Mixing_weight=%15.12f SCF_RENZOKU=%2d\n",
 	       mixing_history->weight,mixing_history->consecutive);fflush(stdout);
       }
@@ -3354,7 +3351,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   /* to save mixing densities between the previous and current ones
      do charge mixing */
 
-  if (Mixing_switch==3 || Mixing_switch==4) {
+  if (openmx_scf_mixes_density_grid(mix->method)) {
 
     time15 += Transform_Mixing_Density(&grid->density,0,Solver==4 && TRAN_Poisson_flag2!=2);
 
@@ -5986,12 +5983,12 @@ void Allocate_Free_NEGF_NonCol(int todo_flag)
   }
 }
 
-static OpenMXDFTGrid *Prepare_GridData(OpenMXCoreContext *core)
+static OpenMXDFTGrid *Prepare_GridData(OpenMXCoreContext *core,const OpenMXMixingHistory *history)
 {
   char error[256];
-  const int density=(Mixing_switch==3 || Mixing_switch==4);
+  const int density=openmx_scf_mixes_density_grid(history->settings.method);
   MPI_Barrier(mpi_comm_level1);
-  OpenMXDFTGrid *grid=openmx_core_prepare_dft_grid(core,density ? List_YOUSO[38] : 0,
+  OpenMXDFTGrid *grid=openmx_core_prepare_dft_grid(core,density ? history->reciprocal_slots : 0,
       SpinP_switch,My_Max_NumGridB,My_NumGridB_CB,error,sizeof(error));
   if (!grid) {
     fprintf(stderr,"DFT: %s\n",error);

@@ -53,6 +53,7 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
   double ******ResidualDM=arguments->residual;
   const OpenMXElectronicViews *electronic=arguments->electronic;
   OpenMXMixingDMState *state=arguments->state;
+  const int history_slots=state->history->density_slots;
   double ******DM=electronic->DM;
   double *****PDM=electronic->PDM;
   double ******iDM=electronic->iDM;
@@ -79,9 +80,9 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
   /****************************************************
     allocation of arrays:
 
-    double alden[List_YOUSO[16]];
-    double A[List_YOUSO[16]][List_YOUSO[16]];
-    double IA[List_YOUSO[16]][List_YOUSO[16]];
+    double alden[history_slots];
+    double A[history_slots][history_slots];
+    double IA[history_slots][history_slots];
     double OptRDM[SpinP_switch+1]
                         [Matomnum+1]
                         [FNAN[Gc_AN]+1]
@@ -89,9 +90,9 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
                         [Spe_Total_NO[Hwan]];
   ****************************************************/
 
-  alden = OpenMX_Solver_OverwriteReal(scratch,"GR_Pulay_DM-alden",List_YOUSO[16]);
-  A = OpenMX_Solver_OverwriteView(scratch,"GR_Pulay_DM-A",List_YOUSO[16],List_YOUSO[16]);
-  IA = OpenMX_Solver_OverwriteView(scratch,"GR_Pulay_DM-IA",List_YOUSO[16],List_YOUSO[16]);
+  alden = OpenMX_Solver_OverwriteReal(scratch,"GR_Pulay_DM-alden",history_slots);
+  A = OpenMX_Solver_OverwriteView(scratch,"GR_Pulay_DM-A",history_slots,history_slots);
+  IA = OpenMX_Solver_OverwriteView(scratch,"GR_Pulay_DM-IA",history_slots,history_slots);
   FNAN[0] = 0;
   OptRDM = OpenMX_Solver_MatrixScratch(scratch,&electronic->fields[OPENMX_ELECTRONIC_DENSITY],0);
   size_OptRDM = (int)OptRDM.elements;
@@ -273,8 +274,8 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
           {
             int tid = omp_get_thread_num();
             double *acc = &part[(size_t)tid*(size_t)npair];
-            const double *rows[List_YOUSO[16]];
-            double vals[List_YOUSO[16]];
+            const double *rows[history_slots];
+            double vals[history_slots];
 
 #pragma omp for schedule(static)
             for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
@@ -432,8 +433,8 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
           {
             int tid = omp_get_thread_num();
             double my_norm = 0.0;
-            const double *rrows[List_YOUSO[16]];
-            const double *drows[List_YOUSO[16]];
+            const double *rrows[history_slots];
+            const double *drows[history_slots];
 
 #pragma omp for schedule(static)
             for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
@@ -601,10 +602,10 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
 
       if (MixGR_Fast_Enabled()){
 
-        /* pointer rotation of the slots 1..List_YOUSO[16]-1; slots 0 and 1
+        /* pointer rotation of the slots 1..history_slots-1; slots 0 and 1
            are always rewritten before their next read */
 
-        MixGR_RotateSlots1(ResidualDM, List_YOUSO[16]);
+        MixGR_RotateSlots1(ResidualDM, history_slots);
       }
       else
       for (pSCF_iter=NumSlide; 1<pSCF_iter; pSCF_iter--){

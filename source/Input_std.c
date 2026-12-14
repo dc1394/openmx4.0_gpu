@@ -1282,18 +1282,19 @@ int Input_std(char *file, OpenMXCoreContext *core)
   E_Temp = E_Temp/eV2Hartree;
   Original_E_Temp = E_Temp;
 
-  s_vec[0]="Simple";     i_vec[0]=0;
-  s_vec[1]="RMM-DIIS";   i_vec[1]=1;  
-  s_vec[2]="GR-Pulay";   i_vec[2]=2;
-  s_vec[3]="Kerker";     i_vec[3]=3; 
-  s_vec[4]="RMM-DIISK";  i_vec[4]=4;
-  s_vec[5]="RMM-DIISH";  i_vec[5]=5;
-  s_vec[6]="RMM-ADIIS";  i_vec[6]=6;
-  s_vec[7]="RMM-DIISV";  i_vec[7]=7;
+  s_vec[0]="Simple";     i_vec[0]=OPENMX_SCF_MIX_SIMPLE;
+  s_vec[1]="RMM-DIIS";   i_vec[1]=OPENMX_SCF_MIX_DIIS;
+  s_vec[2]="GR-Pulay";   i_vec[2]=OPENMX_SCF_MIX_GR_PULAY;
+  s_vec[3]="Kerker";     i_vec[3]=OPENMX_SCF_MIX_KERKER;
+  s_vec[4]="RMM-DIISK";  i_vec[4]=OPENMX_SCF_MIX_DIIS_K;
+  s_vec[5]="RMM-DIISH";  i_vec[5]=OPENMX_SCF_MIX_DIIS_H;
+  s_vec[6]="RMM-ADIIS";  i_vec[6]=OPENMX_SCF_MIX_ADIIS;
+  s_vec[7]="RMM-DIISV";  i_vec[7]=OPENMX_SCF_MIX_DIIS_V;
 
-  input_string2int("scf.Mixing.Type",&Mixing_switch,8,s_vec,i_vec);
+  int mixing_method;
+  input_string2int("scf.Mixing.Type",&mixing_method,8,s_vec,i_vec);
 
-  if ( (Mixing_switch==5 || Mixing_switch==7) && Cnt_switch==1 ){
+  if ( (mixing_method==OPENMX_SCF_MIX_DIIS_H || mixing_method==OPENMX_SCF_MIX_DIIS_V) && Cnt_switch==1 ){
     if (myid==Host_ID){ 
       printf("RMM-DIISH and RMM-DIISV are not compatible with orbital optimization.\n\n");
     }
@@ -1316,15 +1317,10 @@ int Input_std(char *file, OpenMXCoreContext *core)
   
   /* Increase electronic temperature for SCF oscillations (default off). */
   input_logical("scf.Mixing.Control.Temp",&mix->control_temperature,0);
-  if (!openmx_core_mixing_prepare(mixing_history,Mixing_switch,mixing_history_error,sizeof(mixing_history_error))) {
+  if (!openmx_core_mixing_prepare(mixing_history,mixing_method,mixing_history_error,sizeof(mixing_history_error))) {
     if (myid==Host_ID) fprintf(stderr,"%s\n",mixing_history_error);
     goto input_failed;
   }
-  /* Compatibility for allocation and matrix code outside the mixing module. */
-  List_YOUSO[16]=mixing_history->density_slots;
-  List_YOUSO[38]=mixing_history->reciprocal_slots;
-  List_YOUSO[39]=mixing_history->hamiltonian_slots;
-
   input_double("scf.criterion",&scf_control->criterion,(double)1.0e-6);
   if (scf_control->criterion<0.0){
     printf("SCF_Criterion=%10.9f should be larger than 0.\n",scf_control->criterion);
@@ -2571,7 +2567,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
     Kerker_factor = 0.5/G0*y = 0.5/G0*(2.0*DG/AG+1.0);
   *******************************************************/
 
-  if ( mix->kerker_factor<0.0 && (Mixing_switch==3 || Mixing_switch==4 || Mixing_switch==7) ){
+  if ( mix->kerker_factor<0.0 && (openmx_scf_mixes_density_grid(mix->method) || mix->method==OPENMX_SCF_MIX_DIIS_V) ){
 
     double tmp[4];
     double CellV,G0,G12,G22,G32,DG,AG;  

@@ -73,6 +73,7 @@ extern "C" int openmx_core_mixing_prepare(OpenMXMixingHistory* history,int metho
     history->density_slots=layout.density;
     history->reciprocal_slots=layout.reciprocal;
     history->hamiltonian_slots=layout.hamiltonian;
+    settings.method=method;
     settings.configured_start=settings.pulay_start;
     if(error && capacity)*error='\0';
     return 1;

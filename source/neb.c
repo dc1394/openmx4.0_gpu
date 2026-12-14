@@ -3874,6 +3874,7 @@ void Inverse(int n, double **a, double **ia)
   int method_flag=2;
 
   if (method_flag==0){
+  const int order=n+1;
 
   /****************************************************
                   LU decomposition
@@ -3890,22 +3891,22 @@ void Inverse(int n, double **a, double **ia)
   /***************************************************
     allocation of arrays: 
 
-     x[List_YOUSO[39]]
-     y[List_YOUSO[39]]
-     da[List_YOUSO[39]][List_YOUSO[39]]
+     x[order]
+     y[order]
+     da[order][order]
   ***************************************************/
 
-  x = (double*)malloc(sizeof(double)*List_YOUSO[39]);
-  y = (double*)malloc(sizeof(double)*List_YOUSO[39]);
-  for (i=0; i<List_YOUSO[39]; i++){
+  x = (double*)malloc(sizeof(double)*order);
+  y = (double*)malloc(sizeof(double)*order);
+  for (i=0; i<order; i++){
     x[i] = 0.0;
     y[i] = 0.0;
   }
 
-  da = (double**)malloc(sizeof(double*)*List_YOUSO[39]);
-  for (i=0; i<List_YOUSO[39]; i++){
-    da[i] = (double*)malloc(sizeof(double)*List_YOUSO[39]);
-    for (j=0; j<List_YOUSO[39]; j++){
+  da = (double**)malloc(sizeof(double*)*order);
+  for (i=0; i<order; i++){
+    da[i] = (double*)malloc(sizeof(double)*order);
+    for (j=0; j<order; j++){
       da[i][j] = 0.0;
     }
   }
@@ -3913,8 +3914,8 @@ void Inverse(int n, double **a, double **ia)
   /* start calc. */
 
   if (n==-1){
-    for (i=0; i<List_YOUSO[39]; i++){
-      for (j=0; j<List_YOUSO[39]; j++){
+    for (i=0; i<order; i++){
+      for (j=0; j<order; j++){
 	a[i][j] = 0.0;
       }
     }
@@ -3980,15 +3981,15 @@ void Inverse(int n, double **a, double **ia)
   /***************************************************
     freeing of arrays: 
 
-     x[List_YOUSO[39]]
-     y[List_YOUSO[39]]
-     da[List_YOUSO[39]][List_YOUSO[39]]
+     x[order]
+     y[order]
+     da[order][order]
   ***************************************************/
 
   free(x);
   free(y);
 
-  for (i=0; i<List_YOUSO[39]; i++){
+  for (i=0; i<order; i++){
     free(da[i]);
   }
   free(da);

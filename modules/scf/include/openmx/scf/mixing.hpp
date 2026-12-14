@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mixing.h"
 #include <limits>
 #include <stdexcept>
 
@@ -7,7 +8,14 @@ namespace openmx::scf {
 
 // The numeric values are the native scf.Mixing.Type selectors.
 enum class MixingMethod : int {
-  simple=0, diis=1, gr_pulay=2, kerker=3, diis_k=4, diis_h=5, adiis=6, diis_v=7
+  simple=OPENMX_SCF_MIX_SIMPLE,
+  diis=OPENMX_SCF_MIX_DIIS,
+  gr_pulay=OPENMX_SCF_MIX_GR_PULAY,
+  kerker=OPENMX_SCF_MIX_KERKER,
+  diis_k=OPENMX_SCF_MIX_DIIS_K,
+  diis_h=OPENMX_SCF_MIX_DIIS_H,
+  adiis=OPENMX_SCF_MIX_ADIIS,
+  diis_v=OPENMX_SCF_MIX_DIIS_V
 };
 
 struct MixingLayout {
@@ -19,6 +27,7 @@ struct MixingLayout {
 [[nodiscard]] constexpr MixingLayout mixing_layout(MixingMethod method, int history,
                                                     int start, int interval)
 {
+  if (start<0) throw std::invalid_argument("scf.Mixing.StartPulay cannot be negative");
   if (method==MixingMethod::simple) return {3,1,0};
   if (method==MixingMethod::kerker) return {3,3,0};
   if (history<1 || history>std::numeric_limits<int>::max()-3)

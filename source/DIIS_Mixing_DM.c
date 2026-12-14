@@ -64,6 +64,7 @@ static void DIIS_Mixing_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_S
   const OpenMXElectronicViews *electronic=arguments->electronic;
   double ******iResidualDM=arguments->imaginary_residual;
   OpenMXMixingDMState *state=arguments->state;
+  const int history_slots=state->history->density_slots;
   double ******DM=electronic->DM;
   double ******iDM=electronic->iDM;
 
@@ -93,9 +94,9 @@ static void DIIS_Mixing_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_S
   /****************************************************
     allocation of arrays:
 
-    double alden[List_YOUSO[16]];
-    double A[List_YOUSO[16]][List_YOUSO[16]];
-    double IA[List_YOUSO[16]][List_YOUSO[16]];
+    double alden[history_slots];
+    double A[history_slots][history_slots];
+    double IA[history_slots][history_slots];
     double OptRDM[SpinP_num+1]
                         [Matomnum+1]
                         [FNAN[Gc_AN]+1]
@@ -103,9 +104,9 @@ static void DIIS_Mixing_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_S
                         [Spe_Total_NO[Hwan]];
   ****************************************************/
 
-  alden = OpenMX_Solver_OverwriteReal(scratch,"DIIS_Mixing_DM-alden",List_YOUSO[16]);
-  A = OpenMX_Solver_OverwriteView(scratch,"DIIS_Mixing_DM-A",List_YOUSO[16],List_YOUSO[16]);
-  IA = OpenMX_Solver_OverwriteView(scratch,"DIIS_Mixing_DM-IA",List_YOUSO[16],List_YOUSO[16]);
+  alden = OpenMX_Solver_OverwriteReal(scratch,"DIIS_Mixing_DM-alden",history_slots);
+  A = OpenMX_Solver_OverwriteView(scratch,"DIIS_Mixing_DM-A",history_slots,history_slots);
+  IA = OpenMX_Solver_OverwriteView(scratch,"DIIS_Mixing_DM-IA",history_slots,history_slots);
   FNAN[0] = 0;
   OptRDM = OpenMX_Solver_MatrixScratch(scratch,&electronic->fields[OPENMX_ELECTRONIC_DENSITY],0);
   size_OptRDM = (int)OptRDM.elements;
@@ -289,8 +290,8 @@ static void DIIS_Mixing_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_S
         {
           int tid = omp_get_thread_num();
           double *acc = &part[(size_t)tid*(size_t)npair];
-          const double *rows[List_YOUSO[16]];
-          double vals[List_YOUSO[16]];
+          const double *rows[history_slots];
+          double vals[history_slots];
 
 #pragma omp for schedule(static)
           for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
@@ -507,8 +508,8 @@ static void DIIS_Mixing_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_S
         {
           int tid = omp_get_thread_num();
           double my_norm = 0.0;
-          const double *rrows[List_YOUSO[16]];
-          const double *drows[List_YOUSO[16]];
+          const double *rrows[history_slots];
+          const double *drows[history_slots];
 
 #pragma omp for schedule(static)
           for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
@@ -757,14 +758,14 @@ static void DIIS_Mixing_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_S
 
     if (MixDM_Fast_Enabled()){
 
-      /* pointer rotation of the slots 1..List_YOUSO[16]-1; the recycled
+      /* pointer rotation of the slots 1..history_slots-1; the recycled
          buffer lands in slot 1, which is rewritten before any read */
 
-      MixDM_RotateSlots1(ResidualDM, List_YOUSO[16]);
+      MixDM_RotateSlots1(ResidualDM, history_slots);
       if (SpinP_switch==3 &&
           ( SO_switch==1 || Hub_U_switch==1 || 1<=Constraint_NCS_switch
          || Zeeman_NCS_switch==1 || Zeeman_NCO_switch==1 )){
-        MixDM_RotateSlots1(iResidualDM, List_YOUSO[16]);
+        MixDM_RotateSlots1(iResidualDM, history_slots);
       }
     }
     else

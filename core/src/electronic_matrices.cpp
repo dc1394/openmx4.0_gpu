@@ -1,4 +1,5 @@
 #include <openmx/core/electronic_matrices.hpp>
+#include <openmx/scf/mixing.h>
 #include <algorithm>
 #include <climits>
 
@@ -10,9 +11,9 @@ enum class Kind { ordinary, overlap, core_overlap, projectors, dummy };
 void validate(const ElectronicTopology& t,const ElectronicOptions& o)
 {
   if ((o.spin!=0 && o.spin!=1 && o.spin!=3) || (o.spin_orbit!=0 && o.spin_orbit!=1) ||
-      o.mixing<0 || o.mixing>7 || o.nonlocal_components<1 || o.density_history<1 ||
+      o.mixing<OPENMX_SCF_MIX_SIMPLE || o.mixing>OPENMX_SCF_MIX_DIIS_V || o.nonlocal_components<1 || o.density_history<1 ||
       o.hamiltonian_history<0 ||
-      ((o.mixing==1 || o.mixing==5 || o.mixing==6) && o.hamiltonian_history==0) ||
+      (openmx_scf_uses_hamiltonian_history(o.mixing) && o.hamiltonian_history==0) ||
       o.scratch_orbitals<0 || o.scratch_neighbors<1 ||
       o.scratch_projectors<0)
     throw std::invalid_argument("invalid electronic matrix options");
@@ -131,15 +132,15 @@ ElectronicMatrices::ElectronicMatrices(const ElectronicTopology& t,ElectronicOpt
   if (o.xmcd) add(Field::xmcd,local,1,spin);
   if (o.interactions) add(Field::hubbard,local,1,spin);
   if (o.lno) add(Field::lno_density,first,1,spin);
-  if (o.mixing==1 || o.mixing==5 || o.mixing==6) {
+  if (openmx_scf_uses_hamiltonian_history(o.mixing)) {
     add(Field::hamiltonian_history,second_local,hamiltonian_history,spin);
     if (o.spin==3) add(Field::imaginary_hamiltonian_history,second_local,hamiltonian_history,3);
-    if (o.mixing==5) {
+    if (o.mixing==OPENMX_SCF_MIX_DIIS_H) {
       add(Field::hamiltonian_residual,second_local,hamiltonian_history,spin);
       if (o.spin==3) add(Field::imaginary_hamiltonian_residual,second_local,hamiltonian_history,3);
     }
   }
-  const bool density_mixing=o.mixing==0 || o.mixing==1 || o.mixing==2 || o.mixing==6;
+  const bool density_mixing=openmx_scf_mixes_density_matrix(o.mixing);
   if (density_mixing) add(Field::density_residual,local,density_history,spin);
   if (density_mixing && o.spin==3 && (o.spin_orbit || o.interactions))
     add(Field::imaginary_density_residual,local,density_history,2);

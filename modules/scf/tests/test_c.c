@@ -1,5 +1,6 @@
 #include <openmx/scf/poles.h>
 #include <openmx/scf/chemical.h>
+#include <openmx/scf/mixing.h>
 #include <math.h>
 #include <string.h>
 
@@ -18,6 +19,12 @@ static int solve(int n, double *a, double *b, double *w, double *work, void *use
 
 int main(void)
 {
+  for (int m=0; m<8; ++m) {
+    if (openmx_scf_mixes_density_matrix(m)!=(m==0 || m==1 || m==2 || m==6)) return 6;
+    if (openmx_scf_mixes_density_grid(m)!=(m==3 || m==4)) return 7;
+    if (openmx_scf_uses_hamiltonian_history(m)!=(m==1 || m==5 || m==6)) return 8;
+    if (openmx_scf_starts_with_hamiltonian(m)!=(m==1 || m==6)) return 9;
+  }
   char error[80];
   int calls = 0;
   OpenMXScfPoles *owner = openmx_scf_poles_create(OPENMX_SCF_CLUSTER2,1,3,solve,&calls,error,sizeof(error));

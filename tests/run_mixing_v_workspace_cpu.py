@@ -50,7 +50,8 @@ def main():
         generated += 'const int size_Re_OptVKSk=8,size_Kerker_weight=4;\n' + selected + '\n}\n'
     begin = diis.index('alden = OpenMX_Solver_OverwriteReal(')
     end = diis.index(';', diis.index('Kerker_weight = OpenMX_Solver_OverwriteReal(', begin)) + 1
-    generated += '\nstatic int buffers(OpenMXSolverInvocation *scratch,void*,double *result) {\n'
+    generated += '\nstatic int buffers(OpenMXSolverInvocation *scratch,MixingVState *state,double *result) {\n'
+    generated += next(line for line in diis.splitlines() if 'const int history_slots=' in line) + '\n'
     generated += 'const int spinmax=3,My_Max_NumGridB=17,My_NumGridB_CB=2;\n'
     generated += 'double *alden,*alden0,*gradF,*My_NMat,*NMat,*Kerker_weight;\n'
     generated += 'int size_Re_OptVKSk,size_Kerker_weight;\n'

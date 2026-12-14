@@ -136,6 +136,7 @@ static double Mixing_V_Compute(OpenMXSolverInvocation *scratch, MixingVState *st
 
 void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int SCF_iter, double Mix_wgt)
 {
+  const int history_slots=state->history->reciprocal_slots;
   const OpenMXMixingSettings *mix=&state->history->settings;
   const OpenMXReciprocalPlane *re=&state->potential->real, *im=&state->potential->imag;
   int spin,Mc_AN,Gc_AN,wan1,TNO1,h_AN,Gh_AN;
@@ -191,16 +192,16 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
     allocation of arrays:
   ****************************************************/
   
-  alden = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-alden",List_YOUSO[38]);
-  alden0 = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-alden0",List_YOUSO[38]);
-  gradF = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-gradF",List_YOUSO[38]);
+  alden = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-alden",history_slots);
+  alden0 = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-alden0",history_slots);
+  gradF = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-gradF",history_slots);
   
-  My_NMat = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-My_NMat",(size_t)List_YOUSO[38]*(size_t)List_YOUSO[38]);
-  NMat = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-NMat",(size_t)List_YOUSO[38]*(size_t)List_YOUSO[38]);
+  My_NMat = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-My_NMat",(size_t)history_slots*(size_t)history_slots);
+  NMat = OpenMX_Solver_OverwriteReal(scratch,"mixv-DIIS_Mixing_VKSk-NMat",(size_t)history_slots*(size_t)history_slots);
 
-  A = OpenMX_Solver_OverwriteView(scratch,"mixv-DIIS_Mixing_VKSk-A",List_YOUSO[38],List_YOUSO[38]);
+  A = OpenMX_Solver_OverwriteView(scratch,"mixv-DIIS_Mixing_VKSk-A",history_slots,history_slots);
   
-  IA = OpenMX_Solver_OverwriteView(scratch,"mixv-DIIS_Mixing_VKSk-IA",List_YOUSO[38],List_YOUSO[38]);
+  IA = OpenMX_Solver_OverwriteView(scratch,"mixv-DIIS_Mixing_VKSk-IA",history_slots,history_slots);
 
   /* Re_OptVKSk and Im_OptVKSk */
 
@@ -350,9 +351,9 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
       int incremental = 0;
 
       if (use_fast){
-        if (state->fast.A == NULL || state->fast.l38 != List_YOUSO[38] ||
+        if (state->fast.A == NULL || state->fast.l38 != state->history->reciprocal_slots ||
             state->fast.spinmax != spinmax){
-          if (!MixVKSk_FastResize(state,List_YOUSO[38],spinmax)){
+          if (!MixVKSk_FastResize(state,state->history->reciprocal_slots,spinmax)){
             printf("Mixing_V: failed to allocate the Gram cache.\n");
             MPI_Abort(mpi_comm_level1,1);
           }
@@ -410,7 +411,7 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
 
       else{
 
-        for (i=0; i<List_YOUSO[38]*List_YOUSO[38]; i++) My_NMat[i] = 0.0;
+        for (i=0; i<history_slots*history_slots; i++) My_NMat[i] = 0.0;
 
         for (spin=0; spin<spinmax; spin++){
 
@@ -948,6 +949,7 @@ void Kerker_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state,  i
 
 void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTensor *a, const OpenMXSolverRealTensor *ia)
 {
+  const int order=(int)a->extent[0];
   int method_flag=1;
 
   if (method_flag==0){
@@ -967,21 +969,21 @@ void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTenso
   /***************************************************
     allocation of arrays: 
 
-     x[List_YOUSO[38]]
-     y[List_YOUSO[38]]
-     da[List_YOUSO[38]][List_YOUSO[38]]
+     x[order]
+     y[order]
+     da[order][order]
   ***************************************************/
 
-  x = OpenMX_Solver_OverwriteReal(scratch,"mixv-Inverse-x",List_YOUSO[38]);
-  y = OpenMX_Solver_OverwriteReal(scratch,"mixv-Inverse-y",List_YOUSO[38]);
-  for (i=0; i<List_YOUSO[38]; i++){
+  x = OpenMX_Solver_OverwriteReal(scratch,"mixv-Inverse-x",order);
+  y = OpenMX_Solver_OverwriteReal(scratch,"mixv-Inverse-y",order);
+  for (i=0; i<order; i++){
     x[i] = 0.0;
     y[i] = 0.0;
   }
 
-  da = OpenMX_Solver_OverwriteView(scratch,"mixv-Inverse-da",List_YOUSO[38],List_YOUSO[38]);
-  for (i=0; i<List_YOUSO[38]; i++){
-    for (j=0; j<List_YOUSO[38]; j++){
+  da = OpenMX_Solver_OverwriteView(scratch,"mixv-Inverse-da",order,order);
+  for (i=0; i<order; i++){
+    for (j=0; j<order; j++){
       openmx_solver_real_matrix_row(&da,i)[j] = 0.0;
     }
   }
@@ -989,8 +991,8 @@ void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTenso
   /* start calc. */
 
   if (n==-1){
-    for (i=0; i<List_YOUSO[38]; i++){
-      for (j=0; j<List_YOUSO[38]; j++){
+    for (i=0; i<order; i++){
+      for (j=0; j<order; j++){
         openmx_solver_real_matrix_row(a,i)[j] = 0.0;
       }
     }
@@ -1056,9 +1058,9 @@ void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTenso
   /***************************************************
     freeing of arrays: 
 
-     x[List_YOUSO[38]]
-     y[List_YOUSO[38]]
-     da[List_YOUSO[38]][List_YOUSO[38]]
+     x[order]
+     y[order]
+     da[order][order]
   ***************************************************/
 
 
@@ -1130,6 +1132,7 @@ void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTenso
 
 void Complex_Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTensor *a, const OpenMXSolverRealTensor *ia, const OpenMXSolverRealTensor *b, const OpenMXSolverRealTensor *ib)
 {
+  const int order=(int)a->extent[0];
   /****************************************************
                   LU decomposition
                       0 to n
@@ -1146,22 +1149,22 @@ void Complex_Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverR
   /***************************************************
     allocation of arrays: 
 
-     x[List_YOUSO[38]]
-     y[List_YOUSO[38]]
-     da[List_YOUSO[38]][List_YOUSO[38]]
+     x[order]
+     y[order]
+     da[order][order]
   ***************************************************/
 
-  x = OpenMX_Solver_OverwriteComplex(scratch,"mixv-Complex_Inverse-x",List_YOUSO[38]);
-  y = OpenMX_Solver_OverwriteComplex(scratch,"mixv-Complex_Inverse-y",List_YOUSO[38]);
+  x = OpenMX_Solver_OverwriteComplex(scratch,"mixv-Complex_Inverse-x",order);
+  y = OpenMX_Solver_OverwriteComplex(scratch,"mixv-Complex_Inverse-y",order);
 
-  da = OpenMX_Solver_OverwriteComplexView(scratch,"mixv-Complex_Inverse-da",List_YOUSO[38],List_YOUSO[38]);
+  da = OpenMX_Solver_OverwriteComplexView(scratch,"mixv-Complex_Inverse-da",order,order);
 
 
   /* start calc. */
 
   if (n==-1){
-    for (i=0; i<List_YOUSO[38]; i++){
-      for (j=0; j<List_YOUSO[38]; j++){
+    for (i=0; i<order; i++){
+      for (j=0; j<order; j++){
          openmx_solver_real_matrix_row(a,i)[j] = 0.0;
         openmx_solver_real_matrix_row(ia,i)[j] = 0.0;
       }
@@ -1261,9 +1264,9 @@ void Complex_Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverR
   /***************************************************
     freeing of arrays: 
 
-     x[List_YOUSO[38]]
-     y[List_YOUSO[38]]
-     da[List_YOUSO[38]][List_YOUSO[38]]
+     x[order]
+     y[order]
+     da[order][order]
   ***************************************************/
 
 

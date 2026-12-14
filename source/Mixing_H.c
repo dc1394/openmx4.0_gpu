@@ -184,13 +184,13 @@ void Pulay_Mixing_H_MultiSecant(OpenMXSolverInvocation *scratch, OpenMXMixingHis
                 allocation of arrays 
   ****************************************************/
 
-  coes = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H_MultiSecant-coes",List_YOUSO[39]);
-  coes2 = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H_MultiSecant-coes2",List_YOUSO[39]);
-  ror = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H_MultiSecant-ror",List_YOUSO[39]);
+  coes = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H_MultiSecant-coes",history->hamiltonian_slots);
+  coes2 = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H_MultiSecant-coes2",history->hamiltonian_slots);
+  ror = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H_MultiSecant-ror",history->hamiltonian_slots);
 
-  A = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_MultiSecant-A",List_YOUSO[39],List_YOUSO[39]);
+  A = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_MultiSecant-A",history->hamiltonian_slots,history->hamiltonian_slots);
 
-  IA = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_MultiSecant-IA",List_YOUSO[39],List_YOUSO[39]);
+  IA = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_MultiSecant-IA",history->hamiltonian_slots,history->hamiltonian_slots);
 
   /****************************************************
                  shift the residual H
@@ -1085,11 +1085,11 @@ void Pulay_Mixing_H_with_One_Shot_Hessian(OpenMXSolverInvocation *scratch, OpenM
                 allocation of arrays 
   ****************************************************/
 
-  coes = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H_with_One_Shot_Hessian-coes",List_YOUSO[39]);
+  coes = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H_with_One_Shot_Hessian-coes",history->hamiltonian_slots);
 
-  A = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_with_One_Shot_Hessian-A",List_YOUSO[39],List_YOUSO[39]);
+  A = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_with_One_Shot_Hessian-A",history->hamiltonian_slots,history->hamiltonian_slots);
 
-  IA = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_with_One_Shot_Hessian-IA",List_YOUSO[39],List_YOUSO[39]);
+  IA = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_with_One_Shot_Hessian-IA",history->hamiltonian_slots,history->hamiltonian_slots);
 
   /****************************************************
                  shift the residual H
@@ -2897,11 +2897,11 @@ static void Pulay_Mixing_H_Inc(OpenMXSolverInvocation *scratch, MixingHState *st
 
   /* small host work arrays (same shapes as the legacy path) */
 
-  coes = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H_Inc-coes",List_YOUSO[39]);
+  coes = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H_Inc-coes",state->history->hamiltonian_slots);
 
-  A = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_Inc-A",List_YOUSO[39],List_YOUSO[39]);
+  A = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_Inc-A",state->history->hamiltonian_slots,state->history->hamiltonian_slots);
 
-  IA = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_Inc-IA",List_YOUSO[39],List_YOUSO[39]);
+  IA = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_Inc-IA",state->history->hamiltonian_slots,state->history->hamiltonian_slots);
 
   metric = OpenMX_Solver_Field(scratch,1,(size_t)Matomnum+1);
   for (Mc_AN=0; Mc_AN<=Matomnum; Mc_AN++){
@@ -3076,11 +3076,11 @@ static void Pulay_Mixing_H_GPU(OpenMXSolverInvocation *scratch, MixingHState *st
 
   /* allocation of the small host work arrays (same shapes as the CPU path) */
 
-  coes = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H_GPU-coes",List_YOUSO[39]);
+  coes = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H_GPU-coes",state->history->hamiltonian_slots);
 
-  A = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_GPU-A",List_YOUSO[39],List_YOUSO[39]);
+  A = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_GPU-A",state->history->hamiltonian_slots,state->history->hamiltonian_slots);
 
-  IA = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_GPU-IA",List_YOUSO[39],List_YOUSO[39]);
+  IA = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H_GPU-IA",state->history->hamiltonian_slots,state->history->hamiltonian_slots);
 
   metric = OpenMX_Solver_Field(scratch,1,(size_t)Matomnum+1);
   for (Mc_AN=0; Mc_AN<=Matomnum; Mc_AN++){
@@ -3302,11 +3302,11 @@ void Pulay_Mixing_H(OpenMXSolverInvocation *scratch, MixingHState *state, int MD
                 allocation of arrays 
   ****************************************************/
 
-  coes = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H-coes",List_YOUSO[39]);
+  coes = OpenMX_Solver_OverwriteReal(scratch,"mixh-Pulay_Mixing_H-coes",state->history->hamiltonian_slots);
 
-  A = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H-A",List_YOUSO[39],List_YOUSO[39]);
+  A = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H-A",state->history->hamiltonian_slots,state->history->hamiltonian_slots);
 
-  IA = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H-IA",List_YOUSO[39],List_YOUSO[39]);
+  IA = OpenMX_Solver_OverwriteView(scratch,"mixh-Pulay_Mixing_H-IA",state->history->hamiltonian_slots,state->history->hamiltonian_slots);
 
   metric = OpenMX_Solver_Field(scratch,1,(size_t)Matomnum+1);
   for (Mc_AN=0; Mc_AN<=Matomnum; Mc_AN++){
@@ -3872,7 +3872,7 @@ void Simple_Mixing_H(OpenMXMixingHistory *history, const OpenMXBandEnergies *ene
                   shift the residual H
   ****************************************************/
 
-  if (Mixing_switch!=1 && Mixing_switch!=6){
+  if (!openmx_scf_starts_with_hamiltonian(history->settings.method)){
 
     if (SpinP_switch==3){
 
@@ -3970,7 +3970,7 @@ void Simple_Mixing_H(OpenMXMixingHistory *history, const OpenMXBandEnergies *ene
 
     } /* else */
 
-  } /* if (Mixing_switch!=1 && Mixing_switch!=6) */
+  }
 
   /****************************************************
               calculation of NormRH
@@ -4175,7 +4175,7 @@ void Simple_Mixing_H(OpenMXMixingHistory *history, const OpenMXBandEnergies *ene
 
   /* In case of RMM-DIIS */
 
-  if (Mixing_switch==1 || Mixing_switch==6){
+  if (openmx_scf_starts_with_hamiltonian(history->settings.method)){
 
     for (spin=0; spin<=SpinP_switch; spin++){
 
@@ -4217,7 +4217,7 @@ void Simple_Mixing_H(OpenMXMixingHistory *history, const OpenMXBandEnergies *ene
 
     } /* spin */
 
-  } /* if (Mixing_switch==1 || Mixing_switch==6) */
+  }
 
 }
 
@@ -4227,6 +4227,7 @@ void Simple_Mixing_H(OpenMXMixingHistory *history, const OpenMXBandEnergies *ene
 
 void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTensor *a, const OpenMXSolverRealTensor *ia)
 {
+  const int order=(int)a->extent[0];
   int method_flag=2;
 
   if (method_flag==0){
@@ -4246,21 +4247,21 @@ void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTenso
   /***************************************************
     allocation of arrays: 
 
-     x[List_YOUSO[39]]
-     y[List_YOUSO[39]]
-     da[List_YOUSO[39]][List_YOUSO[39]]
+     x[order]
+     y[order]
+     da[order][order]
   ***************************************************/
 
-  x = OpenMX_Solver_OverwriteReal(scratch,"mixh-Inverse-x",List_YOUSO[39]);
-  y = OpenMX_Solver_OverwriteReal(scratch,"mixh-Inverse-y",List_YOUSO[39]);
-  for (i=0; i<List_YOUSO[39]; i++){
+  x = OpenMX_Solver_OverwriteReal(scratch,"mixh-Inverse-x",order);
+  y = OpenMX_Solver_OverwriteReal(scratch,"mixh-Inverse-y",order);
+  for (i=0; i<order; i++){
     x[i] = 0.0;
     y[i] = 0.0;
   }
 
-  da = OpenMX_Solver_OverwriteView(scratch,"mixh-Inverse-da",List_YOUSO[39],List_YOUSO[39]);
-  for (i=0; i<List_YOUSO[39]; i++){
-    for (j=0; j<List_YOUSO[39]; j++){
+  da = OpenMX_Solver_OverwriteView(scratch,"mixh-Inverse-da",order,order);
+  for (i=0; i<order; i++){
+    for (j=0; j<order; j++){
       openmx_solver_real_matrix_row(&da,i)[j] = 0.0;
     }
   }
@@ -4268,8 +4269,8 @@ void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTenso
   /* start calc. */
 
   if (n==-1){
-    for (i=0; i<List_YOUSO[39]; i++){
-      for (j=0; j<List_YOUSO[39]; j++){
+    for (i=0; i<order; i++){
+      for (j=0; j<order; j++){
 	openmx_solver_real_matrix_row(a,i)[j] = 0.0;
       }
     }
@@ -4335,9 +4336,9 @@ void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTenso
   /***************************************************
     freeing of arrays: 
 
-     x[List_YOUSO[39]]
-     y[List_YOUSO[39]]
-     da[List_YOUSO[39]][List_YOUSO[39]]
+     x[order]
+     y[order]
+     da[order][order]
   ***************************************************/
 
 
@@ -4431,6 +4432,7 @@ void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTenso
 
 void Inverse0(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTensor *a, const OpenMXSolverRealTensor *ia)
 {
+  const int order=(int)a->extent[0];
   /****************************************************
                   LU decomposition
                       0 to n
@@ -4446,22 +4448,22 @@ void Inverse0(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTens
   /***************************************************
     allocation of arrays: 
 
-    x[List_YOUSO[39]]
-    y[List_YOUSO[39]]
-    da[List_YOUSO[39]][List_YOUSO[39]]
+    x[order]
+    y[order]
+    da[order][order]
   ***************************************************/
 
-  x = OpenMX_Solver_OverwriteReal(scratch,"mixh-Inverse0-x",List_YOUSO[39]);
-  y = OpenMX_Solver_OverwriteReal(scratch,"mixh-Inverse0-y",List_YOUSO[39]);
+  x = OpenMX_Solver_OverwriteReal(scratch,"mixh-Inverse0-x",order);
+  y = OpenMX_Solver_OverwriteReal(scratch,"mixh-Inverse0-y",order);
 
-  da = OpenMX_Solver_OverwriteView(scratch,"mixh-Inverse0-da",List_YOUSO[39],List_YOUSO[39]);
+  da = OpenMX_Solver_OverwriteView(scratch,"mixh-Inverse0-da",order,order);
 
 
   /* start calc. */
 
   if (n==-1){
-    for (i=0; i<List_YOUSO[39]; i++){
-      for (j=0; j<List_YOUSO[39]; j++){
+    for (i=0; i<order; i++){
+      for (j=0; j<order; j++){
 	openmx_solver_real_matrix_row(a,i)[j] = 0.0;
       }
     }
@@ -4526,9 +4528,9 @@ void Inverse0(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTens
   /***************************************************
     freeing of arrays: 
 
-     x[List_YOUSO[39]]
-     y[List_YOUSO[39]]
-     da[List_YOUSO[39]][List_YOUSO[39]]
+     x[order]
+     y[order]
+     da[order][order]
   ***************************************************/
 
 

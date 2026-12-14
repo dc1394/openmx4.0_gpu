@@ -28,7 +28,7 @@
 
 /* Fast history shifts (active under scf.eigen.lib gpusolver, disabled with
    OPENMX_MIX_FAST=0): under RMM-DIISK/RMM-DIISV the Rhok history is
-   List_YOUSO[38] = History+2 slots deep and Kerker mixing runs for every
+   History+2 slots deep and Kerker mixing runs for every
    iteration below scf.Mixing.StartPulay, so the O(List38*Ngrid) content
    shifts matter.  Replace them by a slot-index rotation (plus one slot
    copy: the legacy shift leaves slot 0 in place and the tail reads it)

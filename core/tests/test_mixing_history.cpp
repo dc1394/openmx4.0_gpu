@@ -50,11 +50,12 @@ void settings() {
           !ca->criterion && !cb->max_iterations && !cb->criterion,"SCF policy ownership");
   *ca={40,1.e-7};*cb={12,1.e-9};
   char error[128];
-  x->settings={.01,.45,1.1,7,6,0,1,1};
-  y->settings={.02,.25,1.7,4,8,0,2,0};
+  x->settings={.01,.45,1.1,7,6,0,1,1,0};
+  y->settings={.02,.25,1.7,4,8,0,2,0,0};
   require(openmx_core_mixing_prepare(x,1,error,sizeof(error)),error);
   require(openmx_core_mixing_prepare(y,4,error,sizeof(error)),error);
-  require(x->density_slots==9 && x->hamiltonian_slots==10 && x->reciprocal_slots==1 &&
+  require(x->settings.method==1 && y->settings.method==4 &&
+          x->density_slots==9 && x->hamiltonian_slots==10 && x->reciprocal_slots==1 &&
           y->density_slots==3 && !y->hamiltonian_slots && y->reciprocal_slots==6,"mixing layout crossed contexts");
   x->norm[0]=.009;
   openmx_core_mixing_restart(x,2,12);
@@ -65,17 +66,17 @@ void settings() {
   require(x->settings.pulay_start==9,"restart changed a live override");
   x->settings.pulay_interval=0;
   require(!openmx_core_mixing_prepare(x,7,error,sizeof(error)) && *error &&
-          x->settings.configured_start==6 && x->density_slots==9 && x->reciprocal_slots==1,
+          x->settings.method==1 && x->settings.configured_start==6 && x->density_slots==9 && x->reciprocal_slots==1,
           "invalid mixing layout was published");
   openmx_core_native_resources_clear(a.get());
   x=history(a.get());
   require(openmx_core_scf_control(a.get())==ca && !ca->max_iterations && !ca->criterion &&
           cb->max_iterations==12 && cb->criterion==1.e-9,"SCF control not reset independently");
-  require(!x->settings.minimum_weight && !x->settings.maximum_weight && !x->settings.kerker_factor &&
+  require(!x->settings.method && !x->settings.minimum_weight && !x->settings.maximum_weight && !x->settings.kerker_factor &&
           !x->settings.history_length && !x->settings.pulay_start && !x->settings.configured_start &&
           !x->settings.pulay_interval && !x->settings.control_temperature && !x->density_slots &&
           !x->reciprocal_slots && !x->hamiltonian_slots,"clear retained settings");
-  require(y->settings.kerker_factor==1.7 && y->settings.history_length==4,"clear affected another calculation");
+  require(y->settings.method==4 && y->settings.kerker_factor==1.7 && y->settings.history_length==4,"clear affected another calculation");
 }
 void reciprocal() {
   auto c=calculation();

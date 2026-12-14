@@ -12,7 +12,7 @@
 
 int mpi_comm_level1=0,atomnum=1,Matomnum=1,SpeciesNum=1,Solver=1,TRAN_Poisson_flag=0;
 int M2G[]={0,1},WhatSpecies[]={0,0},Spe_Total_CNO[]={1},FNAN[]={0,0},neighbor[]={1};
-int* natn[]={neighbor,neighbor};int List_YOUSO[60]={};
+int* natn[]={neighbor,neighbor};
 struct AllocationAbort:std::exception {};
 void MPI_Abort(int,int){throw AllocationAbort();}
 void check(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
@@ -113,7 +113,6 @@ void dispatch(){
   }
 }
 int inverses(OpenMXSolverInvocation* scratch,void*,double* result){
-  List_YOUSO[38]=7;
   auto a=OpenMX_Solver_OverwriteView(scratch,"input-real",7,7),ai=OpenMX_Solver_OverwriteView(scratch,"input-imag",7,7);
   auto b=OpenMX_Solver_OverwriteView(scratch,"inverse-real",7,7),bi=OpenMX_Solver_OverwriteView(scratch,"inverse-imag",7,7);
   for(int size:{1,3,2,4,3}){

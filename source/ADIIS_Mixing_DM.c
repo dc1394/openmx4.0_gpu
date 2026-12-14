@@ -28,6 +28,7 @@ static void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRe
 static void ADIIS_Mixing_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_ScratchArguments *arguments)
 {
   OpenMXMixingDMState *state=arguments->state;
+  const int history_slots=state->history->density_slots;
   int SCF_iter=arguments->iteration;
   double ******ResidualDM=arguments->residual;
   const OpenMXElectronicViews *electronic=arguments->electronic;
@@ -64,16 +65,16 @@ static void ADIIS_Mixing_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_
     allocation of arrays:
   ****************************************************/
 
-  alden = OpenMX_Solver_OverwriteReal(scratch,"ADIIS_Mixing_DM-alden",List_YOUSO[16]);
-  alR = OpenMX_Solver_OverwriteReal(scratch,"ADIIS_Mixing_DM-alR",List_YOUSO[16]);
-  t = OpenMX_Solver_OverwriteReal(scratch,"ADIIS_Mixing_DM-t",List_YOUSO[16]);
-  c = OpenMX_Solver_OverwriteReal(scratch,"ADIIS_Mixing_DM-c",List_YOUSO[16]);
-  dF = OpenMX_Solver_OverwriteReal(scratch,"ADIIS_Mixing_DM-dF",List_YOUSO[16]);
-  DiDn_Hn = OpenMX_Solver_OverwriteReal(scratch,"ADIIS_Mixing_DM-DiDn_Hn",List_YOUSO[16]);
-  A = OpenMX_Solver_OverwriteView(scratch,"ADIIS_Mixing_DM-A",List_YOUSO[16],List_YOUSO[16]);
-  IA = OpenMX_Solver_OverwriteView(scratch,"ADIIS_Mixing_DM-IA",List_YOUSO[16],List_YOUSO[16]);
-  ct = OpenMX_Solver_OverwriteView(scratch,"ADIIS_Mixing_DM-ct",List_YOUSO[16],List_YOUSO[16]);
-  DiDn_HjHn = OpenMX_Solver_OverwriteView(scratch,"ADIIS_Mixing_DM-DiDn_HjHn",List_YOUSO[16],List_YOUSO[16]);
+  alden = OpenMX_Solver_OverwriteReal(scratch,"ADIIS_Mixing_DM-alden",history_slots);
+  alR = OpenMX_Solver_OverwriteReal(scratch,"ADIIS_Mixing_DM-alR",history_slots);
+  t = OpenMX_Solver_OverwriteReal(scratch,"ADIIS_Mixing_DM-t",history_slots);
+  c = OpenMX_Solver_OverwriteReal(scratch,"ADIIS_Mixing_DM-c",history_slots);
+  dF = OpenMX_Solver_OverwriteReal(scratch,"ADIIS_Mixing_DM-dF",history_slots);
+  DiDn_Hn = OpenMX_Solver_OverwriteReal(scratch,"ADIIS_Mixing_DM-DiDn_Hn",history_slots);
+  A = OpenMX_Solver_OverwriteView(scratch,"ADIIS_Mixing_DM-A",history_slots,history_slots);
+  IA = OpenMX_Solver_OverwriteView(scratch,"ADIIS_Mixing_DM-IA",history_slots,history_slots);
+  ct = OpenMX_Solver_OverwriteView(scratch,"ADIIS_Mixing_DM-ct",history_slots,history_slots);
+  DiDn_HjHn = OpenMX_Solver_OverwriteView(scratch,"ADIIS_Mixing_DM-DiDn_HjHn",history_slots,history_slots);
   FNAN[0] = 0;
   OptRDM = OpenMX_Solver_MatrixScratch(scratch,&electronic->fields[OPENMX_ELECTRONIC_DENSITY],0);
   size_OptRDM = (int)OptRDM.elements;

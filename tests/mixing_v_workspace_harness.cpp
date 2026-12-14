@@ -13,7 +13,7 @@
 #include <stdexcept>
 
 constexpr int GPUSOLVER=3,mpi_comm_level1=0;
-int scf_eigen_lib_flag=GPUSOLVER,List_YOUSO[60]={},log_kind=0,prints[2]={};
+int scf_eigen_lib_flag=GPUSOLVER,log_kind=0,prints[2]={};
 int atomnum=1,Matomnum=1,SpeciesNum=1,M2G[]={0,1},WhatSpecies[]={0,0},Spe_Total_CNO[]={1},FNAN[]={0,0},neighbor[]={1};
 int* natn[]={neighbor,neighbor};
 struct AllocationAbort:std::exception {};
@@ -94,8 +94,8 @@ void seed(MixingVState* state,int iteration,int dimension,double tag){
 void mode(const char* value){check(!openmx_env_set("OPENMX_MIX_FAST",value),"set density-mixing policy");}
 void failures(){
   auto first=calculation(),second=calculation();auto* a=Mixing_V_Bind_Resources(first.get());auto* b=Mixing_V_Bind_Resources(second.get());
-  List_YOUSO[38]=7;mode("1");check(!preflight(a,4,3,1) && !preflight(b,4,3,1),"fresh preflight became incremental");seed(a,4,3,100);seed(b,4,3,200);
-  List_YOUSO[38]=9;openmx::test::fail_allocation_after(0);bool aborted=false;
+  a->history->reciprocal_slots=b->history->reciprocal_slots=7;mode("1");check(!preflight(a,4,3,1) && !preflight(b,4,3,1),"fresh preflight became incremental");seed(a,4,3,100);seed(b,4,3,200);
+  a->history->reciprocal_slots=9;openmx::test::fail_allocation_after(0);bool aborted=false;
   try{(void)preflight(a,5,3,1);}catch(const AllocationAbort&){aborted=true;}
   openmx::test::fail_allocation_after(-1);
   check(aborted && !a->fast.A && openmx_core_native_resource_count(a->resources)==0,"cache registration failure was not drained");
@@ -111,7 +111,7 @@ int behavior=0;
 static double Mixing_V_Compute(OpenMXSolverInvocation* scratch,MixingVState* state,int md,int scf,int first){
   check(state==expected.state && md==expected.md_iteration && scf==expected.scf_iteration && first==expected.first_iteration,
         "potential mixing entry changed state or iteration arguments");
-  double result;buffers(scratch,nullptr,&result);
+  double result;buffers(scratch,state,&result);
   if(behavior==1)return 31.25;
   if(behavior==2)throw std::runtime_error("injected potential mixing exception");
   return result;
@@ -119,7 +119,10 @@ static double Mixing_V_Compute(OpenMXSolverInvocation* scratch,MixingVState* sta
 namespace {
 void equal(long double a,long double b){check(std::isfinite(a) && std::abs(a-b)<1e-11L*(1+std::abs(b)),"potential inverse numerical value differs");}
 void dispatch(){
-  MixingVState state{};List_YOUSO[38]=7;
+  OpenMXMixingHistory history{};
+  history.reciprocal_slots=7;
+  MixingVState state{};
+  state.history=&history;
   for(int repeat=0;repeat<7;++repeat){
     expected={&state,repeat+1,repeat*3+2,repeat%2};
     for(behavior=0;behavior<3;++behavior){
@@ -145,7 +148,6 @@ void dispatch(){
   }
 }
 int inverses(OpenMXSolverInvocation* scratch,void*,double* result){
-  List_YOUSO[38]=7;
   auto a=OpenMX_Solver_OverwriteView(scratch,"input-real",7,7),ai=OpenMX_Solver_OverwriteView(scratch,"input-imag",7,7);
   auto b=OpenMX_Solver_OverwriteView(scratch,"inverse-real",7,7),bi=OpenMX_Solver_OverwriteView(scratch,"inverse-imag",7,7);
   for(int size:{1,3,2,4,3}){
@@ -219,9 +221,10 @@ int main(){try{
     for(int n=0;n<3;n++)logs(a);
     check(prints[0]==3 && prints[1]==1,"memory logging did not run exactly once per path");flags(b);logs(b);
     check(prints[0]==6 && prints[1]==2,"memory-log state leaked between calculations");
-    const int history=repeat%5+7,spin=repeat%3+1,new_spin=spin%3+1;List_YOUSO[38]=history;mode("1");
+    const int history=repeat%5+7,spin=repeat%3+1,new_spin=spin%3+1;
+    a->history->reciprocal_slots=history;b->history->reciprocal_slots=history+2;mode("1");
     check(!preflight(a,4,3,spin) && !preflight(b,4,3,spin),"unseeded cache was reused");
-    check(a->fast.A && b->fast.A && a->fast.A!=b->fast.A && a->fast.l38==history,"Gram numeric storage is not calculation-owned");
+    check(a->fast.A && b->fast.A && a->fast.A!=b->fast.A && a->fast.l38==history && b->fast.l38==history+2,"Gram numeric storage is not calculation-owned");
     seed(a,4,3,100);seed(b,4,3,200);auto* address=a->fast.A;
     openmx::test::fail_allocation_after(0);
     check(Mixing_V_Bind_Resources(first.get())==a && preflight(a,5,3,spin) && preflight(a,5,4,spin),"cache lookup/continuity allocated or reset state");
@@ -232,7 +235,9 @@ int main(){try{
     mode("1");scf_eigen_lib_flag=0;check(!preflight(a,5,3,spin),"CPU eigen route enabled GPU-only mixing optimization");scf_eigen_lib_flag=GPUSOLVER;
     check(!preflight(a,5,3,new_spin) && !a->fast.valid && a->fast.last_scf_iter==-1,"spin change did not invalidate the Gram layout");
     check(b->fast.valid && b->fast.spinmax==spin && b->fast.A[8]==201,"layout change touched another calculation");
-    List_YOUSO[38]=history+1;check(!preflight(a,5,3,new_spin) && a->fast.l38==history+1,"history resize kept the old layout");
+    a->history->reciprocal_slots=history+1;check(!preflight(a,5,3,new_spin) && a->fast.l38==history+1,"history resize kept the old layout");
+    check(preflight(b,5,3,spin) && b->fast.l38==history+2 && b->fast.A[8]==201,
+          "resizing the first history invalidated the second calculation");
     openmx::test::fail_allocation_after(0);openmx_core_native_resources_clear(first.get());openmx_core_finish(second.get());openmx::test::fail_allocation_after(-1);
     auto* fresh=Mixing_V_Bind_Resources(first.get());flags(fresh);
     check(!fresh->fast.A && !fresh->fast.valid && fresh->fast.last_scf_iter==-1,"next input inherited the previous cache");
