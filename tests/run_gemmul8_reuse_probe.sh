@@ -23,11 +23,7 @@ set -eu
 bin_dir=$1
 shift
 test_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-cuda_root=${CUDA_HOME:-/usr/local/cuda-13.4}
-math_root=${CUDA_MATH_ROOT:-$cuda_root}
-sdk_root=${NVHPC_ROOT:-/opt/nvidia/hpc_sdk/Linux_x86_64/26.9}
-nvcc=${NVCC:-$cuda_root/bin/nvcc}
-host_cxx=${NVCC_HOST:-$sdk_root/compilers/bin/nvc++}
+. "$test_root/tools/cuda_toolchain.sh"
 gemmul8_root=${GEMMUL8_DIR:-$test_root/source/third_party/GEMMul8}
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH LD_LIBRARY_PATH
 unset NVCC_PREPEND_FLAGS NVCC_APPEND_FLAGS

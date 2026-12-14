@@ -11,11 +11,7 @@ set -eu
 # GEMMUL8_TEST_LARGE_N=1 also tests the v3.5.4 launch-limit regression.
 # Run that check alone on the GPU; it needs several GiB of free memory.
 test_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-cuda_root=${CUDA_HOME:-/usr/local/cuda-13.4}
-math_root=${CUDA_MATH_ROOT:-$cuda_root}
-sdk_root=${NVHPC_ROOT:-/opt/nvidia/hpc_sdk/Linux_x86_64/26.9}
-nvcc=${NVCC:-$cuda_root/bin/nvcc}
-host_cxx=${NVCC_HOST:-$sdk_root/compilers/bin/nvc++}
+. "$test_root/tools/cuda_toolchain.sh"
 gemmul8_root=${GEMMUL8_DIR:-$test_root/source/third_party/GEMMul8}
 gpu_arch=${GPU_ARCH:-$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | awk '/^[0-9]+[.][0-9]+$/ {gsub(/[.]/, ""); print; exit}')}
 test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/openmx-gemmul8-test.XXXXXX")

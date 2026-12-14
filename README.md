@@ -1064,7 +1064,7 @@ call requirements still apply.
 
 Installed on the build machine:
 
-- **NVIDIA build**: the NVIDIA HPC SDK (nvc, nvc++ and nvfortran, its Open MPI, and its LP64 ScaLAPACK, LAPACK and BLAS) with a CUDA toolkit. The default is HPC SDK 26.9 with CUDA 13.4; CUDA 12.3 or later is supported.
+- **NVIDIA build** uses the NVIDIA HPC SDK (nvc, nvc++ and nvfortran, its Open MPI, and its LP64 ScaLAPACK, LAPACK and BLAS) with a CUDA toolkit. The default is HPC SDK 26.11 with CUDA 13.5 (tested with 13.5.1). CUDA 12.3 or later is supported.
 - **AMD build**: ROCm (clang, hipcc, flang and OpenMP offload), OpenMPI or Intel MPI, LP64 numerical libraries (AOCL, MKL or OpenBLAS with matching ScaLAPACK), and FFTW3. See [GPU backend build instructions](docs/GPU_BACKENDS.md).
 - **Both**: GNU make, a C++20 compiler and standard library for the new core, Python 3.8 or later, and CMake 3.25.2 or later (also used by direct make to build the core). Building the optional ScaLAPACK 2.2.3 dependency from source requires CMake 3.26 or later. With 3.25.2, use an installed ScaLAPACK library. The bundled ELPA needs autoconf 2.71 or later, automake, libtool, m4, python3 and unzip. MAGMA's build needs `patch`, and in the NVIDIA build also CMake with CUDA support. The NVIDIA build of FFTW3 needs `rsync`.
 
@@ -1164,14 +1164,21 @@ compare official CPU, fork CPU and ordinary GPU execution for S14, L16,
 sidia333 and cghelgeo. All 96 energy/force comparisons pass 1e-7; the
 original 25-SCF sidia333 deck is retained and remains unconverged.
 
-### HPC SDK 26.9 / CUDA 13.4 update
+### NVIDIA HPC SDK 26.11 and CUDA 13.5.1
 
-The default `source/Makefile` now uses HPC SDK 26.9 and CUDA 13.4. The
-SDK's bundled toolkit and the separately installed toolkit can differ: on
-the reference workstation SDK 26.9 bundles CUDA 13.3, while CUDA 13.4.2 is installed at
-`/usr/local/cuda-13.4`. The build selects one consistent set of CUDA headers,
-runtime and math libraries, and obtains the MPI library path from the SDK's
-MPI wrapper. Compiler/toolkit changes invalidate cached build products.
+CMake, `source/Makefile` and the CUDA probes share the defaults in
+`source/openmx_cuda_defaults.mk`. On the reference workstation, the CUDA
+13.5.1 toolkit in `/usr/local/cuda-13.5` supplies nvcc, headers, the runtime
+and math libraries. HPC SDK 26.11 supplies the OpenACC compilers and its
+HPC-X MPI installation under `comm_libs/13.4`. The MPI wrapper resolves
+the matching ScaLAPACK path. Use the SDK's `mpirun` to launch this build.
+
+The version selector uses the directory suffix (`13.5` for 13.5.1).
+CMake reports the installed release from `version.json` when available.
+To switch SDKs, set `NVHPC_ROOT`, `NVHPC_CUDA_VERSION` and, if needed,
+`NVHPC_CUDA_HOME` using `-D` with CMake or as make variables. For an
+existing build, `-U 'OPENMX_TEST_MPI*'` drops old MPI test paths. Use a
+fresh build directory when changing the Kokkos CUDA compiler.
 
 ```sh
 cd source
@@ -1385,7 +1392,7 @@ check cache cleanup between systems; the comparator supports both layouts.
 
 ```sh
 python3 tools/run_gpu_suites.py --binary source/openmx --suite S --ranks 18 \
-  --mpirun /opt/nvidia/hpc_sdk/Linux_x86_64/26.9/comm_libs/mpi/bin/mpirun \
+  --mpirun /opt/nvidia/hpc_sdk/Linux_x86_64/26.11/comm_libs/mpi/bin/mpirun \
   --output work/bench_after_S
 python3 tools/compare_gpu_suites.py work/bench_after_S --reference
 # After recording an equivalent before run:

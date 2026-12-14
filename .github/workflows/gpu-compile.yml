@@ -52,6 +52,7 @@ jobs:
       - name: Check global state in the CUDA C build
         run: >-
           python3 tools/audit_global_usage.py --clang clang --jobs 2
+          --make-arg NVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.9
           --make-arg NVHPC_CUDA_VERSION=13.3 --make-arg GEMMUL8_GPU_ARCH=80
           --baseline docs/global-usage-baseline.json --check-no-new
           --output build/cuda-compile/globals.json -- -I/usr/include/elpa $(mpicc --showme:compile)

@@ -140,8 +140,14 @@ def main():
     code = PREFIX + "\n".join(function(source, name) for name in
                              ("refine_maxima", "refine_result_finite")) + HARNESS
     env = os.environ.copy()
-    sdk = Path(env.get("NVHPC_ROOT", "/opt/nvidia/hpc_sdk/Linux_x86_64/26.9"))
-    cuda = Path(env.get("NVHPC_CUDA_HOME", env.get("CUDA_HOME", "/usr/local/cuda-13.4")))
+    defaults = dict(line.split("=", 1) for line in
+                    (root / "source/openmx_cuda_defaults.mk").read_text().splitlines()
+                    if line.startswith("OPENMX_DEFAULT_"))
+    sdk = Path(env.get("NVHPC_ROOT", defaults["OPENMX_DEFAULT_NVHPC_ROOT"]))
+    version = env.get("NVHPC_CUDA_VERSION", defaults["OPENMX_DEFAULT_CUDA_VERSION"])
+    cuda = Path(env.get("NVHPC_CUDA_HOME", env.get("CUDA_HOME", f"/usr/local/cuda-{version}")))
+    if not ("NVHPC_CUDA_HOME" in env or "CUDA_HOME" in env or (cuda / "include/cuda.h").exists()):
+        cuda = sdk / "cuda" / version
     arch = env.get("GPU_ARCH", "120")
     if not arch.isdigit():
         raise ValueError("GPU_ARCH must be numeric, e.g. 120")

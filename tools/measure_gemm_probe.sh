@@ -15,27 +15,26 @@ set -eu
 out=$1
 shift
 [ $# -ge 1 ] || set -- 4000 8000
-repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+test_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 python=${PYTHON:-python3}
 moduli=${MODULI:-8,10,12,14,15,16,20}
 fast=${FAST:-0,1}
 reps=${REPS:-3}
 # the build's defaults, for the record in environment.txt
-nvcc=${NVCC:-${CUDA_HOME:-/usr/local/cuda-13.4}/bin/nvcc}
-host_cxx=${NVCC_HOST:-${NVHPC_ROOT:-/opt/nvidia/hpc_sdk/Linux_x86_64/26.9}/compilers/bin/nvc++}
+. "$test_root/tools/cuda_toolchain.sh"
 
 mkdir -p "$out"
 out=$(CDPATH= cd -- "$out" && pwd)
 bin=$out/bin
-sh "$repo/tests/run_gemmul8_reuse_probe.sh" "$bin"
+sh "$test_root/tests/run_gemmul8_reuse_probe.sh" "$bin"
 
 {
   echo "date: $(date)"
   echo "host: $(hostname)"
   echo "cpu: $(sed -n 's/^model name[^:]*: *//p' /proc/cpuinfo 2>/dev/null | head -1)"
-  echo "commit: $(git -C "$repo" log --oneline -1 2>/dev/null)"
-  echo "modified: $(git -C "$repo" status --short -uno -- source tests tools 2>/dev/null | tr '\n' ';')"
-  echo "GEMMul8: $(git -C "$repo/source/third_party/GEMMul8" describe --tags --always 2>/dev/null)"
+  echo "commit: $(git -C "$test_root" log --oneline -1 2>/dev/null)"
+  echo "modified: $(git -C "$test_root" status --short -uno -- source tests tools 2>/dev/null | tr '\n' ';')"
+  echo "GEMMul8: $(git -C "$test_root/source/third_party/GEMMul8" describe --tags --always 2>/dev/null)"
   echo "toolkit: $("$nvcc" --version 2>/dev/null | tail -1)"
   echo "host compiler: $host_cxx: $("$host_cxx" --version 2>/dev/null | awk 'NF {print; exit}')"
   echo "environment: $(env | grep -E '^(CUBLAS|CUSOLVER|CUDA|NVHPC|NVCC|GEMMUL8|OPENMX|OMP)_' | sort | tr '\n' ';')"
@@ -61,7 +60,7 @@ for n in "$@"; do
   "$bin/gemmul8_reuse_probe_prof" run --synthetic "$n" --steps 3 --label "synthetic_n$n" --moduli "$moduli" \
       --fast "$fast" --reps "$reps" ${PROBE_ARGS:-} --json "$dir/probe_prof.jsonl" > "$dir/probe_prof.log" 2>&1 ||
       echo "the profiling probe failed for n = $n (see $dir/probe_prof.log)"
-  "$python" "$repo/tools/summarize_gemm_probe.py" "$dir" > "$dir/RESULTS.md" || true
+  "$python" "$test_root/tools/summarize_gemm_probe.py" "$dir" > "$dir/RESULTS.md" || true
 done
 echo
 echo "results: $out/n*/RESULTS.md"

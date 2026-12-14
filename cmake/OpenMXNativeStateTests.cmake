@@ -260,8 +260,8 @@ function(openmx_add_native_state_tests)
   set_tests_properties(neutral-grid-native PROPERTIES
     ENVIRONMENT "${_environment}" LABELS "unit;solver;core;native-state" TIMEOUT 180)
 
-  find_program(OPENMX_TEST_MPICXX NAMES mpicxx mpic++)
-  find_program(OPENMX_TEST_MPIEXEC NAMES mpirun mpiexec)
+  find_program(OPENMX_TEST_MPICXX NAMES mpicxx mpic++ ${_cuda_mpi_search})
+  find_program(OPENMX_TEST_MPIEXEC NAMES mpirun mpiexec ${_cuda_mpi_search})
   if(OPENMX_TEST_MPICXX AND OPENMX_TEST_MPIEXEC)
     add_test(NAME hamiltonian-packing-calculation-state-mpi
       COMMAND "${Python3_EXECUTABLE}" "${_repo}/tests/run_hamiltonian_packing_cpu.py"
@@ -293,5 +293,10 @@ function(openmx_add_native_state_tests)
         ENVIRONMENT "${_environment};OMPI_CXX=${CMAKE_CXX_COMPILER};MPICH_CXX=${CMAKE_CXX_COMPILER};I_MPI_CXX=${CMAKE_CXX_COMPILER}"
         LABELS "unit;gpu;mpi;core;native-state-mpi" TIMEOUT 180 PROCESSORS 4)
     endforeach()
+    if(_cuda_mpi_environment AND OPENMX_TEST_MPICXX STREQUAL "${NVHPC_MPI_BIN}/mpicxx")
+      set_property(TEST hamiltonian-packing-calculation-state-mpi stress-overlap-mpi
+        stress-halo-mpi dclno-calculation-state-mpi krylov-calculation-state-mpi
+        APPEND PROPERTY ENVIRONMENT_MODIFICATION ${_cuda_mpi_environment})
+    endif()
   endif()
 endfunction()

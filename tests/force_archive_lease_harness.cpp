@@ -30,9 +30,10 @@ void *openmx_mgpu_admit_devices(const int *device,int n){
 void openmx_mgpu_release_devices(void *token){
   check(token==&admission_token && held && !live,"admission released before archive storage");held=0;record(501);
 }
-int cudaMalloc(void **pointer,size_t bytes){
+// Intercept the portable allocation entry point used by the archive.
+int OpenMXGpuMalloc(void **pointer,size_t bytes){
   check(held,"allocation without admission");*pointer=nullptr;
-  return ++allocation==fail_allocation?2:OpenMXGpuMalloc(pointer,bytes);
+  return ++allocation==fail_allocation ? OPENMX_GPU_OUT_OF_MEMORY : ::OpenMXGpuMalloc(pointer,bytes);
 }
 int cudaFree(void *pointer){check(held,"free without admission");return OpenMXGpuFree(pointer);}
 int cudaMemcpy(void *to,const void *from,size_t bytes,int kind){

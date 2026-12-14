@@ -56,29 +56,35 @@
 # FC = mpif90 -O2 -mtune=native -march=native -fopenmp -I${MKLROOT}/include
 # -L/home/x10402/nvpl-linux-sbsa-24.7/lib -lnvpl_scalapack_lp64 -lnvpl_blacs_lp64_openmpi4 -lnvpl_lapack_lp64_gomp -lnvpl_blas_lp64_gomp -pgf90libs -lmpi_mpifh -lfftw3 -lpthread -lgfortran -lm -ldl -L/work/opt/local/aarch64/cores/nvidia/24.9/Linux_aarch64/24.9/cuda/13.1/lib64 -L/work/opt/local/aarch64/cores/nvidia/24.9/Linux_aarch64/24.9/math_libs/13.1/targets/sbsa-linux/lib -lcudart -lcusolver -lcublas -cuda
 
-# CUDA may be installed separately from the SDK (26.9 bundles CUDA 13.3).
+# CUDA may be installed separately from the SDK (26.11 bundles CUDA 13.4).
 # Override these variables to build against an older SDK/toolkit.
 # Accept a space-separated list of SM numbers for portable images.
+include openmx_cuda_defaults.mk
 OPENMX_CPU_FLAGS ?= -mtune=native -march=native
 OPENMX_EMPTY :=
 OPENMX_SPACE := $(OPENMX_EMPTY) $(OPENMX_EMPTY)
 OPENMX_COMMA := ,
-NVHPC_ROOT          ?= /opt/nvidia/hpc_sdk/Linux_x86_64/26.9
-NVHPC_CUDA_VERSION  ?= 13.4
+NVHPC_ROOT          ?= $(OPENMX_DEFAULT_NVHPC_ROOT)
+NVHPC_CUDA_VERSION  ?= $(OPENMX_DEFAULT_CUDA_VERSION)
 NVHPC_CUDA_HOME     ?= $(if $(wildcard /usr/local/cuda-$(NVHPC_CUDA_VERSION)/include/cuda.h),/usr/local/cuda-$(NVHPC_CUDA_VERSION),$(NVHPC_ROOT)/cuda/$(NVHPC_CUDA_VERSION))
 NVHPC_CUDA_TARGET   ?= $(NVHPC_CUDA_HOME)/targets/x86_64-linux
 NVHPC_COMPILER_BIN  ?= $(NVHPC_ROOT)/compilers/bin
 NVHPC_COMPILER_LIB  ?= $(NVHPC_ROOT)/compilers/lib
 NVHPC_MPI_BIN       ?= $(NVHPC_ROOT)/comm_libs/mpi/bin
-NVHPC_COMM_HOME     ?= $(or $(wildcard $(NVHPC_ROOT)/comm_libs/$(NVHPC_CUDA_VERSION)),$(lastword $(dir $(wildcard $(NVHPC_ROOT)/comm_libs/*/hpcx))))
+NVHPC_COMM_HOME     ?= $(or $(wildcard $(NVHPC_ROOT)/comm_libs/$(NVHPC_CUDA_VERSION)),$(patsubst %/hpcx,%,$(lastword $(wildcard $(NVHPC_ROOT)/comm_libs/*/hpcx))))
 export NVCOMPILER_COMM_LIBS_HOME := $(NVHPC_COMM_HOME)
 # Resolve the wrapper's MPI library directory; its CUDA version need not
-# match the external toolkit. In particular 26.9 uses comm_libs/13.3.
-NVHPC_MPI_LIBDIR    ?= $(shell $(NVHPC_MPI_BIN)/mpicc --showme:libdirs 2>/dev/null | awk '{print $$1}')
+# match the external toolkit. In particular 26.11 uses comm_libs/13.4.
+# GNU make 4.3 does not pass exported makefile variables to $(shell ...).
+# The selector needs this setting even during queries if the caller has
+# exported NVHPC_CUDA_HOME for a separately installed toolkit.
+NVHPC_MPI_QUERY_ENV = NVCOMPILER_COMM_LIBS_HOME="$(NVHPC_COMM_HOME)"
+NVHPC_MPI_LIBDIR    ?= $(firstword $(shell $(NVHPC_MPI_QUERY_ENV) $(NVHPC_MPI_BIN)/mpicc --showme:libdirs 2>/dev/null))
+NVHPC_MPI_COMPILE   = $(shell $(NVHPC_MPI_QUERY_ENV) $(MPICC) --showme:compile)
 # Prefer the toolkit's math libraries so headers and shared objects agree.
 NVHPC_MATH_DIR      ?= $(if $(wildcard $(NVHPC_CUDA_TARGET)/include/cusolverDn.h),$(NVHPC_CUDA_TARGET),$(NVHPC_ROOT)/math_libs/$(NVHPC_CUDA_VERSION)/targets/x86_64-linux)
 # nvc/nvfortran ignore CUDA_HOME. Export their documented override as well
-# as explicit include/link paths; otherwise OpenACC silently uses CUDA 13.3.
+# as explicit include/link paths so OpenACC uses the selected toolkit.
 export NVHPC_CUDA_HOME
 export NVCOMPILER_CUDA_HOME := $(NVHPC_CUDA_HOME)
 export NVCOMPILER_MATH_LIBS_HOME := $(NVHPC_MATH_DIR)
@@ -88,7 +94,7 @@ GPUSOLVER2_PREFIX ?= $(CURDIR)/third_party/gpusolver2-install
 # Keep the caller's CMake selection when the compiler environment below
 # replaces PATH. /usr/local/bin may contain an older CMake than the caller's.
 OPENMX_CALLER_CMAKE := $(shell command -v cmake 2>/dev/null)
-export PATH := $(NVHPC_COMPILER_BIN):$(NVHPC_MPI_BIN):$(NVHPC_CUDA_HOME)/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH := $(NVHPC_CUDA_HOME)/bin:$(NVHPC_COMPILER_BIN):$(NVHPC_MPI_BIN):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 unexport CPATH
 unexport C_INCLUDE_PATH
@@ -170,8 +176,8 @@ COMMON_CFLAGS   = --diag_error=implicit_func_decl -Minfo=accel -acc $(NVHPC_GPU_
 CC  = $(MPICC) $(COMMON_CFLAGS) -O3
 CC2 = $(MPICC) $(COMMON_CFLAGS) -O1
 CC3 = $(MPICC) $(COMMON_CFLAGS) -O2
-CC_NOACC = $(filter-out -Minfo=accel -acc,$(CC2))
-CC_NOACC_O3 = $(filter-out -Minfo=accel -acc,$(CC))
+CC_NOACC = $(filter-out -Minfo=accel -acc -gpu=%,$(CC2))
+CC_NOACC_O3 = $(filter-out -Minfo=accel -acc -gpu=%,$(CC))
 CC_DFTD3 = $(MPICC) -w -O0 -std=gnu11 $(OPENMX_CPU_FLAGS) -fopenmp $(COMMON_INCLUDES)
 FC = $(MPIF90) -O2 $(OPENMX_CPU_FLAGS) -fopenmp $(FFTW3_INCLUDE) -I$(NVHPC_MATH_DIR)/include
 
@@ -286,7 +292,7 @@ GPUSOLVER2_ELPA_FCFLAGS ?=
 GPUSOLVER2_MPI_BIN   ?= $(NVHPC_MPI_BIN)
 GPUSOLVER2_MPI_LIBDIR ?= $(NVHPC_MPI_LIBDIR)
 # HPC SDK's mpi/bin is a selector; ../include is not its active MPI tree.
-GPUSOLVER2_MPI_INCLUDES ?= $(addprefix -I,$(shell $(GPUSOLVER2_MPI_BIN)/mpicc --showme:incdirs 2>/dev/null))
+GPUSOLVER2_MPI_INCLUDES ?= $(addprefix -I,$(shell $(NVHPC_MPI_QUERY_ENV) $(GPUSOLVER2_MPI_BIN)/mpicc --showme:incdirs 2>/dev/null))
 GPUSOLVER2_CUDA_HOME ?= $(NVHPC_CUDA_HOME)
 GPUSOLVER2_MATH_DIR  ?= $(NVHPC_MATH_DIR)
 GPUSOLVER2_COMPILER_LIB ?= $(NVHPC_COMPILER_LIB)
@@ -753,7 +759,7 @@ openmx_band_dos_output.o: openmx_band_dos_output.c openmx_band_dos_output.h open
 openmx_band_kpath_cpu.o: openmx_band_kpath_cpu.cpp openmx_band_kpath.h openmx_band_dos.h openmx_core_host_simd.h openmx_host_buffer.hpp openmx_dense_cpu.h openmx_exact_exchange_host.h f77func.h
 	$(NVHPC_COMPILER_BIN)/nvc++ -O3 -std=c++17 -fPIC -fopenmp -Mnofma $(OPENMX_CPU_FLAGS) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_mo_grid.o: openmx_mo_grid.cpp openmx_mo_grid.h openmx_mo_device.h openmx_core_host_simd.h
-	$(NVHPC_COMPILER_BIN)/nvc++ -O3 -std=c++17 -fopenmp -Mnofma $(OPENMX_CPU_FLAGS) $(shell $(MPICC) --showme:compile) $(OPENMX_DEPFLAGS) -c $< -o $@
+	$(NVHPC_COMPILER_BIN)/nvc++ -O3 -std=c++17 -fopenmp -Mnofma $(OPENMX_CPU_FLAGS) $(NVHPC_MPI_COMPILE) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_mo_device.o: openmx_mo_device.cu openmx_mo_device.h openmx_gpu_memory.hpp
 	$(NVCC_GEMMUL8_ENV) $(NVCC) $(NVCC_GEMMUL8_FLAGS) -c $< -o $@
 openmx_md_gpu.o: openmx_md_gpu.cu openmx_md_gpu.h openmx_gpu_memory.hpp ../core/include/openmx_core_md.h ../core/include/openmx_md_integrator.hpp
@@ -1148,18 +1154,18 @@ openmx_gpu_collective.o: openmx_gpu_collective.c openmx_gpu_collective.h openmx_
 openmx_gpu_vector.o: openmx_gpu_vector.c openmx_gpu_vector.h openmx_gpu_vector_worker.h openmx_gpu_vector_packet.h openmx_gpu_collective.h openmx_gpu_workers.h
 	$(CC) -c openmx_gpu_vector.c
 openmx_gpu_vector_worker.o: openmx_gpu_vector_worker.cpp openmx_gpu_vector_worker.h openmx_gpu_vector.h openmx_gpu_workers.h openmx_gpu_memory.hpp openmx_host_buffer.hpp
-	$(NVHPC_COMPILER_BIN)/nvc++ -O3 $(filter-out -std=gnu11 --diag_error=implicit_func_decl,$(COMMON_CFLAGS)) -std=c++17 $(shell $(MPICC) --showme:compile) -c $< -o $@
+	$(NVHPC_COMPILER_BIN)/nvc++ -O3 $(filter-out -std=gnu11 --diag_error=implicit_func_decl,$(COMMON_CFLAGS)) -std=c++17 $(NVHPC_MPI_COMPILE) -c $< -o $@
 openmx_gpu_vector_packet.o: openmx_gpu_vector_packet.cpp openmx_gpu_vector_packet.h openmx_gpu_vector_worker.h openmx_gpu_vector.h openmx_host_buffer.hpp
-	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(shell $(MPICC) --showme:compile) $(OPENMX_DEPFLAGS) -c $< -o $@
+	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(NVHPC_MPI_COMPILE) $(OPENMX_DEPFLAGS) -c $< -o $@
 
 openmx_gpu_task.o: openmx_gpu_task.c openmx_gpu_task.h openmx_gpu_task_layout.h openmx_gpu_task_cpu.h openmx_gpu_task_packet.h openmx_gpu_collective.h openmx_gpu_workers.h
 	$(CC) -c openmx_gpu_task.c
 openmx_gpu_task_cpu.o: openmx_gpu_task_cpu.cpp openmx_gpu_task_cpu.h openmx_gpu_task.h openmx_gpu_task_layout.h openmx_host_buffer.hpp
-	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(shell $(MPICC) --showme:compile) $(OPENMX_DEPFLAGS) -c $< -o $@
+	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(NVHPC_MPI_COMPILE) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_gpu_task_packet.o: openmx_gpu_task_packet.cpp openmx_gpu_task_packet.h openmx_gpu_task.h openmx_gpu_task_layout.h openmx_host_buffer.hpp
-	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(shell $(MPICC) --showme:compile) $(OPENMX_DEPFLAGS) -c $< -o $@
+	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(NVHPC_MPI_COMPILE) $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_gpu_task_worker.o: openmx_gpu_task_worker.cpp openmx_gpu_task.h openmx_gpu_task_layout.h openmx_gpu_memory.hpp openmx_host_buffer.hpp openmx_gpu_workers.h
-	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(shell $(MPICC) --showme:compile) -I$(NVHPC_CUDA_HOME)/include $(OPENMX_DEPFLAGS) -c $< -o $@
+	$(GPUSOLVER2_HOST_CXX) -O3 -std=c++17 $(NVHPC_MPI_COMPILE) -I$(NVHPC_CUDA_HOME)/include $(OPENMX_DEPFLAGS) -c $< -o $@
 openmx_gpu_bilinear.o: openmx_gpu_bilinear.c openmx_gpu_bilinear.h openmx_gpu_collective.h openmx_gpu_workers.h
 	$(CC) -c openmx_gpu_bilinear.c
 openmx_gpu_bilinear_pack.o: openmx_gpu_bilinear_pack.cpp openmx_gpu_bilinear.h

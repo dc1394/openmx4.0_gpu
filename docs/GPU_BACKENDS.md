@@ -512,7 +512,14 @@ GPU 占有ロックには、プロセス内・プロセス間とも待機上限�
 
 ## NVIDIA / CUDA
 
-既定の Makefile は NVIDIA HPC SDK 26.9 と CUDA 13.4 を使用します。
+CMake と `source/Makefile` は `source/openmx_cuda_defaults.mk` の既定値を共有します。
+NVIDIA HPC SDK 26.11 のコンパイラと MPI を使用し、nvcc・ヘッダー・数学ライブラリ・
+ランタイムは別途インストールした CUDA 13.5.1（`/usr/local/cuda-13.5`）から取得します。
+SDK 付属の HPC-X は `comm_libs/13.4` にあります。実行時も同じ SDK の
+`/opt/nvidia/hpc_sdk/Linux_x86_64/26.11/comm_libs/mpi/bin/mpirun` を使用してください。
+以前の CMake キャッシュに旧版の MPI が残っている場合は、再構成時に
+`-U 'OPENMX_TEST_MPI*'` を追加すると試験用の MPI を再検出できます。
+
 その構成がインストールされている場合は、リポジトリのルートで次のようにビルドします。
 `sm_120` は RTX 5080 の例です。A100 には `sm_80`、H100 には `sm_90` を指定します。
 
@@ -536,13 +543,18 @@ Kokkos/CUDA に伝わり、GPU を搭載していないログインノードで�
 計算ノードの GPU に合わせて指定してください。CPU コアだけのビルドは GPU を検出しません。
 複数アーキテクチャの生成には、それぞれ別のビルドディレクトリを使用してください。
 
-別の SDK、CUDA、MPI を選ぶ場合はネイティブ Makefile の変数を渡します。
+別の SDK、CUDA、MPI を選ぶ場合はネイティブ Makefile と同じ変数を指定できます。
+`NVHPC_CUDA_VERSION` はディレクトリ名に合わせてメジャー・マイナーまで（13.5.1 なら
+`13.5`）を指定します。構成時には `version.json` があればパッチ番号も表示します。
+従来の `OPENMX_MAKE_OPTIONS` でも指定できます。
 次のパスは実際のインストール先に置き換えてください。
 
 ```sh
 cmake -S . -B build/cuda \
   -DOPENMX_GPU_BACKEND=CUDA -DOPENMX_GPU_ARCH=120 \
-  '-DOPENMX_MAKE_OPTIONS=NVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.5;NVHPC_CUDA_VERSION=13.2;NVHPC_CUDA_HOME=/opt/nvidia/hpc_sdk/Linux_x86_64/26.5/cuda/13.2;GPUSOLVER2_JOBS=4'
+  -DNVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.5 \
+  -DNVHPC_CUDA_VERSION=13.2 \
+  -DNVHPC_CUDA_HOME=/opt/nvidia/hpc_sdk/Linux_x86_64/26.5/cuda/13.2
 cmake --build build/cuda
 ```
 

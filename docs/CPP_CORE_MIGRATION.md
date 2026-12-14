@@ -311,12 +311,14 @@ PAO/NLP/VNA・軌道積の変換も Kokkos/CUDA で動かすには、例えば R
 ```sh
 cmake -S . -B build/cuda -DOPENMX_GPU_BACKEND=CUDA \
   -DOPENMX_GPU_ARCH=sm_120 -DOPENMX_BUILD_JOBS=4 \
-  -DOPENMX_CORE_BACKEND=CUDA \
-  -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.4/bin/nvcc
+  -DOPENMX_CORE_BACKEND=CUDA
 cmake --build build/cuda --parallel 4
 ctest --test-dir build/cuda --output-on-failure
 ```
 
+本体と同時に構成すると、既定ではコアも本体と同じ nvcc（CUDA 13.5.1 では
+`/usr/local/cuda-13.5/bin/nvcc`）を使います。`CMAKE_CUDA_COMPILER` や
+`CUDACXX` の明示指定を優先します。コンパイラを変更する場合は新しいビルドディレクトリを使ってください。
 GPU コアの既定規格は C++20 です。CMake の CUDA 言語を使い、同一の `.cpp` を
 CUDA コンパイラで構築します。`OPENMX_GPU_ARCH` は本体と Kokkos の CUDA
 アーキテクチャを同時に設定するので、構成時に GPU がなくても指定できます。

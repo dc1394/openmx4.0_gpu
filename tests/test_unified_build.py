@@ -430,6 +430,33 @@ cuda2
                                      [str(selected), "-S", str(selected), "--build"])
 
     @unittest.skipUnless(shutil.which("make"), "GNU make is required for native rule dry runs")
+    def test_external_cuda_keeps_the_sdk_mpi_selector(self):
+        sdk = self.workspace / "sdk"
+        cuda = self.workspace / "cuda-13.5"
+        comm = sdk / "comm_libs/13.4"
+        (comm / "hpcx").mkdir(parents=True)
+        wrapper = sdk / "comm_libs/mpi/bin/mpicc"
+        wrapper.parent.mkdir(parents=True)
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            'test "$NVCOMPILER_COMM_LIBS_HOME" = ' + shlex.quote(str(comm)) + ' || exit 1\n'
+            'case "$1" in\n'
+            '  --showme:libdirs) echo /selected/lib /other/lib ;;\n'
+            '  --showme:incdirs) echo /selected/include ;;\n'
+            '  --showme:compile) echo -I/selected/include -pthread ;;\n'
+            'esac\n')
+        wrapper.chmod(0o755)
+        env = {**os.environ, "NVHPC_CUDA_HOME": str(cuda), "NVCOMPILER_COMM_LIBS_HOME": "/stale"}
+        command = ["make", "--no-print-directory", "-C", str(self.stages["CUDA"]),
+                   "GEMMUL8_GPU_ARCH=80", "WITH_MAGMA=0", "NVHPC_ROOT=" + str(sdk),
+                   "NVHPC_CUDA_VERSION=13.5",
+                   "--eval=probe: ; @echo '$(NVCC) $(NVHPC_MPI_LIBDIR) $(GPUSOLVER2_MPI_INCLUDES) $(NVHPC_MPI_COMPILE)'",
+                   "probe"]
+        result = subprocess.run(command, capture_output=True, text=True, env=env, check=True)
+        self.assertEqual(result.stdout.strip(),
+                         f"{cuda}/bin/nvcc /selected/lib -I/selected/include -I/selected/include -pthread")
+
+    @unittest.skipUnless(shutil.which("make"), "GNU make is required for native rule dry runs")
     def test_explicit_cuda_architecture_does_not_query_a_gpu(self):
         tools = self.workspace / "gpu-unavailable"
         tools.mkdir(exist_ok=True)

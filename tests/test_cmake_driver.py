@@ -23,6 +23,7 @@ class CMakeDriverTest(unittest.TestCase):
         for name in ("cmake", "tools", "core", "modules", "source/third_party/dist", "DFT_DATA19"):
             (self.repo / name).mkdir(parents=True, exist_ok=True)
         for name in ("CMakeLists.txt", "cmake/OpenMXGPUArchitecture.cmake", "cmake/OpenMXBuildType.cmake",
+                     "cmake/OpenMXCUDAOptions.cmake", "source/openmx_cuda_defaults.mk",
                      "cmake/OpenMXCPUOptions.cmake", "cmake/OpenMXMPI.cmake", "cmake/OpenMXHIPOptions.cmake",
                      "tools/prepare_build.py", "tools/copy_openmx.py"):
             shutil.copy2(ROOT / name, self.repo / name)
@@ -78,6 +79,38 @@ class CMakeDriverTest(unittest.TestCase):
 
     def build_application(self, **kwargs):
         return self.command(["cmake", "--build", str(self.build), "--target", "openmx"], **kwargs)
+
+    def test_cuda_toolkit_selection_reaches_the_native_build(self):
+        for key in ("NVHPC_ROOT", "NVHPC_CUDA_VERSION", "NVHPC_CUDA_HOME", "NVHPC_MPI_BIN",
+                    "NVHPC_COMPILER_BIN", "NVHPC_COMM_HOME"):
+            self.env.pop(key, None)
+        self.configure("-DOPENMX_GPU_ARCH=sm_120")
+        self.build_application()
+        args_file = self.build / "native/source/native-args.json"
+        args = json.loads(args_file.read_text())
+        self.assertIn("NVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.11", args)
+        self.assertIn("NVHPC_CUDA_VERSION=13.5", args)
+
+        cuda = self.root / "cuda-13.4"
+        cuda.mkdir()
+        (cuda / "version.json").write_text('{"cuda":{"version":"13.4.2"}}')
+        sdk = self.root / "older-sdk"
+        comm = sdk / "comm_libs/13.3"
+        (comm / "hpcx").mkdir(parents=True)
+        result = self.configure("-DNVHPC_ROOT=" + str(sdk), "-DNVHPC_CUDA_VERSION=13.4",
+                                "-DOPENMX_MAKE_OPTIONS=NVHPC_CUDA_HOME=" + str(cuda))
+        self.assertIn("CUDA toolkit 13.4.2: " + str(cuda), result.stdout)
+        self.build_application()
+        args = json.loads(args_file.read_text())
+        self.assertIn("NVHPC_ROOT=" + str(sdk), args)
+        self.assertIn("NVHPC_MPI_BIN=" + str(sdk / "comm_libs/mpi/bin"), args)
+        self.assertIn("NVHPC_COMM_HOME=" + str(comm), args)
+        self.assertIn("NVHPC_CUDA_VERSION=13.4", args)
+        self.assertEqual([s for s in args if s.startswith("NVHPC_CUDA_HOME=")],
+                         ["NVHPC_CUDA_HOME=" + str(cuda)])
+        self.assertFalse(self.gpu_queries.exists())
+        result = self.configure("-DOPENMX_MAKE_OPTIONS=NVHPC_ROOT=/other", success=False)
+        self.assertIn("conflicts with -DNVHPC_ROOT", result.stderr)
 
     def test_hip_selectors_reject_unknown_values_before_sdk_detection(self):
         for option, value in (("MPI", "MPICH"), ("LINALG", "ILP64")):

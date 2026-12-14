@@ -4,9 +4,7 @@ set -eu
 # CUDA_HOME and CUDA_MATH_ROOT can select an older toolkit for fallback checks.
 # Example: CUDA_HOME=/usr/local/cuda-13.2 tests/run_cusolver_smoke.sh 257
 test_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-cuda_root=${CUDA_HOME:-/usr/local/cuda-13.4}
-math_root=${CUDA_MATH_ROOT:-$cuda_root}
-sdk_root=${NVHPC_ROOT:-/opt/nvidia/hpc_sdk/Linux_x86_64/26.9}
+. "$test_root/tools/cuda_toolchain.sh"
 test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/openmx-cusolver-test.XXXXXX")
 trap 'rm -rf "$test_tmp"' EXIT HUP INT TERM
 unset LD_LIBRARY_PATH CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH
@@ -19,8 +17,6 @@ if [ -f "$cuda_root/lib64/libnvJitLink.so" ]; then
 fi
 # The SDK's mpi/ directory is a selector, not an MPI installation. Resolve
 # its real header directories through the selected wrapper.
-comm_root=${NVCOMPILER_COMM_LIBS_HOME:-$sdk_root/comm_libs/13.3}
-export NVCOMPILER_COMM_LIBS_HOME=$comm_root
 mpi_includes=$("$sdk_root/comm_libs/mpi/bin/mpicc" --showme:incdirs)
 mpi_flags=
 for inc in $mpi_includes; do mpi_flags="$mpi_flags -I$inc"; done
