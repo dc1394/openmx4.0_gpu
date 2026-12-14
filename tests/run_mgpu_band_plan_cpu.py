@@ -53,6 +53,12 @@ int main(void) {
   CHECK(openmx_mgpu_band_kpoint_count(3,1,3,1,1,0)==3);
   CHECK(openmx_mgpu_band_kpoint_count(0,2,8,8,8,17)==17);
   CHECK(openmx_mgpu_band_kpoint_count(1,2,8,8,8,17)==17);
+  CHECK(openmx_mgpu_band_kpoint_count(3,2,8,8,8,17)==512);
+  CHECK(openmx_mgpu_band_kpoint_count(3,2,2,2,2,0)==8);
+  CHECK(openmx_noncollinear_mesh_mode(1)==1);
+  CHECK(openmx_noncollinear_mesh_mode(2)==1);
+  CHECK(openmx_noncollinear_mesh_mode(3)==3);
+  CHECK(openmx_mgpu_band_kpoint_count(3,0,2,2,2,0)==0);
   CHECK(openmx_mgpu_band_kpoint_count(0,2,8,8,8,0)==0);
   CHECK(openmx_mgpu_band_kpoint_count(0,2,8,8,8,-1)==0);
   CHECK(openmx_mgpu_band_kpoint_count(0,0,1,1,1,0)==0);

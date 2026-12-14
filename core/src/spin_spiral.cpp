@@ -65,46 +65,37 @@ size_t mesh_size(const OpenMXSpinSpiralMeshInput& mesh) {
   if(mesh.mode==2) {
     if(mesh.special_count<=0 || !mesh.weights || !mesh.special[0] ||
        !mesh.special[1] || !mesh.special[2])
-      throw std::invalid_argument("missing spin-spiral special points");
+      throw std::invalid_argument("missing noncollinear special points");
     return size_t(mesh.special_count);
   }
   if((mesh.mode!=1 && mesh.mode!=3) || !std::isfinite(mesh.shift))
-    throw std::invalid_argument("invalid spin-spiral mesh mode or shift");
+    throw std::invalid_argument("invalid noncollinear mesh mode or shift");
   int count=1;
   for(int length:mesh.dimensions) {
     if(length<=0 || count>INT_MAX/length)
-      throw std::length_error("invalid spin-spiral mesh extent");
+      throw std::length_error("invalid noncollinear mesh extent");
     count*=length;
   }
   return size_t(count);
 }
 }
 
-namespace openmx::core {
-SpinSpiralOverlap::SpinSpiralOverlap(int n, bool report_memory,const OpenMXSpinSpiralMeshInput& mesh)
-    : points_({3,mesh_size(mesh)}),weights_(points_.extent(1)),
-      matrices_({2,size_t(n)+1,size_t(n)+1}),
-      eigenvalues_({2,size_t(n)+1}),rows_(2*(size_t(n)+1))
+OpenMXNoncollinearMesh::OpenMXNoncollinearMesh(const OpenMXSpinSpiralMeshInput& mesh)
+    : points_({3,mesh_size(mesh)}),weights_(points_.extent(1))
 {
-  const size_t pitch=matrices_.extent(2);
-  for(size_t row=0;row<rows_.size();++row)
-    rows_[row]=matrices_.data()+row*pitch;
-  view_={n,report_memory,eigenvalues_.data(),eigenvalues_.data()+pitch,
-         rows_[0],rows_[pitch],rows_.data(),rows_.data()+pitch,{}};
-
-  auto& grid=view_.mesh;
+  auto& grid=view_;
   const size_t count=points_.extent(1);
   grid.count=int(count);
   grid.weights=weights_.data();
   for(int axis=0;axis<3;++axis)grid.coordinates[axis]=points_.data()+axis*count;
   if(mesh.mode==2) {
     for(size_t i=0;i<count;++i) {
-      if(mesh.weights[i]<=0)throw std::invalid_argument("invalid spin-spiral weight");
+      if(mesh.weights[i]<=0)throw std::invalid_argument("invalid noncollinear weight");
       weights_[i]=mesh.weights[i];
       grid.total_weight+=weights_[i];
       for(int axis=0;axis<3;++axis) {
         const double value=mesh.special[axis][i];
-        if(!std::isfinite(value))throw std::invalid_argument("invalid spin-spiral coordinate");
+        if(!std::isfinite(value))throw std::invalid_argument("invalid noncollinear coordinate");
         points_.data()[axis*count+i]=value;
       }
     }
@@ -134,6 +125,41 @@ SpinSpiralOverlap::SpinSpiralOverlap(int n, bool report_memory,const OpenMXSpinS
   }
   std::fill(weights_.begin(),weights_.end(),1);
   grid.total_weight=double(count);
+}
+
+extern "C" OpenMXNoncollinearMesh* openmx_noncollinear_mesh_create(
+    const OpenMXSpinSpiralMeshInput* input,OpenMXSpinSpiralMesh* view,char* error,size_t capacity)
+{
+  try {
+    if(!input || !view)throw std::invalid_argument("missing mesh input or view");
+    auto owner=std::make_unique<OpenMXNoncollinearMesh>(*input);
+    *view=owner->view();
+    if(error && capacity)*error='\0';
+    return owner.release();
+  } catch(const std::exception& e) {
+    if(error && capacity)std::snprintf(error,capacity,"noncollinear mesh: %s",e.what());
+  } catch(...) {
+    if(error && capacity)std::snprintf(error,capacity,"cannot allocate noncollinear mesh");
+  }
+  return nullptr;
+}
+
+extern "C" void openmx_noncollinear_mesh_destroy(OpenMXNoncollinearMesh* mesh)
+{
+  delete mesh;
+}
+
+namespace openmx::core {
+SpinSpiralOverlap::SpinSpiralOverlap(int n, bool report_memory,const OpenMXSpinSpiralMeshInput& mesh)
+    : mesh_(mesh),
+      matrices_({2,size_t(n)+1,size_t(n)+1}),
+      eigenvalues_({2,size_t(n)+1}),rows_(2*(size_t(n)+1))
+{
+  const size_t pitch=matrices_.extent(2);
+  for(size_t row=0;row<rows_.size();++row)
+    rows_[row]=matrices_.data()+row*pitch;
+  view_={n,report_memory,eigenvalues_.data(),eigenvalues_.data()+pitch,
+         rows_[0],rows_[pitch],rows_.data(),rows_.data()+pitch,mesh_.view()};
 }
 }
 

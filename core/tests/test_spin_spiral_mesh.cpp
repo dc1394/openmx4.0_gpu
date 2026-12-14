@@ -22,6 +22,12 @@ void check_grid(OpenMXCoreContext* c,int mode,double shift,const Axis& x,const A
   auto* view=openmx_core_prepare_spin_spiral(c,3,&spec,error,sizeof(error));
   require(view,error);
   const auto& mesh=view->mesh;
+  OpenMXSpinSpiralMesh optical{};
+  std::unique_ptr<OpenMXNoncollinearMesh,decltype(&openmx_noncollinear_mesh_destroy)> owner(
+      openmx_noncollinear_mesh_create(&spec,&optical,error,sizeof(error)),openmx_noncollinear_mesh_destroy);
+  require(bool(owner),error);
+  require(optical.count==mesh.count && optical.total_weight==mesh.total_weight,
+          "standalone optical mesh has incorrect weights");
   require(mesh.count==int(x.size()*y.size()*z.size()) && mesh.total_weight==mesh.count,
           "full noncollinear mesh was reduced");
   const Axis* axes[]={&x,&y,&z};
@@ -34,6 +40,8 @@ void check_grid(OpenMXCoreContext* c,int mode,double shift,const Axis& x,const A
     near(mesh.coordinates[0][k],a);
     near(mesh.coordinates[1][k],b);
     near(mesh.coordinates[2][k],d);
+    for(int axis=0;axis<3;++axis) near(optical.coordinates[axis][k],mesh.coordinates[axis][k]);
+    require(optical.weights[k]==1,"missing optical weight");
     require(mesh.weights[k++]==1,"non-unit weight on full mesh");
   }
 }
@@ -63,6 +71,10 @@ void special_mesh(OpenMXCoreContext* c) {
   require(view,error);
   const auto& mesh=view->mesh;
   require(mesh.count==3 && mesh.total_weight==10,"incorrect special point count or weight");
+  OpenMXSpinSpiralMesh optical{};
+  std::unique_ptr<OpenMXNoncollinearMesh,decltype(&openmx_noncollinear_mesh_destroy)> owner(
+      openmx_noncollinear_mesh_create(&spec,&optical,error,sizeof(error)),openmx_noncollinear_mesh_destroy);
+  require(bool(owner),error);
   for(int k=0;k<3;++k) {
     require(!mesh.axes[k] && mesh.weights[k]==weights[k],"incorrect special point metadata");
     near(mesh.coordinates[0][k],x[k]);
@@ -72,7 +84,13 @@ void special_mesh(OpenMXCoreContext* c) {
   x[1]=1;
   weights[1]=0;
   require(mesh.coordinates[0][1]==0.25 && mesh.weights[1]==3,"borrowed input retained");
+  require(optical.count==3 && optical.total_weight==10 && optical.coordinates[0][1]==0.25 &&
+          optical.weights[1]==3,"invalid special points for optics");
   auto reject=[&](OpenMXSpinSpiralMeshInput bad) {
+    *error=0;
+    require(!openmx_noncollinear_mesh_create(&bad,&optical,error,sizeof(error)) && *error,
+            "invalid optical mesh accepted");
+    require(optical.count==3 && optical.weights[1]==3,"failed creation damaged the optical mesh");
     *error=0;
     require(!openmx_core_prepare_spin_spiral(c,2,&bad,error,sizeof(error)) && *error,
             "invalid mesh accepted");

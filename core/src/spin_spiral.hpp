@@ -4,6 +4,19 @@
 #include <array>
 #include <vector>
 
+struct OpenMXNoncollinearMesh {
+  explicit OpenMXNoncollinearMesh(const OpenMXSpinSpiralMeshInput& mesh);
+  OpenMXNoncollinearMesh(const OpenMXNoncollinearMesh&)=delete;
+  OpenMXNoncollinearMesh& operator=(const OpenMXNoncollinearMesh&)=delete;
+  OpenMXSpinSpiralMesh view() const noexcept { return view_; }
+
+ private:
+  std::array<std::vector<double>,3> axes_;
+  openmx::core::OverwriteTensor<double,2> points_;
+  std::vector<int> weights_;
+  OpenMXSpinSpiralMesh view_{};
+};
+
 namespace openmx::core {
 class SpinSpiralOverlap {
  public:
@@ -13,9 +26,7 @@ class SpinSpiralOverlap {
   OpenMXSpinSpiralOverlap* view() noexcept { return &view_; }
 
  private:
-  std::array<std::vector<double>,3> axes_;
-  OverwriteTensor<double,2> points_;
-  std::vector<int> weights_;
+  OpenMXNoncollinearMesh mesh_;
   OverwriteTensor<dcomplex,3> matrices_;
   OverwriteTensor<double,2> eigenvalues_;
   std::vector<dcomplex*> rows_;

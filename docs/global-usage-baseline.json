@@ -1,17 +1,17 @@
 {
 "scope": "global-state usage of the C translation units of the NVIDIA build",
-"revision": "437ea235",
+"revision": "23712f99",
 "summary": {
 "translation units analysed": 296,
 "translation units not analysed": 0,
-"functions": 3935,
-"common-header objects (defined in openmx_globals.c)": 852,
-"common-header objects referenced by some function": 838,
-"common-header objects written by some function (direct or through)": 643,
-"function-object edges (common header)": 11951,
-"objects with external linkage defined outside openmx_globals.c": 283,
+"functions": 3943,
+"common-header objects (defined in openmx_globals.c)": 851,
+"common-header objects referenced by some function": 837,
+"common-header objects written by some function (direct or through)": 642,
+"function-object edges (common header)": 11945,
+"objects with external linkage defined outside openmx_globals.c": 216,
 "file-scope statics": 343,
-"function-local statics": 143,
+"function-local statics": 141,
 "environment variables (names read, every unit)": 259,
 "functions calling getenv directly (outside openmx_env.c)": 0,
 "environment names missing from the registry": 0,
@@ -34,13 +34,13 @@
 "single-writer:Mulliken_Charge.c": 3,
 "single-writer:Orbital_Moment.c": 6,
 "single-writer:readfile.c": 1,
-"single-writer:DFT.c": 5,
 "single-writer:neb.c": 2,
 "single-writer:MD_pac.c": 1,
 "single-writer:init.c": 2,
 "single-writer:NBO_Krylov.c": 6,
 "single-writer:DFTDvdW_init.c": 4,
 "single-writer:DFTD3vdW_init.c": 16,
+"single-writer:DFT.c": 4,
 "single-writer:SCF2File.c": 9,
 "single-writer:NabraMatrixElements.c": 1
 },
@@ -274,7 +274,6 @@
 "Allocate_Free_Band_Col@source/DFT.c->descC",
 "Allocate_Free_Band_Col@source/DFT.c->descH",
 "Allocate_Free_Band_Col@source/DFT.c->descS",
-"Allocate_Free_Band_Col@source/DFT.c->global_T_knum",
 "Allocate_Free_Band_Col@source/DFT.c->ictxt2",
 "Allocate_Free_Band_Col@source/DFT.c->memoryusage_fileout",
 "Allocate_Free_Band_Col@source/DFT.c->mpi_comm_level1",
@@ -287,6 +286,7 @@
 "Allocate_Free_Band_Col@source/DFT.c->nblk",
 "Allocate_Free_Band_Col@source/DFT.c->np_cols",
 "Allocate_Free_Band_Col@source/DFT.c->np_rows",
+"Allocate_Free_Band_Col@source/DFT.c->num_non_eq_kpt",
 "Allocate_Free_Band_Col@source/DFT.c->way_of_kpoint",
 "Allocate_Free_Band_Col_CWF@source/Band_DFT_Col_CWF.c->SpinP_switch",
 "Allocate_Free_Band_Col_CWF@source/Band_DFT_Col_CWF.c->memoryusage_fileout",
@@ -312,7 +312,6 @@
 "Allocate_Free_Band_NonCol@source/DFT.c->descH2",
 "Allocate_Free_Band_NonCol@source/DFT.c->descS",
 "Allocate_Free_Band_NonCol@source/DFT.c->descS2",
-"Allocate_Free_Band_NonCol@source/DFT.c->global_T_knum",
 "Allocate_Free_Band_NonCol@source/DFT.c->ictxt1_2",
 "Allocate_Free_Band_NonCol@source/DFT.c->ictxt2",
 "Allocate_Free_Band_NonCol@source/DFT.c->memoryusage_fileout",
@@ -1086,10 +1085,6 @@
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->FNAN",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->Hub_U_switch",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->List_YOUSO",
-"Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->NE_KGrids1",
-"Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->NE_KGrids2",
-"Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->NE_KGrids3",
-"Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->NE_T_k_op",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->SO_switch",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->WhatSpecies",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->Zeeman_NCO_switch",
@@ -1100,7 +1095,6 @@
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->mpi_comm_level1",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->natn",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->ncn",
-"Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->num_non_eq_kpt",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->rediagonalize_flag_overlap_matrix",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->system_charge",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->way_of_kpoint",
@@ -3694,11 +3688,11 @@
 "DFT_PrepareGpuSolverHSPackedCache_Cuda@source/DFT.c->mpi_comm_level1",
 "DFT_PrepareGpuSolverHSPackedCache_Cuda@source/DFT.c->natn",
 "DFT_PrepareGpuSolverHSPackedCache_Cuda@source/DFT.c->scf_eigen_lib_flag",
-"DFT_SetHamiltonianOpenACCSelectedRank@source/DFT.c->Solver",
-"DFT_SetHamiltonianOpenACCSelectedRank@source/DFT.c->SpinP_switch",
-"DFT_SetHamiltonianOpenACCSelectedRank@source/DFT.c->scf_eigen_lib_flag",
 "DFT_SetHamiltonianOpenACCWorkSelectedRank@source/DFT.c->Solver",
 "DFT_SetHamiltonianOpenACCWorkSelectedRank@source/DFT.c->scf_eigen_lib_flag",
+"DFT_SetHamiltonianSelectedRank@source/DFT.c->Solver",
+"DFT_SetHamiltonianSelectedRank@source/DFT.c->SpinP_switch",
+"DFT_SetHamiltonianSelectedRank@source/DFT.c->scf_eigen_lib_flag",
 "DFT_SetOLPKinUseGPU@source/DFT.c->scf_eigen_lib_flag",
 "DFT_SetProExpnVNAUseGPU@source/DFT.c->scf_eigen_lib_flag",
 "DIIS_BFGS@source/neb.c->NEB_Num_Images",
@@ -14175,13 +14169,6 @@
 "const": false
 },
 {
-"unit": "source/Band_DFT_NonCol_Optical.c",
-"function": "Band_DFT_NonCol_Optical",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
 "unit": "source/Band_DFT_kpath.c",
 "function": "Band_DFT_kpath_Col",
 "variable": "firsttime",
@@ -14361,13 +14348,6 @@
 "function": "DFT",
 "variable": "cpu_diag_notice_done",
 "type": "i32 0",
-"const": false
-},
-{
-"unit": "source/DFT.c",
-"function": "DFT",
-"variable": "firsttime",
-"type": "i32 1",
 "const": false
 },
 {
@@ -16031,12 +16011,6 @@
 "units": 1
 },
 {
-"name": "CDM1",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "CUBE_EXTENSION",
 "defined_in": "source/OutData.c",
 "type": "[20 x i8] zeroinitializer",
@@ -16065,48 +16039,6 @@
 "defined_in": "source/openmx_common.c",
 "type": "[2 x double] zeroinitializer",
 "units": 11
-},
-{
-"name": "Comm_World1",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Comm_World2",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Comm_World_StartID1",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Comm_World_StartID2",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Cs2_Cx",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Cs_Cx",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Cs_Re",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
 },
 {
 "name": "DM_KGrids1",
@@ -16175,36 +16107,6 @@
 "units": 2
 },
 {
-"name": "EDM1",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "EIGEN_Band",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "EVec1_Cx",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "EVec1_NonCol",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "EVec1_Re",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "ElectrodeADensity_Grid",
 "defined_in": "source/openmx_common.c",
 "type": "ptr null",
@@ -16271,12 +16173,6 @@
 "units": 5
 },
 {
-"name": "H1",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "HCC",
 "defined_in": "source/openmx_common.c",
 "type": "ptr null",
@@ -16313,12 +16209,6 @@
 "units": 4
 },
 {
-"name": "H_Band_Col",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "H_e",
 "defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
@@ -16333,42 +16223,6 @@
 {
 "name": "His_neb_atom_coordinates",
 "defined_in": "source/neb.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Hs11_Cx",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Hs12_Cx",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Hs22_Cx",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Hs2_Cx",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Hs_Cx",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Hs_Re",
-"defined_in": "source/DFT.c",
 "type": "ptr null",
 "units": 1
 },
@@ -16389,24 +16243,6 @@
 "defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 6
-},
-{
-"name": "MP",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "MPI_CommWD1",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "MPI_CommWD2",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
 },
 {
 "name": "MatomnumF_e",
@@ -16433,39 +16269,9 @@
 "units": 2
 },
 {
-"name": "My_NZeros",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "NCCUBE_EXTENSION",
 "defined_in": "source/OutData.c",
 "type": "[20 x i8] zeroinitializer",
-"units": 1
-},
-{
-"name": "NPROCS_ID1",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "NPROCS_ID2",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "NPROCS_WD1",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "NPROCS_WD2",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
 "units": 1
 },
 {
@@ -16505,18 +16311,6 @@
 "units": 1
 },
 {
-"name": "Num_Comm_World1",
-"defined_in": "source/DFT.c",
-"type": "i32 0",
-"units": 1
-},
-{
-"name": "Num_Comm_World2",
-"defined_in": "source/DFT.c",
-"type": "i32 0",
-"units": 1
-},
-{
 "name": "OLP_WP",
 "defined_in": "source/Generate_Wannier.c",
 "type": "ptr null",
@@ -16545,12 +16339,6 @@
 "defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
 "units": 3
-},
-{
-"name": "PDM1",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
 },
 {
 "name": "PN",
@@ -16589,12 +16377,6 @@
 "units": 5
 },
 {
-"name": "S1",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "SCC",
 "defined_in": "source/openmx_common.c",
 "type": "ptr null",
@@ -16629,24 +16411,6 @@
 "defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 4
-},
-{
-"name": "SP_Atoms",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "SP_NZeros",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "S_Band",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
 },
 {
 "name": "ScaleSize_e",
@@ -16691,30 +16455,6 @@
 "units": 2
 },
 {
-"name": "Ss2_Cx",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Ss_Cx",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Ss_LNO_Re",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Ss_Re",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "TCpyCell_e",
 "defined_in": "source/openmx_common.c",
 "type": "[2 x i32] zeroinitializer",
@@ -16729,12 +16469,6 @@
 {
 "name": "TFNAN2",
 "defined_in": "source/truncation.c",
-"type": "i32 0",
-"units": 1
-},
-{
-"name": "TNum_LNOs",
-"defined_in": "source/DFT.c",
 "type": "i32 0",
 "units": 1
 },
@@ -16919,42 +16653,6 @@
 "units": 1
 },
 {
-"name": "T_KGrids1",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "T_KGrids2",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "T_KGrids3",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "T_k_ID",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "T_k_op",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "T_knum",
-"defined_in": "source/DFT.c",
-"type": "i32 0",
-"units": 1
-},
-{
 "name": "Tmp_Grid_Origin",
 "defined_in": "source/neb.c",
 "type": "ptr null",
@@ -17037,12 +16735,6 @@
 "defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
 "units": 13
-},
-{
-"name": "Work1",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
 },
 {
 "name": "append_mode",
@@ -17225,40 +16917,10 @@
 "units": 2
 },
 {
-"name": "iHs11_Re",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "iHs12_Re",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "iHs22_Re",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "iLB_AN_e",
 "defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 0
-},
-{
-"name": "ie2",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "is2",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
 },
 {
 "name": "j",
@@ -17270,36 +16932,6 @@
 "name": "k",
 "defined_in": "source/Calc_optical.c",
 "type": "i32 0",
-"units": 1
-},
-{
-"name": "k_op",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "ko",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "koS",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "ko_col",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "ko_noncol",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
 "units": 1
 },
 {
@@ -17315,32 +16947,8 @@
 "units": 1
 },
 {
-"name": "myworld1",
-"defined_in": "source/DFT.c",
-"type": "i32 0",
-"units": 1
-},
-{
-"name": "myworld2",
-"defined_in": "source/DFT.c",
-"type": "i32 0",
-"units": 1
-},
-{
-"name": "n",
-"defined_in": "source/DFT.c",
-"type": "i32 0",
-"units": 1
-},
-{
 "name": "n0",
 "defined_in": "source/Calc_optical.c",
-"type": "i32 0",
-"units": 1
-},
-{
-"name": "n2",
-"defined_in": "source/DFT.c",
 "type": "i32 0",
 "units": 1
 },
@@ -17387,12 +16995,6 @@
 "units": 1
 },
 {
-"name": "order_GA",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "order_max",
 "defined_in": "source/SCF2File.c",
 "type": "i32 1",
@@ -17408,24 +17010,6 @@
 "name": "pi",
 "defined_in": "source/Generating_MP_Special_Kpt.c",
 "type": "double 0.000000e+00",
-"units": 1
-},
-{
-"name": "rHs11_Re",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "rHs12_Re",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "rHs22_Re",
-"defined_in": "source/DFT.c",
-"type": "ptr null",
 "units": 1
 },
 {
@@ -17450,12 +17034,6 @@
 "name": "sheet",
 "defined_in": "source/Generate_Wannier.c",
 "type": "ptr null",
-"units": 1
-},
-{
-"name": "size_H1",
-"defined_in": "source/DFT.c",
-"type": "i32 0",
 "units": 1
 },
 {

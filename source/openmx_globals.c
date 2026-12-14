@@ -210,7 +210,7 @@ int rlmax_IS = {0},XC_switch = {0},PCC_switch = {0},SpinP_switch = {0},SpinP_swi
 int Hub_U_switch = {0},Hub_U_occupation = {0};
 int SO_switch = {0},MPI_tunedgrid_flag = {0},Voronoi_Charge_flag = {0},Voronoi_OrbM_flag = {0};
 int Constraint_NCS_switch = {0},openmp_threads_num = {0};
-int Zeeman_NCS_switch = {0},Zeeman_NCO_switch = {0},Polarization_ABC_flag = {0},Calc_ABC_flag = {0},global_T_knum = {0};
+int Zeeman_NCS_switch = {0},Zeeman_NCO_switch = {0},Polarization_ABC_flag = {0},Calc_ABC_flag = {0};
 int atomnum = {0};
 int rlmax = {0},Solver = {0},dste_flag = {0},Ngrid_fixed_flag = {0},scf_eigen_lib_flag = {0};
 int scf_eigen_lib_flag_input = {0};

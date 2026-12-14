@@ -42,8 +42,8 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <time.h>
-#if OPENMX_GPU_HIP
 #include "openmx_mgpu_band_plan.h"
+#if OPENMX_GPU_HIP
 #include "openmx_gpu_k_waves.h"
 #include "eigen_refine_hooks.h"
 #include "set_hip_default_device_from_local_rank.h"
@@ -6437,7 +6437,7 @@ typedef struct {
   dcomplex *Ss2;
   dcomplex *Cs2;
   dcomplex *Hs2;
-  int ***k_op;
+  int point_count;
   int *T_k_op;
   int **T_k_ID;
   double *T_KGrids1;
@@ -6483,7 +6483,7 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
 		    dcomplex *Ss2,
 		    dcomplex *Cs2,
                     dcomplex *Hs2,
-		    int ***k_op,
+		    int point_count,
 		    int *T_k_op,
 		    int **T_k_ID,
 		    double *T_KGrids1,
@@ -6504,7 +6504,7 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
 static int Band_DFT_NonCol_operation(OpenMXSolverInvocation *owner,void *arguments,double *result)
 {
   Band_DFT_NonCol_arguments *a=(Band_DFT_NonCol_arguments*)arguments;
-  *result=Band_DFT_NonCol_owned(a->state, a->mode,a->SCF_iter,a->knum_i,a->knum_j,a->knum_k,a->SpinP_switch,a->nh,a->ImNL,a->CntOLP,a->CDM,a->EDM,a->Eele0,a->Eele1,a->MP,a->order_GA,a->ko,a->koS,a->EIGEN,a->H1,a->Hs11,a->Hs22,a->Hs12,a->EVec1,a->Ss,a->Cs,a->Hs,a->Ss2,a->Cs2,a->Hs2,a->k_op,a->T_k_op,a->T_k_ID,a->T_KGrids1,a->T_KGrids2,a->T_KGrids3,a->myworld1,a->NPROCS_ID1,a->Comm_World1,a->NPROCS_WD1,a->Comm_World_StartID1,a->MPI_CommWD1,a->myworld2,a->NPROCS_ID2,a->NPROCS_WD2,a->Comm_World2,a->Comm_World_StartID2,a->MPI_CommWD2,a->electronic,owner);
+  *result=Band_DFT_NonCol_owned(a->state, a->mode,a->SCF_iter,a->knum_i,a->knum_j,a->knum_k,a->SpinP_switch,a->nh,a->ImNL,a->CntOLP,a->CDM,a->EDM,a->Eele0,a->Eele1,a->MP,a->order_GA,a->ko,a->koS,a->EIGEN,a->H1,a->Hs11,a->Hs22,a->Hs12,a->EVec1,a->Ss,a->Cs,a->Hs,a->Ss2,a->Cs2,a->Hs2,a->point_count,a->T_k_op,a->T_k_ID,a->T_KGrids1,a->T_KGrids2,a->T_KGrids3,a->myworld1,a->NPROCS_ID1,a->Comm_World1,a->NPROCS_WD1,a->Comm_World_StartID1,a->MPI_CommWD1,a->myworld2,a->NPROCS_ID2,a->NPROCS_WD2,a->Comm_World2,a->Comm_World_StartID2,a->MPI_CommWD2,a->electronic,owner);
   return 1;
 }
 double Band_DFT_NonCol(BandNonColState *state,
@@ -6534,7 +6534,7 @@ double Band_DFT_NonCol(BandNonColState *state,
 		    dcomplex *Ss2,
 		    dcomplex *Cs2,
                     dcomplex *Hs2,
-		    int ***k_op,
+		    int point_count,
 		    int *T_k_op,
 		    int **T_k_ID,
 		    double *T_KGrids1,
@@ -6553,7 +6553,7 @@ double Band_DFT_NonCol(BandNonColState *state,
 		    int *Comm_World_StartID2,
 		    MPI_Comm *MPI_CommWD2, const OpenMXElectronicViews *electronic)
 {
-  Band_DFT_NonCol_arguments arguments={state,mode,SCF_iter,knum_i,knum_j,knum_k,SpinP_switch,nh,ImNL,CntOLP,CDM,EDM,Eele0,Eele1,MP,order_GA,ko,koS,EIGEN,H1,Hs11,Hs22,Hs12,EVec1,Ss,Cs,Hs,Ss2,Cs2,Hs2,k_op,T_k_op,T_k_ID,T_KGrids1,T_KGrids2,T_KGrids3,myworld1,NPROCS_ID1,Comm_World1,NPROCS_WD1,Comm_World_StartID1,MPI_CommWD1,myworld2,NPROCS_ID2,NPROCS_WD2,Comm_World2,Comm_World_StartID2,MPI_CommWD2,electronic};
+  Band_DFT_NonCol_arguments arguments={state,mode,SCF_iter,knum_i,knum_j,knum_k,SpinP_switch,nh,ImNL,CntOLP,CDM,EDM,Eele0,Eele1,MP,order_GA,ko,koS,EIGEN,H1,Hs11,Hs22,Hs12,EVec1,Ss,Cs,Hs,Ss2,Cs2,Hs2,point_count,T_k_op,T_k_ID,T_KGrids1,T_KGrids2,T_KGrids3,myworld1,NPROCS_ID1,Comm_World1,NPROCS_WD1,Comm_World_StartID1,MPI_CommWD1,myworld2,NPROCS_ID2,NPROCS_WD2,Comm_World2,Comm_World_StartID2,MPI_CommWD2,electronic};
   return OpenMX_Solver_Run(Band_DFT_NonCol_operation,&arguments);
 }
 
@@ -6583,7 +6583,7 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
 		    dcomplex *Ss2,
 		    dcomplex *Cs2,
                     dcomplex *Hs2,
-		    int ***k_op,
+		    int point_count,
 		    int *T_k_op,
 		    int **T_k_ID,
 		    double *T_KGrids1,
@@ -6913,37 +6913,15 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
     }
   }
 
-  /***********************************************
-              k-points by regular mesh
-  ***********************************************/
-
-  for (i=0;i<knum_i;i++) {
-    for (j=0;j<knum_j;j++) {
-      for (k=0;k<knum_k;k++) {
-	k_op[i][j][k] = 1;
-      }
-    }
-  }
-
-  /***********************************
-       one-dimentionalize for MPI
-  ************************************/
-
-  T_knum = 0;
-  for (i=0; i<knum_i; i++){
-    for (j=0; j<knum_j; j++){
-      for (k=0; k<knum_k; k++){
-	if (0<k_op[i][j][k]){
-	  T_knum++;
-	}
-      }
-    }
-  }
+  /* Both SCF and the NEGF band initialization use a full spinor mesh. */
+  if (point_count<=0 || openmx_band_grid_size(knum_i,knum_j,knum_k)!=point_count)
+    OpenMX_Solver_Failure("noncollinear k-point partition disagrees with grid");
+  T_knum = point_count;
 
   /* set T_KGrids1,2,3 and T_k_op */
 
   /* Added by N. Yamaguchi ***/
-  if (way_of_kpoint==1){
+  if (openmx_noncollinear_mesh_mode(way_of_kpoint)==1){
     /* ***/
 
     T_knum = 0;
@@ -6962,15 +6940,10 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
 	  if (knum_k==1)  k3 = 0.0;
 	  else            k3 = -0.5 + (2.0*(double)k+1.0)/(2.0*(double)knum_k) + 2.0*Shift_K_Point;
 
-	  if (0<k_op[i][j][k]){
-
-	    T_KGrids1[T_knum] = k1;
-	    T_KGrids2[T_knum] = k2;
-	    T_KGrids3[T_knum] = k3;
-	    T_k_op[T_knum]    = k_op[i][j][k];
-
-	    T_knum++;
-	  }
+	  T_KGrids1[T_knum] = k1;
+	  T_KGrids2[T_knum] = k2;
+	  T_KGrids3[T_knum] = k3;
+	  T_k_op[T_knum++] = 1;
 	}
       }
     }
@@ -7002,7 +6975,7 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
       }
       printf("\n");fflush(stdout);
     }
-  } // end of if (way_of_kpoint==1)
+  }
 
   /* Added by N. Yamaguchi ***/
   /***********************************************
@@ -7027,15 +7000,10 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
           if (knum_k==1)  k3 = 0.0;
           else            k3 = ((double)k)/((double)knum_k) + 2.0*Shift_K_Point;
 
-          if (0<k_op[i][j][k]){
-
-            T_KGrids1[T_knum] = k1;
-            T_KGrids2[T_knum] = k2;
-            T_KGrids3[T_knum] = k3;
-            T_k_op[T_knum]    = k_op[i][j][k];
-
-            T_knum++;
-          }
+          T_KGrids1[T_knum] = k1;
+          T_KGrids2[T_knum] = k2;
+          T_KGrids3[T_knum] = k3;
+          T_k_op[T_knum++] = 1;
         }
       }
     }
@@ -10137,7 +10105,6 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
       }
       else{
 	printf("Failure of saving the EV file.\n");
-	fclose(fp_EV);
       }
     }
 

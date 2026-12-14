@@ -38,6 +38,14 @@ typedef struct {
   const int *weights;
 } OpenMXSpinSpiralMesh;
 
+/* Optical calculations use the same mesh without allocating either spin
+   channel's overlap matrices. The returned owner keeps the view alive until
+   destroy. Failure leaves the caller's view unchanged. */
+typedef struct OpenMXNoncollinearMesh OpenMXNoncollinearMesh;
+OpenMXNoncollinearMesh *openmx_noncollinear_mesh_create(const OpenMXSpinSpiralMeshInput *input,
+    OpenMXSpinSpiralMesh *view, char *error, size_t capacity);
+void openmx_noncollinear_mesh_destroy(OpenMXNoncollinearMesh *mesh);
+
 /* Number of physical spinor eigenstates. Zero denotes an invalid input. */
 int openmx_spin_spiral_states(int orbitals, double electrons);
 

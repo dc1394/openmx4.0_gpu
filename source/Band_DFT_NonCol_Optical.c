@@ -16,12 +16,13 @@
 #include <math.h>
 #include <time.h>
 #include "openmx_common.h"
+#include "openmx_mgpu_band_plan.h"
 #include "mpi.h"
 #include <omp.h>
 
 #define  measure_time   0
 
-void get_LCAO_Coef(dcomplex** C2, dcomplex** LCAO,dcomplex** S,int n);
+static void get_LCAO_Coef(dcomplex **C, dcomplex **LCAO, dcomplex **S, int n, int states);
 
 
 
@@ -37,7 +38,6 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 			       double *****EDM,
 			       double Eele0[2], double Eele1[2], const OpenMXLocalBasisViews *local_basis)
 {
-  static int firsttime=1;
   int i,j,k,l,n,n2,wan;
   int ii1,m,mn,lmn,lmax;
   int i1,j1,jj1,jj2,po,spin,n1;
@@ -49,7 +49,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
   double Imdum2,Imsum,ImsumE;
   int LB_AN,GB_AN,Bnum;
   double EV_cut0;
-  double snum_i,snum_j,snum_k,k1,k2,k3,sum,sumi,Num_State,FermiF;
+  double k1,k2,k3,sum,sumi,Num_State,FermiF;
   double sum_r0,sum_i0;
   double sum_r1,sum_i1;
   double sum_r00,sum_i00;
@@ -60,15 +60,9 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
   double x,Dnum,Dnum2,AcP,ChemP_MAX,ChemP_MIN;
   double **EIGEN;
   double d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12;
-  double *VecFkw;
-  double *VecFkwE;
   dcomplex **H,**C;
   dcomplex Ctmp1,Ctmp2;
-  int ***k_op,*T_k_op,*T_k_ID;
-  int ii,ij,ik;
-  int S_knum,E_knum,T_knum,e1,s1,kloop,kloop0,num_kloop0;
-  double *KGrids1,*KGrids2,*KGrids3;
-  double *T_KGrids1,*T_KGrids2,*T_KGrids3;
+  int kloop,kloop0;
   double u2,v2,uv,vu,tmp,tmp1;
   double My_Eele1[2]; 
   double kw,eig,Fkw;
@@ -113,22 +107,13 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
   int *My_NZeros;
   int *SP_NZeros;
   int *SP_Atoms;
-  double lumos;
   int Rn,AN;
   int size_H1;
-  int all_knum;
-  int MaxN,ks,i0;
+  int ks,i0;
   int ID,ID0,ID1;
   int numprocs0,myid0;
   int numprocs1,myid1;
-  int myworld1;
-  int parallel_mode;
-  int Num_Comm_World1;
-  int *NPROCS_ID1;
-  int *NPROCS_WD1;
-  int *Comm_World1;
-  int *Comm_World_StartID1;
-  MPI_Comm *MPI_CommWD1;
+  MPI_Comm point_comm=MPI_COMM_NULL;
 
   double time1,time2,time3;
   double time4,time5,time6;
@@ -146,7 +131,6 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
   /* YTL-start */
   double* fd_dist;
-  dcomplex** C2;
   dcomplex** LCAO;
   /* YTL-end */
 
@@ -196,31 +180,16 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
      find the number of states to be solved 
   ***********************************************/
 
-  lumos = (double)(TZ-system_charge)*0.200;
-  if (lumos<60.0) lumos = 200.0;
-  MaxN = (TZ-system_charge) + (int)lumos;
-  if (n2<MaxN) MaxN = n2;
-
-  /****************************************************
-   Allocation
-
-   int       MP[List_YOUSO[1]]
-   double    ko[n2]
-   double    koS[n+1];
-   dcomplex  H[n2][n2]
-   dcomplex  S[n2][n2]
-   double    M1[n2]
-   dcomplex  C[n2][n2]
-   double    EIGEN[T_knum]
-                  [n2] 
-   double    KGrids1[knum_i]
-   double    KGrids2[knum_j]
-   double    KGrids3[knum_k]
-   int       k_op[knum_i][knum_j][knum_k]
-  ****************************************************/
-
-  VecFkw = (double*)malloc(sizeof(double)*n2);
-  VecFkwE = (double*)malloc(sizeof(double)*n2);
+  /* The two spare one-based entries in n2 are not eigenstates. */
+  const int MaxN=openmx_spin_spiral_states(n,TZ-system_charge);
+  if (!MaxN) {
+    if (myid0==Host_ID) fprintf(stderr,"Invalid noncollinear optical dimensions\n");
+    MPI_Abort(mpi_comm_level1,1);
+    abort();
+  }
+  n1 = 2*n;
+  LCAO = (dcomplex**)malloc(sizeof(dcomplex*)*MaxN);
+  for (j=0;j<MaxN;j++) LCAO[j] = (dcomplex*)malloc(sizeof(dcomplex)*n1);
 
   H = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
   for (j=0; j<n2; j++){
@@ -232,19 +201,6 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
     C[j] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
   }
 
-  KGrids1 = (double*)malloc(sizeof(double)*knum_i);
-  KGrids2 = (double*)malloc(sizeof(double)*knum_j);
-  KGrids3 = (double*)malloc(sizeof(double)*knum_k);
-
-  k_op=(int***)malloc(sizeof(int**)*knum_i);
-  for (i=0;i<knum_i; i++) {
-    k_op[i]=(int**)malloc(sizeof(int*)*knum_j);
-    for (j=0;j<knum_j; j++) {
-      k_op[i][j]=(int*)malloc(sizeof(int)*knum_k);
-    }
-  }
-  /*  k_op[0:knum_i-1][0:knum_j-1][0:knum_k-1] */
-
   MP = (int*)malloc(sizeof(int)*List_YOUSO[1]);
   order_GA = (int*)malloc(sizeof(int)*(List_YOUSO[1]+1));
 
@@ -254,303 +210,64 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
   ko = (double*)malloc(sizeof(double)*n2);
 
-  /****************************************************
-    PrintMemory
-  ****************************************************/
-/*
-  if (firsttime){
-
-    PrintMemory("Band_DFT: ko",sizeof(double)*n2,NULL);
-    PrintMemory("Band_DFT: H",sizeof(dcomplex)*n2*n2,NULL);
-    PrintMemory("Band_DFT: S",sizeof(dcomplex)*n2*n2,NULL);
-    PrintMemory("Band_DFT: C",sizeof(dcomplex)*n2*n2,NULL);
-    PrintMemory("Band_DFT: M1",sizeof(double)*n2,NULL);
-
-    PrintMemory("Band_DFT: EIGEN",
-          sizeof(double)*List_YOUSO[27]*
-                         List_YOUSO[28]*
-                         List_YOUSO[29]*n2,NULL);
-    PrintMemory("Band_DFT: ko_op",
-          sizeof(int)*knum_i*knum_j*knum_k,NULL);
+  /* CDDF may request different dimensions from the SCF mesh. Build the
+     noncollinear grid independently of the spin-spiral overlap matrices. */
+  OpenMXSpinSpiralMeshInput input={
+    .mode=openmx_noncollinear_mesh_mode(way_of_kpoint),
+    .dimensions={knum_i,knum_j,knum_k}, .shift=Shift_K_Point
+  };
+  char error[256];
+  OpenMXSpinSpiralMesh mesh;
+  OpenMXNoncollinearMesh *owner=openmx_noncollinear_mesh_create(&input,&mesh,error,sizeof(error));
+  if (!owner) {
+    if (myid0==Host_ID) fprintf(stderr,"CDDF: %s\n",error);
+    MPI_Abort(mpi_comm_level1,1);
+    abort();
   }
-*/
-  /* for PrintMemory */
-  firsttime=0;
-
-  /***********************************************
-              k-points by regular mesh 
-  ***********************************************/
-
-  if (way_of_kpoint==1){
-
-    snum_i = (double)knum_i;
-    snum_j = (double)knum_j;
-    snum_k = (double)knum_k;
-
-    for (i=0; i<knum_i; i++){
-      if (knum_i==1){
-	k1 = 0.0;
-      }
-      else {
-	k1 = -0.5 + (2.0*(double)i+1.0)/(2.0*snum_i) + Shift_K_Point;
-      }
-      KGrids1[i]=k1;
-    }
-
-    for (i=0; i<knum_j; i++){
-      if (knum_j==1){
-	k1 = 0.0;
-      }
-      else {
-	k1 = -0.5 + (2.0*(double)i+1.0)/(2.0*snum_j) - Shift_K_Point;
-      }
-      KGrids2[i] = k1;
-    }
-
-    for (i=0; i<knum_k; i++){
-      if (knum_k==1){
-	k1 = 0.0;
-      }
-      else {
-	k1 = -0.5 + (2.0*(double)i+1.0)/(2.0*snum_k) + 2.0*Shift_K_Point;
-      }
-      KGrids3[i]=k1;
-    }
-
-    if (myid0==Host_ID && 0<level_stdout){
-      printf(" CDDF.KGrids1: ");
-      for (i=0;i<=knum_i-1;i++) printf("%9.5f ",KGrids1[i]);
-      printf("\n");
-      printf(" CDDF.KGrids2: ");
-      for (i=0;i<=knum_j-1;i++) printf("%9.5f ",KGrids2[i]);
-      printf("\n");
-      printf(" CDDF.KGrids3: ");
-      for (i=0;i<=knum_k-1;i++) printf("%9.5f ",KGrids3[i]);
+  const int T_knum=mesh.count;
+  const int *T_k_op=mesh.weights;
+  const double *T_KGrids1=mesh.coordinates[0], *T_KGrids2=mesh.coordinates[1], *T_KGrids3=mesh.coordinates[2];
+  sum_weights=mesh.total_weight;
+  if (myid0==Host_ID && 0<level_stdout && mesh.axes[0]) {
+    for (int axis=0;axis<3;++axis) {
+      printf(" CDDF.KGrids%d: ",axis+1);
+      for (i=0;i<mesh.dimensions[axis];++i) printf("%9.5f ",mesh.axes[axis][i]);
       printf("\n");
     }
-
-    /**************************************************************
-     k_op[i][j][k]: weight of DOS 
-                 =0   no calc.
-                 =1   G-point
-             note that there is no simple inversion symmetry for
-               the wave functions in noncollinear case 
-                 =1  other  
-    *************************************************************/
-
-    for (i=0; i<knum_i; i++) {
-      for (j=0; j<knum_j; j++) {
-	for (k=0; k<knum_k; k++) {
-	  k_op[i][j][k]=-999;
-	}
-      }
-    }
-
-    for (i=0;i<=knum_i-1;i++) {
-      for (j=0;j<=knum_j-1;j++) {
-	for (k=0;k<=knum_k-1;k++) {
-
-	  if ( k_op[i][j][k]==-999 ) {
-
-	    k_inversion(i,j,k,knum_i,knum_j,knum_k,&ii,&ij,&ik);
-	    if ( i==ii && j==ij && k==ik ) {
-	      /*
-		printf("* : %d %d %d (%f %f %f)\n",i,j,k,
-		KGrids1[i], KGrids2[j], KGrids3[k]);
-	      */
-	      k_op[i][j][k]    = 1;
-	    }
-
-	    else {
-
-	      /* note that there is no simple inversion symmetry for
-		 the wave functions in noncollinear case */
-
-	      k_op[i][j][k]    = 1;
-	      k_op[ii][ij][ik] = 1;
-	    }
-	  }
-
-	} /* k */
-      } /* j */
-    } /* i */
-
-    /***********************************
-       one-dimentionalize for MPI
-    ************************************/
-
-    T_knum = 0;
-    for (i=0; i<knum_i; i++){
-      for (j=0; j<knum_j; j++){
-	for (k=0; k<knum_k; k++){
-	  if (0<k_op[i][j][k]){
-	    T_knum++;
-	  }
-	}
-      }
-    }
-
-    /* YTL-start */
-
-    /* Step (1) : calculate < phi( atom a, orbital alpha) | nabla | phi( atom b, orbital beta) > */
-    Calc_NabraMatrixElements(atomic, local_basis);
-
-    Initialize_optical();
-
-    /* YTL-end */
-
-    /* allocation of arrays */
-
-    T_KGrids1 = (double*)malloc(sizeof(double)*T_knum);
-    T_KGrids2 = (double*)malloc(sizeof(double)*T_knum);
-    T_KGrids3 = (double*)malloc(sizeof(double)*T_knum);
-    T_k_op    = (int*)malloc(sizeof(int)*T_knum);
-    T_k_ID    = (int*)malloc(sizeof(int)*T_knum);
-
-    EIGEN = (double**)malloc(sizeof(double*)*T_knum);
-    for (j=0; j<T_knum; j++){
-      EIGEN[j] = (double*)malloc(sizeof(double)*n2);
-      for (i=0; i<n2; i++)  EIGEN[j][i] = 1.0e+5;
-    }
-
-    /* set T_KGrid1,2,3 and T_k_op */
-
-    T_knum = 0;
-    for (i=0; i<=(knum_i-1); i++){
-      for (j=0; j<=(knum_j-1); j++){
-	for (k=0; k<=(knum_k-1); k++){
-	  if (0<k_op[i][j][k]){
-
-	    T_KGrids1[T_knum] = KGrids1[i];
-	    T_KGrids2[T_knum] = KGrids2[j];
-	    T_KGrids3[T_knum] = KGrids3[k];
-
-	    T_k_op[T_knum]    = k_op[i][j][k];
-
-	    T_knum++;
-	  }
-	}
-      }
-    }
   }
 
-  /***********************************************
-                 Monkhorst-Pack k-points 
-  ***********************************************/
+  Calc_NabraMatrixElements(atomic, local_basis);
+  Initialize_optical();
 
-  else if (way_of_kpoint==2){
-
-    T_knum = num_non_eq_kpt; 
-
-    T_KGrids1 = (double*)malloc(sizeof(double)*T_knum);
-    T_KGrids2 = (double*)malloc(sizeof(double)*T_knum);
-    T_KGrids3 = (double*)malloc(sizeof(double)*T_knum);
-    T_k_op    = (int*)malloc(sizeof(int)*T_knum);
-    T_k_ID    = (int*)malloc(sizeof(int)*T_knum);
-
-    EIGEN = (double**)malloc(sizeof(double*)*T_knum);
-    for (j=0; j<T_knum; j++){
-      EIGEN[j] = (double*)malloc(sizeof(double)*n2);
-      for (i=0; i<n2; i++)  EIGEN[j][i] = 1.0e+5;
-    }
-   
-    for (k=0; k<T_knum; k++){
-      T_KGrids1[k] = NE_KGrids1[k];
-      T_KGrids2[k] = NE_KGrids2[k];
-      T_KGrids3[k] = NE_KGrids3[k];
-      T_k_op[k]    = NE_T_k_op[k];
-    }
+  EIGEN = (double**)malloc(sizeof(double*)*T_knum);
+  for (j=0; j<T_knum; j++){
+    EIGEN[j] = (double*)malloc(sizeof(double)*(MaxN+1));
+    EIGEN[j][0] = 0.0;
   }
 
-  /***********************************************
-            calculate the sum of weights
-  ***********************************************/
-
-  sum_weights = 0.0;
-  for (k=0; k<T_knum; k++){
-    sum_weights += (double)T_k_op[k];
+  /* A point shared by multiple ranks needs only one diagonalization.
+     With more points than ranks each rank repeats its assigned range. */
+  int *T_k_ID=(int*)malloc(sizeof(int)*T_knum);
+  const OpenMXSpinSpiralPlan plan=openmx_spin_spiral_plan(T_knum,numprocs0,myid0,
+      SCF_iter,rediagonalize_flag_overlap_matrix,T_k_ID,T_knum);
+  if (!plan.count) {
+    if (myid0==Host_ID) fprintf(stderr,"Invalid noncollinear optical MPI partition\n");
+    MPI_Abort(mpi_comm_level1,1);
+    abort();
   }
-
-  /***********************************************
-         allocate k-points into processors 
-  ***********************************************/
-
-  if (numprocs0<T_knum){
-
-    /* set parallel_mode */
-    parallel_mode = 0;
-
-    /* allocation of kloop to ID */     
-
-    for (ID=0; ID<numprocs0; ID++){
-      tmp = (double)T_knum/(double)numprocs0;
-      S_knum = (int)((double)ID*(tmp+1.0e-12)); 
-      E_knum = (int)((double)(ID+1)*(tmp+1.0e-12)) - 1;
-      if (ID==(numprocs0-1)) E_knum = T_knum - 1;
-      if (E_knum<0)          E_knum = 0;
-
-      for (k=S_knum; k<=E_knum; k++){
-        /* ID in the zeroth level world */
-        T_k_ID[k] = ID;
-      }
-    }
-
-    /* find own informations */
-
-    tmp = (double)T_knum/(double)numprocs0; 
-    S_knum = (int)((double)myid0*(tmp+1.0e-12)); 
-    E_knum = (int)((double)(myid0+1)*(tmp+1.0e-12)) - 1;
-    if (myid0==(numprocs0-1)) E_knum = T_knum - 1;
-    if (E_knum<0)             E_knum = 0;
-
-    num_kloop0 = E_knum - S_knum + 1;
-
-  }
-
-  else {
-
-    /* set parallel_mode */
-    parallel_mode = 1;
-    num_kloop0 = 1;
-
-    Num_Comm_World1 = T_knum;
-
-    NPROCS_ID1 = (int*)malloc(sizeof(int)*numprocs0);
-    Comm_World1 = (int*)malloc(sizeof(int)*numprocs0);
-    NPROCS_WD1 = (int*)malloc(sizeof(int)*Num_Comm_World1);
-    Comm_World_StartID1 = (int*)malloc(sizeof(int)*Num_Comm_World1);
-    MPI_CommWD1 = (MPI_Comm*)malloc(sizeof(MPI_Comm)*Num_Comm_World1);
-
-    Make_Comm_Worlds(mpi_comm_level1, myid0, numprocs0, Num_Comm_World1, &myworld1, MPI_CommWD1, 
-		     NPROCS_ID1, Comm_World1, NPROCS_WD1, Comm_World_StartID1);
-
-    MPI_Comm_size(MPI_CommWD1[myworld1],&numprocs1);
-    MPI_Comm_rank(MPI_CommWD1[myworld1],&myid1);
-
-    S_knum = myworld1;
-
-    /* allocate k-points into processors */
-    
-    for (k=0; k<T_knum; k++){
-      /* ID in the first level world */
-      T_k_ID[k] = Comm_World_StartID1[k];
-    }
-
-    /* YTL-start */
+  const int S_knum=plan.first, num_kloop0=plan.count;
+  const int parallel_mode=plan.distributed;
+  if (parallel_mode) {
+    MPI_Comm_split(mpi_comm_level1,S_knum,myid0,&point_comm);
+    MPI_Comm_size(point_comm,&numprocs1);
+    MPI_Comm_rank(point_comm,&myid1);
     Set_MPIworld_for_optical(myid1,numprocs1);
-    /* YTL-end */
+  }
+  else {
+    Set_MPIworld_for_optical(0,1);
   }
 
-  /****************************************************
-   find all_knum
-   if (all_knum==1), all the calculation will be made 
-   by the first diagonalization loop, and the second 
-   diagonalization will be skipped. 
-  ****************************************************/
-
-  MPI_Allreduce(&num_kloop0, &all_knum, 1, MPI_INT, MPI_PROD, mpi_comm_level1);
-
-  if (all_knum==1){
+  if (parallel_mode==1){
 
     /* allocation */ 
 
@@ -626,7 +343,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
       }
     }
 
-  } /* if (all_knum==1) */
+  } /* if (parallel_mode==1) */
 
   /****************************************************
      store in each processor all the matrix elements
@@ -688,7 +405,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
     /* make S and H */
 
-    if (SCF_iter==1 || rediagonalize_flag_overlap_matrix==1 || all_knum!=1){
+    if (plan.refresh_overlap){
 
       for (i=1; i<=n; i++){
         for (j=1; j<=n; j++){
@@ -745,7 +462,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
 	    }
 
-            if (SCF_iter==1 || rediagonalize_flag_overlap_matrix==1 || all_knum!=1){
+            if (plan.refresh_overlap){
               
               k -= tnoB; 
 
@@ -804,7 +521,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
 	    }
 
-            if (SCF_iter==1 || rediagonalize_flag_overlap_matrix==1 || all_knum!=1){
+            if (plan.refresh_overlap){
 
 	      k -= tnoB; 
 
@@ -841,14 +558,14 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
     if (parallel_mode==0){
       EigenBand_lapack(S,ko,n,n,1);
     }
-    else if (SCF_iter==1 || rediagonalize_flag_overlap_matrix==1 || all_knum!=1){
-      Eigen_PHH(MPI_CommWD1[myworld1],S,ko,n,n,1);
+    else if (plan.refresh_overlap){
+      Eigen_PHH(point_comm,S,ko,n,n,1);
     }
 
     dtime(&Etime);
     time3 += Etime - Stime; 
 
-    if (SCF_iter==1 || rediagonalize_flag_overlap_matrix==1 || all_knum!=1){
+    if (plan.refresh_overlap){
 /*
       if (3<=level_stdout){
 	printf(" myid0=%2d kloop %2d  k1 k2 k3 %10.6f %10.6f %10.6f\n",
@@ -898,7 +615,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
     /* for parallelization in the first world */
 
-    if (all_knum==1){
+    if (parallel_mode==1){
 
       /* H * U' */
       /* C is distributed by row in each processor */
@@ -1011,7 +728,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
       /* broadcast H */
 
-      BroadCast_ComplexMatrix(MPI_CommWD1[myworld1],H,2*n,is12,ie12,myid1,numprocs1,
+      BroadCast_ComplexMatrix(point_comm,H,2*n,is12,ie12,myid1,numprocs1,
 			      stat_send,request_send,request_recv);
 
       dtime(&Etime);
@@ -1170,22 +887,12 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
     dtime(&Stime);
 
-    n1 = 2*n;
-
-    /* YTL-start */
-    LCAO = (dcomplex**)malloc(sizeof(dcomplex*)*n1);
-    for (j=0;j<n1;j++){
-      LCAO[j] = (dcomplex*)malloc(sizeof(dcomplex)*n1);
-      for (k=0;k<n1;k++) LCAO[j][k] = Complex(0.0,0.0);
-    }
-    /* YTL-end */
-
     if (parallel_mode==0){
-      EigenBand_lapack(C, ko, 2*n, MaxN, all_knum);
+      EigenBand_lapack(C, ko, 2*n, MaxN, 0);
     }
     else{
       /*  The output C matrix is distributed by column. */
-      Eigen_PHH(MPI_CommWD1[myworld1],C,ko,2*n,MaxN,0);
+      Eigen_PHH(point_comm,C,ko,2*n,MaxN,0);
     }
 
     dtime(&Etime);
@@ -1203,7 +910,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 */
     /* calculation of wave functions */
 
-    if (all_knum==1){
+    if (parallel_mode==1){
 
       dtime(&Stime);
 
@@ -1275,7 +982,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
        C is distributed by row in each processor
       */
 
-      BroadCast_ComplexMatrix(MPI_CommWD1[myworld1],C,2*n,is2,ie2,myid1,numprocs1,
+      BroadCast_ComplexMatrix(point_comm,C,2*n,is2,ie2,myid1,numprocs1,
             stat_send,request_send,request_recv);
 
       /* C to H (transposition)
@@ -1289,7 +996,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
       }
 
       /* YTL-start */
-      for (j=0;j<n1;j++){
+      for (j=0;j<MaxN;j++){
 	for (k=0;k<n1;k++){
 	  LCAO[j][k].r = C[j+1][k+1].r;
 	  LCAO[j][k].i = C[j+1][k+1].i;
@@ -1299,7 +1006,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
       dtime(&Etime);
       time9 += Etime - Stime; 
-    } /* if (all_knum==1) */
+    } /* if (parallel_mode==1) */
 
   } /* kloop0 */
 
@@ -1338,7 +1045,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
     for (kloop=0; kloop<T_knum; kloop++){
 
-      for (l=1; l<=2*n; l++){
+      for (l=1; l<=MaxN; l++){
 
 	x = (EIGEN[kloop][l] - chemical->chemical_potential)*Beta;
 
@@ -1368,8 +1075,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
   *************************************************/
 
   /* YTL-start */
-  fd_dist = (double*)malloc(sizeof(double)*n1); /* num_kloop0 = number of kloop at each CPU */
-  for (i=0; i<n1; i++) fd_dist[i] = 0.0; /* initialize fermi-dirac distribution */
+  fd_dist = (double*)malloc(sizeof(double)*MaxN);
   /* YTL-end */
 
   /* determine the maximum unoccupied state */
@@ -1410,28 +1116,21 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
 	  k2 = FDFi - FDFl; /* dFE */
 	  k3 = fabs( EIGEN[kloop][i+1] - EIGEN[kloop][l+1] ) ; /* dE */
-	  if ( k2!=0 && k3 <= range_Ha + p1 && l > j) j = l; /* update the highest state */
+	  if (k2!=0 && k3 <= range_Ha + p1 && l>=j) j = l+1; /* count includes state l */
 	}
       }
     }
   }
 
-  if (j > CDDF_max_unoccupied_state){
-    CDDF_max_unoccupied_state = j; /* set the highest state. */
-  }
-  else{ 
-    j = CDDF_max_unoccupied_state;
-  }
-      
   MPI_Allreduce(&j, &CDDF_max_unoccupied_state, 1, MPI_INT, MPI_MAX, mpi_comm_level1);
 
   /********************************************************
-  if all_knum==1, calculate Fermi function and 
+  if parallel_mode==1, calculate Fermi function and
   momentum matrix elements and optical conductivity and 
   dielectric functions at a given k-point 
   ********************************************************/
 
-  if (all_knum==1){
+  if (parallel_mode==1){
 
     dtime(&Stime);
 
@@ -1463,7 +1162,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
     dtime(&Etime);
     time12 += Etime - Stime; 
 
-  } /*if (all_knum==1) */
+  } /*if (parallel_mode==1) */
 
   dtime(&EiloopTime);
   if (myid0==Host_ID && 0<level_stdout){
@@ -1472,13 +1171,13 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
   fflush(stdout);
 
   /****************************************************
-    if all_knum!=1, calculate optical properties by 
+    if parallel_mode==0, calculate optical properties by
     diagonalizing again. 
   ****************************************************/
 
   dtime(&SiloopTime);
 
-  if (all_knum!=1){
+  if (parallel_mode==0){
 
     /* for kloop */
 
@@ -1614,12 +1313,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
       /* diagonalize S */
 
-      if (parallel_mode==0){
-	EigenBand_lapack(S,ko,n,n,1);
-      }
-      else{
-	Eigen_PHH(MPI_CommWD1[myworld1],S,ko,n,n,1);
-      }
+      EigenBand_lapack(S,ko,n,n,1);
 /*
       if (3<=level_stdout){
 	printf(" myid0=%2d kloop %2d  k1 k2 k3 %10.6f %10.6f %10.6f\n",
@@ -1781,41 +1475,8 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
       dtime(&Stime);
 
-      n1 = 2*n;
-
-      if (parallel_mode==0){
-	EigenBand_lapack(C, ko, 2*n, MaxN, 1);
-      }
-      else{
-        Eigen_PHH(MPI_CommWD1[myworld1],C,ko,2*n,MaxN,1);
-      }
-
-      C2 = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
-      for (j=0; j<n2; j++) C2[j] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-
-      LCAO = (dcomplex**)malloc(sizeof(dcomplex*)*n1);
-      for (j=0;j<n1;j++){
-	LCAO[j] = (dcomplex*)malloc(sizeof(dcomplex)*n1);
-	for (k=0;k<n1;k++) LCAO[j][k] = Complex(0.0,0.0);
-      }
-
-      for (j=1;j<=n1;j++)
-	for (k=1;k<=n1;k++){
-	  C2[j][k].r = C[j][k].r;
-	  C2[j][k].i = C[j][k].i;
-	}
-
-      /****************************************************
-          transformation to the original eigenvectors
-                 NOTE JRCAT-244p and JAIST-2122p 
-                    C = U * lambda^{-1/2} * D, 
-          and store them in LCAO
-      ****************************************************/
-
-      get_LCAO_Coef(C2,LCAO,S,n);
-
-      for (j=0; j<n2; j++) free(C2[j]);
-      free(C2);
+      EigenBand_lapack(C, ko, 2*n, MaxN, 1);
+      get_LCAO_Coef(C,LCAO,S,n,MaxN);
 
       dtime(&Etime);
       time5 += Etime - Stime; 
@@ -1863,7 +1524,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
     } /* kloop0 */
 
-  } /* if (all_knum!=1) */
+  } /* if (parallel_mode==0) */
 
   dtime(&EiloopTime);
   SiloopTime=EiloopTime;
@@ -1884,9 +1545,6 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
                        free arrays
   ****************************************************/
 
-  free(VecFkw);
-  free(VecFkwE);
-
   for (j=0; j<n2; j++){
     free(H[j]);
   }
@@ -1897,20 +1555,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
   }
   free(C);
 
-  free(KGrids1); free(KGrids2); free(KGrids3);
-
-  for (i=0;i<knum_i; i++) {
-    for (j=0;j<knum_j; j++) {
-      free(k_op[i][j]);
-    }
-    free(k_op[i]);
-  }
-  free(k_op);
-
-  free(T_KGrids1);
-  free(T_KGrids2);
-  free(T_KGrids3);
-  free(T_k_op);
+  openmx_noncollinear_mesh_destroy(owner);
   free(T_k_ID);
 
   for (j=0; j<T_knum; j++){
@@ -1937,21 +1582,8 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
   free(IH1);
   free(IH2);
 
-  if (T_knum<=numprocs0){
-
-    if (Num_Comm_World1<=numprocs0){
-      MPI_Comm_free(&MPI_CommWD1[myworld1]);
-    }
-
-    free(NPROCS_ID1);
-    free(Comm_World1);
-    free(NPROCS_WD1);
-    free(Comm_World_StartID1);
-    free(MPI_CommWD1);
-  }
-
-  if (all_knum==1){
-
+  if (parallel_mode){
+    MPI_Comm_free(&point_comm);
     free(stat_send);
     free(request_send);
     free(request_recv);
@@ -1964,7 +1596,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
     free(ie2);
   }
 
-  for (i=0; i<n1; i++) free(LCAO[i]);
+  for (i=0; i<MaxN; i++) free(LCAO[i]);
   free(LCAO);
   free(fd_dist);
 
@@ -1998,24 +1630,13 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
 /* YTL-start */
 /* calculation of wave functions */
-void get_LCAO_Coef(dcomplex** C2, dcomplex** LCAO,dcomplex** S,int n){
-  int i1,j1,l1,l,i2=2*n,j2=i2+2;
+static void get_LCAO_Coef(dcomplex **C, dcomplex **LCAO, dcomplex **S, int n, int states){
+  int i1,j1,l1,l,i2,j2;
   double sum_r0,sum_i0,sum_r1,sum_i1;
-  dcomplex Ctmp1,Ctmp2,C3[j2][j2];
 
-  for (i1=1; i1<=i2; i1++)
-    for (j1=1; j1<=i2; j1++)
-      C3[j1][i1] = C2[i1][j1];
-
-  for (i1=1; i1<=n; i1++)
-    for (j1=i1+1; j1<=n; j1++){
-      Ctmp1 = S[i1][j1];
-      Ctmp2 = S[j1][i1];
-      S[i1][j1] = Ctmp2;
-      S[j1][i1] = Ctmp1;
-    }
-
-  for (j1=0; j1<2*n; j1++){
+  /* Read both matrices with transposed indices, without making a
+     quadratic stack copy or mutating the shared overlap matrix. */
+  for (j1=0; j1<states; j1++){
     j2 = j1 + 1;
     for (i1=0; i1<n; i1++){
       sum_r0 = 0.0; 
@@ -2026,11 +1647,11 @@ void get_LCAO_Coef(dcomplex** C2, dcomplex** LCAO,dcomplex** S,int n){
       l1 = 0; 
       for (l=1; l<=n; l++){
         l1++; 
-        sum_r0 +=  S[i2][l].r*C3[j2][l1].r - S[i2][l].i*C3[j2][l1].i;
-        sum_i0 +=  S[i2][l].r*C3[j2][l1].i + S[i2][l].i*C3[j2][l1].r;
+        sum_r0 +=  S[l][i2].r*C[l1][j2].r - S[l][i2].i*C[l1][j2].i;
+        sum_i0 +=  S[l][i2].r*C[l1][j2].i + S[l][i2].i*C[l1][j2].r;
         l1++; 
-        sum_r1 +=  S[i2][l].r*C3[j2][l1].r - S[i2][l].i*C3[j2][l1].i;
-        sum_i1 +=  S[i2][l].r*C3[j2][l1].i + S[i2][l].i*C3[j2][l1].r;
+        sum_r1 +=  S[l][i2].r*C[l1][j2].r - S[l][i2].i*C[l1][j2].i;
+        sum_i1 +=  S[l][i2].r*C[l1][j2].i + S[l][i2].i*C[l1][j2].r;
       } 
       LCAO[j1][i1  ].r = sum_r0;
       LCAO[j1][i1  ].i = sum_i0;
@@ -2038,13 +1659,5 @@ void get_LCAO_Coef(dcomplex** C2, dcomplex** LCAO,dcomplex** S,int n){
       LCAO[j1][i1+n].i = sum_i1;
     }
   }
-
-  for (i1=1; i1<=n; i1++)
-    for (j1=i1+1; j1<=n; j1++){
-      Ctmp1 = S[i1][j1];
-      Ctmp2 = S[j1][i1];
-      S[i1][j1] = Ctmp2;
-      S[j1][i1] = Ctmp1;
-    }
 }
 /* YTL-end */

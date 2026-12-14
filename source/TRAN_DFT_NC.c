@@ -18,6 +18,7 @@
 
 #include <stdio.h> 
 #include <stdlib.h>
+#include "openmx_mgpu_band_plan.h"
 #include <math.h>
 #include <time.h>
 #include <mpi.h>
@@ -199,7 +200,7 @@ double TRAN_DFT_NC(OpenMXBandNonColState *band_state,
     int Num_Comm_World1,Num_Comm_World2;
     int *NPROCS_ID1,*Comm_World1,*NPROCS_WD1;
     int *NPROCS_ID2,*Comm_World2,*NPROCS_WD2;
-    int ***k_op,*T_k_op,**T_k_ID;
+    int *T_k_op,**T_k_ID;
     dcomplex *Hs11_Cx,*Hs22_Cx,*Hs12_Cx;
     dcomplex *Hs2_Cx,*Ss2_Cx,*Cs2_Cx;
     dcomplex *Hs_Cx,*Ss_Cx,*Cs_Cx;
@@ -252,28 +253,12 @@ double TRAN_DFT_NC(OpenMXBandNonColState *band_state,
 
     H1 = (double*)malloc(sizeof(double)*size_H1);
 
-    k_op = (int***)malloc(sizeof(int**)*Kspace_grid1);
-    for (i=0; i<Kspace_grid1; i++){
-      k_op[i] = (int**)malloc(sizeof(int*)*Kspace_grid2);
-      for (j=0; j<Kspace_grid2; j++){
-	k_op[i][j] = (int*)malloc(sizeof(int)*Kspace_grid3);
-        for (k=0; k<Kspace_grid3; k++){ 
-	  k_op[i][j][k] = 1;
-	}
-      }
-    }
-
-    /* find T_knum */
-
-    T_knum = 0;
-    for (i=0; i<Kspace_grid1; i++) {
-      for (j=0; j<Kspace_grid2; j++) {
-	for (k=0; k<Kspace_grid3; k++) {
-	  if (0<k_op[i][j][k]){
-	    T_knum++;
-	  }
-	}
-      }
+    /* NEGF uses a full noncollinear mesh. */
+    T_knum = openmx_band_grid_size(Kspace_grid1,Kspace_grid2,Kspace_grid3);
+    if (!T_knum) {
+      fprintf(stderr,"Invalid noncollinear NEGF k-point count\n");
+      MPI_Abort(comm1,1);
+      abort();
     }
 
     T_KGrids1 = (double*)malloc(sizeof(double)*T_knum);
@@ -450,7 +435,7 @@ double TRAN_DFT_NC(OpenMXBandNonColState *band_state,
 			     EVec1_Cx,
 			     Ss_Cx,Cs_Cx,Hs_Cx,
 			     Ss2_Cx,Cs2_Cx,Hs2_Cx,
-			     k_op,T_k_op,T_k_ID,
+			     T_knum,T_k_op,T_k_ID,
 			     T_KGrids1,T_KGrids2,T_KGrids3,
 			     myworld1,
 			     NPROCS_ID1,
@@ -499,14 +484,6 @@ double TRAN_DFT_NC(OpenMXBandNonColState *band_state,
     free(ko_noncol);
 
     free(H1);
-
-    for (i=0;i<Kspace_grid1; i++) {
-      for (j=0;j<Kspace_grid2; j++) {
-	free(k_op[i][j]);
-      }
-      free(k_op[i]);
-    }
-    free(k_op);
 
     free(T_KGrids1);
     free(T_KGrids2);

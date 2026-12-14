@@ -123,12 +123,33 @@ def check_stop_diagnostic(binary, ranks):
         print("Detected both unconverged steps at scf.maxIter=2")
 
 
+def check_temperature_control(binary, source, ranks):
+    """A Pulay restart must leave the orbital count intact for the noncollinear EDM."""
+    for key, value in (("scf.SpinPolarization", "NC"), ("scf.XcType", "LSDA-CA"),
+                       ("scf.Mixing.Type", "rmm-diisk")):
+        source, count = re.subn(r"(?im)^" + re.escape(key) + r"[ \t]+\S+", f"{key} {value}", source)
+        if count != 1:
+            raise ValueError(f"expected exactly one {key} in the water example")
+    source, count = re.subn(r"(?m)^([ \t]*[123][ \t]+[OH][ \t]+[^#\n]+)$",
+                            r"\1 0.0 0.0 0.0 0.0 1", source)
+    if count != 3:
+        raise ValueError("expected three noncollinear atom records")
+    # For this closed-shell molecule the SCF reaches the low-residual branch
+    # without heating. The mixing history can differ, but the forces must agree.
+    fixed, _, _ = run_water(binary, source + "scf.Mixing.Control.Temp off\n", ranks)
+    controlled, _, _ = run_water(binary, source + "scf.Mixing.Control.Temp on\n", ranks)
+    for label, delta in compare(controlled, fixed).items():
+        print(f"Noncollinear H2O temperature control {label} max absolute difference {delta:.3e}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--solver", choices=("elpa2", "gpusolver"), default="elpa2")
     parser.add_argument("--ranks", type=int, default=1)
     parser.add_argument("--check-invalid", action="store_true", help="also check malformed numeric keywords")
+    parser.add_argument("--check-temperature", action="store_true",
+                        help="compare noncollinear forces with and without temperature control")
     args = parser.parse_args()
     source = water_source(args.solver)
     result, _, _ = run_water(args.binary, source, args.ranks)
@@ -137,6 +158,8 @@ def main():
     if args.check_invalid:
         check_rejections(args.binary.resolve(), source)
         check_stop_diagnostic(args.binary, args.ranks)
+    if args.check_temperature:
+        check_temperature_control(args.binary, source, args.ranks)
 
 
 if __name__ == "__main__":

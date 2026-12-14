@@ -2264,7 +2264,7 @@ extern int rlmax_IS,XC_switch,PCC_switch,SpinP_switch,SpinP_switch_RestartFiles,
 extern int Hub_U_switch,Hub_U_occupation;  /* --- added by MJ */
 extern int SO_switch,MPI_tunedgrid_flag,Voronoi_Charge_flag,Voronoi_OrbM_flag;
 extern int Constraint_NCS_switch,openmp_threads_num;
-extern int Zeeman_NCS_switch,Zeeman_NCO_switch,Polarization_ABC_flag,Calc_ABC_flag,global_T_knum;
+extern int Zeeman_NCS_switch,Zeeman_NCO_switch,Polarization_ABC_flag,Calc_ABC_flag;
 extern int atomnum;
 //int Catomnum,Latomnum,Ratomnum;
 extern int rlmax,Solver,dste_flag,Ngrid_fixed_flag,scf_eigen_lib_flag;
@@ -3145,7 +3145,7 @@ double Band_DFT_NonCol(OpenMXBandNonColState *state,
 		    dcomplex *Ss2,
 		    dcomplex *Cs2,
                     dcomplex *Hs2,
-		    int ***k_op,
+		    int point_count,
 		    int *T_k_op,
 		    int **T_k_ID,
 		    double *T_KGrids1,
