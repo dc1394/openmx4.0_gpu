@@ -201,7 +201,7 @@ endif()
 
 openmx_add_fault_test(openmx_dynamics_tests test_dynamics.cpp)
 target_link_libraries(openmx_dynamics_tests PRIVATE OpenMX::core Threads::Threads)
-foreach(_case history iterations temperature cell npt geometry ownership reuse invalid allocation lifetime concurrent)
+foreach(_case prediction history iterations temperature cell npt geometry ownership reuse invalid allocation lifetime concurrent)
   add_test(NAME "core-dynamics-${_case}" COMMAND openmx_dynamics_tests "${_case}")
   set_tests_properties("core-dynamics-${_case}" PROPERTIES LABELS "unit;core;dynamics" TIMEOUT 120)
 endforeach()

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "charge_prediction.hpp"
 #include "pao_compat.hpp"
 #include "species_compat.hpp"
 #include "vps_compat.hpp"
@@ -58,6 +59,7 @@ struct OpenMXCoreContext {
   OpenMXEnergyComponents energy_components{};
   OpenMXThermodynamicEnergies thermodynamic_energies{};
   std::unique_ptr<double[]> coordinate_history;
+  openmx::core::ChargePrediction charge_prediction;
   OpenMXDynamicsState dynamics{};
   OpenMXChemicalPotentials chemical{};
   struct PoleDelete {

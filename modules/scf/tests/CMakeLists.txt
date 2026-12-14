@@ -29,3 +29,10 @@ add_test(NAME scf-package-consumer COMMAND "${CMAKE_COMMAND}"
   "-DCXX=${CMAKE_CXX_COMPILER}" "-DCC=${CMAKE_C_COMPILER}"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/package_consumer.cmake")
 set_tests_properties(scf-package-consumer PROPERTIES LABELS "integration;scf" TIMEOUT 600)
+
+add_executable(openmx_scf_charge_tests test_charge.cpp)
+target_link_libraries(openmx_scf_charge_tests PRIVATE OpenMX::scf)
+foreach(_case fit safeguards errors)
+  add_test(NAME scf-charge-${_case} COMMAND openmx_scf_charge_tests ${_case})
+  set_tests_properties(scf-charge-${_case} PROPERTIES LABELS "unit;scf" TIMEOUT 30)
+endforeach()

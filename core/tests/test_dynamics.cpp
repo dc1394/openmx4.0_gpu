@@ -39,6 +39,65 @@ bool matches(const OpenMXDynamicsState* e,int n) {
 void zero(const OpenMXDynamicsState* e) {
   for(double value:snapshot(e))require(value==0,"fresh calculation inherited dynamics values");
 }
+void diagonalize(int n,double** a,double* values) {
+  require(n==2 && std::abs(a[1][1]-2.92)<1.e-13 && std::abs(a[2][2]-2.08)<1.e-13 &&
+          std::abs(a[1][2]+1.44)<1.e-13 && a[1][2]==a[2][1],"legacy Gram matrix layout");
+  a[1][1]=a[2][2]=0.6;
+  a[2][1]=0.8;
+  a[1][2]=-0.8;
+  values[1]=1;
+  values[2]=4;
+}
+
+void prediction() {
+  const auto initial=openmx::test::live_allocations();
+  {
+    auto core=calculation();
+    char error[128];
+    require(openmx_core_prepare_coordinate_history(core.get(),1,3,2,error,sizeof(error)),
+            "could not create coordinates for prediction");
+    auto h=openmx_core_coordinate_history(core.get()).charge;
+    double xyz[]={0,0.8,1.2,0};
+    double* rows[]={nullptr,xyz};
+    auto solve=[](double** a,double* values,int n,int count) {
+      require(n==count,"partial charge eigensolve requested");
+      diagonalize(n,a,values);
+    };
+    auto predict=[&](int step, int contracted=0) {
+      return openmx_core_predict_charge(core.get(),step,contracted,1,rows,solve,
+                                        nullptr,error,sizeof(error));
+    };
+    auto first=predict(1);
+    require(first && first[0]==1 && first[1]==0 && h.data[0]==0.8,"invalid first prediction");
+    xyz[1]=0.6; xyz[2]=-1.6;
+    auto second=predict(2);
+    require(second && second[0]==1 && second[1]==0 && h.data[0]==0.6 && h.data[3]==0.8,
+            "premature fit or incorrect rotation");
+    xyz[1]=0.75; xyz[2]=0.5;
+    auto contracted=predict(3,1);
+    require(contracted && contracted[0]==1 && contracted[1]==0 && h.data[0]==0.6 &&
+            h.data[3]==0.8,"contracted prediction changed coordinates");
+    openmx::test::fail_allocation_after(0);
+    const auto* failed=predict(3);
+    openmx::test::fail_allocation_after(-1);
+    require(!failed && *error && h.data[0]==0.6 && h.data[3]==0.8,"allocation failure rotated history");
+    require(!openmx_core_predict_charge(core.get(),3,0,1,rows,nullptr,nullptr,error,sizeof(error))
+            && *error && h.data[3]==0.8,"accepted missing eigensolver");
+    auto result=predict(3);
+    require(result && !*error && std::abs(result[0]-0.25)<1.e-13 &&
+            std::abs(result[1]-0.75)<1.e-13 && h.data[0]==0.75 && h.data[3]==0.6,
+            "incorrect prediction or frame rotation");
+    h.data[0]=0.6; h.data[1]=-1.6; h.data[3]=0.8; h.data[4]=1.2;
+    openmx::test::fail_allocation_after(0);
+    result=predict(4);
+    openmx::test::fail_allocation_after(-1);
+    require(result && !*error && std::abs(result[1]-0.75)<1.e-13,"workspace was not reused");
+    openmx_core_finish(core.get());
+    require(!predict(5) && *error,"finished calculation retained a prediction");
+  }
+  require(openmx::test::live_allocations()==initial,"charge prediction leaked");
+}
+
 void history() {
   const auto initial=openmx::test::live_allocations();
   {
@@ -334,7 +393,7 @@ void concurrent() {
 int main(int argc,char** argv) {
   try {
     require(argc==2,"expected dynamics energy test name");const std::string_view name=argv[1];
-    if(name=="history")history();else if(name=="iterations")iterations();else if(name=="temperature")temperature();
+    if(name=="prediction")prediction();else if(name=="history")history();else if(name=="iterations")iterations();else if(name=="temperature")temperature();
     else if(name=="cell")cell();else if(name=="npt")npt();
     else if(name=="geometry")geometry();else if(name=="ownership")ownership();else if(name=="reuse")reuse();else if(name=="invalid")invalid();
     else if(name=="allocation")allocation();else if(name=="lifetime")lifetime();else if(name=="concurrent")concurrent();

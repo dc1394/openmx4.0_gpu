@@ -37,6 +37,7 @@ extern "C" int openmx_core_prepare_coordinate_history(OpenMXCoreContext* core, i
       {data.get()+2*geometry,charge_stride,charge_depth}
     };
     core->coordinate_history=std::move(data);
+    core->charge_prediction={};
     core->dynamics.history=view;
     if (error && capacity) *error='\0';
     return 1;

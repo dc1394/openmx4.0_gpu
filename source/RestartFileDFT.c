@@ -31,16 +31,14 @@
 static int  Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic);
 static void Output_HKS(int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic);
 static void Output_Charge_Density(int MD_iter, int depth);
-static int Input_Charge_Density(int MD_iter, double *extpln_coes, int depth);
-static void Inverse(int n, double **a, double **ia);
-static void Extp_Charge(int MD_iter, double *extpln_coes, OpenMXHistoryFrames charge);
+static int Input_Charge_Density(int MD_iter, const double *extpln_coes, int depth);
 
 
-int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double *****CntH, double *etime, const OpenMXElectronicViews *electronic, OpenMXHistoryFrames charge)
+int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double *****CntH, double *etime, const OpenMXElectronicViews *electronic, OpenMXCoreContext *core)
 {
   int ret,ret1;
   int numprocs,myid;
-  double *extpln_coes;
+  const int depth=openmx_core_coordinate_history(core).charge.count;
   double Stime,Etime;
 
   *etime = 0.0; 
@@ -64,19 +62,21 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
 
     MPI_Barrier(mpi_comm_level1);
 
-    Output_Charge_Density(MD_iter,charge.count);
+    Output_Charge_Density(MD_iter,depth);
   }
 
   /* read */
   else if (strcasecmp(mode,"read")==0) {
     
-    /* find coefficients for extrapolation of charge density or H */
-
-    /* allocation */
-
-    extpln_coes = (double*)malloc(sizeof(double)*(charge.count+2));
-
-    Extp_Charge(MD_iter,extpln_coes,charge);
+    char error[160];
+    const double *extpln_coes=openmx_core_predict_charge(core,MD_iter,Cnt_switch,atomnum,
+                                                         Gxyz,Eigen_lapack,rnd,error,sizeof(error));
+    if (!extpln_coes) {
+      /* Other ranks may already be entering the collective restart reads. */
+      fprintf(stderr,"Charge prediction on rank %d: %s\n",myid,error);
+      MPI_Abort(mpi_comm_level1,1);
+      abort();
+    }
 
     /* read H */
 
@@ -89,7 +89,7 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
 
     /* read charge density */
 
-    ret1 = Input_Charge_Density(MD_iter,extpln_coes,charge.count);
+    ret1 = Input_Charge_Density(MD_iter,extpln_coes,depth);
 
     /* pohao 2017. 8. 25 */
     if (Use_of_Collinear_Restart==0){
@@ -99,9 +99,6 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
       ret = ret1;
     }
 
-    /* free */
-
-    free(extpln_coes);
   }
 
   dtime(&Etime);
@@ -109,238 +106,6 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
 
   return ret;
 }
-
-  
-
- 
-void Extp_Charge(int MD_iter, double *extpln_coes, OpenMXHistoryFrames charge)
-{
-  int i,j,k;
-  int flag_nan,flag_improper;
-  int NumHis;
-  double sum;
-  double **A,**IA,*B;
-  char nanchar[300];
-  int numprocs,myid;
-
-  /* MPI */
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-
-  /* initialization of extpln_coes */
-
-  for (i=0; i<charge.count; i++){
-    extpln_coes[i] = 0.0;
-  }
-  extpln_coes[0] = 1.0;
-
-  if (Cnt_switch==1) return;
-
-  if (charge.count<MD_iter && 1<charge.count){
-
-    /* allocation */
-
-    A = (double**)malloc(sizeof(double*)*(charge.count+2));
-    for (i=0; i<(charge.count+2); i++){
-      A[i] = (double*)malloc(sizeof(double)*(charge.count+2));
-    }
-
-    IA = (double**)malloc(sizeof(double*)*(charge.count+2));
-    for (i=0; i<(charge.count+2); i++){
-      IA[i] = (double*)malloc(sizeof(double)*(charge.count+2));
-    }
- 
-    B = (double*)malloc(sizeof(double)*(charge.count+2));
-
-    /* find the current number of history */
-
-    NumHis = MD_iter - 1;
-    
-    if (charge.count<NumHis){
-      NumHis = charge.count;
-    }
-
-    /* make the matrix A */
-
-    for (i=0; i<NumHis; i++){
-      for (j=i; j<NumHis; j++){
-
-        sum = rnd(1.0e-16);
-        for (k=0; k<3*atomnum; k++){
-          sum += openmx_history_frame(charge,i)[k]*openmx_history_frame(charge,j)[k];
-	}
-
-        A[i][j] = sum;
-        A[j][i] = sum;
-      }
-    }
-
-    /* make the vector B */
-
-    for (i=0; i<NumHis; i++){
-
-      sum = 0.0;
-      k = 0;
-
-      for (j=1; j<=atomnum; j++){
-	sum += openmx_history_frame(charge,i)[k]*Gxyz[j][1]; k++;
-	sum += openmx_history_frame(charge,i)[k]*Gxyz[j][2]; k++;
-	sum += openmx_history_frame(charge,i)[k]*Gxyz[j][3]; k++;
-      }
-
-      B[i] = sum; 
-    }
-  
-    /* calculate the inverse of A */
-
-    Inverse(NumHis-1,A,IA);
-
-    /* calculate the coefficients */
-
-    for (i=0; i<NumHis; i++){
-
-      sum = 0.0;
-      for (j=0; j<NumHis; j++){
-        sum += IA[i][j]*B[j]; 
-      }
-
-      extpln_coes[i] = sum;
-    }
-
-    /*************************************
-      check "nan", "NaN", "inf" or "Inf"
-    *************************************/
-
-    flag_nan = 0;
-    for (i=0; i<NumHis; i++){
-      sprintf(nanchar,"%8.4f",extpln_coes[i]);
-      if (strstr(nanchar,"nan")!=NULL || strstr(nanchar,"NaN")!=NULL 
-       || strstr(nanchar,"inf")!=NULL || strstr(nanchar,"Inf")!=NULL){
-
-        flag_nan = 1;
-      }
-    }
-
-    if (flag_nan==1){
-      for (i=0; i<charge.count; i++){
-        extpln_coes[i] = 0.0;
-      }
-      extpln_coes[0] = 1.0;
-    }
-
-    /*******************************************************
-       if a set of extpln_coes is improper, correct them
-    *******************************************************/
-
-    flag_improper = 0;
-
-    for (i=0; i<NumHis; i++){
-      if ( 10.0<fabs(extpln_coes[i]) ) flag_improper = 1;
-    }
-
-    sum = 0.0;
-    for (i=0; i<NumHis; i++){
-      sum += extpln_coes[i];
-    }
-    if (0.001<fabs(sum-1.0)) flag_improper = 1;
-
-    if (flag_improper==1){
-      for (i=0; i<charge.count; i++){
-        extpln_coes[i] = 0.0;
-      }
-      extpln_coes[0] = 1.0;
-    }
-
-    /********************************
-                   free 
-    ********************************/
-
-    for (i=0; i<(charge.count+2); i++){
-      free(A[i]);
-    }
-    free(A);
- 
-    for (i=0; i<(charge.count+2); i++){
-      free(IA[i]);
-    }
-    free(IA);
-
-    free(B);
-
-  } /* if (charge.count<MD_iter && 1<charge.count) */
-
-  if (charge.count>1)
-    memmove(charge.data+charge.stride,charge.data,(charge.count-1)*charge.stride*sizeof(double));
-  for (i=1; i<=atomnum; ++i)
-    memcpy(charge.data+3*(size_t)(i-1),Gxyz[i]+1,3*sizeof(double));
-}
-
-
-
-void Inverse(int n, double **a, double **ia)
-{
-  int i,j,k;
-  double sum;
-  double **a0,*ko,*iko;
-
-  /***************************************************
-    allocation of arrays: 
-  ***************************************************/
-
-  a0 = (double**)malloc(sizeof(double*)*(n+4));
-  for (i=0; i<(n+4); i++){
-    a0[i] = (double*)malloc(sizeof(double)*(n+4));
-  }
-
-  ko = (double*)malloc(sizeof(double)*(n+4));
-  iko = (double*)malloc(sizeof(double)*(n+4));
-
-  /***************************************************
-    calculate the inverse
-  ***************************************************/
-
-  for (i=0; i<=n; i++){
-    for (j=0; j<=n; j++){
-      a0[i+1][j+1] = a[i][j];
-    }  
-  }  
-
-  Eigen_lapack(a0,ko,n+1,n+1);
-
-  for (i=1; i<=(n+1); i++){
-    if (fabs(ko[i])<1.0e-15) 
-      iko[i] = 0.0;
-    else    
-      iko[i] = 1.0/ko[i];
-  }
-
-  for (i=1; i<=(n+1); i++){
-    for (j=1; j<=(n+1); j++){
-
-      sum = 0.0;
-
-      for (k=1; k<=(n+1); k++){
-        sum += a0[i][k]*iko[k]*a0[j][k]; 
-      }
-      ia[i-1][j-1] = sum;
-    }
-  }
-
-  /***************************************************
-    freeing of arrays: 
-  ***************************************************/
-
-  for (i=0; i<(n+4); i++){
-    free(a0[i]);
-  }
-  free(a0);
-
-  free(ko);
-  free(iko);
-}
-
-
-
 
 int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic)
 {
@@ -974,7 +739,7 @@ void Output_Charge_Density(int MD_iter, int depth)
 
 
 
-int Input_Charge_Density(int MD_iter, double *extpln_coes, int depth)
+int Input_Charge_Density(int MD_iter, const double *extpln_coes, int depth)
 {
   double phi[2],theta[2],si_sq,co_sq,sc, Qx; /*pohao*/
   double Re11,Re22,Re12,Im12;    /*pohao*/

@@ -1,14 +1,15 @@
-# OpenMX SCF pole expansions
+# OpenMX SCF calculations
 
 `OpenMX::scf` constructs continued-fraction poles for the Fermi function,
 evaluates contour points and predicts the next trial chemical potential.
-It also partitions EGAC atom, spin and pole jobs. Callers own the SCF loop,
+It also computes charge extrapolation weights and partitions EGAC atom,
+spin and pole jobs. Callers own the SCF loop,
 Hamiltonian, convergence criterion and parallel execution.
 
 The C++20 library builds independently with CMake 3.25.2 or later. It needs
-no OpenMX initialization, MPI, Kokkos or device SDK. The caller supplies one
-synchronous real generalized symmetric eigensolve. LAPACK is optional for
-the test suite and is never hardwired into the library.
+no OpenMX initialization, MPI, Kokkos or device SDK. The caller supplies a
+synchronous symmetric eigensolver for charge extrapolation and a generalized
+symmetric eigensolver for pole expansions. LAPACK is optional for the tests.
 
 ## Build and use an installed copy
 
@@ -56,6 +57,17 @@ linker, as in [the example](examples/poles/CMakeLists.txt).
   residual is the computed electron count minus its target. SCF iterations
   and trials start at one. Use `openmx_scf_mu_seed` for an externally chosen
   first step. Histories are mutable and must be private to each search.
+- [charge.hpp](include/openmx/scf/charge.hpp) exposes
+  `openmx::scf::ChargeExtrapolator`. Pass the previous coordinate vectors
+  newest first, each with the same length, units and component order as
+  the current vector. The solver overwrites the symmetric Gram matrix
+  with orthonormal eigenvectors in columns. The optional perturbation
+  callback runs once per upper triangle element, including the diagonal.
+  Eigenvalues smaller than 1e-15 in absolute value contribute zero to
+  the pseudoinverse. A nonfinite result, any weight above 10 in magnitude,
+  or a sum differing from one by more than 0.001 selects the latest
+  density alone. A solver error throws. Use `latest(depth)` during warmup.
+  The returned weights borrow the workspace until its next use.
 - EGAC jobs use one-based atoms and zero-based spins, poles and MPI ranks.
   The pole varies fastest. Empty ranks own no work. Independent expansions
   can be built concurrently if the eigensolver supports concurrent calls.
@@ -66,6 +78,6 @@ linker, as in [the example](examples/poles/CMakeLists.txt).
 Enable `-DOPENMX_SCF_TEST_LAPACK=ON` for real LAPACK comparisons and
 `-DOPENMX_SCF_SANITIZERS=ON` for ASan and UBSan with Clang or GCC.
 The tests include analytic occupation values, reference poles, search
-history, invalid input, callback failures, job coverage, the C ABI, and a
+history, singular charge fits, invalid input, callback failures, job coverage, the C ABI, and a
 consumer built from a relocated install. Native OpenMX regression tests
 live in `tests/run_scf_poles.py` at the repository root.

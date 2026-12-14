@@ -39,6 +39,20 @@ int openmx_core_prepare_coordinate_history(OpenMXCoreContext *core, int atoms,
     int diis_depth, int charge_depth, char *error, size_t capacity);
 OpenMXCoordinateHistory openmx_core_coordinate_history(const OpenMXCoreContext *core);
 
+/* Synchronous native services. The solver overwrites a one-based symmetric
+   matrix with eigenvectors in columns and returns one-based eigenvalues. */
+typedef void (*OpenMXChargeDiagonalize)(double **matrix, double *values, int n, int count);
+
+/* Return count weights (newest first) and advance the charge frames on
+   success. Contracted calculations always take the latest density and
+   leave history untouched. xyz[1..atoms][1..3] is the native coordinate
+   table. A null noise callback omits perturbations. Borrow until the next
+   prediction, preparation or teardown. Failure returns NULL. */
+const double *openmx_core_predict_charge(OpenMXCoreContext *core,
+    int iteration, int contracted, int atoms, double *const *xyz,
+    OpenMXChargeDiagonalize diagonalize, double (*noise)(double),
+    char *error, size_t capacity);
+
 /* Shift the active geometry window one frame toward the past. Frame zero
    remains available for replacement. Charge extrapolation is independent. */
 void openmx_core_shift_geometry(OpenMXCoordinateHistory history, int active_frames);

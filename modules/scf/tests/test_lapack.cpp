@@ -1,4 +1,6 @@
 #include <openmx/scf/poles.hpp>
+#include <openmx/scf/charge.hpp>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -25,6 +27,19 @@ void close(double result, double reference)
 
 int main()
 {
+  // Duplicate frames give a rank-one Gram matrix. The Moore-Penrose
+  // solution splits the density equally between the two copies.
+  openmx::scf::ChargeExtrapolator charge;
+  auto symmetric=[](int n,double* a,double* values,void*) {
+    if (n!=2) return -1;
+    double identity[]={1,0,0,1}, work[6];
+    return solve(n,a,identity,values,work,nullptr);
+  };
+  const std::array<double,6> frames{1,2,3,1,2,3};
+  const auto weights=charge.fit(frames,std::span(frames).first(3),symmetric);
+  close(weights[0],0.5);
+  close(weights[1],0.5);
+
   // Captured from 147c253a source/zero_cfrac.c using DSYGV, before
   // temperature scaling. Test both ends of the native default orders.
   struct Reference { int n; double last_z, last_r; };
