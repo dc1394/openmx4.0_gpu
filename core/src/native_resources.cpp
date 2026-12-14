@@ -121,6 +121,10 @@ extern "C" void openmx_core_native_resources_clear(OpenMXCoreContext* context) {
     context->thermodynamic_energies={};
     context->dynamics={};
     context->chemical={};
+    context->poles.reset();
+    context->pole_settings={};
+    context->egac_layout={};
+    context->mu_history={};
     context->cwf_grids={};
     context->cwf_observables.clear();
   }

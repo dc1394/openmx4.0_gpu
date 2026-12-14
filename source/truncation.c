@@ -22,6 +22,7 @@
 #include <math.h>
 #include <time.h>
 #include "openmx_common.h"
+#include "openmx_core_poles.h"
 #include "openmx_env.h"
 #include "openmx_electronic.h"
 #include "openmx_exact_exchange.h"
@@ -63,7 +64,7 @@ static void Output_Connectivity(FILE *fp);
 static void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int CpyCell);
 static void Set_Inf_SndRcv();
 static void Construct_MPI_Data_Structure_Grid();
-static void Construct_ONAN();
+static void Construct_ONAN(OpenMXEgacLayout egac);
 static void Set_up_for_DCLNO();
 
 int TFNAN,TFNAN2,TSNAN,TSNAN2;
@@ -420,7 +421,7 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
 
   /* for the EGAC method */
   if (Solver==10){
-    Construct_ONAN(); 
+    Construct_ONAN(openmx_core_poles_view(core).egac);
   }
 
   /* for the DCLNO */
@@ -4722,6 +4723,7 @@ void free_arrays_truncation0(OpenMXCoreContext *core)
   /* for the EGAC method */
 
   if (alloc_first[34]==0){
+    const OpenMXEgacLayout egac = openmx_core_poles_view(core).egac;
 
     for (spin=0; spin<(SpinP_switch+1); spin++){
       for (Mc_AN=0; Mc_AN<Matomnum_EGAC; Mc_AN++){
@@ -4770,10 +4772,10 @@ void free_arrays_truncation0(OpenMXCoreContext *core)
 
     int job_id,job_gid,N3[4];
 
-    for (job_id=0; job_id<EGAC_Num; job_id++){
+    for (job_id=0; job_id<egac.jobs.count; job_id++){
 
-      job_gid = job_id + EGAC_Top[myid];
-      GN2N_EGAC(job_gid,N3);
+      job_gid = job_id + egac.jobs.first;
+      openmx_scf_job_indices(egac.jobs,job_gid,N3);
       Gc_AN = N3[1];
 
       for (i=0; i<(FNAN[Gc_AN]+SNAN[Gc_AN]+ONAN[Gc_AN]+1); i++){
@@ -4783,10 +4785,10 @@ void free_arrays_truncation0(OpenMXCoreContext *core)
     }
     free(RMI1_EGAC);
 
-    for (job_id=0; job_id<EGAC_Num; job_id++){
+    for (job_id=0; job_id<egac.jobs.count; job_id++){
 
-      job_gid = job_id + EGAC_Top[myid];
-      GN2N_EGAC(job_gid,N3);
+      job_gid = job_id + egac.jobs.first;
+      openmx_scf_job_indices(egac.jobs,job_gid,N3);
       Gc_AN = N3[1];
 
       for (i=0; i<(FNAN[Gc_AN]+SNAN[Gc_AN]+ONAN[Gc_AN]+1); i++){
@@ -4818,23 +4820,23 @@ void free_arrays_truncation0(OpenMXCoreContext *core)
     free(dim_GD_EGAC);
     free(dim_IA_EGAC);
 
-    for (m=0; m<DIIS_History_EGAC; m++){
-      for (job_id=0; job_id<EGAC_Num; job_id++){
+    for (m=0; m<egac.diis_history; m++){
+      for (job_id=0; job_id<egac.jobs.count; job_id++){
 	free(Sigma_EGAC[m][job_id]);
       }  
       free(Sigma_EGAC[m]);
     }
     free(Sigma_EGAC);
 
-    for (job_id=0; job_id<(EGAC_Num+1); job_id++){
+    for (job_id=0; job_id<(egac.jobs.count+1); job_id++){
       free(fGD_EGAC[job_id]);
     }  
     free(fGD_EGAC);
 
-    for (job_id=0; job_id<EGAC_Num; job_id++){ /* job_id: local job_id */
+    for (job_id=0; job_id<egac.jobs.count; job_id++){ /* job_id: local job_id */
 
-      job_gid = job_id + EGAC_Top[myid]; /* job_gid: global job_id */
-      GN2N_EGAC(job_gid,N3);
+      job_gid = job_id + egac.jobs.first; /* job_gid: global job_id */
+      openmx_scf_job_indices(egac.jobs,job_gid,N3);
 
       Gc_AN = N3[1];
       Cwan = WhatSpecies[Gc_AN]; 
@@ -4859,7 +4861,7 @@ void free_arrays_truncation0(OpenMXCoreContext *core)
     for (k=0; k<Num_GA_EGAC; k++){       /* k is the first index of GA_EGAC */
 
       job_gid = M2G_JOB_EGAC[k];
-      GN2N_EGAC(job_gid,N3);
+      openmx_scf_job_indices(egac.jobs,job_gid,N3);
 
       Gc_AN = N3[1];
       Cwan = WhatSpecies[Gc_AN]; 
@@ -6777,7 +6779,7 @@ void Construct_MPI_Data_Structure_Grid()
 }
 
 #pragma optimization_level 1
-void Construct_ONAN()
+void Construct_ONAN(OpenMXEgacLayout egac)
 {
   /**********************************************
       construct information of ONAN for EGAC 
@@ -6792,7 +6794,7 @@ void Construct_ONAN()
   int spin,pole,n,k,jobid,Gi;
   int ig,j,jg,Rni,Rnj,Rn,p1,p2,p3;
   int mi1,mi2,mi3,mj1,mj2,mj3,i0,j0;
-  int Ntot,num1,num2,num3,Num_Procs2,N3[4];
+  int num3,N3[4];
   int *atom_required_flag;
   int **Indx_JOB,**Indx_h_AN;
   int size1,size2;
@@ -7122,42 +7124,6 @@ void Construct_ONAN()
 
   atom_required_flag = (int*)malloc(sizeof(int)*(atomnum+1));
 
-  /* allocation of computational domain */
-
-  Ntot = atomnum*(SpinP_switch+1)*EGAC_Npoles;
-
-  for (i=0; i<numprocs; i++){
-    EGAC_Top[i] = 0;
-    EGAC_End[i] = 0;
-  }
-
-  if (Ntot<numprocs) Num_Procs2 = Ntot;
-  else               Num_Procs2 = numprocs;
-
-  num1 = Ntot/Num_Procs2;
-  num2 = Ntot%Num_Procs2;
-
-  for (i=0; i<Num_Procs2; i++){
-    EGAC_Top[i] = num1*i;
-    EGAC_End[i] = num1*(i + 1) - 1;
-  }
-
-  if (num2!=0){
-    for (i=0; i<num2; i++){
-      EGAC_Top[i] = EGAC_Top[i] + i;
-      EGAC_End[i] = EGAC_End[i] + i + 1;
-    }
-    for (i=num2; i<Num_Procs2; i++){
-      EGAC_Top[i] = EGAC_Top[i] + num2;
-      EGAC_End[i] = EGAC_End[i] + num2;
-    }
-  }
-
-  if (myid<Num_Procs2)
-    EGAC_Num = EGAC_End[myid] - EGAC_Top[myid] + 1;
-  else 
-    EGAC_Num = 0;
-
   /*****************************************************************
                    for MPI communication of DM 
   *****************************************************************/
@@ -7166,9 +7132,9 @@ void Construct_ONAN()
     atom_required_flag[i] = 0; 
   }  
 
-  for (job_id=0; job_id<EGAC_Num; job_id++){
-    job_gid = job_id + EGAC_Top[myid];
-    GN2N_EGAC(job_gid,N3);
+  for (job_id=0; job_id<egac.jobs.count; job_id++){
+    job_gid = job_id + egac.jobs.first;
+    openmx_scf_job_indices(egac.jobs,job_gid,N3);
     Gc_AN = N3[1];
     atom_required_flag[Gc_AN] = 1; 
   }
@@ -7386,10 +7352,10 @@ void Construct_ONAN()
     atom_required_flag[i] = 0; 
   }  
 
-  for (job_id=0; job_id<EGAC_Num; job_id++){
+  for (job_id=0; job_id<egac.jobs.count; job_id++){
 
-    job_gid = job_id + EGAC_Top[myid];
-    GN2N_EGAC(job_gid,N3);
+    job_gid = job_id + egac.jobs.first;
+    openmx_scf_job_indices(egac.jobs,job_gid,N3);
     Gc_AN = N3[1];
 
     for (h_AN=0; h_AN<=(FNAN[Gc_AN]+SNAN[Gc_AN]); h_AN++){
@@ -7665,11 +7631,11 @@ void Construct_ONAN()
   /* allocation of RMI1_EGAC and RMI2_EGAC */
   /* note that freeing of RMI1_EGAC and RMI2_EGAC is done in free_arrays_truncation0() */
 
-  RMI1_EGAC = (int***)malloc(sizeof(int**)*EGAC_Num);
-  for (job_id=0; job_id<EGAC_Num; job_id++){
+  RMI1_EGAC = (int***)malloc(sizeof(int**)*egac.jobs.count);
+  for (job_id=0; job_id<egac.jobs.count; job_id++){
 
-    job_gid = job_id + EGAC_Top[myid];
-    GN2N_EGAC(job_gid,N3);
+    job_gid = job_id + egac.jobs.first;
+    openmx_scf_job_indices(egac.jobs,job_gid,N3);
     Gc_AN = N3[1];
 
     RMI1_EGAC[job_id] = (int**)malloc(sizeof(int*)*(FNAN[Gc_AN]+SNAN[Gc_AN]+ONAN[Gc_AN]+1));
@@ -7678,11 +7644,11 @@ void Construct_ONAN()
     }
   }
 
-  RMI2_EGAC = (int***)malloc(sizeof(int**)*EGAC_Num);
-  for (job_id=0; job_id<EGAC_Num; job_id++){
+  RMI2_EGAC = (int***)malloc(sizeof(int**)*egac.jobs.count);
+  for (job_id=0; job_id<egac.jobs.count; job_id++){
 
-    job_gid = job_id + EGAC_Top[myid];
-    GN2N_EGAC(job_gid,N3);
+    job_gid = job_id + egac.jobs.first;
+    openmx_scf_job_indices(egac.jobs,job_gid,N3);
     Gc_AN = N3[1];
 
     RMI2_EGAC[job_id] = (int**)malloc(sizeof(int*)*(FNAN[Gc_AN]+SNAN[Gc_AN]+ONAN[Gc_AN]+1));
@@ -7693,10 +7659,10 @@ void Construct_ONAN()
 
   /* construction of RMI1_EGAC and RMI2_EGAC */
 
-  for (job_id=0; job_id<EGAC_Num; job_id++){
+  for (job_id=0; job_id<egac.jobs.count; job_id++){
 
-    job_gid = job_id + EGAC_Top[myid];
-    GN2N_EGAC(job_gid,N3);
+    job_gid = job_id + egac.jobs.first;
+    openmx_scf_job_indices(egac.jobs,job_gid,N3);
     Gc_AN = N3[1];
 
     for (i=0; i<=(FNAN[Gc_AN]+SNAN[Gc_AN]+ONAN[Gc_AN]); i++){
@@ -7781,10 +7747,10 @@ void Construct_ONAN()
 
   for (ID=0; ID<numprocs; ID++) Num_Rcv_GA_EGAC[ID] = 0;
   
-  for (job_id=0; job_id<EGAC_Num; job_id++){
+  for (job_id=0; job_id<egac.jobs.count; job_id++){
   
-    job_gid = job_id + EGAC_Top[myid];
-    GN2N_EGAC(job_gid,N3);
+    job_gid = job_id + egac.jobs.first;
+    openmx_scf_job_indices(egac.jobs,job_gid,N3);
 
     Gc_AN = N3[1];
     spin  = N3[2];
@@ -7794,21 +7760,10 @@ void Construct_ONAN()
 
       Gh_AN = natn_onan[Gc_AN][h_AN];
 
-      /* search process ID where the data is stored. */
-
-      for (n=pole; n<Ntot; n=n+EGAC_Npoles){
-
-        GN2N_EGAC(n,N3);
-
-        if ( N3[1]==Gh_AN && N3[2]==spin && N3[3]==pole){
-
-          for (ID=0; ID<Num_Procs2; ID++){
-            if (EGAC_Top[ID]<=n && n<=EGAC_End[ID]) break;
-	  }
-
-          Num_Rcv_GA_EGAC[ID]++;
-	}
-      }
+      /* Invert the contiguous atom/spin/pole distribution directly. */
+      n = openmx_scf_job_id(egac.jobs,Gh_AN,spin,pole);
+      ID = openmx_scf_job_owner(egac.jobs,n);
+      Num_Rcv_GA_EGAC[ID]++;
     }
   }  
 
@@ -7864,10 +7819,10 @@ void Construct_ONAN()
 
   for (ID=0; ID<numprocs; ID++) Num_Rcv_GA_EGAC[ID] = 0;
 
-  for (job_id=0; job_id<EGAC_Num; job_id++){
+  for (job_id=0; job_id<egac.jobs.count; job_id++){
 
-    job_gid = job_id + EGAC_Top[myid];
-    GN2N_EGAC(job_gid,N3);
+    job_gid = job_id + egac.jobs.first;
+    openmx_scf_job_indices(egac.jobs,job_gid,N3);
 
     Gc_AN = N3[1];
     spin  = N3[2];
@@ -7877,25 +7832,13 @@ void Construct_ONAN()
 
       Gh_AN = natn_onan[Gc_AN][h_AN];
 
-      /* search process ID where the data is stored. */
-
-      for (n=pole; n<Ntot; n=n+EGAC_Npoles){ /* n: global index of job */
-
-        GN2N_EGAC(n,N3);
-
-        if ( N3[1]==Gh_AN && N3[2]==spin && N3[3]==pole){
-
-          for (ID=0; ID<Num_Procs2; ID++){
-            if (EGAC_Top[ID]<=n && n<=EGAC_End[ID]) break;
-	  }
-
-          Indx_Rcv_GA_EGAC[ID][Num_Rcv_GA_EGAC[ID]] = n; 
-          Indx_JOB[ID][Num_Rcv_GA_EGAC[ID]] = job_id;  /* local job_id */
-          Indx_h_AN[ID][Num_Rcv_GA_EGAC[ID]] = h_AN;
-
-          Num_Rcv_GA_EGAC[ID]++;
-	}
-      }
+      /* Invert the contiguous atom/spin/pole distribution directly. */
+      n = openmx_scf_job_id(egac.jobs,Gh_AN,spin,pole);
+      ID = openmx_scf_job_owner(egac.jobs,n);
+      Indx_Rcv_GA_EGAC[ID][Num_Rcv_GA_EGAC[ID]] = n;
+      Indx_JOB[ID][Num_Rcv_GA_EGAC[ID]] = job_id;
+      Indx_h_AN[ID][Num_Rcv_GA_EGAC[ID]] = h_AN;
+      Num_Rcv_GA_EGAC[ID]++;
     }
   }  
 
@@ -7924,7 +7867,7 @@ void Construct_ONAN()
 
     free(M2G_JOB_EGAC);
 
-    for (i=0; i<EGAC_Num; i++){
+    for (i=0; i<egac.jobs.count; i++){
       free(L2L_ONAN[i]);
     }
     free(L2L_ONAN);
@@ -7937,11 +7880,11 @@ void Construct_ONAN()
   Num_GA_EGAC = num3; 
 
   M2G_JOB_EGAC = (int*)malloc(sizeof(int)*(num3+1));
-  L2L_ONAN = (int**)malloc(sizeof(int*)*EGAC_Num);
-  for (job_id=0; job_id<EGAC_Num; job_id++){
+  L2L_ONAN = (int**)malloc(sizeof(int*)*egac.jobs.count);
+  for (job_id=0; job_id<egac.jobs.count; job_id++){
 
-    job_gid = job_id + EGAC_Top[myid];
-    GN2N_EGAC(job_gid,N3);
+    job_gid = job_id + egac.jobs.first;
+    openmx_scf_job_indices(egac.jobs,job_gid,N3);
     Gc_AN = N3[1];
     L2L_ONAN[job_id] = (int*)malloc(sizeof(int)*(ONAN[Gc_AN]+1));
   }
@@ -7988,7 +7931,7 @@ void Construct_ONAN()
       for (m=0; m<Num_Snd_GA_EGAC[IDS]; m++){
 
         n = Indx_Snd_GA_EGAC[IDS][m]; /* n: job_id */
-        GN2N_EGAC(n,N3);
+        openmx_scf_job_indices(egac.jobs,n,N3);
 
         Gc_AN = N3[1];
 	Cwan = WhatSpecies[Gc_AN]; 
@@ -8042,15 +7985,15 @@ void Construct_ONAN()
   /* allocation of dim_IA_EGAC */
   /* note that freeing of dim_IA_EGAC is done in free_arrays_truncation0() */
 
-  dim_IA_EGAC = (int*)malloc(sizeof(int)*EGAC_Num);
+  dim_IA_EGAC = (int*)malloc(sizeof(int)*egac.jobs.count);
 
   /* find dim_IA_EGAC and Max_dim_GA_EGAC */
 
   Max_dim_GA_EGAC = 0;
-  for (job_id=0; job_id<EGAC_Num; job_id++){
+  for (job_id=0; job_id<egac.jobs.count; job_id++){
 
-    job_gid = job_id + EGAC_Top[myid];
-    GN2N_EGAC(job_gid,N3);
+    job_gid = job_id + egac.jobs.first;
+    openmx_scf_job_indices(egac.jobs,job_gid,N3);
     Gc_AN = N3[1];
 
     size1 = 0;
@@ -8068,15 +8011,15 @@ void Construct_ONAN()
   /* allocation of dim_GD_EGAC */
   /* note that freeing of dim_GD_EGAC is done in free_arrays_truncation0() */
 
-  dim_GD_EGAC = (int*)malloc(sizeof(int)*EGAC_Num);
+  dim_GD_EGAC = (int*)malloc(sizeof(int)*egac.jobs.count);
 
   /* find dim_GD_EGAC and Max_dim_GD_EGAC */
 
   Max_dim_GD_EGAC = 0;
-  for (job_id=0; job_id<EGAC_Num; job_id++){
+  for (job_id=0; job_id<egac.jobs.count; job_id++){
 
-    job_gid = job_id + EGAC_Top[myid];
-    GN2N_EGAC(job_gid,N3);
+    job_gid = job_id + egac.jobs.first;
+    openmx_scf_job_indices(egac.jobs,job_gid,N3);
     Gc_AN = N3[1];
 
     size1 = 0;
@@ -8094,10 +8037,10 @@ void Construct_ONAN()
   /* allocation of Sigma_EGAC */
   /* note that freeing of Sigma_EGAC is done in free_arrays_truncation0() */
 
-  Sigma_EGAC = (dcomplex***)malloc(sizeof(dcomplex**)*DIIS_History_EGAC);
-  for (m=0; m<DIIS_History_EGAC; m++){
-    Sigma_EGAC[m] = (dcomplex**)malloc(sizeof(dcomplex*)*EGAC_Num);
-    for (job_id=0; job_id<EGAC_Num; job_id++){
+  Sigma_EGAC = (dcomplex***)malloc(sizeof(dcomplex**)*egac.diis_history);
+  for (m=0; m<egac.diis_history; m++){
+    Sigma_EGAC[m] = (dcomplex**)malloc(sizeof(dcomplex*)*egac.jobs.count);
+    for (job_id=0; job_id<egac.jobs.count; job_id++){
       Sigma_EGAC[m][job_id] = (dcomplex*)malloc(sizeof(dcomplex)*dim_GD_EGAC[job_id]*dim_GD_EGAC[job_id]);
       for (i=0; i<dim_GD_EGAC[job_id]*dim_GD_EGAC[job_id]; i++){
 	Sigma_EGAC[m][job_id][i].r = 0.0;
@@ -8109,24 +8052,24 @@ void Construct_ONAN()
   /* allocation of fGD_EGAC */
   /* note that freeing of fGD_EGAC is done in free_arrays_truncation0() */
 
-  fGD_EGAC = (dcomplex**)malloc(sizeof(dcomplex*)*(EGAC_Num+1));
-  for (job_id=0; job_id<EGAC_Num; job_id++){
+  fGD_EGAC = (dcomplex**)malloc(sizeof(dcomplex*)*(egac.jobs.count+1));
+  for (job_id=0; job_id<egac.jobs.count; job_id++){
     fGD_EGAC[job_id] = (dcomplex*)malloc(sizeof(dcomplex)*dim_GD_EGAC[job_id]*dim_GD_EGAC[job_id]);
     for (i=0; i<dim_GD_EGAC[job_id]*dim_GD_EGAC[job_id]; i++){
       fGD_EGAC[job_id][i].r = 0.0;
       fGD_EGAC[job_id][i].i = 0.0;
     }
   }  
-  fGD_EGAC[EGAC_Num] = (dcomplex*)malloc(sizeof(dcomplex)*Max_dim_GD_EGAC*Max_dim_GD_EGAC);
+  fGD_EGAC[egac.jobs.count] = (dcomplex*)malloc(sizeof(dcomplex)*Max_dim_GD_EGAC*Max_dim_GD_EGAC);
 
   /* allocation of GD_EGAC */
   /* note that freeing of GD_EGAC is done in free_arrays_truncation0() */
 
-  GD_EGAC = (dcomplex****)malloc(sizeof(dcomplex***)*EGAC_Num);
-  for (job_id=0; job_id<EGAC_Num; job_id++){ /* job_id: local job_id */
+  GD_EGAC = (dcomplex****)malloc(sizeof(dcomplex***)*egac.jobs.count);
+  for (job_id=0; job_id<egac.jobs.count; job_id++){ /* job_id: local job_id */
 
-    job_gid = job_id + EGAC_Top[myid]; /* job_gid: global job_id */
-    GN2N_EGAC(job_gid,N3);
+    job_gid = job_id + egac.jobs.first; /* job_gid: global job_id */
+    openmx_scf_job_indices(egac.jobs,job_gid,N3);
 
     Gc_AN = N3[1];
     Cwan = WhatSpecies[Gc_AN]; 
@@ -8157,7 +8100,7 @@ void Construct_ONAN()
   for (k=0; k<Num_GA_EGAC; k++){       /* k is the first index of GA_EGAC */
 
     job_gid = M2G_JOB_EGAC[k];
-    GN2N_EGAC(job_gid,N3);
+    openmx_scf_job_indices(egac.jobs,job_gid,N3);
 
     Gc_AN = N3[1];
     Cwan = WhatSpecies[Gc_AN]; 

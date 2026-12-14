@@ -11,6 +11,7 @@
 #include <ctype.h>
 #include <limits.h>
 #include "openmx_common.h"
+#include "openmx_core_poles.h"
 #include "openmx_env.h"
 #include "openmx_electronic.h"
 #include "openmx_precision.h"
@@ -3222,27 +3223,34 @@ int Input_std(char *file, OpenMXCoreContext *core)
              parameters for O(N^2) method
   ****************************************************/
 
-  input_int("scf.Npoles.ON2",&ON2_Npoles,100);
-  if (ON2_Npoles<0) {
+  OpenMXCorePoleSettings *pole_input = openmx_core_pole_settings(core);
+  pole_input->spin_channels = SpinP_switch + 1;
+  if ((Solver==9 || Solver==10) && SpinP_switch==3) {
+    printf("Cluster2 and EGAC require collinear spin.\n");
+    po++;
+  }
+  if (Solver==10 && Cnt_switch==1) {
+    printf("EGAC does not support orbital optimization.\n");
+    po++;
+  }
+  input_int("scf.Npoles.ON2",&pole_input->cluster_count,100);
+  if (pole_input->cluster_count<0 || (Solver==9 && pole_input->cluster_count==0)) {
     printf("scf.Npoles.ON2 should be over 0.\n");
     po++;
   }
 
-  /****************************************************
-             parameters for the EGAC method
-  ****************************************************/
-
-  input_int("scf.Npoles.EGAC",&EGAC_Npoles,80);
-  if (EGAC_Npoles<0) {
+  input_int("scf.Npoles.EGAC",&pole_input->egac_count,80);
+  if (pole_input->egac_count<0 || (Solver==10 && pole_input->egac_count==0)) {
     printf("scf.Npoles.EGAC should be over 0.\n");
     po++;
   }
-
-  EGAC_Npoles_CF = EGAC_Npoles;
-
-  input_int("scf.DIIS.History.EGAC",&DIIS_History_EGAC,2);
-  input_logical("scf.AC.flag.EGAC",&AC_flag_EGAC,0); /* default off */
-  input_logical("scf.GF.EGAC",&scf_GF_EGAC,0);       /* default off */
+  input_int("scf.DIIS.History.EGAC",&pole_input->diis_history,2);
+  if (Solver==10 && pole_input->diis_history<2) {
+    printf("scf.DIIS.History.EGAC must be at least 2.\n");
+    po++;
+  }
+  input_logical("scf.AC.flag.EGAC",&pole_input->continuation,0);
+  input_logical("scf.GF.EGAC",&pole_input->green_function,0);
 
   /****************************************************
                  Net charge of the system
@@ -3604,7 +3612,9 @@ int Input_std(char *file, OpenMXCoreContext *core)
   chemical->chemical_potential = chemical->chemical_potential/eV2Hartree;
 
   input_int("orderN.AvNumTerminater",&Av_num,1);
-  input_int("orderN.NumPoles",&POLES,10);
+  /* Recursion is rejected above. Still consume the historical keyword. */
+  int recursion_poles;
+  input_int("orderN.NumPoles",&recursion_poles,10);
 
   /****************************************************
     control patameters for outputting wave functions

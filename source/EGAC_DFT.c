@@ -17,6 +17,7 @@
 #include <time.h>
 #include "mpi.h"
 #include "openmx_common.h"
+#include "openmx_core_poles.h"
 #include "lapack_prototypes.h"
 #include <omp.h>
 #include <complex.h>
@@ -26,14 +27,12 @@
 
 int Lapack_LU_Zinverse(int , dcomplex *);
 
-static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
+static void EGAC_Col(const OpenMXCorePoleView *poles, OpenMXChemicalPotentials *chemical, char *mode,
 		     int SCF_iter,
 		     double *****Hks, double ****OLP0,
-		     double *****CDM,
-		     double *****EDM,
-		     double Eele0[2], double Eele1[2]);
+		     double *****CDM);
 
-static void Calc_GF( char *mode,
+static void Calc_GF(const OpenMXCorePoleView *poles, char *mode,
                      int myid,
                      int numprocs,
                      double *tmp_ga_array, 
@@ -49,25 +48,14 @@ static void Calc_GF( char *mode,
 static void Mixing_Sigma(int myid, int numprocs, int job_id, int method, double alphai);
 
 static double Calc_Number_of_Electrons();
-static double Find_Trial_ChemP_by_Muller(
-        int SCF_iter, int num_loop,   
-        double pTrial_ChemP[4], double pDiff_Num[5], 
-        double DeltaMu[7], double DeltaN[3], double DeltaNp[3]);
 static dcomplex Tfunc(int k, dcomplex z0);
 static dcomplex Tfunc_deri(int k, dcomplex z0);
 
 
 
 
-double EGAC_DFT(OpenMXChemicalPotentials *chemical,  char *mode,
-                 int SCF_iter,
-                 int SpinP_switch,
-                 double *****Hks,
-                 double *****ImNL,
-                 double ****OLP0,
-                 double *****CDM,
-                 double *****EDM,
-                 double Eele0[2], double Eele1[2] )
+double EGAC_DFT(const OpenMXCorePoleView *poles, OpenMXChemicalPotentials *chemical,
+                char *mode, int SCF_iter, int SpinP_switch, const OpenMXElectronicViews *electronic)
 {
   double time0,TStime,TEtime;
 
@@ -79,15 +67,7 @@ double EGAC_DFT(OpenMXChemicalPotentials *chemical,  char *mode,
 
   if ( SpinP_switch==0 || SpinP_switch==1 ){
 
-    EGAC_Col(chemical, mode,SCF_iter, Hks, OLP0, CDM, EDM, Eele0, Eele1);
-  }
-
-  /****************************************************
-   non-collinear with and without spin-orbit coupling
-  ****************************************************/
-
-  else if (SpinP_switch==3){
-
+    EGAC_Col(poles,chemical,mode,SCF_iter,electronic->H,electronic->OLP[0],electronic->DM[0]);
   }
 
   /* for time */
@@ -99,14 +79,11 @@ double EGAC_DFT(OpenMXChemicalPotentials *chemical,  char *mode,
 
 
 
-static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
+static void EGAC_Col(const OpenMXCorePoleView *poles, OpenMXChemicalPotentials *chemical, char *mode,
 		     int SCF_iter,
 		     double *****Hks, double ****OLP0,
-		     double *****CDM,
-		     double *****EDM,
-		     double Eele0[2], double Eele1[2])
+		     double *****CDM)
 {
-  static int firsttime=1;
   int i,j,k,i0,j0,Mc_AN,Gc_AN,h_AN,Gh_AN,Lc_AN,tno1,tno2;
   int m,n,num,num2,spin,Cwan,Hwan,size1,size2;
   int job_id,job_gid,N3[4],lpole,pole;
@@ -119,8 +96,6 @@ static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
   int wan,iter_calc_G,iter_ChemP;
   int end_outer_flag,end_inner_flag,norecalc_flag;
   double TZ,Trial_ChemP,Nele,Nele_prev,x3,y3;
-  static double pTrial_ChemP[4],pDiff_Num[5]; 
-  static double DeltaMu[7],DeltaN[3],DeltaNp[3];  
   MPI_Status stat;
   MPI_Request request;
 
@@ -162,10 +137,10 @@ static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
 
     /* GD_EGAC */
       
-    for (job_id=0; job_id<EGAC_Num; job_id++){ /* job_id: local job_id */
+    for (job_id=0; job_id<poles->egac.jobs.count; job_id++){ /* job_id: local job_id */
 
-      job_gid = job_id + EGAC_Top[myid]; /* job_gid: global job_id */
-      GN2N_EGAC(job_gid,N3);
+      job_gid = job_id + poles->egac.jobs.first; /* job_gid: global job_id */
+      openmx_scf_job_indices(poles->egac.jobs,job_gid,N3);
 
       Gc_AN = N3[1];
       Cwan = WhatSpecies[Gc_AN]; 
@@ -188,8 +163,8 @@ static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
 
     /* Sigma_EGAC */
 
-    for (m=0; m<DIIS_History_EGAC; m++){
-      for (job_id=0; job_id<EGAC_Num; job_id++){
+    for (m=0; m<poles->egac.diis_history; m++){
+      for (job_id=0; job_id<poles->egac.jobs.count; job_id++){
 	for (i=0; i<dim_GD_EGAC[job_id]*dim_GD_EGAC[job_id]; i++){
 	  Sigma_EGAC[m][job_id][i].r = 0.0;
 	  Sigma_EGAC[m][job_id][i].i = 0.0;
@@ -418,11 +393,11 @@ static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
       do {
 
 	if (iter_ChemP==1 && iter_calc_G<=4){
-	  Calc_GF("recalc", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
+	  Calc_GF(poles,"recalc", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
 	}
 
 	else{
-	  Calc_GF("norecalc", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
+	  Calc_GF(poles,"norecalc", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
 	  norecalc_flag = 1;
 	}
 
@@ -439,7 +414,7 @@ static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
 	if (fabs(Nele-Nele_prev)<1.0e-8){
 	  end_inner_flag = 1;
 	}
-	else if (scf_GF_EGAC==0 && norecalc_flag==1){
+	else if (poles->egac.green_function==0 && norecalc_flag==1){
 	  end_inner_flag = 1;
 	}
 
@@ -454,12 +429,9 @@ static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
 
       x3 = Trial_ChemP;
       y3 = -TZ + Nele + system_charge;
-      pTrial_ChemP[3] = x3;
-      pDiff_Num[3] = y3;
 
-      Trial_ChemP = Find_Trial_ChemP_by_Muller( SCF_iter, iter_ChemP,
-						pTrial_ChemP,  pDiff_Num, 
-						DeltaMu, DeltaN, DeltaNp );
+
+      Trial_ChemP = openmx_scf_mu_next(poles->history,SCF_iter,iter_ChemP,x3,y3);
 
       /* check its convergence */
 
@@ -480,7 +452,7 @@ static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
 
   else if ( strcasecmp(mode,"force")==0 ){
 
-    Calc_GF("force", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
+    Calc_GF(poles,"force", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
   }
 
   else if ( strcasecmp(mode,"scf")==0 ){
@@ -498,18 +470,18 @@ static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
 
 	/* Calculation of Green functions in a non-self consistent way */
      
-	if (scf_GF_EGAC==0){
+	if (poles->egac.green_function==0){
 
 	  if (SCF_iter==1 && iter_ChemP==1 && iter_calc_G<=1){
-	    Calc_GF("recalc_nomix", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
+	    Calc_GF(poles,"recalc_nomix", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
 	  }
 
 	  else if ( SCF_iter<=4 && iter_ChemP<=1 && iter_calc_G<=1 ){
-	    Calc_GF("recalc", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
+	    Calc_GF(poles,"recalc", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
 	  }
 
 	  else{
-	    Calc_GF("norecalc", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
+	    Calc_GF(poles,"norecalc", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
 	    norecalc_flag = 1;
 	  }
 	}
@@ -519,10 +491,10 @@ static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
 	else {
 
 	  if (SCF_iter==1 && iter_ChemP==1 && iter_calc_G<=2){
-	    Calc_GF("recalc_nomix", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
+	    Calc_GF(poles,"recalc_nomix", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
 	  }
 	  else {
-	    Calc_GF("recalc", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
+	    Calc_GF(poles,"recalc", myid, numprocs,tmp_ga_array,tmp_ga_array2,MP,MP_A,GA,GB,B,Mat,Mat2,Trial_ChemP );
 	  }
 	}
 
@@ -539,7 +511,7 @@ static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
 	if (fabs(Nele-Nele_prev)<1.0e-8){
 	  end_inner_flag = 1;
 	}
-	else if (scf_GF_EGAC==0 && norecalc_flag==1){
+	else if (poles->egac.green_function==0 && norecalc_flag==1){
 	  end_inner_flag = 1;
 	}
 
@@ -554,12 +526,9 @@ static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
 
       x3 = Trial_ChemP;
       y3 = -TZ + Nele + system_charge;
-      pTrial_ChemP[3] = x3;
-      pDiff_Num[3] = y3;
 
-      Trial_ChemP = Find_Trial_ChemP_by_Muller( SCF_iter, iter_ChemP,
-						pTrial_ChemP,  pDiff_Num, 
-						DeltaMu, DeltaN, DeltaNp );
+
+      Trial_ChemP = openmx_scf_mu_next(poles->history,SCF_iter,iter_ChemP,x3,y3);
 
       /* check its convergence */
 
@@ -770,7 +739,7 @@ static void EGAC_Col(OpenMXChemicalPotentials *chemical, char *mode,
 
 
 
-static void Calc_GF( char *mode,
+static void Calc_GF(const OpenMXCorePoleView *poles, char *mode,
                      int myid,
                      int numprocs,
                      double *tmp_ga_array, 
@@ -823,8 +792,8 @@ static void Calc_GF( char *mode,
 	for (m=0; m<Num_Snd_GA_EGAC[IDS]; m++){
 
 	  n = Indx_Snd_GA_EGAC[IDS][m]; /* n: global job_id */
-	  GN2N_EGAC(n,N3);
-	  job_id = n - EGAC_Top[myid]; /* job_id: local job_id */ 
+	  openmx_scf_job_indices(poles->egac.jobs,n,N3);
+	  job_id = n - poles->egac.jobs.first; /* job_id: local job_id */
 
 	  Gc_AN = N3[1];
 	  Cwan = WhatSpecies[Gc_AN]; 
@@ -867,7 +836,7 @@ static void Calc_GF( char *mode,
 
 	  k = Top_Index_GA_EGAC[IDR] + m;       /* serial index of GA */
 	  job_gid = Indx_Rcv_GA_EGAC[IDR][m];   /* job_gid */
-	  GN2N_EGAC(job_gid,N3); 
+	  openmx_scf_job_indices(poles->egac.jobs,job_gid,N3);
 	  Gc_AN = N3[1]; 
 	  Cwan = WhatSpecies[Gc_AN]; 
 	  tno1 = Spe_Total_CNO[Cwan];
@@ -922,30 +891,21 @@ static void Calc_GF( char *mode,
                  loop of job_id 
   *******************************************/
 
-  for (job_id=0; job_id<EGAC_Num; job_id++){
+  for (job_id=0; job_id<poles->egac.jobs.count; job_id++){
 
-    job_gid = job_id + EGAC_Top[myid];
-    GN2N_EGAC(job_gid,N3);
+    job_gid = job_id + poles->egac.jobs.first;
+    openmx_scf_job_indices(poles->egac.jobs,job_gid,N3);
 
     Gc_AN = N3[1];
     spin  = N3[2];
     pole = N3[3];
 
-    if (EGAC_method[pole]==1){
-
-      alpha.r  = Trial_ChemP + EGAC_zp[pole].r/Beta;
-      alpha.i  =               EGAC_zp[pole].i/Beta;
-      weight.r = -2.0*EGAC_Rp[pole].r/Beta;
-      weight.i = -2.0*EGAC_Rp[pole].i/Beta;
-    }
-
-    else if (EGAC_method[pole]==2){
-
-      alpha.r  = EGAC_zp[pole].r;
-      alpha.i  = EGAC_zp[pole].i;
-      weight.r = EGAC_Rp[pole].r; 
-      weight.i = EGAC_Rp[pole].i;
-    }
+    const OpenMXScfPole entry = poles->tables.density.data[pole];
+    const OpenMXScfPoint point = openmx_scf_point(entry,Trial_ChemP,Beta,0);
+    alpha.r = point.alpha.r;
+    alpha.i = point.alpha.i;
+    weight.r = point.weight.r;
+    weight.i = point.weight.i;
 
     /* MP */
     
@@ -1107,7 +1067,7 @@ static void Calc_GF( char *mode,
 
       /* shift of Sigma_EGAC */
 
-      for (m=(DIIS_History_EGAC-1); 0<m; m--){
+      for (m=(poles->egac.diis_history-1); 0<m; m--){
 	for (i=0; i<dim_matD*dim_matD; i++){
 	  Sigma_EGAC[m][job_id][i] = Sigma_EGAC[m-1][job_id][i];
 	}
@@ -1125,7 +1085,7 @@ static void Calc_GF( char *mode,
       /* mixing of Sigma_EGAC */
 
       if ( strcasecmp(mode,"recalc")==0){
-        Mixing_Sigma( myid, numprocs, job_id, EGAC_method[pole], alpha.i );
+        Mixing_Sigma( myid, numprocs, job_id, entry.method, alpha.i );
       }
       else if ( strcasecmp(mode,"recalc_nomix")==0){
 	for (i=0; i<dim_matD*dim_matD; i++){
@@ -1138,7 +1098,7 @@ static void Calc_GF( char *mode,
 
     /* Sigma_EGAC */
     /*
-    for (m=0; m<DIIS_History_EGAC; m++){
+    for (m=0; m<poles->egac.diis_history; m++){
       for (i=0; i<dim_GD_EGAC[job_id]*dim_GD_EGAC[job_id]; i++){
 	Sigma_EGAC[m][job_id][i].r = 0.0;
 	Sigma_EGAC[m][job_id][i].i = 0.0;
@@ -1336,516 +1296,4 @@ static void Mixing_Sigma(int myid, int numprocs, int job_id, int method, double 
     Sigma_EGAC[0][job_id][i].r = coe0*Sigma_EGAC[0][job_id][i].r + coe1*Sigma_EGAC[1][job_id][i].r;  
     Sigma_EGAC[0][job_id][i].i = coe0*Sigma_EGAC[0][job_id][i].i + coe1*Sigma_EGAC[1][job_id][i].i;  
   }
-
-  /*
-  cutval = 1.0e+5;
-
-  if (method==1){
-
-    if (scf_GF_EGAC==0){
-      coe0 = 0.0;
-      coe1 = 1.0 - coe0;
-    }
-    else {
-      if (alphai<10.0){
-        coe0 = 0.3;
-        coe1 = 1.0 - coe0;
-      }
-      else{
-        coe0 = 0.0;
-        coe1 = 1.0 - coe0;
-      }
-    }
-  }
-
-  else if (method==2){
-    coe0 = 0.0;
-    coe1 = 1.0 - coe0;
-  }
-  */
-
-  /* simple mixing of Sigma_EGAC */
-
-  /*
-  dim_matD = dim_GD_EGAC[job_id];
-
-  for (i=0; i<dim_matD*dim_matD; i++){
-    Sigma_EGAC[0][job_id][i].r = coe0*Sigma_EGAC[0][job_id][i].r + coe1*Sigma_EGAC[1][job_id][i].r;  
-    Sigma_EGAC[0][job_id][i].i = coe0*Sigma_EGAC[0][job_id][i].i + coe1*Sigma_EGAC[1][job_id][i].i;  
-
-    if (cutval<fabs(Sigma_EGAC[0][job_id][i].r)) Sigma_EGAC[0][job_id][i].r = sgn(Sigma_EGAC[0][job_id][i].r)*cutval;
-    if (cutval<fabs(Sigma_EGAC[0][job_id][i].i)) Sigma_EGAC[0][job_id][i].i = sgn(Sigma_EGAC[0][job_id][i].i)*cutval;
-  } 
-  */    
-
-
-}
-
-
-
-
-static double Find_Trial_ChemP_by_Muller(
-        int SCF_iter, int num_loop,   
-        double pTrial_ChemP[4], double pDiff_Num[5], 
-        double DeltaMu[7], double DeltaN[3], double DeltaNp[3])
-{
-  static double stepw;
-  double y31,x0,x1,x2,x3,y0,y1,y2,y3;
-  int i,i0,i1,i2,num4,po3,po4;
-  double a,b,c,d,g0,g1,g2,dFa,dFb,dFc,dF,dF0,F;
-  double xx[5],yy[5],zz[5],yy0[5];
-  double z0,z1,z2,a1,a2,a3,det;
-  double a11,a12,a13,a21,a22,a23,a31,a32,a33;
-  double scaling4;
-  double Trial_ChemP,Trial_ChemP0;
-  int flag_nan;
-  char nanchar[300];
-    
-  Trial_ChemP = pTrial_ChemP[3];
-
-  x0 = pTrial_ChemP[0];
-  x1 = pTrial_ChemP[1];
-  x2 = pTrial_ChemP[2];
-  x3 = pTrial_ChemP[3];
-
-  y0  = pDiff_Num[0];
-  y1  = pDiff_Num[1];
-  y2  = pDiff_Num[2];
-  y3  = pDiff_Num[3];
-  y31 = pDiff_Num[4];
-
-  /*******************************************************
-               store history of stepw and y3
-  *******************************************************/
-
-  if (num_loop==2){
-
-    DeltaMu[2] = DeltaMu[1];
-    DeltaN[2]  = DeltaN[1];
-    DeltaNp[2] = DeltaNp[1];
-
-    DeltaMu[1] = DeltaMu[0];
-    DeltaN[1]  = DeltaN[0];
-    DeltaNp[1] = DeltaNp[0];
-  
-    DeltaMu[0] = DeltaMu[6];
-    DeltaN[0]  = y31;
-    DeltaNp[0] = y3;
-  }
-
-  /*******************************************************
-                estimate a new chemical potential
-  *******************************************************/
-
-  /* num_loop==1 */
-
-  if (num_loop==1){
-
-    y31 = y3; 
-
-    if (SCF_iter<4){
-
-      stepw = fabs(y3);
-      if (0.02<stepw) stepw = -sgn(y3)*0.02;
-      else            stepw = -(y3 + 10.0*y3*y3);
-
-      Trial_ChemP = Trial_ChemP + stepw;
-    }
-
-    else {
-
-      /* if (4<=SCF_iter), estimate Trial_ChemP using an extrapolation. */
-
-      z0 = DeltaNp[0];
-      z1 = DeltaNp[1];
-      z2 = DeltaNp[2];
-
-      a11 = DeltaN[0]; a12 = DeltaMu[0]; a13 = DeltaN[0]*DeltaMu[0];
-      a21 = DeltaN[1]; a22 = DeltaMu[1]; a23 = DeltaN[1]*DeltaMu[1];
-      a31 = DeltaN[2]; a32 = DeltaMu[2]; a33 = DeltaN[2]*DeltaMu[2];
-
-      det = a11*a22*a33+a21*a32*a13+a31*a12*a23-a11*a32*a23-a31*a22*a13-a21*a12*a33;
-
-      a1 = ((a22*a33-a23*a32)*z0 + (a13*a32-a12*a33)*z1 + (a12*a23-a13*a22)*z2)/det;
-      a2 = ((a23*a31-a21*a33)*z0 + (a11*a33-a13*a31)*z1 + (a13*a21-a11*a23)*z2)/det;
-      a3 = ((a21*a32-a22*a31)*z0 + (a12*a31-a11*a32)*z1 + (a11*a22-a12*a21)*z2)/det;
-
-      stepw = -a1*y3/(a2+a3*y3);
-
-      flag_nan = 0;
-      sprintf(nanchar,"%8.4f",stepw);
-
-      if (strstr(nanchar,"nan")!=NULL || strstr(nanchar,"NaN")!=NULL 
-	  || strstr(nanchar,"inf")!=NULL || strstr(nanchar,"Inf")!=NULL){
-
-	flag_nan = 1;
-
-	stepw = fabs(y3);
-	if (0.02<stepw) stepw = -sgn(y3)*0.02;
-	else            stepw = -(y3 + y3*y3);
-	Trial_ChemP = Trial_ChemP + stepw;
-      }
-      else {
-	Trial_ChemP = Trial_ChemP + stepw;
-      }
-
-    }
-
-    x0 = x3;
-    y0 = y3;
-  } 
-
-  /* num_loop==2 */
-
-  else if (num_loop==2){
-
-    x1 = x3;
-    y1 = y3;
-
-    Trial_ChemP0 = (x1*y0-x0*y1)/(y0-y1);
-
-    if ( 0.1<fabs(Trial_ChemP-Trial_ChemP0) ){
-      Trial_ChemP = Trial_ChemP + 0.1*sgn(Trial_ChemP0 - Trial_ChemP);
-    }
-    else {
-
-      Trial_ChemP = Trial_ChemP0;
-    }
-  }
-
-  /* num_loop==3 */
-
-  else if (num_loop==3){
-
-    x2 = x3;
-    y2 = y3;
-
-    a = y0/(x0-x2)/(x0-x1) - y1/(x1-x2)/(x0-x1) + y2/(x0-x2)/(x1-x2);
-    b = -(x2+x1)*y0/(x0-x2)/(x0-x1) + (x0+x2)*y1/(x1-x2)/(x0-x1) - (x1+x0)*y2/(x0-x2)/(x1-x2);
-    c = x1*x2*y0/(x0-x2)/(x0-x1) - x2*x0*y1/(x1-x2)/(x0-x1) + x0*x1*y2/(x0-x2)/(x1-x2);
-
-    /* refinement of a, b, and c by the iterative method */
-
-    po4 = 0;
-    num4 = 0;
-    scaling4 = 0.3;
-    dF = 1000.0;
-
-    do {
-
-      g0 = a*x0*x0 + b*x0 + c - y0;
-      g1 = a*x1*x1 + b*x1 + c - y1;
-      g2 = a*x2*x2 + b*x2 + c - y2;
-
-      dFa = 2.0*(g0*x0*x0 + g1*x1*x1 + g2*x2*x2);   
-      dFb = 2.0*(g0*x0 + g1*x1 + g2*x2);
-      dFc = 2.0*(g0 + g1 + g2);
-
-      F = g0*g0 + g1*g1 + g2*g2;
-      dF0 = dF;
-      dF = sqrt(fabs(dFa*dFa + dFb*dFb + dFc*dFc));
-
-      if (dF0<dF) scaling4 /= 1.5;
-
-      /*
-        printf("3 F=%18.15f dF=%18.14f scaling4=%15.12f\n",F,dF,scaling4);
-      */
-
-      a -= scaling4*dFa;
-      b -= scaling4*dFb;
-      c -= scaling4*dFc;
-
-      if (dF<1.0e-11) po4 = 1;
-      num4++; 
-
-    } while (po4==0 && num4<100);
-
-    /* calculte Trial_ChemP */
-
-    /*
-      printf("3 a=%18.15f\n",a); 
-      printf("3 b=%18.15f\n",b); 
-      printf("3 c=%18.15f\n",c); 
-    */
-
-    if (0.0<=b)
-      Trial_ChemP0 = -2.0*c/(b+sqrt(fabs(b*b-4*a*c)));
-    else 
-      Trial_ChemP0 = (-b+sqrt(fabs(b*b-4*a*c)))/(2.0*a); 
-
-    flag_nan = 0;
-    sprintf(nanchar,"%8.4f",Trial_ChemP0);
-
-    if (   strstr(nanchar,"nan")!=NULL || strstr(nanchar,"NaN")!=NULL 
-	   || strstr(nanchar,"inf")!=NULL || strstr(nanchar,"Inf")!=NULL){
-
-      flag_nan = 1;
-
-      stepw = fabs(y3);
-      if (0.02<stepw) stepw = -sgn(y3)*0.02;
-      else            stepw = -(y3 + y3*y3);
-      Trial_ChemP = Trial_ChemP + stepw;
-    }
-    else {
-
-      if ( 0.02<fabs(Trial_ChemP-Trial_ChemP0) ){
-	Trial_ChemP = Trial_ChemP + 0.02*sgn(Trial_ChemP0 - Trial_ChemP);
-      }
-      else {
-	Trial_ChemP = Trial_ChemP0;
-      }
-    }
-
-    /*
-      printf("3 Trial_ChemP0=%18.15f\n",Trial_ChemP0); 
-      printf("3 Trial_ChemP =%18.15f\n",Trial_ChemP); 
-    */
-
-  }
-
-  /* if (4<=num_loop) */
-
-  else {
-
-    Trial_ChemP0 = Trial_ChemP;
-
-    xx[1] = x0;
-    xx[2] = x1;
-    xx[3] = x2;
-    xx[4] = x3;
-
-    yy[1] = y0;
-    yy[2] = y1;
-    yy[3] = y2; 
-    yy[4] = y3; 
-
-    qsort_double(4, xx, yy);      
-
-    /* check whether the zero point is passed or not. */
-
-    po3 = 0; 
-    for (i=1; i<4; i++){
-      if (yy[i]*yy[i+1]<0.0){
-	i0 = i;
-	po3 = 1;
-      }
-    } 
-
-    /*
-      for (i=1; i<=4; i++){
-      printf("num_loop=%2d i0=%2d i=%2d xx=%18.15f yy=%18.15f\n",num_loop,i0,i,xx[i],yy[i]);
-      }
-    */
-      
-    if (po3==1){
-
-      if (i0==1){
-	x0 = xx[i0+0];
-	x1 = xx[i0+1];
-	x2 = xx[i0+2];
- 
-	y0 = yy[i0+0];
-	y1 = yy[i0+1];
-	y2 = yy[i0+2];
-      }
-
-      else if (i0==2) {
-
-	if (fabs(yy[i0-1])<fabs(yy[i0+2])){
-          
-	  x0 = xx[i0-1];
-	  x1 = xx[i0+0];
-	  x2 = xx[i0+1];
- 
-	  y0 = yy[i0-1];
-	  y1 = yy[i0+0];
-	  y2 = yy[i0+1];
-	}
-	else {
-	  x0 = xx[i0+0];
-	  x1 = xx[i0+1];
-	  x2 = xx[i0+2];
- 
-	  y0 = yy[i0+0];
-	  y1 = yy[i0+1];
-	  y2 = yy[i0+2];
-	}
-      }
-
-      else if (i0==3) {
-	x0 = xx[i0-1];
-	x1 = xx[i0+0];
-	x2 = xx[i0+1];
- 
-	y0 = yy[i0-1];
-	y1 = yy[i0+0];
-	y2 = yy[i0+1];
-      }
-
-      a = y0/(x0-x2)/(x0-x1) - y1/(x1-x2)/(x0-x1) + y2/(x0-x2)/(x1-x2);
-      b = -(x2+x1)*y0/(x0-x2)/(x0-x1) + (x0+x2)*y1/(x1-x2)/(x0-x1) - (x1+x0)*y2/(x0-x2)/(x1-x2);
-      c = x1*x2*y0/(x0-x2)/(x0-x1) - x2*x0*y1/(x1-x2)/(x0-x1) + x0*x1*y2/(x0-x2)/(x1-x2);
-
-      /*
-	printf("x0=%18.15f y0=%18.15f\n",x0,y0); 
-	printf("x1=%18.15f y1=%18.15f\n",x1,y1); 
-	printf("x2=%18.15f y2=%18.15f\n",x2,y2); 
-
-	printf("a=%18.15f\n",a); 
-	printf("b=%18.15f\n",b); 
-	printf("c=%18.15f\n",c); 
-      */
-
-      /* refinement of a, b, and c by the iterative method */
-
-      po4 = 0;
-      num4 = 0;
-      scaling4 = 0.3;
-      dF = 1000.0;
-
-      do {
-
-	g0 = a*x0*x0 + b*x0 + c - y0;
-	g1 = a*x1*x1 + b*x1 + c - y1;
-	g2 = a*x2*x2 + b*x2 + c - y2;
-
-	dFa = 2.0*(g0*x0*x0 + g1*x1*x1 + g2*x2*x2);   
-	dFb = 2.0*(g0*x0 + g1*x1 + g2*x2);
-	dFc = 2.0*(g0 + g1 + g2);
-
-	F = g0*g0 + g1*g1 + g2*g2;
-	dF0 = dF;
-	dF = sqrt(fabs(dFa*dFa + dFb*dFb + dFc*dFc));
-
-	if (dF0<dF) scaling4 /= 1.5;
-
-	/*
-          printf("F=%18.15f dF=%18.14f scaling4=%15.12f\n",F,dF,scaling4);
-	*/
-
-	a -= scaling4*dFa;
-	b -= scaling4*dFb;
-	c -= scaling4*dFc;
-
-	if (dF<1.0e-11) po4 = 1;
-	num4++; 
-
-      } while (po4==0 && num4<100);
-
-      /* calculte Trial_ChemP */
-
-      if (0.0<=b)
-	Trial_ChemP0 = -2.0*c/(b+sqrt(fabs(b*b-4*a*c)));
-      else 
-	Trial_ChemP0 = (-b+sqrt(fabs(b*b-4*a*c)))/(2.0*a); 
-
-      flag_nan = 0;
-      sprintf(nanchar,"%8.4f",Trial_ChemP0);
-
-      if (   strstr(nanchar,"nan")!=NULL || strstr(nanchar,"NaN")!=NULL 
-	     || strstr(nanchar,"inf")!=NULL || strstr(nanchar,"Inf")!=NULL){
-
-	flag_nan = 1;
-
-	stepw = fabs(y3);
-	if (0.02<stepw) stepw = -sgn(y3)*0.02;
-	else            stepw = -(y3 + y3*y3);
-	Trial_ChemP = Trial_ChemP + stepw;
-      }
-      else {
-
-	if ( 0.02<fabs(Trial_ChemP-Trial_ChemP0) ){
-	  Trial_ChemP = Trial_ChemP + 0.02*sgn(Trial_ChemP0 - Trial_ChemP);
-	}
-	else {
-	  Trial_ChemP = Trial_ChemP0;
-	}
-      }
-
-      /*
-        printf("F=%18.15f dF=%18.14f Trial_ChemP=%18.15f\n",F,dF,Trial_ChemP);
-      */
-    }
-
-    else {
-
-      yy[1] = fabs(y0);
-      yy[2] = fabs(y1);
-      yy[3] = fabs(y2); 
-      yy[4] = fabs(y3); 
-
-      zz[1] = 1;
-      zz[2] = 2;
-      zz[3] = 3;
-      zz[4] = 4;
-
-      xx[1] = x0;
-      xx[2] = x1;
-      xx[3] = x2;
-      xx[4] = x3;
-
-      yy0[1] = y0;
-      yy0[2] = y1;
-      yy0[3] = y2; 
-      yy0[4] = y3; 
-
-      qsort_double(4, yy, zz);
-
-      i0 = (int)zz[1];
-      i1 = (int)zz[2];
-      i2 = (int)zz[3];
-
-      x0 = xx[i0];
-      x1 = xx[i1];
-      x2 = xx[i2];
-
-      y0 = yy0[i0];
-      y1 = yy0[i1];
-      y2 = yy0[i2];
-
-      Trial_ChemP0 = (x1*y0-x0*y1)/(y0-y1);
-
-      flag_nan = 0;
-      sprintf(nanchar,"%8.4f",Trial_ChemP0);
-
-      if (   strstr(nanchar,"nan")!=NULL || strstr(nanchar,"NaN")!=NULL 
-	     || strstr(nanchar,"inf")!=NULL || strstr(nanchar,"Inf")!=NULL){
-
-	flag_nan = 1;
-
-	stepw = fabs(y3);
-	if (0.02<stepw) stepw = -sgn(y3)*0.02;
-	else            stepw = -(y3 + y3*y3);
-	Trial_ChemP = Trial_ChemP + stepw;
-      }
-      else {
-
-	if ( 0.02<fabs(Trial_ChemP-Trial_ChemP0) ){
-	  Trial_ChemP = Trial_ChemP + 0.02*sgn(Trial_ChemP0 - Trial_ChemP);
-	}
-	else {
-	  Trial_ChemP = Trial_ChemP0;
-	}
-      }
-
-    } /* else */
-  } /* else */
-
-  /* store pTrial_ChemP and pDiff_Num */
-
-  pTrial_ChemP[0] = x0;
-  pTrial_ChemP[1] = x1;
-  pTrial_ChemP[2] = x2;
-  pTrial_ChemP[3] = x3;
-
-  pDiff_Num[0] = y0;
-  pDiff_Num[1] = y1;
-  pDiff_Num[2] = y2;
-  pDiff_Num[3] = y3;
-  pDiff_Num[4] = y31;
-
-  DeltaMu[6] = stepw;
-
-  /* return Traial_ChemP */
-  return Trial_ChemP;
 }

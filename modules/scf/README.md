@@ -1,0 +1,71 @@
+# OpenMX SCF pole expansions
+
+`OpenMX::scf` constructs continued-fraction poles for the Fermi function,
+evaluates contour points and predicts the next trial chemical potential.
+It also partitions EGAC atom, spin and pole jobs. Callers own the SCF loop,
+Hamiltonian, convergence criterion and parallel execution.
+
+The C++20 library builds independently with CMake 3.25.2 or later. It needs
+no OpenMX initialization, MPI, Kokkos or device SDK. The caller supplies one
+synchronous real generalized symmetric eigensolve. LAPACK is optional for
+the test suite and is never hardwired into the library.
+
+## Build and use an installed copy
+
+Run these commands from `modules/scf`.
+
+```sh
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX="$PWD/build/install"
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+cmake --install build
+cmake -S examples/poles -B build/example -DCMAKE_PREFIX_PATH="$PWD/build/install"
+cmake --build build/example
+./build/example/poles_example
+```
+
+Use `find_package(OpenMXScf 0.1 CONFIG REQUIRED)` and link
+`OpenMX::scf`. A C consumer should enable CXX in CMake and use the C++
+linker, as in [the example](examples/poles/CMakeLists.txt).
+
+## Numerical contract
+
+- [poles.hpp](include/openmx/scf/poles.hpp) provides the owning
+  `openmx::scf::PoleExpansion`. Its zero-based read-only spans expire on
+  destruction, move or assignment. Construction rejects invalid arguments
+  and reports eigensolver errors with exceptions.
+- [poles.h](include/openmx/scf/poles.h) provides the same implementation to C.
+  Pair `openmx_scf_poles_create` with `openmx_scf_poles_destroy` and borrow
+  the tables with `openmx_scf_poles_view`. Failed creation returns a null
+  pointer and optionally fills a diagnostic buffer.
+- For `p` original poles the callback solves a problem of order `2*p` with
+  column-major storage. Return ascending eigenvalues and B-normalized
+  eigenvectors in columns, equivalent to LAPACK DSYGV with ITYPE 1, JOBZ V
+  and UPLO U. Return zero for success. The callback owns no input buffers.
+  [The LAPACK test](tests/test_lapack.cpp) shows the interface.
+- `OPENMX_SCF_FERMI` gives the unscaled thermal poles. Cluster2 adds a
+  zeroth moment to the density table and two moments to a separate energy
+  table. EGAC adds a zeroth moment. Its analytic-continuation variant replaces
+  the nearest thermal pole with six terms. Always use the returned counts.
+  Use `openmx_scf_point` with chemical potential in Hartree and inverse
+  temperature in inverse Hartree. Use the same positive inverse temperature
+  when constructing and evaluating Cluster2. Thermal values are dimensionless
+  before evaluation. Moment positions and weights already carry their units.
+- [chemical.h](include/openmx/scf/chemical.h) takes one zero-initialized
+  `OpenMXScfMuHistory` per search, retained across SCF iterations. The
+  residual is the computed electron count minus its target. SCF iterations
+  and trials start at one. Use `openmx_scf_mu_seed` for an externally chosen
+  first step. Histories are mutable and must be private to each search.
+- EGAC jobs use one-based atoms and zero-based spins, poles and MPI ranks.
+  The pole varies fastest. Empty ranks own no work. Independent expansions
+  can be built concurrently if the eigensolver supports concurrent calls.
+  Reading tables and advancing the history allocate no memory.
+
+## Verification
+
+Enable `-DOPENMX_SCF_TEST_LAPACK=ON` for real LAPACK comparisons and
+`-DOPENMX_SCF_SANITIZERS=ON` for ASan and UBSan with Clang or GCC.
+The tests include analytic occupation values, reference poles, search
+history, invalid input, callback failures, job coverage, the C ABI, and a
+consumer built from a relocated install. Native OpenMX regression tests
+live in `tests/run_scf_poles.py` at the repository root.

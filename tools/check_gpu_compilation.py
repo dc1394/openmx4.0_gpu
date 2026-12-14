@@ -55,7 +55,7 @@ def main():
         "GR_Pulay_DM.c", "Mixing_DM.c", "Simple_Mixing_DM.c", "Mixing_V.c", "Set_Vpot.c",
         "openmx_cluster_capacity.c", "openmx_hamiltonian_cache.c", "Set_Hamiltonian.c", "Set_Density_Grid.c", "Set_Density_Grid_GPU.c", "Set_Orbitals_Grid.c", "DFT.c", "Force.c", "Krylov.c", "Input_std.c", "Inputtools.c", "outputfile1.c",
         "Total_Energy.c", "Total_Energy_GPU.c", "Allocate_Arrays.c", "Free_Arrays.c", "MD_pac.c", "openmx_md_step.c", "openmx_geometry_opt.c", "iterout_md.c", "openmx.c", "Runtest.c", "openmx_restart_layout.c", "openmx_api.c",
-        "readfile.c", "TRAN_Input_std_Atoms.c", "init.c", "iterout.c", "Stress.c",
+        "readfile.c", "TRAN_Input_std_Atoms.c", "TRAN_Set_IntegPath.c", "zero_cfrac.c", "init.c", "iterout.c", "Stress.c",
         "Force_test.c", "Stress_test.c", "neb_run.c", "Make_InputFile_with_FinalCoord.c", "truncation.c", "SetPara_DFT.c", "KumoF.c", "Dr_KumoF.c", "Gauss_Legendre.c",
         "FT_VNA.c", "FT_ProExpn_VNA.c", "FT_ProductPAO.c", "Set_ProExpn_VNA.c",
         "Set_OLP_Kin.c", "Set_Nonlocal.c", "openmx_nonlocal_entry.c", "openmx_nonlocal_radial.c", "Voronoi_Orbital_Moment.c", "Gaunt.c")]

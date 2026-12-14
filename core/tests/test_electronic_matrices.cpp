@@ -172,6 +172,37 @@ void mdspan_test()
     require(caught,"invalid component CSR accepted");
   }
 }
+void trace_test()
+{
+  auto c=context();
+  Fixture f;
+  double out[2]{11,12};
+  require(!openmx_core_collinear_band_trace(&f.views,0,out) && out[0]==11,"empty trace");
+  for (int spin : {0,1}) {
+    f.input.spin=spin;
+    f.input.spin_orbit=0;
+    require(f.allocate(c.get()),f.error);
+    for(int channel=0; channel<=spin; ++channel) {
+      auto density=f.views.DM[0][channel];
+      auto h=f.views.H[channel];
+      auto contracted=f.views.CntH[channel];
+      // Sentinels in the dummy atom and previous density must be ignored.
+      h[0][0][0][0]=density[0][0][0][0]=99;
+      f.views.DM[1][channel][2][0][1][1]=99;
+      density[2][0][1][1]=2+channel;
+      h[2][0][1][1]=7;
+      contracted[2][0][1][1]=3;
+      density[1][1][1][2]=5;
+      h[1][1][1][2]=4;
+      density[1][1][0][1]=8;
+      contracted[1][1][0][1]=2;
+    }
+    require(openmx_core_collinear_band_trace(&f.views,0,out) &&
+            out[0]==34 && out[1]==34+spin*7,"primitive band trace");
+    require(openmx_core_collinear_band_trace(&f.views,1,out) &&
+            out[0]==22 && out[1]==22+spin*3,"contracted band trace or density stride");
+  }
+}
 void ownership_test()
 {
   auto a=context(),b=context();OpenMXElectronicViews kept{};
@@ -269,7 +300,7 @@ int main(int argc,char** argv)
 {
   try {
     const std::string name=argc==2 ? argv[1] : "";
-    if(name=="layout")layout_test();else if(name=="modes")modes_test();else if(name=="mdspan")mdspan_test();
+    if(name=="trace")trace_test();else if(name=="layout")layout_test();else if(name=="modes")modes_test();else if(name=="mdspan")mdspan_test();
     else if(name=="ownership")ownership_test();else if(name=="lifecycle")lifecycle_test();else if(name=="invalid")invalid_test();
     else if(name=="allocation")allocation_test();else if(name=="concurrent")concurrent_test();else throw std::runtime_error("unknown electronic matrix test");
     std::cout<<"PASS electronic matrices "<<name<<'\n';return 0;

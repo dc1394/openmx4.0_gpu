@@ -193,3 +193,42 @@ extern "C" void openmx_core_electronic_release(OpenMXCoreContext* context)
 {
   if (context) context->electronic.reset();
 }
+
+extern "C" int openmx_core_collinear_band_trace(const OpenMXElectronicViews* views,
+                                                 int contracted, double out[2])
+{
+  if (!views || !out || (contracted != 0 && contracted != 1)) return 0;
+  const auto& d = views->fields[OPENMX_ELECTRONIC_DENSITY];
+  const auto& h = views->fields[contracted ? OPENMX_ELECTRONIC_CONTRACTED_HAMILTONIAN
+                                           : OPENMX_ELECTRONIC_HAMILTONIAN];
+  if (!d.values || !h.values || d.channels != h.channels || d.channels < 1 || d.channels > 2)
+    return 0;
+
+  double sum[2]{};
+  for (std::size_t spin = 0; spin < d.channels; ++spin) {
+    // The density has local atoms only. H also stores halos. Skip the
+    // dummy atom at index zero and use the first density history only.
+    const auto da = d.component_offsets[spin], ha = h.component_offsets[spin];
+    const auto count = d.component_offsets[spin+1] - da;
+    if (count > h.component_offsets[spin+1] - ha) return 0;
+    for (std::size_t atom = 1; atom < count; ++atom) {
+      const auto db = d.atom_offsets[da+atom], hb = h.atom_offsets[ha+atom];
+      const auto blocks = d.atom_offsets[da+atom+1] - db;
+      if (blocks != h.atom_offsets[ha+atom+1] - hb) return 0;
+      for (std::size_t neighbor = 0; neighbor < blocks; ++neighbor) {
+        const auto di = db + neighbor, hi = hb + neighbor;
+        const int rows = h.shapes[2*hi], cols = h.shapes[2*hi+1], stride = d.shapes[2*di+1];
+        if (rows > d.shapes[2*di] || cols > stride) return 0;
+        // Contracted H can be smaller than the primitive density storage.
+        for (int i = 0; i < rows; ++i) {
+          const std::span<const double> density(d.values + d.block_offsets[di] + std::size_t(i)*stride, cols);
+          const std::span<const double> row(h.values + h.block_offsets[hi] + std::size_t(i)*cols, cols);
+          for (std::size_t j = 0; j < row.size(); ++j) sum[spin] += density[j]*row[j];
+        }
+      }
+    }
+  }
+  out[0] = sum[0];
+  out[1] = d.channels == 1 ? sum[0] : sum[1];
+  return 1;
+}

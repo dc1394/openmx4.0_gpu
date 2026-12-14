@@ -348,43 +348,15 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
       FNAN = (int*)malloc(sizeof(int)*(atomnum+1));
       SNAN = (int*)malloc(sizeof(int)*(atomnum+1));
       ONAN = (int*)malloc(sizeof(int)*(atomnum+1));
-      zp = (dcomplex*)malloc(sizeof(dcomplex)*POLES);
-      Ep = (dcomplex*)malloc(sizeof(dcomplex)*POLES);
-      Rp = (dcomplex*)malloc(sizeof(dcomplex)*POLES);
-
       if (Solver==11){
         FNAN_DCLNO = (int*)malloc(sizeof(int)*(atomnum+1));
         SNAN_DCLNO = (int*)malloc(sizeof(int)*(atomnum+1));
-      }
-
-      /* Cluster2 */
-
-      if (Solver==9){
-
-        ON2_zp = (dcomplex*)malloc(sizeof(dcomplex)*(ON2_Npoles+2));
-        ON2_Rp = (dcomplex*)malloc(sizeof(dcomplex)*(ON2_Npoles+2));
-        ON2_method = (int*)malloc(sizeof(int)*(ON2_Npoles+2));
-
-        ON2_zp_f = (dcomplex*)malloc(sizeof(dcomplex)*(ON2_Npoles+2));
-        ON2_Rp_f = (dcomplex*)malloc(sizeof(dcomplex)*(ON2_Npoles+2));
-        ON2_method_f = (int*)malloc(sizeof(int)*(ON2_Npoles+2));
-
- 	for (i=0; i<(ON2_Npoles+2); i++){
-          ON2_zp[i] = Complex(0.0,0.0);
-          ON2_Rp[i] = Complex(0.0,0.0);
-          ON2_zp_f[i] = Complex(0.0,0.0);
-          ON2_Rp_f[i] = Complex(0.0,0.0);
-          ON2_method[i] = 0;
-          ON2_method_f[i] = 0;
-	}
       }
 
       /* EGAC */
 
       if (Solver==10){
 
-        EGAC_Top = (int*)malloc(sizeof(int)*Num_Procs);
-        EGAC_End = (int*)malloc(sizeof(int)*Num_Procs);
         Num_Rcv_HS_EGAC = (int*)malloc(sizeof(int)*Num_Procs);
         Num_Snd_HS_EGAC = (int*)malloc(sizeof(int)*Num_Procs);
         Num_Rcv_DM_EGAC = (int*)malloc(sizeof(int)*Num_Procs);
@@ -401,23 +373,6 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
         G2M_DM_Snd_EGAC = (int*)malloc(sizeof(int)*(atomnum+1));
         Snd_DM_EGAC_Size = (int*)malloc(sizeof(int)*Num_Procs);
         Rcv_DM_EGAC_Size = (int*)malloc(sizeof(int)*Num_Procs);
-
-        EGAC_zp = (dcomplex*)malloc(sizeof(dcomplex)*(EGAC_Npoles+202));
-        EGAC_Rp = (dcomplex*)malloc(sizeof(dcomplex)*(EGAC_Npoles+202));
-        EGAC_method = (int*)malloc(sizeof(int)*(EGAC_Npoles+202));
-
-        EGAC_zp_f = (dcomplex*)malloc(sizeof(dcomplex)*(EGAC_Npoles+202));
-        EGAC_Rp_f = (dcomplex*)malloc(sizeof(dcomplex)*(EGAC_Npoles+202));
-        EGAC_method_f = (int*)malloc(sizeof(int)*(EGAC_Npoles+202));
-
-        for (i=0; i<(EGAC_Npoles+202); i++){
-          EGAC_zp[i] = Complex(0.0,0.0);
-          EGAC_Rp[i] = Complex(0.0,0.0);
-          EGAC_zp_f[i] = Complex(0.0,0.0);
-          EGAC_Rp_f[i] = Complex(0.0,0.0);
-          EGAC_method[i] = 0;
-          EGAC_method_f[i] = 0;
-	}
       }
 
     break;

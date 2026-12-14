@@ -17,6 +17,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "openmx_common.h"
+#include "openmx_core_poles.h"
 #include "openmx_gpu_topology.h"
 #include "openmx_gpu_workers.h"
 #include "openmx_hamiltonian_pack.h"
@@ -665,6 +666,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
     abort();
   }
 
+  const OpenMXCorePoleView poles=openmx_core_poles_view(core);
   const OpenMXNativeSolverStates solver_states=OpenMX_Native_Resources_Bind(core);
   OpenMXHamiltonianCache *hamiltonian_cache = Set_Hamiltonian_Cache_Bind_Resources(core);
   OpenMXOrbitalGpuState *orbital_state = Set_Orbitals_Grid_GPU_Bind_Resources(core);
@@ -1566,12 +1568,11 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 	break;
 
       case 9:
-	time5 += Cluster_DFT_ON2(chemical, "scf",LSCF_iter,SpinP_switch,
-				 H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1);
+	time5 += Cluster_DFT_ON2(&poles,chemical,"scf",LSCF_iter,SpinP_switch,0,electronic);
 	break;
 
       case 10:
-	time5 += EGAC_DFT(chemical, "scf",LSCF_iter,SpinP_switch,H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1);
+	time5 += EGAC_DFT(&poles,chemical,"scf",LSCF_iter,SpinP_switch,electronic);
 	break;
 
       case 11:
@@ -1736,8 +1737,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 	break;
 
       case 9:
-	time5 += Cluster_DFT_ON2(chemical, "scf",LSCF_iter,SpinP_switch,
-				 CntH,iCntHNL,CntOLP[0],DM[0],EDM,Eele0,Eele1);
+	time5 += Cluster_DFT_ON2(&poles,chemical,"scf",LSCF_iter,SpinP_switch,1,electronic);
 	break;
 
       case 10:
@@ -1749,6 +1749,20 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 	break;
 
       }
+    }
+
+    /* Green-function solvers produce a density, not individual eigenvalues.
+       Use its trace with H for both energy estimates and the SCF residual. */
+    if (Solver==9 || Solver==10) {
+      double local[2];
+      if (!openmx_core_collinear_band_trace(electronic,Cnt_switch,local)) {
+        fprintf(stderr,"Invalid collinear density/Hamiltonian layout\n");
+        MPI_Abort(mpi_comm_level1,1);
+        abort();
+      }
+      MPI_Allreduce(local,Eele1,2,MPI_DOUBLE,MPI_SUM,mpi_comm_level1);
+      Eele0[0] = Eele1[0];
+      Eele0[1] = Eele1[1];
     }
 
     energies->os[0] = Eele0[0];
@@ -3079,17 +3093,6 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   } /* end of if (CWF_Calc==1) */
 
   /*******************************************************************
-   if (Solver==10), recalculate the self-energy and
-   Green's funciton using the last Hamitonian
-  *******************************************************************/
-
-  /*
-  if (Solver==10 && scf_GF_EGAC==0){
-    time5 += EGAC_DFT("scf",2,SpinP_switch,H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1);
-  }
-  */
-
-  /*******************************************************************
           making of the input data for TranMain
   *******************************************************************/
 
@@ -3457,16 +3460,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   ****************************************************/
 
   if (Solver==9){
-
-    if (Cnt_switch==0){
-      time5 += Cluster_DFT_ON2(chemical, "force",LSCF_iter,SpinP_switch,
-			       H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1);
-    }
-    else{
-
-      time5 += Cluster_DFT_ON2(chemical, "force",LSCF_iter,SpinP_switch,
-			       CntH,iCntHNL,CntOLP[0],DM[0],EDM,Eele0,Eele1);
-    }
+    time5 += Cluster_DFT_ON2(&poles,chemical,"force",LSCF_iter,SpinP_switch,Cnt_switch,electronic);
   }
 
   /****************************************************

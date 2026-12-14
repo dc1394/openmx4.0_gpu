@@ -19,11 +19,9 @@
 #include "openmx_common.h"
 #include "tran_prototypes.h"
 #include "tran_variables.h"
-#include "lapack_prototypes.h"
 
 #define EPS 1.0e-14
 
-static void zero_fermi( int N, dcomplex *zp0, dcomplex *Rp0 );
 static void TRAN_Set_IntegPath_CF( double kBvalue, double Electronic_Temperature );
 
 void CF( MPI_Comm comm1, double TRAN_eV2Hartree,
@@ -200,7 +198,10 @@ void CF( MPI_Comm comm1, double TRAN_eV2Hartree,
   tran_omega_weight_scf = (dcomplex*)malloc(sizeof(dcomplex)*(tran_omega_n_scf+10));
   tran_integ_method_scf = (int*)malloc(sizeof(int)*(tran_omega_n_scf+10));
 
-  zero_fermi( tran_num_poles, tran_omega_scf, tran_omega_weight_scf ); 
+  if (!zero_cfrac(tran_num_poles,tran_omega_scf,tran_omega_weight_scf)) {
+    MPI_Abort(comm1,1);
+    abort();
+  }
 
   /*  
   for (p=0; p<tran_num_poles; p++){
@@ -657,150 +658,3 @@ void Set_GL( double x1, double x2,  double *x,  double *w, int n )
   }  
 
 }
-
-
-
-
-
-  
-void zero_fermi( int N, dcomplex *zp0, dcomplex *Rp0 ) 
-{
-  int i,j,M;
-  double **A,**B;
-  double *zp,*Rp;
-
-  /* check input parameters */
-
-  if (N<=0){
-    printf("\ncould not find the number of zeros\n\n");
-    MPI_Finalize();
-    exit(0);
-  }
-
-  /* find the number of zeros */
-
-  M = 2*N;
-
-  /* allocation of arrays */
-
-  A = (double**)malloc(sizeof(double*)*(M+2));
-  for (i=0; i<(M+2); i++){
-    A[i] = (double*)malloc(sizeof(double)*(M+2));
-  }
-
-  B = (double**)malloc(sizeof(double*)*(M+2));
-  for (i=0; i<(M+2); i++){
-    B[i] = (double*)malloc(sizeof(double)*(M+2));
-  }
-
-  zp = (double*)malloc(sizeof(double)*(M+2));
-  Rp = (double*)malloc(sizeof(double)*(M+2));
-
-  /* initialize arrays */
-
-  for (i=0; i<(M+2); i++){
-    for (j=0; j<(M+2); j++){
-      A[i][j] = 0.0;
-      B[i][j] = 0.0;
-    }
-
-    zp[i] = 0.0;
-    Rp[i] = 0.0;
-  }
-
-  /* set matrix elements */
-
-  for (i=1; i<=M; i++){
-    B[i][i] = (2.0*(double)i - 1.0);
-  }
-
-  for (i=1; i<=(M-1); i++){
-    A[i][i+1] = -0.5;
-    A[i+1][i] = -0.5;
-  }
-
-  /* diagonalization */
-
-  {
-  int i,j;
-  char jobz = 'V';
-  char uplo ='U';
-  INTEGER itype;
-  INTEGER n,lda,ldb,lwork,info;
-  double *a,*b;
-  double *work;
-
-  itype = 1;
-  n = M;
-  lda = M;
-  ldb = M;
-  lwork = 3*M;
-
-  a = (double*)malloc(sizeof(double)*n*n);
-  b = (double*)malloc(sizeof(double)*n*n);
-  work = (double*)malloc(sizeof(double)*3*n);
-
-  for (i=0; i<n; i++) {
-    for (j=0; j<n; j++) {
-      a[j*n+i] = A[i+1][j+1];
-      b[j*n+i] = B[i+1][j+1];
-    }
-  }
-
-  F77_NAME(dsygv,DSYGV)( &itype, &jobz, &uplo, &n, a, &lda, b, &ldb, zp, work, &lwork, &info);
-
-  /*
-  printf("info=%2d\n",info);
-  */
-
-  /* store residue */
-
-  for (i=0; i<N; i++){
-    zp0[i].r = 0.0;
-    zp0[i].i =-1.0/zp[i];
-  }
-
-  for (i=0; i<N; i++) {
-    Rp0[i].r = -a[i*n]*a[i*n]*zp0[i].i*zp0[i].i*0.250;
-    Rp0[i].i = 0.0;
-  }
-
-  free(a);
-  free(b);
-  free(work);
-  }
-
-  /* free of arrays */
-
-  free(Rp);
-  free(zp);
-
-  for (i=0; i<(M+2); i++){
-    free(B[i]);
-  }
-  free(B);
-
-  for (i=0; i<(M+2); i++){
-    free(A[i]);
-  }
-  free(A);
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

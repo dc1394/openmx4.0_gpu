@@ -715,24 +715,6 @@ void GN2N(int GN, int N3[4])
 }
 
 
-void GN2N_EGAC(int GN, int N3[4])
-{
-  int n1,n2,n3;
-  int m1,m2,m3;
-
-  m1 = atomnum;
-  m2 = SpinP_switch+1;
-  m3 = EGAC_Npoles;
-
-  n1 = GN/(m2*m3);
-  n2 = (GN - n1*m2*m3)/m3;
-  n3 = GN - n1*m2*m3 - n2*m3;
-  N3[1] = n1 + 1; /* index of atom starts from 1. */
-  N3[2] = n2;
-  N3[3] = n3;
-}
-
-
 int AproxFactN(int N0)
 {
   int N1,N18,po,N[5],i;

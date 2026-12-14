@@ -1,0 +1,31 @@
+add_executable(openmx_scf_tests test_scf.cpp)
+target_link_libraries(openmx_scf_tests PRIVATE OpenMX::scf)
+foreach(_case contours solver-errors jobs chemical)
+  add_test(NAME scf-${_case} COMMAND openmx_scf_tests ${_case})
+  set_tests_properties(scf-${_case} PROPERTIES LABELS "unit;scf" TIMEOUT 30)
+endforeach()
+
+add_executable(openmx_scf_c_tests test_c.c)
+target_link_libraries(openmx_scf_c_tests PRIVATE OpenMX::scf)
+set_target_properties(openmx_scf_c_tests PROPERTIES LINKER_LANGUAGE CXX)
+add_test(NAME scf-c-api COMMAND openmx_scf_c_tests)
+set_tests_properties(scf-c-api PROPERTIES LABELS "unit;scf" TIMEOUT 30)
+
+# The library has no LAPACK link dependency. CI also checks a real LP64 service.
+option(OPENMX_SCF_TEST_LAPACK "Test the DSYGV adapter with an LP64 LAPACK library" OFF)
+if(OPENMX_SCF_TEST_LAPACK)
+  set(BLA_SIZEOF_INTEGER 4)
+  find_package(LAPACK REQUIRED)
+  add_executable(openmx_scf_lapack_tests test_lapack.cpp)
+  target_link_libraries(openmx_scf_lapack_tests PRIVATE OpenMX::scf LAPACK::LAPACK)
+  add_test(NAME scf-lapack COMMAND openmx_scf_lapack_tests)
+  set_tests_properties(scf-lapack PROPERTIES LABELS "integration;scf" TIMEOUT 60
+    ENVIRONMENT "OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1")
+endif()
+
+add_test(NAME scf-package-consumer COMMAND "${CMAKE_COMMAND}"
+  "-DSCF_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/.."
+  "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/package-consumer"
+  "-DCXX=${CMAKE_CXX_COMPILER}" "-DCC=${CMAKE_C_COMPILER}"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/package_consumer.cmake")
+set_tests_properties(scf-package-consumer PROPERTIES LABELS "integration;scf" TIMEOUT 600)

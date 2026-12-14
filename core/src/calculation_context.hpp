@@ -14,6 +14,7 @@
 #include <openmx_core_energy.h>
 #include <openmx_core_dynamics.h>
 #include <openmx_core_chemical.h>
+#include <openmx_core_poles.h>
 #include <openmx_core_cwf.h>
 #include "cwf_observables.hpp"
 #include "grid_assembly.hpp"
@@ -58,6 +59,13 @@ struct OpenMXCoreContext {
   OpenMXThermodynamicEnergies thermodynamic_energies{};
   OpenMXDynamicsState dynamics{};
   OpenMXChemicalPotentials chemical{};
+  struct PoleDelete {
+    void operator()(OpenMXScfPoles* value) const noexcept { openmx_scf_poles_destroy(value); }
+  };
+  std::unique_ptr<OpenMXScfPoles, PoleDelete> poles;
+  OpenMXCorePoleSettings pole_settings{};
+  OpenMXEgacLayout egac_layout{};
+  OpenMXScfMuHistory mu_history{};
   OpenMXCWFGrids cwf_grids{};
   openmx::core::CwfObservables cwf_observables;
   NativeResourceGroups native_resources;

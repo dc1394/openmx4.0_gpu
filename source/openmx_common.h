@@ -2270,7 +2270,6 @@ extern double ***LNAO1_pops;
 extern dcomplex **QAO2_coes;
 
 extern double *pre_spin_moment; // S. An
-extern dcomplex *zp,*Ep,*Rp;
 extern char Atom_Symbol[YOUSO14][4];
 extern double Atom_Weight[YOUSO14];
 extern double tv[4][4],rtv[4][4],tv_velocity[4][4];
@@ -2361,7 +2360,7 @@ extern int Constraint_NCS_switch,openmp_threads_num;
 extern int Zeeman_NCS_switch,Zeeman_NCO_switch,Polarization_ABC_flag,Calc_ABC_flag,global_T_knum;
 extern int atomnum;
 //int Catomnum,Latomnum,Ratomnum;
-extern int POLES,rlmax,Solver,dste_flag,Ngrid_fixed_flag,scf_eigen_lib_flag;
+extern int rlmax,Solver,dste_flag,Ngrid_fixed_flag,scf_eigen_lib_flag;
 /* GPU support (added by H.Kawai, February 2024) */
 extern int SCF_Gpu_Num;
 /* scf.eigen.lib=gpusolver2: the mainline collinear/non-collinear cluster
@@ -2480,20 +2479,9 @@ extern int fermisurfer_output;
 /*  electric field */ 
 extern double E_Field[3];
 
-/* O(N^2) method */
-extern int ON2_Npoles,ON2_Npoles_f;
-extern dcomplex *ON2_zp,*ON2_Rp,*ON2_zp_f,*ON2_Rp_f;
-extern int *ON2_method,*ON2_method_f;
-
-
 /* EGAC method */
 
 extern int Matomnum_EGAC;
-extern dcomplex *EGAC_zp,*EGAC_Rp,*EGAC_zp_f,*EGAC_Rp_f;
-extern int *EGAC_method,*EGAC_method_f;
-extern int EGAC_Num,EGAC_Npoles,EGAC_Npoles_f,EGAC_Npoles_CF;
-extern int EGAC_Npoles_new,EGAC_Npoles_near;
-extern int *EGAC_Top,*EGAC_End;
 extern int *Num_Rcv_HS_EGAC,*Num_Snd_HS_EGAC;
 extern int *Top_Index_HS_EGAC,*M2G_EGAC;
 extern int **Indx_Rcv_HS_EGAC,**Indx_Snd_HS_EGAC;
@@ -2512,7 +2500,6 @@ extern int Max_Snd_OLP_EGAC_Size,Max_Rcv_OLP_EGAC_Size;
 extern int Max_Snd_GA_EGAC_Size,Max_Rcv_GA_EGAC_Size;
 extern int *dim_GD_EGAC,*dim_IA_EGAC,Max_dim_GD_EGAC;
 extern int Max_dim_GA_EGAC,Max_ONAN;
-extern int DIIS_History_EGAC,AC_flag_EGAC,scf_GF_EGAC;
 extern double *****H_EGAC,****OLP_EGAC,*****DM_Snd_EGAC;
 extern dcomplex ****GD_EGAC,****GA_EGAC,***Sigma_EGAC;
 extern dcomplex **fGD_EGAC;
@@ -2816,17 +2803,12 @@ double Krylov(OpenMXKrylovState *state,char *mode,
 double Divide_Conquer_Dosout(const OpenMXChemicalPotentials *chemical, double *****Hks,
                              double *****ImNL,
                              double ****OLP0);
-double EGAC_DFT(OpenMXChemicalPotentials *chemical,  char *mode,
-                 int SCF_iter,
-                 int SpinP_switch,
-                 double *****Hks,
-                 double *****ImNL,
-                 double ****OLP0,
-                 double *****CDM,
-                 double *****EDM,
-                 double Eele0[2], double Eele1[2] );
+struct OpenMXCorePoleView;
+double EGAC_DFT(const struct OpenMXCorePoleView *poles, OpenMXChemicalPotentials *chemical,
+                 char *mode, int SCF_iter, int SpinP_switch,
+                 const OpenMXElectronicViews *electronic);
 void Gauss_Legendre(int n, double x[], double w[], int *ncof, int *flag);
-void zero_cfrac(int n, dcomplex *zp, dcomplex *Rp );
+int zero_cfrac(int n, dcomplex *zp, dcomplex *Rp );
 
 double dampingF(double rcut, double r);
 double deri_dampingF(double rcut, double r);
@@ -3207,15 +3189,9 @@ double Cluster_DFT_Dosout(const OpenMXChemicalPotentials *chemical,  int SpinP_s
                            double *****ImNL,
                            double ****CntOLP);
 
-double Cluster_DFT_ON2(OpenMXChemicalPotentials *chemical, char *mode,
-		       int SCF_iter,
-		       int SpinP_switch,
-		       double *****nh,
-		       double *****ImNL,
-		       double ****CntOLP,
-		       double *****CDM,
-		       double *****EDM,
-		       double Eele0[2], double Eele1[2]);
+double Cluster_DFT_ON2(const struct OpenMXCorePoleView *poles, OpenMXChemicalPotentials *chemical,
+                 char *mode, int SCF_iter, int SpinP_switch, int contracted,
+                 const OpenMXElectronicViews *electronic);
 
 
 double Band_DFT_Col(OpenMXBandColState *state,
@@ -3957,7 +3933,6 @@ void qsort_int3(long n, int *a, int *b, int *c);
 void qsort_double_int(long n, double *a, int *b);
 void qsort_double_int2(long n, double *a, int *b);
 void GN2N(int GN, int N3[4]);
-void GN2N_EGAC(int GN, int N3[4]);
 int AproxFactN(int N0);
 void Get_Grid_XYZ(int GN, double xyz[4]);
 double rnd(double width);

@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <complex.h>
 #include "openmx_common.h"
+#include "openmx_core_poles.h"
 #include "openmx_core_neutral_grid.h"
 #include "openmx_core_neutral_grid_metadata.h"
 #include "openmx_core_native_resources.h"
@@ -26,7 +27,7 @@ extern double complex ******CWF_Coef_NC;
 extern double complex ***CWF_Guiding_MOs_NC;
 
 
-static void array0(OpenMXCoreContext *core);
+static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac);
 void array1();
 void array2();
 void array3();
@@ -40,6 +41,8 @@ void Free_Arrays(int wherefrom)
 void Free_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
 {
 
+  /* Keep only integer dimensions across the native-resource drain. */
+  const OpenMXEgacLayout egac = openmx_core_poles_view(core).egac;
   if (wherefrom==0) {
     /* A suite executes multiple systems in one process; discard all
        geometry-derived caches before their host arrays can be reused. */
@@ -74,7 +77,7 @@ void Free_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
     openmx_core_grid_clear(core);
   }
 
-  if      (wherefrom==0) array0(core);
+  if      (wherefrom==0) array0(core,egac);
   else if (wherefrom==1) array1();
 
   if (wherefrom==0){
@@ -96,7 +99,7 @@ void Free_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
 
 }
 
-static void array0(OpenMXCoreContext *core)
+static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
 {
   int i,j,k,ii,l,L,n,ct_AN,h_AN,wan,al,tno,Cwan,Nc;
   int tno0,tno1,tno2,Mc_AN,Gc_AN,Gh_AN,Hwan,m,so,s1,s2;
@@ -1196,18 +1199,6 @@ static void array0(OpenMXCoreContext *core)
     free(Constraint_OrbitalAngle);
   }
 
-  /* Cluster2 */
-  if (Solver==9){
-
-    free(ON2_zp);
-    free(ON2_Rp);
-    free(ON2_method);
-
-    free(ON2_zp_f);
-    free(ON2_Rp_f);
-    free(ON2_method_f);
-  }
-
   /* EGAC */
   if (Solver==10){
 
@@ -1242,7 +1233,7 @@ static void array0(OpenMXCoreContext *core)
     }
     free(Indx_Snd_GA_EGAC);
 
-    for (i=0; i<EGAC_Num; i++){
+    for (i=0; i<egac.jobs.count; i++){
       free(L2L_ONAN[i]);
     }
     free(L2L_ONAN);
@@ -1304,10 +1295,10 @@ static void array0(OpenMXCoreContext *core)
 
     int job_id,job_gid,N3[4];
 
-    for (job_id=0; job_id<EGAC_Num; job_id++){
+    for (job_id=0; job_id<egac.jobs.count; job_id++){
 
-      job_gid = job_id + EGAC_Top[myid];
-      GN2N_EGAC(job_gid,N3);
+      job_gid = job_id + egac.jobs.first;
+      openmx_scf_job_indices(egac.jobs,job_gid,N3);
       Gc_AN = N3[1];
 
       for (i=0; i<(FNAN[Gc_AN]+SNAN[Gc_AN]+ONAN[Gc_AN]+1); i++){
@@ -1317,10 +1308,10 @@ static void array0(OpenMXCoreContext *core)
     }
     free(RMI1_EGAC);
 
-    for (job_id=0; job_id<EGAC_Num; job_id++){
+    for (job_id=0; job_id<egac.jobs.count; job_id++){
 
-      job_gid = job_id + EGAC_Top[myid];
-      GN2N_EGAC(job_gid,N3);
+      job_gid = job_id + egac.jobs.first;
+      openmx_scf_job_indices(egac.jobs,job_gid,N3);
       Gc_AN = N3[1];
 
       for (i=0; i<(FNAN[Gc_AN]+SNAN[Gc_AN]+ONAN[Gc_AN]+1); i++){
@@ -1352,23 +1343,23 @@ static void array0(OpenMXCoreContext *core)
     free(dim_GD_EGAC);
     free(dim_IA_EGAC);
 
-    for (m=0; m<DIIS_History_EGAC; m++){
-      for (job_id=0; job_id<EGAC_Num; job_id++){
+    for (m=0; m<egac.diis_history; m++){
+      for (job_id=0; job_id<egac.jobs.count; job_id++){
 	free(Sigma_EGAC[m][job_id]);
       }  
       free(Sigma_EGAC[m]);
     }
     free(Sigma_EGAC);
 
-    for (job_id=0; job_id<(EGAC_Num+1); job_id++){
+    for (job_id=0; job_id<(egac.jobs.count+1); job_id++){
       free(fGD_EGAC[job_id]);
     }  
     free(fGD_EGAC);
 
-    for (job_id=0; job_id<EGAC_Num; job_id++){ /* job_id: local job_id */
+    for (job_id=0; job_id<egac.jobs.count; job_id++){ /* job_id: local job_id */
 
-      job_gid = job_id + EGAC_Top[myid]; /* job_gid: global job_id */
-      GN2N_EGAC(job_gid,N3);
+      job_gid = job_id + egac.jobs.first; /* job_gid: global job_id */
+      openmx_scf_job_indices(egac.jobs,job_gid,N3);
 
       Gc_AN = N3[1];
       Cwan = WhatSpecies[Gc_AN]; 
@@ -1393,7 +1384,7 @@ static void array0(OpenMXCoreContext *core)
     for (k=0; k<Num_GA_EGAC; k++){       /* k is the first index of GA_EGAC */
 
       job_gid = M2G_JOB_EGAC[k];
-      GN2N_EGAC(job_gid,N3);
+      openmx_scf_job_indices(egac.jobs,job_gid,N3);
 
       Gc_AN = N3[1];
       Cwan = WhatSpecies[Gc_AN]; 
@@ -1414,8 +1405,6 @@ static void array0(OpenMXCoreContext *core)
     }
     free(GA_EGAC);
 
-    free(EGAC_Top);
-    free(EGAC_End);
     free(Num_Rcv_HS_EGAC);
     free(Num_Snd_HS_EGAC);
     free(Top_Index_HS_EGAC);
@@ -1433,12 +1422,6 @@ static void array0(OpenMXCoreContext *core)
     free(Rcv_DM_EGAC_Size);
     free(M2G_JOB_EGAC);
 
-    free(EGAC_zp);
-    free(EGAC_Rp);
-    free(EGAC_method);
-    free(EGAC_zp_f);
-    free(EGAC_Rp_f);
-    free(EGAC_method_f);
     free(M2G_EGAC);
   }
 
@@ -1711,9 +1694,6 @@ static void array0(OpenMXCoreContext *core)
   free(FNAN);
   free(SNAN);
   free(ONAN);
-  free(zp);
-  free(Ep);
-  free(Rp);
 
   if (Solver==11){
     free(FNAN_DCLNO);

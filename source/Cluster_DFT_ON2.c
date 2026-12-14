@@ -14,383 +14,135 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <limits.h>
+#include "openmx_core_cluster2.h"
 #include <time.h>
 #include <complex.h>
 #include "mpi.h"
 #include "openmx_common.h"
+#include "openmx_core_poles.h"
 #include "lapack_prototypes.h"
 #include <omp.h>
 
 #define  measure_time       0
 
-
-typedef struct {
-   long int a;
-   double complex b;
-} clists;
-
-
-
-static double Find_Trial_ChemP_by_Muller(
-        int SCF_iter, int num_loop, 
-        double pTrial_ChemP[4], double pDiff_Num[5], 
-        double DeltaMu[7], double DeltaN[3], double DeltaNp[3]);
-
-static void qsort_complex(long n, long *a, double complex *b);
-static int clists_cmp(const clists *x, const clists *y);
 int Lapack_LU_Zinverse(int , dcomplex *);
 
-static void Nested_Dissection( int free_flag, int Nmat, int *MP, 
-                               int *Depth_Level, int *Number_Division);
+/* Borrow the application's atom tables once, at the native boundary. */
+typedef struct {
+  int local_count;
+  const int *global, *species, *orbitals, *neighbor_count;
+  int *const *neighbors, *const *cells, *const *translations;
+  double *const *positions;
+  const double *cutoff;
+} Cluster2Atoms;
 
-static double Cluster_collinear_ON2_Force(const OpenMXChemicalPotentials *chemical,
-				    int SCF_iter,
-				    int SpinP_switch,
-				    double *****nh, double ****CntOLP,
-				    double *****CDM,
-				    double *****EDM,
-				    double Eele0[2], double Eele1[2]);
+static int Bisection_System(int Latomnum, const Cluster2Atoms *atoms, OpenMXCluster2Partition *part,
+                             int *num0, int *numb, int *num1);
 
-static double Cluster_collinear_ON2_Iter(OpenMXChemicalPotentials *chemical,
-				    int SCF_iter,
-				    int SpinP_switch,
-				    double *****nh, double ****CntOLP,
-				    double *****CDM,
-				    double *****EDM,
-				    double Eele0[2], double Eele1[2]);
+typedef struct {
+  const OpenMXCorePoleView *poles;
+  OpenMXChemicalPotentials *chemical;
+  const OpenMXElectronicViews *electronic;
+  int force, contracted, iteration, rank;
+  MPI_Comm comm;
+  Cluster2Atoms atoms;
+  double beta, charge, core_charge;
+  char error[192];
+} Cluster2Calculation;
 
-
-
-
-static void OND_Solver(
-  char *mode, 
-  int myid,
-  int numprocs,
-  int myid2,
-  int numprocs2,
-  int Nloop1,
-  MPI_Comm MPI_Comm,
-  int spin,
-  int Epoint,
-  double Real_Ene,
-  int Nmat,
-  int *NZE,
-  int *PZE,
-  int nl, 
-  int mpmax,
-  double Trial_ChemP,
-  double **Hall,
-  double *Sall,
-  double **DMall,
-  double **WRG,
-  int *conv_index_row,
-  int *conv_index_col,
-  int **conv_ind2,
-  int TNZE);
-
-static void Bisection_System(
-    int Latomnum, 
-    double **Cell_Gxyz2, 
-    int **OG2G, 
-    int **G2OG, 
-    int *NN_FNAN,
-    int **NN_natn,
-    int **NN_ncn, 
-    int *OGmin,
-    int *OGmax, 
-    int *num0, 
-    int *numb,
-    int *num1);
-
-
-
-
-int **Index_BC;
-int **SindB,**EindB;
-int **SindC,**EindC;
-int *invp;
-int ***Bnum[2],***Cnum,**Anum;
-int ****Bi[2],****Ci,***Ai;
-double complex ****Bx[2];
-double complex ****Cx;
-double complex ****IBx[2];
-double complex ****ICx;
-double complex ***Ax;
-double complex ***IAx;
-dcomplex *IA0,***IS;
-double **IA;
-dcomplex ***Lvec[2];
-double complex **Vvec,**Vvec2;
-double complex **Q0,**Q1;
-double *VvecTmp,*ISTmp;
-
-
-double Cluster_DFT_ON2(OpenMXChemicalPotentials *chemical, char *mode,
-		       int SCF_iter,
-		       int SpinP_switch,
-		       double *****nh,
-		       double *****ImNL,
-		       double ****CntOLP,
-		       double *****CDM,
-		       double *****EDM,
-		       double Eele0[2], double Eele1[2])
+static int solve_cluster2(OpenMXCluster2View *work, void *args);
+static void cluster2_abort(MPI_Comm comm, const char *message)
 {
-  static double time0;
-
-  /****************************************************
-         collinear without spin-orbit coupling
-  ****************************************************/
-
-  if ( (SpinP_switch==0 || SpinP_switch==1) && SO_switch==0 ){
-
-    if (strcasecmp(mode,"scf")==0){
-
-      time0 = Cluster_collinear_ON2_Iter(chemical,  SCF_iter,SpinP_switch,
-                                          nh,CntOLP,CDM,EDM,Eele0,Eele1 );
-
-    }
-   
-    else if (strcasecmp(mode,"force")==0){
-
-      time0 = Cluster_collinear_ON2_Force(chemical,  SCF_iter,SpinP_switch,
-                                           nh,CntOLP,CDM,EDM,Eele0,Eele1 );
-
-    }
-
-  }
-
-  /****************************************************
-           collinear with spin-orbit coupling
-  ****************************************************/
-
-  else if ( (SpinP_switch==0 || SpinP_switch==1) && SO_switch==1 ){
-    printf("Spin-orbit coupling is not supported for collinear DFT calculations.\n");
-    MPI_Finalize();
-    exit(1);
-  }
-
-  /****************************************************
-   non-collinear with and without spin-orbit coupling
-  ****************************************************/
-
-  else if (SpinP_switch==3){
-    /*
-    time0 = Cluster_non_collinear(mode,SCF_iter,SpinP_switch,nh,ImNL,CntOLP,CDM,EDM,Eele0,Eele1);
-    */
-  }
-
-  return time0;
+  fprintf(stderr, "Cluster2 failed: %s\n", message);
+  MPI_Abort(comm,1);
 }
 
-
-
-
-
-
-
-static void Nested_Dissection(int free_flag, int Nmat, int *MP, int *Depth_Level, int *Number_Division)
+double Cluster_DFT_ON2(const OpenMXCorePoleView *poles, OpenMXChemicalPotentials *chemical,
+                       char *mode, int SCF_iter, int SpinP_switch, int contracted,
+                       const OpenMXElectronicViews *electronic)
 {
-  int i,j,k,l,n,nmin,nmax,ct_AN;
-  int FNAN_min,po,n0,n1,nb,k0,i0,GA,p,k1;
-  int Gc_AN,AN0,Mc_AN,Gh_AN,h_AN,OGh_AN,Rn;
-  int OG_min,OG_max,OG_max0,diff_n,nmin0,nmax0;
-  int Anum,wanA,Latomnum;
-  int abc_n0[4],abc_nb[4],abc_n1[4];
-  int abc_OG_max[4],abc_OG_min[4];
-  int abc_nmax[4],abc_nmin[4];
-  int *OGmin,*OGmax,**G2OG,**OG2G;
-  double **Cell_Gxyz2;
-  int avsize_cluster;
-  int m,mp,mpmax,nl,np;
-  int num0,numb,num1;
-  int **Atom_Index_BC;
-  int **Atom_SindB;
-  int **Atom_EindB;
-  int **Atom_SindC;
-  int **Atom_EindC;
-  int **NN_natn,**NN_ncn,*NN_FNAN,*MP2;
-
-  /**********************************************
-   calulate Depth_Level and Number_Division
-   Depth_Level = nl
-   Number_Division = mpmax
-  **********************************************/
-
-  avsize_cluster = 20;
-
-  if (avsize_cluster<atomnum){
-    np = atomnum/avsize_cluster;
-    nl = log((double)np)/log(2.0);
-    if (nl<0) nl = 0;
+  const MPI_Comm comm=mpi_comm_level1;
+  int ranks,rank;
+  const int force = strcasecmp(mode,"force")==0;
+  if (!force && strcasecmp(mode,"scf")!=0) return 0.0;
+  if ((SpinP_switch!=0 && SpinP_switch!=1) || SO_switch!=0) {
+    cluster2_abort(comm,"only collinear calculations without spin-orbit coupling are supported");
+    return 0.0;
   }
-
-  else {
-    nl = 0;
-  }
-
-  mpmax = 1;
-  for (i=0; i<nl; i++) mpmax = 2*mpmax;
-
-  /************************************************
-   if (free_flag==1) 
-     free Index_BC, SindB, EindB, SindC, EindC
-   else 
-     allocate them
-  ************************************************/
-
-  if (free_flag==1){
-
-    for (n=0; n<(nl+1); n++){
-      free(Index_BC[n]);
+  MPI_Comm_size(comm,&ranks);
+  MPI_Comm_rank(comm,&rank);
+  const int points = force ? poles->tables.energy.count : poles->tables.density.count;
+  OpenMXCluster2Shape shape = {atomnum,0,0,SpinP_switch+1,points,ranks};
+  Cluster2Calculation job = {
+    .poles=poles, .chemical=chemical, .electronic=electronic,
+    .force=force, .contracted=contracted, .iteration=SCF_iter, .rank=rank, .comm=comm,
+    .atoms={Matomnum,M2G,WhatSpecies,Spe_Total_CNO,FNAN,natn,ncn,atv_ijk,Cell_Gxyz,Spe_Atom_Cut1},
+    .beta=Beta, .charge=system_charge
+  };
+  /* Count exactly the contracted orbital pairs that will be packed below.
+     The compressed indices and MPI counts must all fit in an int. */
+  for (int a=1; a<=atomnum; ++a) {
+    const int species = WhatSpecies[a], rows = Spe_Total_CNO[species];
+    if (rows<=0 || rows>=INT_MAX-shape.order || FNAN[a]<0 || FNAN[a]==INT_MAX) {
+      cluster2_abort(comm,"invalid matrix order");
+      return 0.0;
     }
-    free(Index_BC);
-
-    for (n=0; n<(nl+1); n++){
-      free(SindB[n]);
-    }  
-    free(SindB);
-
-    for (n=0; n<(nl+1); n++){
-      free(EindB[n]);
-    }  
-    free(EindB);
-
-    for (n=0; n<nl; n++){
-      free(SindC[n]);
-    }  
-    free(SindC);
-
-    for (n=0; n<nl; n++){
-      free(EindC[n]);
-    }  
-    free(EindC);
-
-  }
-
-  else {
-
-    Index_BC = (int**)malloc(sizeof(int*)*(nl+1));
-    for (n=0; n<(nl+1); n++){
-      Index_BC[n] = (int*)malloc(sizeof(int)*Nmat);
-      for (i=0; i<Nmat; i++){
-	Index_BC[n][i] = i;
+    shape.order += rows;
+    job.core_charge += Spe_Core_Charge[species];
+    for (int h=0; h<=FNAN[a]; ++h) {
+      const int cols = Spe_Total_CNO[WhatSpecies[natn[a][h]]];
+      if (cols<=0 || cols>(INT_MAX-shape.entries)/rows) {
+        cluster2_abort(comm,"invalid packed matrix size");
+        return 0.0;
       }
-    }
-
-    SindB = (int**)malloc(sizeof(int*)*(nl+1));
-    mp = mpmax;
-    for (n=0; n<(nl+1); n++){
-      SindB[n] = (int*)malloc(sizeof(int)*mp);
-      for (m=0; m<mp; m++) SindB[n][m] = 0;
-      mp /= 2;
-    }  
-
-    EindB = (int**)malloc(sizeof(int*)*(nl+1));
-    mp = mpmax;
-    for (n=0; n<(nl+1); n++){
-      EindB[n] = (int*)malloc(sizeof(int)*mp);
-      for (m=0; m<mp; m++) EindB[n][m] = 0;
-      mp /= 2;
-    }  
-
-    SindC = (int**)malloc(sizeof(int*)*nl);
-    mp = mpmax/2;
-    for (n=0; n<nl; n++){
-      SindC[n] = (int*)malloc(sizeof(int)*mp);
-      for (m=0; m<mp; m++) SindC[n][m] = 0;
-      mp /= 2;
-    }  
-
-    EindC = (int**)malloc(sizeof(int*)*nl);
-    mp = mpmax/2;
-    for (n=0; n<nl; n++){
-      EindC[n] = (int*)malloc(sizeof(int)*mp);
-      for (m=0; m<mp; m++) EindC[n][m] = 0;
-      mp /= 2;
-    }  
-  }
-
-  if (free_flag==1) return ;
-
-  /* allocation of arrays */
-
-  Atom_Index_BC = (int**)malloc(sizeof(int*)*(nl+1));
-  for (n=0; n<(nl+1); n++){
-    Atom_Index_BC[n] = (int*)malloc(sizeof(int)*(atomnum+1));
-    for (i=0; i<(atomnum+1); i++){
-      Atom_Index_BC[n][i] = i;
+      shape.entries += rows*cols;
     }
   }
-
-  Atom_SindB = (int**)malloc(sizeof(int*)*(nl+1));
-  mp = mpmax;
-  for (n=0; n<(nl+1); n++){
-    Atom_SindB[n] = (int*)malloc(sizeof(int)*mp);
-    for (m=0; m<mp; m++) Atom_SindB[n][m] = 0;
-    mp /= 2;
-  }  
-
-  Atom_EindB = (int**)malloc(sizeof(int*)*(nl+1));
-  mp = mpmax;
-  for (n=0; n<(nl+1); n++){
-    Atom_EindB[n] = (int*)malloc(sizeof(int)*mp);
-    for (m=0; m<mp; m++) Atom_EindB[n][m] = 0;
-    mp /= 2;
-  }  
-
-  Atom_SindC = (int**)malloc(sizeof(int*)*nl);
-  mp = mpmax/2;
-  for (n=0; n<nl; n++){
-    Atom_SindC[n] = (int*)malloc(sizeof(int)*mp);
-    for (m=0; m<mp; m++) Atom_SindC[n][m] = 0;
-    mp /= 2;
-  }  
-
-  Atom_EindC = (int**)malloc(sizeof(int*)*nl);
-  mp = mpmax/2;
-  for (n=0; n<nl; n++){
-    Atom_EindC[n] = (int*)malloc(sizeof(int)*mp);
-    for (m=0; m<mp; m++) Atom_EindC[n][m] = 0;
-    mp /= 2;
-  }  
-
-  Cell_Gxyz2 = (double**)malloc(sizeof(double*)*4);
-  for (k=0; k<4; k++){
-    Cell_Gxyz2[k] = (double*)malloc(sizeof(double)*(atomnum+1)); 
+  char error[192];
+  double start,stop;
+  MPI_Barrier(comm);
+  dtime(&start);
+  if (!openmx_core_cluster2_run(shape,solve_cluster2,&job,error,sizeof(error))) {
+    cluster2_abort(comm,job.error[0] ? job.error : error);
+    return 0.0;
   }
+  MPI_Barrier(comm);
+  dtime(&stop);
+  return stop-start;
+}
 
-  OG2G = (int**)malloc(sizeof(int*)*4);
-  for (k=0; k<4; k++){
-    OG2G[k] = (int*)malloc(sizeof(int)*(atomnum+1)); 
-  }
-
-  G2OG = (int**)malloc(sizeof(int*)*4);
-  for (k=0; k<4; k++){
-    G2OG[k] = (int*)malloc(sizeof(int)*(atomnum+1)); 
-  }
-
-  OGmin = (int*)malloc(sizeof(int)*(atomnum+1)); 
-  OGmax = (int*)malloc(sizeof(int)*(atomnum+1)); 
-
-  NN_ncn = (int**)malloc(sizeof(int*)*(atomnum+1));
-  for (ct_AN=0; ct_AN<=atomnum; ct_AN++){
-    NN_ncn[ct_AN]  = (int*)malloc(sizeof(int)*((int)(Max_FSNAN*ScaleSize)+1));
-  }
-
-  NN_natn = (int**)malloc(sizeof(int*)*(atomnum+1));
-  for (ct_AN=0; ct_AN<=atomnum; ct_AN++){
-    NN_natn[ct_AN] = (int*)malloc(sizeof(int)*((int)(Max_FSNAN*ScaleSize)+1));
-  }
-
-  NN_FNAN = (int*)malloc(sizeof(int)*(atomnum+1));
-  MP2 = (int*)malloc(sizeof(int)*(atomnum+1));
+static int Nested_Dissection(OpenMXCluster2View *work, OpenMXCluster2Partition *part, void *args)
+{
+  const Cluster2Atoms *atoms=args;
+  int i,j,k,n,m,mp,i0,GA,Gc_AN,Anum,wanA,Latomnum,num0,numb,num1;
+  const int nl=work->depth, mpmax=work->divisions, Nmat=work->shape.order;
+  int (*Index_BC)[Nmat] = (int (*)[Nmat])work->permutation;
+  int (*SindB)[mpmax] = (int (*)[mpmax])work->first_b;
+  int (*EindB)[mpmax] = (int (*)[mpmax])work->last_b;
+  int (*SindC)[mpmax] = (int (*)[mpmax])work->first_c;
+  int (*EindC)[mpmax] = (int (*)[mpmax])work->last_c;
+  const int *MP=work->atom_offset;
+  const int stride=part->stride, width=part->width;
+  double (*Cell_Gxyz2)[stride]=(double (*)[stride])part->coordinates;
+  int (*OG2G)[stride]=(int (*)[stride])part->forward;
+  int (*G2OG)[stride]=(int (*)[stride])part->reverse;
+  int (*NN_natn)[width]=(int (*)[width])part->neighbors;
+  int (*NN_ncn)[width]=(int (*)[width])part->cells;
+  int *NN_FNAN=part->degree;
+  int (*Atom_Index_BC)[stride]=(int (*)[stride])part->order;
+  int (*Atom_SindB)[mpmax]=(int (*)[mpmax])part->first_b;
+  int (*Atom_EindB)[mpmax]=(int (*)[mpmax])part->last_b;
+  int (*Atom_SindC)[mpmax]=(int (*)[mpmax])part->first_c;
+  int (*Atom_EindC)[mpmax]=(int (*)[mpmax])part->last_c;
+  int *MP2=part->orbital;
 
   /**********************************************
-      perform a nested dissection by bisection 
+      perform a nested dissection by bisection
   **********************************************/
 
   Atom_SindB[nl][0] = 1;
-  Atom_EindB[nl][0] = atomnum;
+  Atom_EindB[nl][0] = work->shape.atoms;
 
   mp = 1;
 
@@ -401,53 +153,33 @@ static void Nested_Dissection(int free_flag, int Nmat, int *MP, int *Depth_Level
     /* m: child number */
 
     for (m=0; m<mp; m++){
-
-      /* construct the adjacency information */
-
-      for (i=Atom_SindB[n+1][m]; i<=Atom_EindB[n+1][m]; i++){
-
-        GA = Atom_Index_BC[n+1][i];
-        i0 = 0;
- 
-        for (j=0; j<=FNAN[GA]; j++){
- 
-          po = 0;
-          for (p=Atom_SindB[n+1][m]; p<=Atom_EindB[n+1][m]; p++){
-
-            if (natn[GA][j]==Atom_Index_BC[n+1][p]){
-
-              k1 = p - Atom_SindB[n+1][m] + 1; 
-              po = 1; 
-
-              break; 
-            } 
-	  } /* p */        
-
-          if (po==1){
-
-            NN_natn[i-Atom_SindB[n+1][m]+1][i0] = k1;
-            NN_ncn[i-Atom_SindB[n+1][m]+1][i0] = ncn[GA][j];
-            i0++;
-	  }
-
-        } /* j */
-
-        NN_FNAN[i-Atom_SindB[n+1][m]+1] = i0 - 1;
-
-        for (k=1; k<=3; k++){
-          Cell_Gxyz2[k][i-Atom_SindB[n+1][m]+1] = Cell_Gxyz[GA][k];
-	  OG2G[k][i-Atom_SindB[n+1][m]+1] = GA;
-	  G2OG[k][i-Atom_SindB[n+1][m]+1] = i-Atom_SindB[n+1][m]+1;
-	}       
-
-      } /* i */
-
-      Latomnum = Atom_EindB[n+1][m] - Atom_SindB[n+1][m] + 1;
-
-      if (0<Latomnum){ 
-        Bisection_System( Latomnum,Cell_Gxyz2,OG2G,G2OG,
-                          NN_FNAN,NN_natn,NN_ncn,
-                          OGmin,OGmax,&num0,&numb,&num1);
+      /* Map each atom to its one-based position in this block. Reset
+         just these entries before traversing the next block. */
+      const int first=Atom_SindB[n+1][m], last=Atom_EindB[n+1][m];
+      for (i=first; i<=last; ++i) part->local[Atom_Index_BC[n+1][i]]=i-first+1;
+      for (i=first; i<=last; ++i) {
+        GA=Atom_Index_BC[n+1][i];
+        int local=i-first+1;
+        i0=0;
+        for (j=0; j<=atoms->neighbor_count[GA]; ++j) {
+          const int neighbor=part->local[atoms->neighbors[GA][j]];
+          if (neighbor) {
+            NN_natn[local][i0]=neighbor;
+            NN_ncn[local][i0]=atoms->cells[GA][j];
+            ++i0;
+          }
+        }
+        NN_FNAN[local]=i0-1;
+        for (k=1; k<=3; ++k) {
+          Cell_Gxyz2[k][local]=atoms->positions[GA][k];
+          OG2G[k][local]=GA;
+          G2OG[k][local]=local;
+        }
+      }
+      for (i=first; i<=last; ++i) part->local[Atom_Index_BC[n+1][i]]=0;
+      Latomnum=last-first+1;
+      if (Latomnum>0) {
+        if (!Bisection_System(Latomnum,atoms,part,&num0,&numb,&num1)) return 0;
       }
       else {
         num0 = 0;
@@ -510,55 +242,19 @@ static void Nested_Dissection(int free_flag, int Nmat, int *MP, int *Depth_Level
     mp /= 2;
   }  
 
-  /* printing Atom_Index_BC for debugging */
-
-  /*
-  printf("\n\n");
-  printf("nl=%2d mpmax=%2d\n",nl,mpmax);
-
-  mp = mpmax;
-  for (n=0; n<(nl+1); n++){
-
-    for (m=0; m<mp; m++){
-      for (i=Atom_SindB[n][m]; i<=Atom_EindB[n][m]; i++){
-        printf("B n=%2d m=%2d i=%2d Atom_Index_BC=%2d\n",n,m,i,Atom_Index_BC[n][i]);
-      }
-    }
-
-    mp /= 2;
-  }
-
-  mp = mpmax/2;
-  for (n=0; n<nl; n++){
-
-    for (m=0; m<mp; m++){
-      for (i=Atom_SindC[n][m]; i<=Atom_EindC[n][m]; i++){
-        printf("C n=%2d m=%2d i=%2d Atom_Index_BC=%2d\n",n,m,i,Atom_Index_BC[n][i]);
-      }
-    }
-
-    mp /= 2;
-  }
-  */
-
   /*************************************************************
              construct Index_BC using Atom_Index_BC 
   *************************************************************/
-
-  /* set up Depth_Level and Number_Division */
-
-  *Depth_Level = nl;
-  *Number_Division = mpmax;
 
   /* set up MP2 where MP2[i=ordered index for atom] 
      gives an ordered index for orbital. */
 
   Anum = 1;
-  for (i=1; i<=atomnum; i++){
+  for (i=1; i<=work->shape.atoms; i++){
     Gc_AN = Atom_Index_BC[nl][i];
     MP2[i] = Anum;
-    wanA = WhatSpecies[Gc_AN];
-    Anum += Spe_Total_CNO[wanA];
+    wanA = atoms->species[Gc_AN];
+    Anum += atoms->orbitals[wanA];
   }
 
   /* Index_BC for B */
@@ -572,16 +268,16 @@ static void Nested_Dissection(int free_flag, int Nmat, int *MP, int *Depth_Level
 
       i = Atom_EindB[n][m]; 
       Gc_AN = Atom_Index_BC[n][i];
-      wanA = WhatSpecies[Gc_AN];
-      EindB[n][m] = MP2[i] + Spe_Total_CNO[wanA]-2;
+      wanA = atoms->species[Gc_AN];
+      EindB[n][m] = MP2[i] + atoms->orbitals[wanA]-2;
 
       for (i=Atom_SindB[n][m]; i<=Atom_EindB[n][m]; i++){
 
         Gc_AN = Atom_Index_BC[n][i];
-        wanA = WhatSpecies[Gc_AN];
+        wanA = atoms->species[Gc_AN];
         i0 = MP2[i];
 
-        for (j=MP[Gc_AN]; j<(MP[Gc_AN]+Spe_Total_CNO[wanA]); j++){
+        for (j=MP[Gc_AN]; j<(MP[Gc_AN]+atoms->orbitals[wanA]); j++){
           Index_BC[n][i0-1] = j-1; 
           i0++;
 	}
@@ -602,16 +298,16 @@ static void Nested_Dissection(int free_flag, int Nmat, int *MP, int *Depth_Level
 
       i = Atom_EindC[n][m]; 
       Gc_AN = Atom_Index_BC[n][i];
-      wanA = WhatSpecies[Gc_AN];
-      EindC[n][m] = MP2[i] + Spe_Total_CNO[wanA]-2;
+      wanA = atoms->species[Gc_AN];
+      EindC[n][m] = MP2[i] + atoms->orbitals[wanA]-2;
 
       for (i=Atom_SindC[n][m]; i<=Atom_EindC[n][m]; i++){
 
         Gc_AN = Atom_Index_BC[n][i];
-        wanA = WhatSpecies[Gc_AN];
+        wanA = atoms->species[Gc_AN];
         i0 = MP2[i];
 
-        for (j=MP[Gc_AN]; j<(MP[Gc_AN]+Spe_Total_CNO[wanA]); j++){
+        for (j=MP[Gc_AN]; j<(MP[Gc_AN]+atoms->orbitals[wanA]); j++){
           Index_BC[n][i0-1] = j-1; 
           i0++;
 	}
@@ -620,205 +316,28 @@ static void Nested_Dissection(int free_flag, int Nmat, int *MP, int *Depth_Level
 
     mp /= 2;
   }
-
-
-  /* printing Index_BC for debugging */
-
-  /*
-  printf("\n\n");
-  printf("nl=%2d mpmax=%2d\n",nl,mpmax);
-
-  mp = mpmax;
-  for (n=0; n<(nl+1); n++){
-
-    for (m=0; m<mp; m++){
-      for (i=SindB[n][m]; i<=EindB[n][m]; i++){
-        printf("B n=%2d m=%2d i=%2d Index_BC=%2d\n",n,m,i,Index_BC[n][i]);
-      }
-    }
-
-    mp /= 2;
-  }
-
-  mp = mpmax/2;
-  for (n=0; n<nl; n++){
-
-    for (m=0; m<mp; m++){
-      for (i=SindC[n][m]; i<=EindC[n][m]; i++){
-        printf("C n=%2d m=%2d i=%2d Index_BC=%2d\n",n,m,i,Index_BC[n][i]);
-      }
-    }
-
-    mp /= 2;
-  }
-  */
-
-
-  /* printing structures */
-
-  /*
-  {
-
-    int n3;
-    char NameC[100][100];
-
-    n3 = nl-6;  
-
-  sprintf(NameC[0],"He");
-  sprintf(NameC[1],"Li");
-  sprintf(NameC[2],"Be");
-  sprintf(NameC[3],"B");
-  sprintf(NameC[4],"C");
-  sprintf(NameC[5],"N");
-  sprintf(NameC[6],"F");
-  sprintf(NameC[7],"Ne");
-  sprintf(NameC[8],"Na");
-  sprintf(NameC[9],"Mg");
-  sprintf(NameC[10],"Al");
-  sprintf(NameC[11],"Si");
-  sprintf(NameC[12],"P");
-  sprintf(NameC[13],"S");
-  sprintf(NameC[14],"Cl");
-  sprintf(NameC[15],"Ar");
-  sprintf(NameC[16],"K");
-
-  printf("%2d\n\n",atomnum);
-
-  mp = mpmax;
-  for (n=0; n<(nl+1); n++){
-
-    for (m=0; m<mp; m++){
-
-      if (n==n3){ 
-	for (i=SindB[n][m]; i<=EindB[n][m]; i++){
-
-          j = Index_BC[n][i] + 1;
-          printf("H  %12.7f %12.7f %12.7f   0.0 0.0 0.0\n",
-                  Gxyz[j][1]*BohrR,Gxyz[j][2]*BohrR,Gxyz[j][3]*BohrR);
-	}
-      }
-
-    }
-
-    mp /= 2;
-  }
-
-  mp = mpmax/2;
-  for (n=0; n<nl; n++){
-
-    for (m=0; m<mp; m++){
-
-      if (n3<=n){ 
-	for (i=SindC[n][m]; i<=EindC[n][m]; i++){
-
-          j = Index_BC[n][i] + 1;
-                
-          printf("%s %12.7f %12.7f %12.7f   0.0 0.0 0.0\n",
-                  NameC[n],Gxyz[j][1]*BohrR,Gxyz[j][2]*BohrR,Gxyz[j][3]*BohrR);
-
-
-
-	}
-      }
-
-    }
-
-    mp /= 2;
-  }
-
-  }
-  MPI_Finalize();
-  exit(0);
-  */
-
-  /* freeing of arrays */
-
-  free(MP2);
-  free(NN_FNAN);
-
-  for (ct_AN=0; ct_AN<=atomnum; ct_AN++){
-    free(NN_natn[ct_AN]);
-  }
-  free(NN_natn);
-
-  for (ct_AN=0; ct_AN<=atomnum; ct_AN++){
-    free(NN_ncn[ct_AN]);
-  }
-  free(NN_ncn);
-
-  free(OGmax);
-  free(OGmin);
-
-  for (k=0; k<4; k++){
-    free(G2OG[k]);
-  }
-  free(G2OG);
-
-  for (k=0; k<4; k++){
-    free(OG2G[k]);
-  }
-  free(OG2G);
-
-  for (k=0; k<4; k++){
-    free(Cell_Gxyz2[k]);
-  }
-  free(Cell_Gxyz2);
-
-  for (n=0; n<nl; n++){
-    free(Atom_EindC[n]);
-  }  
-  free(Atom_EindC);
-
-  for (n=0; n<nl; n++){
-    free(Atom_SindC[n]);
-  }  
-  free(Atom_SindC);
-
-  for (n=0; n<(nl+1); n++){
-    free(Atom_EindB[n]);
-  }  
-  free(Atom_EindB);
-
-  for (n=0; n<(nl+1); n++){
-    free(Atom_SindB[n]);
-  }  
-  free(Atom_SindB);
-
-  for (n=0; n<(nl+1); n++){
-    free(Atom_Index_BC[n]);
-  }
-  free(Atom_Index_BC);
+  return 1;
 }
 
-
-
-
-
-
-
-static void Bisection_System(
-    int Latomnum, 
-    double **Cell_Gxyz2, 
-    int **OG2G, 
-    int **G2OG, 
-    int *NN_FNAN,
-    int **NN_natn,
-    int **NN_ncn, 
-    int *OGmin,
-    int *OGmax, 
-    int *num0, 
-    int *numb,
-    int *num1)
+static int Bisection_System(int Latomnum, const Cluster2Atoms *atoms, OpenMXCluster2Partition *part,
+                             int *num0, int *numb, int *num1)
 {
-  int i,k,AN0,AN1,AN2,Gc_AN,h_AN,Gh_AN;
-  int nmin,nmax,l,n,Rn,OGh_AN;
+  const int stride=part->stride, width=part->width;
+  double (*Cell_Gxyz2)[stride]=(double (*)[stride])part->coordinates;
+  int (*OG2G)[stride]=(int (*)[stride])part->forward;
+  int (*G2OG)[stride]=(int (*)[stride])part->reverse;
+  int (*NN_natn)[width]=(int (*)[width])part->neighbors;
+  int (*NN_ncn)[width]=(int (*)[width])part->cells;
+  int *NN_FNAN=part->degree;
+  int *OGmin=part->minimum, *OGmax=part->maximum, *longtail_flag=part->long_tail;
+  int i,k,AN0,AN1,AN2,h_AN;
+  int nmin,nmax,l,n,Rn;
   int FNAN_min,OG_max,OG_min,po;
-  int OG_min0,OG_max0,diff_n,nmin0,nmax0;
+  int OG_min0,diff_n,nmin0,nmax0;
   int abc_n0[4],abc_nb[4],abc_n1[4];
-  int abc_OG_max[4],abc_OG_min[4];
+  int abc_OG_min[4];
   int abc_nmax[4],abc_nmin[4],abc_mag[4];
   int n0,n1,nb,n00,nb0,n10,k0,wanA;
-  int *longtail_flag;
   double rcut,max_rcut,min_rcut;
 
   /***************************************************************
@@ -826,7 +345,6 @@ static void Bisection_System(
        where we let the eliminated atoms be in the C region.
   ***************************************************************/
 
-  longtail_flag = (int*)malloc(sizeof(int)*(Latomnum+1));
   for (i=0; i<(Latomnum+1); i++) longtail_flag[i] = 0;
 
   max_rcut = -100000.0;
@@ -835,8 +353,8 @@ static void Bisection_System(
   for (AN0=1; AN0<=Latomnum; AN0++){
 
     AN1 = OG2G[1][AN0];
-    wanA = WhatSpecies[AN1];
-    rcut = Spe_Atom_Cut1[wanA];
+    wanA = atoms->species[AN1];
+    rcut = atoms->cutoff[wanA];
 
     if (max_rcut<rcut) max_rcut = rcut;
     if (rcut<min_rcut) min_rcut = rcut;
@@ -847,8 +365,8 @@ static void Bisection_System(
     for (AN0=1; AN0<=Latomnum; AN0++){
 
       AN1 = OG2G[1][AN0];
-      wanA = WhatSpecies[AN1];
-      rcut = Spe_Atom_Cut1[wanA];
+      wanA = atoms->species[AN1];
+      rcut = atoms->cutoff[wanA];
 
       if ( 1.5<=(rcut/min_rcut) ){
         longtail_flag[AN0] = 1;                 
@@ -900,7 +418,7 @@ static void Bisection_System(
 
 	  AN2 = NN_natn[AN1][h_AN];
 	  Rn = NN_ncn[AN1][h_AN];
-	  l = atv_ijk[Rn][k];
+	  l = atoms->translations[Rn][k];
 
 	  n = (G2OG[0][AN2]-1) + Latomnum*l;
 
@@ -947,7 +465,7 @@ static void Bisection_System(
     nmax = OGmax[OG_min];
     diff_n = 1000000;
     OG_min0 = OG_min;
-    OG_max0 = OG_max;
+
     nmin0 = nmin;
     nmax0 = nmax;
 
@@ -1023,7 +541,7 @@ static void Bisection_System(
 
 	diff_n = abs(n1-n0);
 	OG_min0 = OG_min;
-	OG_max0 = OG_max;
+
 	nmin0 = nmin;
 	nmax0 = nmax;
 	n00 = n0;
@@ -1051,7 +569,6 @@ static void Bisection_System(
 
     } while (po==0);
 
-    abc_OG_max[k] = OG_max0;
     abc_OG_min[k] = OG_min0;
     abc_nmax[k] = nmax0;
     abc_nmin[k] = nmin0;
@@ -1163,105 +680,80 @@ static void Bisection_System(
     }
   }
 
-  if ( (n-1)!=Latomnum ){
-    printf("Could not bisect\n");
-
-    MPI_Finalize();
-    exit(1);
-  }
-
-  /* set n0, nb, n1, and OG2G[0] */
-
-  n0 = abc_n0[k0];
-  nb = abc_nb[k0];
-  n1 = abc_n1[k0];
+  if (n-1!=Latomnum) return 0;
 
   for (n=1; n<=Latomnum; n++){
     OG2G[0][n] = G2OG[0][n];
   }
 
-  /* print OG2G for debugging */
-
-  /*
-  for (n=1; n<=n0; n++){
-    printf("n0: n=%2d OG2G=%2d\n",n,OG2G[0][n]);
-  }
-
-  for (n=n0+1; n<=n0+nb; n++){
-    printf("nb: n=%2d OG2G=%2d\n",n,OG2G[0][n]);
-  }
-
-  for (n=n0+nb+1; n<=n0+nb+n1; n++){
-    printf("n1: n=%2d OG2G=%2d\n",n,OG2G[0][n]);
-  }
-  */
-
   *num0 = abc_n0[k0];
   *numb = abc_nb[k0];
   *num1 = abc_n1[k0];
-
-  free(longtail_flag);
+  return 1;
 }
 
+/* Keep the original CSC slot with the local block index. This lets the
+   inverse scatter directly into the transposed slot, even for images. */
+typedef struct { int local, slot; } BlockIndex;
+typedef enum { DENSITY_CONTOUR, ENERGY_CONTOUR, RETARDED } PoleMode;
+typedef struct {
+  MPI_Comm comm;
+  int rank, size, first, stride, jobs;
+  double beta;
+} PoleGroup;
 
-
-
-
-
-static void OND_Solver(
-  char *mode, 
-  int myid,
-  int numprocs,
-  int myid2,
-  int numprocs2,
-  int Nloop1,
-  MPI_Comm MPI_Comm,
-  int spin,
-  int Epoint,
-  double Real_Ene,
-  int Nmat,
-  int *NZE,
-  int *PZE,
-  int nl, 
-  int mpmax,
-  double Trial_ChemP,
-  double **Hall,
-  double *Sall,
-  double **DMall,
-  double **WRG,
-  int *conv_index_row,
-  int *conv_index_col,
-  int **conv_ind2,
-  int TNZE)
+static void OND_Solver(const OpenMXCluster2View *work, const PoleGroup *group,
+    const OpenMXScfPole *contour, PoleMode mode, int myid, int spin, int Epoint,
+    double Trial_ChemP, double Real_Ene, double complex *Tx)
 {
-  int po,TNZE2,TNZE3,col,row;
-  int i,j,k,j1,k1,l,p,q;
-  double complex *Tx;
-  int *Ti,*Tp,*Tp0;
-  double tol,sum;
+  const int nl=work->depth, mpmax=work->divisions, Nmat=work->shape.order;
+  int (*Index_BC)[Nmat] = (int (*)[Nmat])work->permutation;
+  int (*SindB)[mpmax] = (int (*)[mpmax])work->first_b;
+  int (*EindB)[mpmax] = (int (*)[mpmax])work->last_b;
+  int (*SindC)[mpmax] = (int (*)[mpmax])work->first_c;
+  int (*EindC)[mpmax] = (int (*)[mpmax])work->last_c;
+  const int myid2=group->rank, numprocs2=group->size, TNZE=work->shape.entries;
+  MPI_Comm MPI_Comm=group->comm;
+  const int *invp=work->inverse, *Ti=work->rows, *Tp=work->column_offsets;
+  const double *Hall=work->h+(size_t)spin*TNZE, *Sall=work->s;
+  double *DMall=work->dm+(size_t)spin*TNZE;
+  double *WRG=work->wrg+(size_t)spin*work->shape.poles;
+  int ***Bnum[2],***Cnum,**Anum;
+  BlockIndex ****Bi[2],****Ci,***Ai;
+  double complex ****Bx[2];
+  double complex ****Cx;
+  double complex ****IBx[2];
+  double complex ****ICx;
+  double complex ***Ax;
+  double complex ***IAx;
+  dcomplex *IA0,***IS;
+  double **IA;
+  dcomplex ***Lvec[2];
+  double complex **Vvec,**Vvec2;
+  double complex **Q0,**Q1;
+  double *VvecTmp,*ISTmp;
+  int i,j,k,j1,k1,l;
+  double sum;
   double stime,etime;
   double stime1,etime1;
   double stime2,etime2;
   double complex alpha,weight;
-  double complex ctmp,ctmp3;
   double av_num;
-  int io,jo,jo_min,n;
+  int n;
   int m0,m1,m2,m3,m4,m5;
-  int n0,n1,n2,mp0,nsr;
+  int n1,n2,mp0,nsr;
   int nb0,nb1,nc,k2,kk;
   int mp,mm,numa;
   int m,i1,i2,j2,i3,j3,nsa,nsc,nsc2,nsb;
   int max_nsc,max_nsb,max_nsa;
-  dcomplex dcsum0,dcsum1,dcsum2,dcsum3,dcsum4;
-  double complex csum2,csum3,csum4;
-  double time1a,time1a2,time1a1,time1a0,time1b,time1c,time1d;
+  dcomplex dcsum0;
+  double time1a,time1b,time1c,time1d;
   double time1,time2,time3,time4,time5,time6,time41,time42;
   double time31,time32,time33,time34;
   double time51,time52,time53,time54,time55;
   double numop1,numop2,numop0;
-  dcomplex al,be;
   /* for OpenMP */
-  int OMPID,Nthrds,Nprocs;
+  int OMPID,Nthrds;
   /* for MPI */
   int ID,*is1,*ie1,*Row2ID,tag=999;
   int size0,size1,k0;
@@ -1273,19 +765,11 @@ static void OND_Solver(
   request_send = malloc(sizeof(MPI_Request)*numprocs2);
   request_recv = malloc(sizeof(MPI_Request)*numprocs2);
 
-  al.r = 1.0;
-  al.i = 0.0;
-  be.r = 0.0;
-  be.i = 0.0;
-
   numop1 = 0.0;
   numop2 = 0.0;
 
   time1 = 0.0;
   time1a= 0.0;
-  time1a0= 0.0;
-  time1a1= 0.0;
-  time1a2= 0.0;
   time1b= 0.0;
   time1c= 0.0;
   time1d= 0.0;
@@ -1311,120 +795,21 @@ static void OND_Solver(
 
   /* set alpha and weight */
 
-  if (strcasecmp(mode,"contour")==0){  
-
-    if (ON2_method[Epoint]==1){ /* poles */
-      alpha  = Trial_ChemP + I*(ON2_zp[Epoint].i/Beta);
-      weight = -2.0*ON2_Rp[Epoint].r/Beta;
-    }
-    else if (ON2_method[Epoint]==2){ /* zeroth moment */
-      alpha  = ON2_zp[Epoint].r + I*ON2_zp[Epoint].i;
-      weight = I*ON2_Rp[Epoint].i;
-    }
-  }
-
-  else if (strcasecmp(mode,"retarded")==0){  
-    alpha  = Real_Ene + 0.01/eV2Hartree*I;
+  if (mode==RETARDED){
+    alpha = Real_Ene + 0.01/eV2Hartree*I;
     weight = I;
   }
-
-  else if (strcasecmp(mode,"force")==0){  
-
-    if (ON2_method_f[Epoint]==1){ /* poles */
-      alpha  = Trial_ChemP + I*(ON2_zp_f[Epoint].i/Beta);
-      weight = -2.0*ON2_Rp_f[Epoint].r/Beta*alpha;
-    }
-    else if (ON2_method_f[Epoint]==2){ /* zeroth and 1st order moments */
-      alpha  = ON2_zp_f[Epoint].r + I*ON2_zp_f[Epoint].i;
-      weight = ON2_Rp_f[Epoint].r + I*ON2_Rp_f[Epoint].i;
-    }
+  else {
+    const OpenMXScfPoint point = openmx_scf_point(contour[Epoint],Trial_ChemP,group->beta,
+                                                  mode==ENERGY_CONTOUR);
+    alpha = point.alpha.r + I*point.alpha.i;
+    weight = point.weight.r + I*point.weight.i;
   }
 
-  /***********************************************************
-      construct the A-matrix of which form is defined in 
-      CSparse as "compressed-column form".
-  ***********************************************************/
-
-  Tp  = (int*)malloc(sizeof(int)*(Nmat+1));
-  Tp0 = (int*)malloc(sizeof(int)*(Nmat+1));
-
-  if ( 1<measure_time ){
-    printf("myid=%2d Epoint =%2d %10.5f %10.5f\n",myid,Epoint,Trial_ChemP,cimag(alpha) );fflush(stdout);
-  }
-
-  dtime(&stime2);
-
-  for (i=0; i<TNZE; i++){
-    row = conv_index_row[i];                /* row index    */
-    col = conv_index_col[i];                /* column index */
-    conv_ind2[row][col] = 1;
-  }
-
-  dtime(&etime2);
-  time1a0 = etime2 - stime2;
-  
-  dtime(&stime2);
-  
-  for (j=0; j<Nmat; j++) Tp0[j] = 0;   
-
-  for (i=0; i<TNZE; i++){
-  
-    row = conv_index_row[i];                /* row index    */
-    col = conv_index_col[i];                /* column index */
-
-    if (conv_ind2[row][col]==1){
-      conv_ind2[row][col] = -(Tp0[col]+1);      
-      Tp0[col]++;
-    }
-  }
-
-  Tp[0] = 0;
-  for (j=1; j<=Nmat; j++){    /* j: col */
-    Tp[j] = Tp[j-1] + Tp0[j-1];    
-  }
-  TNZE2 = Tp[Nmat];
-  
-  for (i=0; i<TNZE; i++){
-  
-    row = conv_index_row[i];                /* row index    */
-    col = conv_index_col[i];                /* column index */
-  
-    if (conv_ind2[row][col]<0){
-      conv_ind2[row][col] = -conv_ind2[row][col] - 1 + Tp[col];  
-    }
-  }
-
-  Tx = (double complex*)malloc(sizeof(double complex)*TNZE2);
-  Ti = (int*)malloc(sizeof(int)*TNZE2);
-  for (i=0; i<TNZE2; i++) Tx[i] = 0.0;
-
-  dtime(&etime2);
-  time1a1 = etime2 - stime2;
-
-  dtime(&stime2);
-
-  for (i=0; i<TNZE; i++){
-
-    row = conv_index_row[i];                /* row index    */
-    col = conv_index_col[i];                /* column index */
-
-    k = conv_ind2[row][col]; 
-
-    Ti[k] = row;                                 /* row index    */    
-    Tx[k] += (alpha*Sall[i] - Hall[spin][i]);    /* value        */    
-  }
-
-  dtime(&etime2);
-  time1a2 = etime2 - stime2;
-
-  /* make invp */
-
-  invp = (int*)malloc(sizeof(int)*Nmat);
-
-  for (i=0; i<Nmat; i++){
-    j = Index_BC[nl][i];
-    invp[j] = i;
-  }
+  /* Only the values change between poles and chemical-potential trials. */
+  for (i=0; i<Tp[Nmat]; ++i) Tx[i]=0.0;
+  for (i=0; i<TNZE; ++i)
+    Tx[work->slots[i]] += alpha*Sall[i] - Hall[i];
 
   dtime(&etime1);
   time1a = etime1 - stime1;
@@ -1438,9 +823,9 @@ static void OND_Solver(
   Bnum[0] = (int***)malloc(sizeof(int**)*nl);
   Bnum[1] = (int***)malloc(sizeof(int**)*nl);
   Cnum  = (int***)malloc(sizeof(int**)*nl);
-  Bi[0] = (int****)malloc(sizeof(int***)*nl);
-  Bi[1] = (int****)malloc(sizeof(int***)*nl);
-  Ci  = (int****)malloc(sizeof(int***)*nl);
+  Bi[0] = (BlockIndex****)malloc(sizeof(BlockIndex***)*nl);
+  Bi[1] = (BlockIndex****)malloc(sizeof(BlockIndex***)*nl);
+  Ci  = (BlockIndex****)malloc(sizeof(BlockIndex***)*nl);
 
   Bx[0] = (double complex****)malloc(sizeof(double complex***)*nl);
   Bx[1] = (double complex****)malloc(sizeof(double complex***)*nl);
@@ -1458,9 +843,9 @@ static void OND_Solver(
     Bnum[1][n] = (int**)malloc(sizeof(int*)*mp);
     Cnum[n]  = (int**)malloc(sizeof(int*)*mp);
 
-    Bi[0][n] = (int***)malloc(sizeof(int**)*mp);
-    Bi[1][n] = (int***)malloc(sizeof(int**)*mp);
-    Ci[n]  = (int***)malloc(sizeof(int**)*mp);
+    Bi[0][n] = (BlockIndex***)malloc(sizeof(BlockIndex**)*mp);
+    Bi[1][n] = (BlockIndex***)malloc(sizeof(BlockIndex**)*mp);
+    Ci[n]  = (BlockIndex***)malloc(sizeof(BlockIndex**)*mp);
 
     Bx[0][n] = (double complex***)malloc(sizeof(double complex**)*mp);
     Bx[1][n] = (double complex***)malloc(sizeof(double complex**)*mp);
@@ -1476,9 +861,9 @@ static void OND_Solver(
       Bnum[1][n][m] = (int*)malloc(sizeof(int)*(EindC[n][m]-SindC[n][m]+1));
       Cnum[n][m]  = (int*)malloc(sizeof(int)*(EindC[n][m]-SindC[n][m]+1));
 
-      Bi[0][n][m] = (int**)malloc(sizeof(int*)*(EindC[n][m]-SindC[n][m]+1));
-      Bi[1][n][m] = (int**)malloc(sizeof(int*)*(EindC[n][m]-SindC[n][m]+1));
-      Ci[n][m]  = (int**)malloc(sizeof(int*)*(EindC[n][m]-SindC[n][m]+1));
+      Bi[0][n][m] = (BlockIndex**)malloc(sizeof(BlockIndex*)*(EindC[n][m]-SindC[n][m]+1));
+      Bi[1][n][m] = (BlockIndex**)malloc(sizeof(BlockIndex*)*(EindC[n][m]-SindC[n][m]+1));
+      Ci[n][m]  = (BlockIndex**)malloc(sizeof(BlockIndex*)*(EindC[n][m]-SindC[n][m]+1));
 
       Bx[0][n][m] = (double complex**)malloc(sizeof(double complex*)*(EindC[n][m]-SindC[n][m]+1));
       Bx[1][n][m] = (double complex**)malloc(sizeof(double complex*)*(EindC[n][m]-SindC[n][m]+1));
@@ -1509,9 +894,9 @@ static void OND_Solver(
         Bnum[1][n][m][i-SindC[n][m]] = nb1;
         Cnum[n][m][i-SindC[n][m]] = nc;
 
-        Bi[0][n][m][i-SindC[n][m]] = (int*)malloc(sizeof(int)*nb0);
-        Bi[1][n][m][i-SindC[n][m]] = (int*)malloc(sizeof(int)*nb1);
-        Ci[n][m][i-SindC[n][m]] = (int*)malloc(sizeof(int)*nc);
+        Bi[0][n][m][i-SindC[n][m]] = (BlockIndex*)malloc(sizeof(BlockIndex)*nb0);
+        Bi[1][n][m][i-SindC[n][m]] = (BlockIndex*)malloc(sizeof(BlockIndex)*nb1);
+        Ci[n][m][i-SindC[n][m]] = (BlockIndex*)malloc(sizeof(BlockIndex)*nc);
 
         Bx[0][n][m][i-SindC[n][m]] = (double complex*)malloc(sizeof(double complex)*nb0);
         Bx[1][n][m][i-SindC[n][m]] = (double complex*)malloc(sizeof(double complex)*nb1);
@@ -1536,7 +921,7 @@ static void OND_Solver(
 
           if      ( SindB[n][2*m]<=j1 && j1<=EindB[n][2*m] ){
 
-            Bi[0][n][m][i2][nb0] = j1 - SindB[n][2*m];
+            Bi[0][n][m][i2][nb0] = (BlockIndex){j1 - SindB[n][2*m],j};
             Bx[0][n][m][i2][nb0] = Tx[j];
 
             nb0++;
@@ -1544,14 +929,14 @@ static void OND_Solver(
 
           else if ( SindB[n][2*m+1]<=j1 && j1<=EindB[n][2*m+1] ){
 
-            Bi[1][n][m][i2][nb1] = j1 - SindB[n][2*m+1];
+            Bi[1][n][m][i2][nb1] = (BlockIndex){j1 - SindB[n][2*m+1],j};
             Bx[1][n][m][i2][nb1] = Tx[j];
 
             nb1++;
 	  }
           else if ( SindC[n][m]<=j1 && j1<=EindC[n][m] ){
 
-            Ci[n][m][i2][nc] = j1 - SindC[n][m];
+            Ci[n][m][i2][nc] = (BlockIndex){j1 - SindC[n][m],j};
             Cx[n][m][i2][nc] = Tx[j];
 
             nc++;
@@ -1573,7 +958,7 @@ static void OND_Solver(
   ***********************************************************/
 
   Anum = (int**)malloc(sizeof(int*)*mpmax);
-  Ai = (int***)malloc(sizeof(int**)*mpmax);
+  Ai = (BlockIndex***)malloc(sizeof(BlockIndex**)*mpmax);
   Ax = (double complex***)malloc(sizeof(double complex**)*mpmax);
   IAx = (double complex***)malloc(sizeof(double complex**)*mpmax);
 
@@ -1582,7 +967,7 @@ static void OND_Solver(
     nsa = EindB[0][m] - SindB[0][m] + 1;
 
     Anum[m] = (int*)malloc(sizeof(int)*nsa);
-    Ai[m] = (int**)malloc(sizeof(int*)*nsa);
+    Ai[m] = (BlockIndex**)malloc(sizeof(BlockIndex*)*nsa);
     Ax[m] = (double complex**)malloc(sizeof(double complex*)*nsa);
     IAx[m] = (double complex**)malloc(sizeof(double complex*)*nsa);
 
@@ -1599,7 +984,7 @@ static void OND_Solver(
 
       Anum[m][i2] = numa;
 
-      Ai[m][i2] = (int*)malloc(sizeof(int)*numa);
+      Ai[m][i2] = (BlockIndex*)malloc(sizeof(BlockIndex)*numa);
       Ax[m][i2] = (double complex*)malloc(sizeof(double complex)*numa);
       IAx[m][i2] = (double complex*)malloc(sizeof(double complex)*numa);
       for (k=0; k<numa; k++) IAx[m][i2][k] = 0.0;
@@ -1612,7 +997,7 @@ static void OND_Solver(
 
 	if ( SindB[0][m]<=j1 && j1<=EindB[0][m] ){
 
-          Ai[m][i2][numa] = j1 - SindB[0][m];
+          Ai[m][i2][numa] = (BlockIndex){j1 - SindB[0][m],j};
           Ax[m][i2][numa] = Tx[j];
 
           numa++; 
@@ -1657,7 +1042,7 @@ static void OND_Solver(
 
     for (i=0; i<nsa; i++){
       for (j=0; j<Anum[m][i]; j++){
-        j2 = Ai[m][i][j];
+        j2 = Ai[m][i][j].local;
         IA0[nsa*j2+i].r = creal(Ax[m][i][j]); 
         IA0[nsa*j2+i].i = cimag(Ax[m][i][j]); 
       }
@@ -1681,7 +1066,7 @@ static void OND_Solver(
 
     for (i=0; i<(EindB[n][m]-SindB[n][m]+1); i++){
       for (j=0; j<Anum[m][i]; j++){
-        j2 = Ai[m][i][j];
+        j2 = Ai[m][i][j].local;
         IAx[m][i][j] = IA0[nsa*j2+i].r + I*IA0[nsa*j2+i].i;
       }
     }
@@ -1853,7 +1238,7 @@ static void OND_Solver(
 	  }
 	}
 
-#pragma omp parallel shared(myid2,is1,ie1,nsc,nsa,m4,n1,m3,Bnum,Bi,SindB,EindB,m,m0,IA,Bx,Vvec) private(OMPID,Nthrds,Nprocs,j,i,k,k1,k2)
+#pragma omp parallel shared(myid2,is1,ie1,nsc,nsa,m4,n1,m3,Bnum,Bi,SindB,EindB,m,m0,IA,Bx,Vvec) private(OMPID,Nthrds,j,i,k,k1,k2)
 	{
 
 	  double complex ctmp1,csum1;
@@ -1862,7 +1247,7 @@ static void OND_Solver(
 
 	  OMPID = omp_get_thread_num();
 	  Nthrds = omp_get_num_threads();
-	  Nprocs = omp_get_num_procs();
+
 
 	  for ( j=is1[myid2]+OMPID; j<=ie1[myid2]; j+=Nthrds ){
 
@@ -1872,7 +1257,7 @@ static void OND_Solver(
             
 	      for (k=0; k<Bnum[m4][n1][m3][j]; k++){
 
-		k1 = Bi[m4][n1][m3][j][k] + SindB[n1][2*m3+m4];
+		k1 = Bi[m4][n1][m3][j][k].local + SindB[n1][2*m3+m4];
 		k2 = k1 - SindB[0][2*m+m0];
 
 		if (SindB[0][2*m+m0]<=k1 && k1<=EindB[0][2*m+m0]){
@@ -1960,7 +1345,7 @@ static void OND_Solver(
                      calculation of Q 
           ***********************************/
 
-#pragma omp parallel shared(is1,ie1,myid2,nsr,Bnum,n1,n2,m1,mm,SindB,Bi,Bx,Vvec,IS,Q1,Q0,SindC,numop1) private(OMPID,Nthrds,Nprocs,j,i,k,k1,m5,l,m3,m4,numop0)
+#pragma omp parallel shared(is1,ie1,myid2,nsr,Bnum,n1,n2,m1,mm,SindB,Bi,Bx,Vvec,IS,Q1,Q0,SindC,numop1) private(OMPID,Nthrds,j,i,k,k1,m5,l,m3,m4,numop0)
 
           { 
 
@@ -1972,7 +1357,7 @@ static void OND_Solver(
 
   	    OMPID = omp_get_thread_num();
 	    Nthrds = omp_get_num_threads();
-	    Nprocs = omp_get_num_procs();
+
 
 	    for ( j=is1[myid2]+OMPID; j<=ie1[myid2]; j+=Nthrds ){
 
@@ -1983,7 +1368,7 @@ static void OND_Solver(
 		/* B_{even} V_{even} */
 
 		for (k=0; k<Bnum[0][n2][mm][i]; k++){
-		  k1 = SindB[n2][2*mm] + Bi[0][n2][mm][i][k];   
+		  k1 = SindB[n2][2*mm] + Bi[0][n2][mm][i][k].local;
 		  csum1 += Bx[0][n2][mm][i][k]*Vvec[j][k1]; 
 		}
 
@@ -1992,7 +1377,7 @@ static void OND_Solver(
 		/* B_{odd} V_{odd} */
 
 		for (k=0; k<Bnum[1][n2][mm][i]; k++){
-		  k1 = SindB[n2][2*mm+1] + Bi[1][n2][mm][i][k];
+		  k1 = SindB[n2][2*mm+1] + Bi[1][n2][mm][i][k].local;
 		  csum1 += Bx[1][n2][mm][i][k]*Vvec[j][k1]; 
 		}
 
@@ -2007,7 +1392,7 @@ static void OND_Solver(
 		m4 = (mm/(m5/2))%2;
 
 		for (k=0; k<Bnum[m4][n1][m3][j]; k++){
-		  k1 = Bi[m4][n1][m3][j][k] + SindB[n1][2*m3+m4] - SindC[n2][mm];
+		  k1 = Bi[m4][n1][m3][j][k].local + SindB[n1][2*m3+m4] - SindC[n2][mm];
 		  if (k1==i) csum1 -= Bx[m4][n1][m3][j][k]; 
 		}
 
@@ -2045,7 +1430,7 @@ static void OND_Solver(
           dtime(&stime1);
 
 #pragma omp parallel shared(is1,ie1,myid2,EindB,SindB,n2,mm,nsr,Lvec,Q1,Vvec,SindC,numop1) \
- private(OMPID,Nthrds,Nprocs,j,i,i2,k,i1,numop0)
+ private(OMPID,Nthrds,j,i,i2,k,i1,numop0)
 
           { 
 
@@ -2057,7 +1442,7 @@ static void OND_Solver(
 
   	    OMPID = omp_get_thread_num();
 	    Nthrds = omp_get_num_threads();
-	    Nprocs = omp_get_num_procs();
+
 
 	    for ( j=is1[myid2]+OMPID; j<=ie1[myid2]; j+=Nthrds ){
 
@@ -2144,7 +1529,7 @@ static void OND_Solver(
       for (i=0; i<nsc; i++){
 	for (j=0; j<Cnum[n1][m][i]; j++){
 
-	  j1 = Ci[n1][m][i][j];
+	  j1 = Ci[n1][m][i][j].local;
 
           if (is1[myid2]<=j1 && j1<=ie1[myid2]){ 
 
@@ -2158,7 +1543,7 @@ static void OND_Solver(
 
       dtime(&stime1);
 
-#pragma omp parallel shared(is1,ie1,myid2,nsc,Bnum,n1,m,SindB,Bi,Bx,Vvec,ISTmp) private(OMPID,Nthrds,Nprocs,j,i,k,k1)
+#pragma omp parallel shared(is1,ie1,myid2,nsc,Bnum,n1,m,SindB,Bi,Bx,Vvec,ISTmp) private(OMPID,Nthrds,j,i,k,k1)
 
       { 
 
@@ -2169,7 +1554,7 @@ static void OND_Solver(
 
 	OMPID = omp_get_thread_num();
 	Nthrds = omp_get_num_threads();
-	Nprocs = omp_get_num_procs();
+
 
 	for ( j=is1[myid2]+OMPID; j<=ie1[myid2]; j+=Nthrds ){
 
@@ -2181,7 +1566,7 @@ static void OND_Solver(
 
 	    for (k=0; k<Bnum[0][n1][m][i]; k++){
 
-	      k1 = SindB[n1][2*m] + Bi[0][n1][m][i][k];
+	      k1 = SindB[n1][2*m] + Bi[0][n1][m][i][k].local;
 	      csum1 += Bx[0][n1][m][i][k]*Vvec[j][k1];
 	    }
 
@@ -2189,7 +1574,7 @@ static void OND_Solver(
 
 	    for (k=0; k<Bnum[1][n1][m][i]; k++){
 
-	      k1 = SindB[n1][2*m+1] + Bi[1][n1][m][i][k];
+	      k1 = SindB[n1][2*m+1] + Bi[1][n1][m][i][k].local;
 	      csum1 += Bx[1][n1][m][i][k]*Vvec[j][k1];
 	    }
 
@@ -2355,7 +1740,7 @@ static void OND_Solver(
 
         dtime(&stime1);
 
-#pragma omp parallel shared(n1,m,EindB,SindB,Row2ID,myid2,nsc,IS,Lvec,Vvec2,numop2) private(OMPID,Nthrds,Nprocs,i,i2,j,j2,k,i3,j3,dcsum0,numop0)
+#pragma omp parallel shared(n1,m,EindB,SindB,Row2ID,myid2,nsc,IS,Lvec,Vvec2,numop2) private(OMPID,Nthrds,i,i2,j,j2,k,i3,j3,dcsum0,numop0)
         { 
 
           numop0 = 0.0;
@@ -2364,7 +1749,7 @@ static void OND_Solver(
 
   	  OMPID = omp_get_thread_num();
 	  Nthrds = omp_get_num_threads();
-	  Nprocs = omp_get_num_procs();
+
 
 	  for ( i=OMPID; i<(EindB[n1][2*m]-SindB[n1][2*m]+1); i+=Nthrds ){
 
@@ -2442,7 +1827,7 @@ static void OND_Solver(
 
 	  m3 = m2*m + m1;
 
-#pragma omp parallel shared(m2,m1,SindB,EindB,n2,m3,Row2ID,myid2,Anum,Ai,n1,m,EindC,SindC,Lvec,Vvec2,IAx) private(OMPID,Nthrds,Nprocs,k2,i,i2,j,j2,nsc2,k)
+#pragma omp parallel shared(m2,m1,SindB,EindB,n2,m3,Row2ID,myid2,Anum,Ai,n1,m,EindC,SindC,Lvec,Vvec2,IAx) private(OMPID,Nthrds,k2,i,i2,j,j2,nsc2,k)
 	  { 
 
 	    double complex csum1,ctmp2;
@@ -2451,7 +1836,7 @@ static void OND_Solver(
 
   	    OMPID = omp_get_thread_num();
 	    Nthrds = omp_get_num_threads();
-	    Nprocs = omp_get_num_procs();
+
 
 	    /* for even */  
 
@@ -2466,7 +1851,7 @@ static void OND_Solver(
 
 		for (j=0; j<Anum[2*m3][i2]; j++){
 
-		  j2 = Ai[2*m3][i2][j] + SindB[0][2*m3] - SindB[n1][2*m+k2];
+		  j2 = Ai[2*m3][i2][j].local + SindB[0][2*m3] - SindB[n1][2*m+k2];
 		  csum1 = 0.0;
 
 		  nsc2 = EindC[n1][m]-SindC[n1][m]+1;
@@ -2494,7 +1879,7 @@ static void OND_Solver(
 
 		for (j=0; j<Anum[2*m3+1][i2]; j++){
 
-		  j2 = Ai[2*m3+1][i2][j] + SindB[0][2*m3+1] - SindB[n1][2*m+k2];
+		  j2 = Ai[2*m3+1][i2][j].local + SindB[0][2*m3+1] - SindB[n1][2*m+k2];
 		  csum1 = 0.0;
 
 		  nsc2 = EindC[n1][m] - SindC[n1][m] + 1;
@@ -2521,14 +1906,14 @@ static void OND_Solver(
         dtime(&stime1);
 
 #pragma omp parallel shared(EindC,SindC,n1,m,Bnum,SindB,Bi,Row2ID,myid2,IBx,Vvec2) \
-                     private(OMPID,Nthrds,Nprocs,i,j,j2)
+                     private(OMPID,Nthrds,i,j,j2)
 	{ 
 
 	  /* get info. on OpenMP */ 
 
 	  OMPID = omp_get_thread_num();
 	  Nthrds = omp_get_num_threads();
-	  Nprocs = omp_get_num_procs();
+
 
 	  for ( i=OMPID; i<(EindC[n1][m]-SindC[n1][m]+1); i+=Nthrds ){
 
@@ -2536,7 +1921,7 @@ static void OND_Solver(
 
 	    for (j=0; j<Bnum[0][n1][m][i]; j++){
              
-	      j2 = SindB[n1][2*m] + Bi[0][n1][m][i][j];
+	      j2 = SindB[n1][2*m] + Bi[0][n1][m][i][j].local;
 
 	      if (Row2ID[j2]==myid2){ 
 		IBx[0][n1][m][i][j] = -Vvec2[j2][i];
@@ -2547,7 +1932,7 @@ static void OND_Solver(
 
 	    for (j=0; j<Bnum[1][n1][m][i]; j++){
              
-	      j2 = SindB[n1][2*m+1] + Bi[1][n1][m][i][j];
+	      j2 = SindB[n1][2*m+1] + Bi[1][n1][m][i][j].local;
 
 	      if (Row2ID[j2]==myid2){ 
 		IBx[1][n1][m][i][j] = -Vvec2[j2][i];
@@ -2566,7 +1951,7 @@ static void OND_Solver(
         dtime(&stime1);
 
 #pragma omp parallel shared(m2,n1,m,SindC,EindC,Row2ID,myid2,Bnum,Bi,SindB,Lvec,Vvec2,IBx) \
-                     private(OMPID,Nthrds,Nprocs,mp0,n2,m1,m3,k2,i,i2,j,j2,nsc2,k)
+                     private(OMPID,Nthrds,mp0,n2,m1,m3,k2,i,i2,j,j2,nsc2,k)
 	{ 
 
 	  double complex ctmp1,csum1;
@@ -2575,7 +1960,7 @@ static void OND_Solver(
 
 	  OMPID = omp_get_thread_num();
 	  Nthrds = omp_get_num_threads();
-	  Nprocs = omp_get_num_procs();
+
 
 	  mp0 = m2;
       
@@ -2595,7 +1980,7 @@ static void OND_Solver(
 
 		  for (j=0; j<Bnum[0][n2][m3][i2]; j++){
 
-		    j2 = Bi[0][n2][m3][i2][j] + SindB[n2][2*m3] - SindB[n1][2*m+k2]; 
+		    j2 = Bi[0][n2][m3][i2][j].local + SindB[n2][2*m3] - SindB[n1][2*m+k2];
 		    csum1 = 0.0;
 
 		    nsc2 = EindC[n1][m]-SindC[n1][m]+1;
@@ -2613,7 +1998,7 @@ static void OND_Solver(
 
 		  for (j=0; j<Bnum[1][n2][m3][i2]; j++){
 
-		    j2 = Bi[1][n2][m3][i2][j] + SindB[n2][2*m3+1] - SindB[n1][2*m+k2]; 
+		    j2 = Bi[1][n2][m3][i2][j].local + SindB[n2][2*m3+1] - SindB[n1][2*m+k2];
 		    csum1 = 0.0;
 
 		    nsc2 = EindC[n1][m]-SindC[n1][m]+1;  
@@ -2645,7 +2030,7 @@ static void OND_Solver(
         dtime(&stime1);
 
 #pragma omp parallel shared(m2,n1,m,SindC,EindC,Row2ID,myid2,Cnum,Ci,SindB,Lvec,Vvec2,ICx) \
-                     private(OMPID,Nthrds,Nprocs,mp0,n2,m1,m3,k2,i,i2,j,j2,nsc2,k)
+                     private(OMPID,Nthrds,mp0,n2,m1,m3,k2,i,i2,j,j2,nsc2,k)
 	{ 
 
 	  double complex ctmp1,csum1;
@@ -2654,7 +2039,7 @@ static void OND_Solver(
 
 	  OMPID = omp_get_thread_num();
 	  Nthrds = omp_get_num_threads();
-	  Nprocs = omp_get_num_procs();
+
 
 	  mp0 = m2;
 
@@ -2672,7 +2057,7 @@ static void OND_Solver(
 
 		  for (j=0; j<Cnum[n2][m3][i2]; j++){
 
-		    j2 = Ci[n2][m3][i2][j] + SindC[n2][m3] - SindB[n1][2*m+k2]; 
+		    j2 = Ci[n2][m3][i2][j].local + SindC[n2][m3] - SindB[n1][2*m+k2];
 		    csum1 = 0.0;
 
 		    nsc2 = EindC[n1][m]-SindC[n1][m]+1;
@@ -2705,7 +2090,7 @@ static void OND_Solver(
 	  for (i=0; i<nsc; i++){
 	    for (j=0; j<Cnum[n1][m][i]; j++){
 
-	      j2 = Ci[n1][m][i][j];
+	      j2 = Ci[n1][m][i][j].local;
 	      ICx[n1][m][i][j] = IS[n1][m][j2*nsc+i].r + I*IS[n1][m][j2*nsc+i].i;
 	    }
 	  }
@@ -2731,130 +2116,40 @@ static void OND_Solver(
 
   dtime(&stime);
 
-  mp = mpmax/2;
-  for (n=0; n<nl; n++){
-    for (m=0; m<mp; m++){
-      for (i=SindC[n][m]; i<=EindC[n][m]; i++){
-        for (j=0; j<Bnum[0][n][m][i-SindC[n][m]]; j++){
-
-          j1 = Bi[0][n][m][i-SindC[n][m]][j];
-          j2 = j1 + SindB[n][2*m];
-          i2 = i - SindC[n][m];
-
-          i3 = Index_BC[nl][i];          
-          j3 = Index_BC[nl][j2]; 
-          k = conv_ind2[i3][j3]; 
-  	  Tx[k] = creal(weight*IBx[0][n][m][i2][j]);
-
-          k = conv_ind2[j3][i3];  
-  	  Tx[k] = creal(weight*IBx[0][n][m][i2][j]);
-	}
+  mp=mpmax/2;
+  for (n=0; n<nl; ++n,mp/=2) {
+    for (m=0; m<mp; ++m) {
+      for (i=SindC[n][m]; i<=EindC[n][m]; ++i) {
+        i2=i-SindC[n][m];
+        for (int side=0; side<2; ++side) {
+          for (j=0; j<Bnum[side][n][m][i2]; ++j) {
+            k=Bi[side][n][m][i2][j].slot;
+            Tx[k]=Tx[work->transpose[k]]=creal(weight*IBx[side][n][m][i2][j]);
+          }
+        }
+        for (j=0; j<Cnum[n][m][i2]; ++j) {
+          k=Ci[n][m][i2][j].slot;
+          Tx[work->transpose[k]]=creal(weight*ICx[n][m][i2][j]);
+        }
       }
     }
-
-    mp /= 2;
   }
-
-  mp = mpmax/2;
-  for (n=0; n<nl; n++){
-    for (m=0; m<mp; m++){
-      for (i=SindC[n][m]; i<=EindC[n][m]; i++){
-        for (j=0; j<Bnum[1][n][m][i-SindC[n][m]]; j++){
-
-          j1 = Bi[1][n][m][i-SindC[n][m]][j];
-          j2 = j1 + SindB[n][2*m+1];
-          i2 = i - SindC[n][m];
-
-          i3 = Index_BC[nl][i];          
-          j3 = Index_BC[nl][j2]; 
-          k = conv_ind2[i3][j3]; 
-  	  Tx[k] = creal(weight*IBx[1][n][m][i2][j]);
-
-          k = conv_ind2[j3][i3]; 
-  	  Tx[k] = creal(weight*IBx[1][n][m][i2][j]);
-	}
-      }
-    }
-
-    mp /= 2;
-  }
-
-  mp = mpmax/2;
-  for (n=0; n<nl; n++){
-    for (m=0; m<mp; m++){
-      for (i=SindC[n][m]; i<=EindC[n][m]; i++){
-        for (j=0; j<Cnum[n][m][i-SindC[n][m]]; j++){
-
-          j1 = Ci[n][m][i-SindC[n][m]][j];
-          j2 = j1 + SindC[n][m];
-          i2 = i - SindC[n][m];
-
-          i3 = Index_BC[nl][i];          
-          j3 = Index_BC[nl][j2]; 
-          k = conv_ind2[i3][j3]; 
-
-  	  Tx[k] = creal(weight*ICx[n][m][i2][j]);
-	}
-      }
-    }
-
-    mp /= 2;
-  }
-
-  mp = mpmax;
-  for (m=0; m<mp; m++){
-    for (i=SindB[0][m]; i<=EindB[0][m]; i++){
-      for (j=0; j<Anum[m][i-SindB[0][m]]; j++){
-
-	j1 = Ai[m][i-SindB[0][m]][j];
-	j2 = j1 + SindB[0][m];
-	i2 = i - SindB[0][m];
-
-	i3 = Index_BC[nl][i];          
-	j3 = Index_BC[nl][j2]; 
-
-	k = conv_ind2[i3][j3]; 
-
-	Tx[k] = creal(weight*IAx[m][i2][j]);
+  for (m=0; m<mpmax; ++m) {
+    for (i=SindB[0][m]; i<=EindB[0][m]; ++i) {
+      i2=i-SindB[0][m];
+      for (j=0; j<Anum[m][i2]; ++j) {
+        k=Ai[m][i2][j].slot;
+        Tx[work->transpose[k]]=creal(weight*IAx[m][i2][j]);
       }
     }
   }
 
-  if (strcasecmp(mode,"contour")==0){  
-
-    for (i=0; i<TNZE; i++){
-
-      row = conv_index_row[i];                /* row index    */
-      col = conv_index_col[i];                /* column index */
-      k = conv_ind2[row][col];  
-
-      DMall[spin][i] += Tx[k];
-    }  
-  }
-  else if (strcasecmp(mode,"retarded")==0){  
-
-    sum = 0.0;
-    for (i=0; i<TNZE; i++){
-
-      row = conv_index_row[i];                /* row index    */
-      col = conv_index_col[i];                /* column index */
-      k = conv_ind2[row][col]; 
-      sum += Tx[k]*Sall[i];
-    }
-
-    WRG[spin][Epoint] = sum;
-  }
-
-  else if (strcasecmp(mode,"force")==0){  
-
-    for (i=0; i<TNZE; i++){
-
-      row = conv_index_row[i];                /* row index    */
-      col = conv_index_col[i];                /* column index */
-      k = conv_ind2[row][col];  
-
-      DMall[spin][i] += Tx[k];
-    }  
+  if (mode==RETARDED) {
+    sum=0.0;
+    for (i=0; i<TNZE; ++i) sum+=creal(Tx[work->slots[i]])*Sall[i];
+    WRG[Epoint]=sum;
+  } else {
+    for (i=0; i<TNZE; ++i) DMall[i]+=creal(Tx[work->slots[i]]);
   }
 
   dtime(&etime);
@@ -2866,9 +2161,6 @@ static void OND_Solver(
     printf("OND myid=%2d numop2=%15.12f\n",myid,numop2); fflush(stdout);
     printf("OND time1 =%15.12f\n",time1); fflush(stdout);
     printf("OND time1a=%15.12f\n",time1a); fflush(stdout);
-    printf("ONDtime1a0=%15.12f\n",time1a0); fflush(stdout);
-    printf("ONDtime1a1=%15.12f\n",time1a1); fflush(stdout);
-    printf("ONDtime1a2=%15.12f\n",time1a2); fflush(stdout);
     printf("OND time1b=%15.12f\n",time1b); fflush(stdout);
     printf("OND time1c=%15.12f\n",time1c); fflush(stdout);
     printf("OND time1d=%15.12f\n",time1d); fflush(stdout);
@@ -3054,1945 +2346,338 @@ static void OND_Solver(
   free(Bnum[1]);
   free(Cnum);
 
-  free(invp);
-
-  free(Ti);
-  free(Tx);
-  free(Tp);
-  free(Tp0);
-
   free(request_recv);
   free(request_send);
   free(stat_send);
 }
 
 
-
-
-
-
-
-static void qsort_complex(long n, long *a, double complex *b)
+/* Each group owns one pole if there are enough ranks. Otherwise the rank
+   visits its cyclic sequence of poles. Keep the legacy floor partition. */
+static void integrate(const OpenMXCluster2View *work, const PoleGroup *group,
+                      const OpenMXScfPole *poles, PoleMode mode, int rank,
+                      double mu, double start, double step, double complex *values)
 {
-  long int i;
-  clists *AB;
-
-  AB = (clists*)malloc(sizeof(clists)*n);
-
-  for (i=0; i<n; i++){
-    AB[i].a = a[i];     
-    AB[i].b = b[i];
+  const int points=work->shape.poles;
+  for (long long job=group->first; job<group->jobs; job+=group->stride) {
+    const int spin=job/points, point=job%points;
+    OND_Solver(work,group,poles,mode,rank,spin,point,mu,start+step*point,values);
   }
-
-  qsort(AB, n, sizeof(clists), (int(*)(const void*, const void*))clists_cmp);
-
-  for (i=0; i<n; i++){
-    a[i] = AB[i].a;
-    b[i] = AB[i].b;
-  }
-
-  free(AB);
 }
 
-
-static int clists_cmp(const clists *x, const clists *y)
+static int solve_cluster2(OpenMXCluster2View *work, void *args)
 {
-  return (x->a < y->a ? -1 :
-          y->a < x->a ?  1 : 0);
-}
+  Cluster2Calculation *job=args;
+  const Cluster2Atoms *atoms=&job->atoms;
+  const OpenMXCorePoleView *poles=job->poles;
+  OpenMXChemicalPotentials *chemical=job->chemical;
+  const OpenMXElectronicViews *electronic=job->electronic;
+  const int contracted=job->contracted, SCF_iter=job->iteration;
+  const int myid=job->rank, numprocs=work->shape.ranks, TNZE=work->shape.entries;
+  const int SpinP_switch=work->shape.spins-1, points=work->shape.poles;
+  const double TZ=job->core_charge;
+  double *****nh=contracted ? electronic->CntH : electronic->H;
+  double ****CntOLP=contracted ? electronic->CntOLP[0] : electronic->OLP[0];
+  double *****output=job->force ? electronic->EDM : electronic->DM[0];
+  double (*DMall)[TNZE]=(double (*)[TNZE])work->dm;
+  double (*WRG)[points]=(double (*)[points])work->wrg;
+  double *Sall=work->s;
+  int *MP=work->atom_offset, *counts=work->counts, *offsets=work->offsets;
+  int spin,i,num_loop=1,end_flag=0;
+  double stime,etime,eachsum,totalsum,ChemP_MIN,ChemP_MAX,f0,f1,x,x3,y3;
+  double Trial_ChemP=chemical->chemical_potential,dE_step,cTrial_ChemP,ChemP0,startE,Real_Ene;
+  int local=0, total=0, orbital=1;
 
-
-
-
-static double Cluster_collinear_ON2_Force(const OpenMXChemicalPotentials *chemical,
-				    int SCF_iter,
-				    int SpinP_switch,
-				    double *****nh, double ****CntOLP,
-				    double *****CDM,
-				    double *****EDM,
-				    double Eele0[2], double Eele1[2])
-{
-  static int firsttime=1;
-  double TStime,TEtime;
-  double stime,etime;
-  int numprocs,myid,ID,tag=999;
-  int i,j,k,k2,wan,wanA,wanB,Epoint,column;
-  int tnoA,tnoB,LB_AN,i1,j1,l;
-  int MA_AN,GA_AN,GB_AN,Gc_AN,h_AN,ni,nj,TNZE;
-  int Cwan,Hwan,Gh_AN,Anum,tnum,num,num4;
-  int loop1,Nloop1,Nmat,spin,NEV,imax;
-  int *NZE,*PZE,*MP;
-  double **Hall,*Sall;
-  double **EDMall;
-  double **eval,**evec;
-  double **WRG;
-  double eachsum,totalsum,pChemP; 
-  double TZ,ChemP_MIN,ChemP_MAX,ymax;
-  double Dnum,spin_degeneracy;
-  double totalsum1,f0,f1,x1,y1,x0,y0;
-  double x,Trial_ChemP,dE_step;
-  double cTrial_ChemP,ChemP0;
-  double My_Eele1[2]; 
-  int po,po3,po4,po6,loopN,free_flag; 
-  int num_loop,end_flag;
-  int Depth_Level,Number_Division;
-  int *conv_index_row;
-  int *conv_index_col;
-  int **conv_ind2;
-  int *My_NZeros;
-  int *is1,*ie1;
-  /* for MPI */
-  int myworld1;
-  int numprocs1,myid1;
-  int numprocs2,myid2;
-  int Num_Comm_World1;
-  int *NPROCS_ID1,*NPROCS_WD1;
-  int *Comm_World1;
-  int *Comm_World_StartID1;
-  MPI_Comm *MPI_CommWD1;
-  int myworld2B;
-  int numprocs2B,myid2B;
-  int Num_Comm_World2B;
-  int *NPROCS_ID2B,*NPROCS_WD2B;
-  int *Comm_World2B;
-  int *Comm_World_StartID2B;
-  MPI_Comm *MPI_CommWD2B;
-
-  /* MPI */
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-
-  /* for elapsed time */
-  MPI_Barrier(mpi_comm_level1);
-  dtime(&TStime);
-
-  if (0<measure_time) dtime(&stime);
-
-  /****************************************************
-         set up the first communication world
-  ****************************************************/
-
-  Num_Comm_World1 = SpinP_switch + 1; 
-
-  NPROCS_ID1 = (int*)malloc(sizeof(int)*numprocs); 
-  Comm_World1 = (int*)malloc(sizeof(int)*numprocs); 
-  NPROCS_WD1 = (int*)malloc(sizeof(int)*Num_Comm_World1); 
-  Comm_World_StartID1 = (int*)malloc(sizeof(int)*Num_Comm_World1); 
-  MPI_CommWD1 = (MPI_Comm*)malloc(sizeof(MPI_Comm)*Num_Comm_World1);
-
-  Make_Comm_Worlds(mpi_comm_level1, myid, numprocs, Num_Comm_World1, &myworld1, MPI_CommWD1, 
-                   NPROCS_ID1, Comm_World1, NPROCS_WD1, Comm_World_StartID1);
-
-  /****************************************************
-           calculation of dimension of matrix
-  ****************************************************/
-
-  Nmat = 0;
-  for (i=1; i<=atomnum; i++){
-    wanA  = WhatSpecies[i];
-    Nmat += Spe_Total_CNO[wanA];
+  for (int a=1; a<=work->shape.atoms; ++a) {
+    MP[a]=orbital;
+    orbital+=atoms->orbitals[atoms->species[a]];
   }
-
-  /****************************************************
-                  total core charge
-  ****************************************************/
-
-  TZ = 0.0;
-  for (i=1; i<=atomnum; i++){
-    wan = WhatSpecies[i];
-    TZ = TZ + Spe_Core_Charge[wan];
+  for (int a=1; a<=atoms->local_count; ++a) {
+    const int atom=atoms->global[a], rows=atoms->orbitals[atoms->species[atom]];
+    for (int h=0; h<=atoms->neighbor_count[atom]; ++h)
+      local+=rows*atoms->orbitals[atoms->species[atoms->neighbors[atom][h]]];
   }
-
-  /****************************************************
-                   calculate TNZE
-  ****************************************************/
-
-  TNZE = 0;
-  for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
-    Cwan = WhatSpecies[Gc_AN];
-
-    nj = 0;
-    for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-      Gh_AN = natn[Gc_AN][h_AN];
-      Hwan = WhatSpecies[Gh_AN];
-      nj += Spe_Total_NO[Hwan];
-    }
-
-    TNZE += Spe_Total_NO[Cwan]*nj;
+  MPI_Allgather(&local,1,MPI_INT,counts,1,MPI_INT,job->comm);
+  for (int rank=0; rank<numprocs; ++rank) {
+    if (counts[rank]<0 || counts[rank]>TNZE-total) return 0;
+    offsets[rank]=total;
+    total+=counts[rank];
   }
+  if (total!=TNZE) return 0;
 
-  /****************************************************
-                   allocate arrays
-  ****************************************************/
-
-  WRG = (double**)malloc(sizeof(double*)*(SpinP_switch+1));
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    WRG[spin] = (double*)malloc(sizeof(double)*ON2_Npoles_f);
-    for (i=0; i<ON2_Npoles_f; i++) WRG[spin][i] = 0.0;
-  }
-
-  conv_ind2 = (int**)malloc(sizeof(int*)*Nmat);
-  for (i=0; i<Nmat; i++){
-    conv_ind2[i] = (int*)malloc(sizeof(int)*Nmat);
-  } 
-
-  EDMall = (double**)malloc(sizeof(double*)*(SpinP_switch+1));
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    EDMall[spin] = (double*)malloc(sizeof(double)*TNZE);
-    for (i=0; i<TNZE; i++) EDMall[spin][i] = 0.0;
-  }
-
-  Hall = (double**)malloc(sizeof(double*)*(SpinP_switch+1));
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    Hall[spin] = (double*)malloc(sizeof(double)*TNZE);
-  }
-
-  Sall = (double*)malloc(sizeof(double)*TNZE);
-
-  MP = (int*)malloc(sizeof(int)*(atomnum+1));
-    
-  /* set MP */
-
-  Anum = 1;
-  for (i=1; i<=atomnum; i++){
-    MP[i] = Anum;
-    wanA = WhatSpecies[i];
-    Anum += Spe_Total_CNO[wanA];
-  }
-
-  conv_index_row = (int*)malloc(sizeof(int)*TNZE);
-  conv_index_col = (int*)malloc(sizeof(int)*TNZE);
-
-  /******************************************
-      MPI communication of nh and CntOLP
-  ******************************************/
-
-  /* allocation of arrays */
-
-  My_NZeros = (int*)malloc(sizeof(int)*numprocs);
-  is1 = (int*)malloc(sizeof(int)*numprocs);
-  ie1 = (int*)malloc(sizeof(int)*numprocs);
-
-  /* find my total number of non-zero elements in myid */
-
-  My_NZeros[myid] = 0;
-  for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
-    GA_AN = M2G[MA_AN];
-    wanA = WhatSpecies[GA_AN];
-    tnoA = Spe_Total_CNO[wanA];
-
-    num = 0;      
-    for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-      GB_AN = natn[GA_AN][LB_AN];
-      wanB = WhatSpecies[GB_AN];
-      tnoB = Spe_Total_CNO[wanB];
-      num += tnoB;
-    }
-
-    My_NZeros[myid] += tnoA*num;
-  }
-
-  for (ID=0; ID<numprocs; ID++){
-    MPI_Bcast(&My_NZeros[ID],1,MPI_INT,ID,mpi_comm_level1);
-  }
-
-  tnum = 0;
-  for (ID=0; ID<numprocs; ID++){
-    tnum += My_NZeros[ID];
-  }  
-
-  is1[0] = 0;
-  ie1[0] = My_NZeros[0] - 1;
-
-  for (ID=1; ID<numprocs; ID++){
-    is1[ID] = ie1[ID-1] + 1;
-    ie1[ID] = is1[ID] + My_NZeros[ID] - 1;
-  }  
-
-  /******************
-       for nh
-  ******************/
-
-  for (spin=0; spin<=SpinP_switch; spin++){
-
-    /* set nh */
-
-    k = is1[myid];
-    for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
-      GA_AN = M2G[MA_AN];
-      wanA = WhatSpecies[GA_AN];
-      tnoA = Spe_Total_CNO[wanA];
-      for (i=0; i<tnoA; i++){
-	for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-	  GB_AN = natn[GA_AN][LB_AN];
-	  wanB = WhatSpecies[GB_AN];
-	  tnoB = Spe_Total_CNO[wanB];
-	  for (j=0; j<tnoB; j++){
-	    Hall[spin][k] = nh[spin][MA_AN][LB_AN][i][j]; 
-	    k++;
-	  }
-	}
-      }
-    }
-
-    /* MPI Hall */
-
-    MPI_Barrier(mpi_comm_level1);
-    
-    for (ID=0; ID<numprocs; ID++){
-      k = is1[ID];
-      MPI_Bcast(&Hall[spin][k], My_NZeros[ID], MPI_DOUBLE, ID, mpi_comm_level1);
-    }
-
-  }
-
-  /******************
-      for CntOLP
-  ******************/
-
-  k = is1[myid];
-  for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
-    GA_AN = M2G[MA_AN];    
-    wanA = WhatSpecies[GA_AN];
-    tnoA = Spe_Total_CNO[wanA];
-    for (i=0; i<tnoA; i++){
-      for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-        GB_AN = natn[GA_AN][LB_AN];
-        wanB = WhatSpecies[GB_AN];
-        tnoB = Spe_Total_CNO[wanB];
-        for (j=0; j<tnoB; j++){
-          Sall[k] = CntOLP[MA_AN][LB_AN][i][j]; 
-          k++;
-	}
+  /* Pack all spin channels and both coordinates in the same traversal.
+     Preserve rank, atom, orbital, neighbour, orbital order. */
+  int k=offsets[myid];
+  for (int a=1; a<=atoms->local_count; ++a) {
+    const int atom=atoms->global[a], rows=atoms->orbitals[atoms->species[atom]];
+    for (i=0; i<rows; ++i) {
+      for (int h=0; h<=atoms->neighbor_count[atom]; ++h) {
+        const int other=atoms->neighbors[atom][h], cols=atoms->orbitals[atoms->species[other]];
+        for (int j=0; j<cols; ++j,++k) {
+          work->row[k]=MP[atom]+i-1;
+          work->column[k]=MP[other]+j-1;
+          Sall[k]=CntOLP[a][h][i][j];
+          for (spin=0; spin<=SpinP_switch; ++spin)
+            work->h[(size_t)spin*TNZE+k]=nh[spin][a][h][i][j];
+        }
       }
     }
   }
+  for (spin=0; spin<=SpinP_switch; ++spin)
+    MPI_Allgatherv(MPI_IN_PLACE,0,MPI_DOUBLE,work->h+(size_t)spin*TNZE,counts,offsets,MPI_DOUBLE,job->comm);
+  MPI_Allgatherv(MPI_IN_PLACE,0,MPI_DOUBLE,Sall,counts,offsets,MPI_DOUBLE,job->comm);
+  MPI_Allgatherv(MPI_IN_PLACE,0,MPI_INT,work->row,counts,offsets,MPI_INT,job->comm);
+  MPI_Allgatherv(MPI_IN_PLACE,0,MPI_INT,work->column,counts,offsets,MPI_INT,job->comm);
 
-  /* MPI S1 */
-
-  MPI_Barrier(mpi_comm_level1);
-
-  for (ID=0; ID<numprocs; ID++){
-    k = is1[ID];
-    MPI_Bcast(&Sall[k], My_NZeros[ID], MPI_DOUBLE, ID, mpi_comm_level1);
+  int width=1;
+  if (work->depth>0) {
+    for (int a=1; a<=work->shape.atoms; ++a)
+      if (atoms->neighbor_count[a]>=width) width=atoms->neighbor_count[a]+1;
   }
-
-  /******************************************
-   set up conv_index_row and conv_index_col
-  ******************************************/
-
-  k = is1[myid];
-
-  for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
-    GA_AN = M2G[MA_AN];    
-    wanA = WhatSpecies[GA_AN];
-    tnoA = Spe_Total_CNO[wanA];
-    for (i=0; i<tnoA; i++){
-      for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-        GB_AN = natn[GA_AN][LB_AN];
-        wanB = WhatSpecies[GB_AN];
-        tnoB = Spe_Total_CNO[wanB];
-        for (j=0; j<tnoB; j++){
-
-          conv_index_row[k] = MP[GA_AN] + i - 1;
-          conv_index_col[k] = MP[GB_AN] + j - 1;
-          k++;
-	}
-      }
-    }
+  if (!openmx_core_cluster2_partition(work,width,Nested_Dissection,&job->atoms,job->error,sizeof(job->error))) return 0;
+  if (!openmx_core_cluster2_index(work,job->error,sizeof(job->error))) return 0;
+  double complex *values=malloc(sizeof(*values)*work->column_offsets[work->shape.order]);
+  if (!values) return 0;
+  PoleGroup group={MPI_COMM_SELF,0,1,myid,numprocs,(SpinP_switch+1)*points,job->beta};
+  if (group.jobs<numprocs) {
+    group.first=(int)((((long long)myid+1)*group.jobs-1)/numprocs);
+    MPI_Comm_split(job->comm,group.first,myid,&group.comm);
+    MPI_Comm_size(group.comm,&group.size);
+    MPI_Comm_rank(group.comm,&group.rank);
   }
-
-  for (ID=0; ID<numprocs; ID++){
-    k = is1[ID];
-    MPI_Bcast(&conv_index_row[k], My_NZeros[ID], MPI_INT, ID, mpi_comm_level1);
-  }
-
-  for (ID=0; ID<numprocs; ID++){
-    k = is1[ID];
-    MPI_Bcast(&conv_index_col[k], My_NZeros[ID], MPI_INT, ID, mpi_comm_level1);
-  }
-
-  /****************************************************
-                 set up NZE and PZE
-  ****************************************************/
-
-  NZE = (int*)malloc(sizeof(int)*Nmat);
-  PZE = (int*)malloc(sizeof(int)*Nmat);
-
-  for (i=0; i<Nmat; i++){
-    NZE[i] = 0;
-    PZE[i] = -1;
-  }
-
-  for (k=0; k<TNZE; k++){
-
-    i = conv_index_row[k];
-    
-    NZE[i]++;
-    if (PZE[i]==-1) PZE[i] = k;
-  }
-
-  /* freeing of arrays */
-
-  free(My_NZeros);
-  free(ie1);
-
-  if (0<measure_time){
-    dtime(&etime);
-    printf("myid=%2d OND_Solver time1=%15.12f\n",myid,etime-stime);fflush(stdout);
-  }
-
-  /*************************************************************************
-   *************************************************************************
-
-     Part 0: nested dissection of matrix 
-
-   *************************************************************************
-  *************************************************************************/
-
-  free_flag = 0;
-  Nested_Dissection(free_flag,Nmat,MP,&Depth_Level,&Number_Division);
-
-  /*************************************************************************
-   *************************************************************************
-
-     Part 1: contour integration with a chemical potential \mu_0
-
-     main loop which is decomposed to 
-     spin and energy point
-
-   *************************************************************************
-  *************************************************************************/
-
-  MPI_Barrier(mpi_comm_level1);
-
-  Nloop1 = (SpinP_switch+1)*ON2_Npoles_f;
-
-  if (Nloop1<=numprocs){
-
-    Num_Comm_World2B = Nloop1;
-                  
-    NPROCS_ID2B = (int*)malloc(sizeof(int)*numprocs);
-    Comm_World2B = (int*)malloc(sizeof(int)*numprocs);
-    NPROCS_WD2B = (int*)malloc(sizeof(int)*Num_Comm_World2B);
-    Comm_World_StartID2B = (int*)malloc(sizeof(int)*Num_Comm_World2B);
-    MPI_CommWD2B = (MPI_Comm*)malloc(sizeof(MPI_Comm)*Num_Comm_World2B);
-
-    Make_Comm_Worlds(mpi_comm_level1, myid, numprocs, Num_Comm_World2B, &myworld2B, MPI_CommWD2B, 
-		     NPROCS_ID2B, Comm_World2B, NPROCS_WD2B, Comm_World_StartID2B);
-
-    MPI_Comm_size(MPI_CommWD2B[myworld2B],&numprocs2);
-    MPI_Comm_rank(MPI_CommWD2B[myworld2B],&myid2);
-  }
-  else {
-    numprocs2 = 1;
-    myid2 = 0;
-  }
-
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    for (i=0; i<TNZE; i++) EDMall[spin][i] = 0.0;
-  }
-
-  if (Nloop1<=numprocs){
-
-    loop1 = myworld2B; 
-
-    /* get spin, Epoint, and column */
-    spin = loop1/ON2_Npoles_f;
-    Epoint = loop1 - spin*ON2_Npoles_f;
-
-    OND_Solver("force",
-	       myid,numprocs,
-	       myid2,numprocs2,
-	       Nloop1,
-	       MPI_CommWD2B[myworld2B],
-	       spin,Epoint,0.0,
-	       Nmat,NZE,PZE,
-	       Depth_Level,
-	       Number_Division,
-	       chemical->chemical_potential,
-	       Hall,Sall,EDMall,
-	       WRG,
-	       conv_index_row, 
-	       conv_index_col,
-	       conv_ind2,
-	       TNZE);
-  }  
-
-  else {
-
-    for ( loop1=myid; loop1<Nloop1; loop1+=numprocs ){
-
-      /* get spin, Epoint, and column */
-      spin = loop1/ON2_Npoles_f;
-      Epoint = loop1 - spin*ON2_Npoles_f;
-
-      /* call OND_Solver */
-
-      OND_Solver("force",
-		 myid,numprocs, 
-		 myid2,numprocs2,
-		 Nloop1,
-		 mpi_comm_level1,
-		 spin,Epoint,0.0,
-		 Nmat,NZE,PZE,
-		 Depth_Level,
-		 Number_Division, 
-		 chemical->chemical_potential,
-		 Hall,Sall,EDMall,
-		 WRG,
-		 conv_index_row, 
-		 conv_index_col,
-		 conv_ind2,
-		 TNZE);
-
-    }
-  } /* else */
-
-  /*************************************************************************
-        store the energy density matrix into an array EDM
-  **************************************************************************/
-
-  MPI_Barrier(mpi_comm_level1);
-  
-  for (spin=0; spin<=SpinP_switch; spin++){
-
-    MPI_Allreduce(&EDMall[spin][0], &Sall[0], TNZE, MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
-
-    k = is1[myid];
-    for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
-      GA_AN = M2G[MA_AN];
-      wanA = WhatSpecies[GA_AN];
-      tnoA = Spe_Total_CNO[wanA];
-      for (i=0; i<tnoA; i++){
-	for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-	  GB_AN = natn[GA_AN][LB_AN];
-	  wanB = WhatSpecies[GB_AN];
-	  tnoB = Spe_Total_CNO[wanB];
-	  for (j=0; j<tnoB; j++){
-	    EDM[spin][MA_AN][LB_AN][i][j] = Sall[k];
-	    k++;
-	  }
-	}
-      }
-    }
-  }
- 
-  /****************************************************
-     freeing Index_BC, SindB, EindB, SindC, EindE
-  ****************************************************/
-
-  free_flag = 1;
-  Nested_Dissection(free_flag,Nmat,MP,&Depth_Level,&Number_Division);
-
-  /****************************************************
-                   freeing of arrays
-  ****************************************************/
-
-  free(is1);
-
-  free(NZE);
-  free(PZE);
-
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    free(WRG[spin]);
-  }
-  free(WRG);
-
-  for (i=0; i<Nmat; i++){
-    free(conv_ind2[i]);
-  } 
-  free(conv_ind2);
-
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    free(EDMall[spin]);
-  }
-  free(EDMall);
-
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    free(Hall[spin]);
-  }
-  free(Hall);
-
-  free(Sall);
-
-  free(MP);
-  free(conv_index_row);
-  free(conv_index_col);
-
-  /* freeing of arrays for the first world */
-
-  if (Num_Comm_World1<=numprocs){
-    MPI_Comm_free(&MPI_CommWD1[myworld1]);
-  }
-
-  free(NPROCS_ID1);
-  free(Comm_World1);
-  free(NPROCS_WD1);
-  free(Comm_World_StartID1);
-  free(MPI_CommWD1);
-
-  /* freeing of arrays for the second B world */
-
-  if (Nloop1<=numprocs){
-
-    MPI_Comm_free(&MPI_CommWD2B[myworld2B]);
-    free(NPROCS_ID2B);
-    free(Comm_World2B);
-    free(NPROCS_WD2B);
-    free(Comm_World_StartID2B);
-    free(MPI_CommWD2B);
-  }
-
-  /* for elapsed time */
-  MPI_Barrier(mpi_comm_level1);
-  dtime(&TEtime);
-  return (TEtime-TStime);
-}
-
-
-
-
-
-
-
-
-
-
-
-
-static double Cluster_collinear_ON2_Iter(OpenMXChemicalPotentials *chemical,
-				    int SCF_iter,
-				    int SpinP_switch,
-				    double *****nh, double ****CntOLP,
-				    double *****CDM,
-				    double *****EDM,
-				    double Eele0[2], double Eele1[2])
-{
-  static int firsttime=1;
-  double TStime,TEtime;
-  double stime,etime;
-  int numprocs,myid,ID,tag=999;
-  int i,j,k,k2,wan,wanA,wanB,Epoint,column;
-  int tnoA,tnoB,LB_AN,i1,j1,l;
-  int MA_AN,GA_AN,GB_AN,Gc_AN,h_AN,ni,nj,TNZE;
-  int Cwan,Hwan,Gh_AN,Anum,tnum,num,num4;
-  int loop1,Nloop1,Nmat,spin,NEV,imax;
-  int *NZE,*PZE,*MP;
-  double **Hall,*Sall;
-  double **DMall;
-  double **eval,**evec;
-  double **WRG;
-  double eachsum,totalsum,pChemP; 
-  double TZ,ChemP_MIN,ChemP_MAX,ymax;
-  double Dnum,spin_degeneracy;
-  double totalsum1,f0,f1,x1,y1,x0,y0;
-  double x,Trial_ChemP,dE_step;
-  double cTrial_ChemP,ChemP0;
-  double x3,y3,startE,Real_Ene=0.0;
-  double My_Eele1[2]; 
-  static double pTrial_ChemP[4],pDiff_Num[5]; 
-  static double DeltaMu[7],DeltaN[3],DeltaNp[3];  
-  int po,po3,po4,po6,loopN,free_flag; 
-  int num_loop,end_flag;
-  int Depth_Level,Number_Division;
-  int *conv_index_row;
-  int *conv_index_col;
-  int **conv_ind2;
-  int *My_NZeros;
-  int *is1,*ie1;
-  /* for MPI */
-  int myworld1;
-  int numprocs1,myid1;
-  int numprocs2,myid2;
-  int Num_Comm_World1;
-  int *NPROCS_ID1,*NPROCS_WD1;
-  int *Comm_World1;
-  int *Comm_World_StartID1;
-  MPI_Comm *MPI_CommWD1;
-  int myworld2B;
-  int numprocs2B,myid2B;
-  int Num_Comm_World2B;
-  int *NPROCS_ID2B,*NPROCS_WD2B;
-  int *Comm_World2B;
-  int *Comm_World_StartID2B;
-  MPI_Comm *MPI_CommWD2B;
-
-  /* MPI */
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-
-  /* for elapsed time */
-  MPI_Barrier(mpi_comm_level1);
-  dtime(&TStime);
-
-  if (0<measure_time) dtime(&stime);
-
-  /****************************************************
-         set up the first communication world
-  ****************************************************/
-
-  Num_Comm_World1 = SpinP_switch + 1; 
-
-  NPROCS_ID1 = (int*)malloc(sizeof(int)*numprocs); 
-  Comm_World1 = (int*)malloc(sizeof(int)*numprocs); 
-  NPROCS_WD1 = (int*)malloc(sizeof(int)*Num_Comm_World1); 
-  Comm_World_StartID1 = (int*)malloc(sizeof(int)*Num_Comm_World1); 
-  MPI_CommWD1 = (MPI_Comm*)malloc(sizeof(MPI_Comm)*Num_Comm_World1);
-
-  Make_Comm_Worlds(mpi_comm_level1, myid, numprocs, Num_Comm_World1, &myworld1, MPI_CommWD1, 
-                   NPROCS_ID1, Comm_World1, NPROCS_WD1, Comm_World_StartID1);
-
-  /****************************************************
-           calculation of dimension of matrix
-  ****************************************************/
-
-  Nmat = 0;
-  for (i=1; i<=atomnum; i++){
-    wanA  = WhatSpecies[i];
-    Nmat += Spe_Total_CNO[wanA];
-  }
-
-  /****************************************************
-                  total core charge
-  ****************************************************/
-
-  TZ = 0.0;
-  for (i=1; i<=atomnum; i++){
-    wan = WhatSpecies[i];
-    TZ = TZ + Spe_Core_Charge[wan];
-  }
-
-  /****************************************************
-                   calculate TNZE
-  ****************************************************/
-
-  TNZE = 0;
-  for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
-    Cwan = WhatSpecies[Gc_AN];
-
-    nj = 0;
-    for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-      Gh_AN = natn[Gc_AN][h_AN];
-      Hwan = WhatSpecies[Gh_AN];
-      nj += Spe_Total_NO[Hwan];
-    }
-
-    TNZE += Spe_Total_NO[Cwan]*nj;
-  }
-
-  /****************************************************
-                   allocate arrays
-  ****************************************************/
-
-  WRG = (double**)malloc(sizeof(double*)*(SpinP_switch+1));
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    WRG[spin] = (double*)malloc(sizeof(double)*ON2_Npoles);
-    for (i=0; i<ON2_Npoles; i++) WRG[spin][i] = 0.0;
-  }
-
-  conv_ind2 = (int**)malloc(sizeof(int*)*Nmat);
-  for (i=0; i<Nmat; i++){
-    conv_ind2[i] = (int*)malloc(sizeof(int)*Nmat);
-  } 
-
-  DMall = (double**)malloc(sizeof(double*)*(SpinP_switch+1));
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    DMall[spin] = (double*)malloc(sizeof(double)*TNZE);
-    for (i=0; i<TNZE; i++) DMall[spin][i] = 0.0;
-  }
-
-  Hall = (double**)malloc(sizeof(double*)*(SpinP_switch+1));
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    Hall[spin] = (double*)malloc(sizeof(double)*TNZE);
-  }
-
-  Sall = (double*)malloc(sizeof(double)*TNZE);
-
-  MP = (int*)malloc(sizeof(int)*(atomnum+1));
-    
-  /* set MP */
-
-  Anum = 1;
-  for (i=1; i<=atomnum; i++){
-    MP[i] = Anum;
-    wanA = WhatSpecies[i];
-    Anum += Spe_Total_CNO[wanA];
-  }
-
-  conv_index_row = (int*)malloc(sizeof(int)*TNZE);
-  conv_index_col = (int*)malloc(sizeof(int)*TNZE);
-
-  /******************************************
-      MPI communication of nh and CntOLP
-  ******************************************/
-
-  /* allocation of arrays */
-
-  My_NZeros = (int*)malloc(sizeof(int)*numprocs);
-  is1 = (int*)malloc(sizeof(int)*numprocs);
-  ie1 = (int*)malloc(sizeof(int)*numprocs);
-
-  /* find my total number of non-zero elements in myid */
-
-  My_NZeros[myid] = 0;
-  for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
-    GA_AN = M2G[MA_AN];
-    wanA = WhatSpecies[GA_AN];
-    tnoA = Spe_Total_CNO[wanA];
-
-    num = 0;      
-    for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-      GB_AN = natn[GA_AN][LB_AN];
-      wanB = WhatSpecies[GB_AN];
-      tnoB = Spe_Total_CNO[wanB];
-      num += tnoB;
-    }
-
-    My_NZeros[myid] += tnoA*num;
-  }
-
-  for (ID=0; ID<numprocs; ID++){
-    MPI_Bcast(&My_NZeros[ID],1,MPI_INT,ID,mpi_comm_level1);
-  }
-
-  tnum = 0;
-  for (ID=0; ID<numprocs; ID++){
-    tnum += My_NZeros[ID];
-  }  
-
-  is1[0] = 0;
-  ie1[0] = My_NZeros[0] - 1;
-
-  for (ID=1; ID<numprocs; ID++){
-    is1[ID] = ie1[ID-1] + 1;
-    ie1[ID] = is1[ID] + My_NZeros[ID] - 1;
-  }  
-
-  /******************
-       for nh
-  ******************/
-
-  for (spin=0; spin<=SpinP_switch; spin++){
-
-    /* set nh */
-
-    k = is1[myid];
-    for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
-      GA_AN = M2G[MA_AN];
-      wanA = WhatSpecies[GA_AN];
-      tnoA = Spe_Total_CNO[wanA];
-      for (i=0; i<tnoA; i++){
-	for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-	  GB_AN = natn[GA_AN][LB_AN];
-	  wanB = WhatSpecies[GB_AN];
-	  tnoB = Spe_Total_CNO[wanB];
-	  for (j=0; j<tnoB; j++){
-	    Hall[spin][k] = nh[spin][MA_AN][LB_AN][i][j]; 
-	    k++;
-	  }
-	}
-      }
-    }
-
-    /* MPI Hall */
-
-    MPI_Barrier(mpi_comm_level1);
-    
-    for (ID=0; ID<numprocs; ID++){
-      k = is1[ID];
-      MPI_Bcast(&Hall[spin][k], My_NZeros[ID], MPI_DOUBLE, ID, mpi_comm_level1);
-    }
-
-  }
-
-  /******************
-      for CntOLP
-  ******************/
-
-  k = is1[myid];
-  for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
-    GA_AN = M2G[MA_AN];    
-    wanA = WhatSpecies[GA_AN];
-    tnoA = Spe_Total_CNO[wanA];
-    for (i=0; i<tnoA; i++){
-      for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-        GB_AN = natn[GA_AN][LB_AN];
-        wanB = WhatSpecies[GB_AN];
-        tnoB = Spe_Total_CNO[wanB];
-        for (j=0; j<tnoB; j++){
-          Sall[k] = CntOLP[MA_AN][LB_AN][i][j]; 
-          k++;
-	}
-      }
-    }
-  }
-
-  /* MPI S1 */
-
-  MPI_Barrier(mpi_comm_level1);
-
-  for (ID=0; ID<numprocs; ID++){
-    k = is1[ID];
-    MPI_Bcast(&Sall[k], My_NZeros[ID], MPI_DOUBLE, ID, mpi_comm_level1);
-  }
-
-  /******************************************
-   set up conv_index_row and conv_index_col
-  ******************************************/
-
-  k = is1[myid];
-
-  for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
-    GA_AN = M2G[MA_AN];    
-    wanA = WhatSpecies[GA_AN];
-    tnoA = Spe_Total_CNO[wanA];
-    for (i=0; i<tnoA; i++){
-      for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-        GB_AN = natn[GA_AN][LB_AN];
-        wanB = WhatSpecies[GB_AN];
-        tnoB = Spe_Total_CNO[wanB];
-        for (j=0; j<tnoB; j++){
-
-          conv_index_row[k] = MP[GA_AN] + i - 1;
-          conv_index_col[k] = MP[GB_AN] + j - 1;
-          k++;
-	}
-      }
-    }
-  }
-
-  for (ID=0; ID<numprocs; ID++){
-    k = is1[ID];
-    MPI_Bcast(&conv_index_row[k], My_NZeros[ID], MPI_INT, ID, mpi_comm_level1);
-  }
-
-  for (ID=0; ID<numprocs; ID++){
-    k = is1[ID];
-    MPI_Bcast(&conv_index_col[k], My_NZeros[ID], MPI_INT, ID, mpi_comm_level1);
-  }
-
-  /****************************************************
-                 set up NZE and PZE
-  ****************************************************/
-
-  NZE = (int*)malloc(sizeof(int)*Nmat);
-  PZE = (int*)malloc(sizeof(int)*Nmat);
-
-  for (i=0; i<Nmat; i++){
-    NZE[i] = 0;
-    PZE[i] = -1;
-  }
-
-  for (k=0; k<TNZE; k++){
-
-    i = conv_index_row[k];
-    
-    NZE[i]++;
-    if (PZE[i]==-1) PZE[i] = k;
-  }
-
-  /* freeing of arrays */
-
-  free(My_NZeros);
-  free(ie1);
-
-  if (0<measure_time){
-    dtime(&etime);
-    printf("myid=%2d OND_Solver time1=%15.12f\n",myid,etime-stime);fflush(stdout);
-  }
-
-  /*************************************************************************
-   *************************************************************************
-
-     Part 0: nested dissection of matrix 
-
-   *************************************************************************
-  *************************************************************************/
-
-  free_flag = 0;
-  Nested_Dissection(free_flag,Nmat,MP,&Depth_Level,&Number_Division);
-
-  /*************************************************************************
-   *************************************************************************
-
-     Part 1: contour integration with a chemical potential \mu_0
-
-     main loop which is decomposed to 
-     spin and energy point
-
-   *************************************************************************
-  *************************************************************************/
-
-  MPI_Barrier(mpi_comm_level1);
-
-  Nloop1 = (SpinP_switch+1)*ON2_Npoles;
-
-  if (Nloop1<=numprocs){
-
-    Num_Comm_World2B = Nloop1;
-                  
-    NPROCS_ID2B = (int*)malloc(sizeof(int)*numprocs);
-    Comm_World2B = (int*)malloc(sizeof(int)*numprocs);
-    NPROCS_WD2B = (int*)malloc(sizeof(int)*Num_Comm_World2B);
-    Comm_World_StartID2B = (int*)malloc(sizeof(int)*Num_Comm_World2B);
-    MPI_CommWD2B = (MPI_Comm*)malloc(sizeof(MPI_Comm)*Num_Comm_World2B);
-
-    Make_Comm_Worlds(mpi_comm_level1, myid, numprocs, Num_Comm_World2B, &myworld2B, MPI_CommWD2B, 
-		     NPROCS_ID2B, Comm_World2B, NPROCS_WD2B, Comm_World_StartID2B);
-
-    MPI_Comm_size(MPI_CommWD2B[myworld2B],&numprocs2);
-    MPI_Comm_rank(MPI_CommWD2B[myworld2B],&myid2);
-  }
-  else {
-    numprocs2 = 1;
-    myid2 = 0;
-  }
-
-  end_flag = 0;
-  num_loop = 1;  
-  Trial_ChemP = chemical->chemical_potential;
-
-  do {
-
-    for (spin=0; spin<(SpinP_switch+1); spin++){
-      for (i=0; i<TNZE; i++) DMall[spin][i] = 0.0;
-    }
-
-    if (0<measure_time) dtime(&stime);
-
-    if (Nloop1<=numprocs){
-
-      loop1 = myworld2B; 
-
-      /* get spin, Epoint, and column */
-      spin = loop1/ON2_Npoles;
-      Epoint = loop1 - spin*ON2_Npoles;
-
-      OND_Solver("contour",
-                 myid,numprocs,
-                 myid2,numprocs2,
-		 Nloop1,
-		 MPI_CommWD2B[myworld2B],
-		 spin,Epoint,Real_Ene,
-		 Nmat,NZE,PZE,
-		 Depth_Level,
-		 Number_Division,
-		 Trial_ChemP, 
-		 Hall,Sall,DMall,
-                 WRG,
-		 conv_index_row, 
-		 conv_index_col,
-		 conv_ind2,
-		 TNZE);
-    }  
-
-    else {
-
-      for ( loop1=myid; loop1<Nloop1; loop1+=numprocs ){
-
-	/* get spin, Epoint, and column */
-	spin = loop1/ON2_Npoles;
-	Epoint = loop1 - spin*ON2_Npoles;
-
-	/* call OND_Solver */
-
-	OND_Solver("contour",
-                   myid,numprocs, 
-                   myid2,numprocs2,
-		   Nloop1,
-		   mpi_comm_level1,
-		   spin,Epoint,Real_Ene,
-		   Nmat,NZE,PZE,
-		   Depth_Level,
-		   Number_Division, 
-		   Trial_ChemP, 
-		   Hall,Sall,DMall,
-                   WRG,
-		   conv_index_row, 
-		   conv_index_col,
-		   conv_ind2,
-		   TNZE);
-
-
-
-      }
-
-    } /* else */
-
-    if (0<measure_time){
-      dtime(&etime);
-      printf("myid=%2d OND_Solver time2 =%15.12f\n",myid,etime-stime);fflush(stdout);
-    }
-
-    /*******************************************************
-     calculate "each" number of electrons on each processor, 
-     and MPI communicate to get the total sum.
-    ********************************************************/
-
-    MPI_Barrier(mpi_comm_level1);
-
-    if (0<measure_time) dtime(&stime);
-
-    eachsum = 0.0;
-    for (spin=0; spin<=SpinP_switch; spin++){
-      for (i=0; i<TNZE; i++){
-	eachsum += DMall[spin][i]*Sall[i];
-      }
-    }
-
-    MPI_Allreduce(&eachsum, &totalsum, 1, MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
-
-    if (SpinP_switch==0){
-      eachsum  *= 2.0;
-      totalsum *= 2.0;
-    }
-
-    if (0<measure_time){
-      dtime(&etime);
-      printf("myid=%2d OND_Solver time3=%15.12f\n",myid,etime-stime);fflush(stdout);
-    }
-
-    /* set x3 and y3 */
-
-    x3 = Trial_ChemP;
-    y3 = -TZ + totalsum + system_charge;
-    pTrial_ChemP[3] = x3;
-    pDiff_Num[3] = y3;
-
-    if (0<measure_time){
-      printf("myid=%2d eachsum=%15.12f totalsum=%15.12f\n",myid,eachsum,totalsum);
-      if (myid==0)  
-      printf("SSS SCF_iter=%2d num_loop=%2d x3=%18.15f y3=%18.15f\n",SCF_iter,num_loop,x3,y3);
-    }
-
-    /*******************************************************
-      find the next Trial_ChemP.
-      updating Trial_ChemP is performed by two ways:
-
-      (1) Step 1:
-      if fabs(y3) is large enough so that finding a proper 
-      Trial_ChemP can be difficult, then we try to find 
-      Trial_ChemP using the retarded Green function, G(E+i0^+).
-
-      (2) Step 2:
-      if fabs(y3) is small, then a linear interpolation or 
-      the Muller method is used to estimate Trial_ChemP.  
-    ********************************************************/
-
-    /**********************************************
-      Step 1:
-    ***********************************************/
-
-    if (0.01<fabs(y3) && num_loop==1){
-
-      cTrial_ChemP = Trial_ChemP;
-      dE_step = 0.02/eV2Hartree; 
-
-      if (0.0<y3){
-	startE = x3 - dE_step*(double)ON2_Npoles*0.8; 
-      } 
-      else {
-	startE = x3 - dE_step*(double)ON2_Npoles*0.2; 
-      }
-
-      if (Nloop1<=numprocs){
-
-	loop1 = myworld2B; 
-
-	/* get spin, Epoint, and column */
-	spin = loop1/ON2_Npoles;
-	Epoint = loop1 - spin*ON2_Npoles;
-	Real_Ene = startE + dE_step*(double)Epoint; 
-
-	OND_Solver("retarded",
-		   myid,numprocs,
-		   myid2,numprocs2,
-		   Nloop1,
-		   MPI_CommWD2B[myworld2B],
-		   spin,Epoint,Real_Ene,
-		   Nmat,NZE,PZE,
-		   Depth_Level,
-		   Number_Division,
-		   Trial_ChemP, 
-		   Hall,Sall,DMall,
-		   WRG,
-		   conv_index_row, 
-		   conv_index_col,
-		   conv_ind2,
-		   TNZE);
-      }  
-
-      else {
-
-	for ( loop1=myid; loop1<Nloop1; loop1+=numprocs ){
-
-	  /* get spin, Epoint, and column */
-	  spin = loop1/ON2_Npoles;
-	  Epoint = loop1 - spin*ON2_Npoles;
-	  Real_Ene = startE + dE_step*(double)Epoint; 
-
-	  /* call OND_Solver */
-
-	  OND_Solver("retarded",
-		     myid,numprocs, 
-		     myid2,numprocs2,
-		     Nloop1,
-		     mpi_comm_level1,
-		     spin,Epoint,Real_Ene,
-		     Nmat,NZE,PZE,
-		     Depth_Level,
-		     Number_Division, 
-		     Trial_ChemP, 
-		     Hall,Sall,DMall,
-		     WRG,
-		     conv_index_row, 
-		     conv_index_col,
-		     conv_ind2,
-		     TNZE);
-
-	}
-      } /* else */
-
-      /*******************************
-        search the next Trial_ChemP
-      *******************************/
-
-      if (0.0<y3)
-	ChemP0 = x3 - dE_step*(double)ON2_Npoles*0.8; 
-      else 
-	ChemP0 = x3 + dE_step*(double)ON2_Npoles*0.8; 
-
-      eachsum = 0.0;  
-
-      for (spin=0; spin<=SpinP_switch; spin++){
-	for (i=0; i<ON2_Npoles; i++){
-
-	  Real_Ene = startE + dE_step*(double)i;
-	  x = (Real_Ene - Trial_ChemP)*Beta;
-	  f0 = 1.0/(1.0 + exp(x));
-	  x = (Real_Ene - ChemP0)*Beta;
-	  f1 = 1.0/(1.0 + exp(x));
-	  eachsum += WRG[spin][i]*(f1-f0);
-	}
-      }
-
-      eachsum = eachsum/PI*dE_step;
-      if (SpinP_switch==0) eachsum *= 2.0;
-
-      MPI_Allreduce(&eachsum, &totalsum, 1, MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
-
-     if ( 1<measure_time ){
-        printf("GGG1 SCF_iter=%2d Trial_ChemP=%15.12f ChemP0=%15.12f y3=%15.12f totalsum=%15.12f\n",
-               SCF_iter,Trial_ChemP,ChemP0,y3,totalsum);
-     }
-    
-      if ( 0.0<(y3*(y3+totalsum)) ){
-
-        /* just use ChemP0 */
-         
-	Trial_ChemP = ChemP0;
-      }
-      else {
-
-	/* refinement of Tria_ChemP by a bisection method */
-
-	/* set up the range of Trial_ChemP */
-
-	if (0.0<y3){
-	  ChemP_MAX = Trial_ChemP;
-	  ChemP_MIN = ChemP0;
-	}
-	else {
-	  ChemP_MAX = ChemP0;
-	  ChemP_MIN = Trial_ChemP;
-	} 
-
-	/* do refinement */
-
-	do {
-        
-	  ChemP0 = 0.50*(ChemP_MAX + ChemP_MIN);
-         
-	  eachsum = 0.0;  
-
-	  for (spin=0; spin<=SpinP_switch; spin++){
-	    for (i=0; i<ON2_Npoles; i++){
-
-	      Real_Ene = startE + dE_step*(double)i;
-	      x = (Real_Ene - Trial_ChemP)*Beta;
-	      f0 = 1.0/(1.0 + exp(x));
-	      x = (Real_Ene - ChemP0)*Beta;
-	      f1 = 1.0/(1.0 + exp(x));
-	      eachsum += WRG[spin][i]*(f1-f0);
-	    }
-	  }
-
-          eachsum = eachsum/PI*dE_step;
-          if (SpinP_switch==0) eachsum *= 2.0;
-
-	  MPI_Allreduce(&eachsum, &totalsum, 1, MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
-
-          if ( 1<measure_time ){
-            printf("EEE myid=%2d SCF_iter=%2d ChemP=%15.12f diff=%15.12f\n",myid,SCF_iter,ChemP0,y3+totalsum); 
-	  }
-
-	  if ( 0.0<=(y3+totalsum) ){
-	    ChemP_MAX = ChemP0;
-	  } 
-	  else {
-	    ChemP_MIN = ChemP0;
-	  } 
-
-	  if (fabs(y3+totalsum)<1.0e-8) po6 = 1;
-
-	} while (po6==0);         
-
-	/* update Trial_ChemP */
-
-	Trial_ChemP = cTrial_ChemP + 2.0*(ChemP0-cTrial_ChemP);
-      }
-
-      pTrial_ChemP[0] = x3;
-      pDiff_Num[0] = y3;
-
-      DeltaMu[6] = Trial_ChemP - cTrial_ChemP;
-      pDiff_Num[4] = y3;
-      
-    }
-
-    /**********************************************
-      Step 2:
-    ***********************************************/
- 
-    else {
-
-      Trial_ChemP = Find_Trial_ChemP_by_Muller( SCF_iter, num_loop, 
-                                                pTrial_ChemP,  pDiff_Num, 
-                                                DeltaMu, DeltaN, DeltaNp );
-    }
-
-    /* check its convergence */
-
-    if (     fabs(y3)<1.0e-8
-         || (fabs(y3)<1.0e-7 && SCF_iter<5) ){
-
-      end_flag = 1;
-    }
-    else {
-      num_loop++;
-    }
-
-  } while (end_flag==0 && num_loop<13);
-
-  /* update the new ChemP */
-
-  chemical->chemical_potential = Trial_ChemP;
-
-  /* show num_loop */
-
-  if (myid==Host_ID){
-    printf("<Cluster2>  SCF_iter=%2d ChemP_Iter=%2d\n",SCF_iter,num_loop); 
-  }
-
-  /*************************************************************************
-           store the density matrix by the part 1 into an array DM
-  **************************************************************************/
-
-  MPI_Barrier(mpi_comm_level1);
-  
-  for (spin=0; spin<=SpinP_switch; spin++){
-
-    MPI_Allreduce(&DMall[spin][0], &Sall[0], TNZE, MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
-
-    k = is1[myid];
-    for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
-      GA_AN = M2G[MA_AN];
-      wanA = WhatSpecies[GA_AN];
-      tnoA = Spe_Total_CNO[wanA];
-      for (i=0; i<tnoA; i++){
-	for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-	  GB_AN = natn[GA_AN][LB_AN];
-	  wanB = WhatSpecies[GB_AN];
-	  tnoB = Spe_Total_CNO[wanB];
-	  for (j=0; j<tnoB; j++){
-	    CDM[spin][MA_AN][LB_AN][i][j] = Sall[k];
-	    k++;
-	  }
-	}
-      }
-    }
-  }
-
-  /****************************************************
-               calculation of band energy
-  ****************************************************/
-
-  My_Eele1[0] = 0.0;
-  My_Eele1[1] = 0.0;
-
-  for (spin=0; spin<=SpinP_switch; spin++){
-    for (MA_AN=1; MA_AN<=Matomnum; MA_AN++){
-      GA_AN = M2G[MA_AN];
-      wanA = WhatSpecies[GA_AN];
-      tnoA = Spe_Total_CNO[wanA];
-      for (j=0; j<=FNAN[GA_AN]; j++){
-	wanB = WhatSpecies[natn[GA_AN][j]];
-	tnoB = Spe_Total_CNO[wanB];
-	for (k=0; k<tnoA; k++){
-	  for (l=0; l<tnoB; l++){
-	    My_Eele1[spin] += CDM[spin][MA_AN][j][k][l]*nh[spin][MA_AN][j][k][l];
-	  }
-	}
-      }
-    }
-  }
-
-  MPI_Barrier(mpi_comm_level1);
-  
-  /* MPI, My_Eele1 */
-  for (spin=0; spin<=SpinP_switch; spin++){
-    MPI_Allreduce(&My_Eele1[spin], &Eele1[spin], 1, MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
-  }
-
-  if (SpinP_switch==0) Eele1[1] = Eele1[0];
-
-  /****************************************************
-     freeing Index_BC, SindB, EindB, SindC, EindE
-  ****************************************************/
-
-  free_flag = 1;
-  Nested_Dissection(free_flag,Nmat,MP,&Depth_Level,&Number_Division);
-
-  /****************************************************
-                   freeing of arrays
-  ****************************************************/
-
-  free(is1);
-
-  free(NZE);
-  free(PZE);
-
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    free(WRG[spin]);
-  }
-  free(WRG);
-
-  for (i=0; i<Nmat; i++){
-    free(conv_ind2[i]);
-  } 
-  free(conv_ind2);
-
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    free(DMall[spin]);
-  }
-  free(DMall);
-
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    free(Hall[spin]);
-  }
-  free(Hall);
-
-  free(Sall);
-
-  free(MP);
-  free(conv_index_row);
-  free(conv_index_col);
-
-  /* freeing of arrays for the first world */
-
-  if (Num_Comm_World1<=numprocs){
-    MPI_Comm_free(&MPI_CommWD1[myworld1]);
-  }
-
-  free(NPROCS_ID1);
-  free(Comm_World1);
-  free(NPROCS_WD1);
-  free(Comm_World_StartID1);
-  free(MPI_CommWD1);
-
-  /* freeing of arrays for the second B world */
-
-  if (Nloop1<=numprocs){
-
-    MPI_Comm_free(&MPI_CommWD2B[myworld2B]);
-    free(NPROCS_ID2B);
-    free(Comm_World2B);
-    free(NPROCS_WD2B);
-    free(Comm_World_StartID2B);
-    free(MPI_CommWD2B);
-  }
-
-  /* for elapsed time */
-  MPI_Barrier(mpi_comm_level1);
-  dtime(&TEtime);
-  return (TEtime-TStime);
-}
-
-
-
-
-static double Find_Trial_ChemP_by_Muller(
-        int SCF_iter, int num_loop,   
-        double pTrial_ChemP[4], double pDiff_Num[5], 
-        double DeltaMu[7], double DeltaN[3], double DeltaNp[3])
-{
-  static double stepw;
-  double y31,x0,x1,x2,x3,y0,y1,y2,y3;
-  int i,i0,i1,i2,num4,po3,po4;
-  double a,b,c,d,g0,g1,g2,dFa,dFb,dFc,dF,dF0,F;
-  double xx[5],yy[5],zz[5],yy0[5];
-  double z0,z1,z2,a1,a2,a3,det;
-  double a11,a12,a13,a21,a22,a23,a31,a32,a33;
-  double scaling4;
-  double Trial_ChemP,Trial_ChemP0;
-  int flag_nan;
-  char nanchar[300];
-    
-  Trial_ChemP = pTrial_ChemP[3];
-
-  x0 = pTrial_ChemP[0];
-  x1 = pTrial_ChemP[1];
-  x2 = pTrial_ChemP[2];
-  x3 = pTrial_ChemP[3];
-
-  y0  = pDiff_Num[0];
-  y1  = pDiff_Num[1];
-  y2  = pDiff_Num[2];
-  y3  = pDiff_Num[3];
-  y31 = pDiff_Num[4];
-
-  /*******************************************************
-               store history of stepw and y3
-  *******************************************************/
-
-  if (num_loop==2){
-
-    DeltaMu[2] = DeltaMu[1];
-    DeltaN[2]  = DeltaN[1];
-    DeltaNp[2] = DeltaNp[1];
-
-    DeltaMu[1] = DeltaMu[0];
-    DeltaN[1]  = DeltaN[0];
-    DeltaNp[1] = DeltaNp[0];
-  
-    DeltaMu[0] = DeltaMu[6];
-    DeltaN[0]  = y31;
-    DeltaNp[0] = y3;
-  }
-
-  /*******************************************************
-                estimate a new chemical potential
-  *******************************************************/
-
-  /* num_loop==1 */
-
-  if (num_loop==1){
-
-    y31 = y3; 
-
-    if (SCF_iter<4){
-
-      stepw = fabs(y3);
-      if (0.02<stepw) stepw = -sgn(y3)*0.02;
-      else            stepw = -(y3 + 10.0*y3*y3);
-      Trial_ChemP = Trial_ChemP + stepw;
-    }
-
-    else {
-
-      /* if (4<=SCF_iter), estimate Trial_ChemP using an extrapolation. */
-
-      z0 = DeltaNp[0];
-      z1 = DeltaNp[1];
-      z2 = DeltaNp[2];
-
-      a11 = DeltaN[0]; a12 = DeltaMu[0]; a13 = DeltaN[0]*DeltaMu[0];
-      a21 = DeltaN[1]; a22 = DeltaMu[1]; a23 = DeltaN[1]*DeltaMu[1];
-      a31 = DeltaN[2]; a32 = DeltaMu[2]; a33 = DeltaN[2]*DeltaMu[2];
-
-      det = a11*a22*a33+a21*a32*a13+a31*a12*a23-a11*a32*a23-a31*a22*a13-a21*a12*a33;
-
-      a1 = ((a22*a33-a23*a32)*z0 + (a13*a32-a12*a33)*z1 + (a12*a23-a13*a22)*z2)/det;
-      a2 = ((a23*a31-a21*a33)*z0 + (a11*a33-a13*a31)*z1 + (a13*a21-a11*a23)*z2)/det;
-      a3 = ((a21*a32-a22*a31)*z0 + (a12*a31-a11*a32)*z1 + (a11*a22-a12*a21)*z2)/det;
-
-      stepw = -a1*y3/(a2+a3*y3);
-
-      flag_nan = 0;
-      sprintf(nanchar,"%8.4f",stepw);
-
-      if (strstr(nanchar,"nan")!=NULL || strstr(nanchar,"NaN")!=NULL 
-	  || strstr(nanchar,"inf")!=NULL || strstr(nanchar,"Inf")!=NULL){
-
-	flag_nan = 1;
-
-	stepw = fabs(y3);
-	if (0.02<stepw) stepw = -sgn(y3)*0.02;
-	else            stepw = -(y3 + y3*y3);
-	Trial_ChemP = Trial_ChemP + stepw;
-      }
-      else {
-	Trial_ChemP = Trial_ChemP + stepw;
-      }
-
-    }
-
-    x0 = x3;
-    y0 = y3;
-  } 
-
-  /* num_loop==2 */
-
-  else if (num_loop==2){
-
-    x1 = x3;
-    y1 = y3;
-
-    Trial_ChemP0 = (x1*y0-x0*y1)/(y0-y1);
-
-    if ( 0.1<fabs(Trial_ChemP-Trial_ChemP0) ){
-      Trial_ChemP = Trial_ChemP + 0.1*sgn(Trial_ChemP0 - Trial_ChemP);
-    }
-    else {
-
-      Trial_ChemP = Trial_ChemP0;
-    }
-  }
-
-  /* num_loop==3 */
-
-  else if (num_loop==3){
-
-    x2 = x3;
-    y2 = y3;
-
-    a = y0/(x0-x2)/(x0-x1) - y1/(x1-x2)/(x0-x1) + y2/(x0-x2)/(x1-x2);
-    b = -(x2+x1)*y0/(x0-x2)/(x0-x1) + (x0+x2)*y1/(x1-x2)/(x0-x1) - (x1+x0)*y2/(x0-x2)/(x1-x2);
-    c = x1*x2*y0/(x0-x2)/(x0-x1) - x2*x0*y1/(x1-x2)/(x0-x1) + x0*x1*y2/(x0-x2)/(x1-x2);
-
-    /* refinement of a, b, and c by the iterative method */
-
-    po4 = 0;
-    num4 = 0;
-    scaling4 = 0.3;
-    dF = 1000.0;
-
+  if (job->force) {
+    integrate(work,&group,poles->tables.energy.data,ENERGY_CONTOUR,myid,Trial_ChemP,0,0,values);
+  } else {
     do {
+      for (spin=0; spin<=SpinP_switch; ++spin)
+        for (i=0; i<TNZE; ++i) DMall[spin][i]=0.0;
+      if (0<measure_time) dtime(&stime);
+      integrate(work,&group,poles->tables.density.data,DENSITY_CONTOUR,myid,Trial_ChemP,0,0,values);
+      if (0<measure_time){
+        dtime(&etime);
+        printf("myid=%2d OND_Solver time2 =%15.12f\n",myid,etime-stime);fflush(stdout);
+      }
 
-      g0 = a*x0*x0 + b*x0 + c - y0;
-      g1 = a*x1*x1 + b*x1 + c - y1;
-      g2 = a*x2*x2 + b*x2 + c - y2;
+      /*******************************************************
+       calculate "each" number of electrons on each processor,
+       and MPI communicate to get the total sum.
+      ********************************************************/
 
-      dFa = 2.0*(g0*x0*x0 + g1*x1*x1 + g2*x2*x2);   
-      dFb = 2.0*(g0*x0 + g1*x1 + g2*x2);
-      dFc = 2.0*(g0 + g1 + g2);
+      MPI_Barrier(job->comm);
 
-      F = g0*g0 + g1*g1 + g2*g2;
-      dF0 = dF;
-      dF = sqrt(fabs(dFa*dFa + dFb*dFb + dFc*dFc));
+      if (0<measure_time) dtime(&stime);
 
-      if (dF0<dF) scaling4 /= 1.5;
+      eachsum = 0.0;
+      for (spin=0; spin<=SpinP_switch; spin++){
+        for (i=0; i<TNZE; i++){
+          eachsum += DMall[spin][i]*Sall[i];
+        }
+      }
 
-      /*
-        printf("3 F=%18.15f dF=%18.14f scaling4=%15.12f\n",F,dF,scaling4);
-      */
+      MPI_Allreduce(&eachsum, &totalsum, 1, MPI_DOUBLE, MPI_SUM, job->comm);
 
-      a -= scaling4*dFa;
-      b -= scaling4*dFb;
-      c -= scaling4*dFc;
+      if (SpinP_switch==0){
+        eachsum  *= 2.0;
+        totalsum *= 2.0;
+      }
 
-      if (dF<1.0e-11) po4 = 1;
-      num4++; 
+      if (0<measure_time){
+        dtime(&etime);
+        printf("myid=%2d OND_Solver time3=%15.12f\n",myid,etime-stime);fflush(stdout);
+      }
 
-    } while (po4==0 && num4<100);
+      /* set x3 and y3 */
 
-    /* calculte Trial_ChemP */
+      x3 = Trial_ChemP;
+      y3 = -TZ + totalsum + job->charge;
 
-    /*
-      printf("3 a=%18.15f\n",a); 
-      printf("3 b=%18.15f\n",b); 
-      printf("3 c=%18.15f\n",c); 
-    */
 
-    if (0.0<=b)
-      Trial_ChemP0 = -2.0*c/(b+sqrt(fabs(b*b-4*a*c)));
-    else 
-      Trial_ChemP0 = (-b+sqrt(fabs(b*b-4*a*c)))/(2.0*a); 
+      if (0<measure_time){
+        printf("myid=%2d eachsum=%15.12f totalsum=%15.12f\n",myid,eachsum,totalsum);
+        if (myid==0)
+        printf("SSS SCF_iter=%2d num_loop=%2d x3=%18.15f y3=%18.15f\n",SCF_iter,num_loop,x3,y3);
+      }
 
-    flag_nan = 0;
-    sprintf(nanchar,"%8.4f",Trial_ChemP0);
+      /*******************************************************
+        find the next Trial_ChemP.
+        updating Trial_ChemP is performed by two ways:
 
-    if (   strstr(nanchar,"nan")!=NULL || strstr(nanchar,"NaN")!=NULL 
-	   || strstr(nanchar,"inf")!=NULL || strstr(nanchar,"Inf")!=NULL){
+        (1) Step 1:
+        if fabs(y3) is large enough so that finding a proper
+        Trial_ChemP can be difficult, then we try to find
+        Trial_ChemP using the retarded Green function, G(E+i0^+).
 
-      flag_nan = 1;
+        (2) Step 2:
+        if fabs(y3) is small, then a linear interpolation or
+        the Muller method is used to estimate Trial_ChemP.
+      ********************************************************/
 
-      stepw = fabs(y3);
-      if (0.02<stepw) stepw = -sgn(y3)*0.02;
-      else            stepw = -(y3 + y3*y3);
-      Trial_ChemP = Trial_ChemP + stepw;
-    }
-    else {
+      /**********************************************
+        Step 1:
+      ***********************************************/
 
-      if ( 0.02<fabs(Trial_ChemP-Trial_ChemP0) ){
-	Trial_ChemP = Trial_ChemP + 0.02*sgn(Trial_ChemP0 - Trial_ChemP);
+      if (0.01<fabs(y3) && num_loop==1){
+
+        cTrial_ChemP = Trial_ChemP;
+        dE_step = 0.02/eV2Hartree;
+
+        if (0.0<y3){
+          startE = x3 - dE_step*(double)poles->tables.density.count*0.8;
+        }
+        else {
+          startE = x3 - dE_step*(double)poles->tables.density.count*0.2;
+        }
+
+        integrate(work,&group,poles->tables.density.data,RETARDED,myid,Trial_ChemP,startE,dE_step,values);
+
+        /*******************************
+          search the next Trial_ChemP
+        *******************************/
+
+        if (0.0<y3)
+          ChemP0 = x3 - dE_step*(double)poles->tables.density.count*0.8;
+        else
+          ChemP0 = x3 + dE_step*(double)poles->tables.density.count*0.8;
+
+        eachsum = 0.0;
+
+        for (spin=0; spin<=SpinP_switch; spin++){
+          for (i=0; i<poles->tables.density.count; i++){
+
+            Real_Ene = startE + dE_step*(double)i;
+            x = (Real_Ene - Trial_ChemP)*job->beta;
+            f0 = 1.0/(1.0 + exp(x));
+            x = (Real_Ene - ChemP0)*job->beta;
+            f1 = 1.0/(1.0 + exp(x));
+            eachsum += WRG[spin][i]*(f1-f0);
+          }
+        }
+
+        eachsum = eachsum/PI*dE_step;
+        if (SpinP_switch==0) eachsum *= 2.0;
+
+        MPI_Allreduce(&eachsum, &totalsum, 1, MPI_DOUBLE, MPI_SUM, job->comm);
+
+       if ( 1<measure_time ){
+          printf("GGG1 SCF_iter=%2d Trial_ChemP=%15.12f ChemP0=%15.12f y3=%15.12f totalsum=%15.12f\n",
+                 SCF_iter,Trial_ChemP,ChemP0,y3,totalsum);
+       }
+
+        if ( 0.0<(y3*(y3+totalsum)) ){
+
+          /* just use ChemP0 */
+
+          Trial_ChemP = ChemP0;
+        }
+        else {
+
+          /* refinement of Tria_ChemP by a bisection method */
+
+          /* set up the range of Trial_ChemP */
+
+          if (0.0<y3){
+            ChemP_MAX = Trial_ChemP;
+            ChemP_MIN = ChemP0;
+          }
+          else {
+            ChemP_MAX = ChemP0;
+            ChemP_MIN = Trial_ChemP;
+          }
+
+          /* Stop at stagnation as well as the charge tolerance. */
+          for (int bisection=0; bisection<80; ++bisection) {
+
+            ChemP0 = 0.50*(ChemP_MAX + ChemP_MIN);
+            if (ChemP0==ChemP_MIN || ChemP0==ChemP_MAX) break;
+
+            eachsum = 0.0;
+
+            for (spin=0; spin<=SpinP_switch; spin++){
+              for (i=0; i<poles->tables.density.count; i++){
+
+                Real_Ene = startE + dE_step*(double)i;
+                x = (Real_Ene - Trial_ChemP)*job->beta;
+                f0 = 1.0/(1.0 + exp(x));
+                x = (Real_Ene - ChemP0)*job->beta;
+                f1 = 1.0/(1.0 + exp(x));
+                eachsum += WRG[spin][i]*(f1-f0);
+              }
+            }
+
+            eachsum = eachsum/PI*dE_step;
+            if (SpinP_switch==0) eachsum *= 2.0;
+
+            MPI_Allreduce(&eachsum, &totalsum, 1, MPI_DOUBLE, MPI_SUM, job->comm);
+
+            if ( 1<measure_time ){
+              printf("EEE myid=%2d SCF_iter=%2d ChemP=%15.12f diff=%15.12f\n",myid,SCF_iter,ChemP0,y3+totalsum);
+            }
+
+            if ( 0.0<=(y3+totalsum) ){
+              ChemP_MAX = ChemP0;
+            }
+            else {
+              ChemP_MIN = ChemP0;
+            }
+
+            if (fabs(y3+totalsum)<1.0e-8) break;
+
+          }
+
+          /* update Trial_ChemP */
+
+          Trial_ChemP = cTrial_ChemP + 2.0*(ChemP0-cTrial_ChemP);
+        }
+
+        openmx_scf_mu_seed(poles->history,x3,y3,Trial_ChemP-cTrial_ChemP);
+      }
+
+      /**********************************************
+        Step 2:
+      ***********************************************/
+
+      else {
+
+        Trial_ChemP = openmx_scf_mu_next(poles->history,SCF_iter,num_loop,x3,y3);
+      }
+
+      /* check its convergence */
+
+      if (     fabs(y3)<1.0e-8
+           || (fabs(y3)<1.0e-7 && SCF_iter<5) ){
+
+        end_flag = 1;
       }
       else {
-	Trial_ChemP = Trial_ChemP0;
+        num_loop++;
       }
+
+    } while (end_flag==0 && num_loop<13);
+
+    /* update the new ChemP */
+
+    chemical->chemical_potential = Trial_ChemP;
+
+    /* show num_loop */
+
+    if (myid==Host_ID){
+      printf("<Cluster2>  SCF_iter=%2d ChemP_Iter=%2d\n",SCF_iter,num_loop);
     }
-
-    /*
-      printf("3 Trial_ChemP0=%18.15f\n",Trial_ChemP0); 
-      printf("3 Trial_ChemP =%18.15f\n",Trial_ChemP); 
-    */
-
   }
-
-  /* if (4<=num_loop) */
-
-  else {
-
-    Trial_ChemP0 = Trial_ChemP;
-
-    xx[1] = x0;
-    xx[2] = x1;
-    xx[3] = x2;
-    xx[4] = x3;
-
-    yy[1] = y0;
-    yy[2] = y1;
-    yy[3] = y2; 
-    yy[4] = y3; 
-
-    qsort_double(4, xx, yy);      
-
-    /* check whether the zero point is passed or not. */
-
-    po3 = 0; 
-    for (i=1; i<4; i++){
-      if (yy[i]*yy[i+1]<0.0){
-	i0 = i;
-	po3 = 1;
+  if (group.jobs<numprocs) MPI_Comm_free(&group.comm);
+  free(values);
+  for (spin=0; spin<=SpinP_switch; ++spin) {
+    MPI_Allreduce(DMall[spin],Sall,TNZE,MPI_DOUBLE,MPI_SUM,job->comm);
+    k=offsets[myid];
+    for (int a=1; a<=atoms->local_count; ++a) {
+      const int atom=atoms->global[a], rows=atoms->orbitals[atoms->species[atom]];
+      for (i=0; i<rows; ++i) {
+        for (int h=0; h<=atoms->neighbor_count[atom]; ++h) {
+          const int other=atoms->neighbors[atom][h], cols=atoms->orbitals[atoms->species[other]];
+          for (int j=0; j<cols; ++j) output[spin][a][h][i][j]=Sall[k++];
+        }
       }
-    } 
-
-    /*
-      for (i=1; i<=4; i++){
-      printf("num_loop=%2d i0=%2d i=%2d xx=%18.15f yy=%18.15f\n",num_loop,i0,i,xx[i],yy[i]);
-      }
-    */
-      
-    if (po3==1){
-
-      if (i0==1){
-	x0 = xx[i0+0];
-	x1 = xx[i0+1];
-	x2 = xx[i0+2];
- 
-	y0 = yy[i0+0];
-	y1 = yy[i0+1];
-	y2 = yy[i0+2];
-      }
-
-      else if (i0==2) {
-
-	if (fabs(yy[i0-1])<fabs(yy[i0+2])){
-          
-	  x0 = xx[i0-1];
-	  x1 = xx[i0+0];
-	  x2 = xx[i0+1];
- 
-	  y0 = yy[i0-1];
-	  y1 = yy[i0+0];
-	  y2 = yy[i0+1];
-	}
-	else {
-	  x0 = xx[i0+0];
-	  x1 = xx[i0+1];
-	  x2 = xx[i0+2];
- 
-	  y0 = yy[i0+0];
-	  y1 = yy[i0+1];
-	  y2 = yy[i0+2];
-	}
-      }
-
-      else if (i0==3) {
-	x0 = xx[i0-1];
-	x1 = xx[i0+0];
-	x2 = xx[i0+1];
- 
-	y0 = yy[i0-1];
-	y1 = yy[i0+0];
-	y2 = yy[i0+1];
-      }
-
-      a = y0/(x0-x2)/(x0-x1) - y1/(x1-x2)/(x0-x1) + y2/(x0-x2)/(x1-x2);
-      b = -(x2+x1)*y0/(x0-x2)/(x0-x1) + (x0+x2)*y1/(x1-x2)/(x0-x1) - (x1+x0)*y2/(x0-x2)/(x1-x2);
-      c = x1*x2*y0/(x0-x2)/(x0-x1) - x2*x0*y1/(x1-x2)/(x0-x1) + x0*x1*y2/(x0-x2)/(x1-x2);
-
-      /*
-	printf("x0=%18.15f y0=%18.15f\n",x0,y0); 
-	printf("x1=%18.15f y1=%18.15f\n",x1,y1); 
-	printf("x2=%18.15f y2=%18.15f\n",x2,y2); 
-
-	printf("a=%18.15f\n",a); 
-	printf("b=%18.15f\n",b); 
-	printf("c=%18.15f\n",c); 
-      */
-
-      /* refinement of a, b, and c by the iterative method */
-
-      po4 = 0;
-      num4 = 0;
-      scaling4 = 0.3;
-      dF = 1000.0;
-
-      do {
-
-	g0 = a*x0*x0 + b*x0 + c - y0;
-	g1 = a*x1*x1 + b*x1 + c - y1;
-	g2 = a*x2*x2 + b*x2 + c - y2;
-
-	dFa = 2.0*(g0*x0*x0 + g1*x1*x1 + g2*x2*x2);   
-	dFb = 2.0*(g0*x0 + g1*x1 + g2*x2);
-	dFc = 2.0*(g0 + g1 + g2);
-
-	F = g0*g0 + g1*g1 + g2*g2;
-	dF0 = dF;
-	dF = sqrt(fabs(dFa*dFa + dFb*dFb + dFc*dFc));
-
-	if (dF0<dF) scaling4 /= 1.5;
-
-	/*
-          printf("F=%18.15f dF=%18.14f scaling4=%15.12f\n",F,dF,scaling4);
-	*/
-
-	a -= scaling4*dFa;
-	b -= scaling4*dFb;
-	c -= scaling4*dFc;
-
-	if (dF<1.0e-11) po4 = 1;
-	num4++; 
-
-      } while (po4==0 && num4<100);
-
-      /* calculte Trial_ChemP */
-
-      if (0.0<=b)
-	Trial_ChemP0 = -2.0*c/(b+sqrt(fabs(b*b-4*a*c)));
-      else 
-	Trial_ChemP0 = (-b+sqrt(fabs(b*b-4*a*c)))/(2.0*a); 
-
-      flag_nan = 0;
-      sprintf(nanchar,"%8.4f",Trial_ChemP0);
-
-      if (   strstr(nanchar,"nan")!=NULL || strstr(nanchar,"NaN")!=NULL 
-	     || strstr(nanchar,"inf")!=NULL || strstr(nanchar,"Inf")!=NULL){
-
-	flag_nan = 1;
-
-	stepw = fabs(y3);
-	if (0.02<stepw) stepw = -sgn(y3)*0.02;
-	else            stepw = -(y3 + y3*y3);
-	Trial_ChemP = Trial_ChemP + stepw;
-      }
-      else {
-
-	if ( 0.02<fabs(Trial_ChemP-Trial_ChemP0) ){
-	  Trial_ChemP = Trial_ChemP + 0.02*sgn(Trial_ChemP0 - Trial_ChemP);
-	}
-	else {
-	  Trial_ChemP = Trial_ChemP0;
-	}
-      }
-
-      /*
-        printf("F=%18.15f dF=%18.14f Trial_ChemP=%18.15f\n",F,dF,Trial_ChemP);
-      */
     }
-
-    else {
-
-      yy[1] = fabs(y0);
-      yy[2] = fabs(y1);
-      yy[3] = fabs(y2); 
-      yy[4] = fabs(y3); 
-
-      zz[1] = 1;
-      zz[2] = 2;
-      zz[3] = 3;
-      zz[4] = 4;
-
-      xx[1] = x0;
-      xx[2] = x1;
-      xx[3] = x2;
-      xx[4] = x3;
-
-      yy0[1] = y0;
-      yy0[2] = y1;
-      yy0[3] = y2; 
-      yy0[4] = y3; 
-
-      qsort_double(4, yy, zz);
-
-      i0 = (int)zz[1];
-      i1 = (int)zz[2];
-      i2 = (int)zz[3];
-
-      x0 = xx[i0];
-      x1 = xx[i1];
-      x2 = xx[i2];
-
-      y0 = yy0[i0];
-      y1 = yy0[i1];
-      y2 = yy0[i2];
-
-      Trial_ChemP0 = (x1*y0-x0*y1)/(y0-y1);
-
-      flag_nan = 0;
-      sprintf(nanchar,"%8.4f",Trial_ChemP0);
-
-      if (   strstr(nanchar,"nan")!=NULL || strstr(nanchar,"NaN")!=NULL 
-	     || strstr(nanchar,"inf")!=NULL || strstr(nanchar,"Inf")!=NULL){
-
-	flag_nan = 1;
-
-	stepw = fabs(y3);
-	if (0.02<stepw) stepw = -sgn(y3)*0.02;
-	else            stepw = -(y3 + y3*y3);
-	Trial_ChemP = Trial_ChemP + stepw;
-      }
-      else {
-
-	if ( 0.02<fabs(Trial_ChemP-Trial_ChemP0) ){
-	  Trial_ChemP = Trial_ChemP + 0.02*sgn(Trial_ChemP0 - Trial_ChemP);
-	}
-	else {
-	  Trial_ChemP = Trial_ChemP0;
-	}
-      }
-
-    } /* else */
-  } /* else */
-
-  /* store pTrial_ChemP and pDiff_Num */
-
-  pTrial_ChemP[0] = x0;
-  pTrial_ChemP[1] = x1;
-  pTrial_ChemP[2] = x2;
-  pTrial_ChemP[3] = x3;
-
-  pDiff_Num[0] = y0;
-  pDiff_Num[1] = y1;
-  pDiff_Num[2] = y2;
-  pDiff_Num[3] = y3;
-  pDiff_Num[4] = y31;
-
-  DeltaMu[6] = stepw;
-
-  /* return Traial_ChemP */
-  return Trial_ChemP;
+  }
+  return 1;
 }

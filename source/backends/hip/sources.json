@@ -120,7 +120,6 @@
     "TRAN_Read.c",
     "TRAN_Set_CentOverlap.c",
     "TRAN_Set_CentOverlap_NC.c",
-    "TRAN_Set_IntegPath.c",
     "TRAN_Set_MP.c",
     "TRAN_Set_SurfOverlap.c",
     "TRAN_Set_SurfOverlap_NC.c",
@@ -257,7 +256,6 @@
     "w2u",
     "w2u.prl",
     "xyz2spherical.c",
-    "zero_cfrac.c",
     "zero_fermi.c"
   ],
   "overrides": {
@@ -519,7 +517,6 @@
     "TRAN_Read.c": "a09d5c9c26fdf67cf3573b05086e5076635a3d95ebda4f4bd072d0799d973c0c",
     "TRAN_Set_CentOverlap.c": "c3ab0f242157917b8fb42da7f2db8f129c914a3dbad48c9fd83d511083415a3f",
     "TRAN_Set_CentOverlap_NC.c": "2dadf37393787684962db4b965ef4f60ada703198729013e197c7314bdf0d0a9",
-    "TRAN_Set_IntegPath.c": "5051169147bc3d3a0aa7dac5135a16dd2e089d4425b7731934944d92936ab96f",
     "TRAN_Set_MP.c": "f349a0ae9453b7c2170161b5b586d61d3488f7bcf0f08930c0e971c3434251b8",
     "TRAN_Set_SurfOverlap.c": "18252fac0597306e48147cffdd8e345ea6c5cc3c0a47f817a4f64b0f9edce32d",
     "TRAN_Set_SurfOverlap_NC.c": "4d399769f77b8395455e7a9232f0a07dee369f0884efad0bdd02b7f582323669",
@@ -662,7 +659,6 @@
     "w2u": "18d9776b90adf2844a50dd23fccb04c8dab5f5c43b189562ff79335f370db765",
     "w2u.prl": "37273f7107f0fec06cfcefea4880a6c8498a60a801cda875f895f8ede8b6714a",
     "xyz2spherical.c": "2721a1970362da61f31604cc946c2ad0852503eb5fceea5d63bd1c8c76316a7a",
-    "zero_cfrac.c": "9677a2f2faf3c9981ada016cb8a2793b2004a20d0dbb6745950c53b49ba05285",
     "zero_fermi.c": "7fd63b6fda92a69414cdf38a34d006c0f32cc74d5a765ddfe601d6aba5872d7a"
   },
   "integrated_shared": [
@@ -803,6 +799,7 @@
     "TRAN_DFT.c",
     "TRAN_DFT_NC.c",
     "TRAN_Input_std.c",
+    "TRAN_Set_IntegPath.c",
     "TRAN_Main_Analysis.c",
     "TRAN_Main_Analysis_NC.c",
     "TRAN_Output_HKS.c",
@@ -842,6 +839,8 @@
     "openmx_core_atom_pairs.h",
     "openmx_core_atomic.h",
     "openmx_core_chemical.h",
+    "openmx_core_poles.h",
+    "openmx_core_cluster2.h",
     "openmx_core_core_hole.h",
     "openmx_core_dispersion.h",
     "openmx_core_dsvna.h",
@@ -1101,7 +1100,8 @@
     "openmx_startup.h",
     "openmx_wannier_rotation.h",
     "pyopenmx_api.c",
-    "tran_variables.h"
+    "tran_variables.h",
+    "zero_cfrac.c"
   ],
   "integrated_overrides": {
     "openmx_api_mpi.f90": "src/openmx_api_mpi.f90",

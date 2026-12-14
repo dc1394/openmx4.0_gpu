@@ -1,17 +1,17 @@
 {
 "scope": "global-state usage of the C translation units of the NVIDIA build",
-"revision": "0a340abb",
+"revision": "147c253a",
 "summary": {
 "translation units analysed": 296,
 "translation units not analysed": 0,
 "functions": 3905,
-"common-header objects (defined in openmx_globals.c)": 935,
-"common-header objects referenced by some function": 921,
-"common-header objects written by some function (direct or through)": 693,
-"function-object edges (common header)": 12504,
-"objects with external linkage defined outside openmx_globals.c": 324,
+"common-header objects (defined in openmx_globals.c)": 906,
+"common-header objects referenced by some function": 892,
+"common-header objects written by some function (direct or through)": 668,
+"function-object edges (common header)": 12385,
+"objects with external linkage defined outside openmx_globals.c": 296,
 "file-scope statics": 344,
-"function-local statics": 273,
+"function-local statics": 203,
 "environment variables (names read, every unit)": 259,
 "functions calling getenv directly (outside openmx_env.c)": 0,
 "environment names missing from the registry": 0,
@@ -19,12 +19,12 @@
 "non-C identifiers matching common globals": 0
 },
 "classes": {
-"shared-mutable": 153,
+"shared-mutable": 151,
 "single-writer:openmx.c": 8,
-"allocated-array/contents-fixed": 283,
-"allocated-array/contents-mutable": 86,
+"allocated-array/contents-fixed": 276,
+"allocated-array/contents-mutable": 75,
 "single-writer:Coulomb_Interaction.c": 13,
-"input-configuration": 284,
+"input-configuration": 279,
 "single-writer:Cluster_DFT_Col_CWF.c": 3,
 "single-writer:Generating_MP_Special_Kpt.c": 5,
 "single-writer:SetPara_DFT.c": 8,
@@ -38,7 +38,7 @@
 "single-writer:DFT.c": 5,
 "single-writer:neb.c": 3,
 "single-writer:truncation.c": 2,
-"single-writer:init.c": 6,
+"single-writer:init.c": 2,
 "single-writer:NBO_Krylov.c": 6,
 "single-writer:DFTDvdW_init.c": 4,
 "single-writer:DFTD3vdW_init.c": 16,
@@ -95,19 +95,9 @@
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Constraint_OrbitalAngle",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Constraint_SpinAngle",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Dis",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->EGAC_End",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->EGAC_Npoles",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->EGAC_Rp",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->EGAC_Rp_f",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->EGAC_Top",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->EGAC_method",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->EGAC_method_f",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->EGAC_zp",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->EGAC_zp_f",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->EH0_scaling",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->EKC_core_size_NAO",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Energy_Decomposition_flag",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->Ep",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Extrapolated_Charge_History",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->FNAN",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->FNAN_DCLNO",
@@ -180,18 +170,10 @@
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Num_Snd_Grid_B_CA2CB",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Num_Snd_HS_EGAC",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Number_of_Electrons_Species",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->ON2_Npoles",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->ON2_Rp",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->ON2_Rp_f",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->ON2_method",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->ON2_method_f",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->ON2_zp",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->ON2_zp_f",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->ONAN",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->OrbPol_flag",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->OrbitalMoment",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Orbital_Moment_XYZ",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->POLES",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->ProExpn_VNA",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->RNUM",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->RNUM2",
@@ -200,7 +182,6 @@
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Rcv_HFS_Size",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Rcv_HFS_Size_NAO",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->Rcv_OLP_EGAC_Size",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->Rp",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->SNAN",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->SNAN_DCLNO",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->SO_factor",
@@ -281,7 +262,6 @@
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->rlmax_EC2_NAO",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->rlmax_EC_NAO",
 "Allocate_Arrays_with_context@source/Allocate_Arrays.c->time_per_atom",
-"Allocate_Arrays_with_context@source/Allocate_Arrays.c->zp",
 "Allocate_DM_for_LPQ@source/Allocate_DM_for_LPQ.c->FNAN",
 "Allocate_DM_for_LPQ@source/Allocate_DM_for_LPQ.c->M2G",
 "Allocate_DM_for_LPQ@source/Allocate_DM_for_LPQ.c->Matomnum",
@@ -1304,9 +1284,6 @@
 "Begin_Orbital_Optimization@source/Opt_Contraction.c->orbitalOpt_History",
 "Begin_Orbital_Optimization@source/Opt_Contraction.c->orbitalOpt_SD_step",
 "Begin_Orbital_Optimization@source/Opt_Contraction.c->orbitalOpt_StartPulay",
-"Bisection_System@source/Cluster_DFT_ON2.c->Spe_Atom_Cut1",
-"Bisection_System@source/Cluster_DFT_ON2.c->WhatSpecies",
-"Bisection_System@source/Cluster_DFT_ON2.c->atv_ijk",
 "CF@source/TRAN_Set_IntegPath.c->filename",
 "CF@source/TRAN_Set_IntegPath.c->filepath",
 "CWF2W90@source/CWF2W90.c->FNAN",
@@ -1812,13 +1789,7 @@
 "Calc_Enl@source/Total_Energy.c->SpinP_switch",
 "Calc_Enl@source/Total_Energy.c->mpi_comm_level1",
 "Calc_GF@source/EGAC_DFT.c->Beta",
-"Calc_GF@source/EGAC_DFT.c->DIIS_History_EGAC",
 "Calc_GF@source/EGAC_DFT.c->DM_Snd_EGAC",
-"Calc_GF@source/EGAC_DFT.c->EGAC_Num",
-"Calc_GF@source/EGAC_DFT.c->EGAC_Rp",
-"Calc_GF@source/EGAC_DFT.c->EGAC_Top",
-"Calc_GF@source/EGAC_DFT.c->EGAC_method",
-"Calc_GF@source/EGAC_DFT.c->EGAC_zp",
 "Calc_GF@source/EGAC_DFT.c->FNAN",
 "Calc_GF@source/EGAC_DFT.c->G2M_DM_Snd_EGAC",
 "Calc_GF@source/EGAC_DFT.c->G2M_EGAC",
@@ -2852,7 +2823,22 @@
 "Cluster_DFT_NonCol_owned@source/Cluster_DFT_NonCol.c->system_charge",
 "Cluster_DFT_NonCol_owned@source/Cluster_DFT_NonCol.c->xanes_calc",
 "Cluster_DFT_NonCol_owned@source/Cluster_DFT_NonCol.c->xanes_gs_fileout",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->Beta",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->Cell_Gxyz",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->FNAN",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->M2G",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->Matomnum",
 "Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->SO_switch",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->Spe_Atom_Cut1",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->Spe_Core_Charge",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->Spe_Total_CNO",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->WhatSpecies",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->atomnum",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->atv_ijk",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->mpi_comm_level1",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->natn",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->ncn",
+"Cluster_DFT_ON2@source/Cluster_DFT_ON2.c->system_charge",
 "Cluster_DFT_Optical@source/Cluster_DFT_Optical.c->SO_switch",
 "Cluster_DFT_Optical_ScaLAPACK@source/Cluster_DFT_Optical_ScaLAPACK.c->SO_switch",
 "Cluster_NonCol_Dosout@source/Cluster_DFT_Dosout.c->Angle0_Spin",
@@ -2876,30 +2862,6 @@
 "Cluster_NonCol_Dosout@source/Cluster_DFT_Dosout.c->level_stdout",
 "Cluster_NonCol_Dosout@source/Cluster_DFT_Dosout.c->mpi_comm_level1",
 "Cluster_NonCol_Dosout@source/Cluster_DFT_Dosout.c->natn",
-"Cluster_collinear_ON2_Force@source/Cluster_DFT_ON2.c->FNAN",
-"Cluster_collinear_ON2_Force@source/Cluster_DFT_ON2.c->M2G",
-"Cluster_collinear_ON2_Force@source/Cluster_DFT_ON2.c->Matomnum",
-"Cluster_collinear_ON2_Force@source/Cluster_DFT_ON2.c->ON2_Npoles_f",
-"Cluster_collinear_ON2_Force@source/Cluster_DFT_ON2.c->Spe_Core_Charge",
-"Cluster_collinear_ON2_Force@source/Cluster_DFT_ON2.c->Spe_Total_CNO",
-"Cluster_collinear_ON2_Force@source/Cluster_DFT_ON2.c->Spe_Total_NO",
-"Cluster_collinear_ON2_Force@source/Cluster_DFT_ON2.c->WhatSpecies",
-"Cluster_collinear_ON2_Force@source/Cluster_DFT_ON2.c->atomnum",
-"Cluster_collinear_ON2_Force@source/Cluster_DFT_ON2.c->mpi_comm_level1",
-"Cluster_collinear_ON2_Force@source/Cluster_DFT_ON2.c->natn",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->Beta",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->FNAN",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->M2G",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->Matomnum",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->ON2_Npoles",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->Spe_Core_Charge",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->Spe_Total_CNO",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->Spe_Total_NO",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->WhatSpecies",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->atomnum",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->mpi_comm_level1",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->natn",
-"Cluster_collinear_ON2_Iter@source/Cluster_DFT_ON2.c->system_charge",
 "Cluster_collinear_Optical.omp_outlined.1@source/Cluster_DFT_Optical.c->S",
 "Cluster_collinear_Optical.omp_outlined.2@source/Cluster_DFT_Optical.c->S",
 "Cluster_collinear_Optical.omp_outlined.5@source/Cluster_DFT_Optical.c->S",
@@ -3199,12 +3161,7 @@
 "Construct_MPI_Data_Structure_Grid@source/truncation.c->rgtv",
 "Construct_ONAN@source/truncation.c->BCR",
 "Construct_ONAN@source/truncation.c->CpyCell",
-"Construct_ONAN@source/truncation.c->DIIS_History_EGAC",
 "Construct_ONAN@source/truncation.c->DM_Snd_EGAC",
-"Construct_ONAN@source/truncation.c->EGAC_End",
-"Construct_ONAN@source/truncation.c->EGAC_Npoles",
-"Construct_ONAN@source/truncation.c->EGAC_Num",
-"Construct_ONAN@source/truncation.c->EGAC_Top",
 "Construct_ONAN@source/truncation.c->FNAN",
 "Construct_ONAN@source/truncation.c->G2ID",
 "Construct_ONAN@source/truncation.c->G2M_DM_Snd_EGAC",
@@ -4002,10 +3959,7 @@
 "Divide_Conquer_Dosout@source/Divide_Conquer_Dosout.c->SO_switch",
 "Divide_Conquer_Dosout@source/Divide_Conquer_Dosout.c->SpinP_switch",
 "Divide_Conquer_LNO@source/Divide_Conquer_LNO.c->SpinP_switch",
-"EGAC_Col@source/EGAC_DFT.c->DIIS_History_EGAC",
 "EGAC_Col@source/EGAC_DFT.c->DM_Snd_EGAC",
-"EGAC_Col@source/EGAC_DFT.c->EGAC_Num",
-"EGAC_Col@source/EGAC_DFT.c->EGAC_Top",
 "EGAC_Col@source/EGAC_DFT.c->FNAN",
 "EGAC_Col@source/EGAC_DFT.c->F_G2M",
 "EGAC_Col@source/EGAC_DFT.c->G2M_DM_Snd_EGAC",
@@ -4045,7 +3999,6 @@
 "EGAC_Col@source/EGAC_DFT.c->dim_GD_EGAC",
 "EGAC_Col@source/EGAC_DFT.c->mpi_comm_level1",
 "EGAC_Col@source/EGAC_DFT.c->natn",
-"EGAC_Col@source/EGAC_DFT.c->scf_GF_EGAC",
 "EGAC_Col@source/EGAC_DFT.c->system_charge",
 "EH0_TwoCenter@source/Stress.c->Dis",
 "EH0_TwoCenter@source/Stress.c->Gxyz",
@@ -5423,9 +5376,6 @@
 "GDIIS_EF@source/MD_pac.c->scf_eigen_lib_flag",
 "GN2N@source/openmx_common.c->Ngrid2",
 "GN2N@source/openmx_common.c->Ngrid3",
-"GN2N_EGAC@source/openmx_common.c->EGAC_Npoles",
-"GN2N_EGAC@source/openmx_common.c->SpinP_switch",
-"GN2N_EGAC@source/openmx_common.c->atomnum",
 "GR_Pulay_DM_Compute.omp_outlined.11@source/GR_Pulay_DM.c->FNAN",
 "GR_Pulay_DM_Compute.omp_outlined.11@source/GR_Pulay_DM.c->List_YOUSO",
 "GR_Pulay_DM_Compute.omp_outlined.11@source/GR_Pulay_DM.c->M2G",
@@ -6010,7 +5960,6 @@
 "Input_HKS@source/RestartFileDFT.c->natn",
 "Input_HKS@source/RestartFileDFT.c->ncn",
 "Input_HKS@source/RestartFileDFT.c->restart_filename",
-"Input_std@source/Input_std.c->AC_flag_EGAC",
 "Input_std@source/Input_std.c->ACnt_switch",
 "Input_std@source/Input_std.c->Angle0_Orbital",
 "Input_std@source/Input_std.c->Angle0_Spin",
@@ -6095,7 +6044,6 @@
 "Input_std@source/Input_std.c->DFTD_IntDir3",
 "Input_std@source/Input_std.c->DFTSCF_loop",
 "Input_std@source/Input_std.c->DFT_DATA_PATH",
-"Input_std@source/Input_std.c->DIIS_History_EGAC",
 "Input_std@source/Input_std.c->DosGauss_Num_Mesh",
 "Input_std@source/Input_std.c->DosGauss_Width",
 "Input_std@source/Input_std.c->DosGauss_fileout",
@@ -6103,8 +6051,6 @@
 "Input_std@source/Input_std.c->Dos_Kgrid",
 "Input_std@source/Input_std.c->Dos_fileout",
 "Input_std@source/Input_std.c->EC_Sub_Dim",
-"Input_std@source/Input_std.c->EGAC_Npoles",
-"Input_std@source/Input_std.c->EGAC_Npoles_CF",
 "Input_std@source/Input_std.c->EKC_Exact_invS_flag",
 "Input_std@source/Input_std.c->EKC_expand_core_flag",
 "Input_std@source/Input_std.c->EKC_invS_flag",
@@ -6218,7 +6164,6 @@
 "Input_std@source/Input_std.c->Num_NBO_FCenter",
 "Input_std@source/Input_std.c->Number_of_Electrons_Species",
 "Input_std@source/Input_std.c->Number_of_Electrons_Species_flag",
-"Input_std@source/Input_std.c->ON2_Npoles",
 "Input_std@source/Input_std.c->OneD_Grid",
 "Input_std@source/Input_std.c->OptEveryDIIS",
 "Input_std@source/Input_std.c->OptStartDIIS",
@@ -6228,7 +6173,6 @@
 "Input_std@source/Input_std.c->OutData_bin_flag",
 "Input_std@source/Input_std.c->PAO_Nkmax",
 "Input_std@source/Input_std.c->PCC_switch",
-"Input_std@source/Input_std.c->POLES",
 "Input_std@source/Input_std.c->PeriodicGamma_flag",
 "Input_std@source/Input_std.c->Polarization_ABC_flag",
 "Input_std@source/Input_std.c->PreNum",
@@ -6392,7 +6336,6 @@
 "Input_std@source/Input_std.c->s6_dftD",
 "Input_std@source/Input_std.c->s8_dftD",
 "Input_std@source/Input_std.c->scal6_dftD",
-"Input_std@source/Input_std.c->scf_GF_EGAC",
 "Input_std@source/Input_std.c->scf_coulomb_cutoff",
 "Input_std@source/Input_std.c->scf_coulomb_cutoff_CoreHole",
 "Input_std@source/Input_std.c->scf_dclno_threading",
@@ -7339,15 +7282,6 @@
 "NcDM_Cluster_OnePass@source/Cluster_DFT_NonCol.c->atomnum",
 "NcDM_Cluster_OnePass@source/Cluster_DFT_NonCol.c->mpi_comm_level1",
 "NcDM_Cluster_OnePass@source/Cluster_DFT_NonCol.c->natn",
-"Nested_Dissection@source/Cluster_DFT_ON2.c->Cell_Gxyz",
-"Nested_Dissection@source/Cluster_DFT_ON2.c->FNAN",
-"Nested_Dissection@source/Cluster_DFT_ON2.c->Max_FSNAN",
-"Nested_Dissection@source/Cluster_DFT_ON2.c->ScaleSize",
-"Nested_Dissection@source/Cluster_DFT_ON2.c->Spe_Total_CNO",
-"Nested_Dissection@source/Cluster_DFT_ON2.c->WhatSpecies",
-"Nested_Dissection@source/Cluster_DFT_ON2.c->atomnum",
-"Nested_Dissection@source/Cluster_DFT_ON2.c->natn",
-"Nested_Dissection@source/Cluster_DFT_ON2.c->ncn",
 "NoMD@source/MD_pac.c->Atom_Symbol",
 "NoMD@source/MD_pac.c->Gxyz",
 "NoMD@source/MD_pac.c->MD_IterNumber",
@@ -7439,13 +7373,6 @@
 "OM_onsite@source/Orbital_Moment.c->filename",
 "OM_onsite@source/Orbital_Moment.c->filepath",
 "OM_onsite@source/Orbital_Moment.c->mpi_comm_level1",
-"OND_Solver@source/Cluster_DFT_ON2.c->Beta",
-"OND_Solver@source/Cluster_DFT_ON2.c->ON2_Rp",
-"OND_Solver@source/Cluster_DFT_ON2.c->ON2_Rp_f",
-"OND_Solver@source/Cluster_DFT_ON2.c->ON2_method",
-"OND_Solver@source/Cluster_DFT_ON2.c->ON2_method_f",
-"OND_Solver@source/Cluster_DFT_ON2.c->ON2_zp",
-"OND_Solver@source/Cluster_DFT_ON2.c->ON2_zp_f",
 "Occupation_Number_LDA_U@source/Occupation_Number_LDA_U.c->Hub_U_occupation",
 "Occupation_Number_LDA_U@source/Occupation_Number_LDA_U.c->Hub_U_switch",
 "Occupation_Number_LDA_U@source/Occupation_Number_LDA_U.c->Matomnum",
@@ -9470,18 +9397,6 @@
 "Set_Periodic@source/truncation.c->atv",
 "Set_Periodic@source/truncation.c->atv_ijk",
 "Set_Periodic@source/truncation.c->mpi_comm_level1",
-"Set_Poles_Residues_EGAC@source/init.c->AC_flag_EGAC",
-"Set_Poles_Residues_EGAC@source/init.c->EGAC_Npoles",
-"Set_Poles_Residues_EGAC@source/init.c->EGAC_Npoles_f",
-"Set_Poles_Residues_EGAC@source/init.c->EGAC_Npoles_near",
-"Set_Poles_Residues_EGAC@source/init.c->EGAC_Npoles_new",
-"Set_Poles_Residues_EGAC@source/init.c->EGAC_Rp",
-"Set_Poles_Residues_EGAC@source/init.c->EGAC_Rp_f",
-"Set_Poles_Residues_EGAC@source/init.c->EGAC_method",
-"Set_Poles_Residues_EGAC@source/init.c->EGAC_method_f",
-"Set_Poles_Residues_EGAC@source/init.c->EGAC_zp",
-"Set_Poles_Residues_EGAC@source/init.c->EGAC_zp_f",
-"Set_Poles_Residues_EGAC@source/init.c->mpi_comm_level1",
 "Set_ProExpn_VNA_WithStatus@source/Set_ProExpn_VNA.c->FNAN",
 "Set_ProExpn_VNA_WithStatus@source/Set_ProExpn_VNA.c->Gxyz",
 "Set_ProExpn_VNA_WithStatus@source/Set_ProExpn_VNA.c->List_YOUSO",
@@ -10845,7 +10760,6 @@
 "array0@source/Free_Arrays.c->Constraint_OrbitalAngle",
 "array0@source/Free_Arrays.c->Constraint_SpinAngle",
 "array0@source/Free_Arrays.c->Coulomb_Array",
-"array0@source/Free_Arrays.c->DIIS_History_EGAC",
 "array0@source/Free_Arrays.c->DM_Snd_EGAC",
 "array0@source/Free_Arrays.c->DecEcon",
 "array0@source/Free_Arrays.c->DecEkin",
@@ -10858,22 +10772,12 @@
 "array0@source/Free_Arrays.c->Density_Periodic_Grid_B",
 "array0@source/Free_Arrays.c->Dis",
 "array0@source/Free_Arrays.c->EC_matrix",
-"array0@source/Free_Arrays.c->EGAC_End",
-"array0@source/Free_Arrays.c->EGAC_Num",
-"array0@source/Free_Arrays.c->EGAC_Rp",
-"array0@source/Free_Arrays.c->EGAC_Rp_f",
-"array0@source/Free_Arrays.c->EGAC_Top",
-"array0@source/Free_Arrays.c->EGAC_method",
-"array0@source/Free_Arrays.c->EGAC_method_f",
-"array0@source/Free_Arrays.c->EGAC_zp",
-"array0@source/Free_Arrays.c->EGAC_zp_f",
 "array0@source/Free_Arrays.c->EH0_scaling",
 "array0@source/Free_Arrays.c->EKC_core_size",
 "array0@source/Free_Arrays.c->EKC_core_size_NAO",
 "array0@source/Free_Arrays.c->EV_S",
 "array0@source/Free_Arrays.c->E_Field_switch",
 "array0@source/Free_Arrays.c->Energy_Decomposition_flag",
-"array0@source/Free_Arrays.c->Ep",
 "array0@source/Free_Arrays.c->Extrapolated_Charge_History",
 "array0@source/Free_Arrays.c->FNAN",
 "array0@source/Free_Arrays.c->FNAN_DCLNO",
@@ -11026,12 +10930,6 @@
 "array0@source/Free_Arrays.c->Num_Snd_HS_EGAC",
 "array0@source/Free_Arrays.c->Number_of_Electrons_Species",
 "array0@source/Free_Arrays.c->OLP_EGAC",
-"array0@source/Free_Arrays.c->ON2_Rp",
-"array0@source/Free_Arrays.c->ON2_Rp_f",
-"array0@source/Free_Arrays.c->ON2_method",
-"array0@source/Free_Arrays.c->ON2_method_f",
-"array0@source/Free_Arrays.c->ON2_zp",
-"array0@source/Free_Arrays.c->ON2_zp_f",
 "array0@source/Free_Arrays.c->ONAN",
 "array0@source/Free_Arrays.c->OrbPol_flag",
 "array0@source/Free_Arrays.c->OrbitalMoment",
@@ -11062,7 +10960,6 @@
 "array0@source/Free_Arrays.c->RefVxc_Grid_B",
 "array0@source/Free_Arrays.c->Residual_ImVKSk",
 "array0@source/Free_Arrays.c->Residual_ReVKSk",
-"array0@source/Free_Arrays.c->Rp",
 "array0@source/Free_Arrays.c->Rsum_dftD",
 "array0@source/Free_Arrays.c->SNAN",
 "array0@source/Free_Arrays.c->SNAN_DCLNO",
@@ -11202,7 +11099,6 @@
 "array0@source/Free_Arrays.c->unfold_origin",
 "array0@source/Free_Arrays.c->version_dftD",
 "array0@source/Free_Arrays.c->xmcd_calc",
-"array0@source/Free_Arrays.c->zp",
 "broadcast_H_matrix_elements_to_all_processes@source/SCF2File.c->FNAN",
 "broadcast_H_matrix_elements_to_all_processes@source/SCF2File.c->H_all",
 "broadcast_H_matrix_elements_to_all_processes@source/SCF2File.c->Matomnum",
@@ -11392,7 +11288,6 @@
 "free_arrays_truncation0@source/truncation.c->COrbs_Grid",
 "free_arrays_truncation0@source/truncation.c->CellListAtom",
 "free_arrays_truncation0@source/truncation.c->Cnt_switch",
-"free_arrays_truncation0@source/truncation.c->DIIS_History_EGAC",
 "free_arrays_truncation0@source/truncation.c->DM_Snd_EGAC",
 "free_arrays_truncation0@source/truncation.c->DecEcon",
 "free_arrays_truncation0@source/truncation.c->DecEkin",
@@ -11404,8 +11299,6 @@
 "free_arrays_truncation0@source/truncation.c->Density_Grid_D",
 "free_arrays_truncation0@source/truncation.c->Density_Periodic_Grid_B",
 "free_arrays_truncation0@source/truncation.c->EC_matrix",
-"free_arrays_truncation0@source/truncation.c->EGAC_Num",
-"free_arrays_truncation0@source/truncation.c->EGAC_Top",
 "free_arrays_truncation0@source/truncation.c->EKC_core_size",
 "free_arrays_truncation0@source/truncation.c->E_Field_switch",
 "free_arrays_truncation0@source/truncation.c->Energy_Decomposition_flag",
@@ -11526,7 +11419,6 @@
 "init@source/init.c->Beta",
 "init@source/init.c->Correct_Position_flag",
 "init@source/init.c->E_Temp",
-"init@source/init.c->Ep",
 "init@source/init.c->F_CH_flag",
 "init@source/init.c->F_Kin_flag",
 "init@source/init.c->F_NL_flag",
@@ -11537,16 +11429,6 @@
 "init@source/init.c->F_dVHart_flag",
 "init@source/init.c->F_dftD_flag",
 "init@source/init.c->Gxyz",
-"init@source/init.c->ON2_Npoles",
-"init@source/init.c->ON2_Npoles_f",
-"init@source/init.c->ON2_Rp",
-"init@source/init.c->ON2_Rp_f",
-"init@source/init.c->ON2_method",
-"init@source/init.c->ON2_method_f",
-"init@source/init.c->ON2_zp",
-"init@source/init.c->ON2_zp_f",
-"init@source/init.c->POLES",
-"init@source/init.c->Rp",
 "init@source/init.c->Solver",
 "init@source/init.c->Spe_AtomicMass",
 "init@source/init.c->Spe_WhatAtom",
@@ -11555,7 +11437,6 @@
 "init@source/init.c->mpi_comm_level1",
 "init@source/init.c->rediagonalize_flag_overlap_matrix",
 "init@source/init.c->rediagonalize_flag_overlap_matrix_ELPA1",
-"init@source/init.c->zp",
 "init_alloc_first@source/init_alloc_first.c->alloc_first",
 "iterout@source/iterout.c->Angle0_Spin",
 "iterout@source/iterout.c->Angle1_Spin",
@@ -14840,69 +14721,6 @@
 "const": false
 },
 {
-"unit": "source/Cluster_DFT_ON2.c",
-"function": "Cluster_DFT_ON2",
-"variable": "time0",
-"type": "double 0.000000e+00",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_ON2.c",
-"function": "Cluster_collinear_ON2_Force",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_ON2.c",
-"function": "Cluster_collinear_ON2_Iter",
-"variable": "DeltaMu",
-"type": "[7 x double] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_ON2.c",
-"function": "Cluster_collinear_ON2_Iter",
-"variable": "DeltaN",
-"type": "[3 x double] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_ON2.c",
-"function": "Cluster_collinear_ON2_Iter",
-"variable": "DeltaNp",
-"type": "[3 x double] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_ON2.c",
-"function": "Cluster_collinear_ON2_Iter",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_ON2.c",
-"function": "Cluster_collinear_ON2_Iter",
-"variable": "pDiff_Num",
-"type": "[5 x double] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_ON2.c",
-"function": "Cluster_collinear_ON2_Iter",
-"variable": "pTrial_ChemP",
-"type": "[4 x double] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_ON2.c",
-"function": "Find_Trial_ChemP_by_Muller",
-"variable": "stepw",
-"type": "double 0.000000e+00",
-"const": false
-},
-{
 "unit": "source/Cluster_DFT_Optical.c",
 "function": "Cluster_DFT_Optical",
 "variable": "time0",
@@ -15019,55 +14837,6 @@
 "function": "DC_Dosout_NonCol",
 "variable": "firsttime",
 "type": "i32 1",
-"const": false
-},
-{
-"unit": "source/EGAC_DFT.c",
-"function": "EGAC_Col",
-"variable": "DeltaMu",
-"type": "[7 x double] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/EGAC_DFT.c",
-"function": "EGAC_Col",
-"variable": "DeltaN",
-"type": "[3 x double] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/EGAC_DFT.c",
-"function": "EGAC_Col",
-"variable": "DeltaNp",
-"type": "[3 x double] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/EGAC_DFT.c",
-"function": "EGAC_Col",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/EGAC_DFT.c",
-"function": "EGAC_Col",
-"variable": "pDiff_Num",
-"type": "[5 x double] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/EGAC_DFT.c",
-"function": "EGAC_Col",
-"variable": "pTrial_ChemP",
-"type": "[4 x double] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/EGAC_DFT.c",
-"function": "Find_Trial_ChemP_by_Muller",
-"variable": "stepw",
-"type": "double 0.000000e+00",
 "const": false
 },
 {
@@ -16203,384 +15972,6 @@
 "variable": "firsttime",
 "type": "i32 1",
 "const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "A",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "abnrm",
-"type": "double 0.000000e+00",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "alphai",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "alphar",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "b",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "balanc",
-"type": "i8 78",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "bbnrm",
-"type": "double 0.000000e+00",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "beta",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "bwork",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "i",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "ihi",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "ilo",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "info",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "iwork",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "j",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "jobvl",
-"type": "i8 86",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "jobvr",
-"type": "i8 86",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "k",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "l",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "lda",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "ldb",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "ldvl",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "ldvr",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "lscale",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "lwork",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "num",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "rconde",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "rcondv",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "rscale",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "sense",
-"type": "i8 66",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "sortnum",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "sumi",
-"type": "double 0.000000e+00",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "sumr",
-"type": "double 0.000000e+00",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "tmpi",
-"type": "double 0.000000e+00",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "tmpr",
-"type": "double 0.000000e+00",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "tmpveci",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "tmpvecr",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "vl",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "vr",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "Eigen_DGGEVX",
-"variable": "work",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac",
-"variable": "info",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac",
-"variable": "itype",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac",
-"variable": "lda",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac",
-"variable": "ldb",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac",
-"variable": "lwork",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac",
-"variable": "n",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac2",
-"variable": "N",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac2",
-"variable": "a",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac2",
-"variable": "eval",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac2",
-"variable": "i",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac2",
-"variable": "j",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac2",
-"variable": "resi",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac2",
-"variable": "resr",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/zero_cfrac.c",
-"function": "zero_cfrac2",
-"variable": "s",
-"type": "ptr null",
-"const": false
 }
 ],
 "env": {
@@ -17489,45 +16880,9 @@
 },
 "other_defined": [
 {
-"name": "Ai",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "All_Grid_Origin",
 "defined_in": "source/neb.c",
 "type": "ptr null",
-"units": 1
-},
-{
-"name": "Anum",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Ax",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Bi",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "[2 x ptr] zeroinitializer",
-"units": 1
-},
-{
-"name": "Bnum",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "[2 x ptr] zeroinitializer",
-"units": 1
-},
-{
-"name": "Bx",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "[2 x ptr] zeroinitializer",
 "units": 1
 },
 {
@@ -17573,18 +16928,6 @@
 "units": 11
 },
 {
-"name": "Ci",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Cnum",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "Comm_World1",
 "defined_in": "source/DFT.c",
 "type": "ptr null",
@@ -17623,12 +16966,6 @@
 {
 "name": "Cs_Re",
 "defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Cx",
-"defined_in": "source/Cluster_DFT_ON2.c",
 "type": "ptr null",
 "units": 1
 },
@@ -17725,18 +17062,6 @@
 {
 "name": "EVec1_Re",
 "defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "EindB",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "EindC",
-"defined_in": "source/Cluster_DFT_ON2.c",
 "type": "ptr null",
 "units": 1
 },
@@ -17909,48 +17234,6 @@
 "units": 1
 },
 {
-"name": "IA",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "IA0",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "IAx",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "IBx",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "[2 x ptr] zeroinitializer",
-"units": 1
-},
-{
-"name": "ICx",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "IS",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "ISTmp",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "ImRhoAtomk",
 "defined_in": "source/DFT.c",
 "type": "ptr null",
@@ -17965,12 +17248,6 @@
 {
 "name": "ImVk",
 "defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Index_BC",
-"defined_in": "source/Cluster_DFT_ON2.c",
 "type": "ptr null",
 "units": 1
 },
@@ -17991,12 +17268,6 @@
 "defined_in": "source/openmx_common.c",
 "type": "i32 0",
 "units": 6
-},
-{
-"name": "Lvec",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "[2 x ptr] zeroinitializer",
-"units": 1
 },
 {
 "name": "MP",
@@ -18167,18 +17438,6 @@
 "units": 1
 },
 {
-"name": "Q0",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Q1",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "Ratomnum",
 "defined_in": "source/openmx_common.c",
 "type": "i32 0",
@@ -18315,18 +17574,6 @@
 "defined_in": "source/openmx_common.c",
 "type": "[2 x double] zeroinitializer",
 "units": 2
-},
-{
-"name": "SindB",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "SindC",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
 },
 {
 "name": "SpeName_NEB",
@@ -18701,24 +17948,6 @@
 "units": 1
 },
 {
-"name": "Vvec",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "Vvec2",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "VvecTmp",
-"defined_in": "source/Cluster_DFT_ON2.c",
-"type": "ptr null",
-"units": 1
-},
-{
 "name": "Wannier_Coef",
 "defined_in": "source/Generate_Wannier.c",
 "type": "ptr null",
@@ -18949,12 +18178,6 @@
 {
 "name": "ie2",
 "defined_in": "source/DFT.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "invp",
-"defined_in": "source/Cluster_DFT_ON2.c",
 "type": "ptr null",
 "units": 1
 },

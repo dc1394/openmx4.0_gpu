@@ -155,6 +155,26 @@ jobs:
           ulimit -s 8192
           ctest --test-dir build/io --output-on-failure
 
+  scf:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cc: gcc, cxx: g++, sanitize: "OFF" }
+          - { cc: clang, cxx: clang++, sanitize: "ON" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y liblapack-dev
+      - name: Build the standalone SCF library and real LAPACK service test
+        run: >-
+          cmake -S modules/scf -B build/scf
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          -DOPENMX_SCF_SANITIZERS=${{ matrix.sanitize }} -DOPENMX_SCF_TEST_LAPACK=ON
+      - run: cmake --build build/scf --parallel 2
+      - name: Test contours, chemical potentials, partitioning and installed C and C++ interfaces
+        run: ctest --test-dir build/scf --output-on-failure --no-tests=error
+
   cpu-application:
     runs-on: ubuntu-24.04
     strategy:
@@ -172,11 +192,15 @@ jobs:
       - name: Build the full CPU application without a GPU SDK
         run: |
           cmake -S . -B build/cpu -DOPENMX_GPU_BACKEND=CPU -DOPENMX_CPU_COMPILER=${{ matrix.compiler }} -DOPENMX_CPU_MPI=OPENMPI -DOPENMX_CPU_LINALG=OPENBLAS -DOPENMX_BUILD_API=ON -DOPENMX_COPY_TO_WORK=OFF -DOPENMX_BUILD_JOBS=2
-          cmake --build build/cpu --target openmx openmx_api_smoke openmx_api_f08 openmx_cpu_numerics openmx_grid_assembly_tests openmx_host_simd_boundary_tests --parallel 2
+          cmake --build build/cpu --target openmx openmx_api_smoke openmx_api_f08 openmx_cpu_numerics openmx_grid_assembly_tests openmx_host_simd_boundary_tests openmx_chemical_tests openmx_electronic_matrix_tests --parallel 2
       - name: Check CPU kernels and accelerator boundaries
         run: ctest --test-dir build/cpu -R '^(core-(grid-assembly|host-simd-boundary)|dclno-residue-pool|build-backend-isolation|cpu-build-accelerator-boundary|cpu-api-|cpu-numerical-toolchain|environment-registry)' --output-on-failure
       - name: Compare two converged H2O steps and the final atomic forces
         run: python3 tests/run_scf_water.py build/cpu/openmx --ranks 2 --check-invalid
+      - name: Check calculation-local contours, band energies and converged Cluster2 and EGAC calculations
+        run: |
+          ctest --test-dir build/cpu -R '^(core-chemical-poles|core-chemical-cluster2|core-electronic-matrix-trace)$' --no-tests=error --output-on-failure
+          python3 tests/run_scf_poles.py build/cpu/openmx
       - name: Check large DC-LNO broadcast counts
         run: |
           mpicc -std=gnu11 -Isource tests/mpi_byte_chunks.c -o build/cpu/mpi-byte-chunks

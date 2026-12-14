@@ -74,6 +74,12 @@ int openmx_core_electronic_allocate(OpenMXCoreContext *context,
     char *error, size_t capacity);
 int openmx_core_electronic_get(OpenMXCoreContext *context,
     OpenMXElectronicViews *views, char *error, size_t capacity);
+/* Local Tr(D H) for the current density (history 0) and the selected
+   Hamiltonian. Only owned atoms contribute. A nonmagnetic density is per
+   spin and is returned twice. Pass views from electronic_allocate/get.
+   Returns 0 on invalid channels/layout and leaves out[2] unchanged. */
+int openmx_core_collinear_band_trace(const OpenMXElectronicViews *views, int contracted, double out[2]);
+
 void openmx_core_electronic_release(OpenMXCoreContext *context);
 
 #ifdef __cplusplus
