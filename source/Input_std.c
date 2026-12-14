@@ -631,10 +631,10 @@ int Input_std(char *file, OpenMXCoreContext *core)
   input_int("MD.Opt.StartDIIS",&OptStartDIIS,1);
   input_int("MD.Opt.EveryDIIS",&dynamics->optimization_period,200000);
 
-  input_double("MD.EvsLC.Step",&MD_EvsLattice_Step,(double)0.4);
+  input_double("MD.EvsLC.Step",&dynamics->scan.step_percent,(double)0.4);
 
   i_vec[0]=1; i_vec[1]=1, i_vec[2]=1;
-  input_intv("MD.EvsLC.flag",3,MD_EvsLattice_flag,i_vec);
+  input_intv("MD.EvsLC.flag",3,dynamics->scan.direction,i_vec);
 
   input_logical("MD.Out.ABC",&MD_OutABC,0); /* default=off */
 
@@ -706,23 +706,27 @@ int Input_std(char *file, OpenMXCoreContext *core)
     }
   }
 
-  if ( (fp=input_find("<MD.CellPressureControl")) != NULL ) {
-    if (fscanf(fp,"%i",&PreNum)!=1 || PreNum<1 || PreNum>=30) {
-        if (myid==Host_ID) fprintf(stderr,"Invalid Pre control count (expected 1..29).\n");
+  /* These fields belong to the new run even when input is read again. */
+  OpenMXCellDynamics *cell=&dynamics->cell;
+  *cell=(OpenMXCellDynamics){0};
+  dynamics->scan.initialized=0;
+  if ((fp=input_find("<MD.CellPressureControl"))!=NULL) {
+    if (fscanf(fp,"%i",&cell->pressure_count)!=1 ||
+        cell->pressure_count<1 || cell->pressure_count>OPENMX_MAX_PRESSURE_KNOTS) {
+      if (myid==Host_ID) fprintf(stderr,"Invalid Pre control count (expected 1..29).\n");
+      goto input_failed;
+    }
+    for (i=0;i<cell->pressure_count;++i) {
+      double step,pressure;
+      if (fscanf(fp,"%lf %lf",&step,&pressure)!=2 || !isfinite(step) ||
+          step<0 || step>INT_MAX || step!=floor(step) || !isfinite(pressure) ||
+          (i && step<=cell->pressure_step[i-1])) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid MD.CellPressureControl row %d.\n",i+1);
         goto input_failed;
       }
-    /* modified by MIZUHO for NPT-MD */
-    for (i=1; i<=PreNum; i++){  
-      fscanf(fp,"%lf %lf",&PrePara[i][1],&PrePara[i][2]);
-
-      /* 1 [GPa] = 0.3398827*0.0001 [Hartree/Bohr^3] */
-
-      PrePara[i][2] = PrePara[i][2]*0.3398827*0.0001;  /* change from GPa to a.u. */
-    }  
-    /* added by MIZUHO for NPT-MD */
-    PrePara[0][1] = 0;
-    PrePara[0][2] = PrePara[1][2];
-
+      cell->pressure_step[i]=(int)step;
+      cell->pressure[i]=pressure*0.3398827*0.0001; /* GPa to Hartree/Bohr^3 */
+    }
     if ( ! input_last("MD.CellPressureControl>") ) {
       /* format error */
       printf("Format error for MD.CellPressureControl\n");
@@ -730,28 +734,33 @@ int Input_std(char *file, OpenMXCoreContext *core)
     }
   }
 
-  input_double("NH.Mass.HeatBath",&TempQ,(double)20.0);
+  input_double("NH.Mass.HeatBath",&dynamics->heat_bath_mass,(double)20.0);
 
   /* added by MIZUHO for NPT-MD */
-  /* default value of PresW will be given later */
-  input_double("NPT.Mass.Barostat",&PresW,(double)0.0);
-  PresW = PresW*(unified_atomic_mass_unit/electron_mass);   
-  input_double("MD.TempTolerance", &TempTol,(double)100.0);
+  /* A zero barostat mass is resolved once the initial cell is known. */
+  input_double("NPT.Mass.Barostat",&dynamics->cell.barostat_mass,(double)0.0);
+  dynamics->cell.barostat_mass *= unified_atomic_mass_unit/electron_mass;
+  input_double("MD.TempTolerance", &dynamics->cell.temperature_tolerance,(double)100.0);
   i=0;
   s_vec[i]="none"; i_vec[i]=i;  i++;  // 0
   s_vec[i]="cubic"; i_vec[i]=i;  i++; // 1
   s_vec[i]="ortho"; i_vec[i]=i;  i++; // 2
-  input_string2int("NPT.LatticeRestriction",&LatticeRestriction, i, s_vec,i_vec);
-  input_double("Langevin.Friction.Factor",&FricFac,(double)0.001);
+  input_string2int("NPT.LatticeRestriction",&dynamics->cell.restriction, i, s_vec,i_vec);
+  input_double("Langevin.Friction.Factor",&dynamics->langevin_friction,(double)0.001);
 
   if ( (fp=input_find("<NPT.WV.F0")) !=NULL ) {
 
     for (i=1; i<=3; i++){
-      fscanf(fp,"%lf %lf %lf",&NPT_WV_F0[i][1],&NPT_WV_F0[i][2],&NPT_WV_F0[i][3]);
+      double *row=cell->initial_metric[i];
+      if (fscanf(fp,"%lf %lf %lf",&row[1],&row[2],&row[3])!=3 ||
+          !isfinite(row[1]) || !isfinite(row[2]) || !isfinite(row[3])) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid NPT.WV.F0 row %d.\n",i);
+        goto input_failed;
+      }
     }
     if ( ! input_last("NPT.WV.F0>") ) {
       /* format error */
-      printf("Format error for NPT_WV_F0\n");
+      printf("Format error for NPT.WV.F0\n");
       po++;
     }
   }
@@ -2075,17 +2084,15 @@ int Input_std(char *file, OpenMXCoreContext *core)
   } /* if (Solver!=4){ */
 
   /* Atoms.Unitvectors.Velocity */
-
-  for (i=1; i<=3; i++){
-    for (j=1; j<=3; j++){
-      tv_velocity[i][j] = 0.0;
-    }
-  }
-
   if ( (fp=input_find("<Atoms.Unitvectors.Velocity")) != NULL ) {
 
     for (i=1; i<=3; i++){
-      fscanf(fp,"%lf %lf %lf",&tv_velocity[i][1],&tv_velocity[i][2],&tv_velocity[i][3]);
+      double *row=cell->velocity[i];
+      if (fscanf(fp,"%lf %lf %lf",&row[1],&row[2],&row[3])!=3 ||
+          !isfinite(row[1]) || !isfinite(row[2]) || !isfinite(row[3])) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid Atoms.Unitvectors.Velocity row %d.\n",i);
+        goto input_failed;
+      }
     }
     if ( ! input_last("Atoms.Unitvectors.Velocity>") ) {
       /* format error */

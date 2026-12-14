@@ -27,6 +27,7 @@
 #include "lapack_prototypes.h"
 #include "openmx_geometry_opt.h"
 #include "openmx_md_step.h"
+#include "openmx_io.h"
 
 
 #define Criterion_Max_Step            0.50
@@ -47,8 +48,7 @@ static void Geometry_Opt_DIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalP
 static void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, int diis_iter, int CellOpt_flag, double itv[4][4]);
 static void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0);
 static void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0, double dE_da[4][4], double itv[4][4]);
-static void EvsLC(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter);
-static void Delta_Factor(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter);
+static void Cell_Scan(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, OpenMXCellScanMode mode);
 static int RestartFiles4GeoOpt(char *mode);
 static void Output_abc_file(OpenMXThermodynamicEnergies *thermo, int iter);
 static void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int SD_scaling_flag);
@@ -160,10 +160,10 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
     case  9: NVT_NH(md, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);                  break;
     case 10:                                                break;  /* not used */
     case 11: NVT_VS2(md, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);                 break;  /* added by Ohwaki */
-    case 12: EvsLC(chemical, dynamics, thermo, energies, components, iter);                                   break;
+    case 12: Cell_Scan(chemical, dynamics, thermo, energies, components, iter, OPENMX_SCAN_EVSLC); break;
     case 14: NVT_VS4(md, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);                 break;  /* added by Ohwaki */
     case 15: NVT_Langevin(md, dynamics, thermo, iter+MD_Current_Iter);            break;  /* added by Ohwaki */
-    case 16: Delta_Factor(chemical, dynamics, thermo, energies, components, iter);                            break;  /* delta-factor */
+    case 16: Cell_Scan(chemical, dynamics, thermo, energies, components, iter, OPENMX_SCAN_DELTA); break;
     case 17: Cell_Opt_SD(chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter,1);           break;
     case 18: Cell_Opt_RF(geometry, chemical, dynamics, thermo, energies, components, iter+MD_Current_Iter);             break;
     /* added by MIZUHO for NPT-MD */
@@ -3655,7 +3655,7 @@ void NVT_Langevin(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynam
   for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
 
     Gc_AN = M2G[Mc_AN];
-    const double Lang_sig = sqrt(2.0*Gxyz[Gc_AN][20]*Wscale*FricFac*kB*dynamics->target_temperature/dt/eV2Hartree);
+    const double Lang_sig = sqrt(2.0*Gxyz[Gc_AN][20]*Wscale*dynamics->langevin_friction*kB*dynamics->target_temperature/dt/eV2Hartree);
 
     for (j=1; j<=3; j++){
 
@@ -3672,7 +3672,7 @@ void NVT_Langevin(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynam
   }
 
   const OpenMXMDStep move={iter==1 ? OPENMX_MD_LANGEVIN_START : OPENMX_MD_LANGEVIN_DRIFT,
-                           dt,dt2,FricFac};
+                           dt,dt2,dynamics->langevin_friction};
   OpenMX_MD_Move(md,move,Wscale,1.0,NULL,NULL);
   thermo->ionic_kinetic=OpenMX_MD_Kinetic(md,Wscale,1);
 
@@ -4105,7 +4105,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
      Nose-Hoover Hamiltonian which is a conserved quantity
     ****************************************************/
 
-    dynamics->nose_energy = thermo->total + thermo->ionic_kinetic + 0.5*dynamics->nose_friction*dynamics->nose_friction*TempQ*Wscale
+    dynamics->nose_energy = thermo->total + thermo->ionic_kinetic + 0.5*dynamics->nose_friction*dynamics->nose_friction*dynamics->heat_bath_mass*Wscale
                         + 3.0*kB*(double)atomnum*dynamics->target_temperature*dynamics->nose_coordinate/eV2Hartree;
 
     /****************************************************
@@ -4130,7 +4130,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
 
     /* zeta( t+0.5*dt ) */
 
-    dynamics->nose_next_friction = dynamics->nose_friction + (thermo->ionic_kinetic - 1.5*kB*(double)atomnum*dynamics->target_temperature/eV2Hartree)*dt/(TempQ*Wscale);
+    dynamics->nose_next_friction = dynamics->nose_friction + (thermo->ionic_kinetic - 1.5*kB*(double)atomnum*dynamics->target_temperature/eV2Hartree)*dt/(dynamics->heat_bath_mass*Wscale);
     dynamics->nose_friction = dynamics->nose_next_friction;
 
     /* R( r+dt ) */
@@ -4146,7 +4146,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
      refinement of v and zeta by a Newton-Raphson method
     *****************************************************/
 
-    const double thermostat_mass=TempQ*Wscale;
+    const double thermostat_mass=dynamics->heat_bath_mass*Wscale;
     for (int iteration=0; iteration<21; ++iteration) {
       double moments[3]={0.0};
 #pragma omp parallel for schedule(static) reduction(+:moments[:3]) if(Matomnum>=128)
@@ -4215,7 +4215,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
      Nose-Hoover Hamiltonian which is a conserved quantity
     ****************************************************/
 
-    dynamics->nose_energy = thermo->total + thermo->ionic_kinetic + 0.5*dynamics->nose_friction*dynamics->nose_friction*TempQ*Wscale
+    dynamics->nose_energy = thermo->total + thermo->ionic_kinetic + 0.5*dynamics->nose_friction*dynamics->nose_friction*dynamics->heat_bath_mass*Wscale
                         + 3.0*kB*(double)atomnum*dynamics->target_temperature*dynamics->nose_coordinate/eV2Hartree;
 
     /****************************************************
@@ -4244,7 +4244,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
 
       /* zeta( t+0.5*dt ) */
 
-      dynamics->nose_next_friction = dynamics->nose_friction + (thermo->ionic_kinetic - 1.5*kB*(double)atomnum*dynamics->target_temperature/eV2Hartree)*dt/(TempQ*Wscale);
+      dynamics->nose_next_friction = dynamics->nose_friction + (thermo->ionic_kinetic - 1.5*kB*(double)atomnum*dynamics->target_temperature/eV2Hartree)*dt/(dynamics->heat_bath_mass*Wscale);
       dynamics->nose_friction = dynamics->nose_next_friction;
 
       /* R( r+dt ) */
@@ -4282,7 +4282,7 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
      Nose-Hoover Hamiltonian which is a conserved quantity
     ****************************************************/
 
-    dynamics->nose_energy = thermo->total + thermo->ionic_kinetic + 0.5*dynamics->nose_friction*dynamics->nose_friction*TempQ*Wscale
+    dynamics->nose_energy = thermo->total + thermo->ionic_kinetic + 0.5*dynamics->nose_friction*dynamics->nose_friction*dynamics->heat_bath_mass*Wscale
                         + 3.0*kB*(double)atomnum*dynamics->target_temperature*dynamics->nose_coordinate/eV2Hartree;
 
     /****************************************************
@@ -4309,164 +4309,31 @@ void NVT_NH(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
      Nose-Hoover Hamiltonian which is a conserved quantity
     ******************************************************/
 
-    dynamics->nose_energy = thermo->total + thermo->ionic_kinetic + 0.5*dynamics->nose_friction*dynamics->nose_friction*TempQ*Wscale
+    dynamics->nose_energy = thermo->total + thermo->ionic_kinetic + 0.5*dynamics->nose_friction*dynamics->nose_friction*dynamics->heat_bath_mass*Wscale
                         + 3.0*kB*(double)atomnum*dynamics->target_temperature*dynamics->nose_coordinate/eV2Hartree;
 
   }
 }
 
 
-static void Delta_Factor(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter)
+static void Cell_Scan(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, OpenMXCellScanMode mode)
 {
-  int i,j,Gc_AN,myid;
-  char fileE[YOUSO10];
-  double scaling_factor;
-  static double tv0[4][4];
-  static double Cell_Volume0;
-  static int firsttime=1;
-
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-
-  /****************************************************
-   store tv into tv0 
-  ****************************************************/
-
-  if (firsttime){
-
-    for (i=1; i<=3; i++){
-      for (j=1; j<=3; j++){
-	tv0[i][j] = tv[i][j];
-      }
-    }
-
-    Cell_Volume0 = Cell_Volume;
-
-    firsttime = 0;
+  int rank;
+  MPI_Comm_rank(mpi_comm_level1,&rank);
+  if (rank==Host_ID) {
+    char fileE[2*YOUSO10+8];
+    snprintf(fileE,sizeof(fileE),"%s%s.ene",filepath,filename);
+    iterout_md(chemical,dynamics,thermo,energies,components,iter,MD_TimeStep*(iter-1),fileE);
   }
-
-  /****************************************************
-   write informatins to *.ene
-  ****************************************************/
-
-  if (myid==Host_ID){  
-    sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
-  }
-
-  /****************************************************
-    scale tv 
-  ****************************************************/
-
-  if      (iter==1) scaling_factor = pow(0.940,1.0/3.0);
-  else if (iter==2) scaling_factor = pow(0.960,1.0/3.0);
-  else if (iter==3) scaling_factor = pow(0.980,1.0/3.0);
-  else if (iter==4) scaling_factor = pow(1.020,1.0/3.0);
-  else if (iter==5) scaling_factor = pow(1.040,1.0/3.0);
-  else if (iter==6) scaling_factor = pow(1.060,1.0/3.0);
-
-  if (scaling_factor<7){
-
-    for (i=1; i<=3; i++){
-      for (j=1; j<=3; j++){
-	tv[i][j] = tv0[i][j]*scaling_factor;
-      }
+  if (!openmx_core_cell_scan(&dynamics->scan,mode,iter,tv)) return;
+  for (int atom=1;atom<=atomnum;++atom) {
+    for (int j=1;j<=3;++j) {
+      Gxyz[atom][j]=Cell_Gxyz[atom][1]*tv[1][j]
+                   +Cell_Gxyz[atom][2]*tv[2][j]
+                   +Cell_Gxyz[atom][3]*tv[3][j]+Grid_Origin[j];
     }
-
-    /****************************************************
-                update cartesian coordinates
-    ****************************************************/
-
-    for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
-
-      Gxyz[Gc_AN][1] =  Cell_Gxyz[Gc_AN][1]*tv[1][1]
-                      + Cell_Gxyz[Gc_AN][2]*tv[2][1]
-                      + Cell_Gxyz[Gc_AN][3]*tv[3][1] + Grid_Origin[1];
-
-      Gxyz[Gc_AN][2] =  Cell_Gxyz[Gc_AN][1]*tv[1][2]
-                      + Cell_Gxyz[Gc_AN][2]*tv[2][2]
-                      + Cell_Gxyz[Gc_AN][3]*tv[3][2] + Grid_Origin[2];
-
-      Gxyz[Gc_AN][3] =  Cell_Gxyz[Gc_AN][1]*tv[1][3]
-                      + Cell_Gxyz[Gc_AN][2]*tv[2][3]
-                      + Cell_Gxyz[Gc_AN][3]*tv[3][3] + Grid_Origin[3];
-    }
-  }
-
-}
-
-
-
-
-static void EvsLC(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter)
-{
-  int i,j,Gc_AN,myid;
-  char fileE[YOUSO10];
-  static double tv0[4][4];
-  static int firsttime=1;
-
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-
-  /****************************************************
-   store tv into tv0 
-  ****************************************************/
-
-  if (firsttime){
-
-    for (i=1; i<=3; i++){
-      for (j=1; j<=3; j++){
-	tv0[i][j] = tv[i][j];
-      }
-    }
-
-    firsttime = 0;
-  }
-
-  /****************************************************
-   write informatins to *.ene
-  ****************************************************/
-
-  if (myid==Host_ID){  
-    sprintf(fileE,"%s%s.ene",filepath,filename);
-    iterout_md(chemical, dynamics, thermo, energies, components, iter,MD_TimeStep*(iter-1),fileE);
-  }
-
-  /****************************************************
-    scale tv 
-  ****************************************************/
-
-  for (i=1; i<=3; i++){
-    if (MD_EvsLattice_flag[i-1]==1){
-      for (j=1; j<=3; j++){
-        tv[i][j] += tv0[i][j]*MD_EvsLattice_Step/100.0;
-      }
-    }
-    else if (MD_EvsLattice_flag[i-1]==-1){
-      for (j=1; j<=3; j++){
-        tv[i][j] -= tv0[i][j]*MD_EvsLattice_Step/100.0;
-      }
-    }
-  }
-
-  /****************************************************
-    update cartesian coordinates
-  ****************************************************/
-
-  for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
-
-    Gxyz[Gc_AN][1] =  Cell_Gxyz[Gc_AN][1]*tv[1][1]
-                    + Cell_Gxyz[Gc_AN][2]*tv[2][1]
-                    + Cell_Gxyz[Gc_AN][3]*tv[3][1] + Grid_Origin[1];
-
-    Gxyz[Gc_AN][2] =  Cell_Gxyz[Gc_AN][1]*tv[1][2]
-                    + Cell_Gxyz[Gc_AN][2]*tv[2][2]
-                    + Cell_Gxyz[Gc_AN][3]*tv[3][2] + Grid_Origin[2];
-
-    Gxyz[Gc_AN][3] =  Cell_Gxyz[Gc_AN][1]*tv[1][3]
-                    + Cell_Gxyz[Gc_AN][2]*tv[2][3]
-                    + Cell_Gxyz[Gc_AN][3]*tv[3][3] + Grid_Origin[3];
   }
 }
-
 
 
 void Calc_Temp_Atoms(OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, int iter)
@@ -5572,6 +5439,30 @@ double defaultMassBarostat( void )
 
 
 
+/* Both VS and NH keep their original units, column order and precision. */
+static void npt_energy(OpenMXDynamicsState *dynamics, const OpenMXThermodynamicEnergies *thermo,
+    OpenMXIoNptMethod method, int iter, double dt, double volume, double kinetic,
+    double work, double hamiltonian)
+{
+  const int vs=method==OPENMX_IO_NPT_VS_PR || method==OPENMX_IO_NPT_VS_WV;
+  OpenMXCellDynamics *cell=&dynamics->cell;
+  const OpenMXIoNptEnergy record={
+    method,iter,vs ? MD_TimeStep : dt,
+    vs ? cell->barostat_mass/(unified_atomic_mass_unit/electron_mass) : cell->barostat_mass,
+    fabs(volume),dynamics->temperature,
+    (getStress(1,1,volume)+getStress(2,2,volume)+getStress(3,3,volume))*29.42*1000/3.0,
+    thermo->total,thermo->ionic_kinetic,kinetic,work,hamiltonian
+  };
+  char path[2*YOUSO10+16];
+  int length=snprintf(path,sizeof(path),"%s%s.npt.ene",filepath,filename);
+  if (length<0 || (size_t)length>=sizeof(path) ||
+      !openmx_io_append_npt_energy(path,&record,!cell->log_started)) {
+    fprintf(stderr,"Cannot append NPT energy record at step %d.\n",iter);
+    return;
+  }
+  cell->log_started=1;
+}
+
 /* Fractional atomic update shared by the NPT integrators. */
 static double NPT_Kick(OpenMXMD *md, double (*coords)[4], double (*vel)[4],
     double K[4][4], double coupling[4][4], double L[4][4],
@@ -5617,7 +5508,7 @@ void NPT_VS_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   // lattice dynamics
   double d2L[4][4];       // acceleration
-  double dL[4][4];        // velocity
+  double (*dL)[4]=dynamics->cell.velocity;
 
   // lattice vectors
   double L[4][4]; // real lattice vectors
@@ -5641,17 +5532,9 @@ void NPT_VS_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   double dt = 41.3411*MD_TimeStep;
   double Wscale = unified_atomic_mass_unit/electron_mass;
 
-  //---- VS PR Step 0. set dL
-
-  for( i=1; i<=3; i++ ){
-    for( al=1; al<=3; al++ ){
-      dL[i][al] = tv_velocity[i][al];
-    }
-  }
-
-  if ( iter == 1 ){
-    if ( PresW == 0.0 ) PresW = defaultMassBarostat();
-  }
+  /* Old restart inputs may omit the default mass even for iter>1. */
+  if (dynamics->cell.barostat_mass==0.0) dynamics->cell.barostat_mass=defaultMassBarostat();
+  const double mass=dynamics->cell.barostat_mass;
 
   //---- VS PR Step 1. setup L from tv
 
@@ -5724,7 +5607,7 @@ void NPT_VS_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
     if( iter_begin<iter && iter<=iter_end ){
       double x = (double)(iter-iter_begin)/(iter_end-iter_begin);
       dynamics->target_temperature = TempPara[i-1][2] + (TempPara[i][2] - TempPara[i-1][2])*x;
-      if( iter==1 || (iter-iter_begin) % IntScale[i] ==0 && fabs(dynamics->target_temperature-dynamics->temperature)>TempTol ){
+      if( iter==1 || (iter-iter_begin) % IntScale[i] ==0 && fabs(dynamics->target_temperature-dynamics->temperature)>dynamics->cell.temperature_tolerance ){
 	double s = RatScale[i];
 	scale = dynamics->temperature<dynamics->target_temperature*1.0e-8 ? 1.0 :
 	  sqrt( (dynamics->target_temperature + (dynamics->temperature-dynamics->target_temperature)*s)/dynamics->temperature );
@@ -5735,23 +5618,12 @@ void NPT_VS_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   //  printf("GivenTemp %f Temp %f\n", GivenTemp, Temp );
 
-  // update GivenPressure
-  double GivenPres;
-  for( i=1; i<=PreNum; i++ ){
-    int iter_begin    = PrePara[i-1][1];
-    int iter_end      = PrePara[i  ][1];
-
-    if( iter_begin<iter && iter<=iter_end ){
-      double x = (double)(iter-iter_begin)/(iter_end-iter_begin);
-      GivenPres = PrePara[i-1][2] + (PrePara[i][2] - PrePara[i-1][2])*x;
-      break;
-    }
-  }
+  const double GivenPres=openmx_core_cell_pressure(&dynamics->cell,iter);
 
   NPT_Drift(coords,dcoords,dt,Wscale,scale,Wa);
 
   // Wb = (sum_abcabc L[abc][xyz]*Wa[abc][abc]*L[abc][xyz]/Omega + Stress[xyz][xyz]
-  //    - Pressure[xyz][xyz])/PresW
+  //    - Pressure[xyz][xyz])/mass
   for( al=1; al<=3; al++ ){
     for( be=1; be<=3; be++ ){
       Wb[al][be] = 0.0;
@@ -5763,22 +5635,11 @@ void NPT_VS_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
       Wb[al][be] /= Omega;
       Wb[al][be] += getStress(al,be,Omega);
       Wb[al][be] -= GivenPres*(al==be ? 1.0 : 0.0)*(double)MD_applied_pressure_flag[al-1];
-      Wb[al][be] /= PresW;
+      Wb[al][be] /= mass;
     }
   }
 
-  // restrict lattice vector
-  if( LatticeRestriction == 1 ){ // cubic
-    Wb[1][2] = Wb[2][1] = 0.0;
-    Wb[1][3] = Wb[3][1] = 0.0;
-    Wb[2][3] = Wb[3][2] = 0.0;
-    Wb[1][1] = Wb[2][2] = Wb[3][3] = (Wb[1][1]+Wb[2][2]+Wb[3][3])/3.0;
-  }
-  else if( LatticeRestriction == 2 ){ // ortho
-    Wb[1][2] = Wb[2][1] = 0.0;
-    Wb[1][3] = Wb[3][1] = 0.0;
-    Wb[2][3] = Wb[3][2] = 0.0;
-  }
+  openmx_core_restrict_cell(dynamics->cell.restriction,Wb);
 
   // d2L = Wb*Sigma
   for( i=1; i<=3; i++ ){
@@ -5793,7 +5654,6 @@ void NPT_VS_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   for( i=1; i<=3; i++ ){
     for( al=1; al<=3; al++ ){
       dL[i][al] += d2L[i][al] * dt;
-      tv_velocity[i][al] = dL[i][al];
     }
   }
 
@@ -5867,43 +5727,12 @@ void NPT_VS_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   for( i=1; i<=3; i++ ){
     TrdLdL += Dot_Product( dL[i], dL[i] );
   }
-  double Ubaro = 0.5*PresW*TrdLdL;
+  double Ubaro = 0.5*mass*TrdLdL;
   double Wbaro = GivenPres*Omega;
   double Ham = thermo->total + thermo->ionic_kinetic + Ubaro + Wbaro;
 
-  if ( myid == 0 ){
-
-    static int first = 1;
-    static FILE* fptr;
-    static char fileE[YOUSO10];
-
-    if ( first ){
-      first = 0;
-      
-      sprintf(fileE,"%s%s.npt.ene",filepath,filename);
-      
-      fptr = fopen(fileE,"r");
-
-      if (fptr==NULL) fptr = fopen(fileE,"w");
-      else            fptr = fopen(fileE,"a");
-
-      fprintf( fptr, "# NPT_VS_PR TimeStep=%e (fs) MassBarostat=%e (atomic mass unit)\n", 
-               MD_TimeStep, PresW/(unified_atomic_mass_unit/electron_mass) );
-      fprintf( fptr, "#  1:iter 2:time  3:Volume 4:Temp    5:Stress   6:Utot   7:Ukc    8:Ubaro  9:Wbaro    10:Hamiltonian\n");
-    }
-    else{
-      fptr = fopen(fileE,"a");
-    }  
-
-    fprintf( fptr, "%4d %f %f %f %f %f %f %f %f %f\n", iter, MD_TimeStep*(double)iter,
-	     fabs(Omega), dynamics->temperature,
-             (getStress(1,1,Omega)+getStress(2,2,Omega)+getStress(3,3,Omega))*29.42*1000/3.0, /* 1/(0.3398827*0.0001) */
-	     thermo->total, thermo->ionic_kinetic, Ubaro, Wbaro, Ham );
-
-    fflush(fptr);
-    fclose(fptr);
-  }
-
+  if (myid==Host_ID)
+    npt_energy(dynamics,thermo,OPENMX_IO_NPT_VS_PR,iter,dt,Omega,Ubaro,Wbaro,Ham);
 } // NPT_VS_PR
 
 
@@ -5919,7 +5748,7 @@ void NPT_VS_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   // lattice dynamics
   double d2L[4][4]; // acceleration
-  double dL[4][4]; // velocity, preserved for next calls
+  double (*dL)[4]=dynamics->cell.velocity;
 
   // lattice vectors
   double L[4][4]; // real lattice vectors
@@ -5927,10 +5756,10 @@ void NPT_VS_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   // misc matrices for Wentzcovitch method
   double Sigma[4][4], G[4][4], dG[4][4], invG[4][4], invGdG[4][4];
-  double E[4][4], F[4][4], invF[4][4], dF[4][4];
+  double E[4][4], invF[4][4], dF[4][4];
   double SigmaP[4][4][4][4], FP[4][4][4][4];
   double TrEFP[4][4], dSigma[4][4], dLdF[4][4];
-  static double F0[4][4]; // F at the initial step
+  double (*F0)[4]=dynamics->cell.initial_metric;
 
   // work matrices
   double Wa[4][4], Wb[4][4];
@@ -5947,17 +5776,9 @@ void NPT_VS_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   double dt = 41.3411*MD_TimeStep;
   double Wscale = unified_atomic_mass_unit/electron_mass;
 
-  //---- VS WV Step 0. initialize dL[i][al] = 0
-
-  for( i=1; i<=3; i++ ){
-    for( al=1; al<=3; al++ ){
-      dL[i][al] = tv_velocity[i][al];
-    }
-  }
-
-  if ( iter == 1 ){
-    if ( PresW == 0.0 ) PresW = defaultMassBarostat();
-  }
+  /* Old restart inputs may omit the default mass even for iter>1. */
+  if (dynamics->cell.barostat_mass==0.0) dynamics->cell.barostat_mass=defaultMassBarostat();
+  const double mass=dynamics->cell.barostat_mass;
 
   //---- VS WV Step 1. setup L from tv
 
@@ -6020,18 +5841,12 @@ void NPT_VS_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
     }
   }
 
-  // F[i][j] = sum_al L[i][al] * L[j][al]
-  for( i=1; i<=3; i++ ){
-    for( j=1; j<=3; j++ ){
-      F[i][j] = Dot_Product( Sigma[i], Sigma[j] );
-      if( iter==1 ){
-	F0[i][j] = F[i][j];
-        NPT_WV_F0[i][j] = F0[i][j]; 
-      }
-      else{
-	F0[i][j] = NPT_WV_F0[i][j];
-      }
-    }
+  /* Both WV thermostats use the same initial metric across restarts.
+     Older NH checkpoints wrote an all-zero F0. Reconstruct it once from
+     the restart cell if no usable reference exists. */
+  if (iter==1 || !(F0[1][1]>0.0 && F0[2][2]>0.0 && F0[3][3]>0.0)) {
+    for (i=1;i<=3;++i)
+      for (j=1;j<=3;++j) F0[i][j]=Dot_Product(Sigma[i],Sigma[j]);
   }
 
   // invF[i][j] = sum_al L[i][al] * L[j][al] / Omega^2
@@ -6123,7 +5938,7 @@ void NPT_VS_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
     if( iter_begin<iter && iter<=iter_end ){
       double x = (double)(iter-iter_begin)/(iter_end-iter_begin);
       dynamics->target_temperature = TempPara[i-1][2] + (TempPara[i][2] - TempPara[i-1][2])*x;
-      if( iter==1 || (iter-iter_begin) % IntScale[i] ==0 && fabs(dynamics->target_temperature-dynamics->temperature)>TempTol ){
+      if( iter==1 || (iter-iter_begin) % IntScale[i] ==0 && fabs(dynamics->target_temperature-dynamics->temperature)>dynamics->cell.temperature_tolerance ){
 	double s = RatScale[i];
 	scale = dynamics->temperature<dynamics->target_temperature*1.0e-8 ? 1.0 :
 	  sqrt( (dynamics->target_temperature + (dynamics->temperature-dynamics->target_temperature)*s)/dynamics->temperature );
@@ -6134,23 +5949,12 @@ void NPT_VS_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   //  printf("GivenTemp %f Temp %f\n", GivenTemp, Temp );
 
-  // update GivenPressure
-  double GivenPres;
-  for( i=1; i<=PreNum; i++ ){
-    int iter_begin    = PrePara[i-1][1];
-    int iter_end      = PrePara[i  ][1];
-
-    if( iter_begin<iter && iter<=iter_end ){
-      double x = (double)(iter-iter_begin)/(iter_end-iter_begin);
-      GivenPres = PrePara[i-1][2] + (PrePara[i][2] - PrePara[i-1][2])*x;
-      break;
-    }
-  }
+  const double GivenPres=openmx_core_cell_pressure(&dynamics->cell,iter);
 
   NPT_Drift(coords,dcoords,dt,Wscale,scale,Wa);
 
   // Wb = (sum_abcabc L[abc][xyz]*Wa[abc][abc]*L[abc][xyz]/Omega + Stress[xyz][xyz]
-  //    - Pressure[xyz][xyz])/PresW
+  //    - Pressure[xyz][xyz])/mass
   for( al=1; al<=3; al++ ){
     for( be=1; be<=3; be++ ){
       Wb[al][be] = 0.0;
@@ -6162,22 +5966,11 @@ void NPT_VS_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
       Wb[al][be] /= Omega;
       Wb[al][be] += getStress(al,be,Omega);
       Wb[al][be] -= GivenPres*(al==be ? 1.0 : 0.0)*(double)MD_applied_pressure_flag[al-1];
-      Wb[al][be] /= PresW;
+      Wb[al][be] /= mass;
     }
   }
 
-  // restrict lattice vector
-  if( LatticeRestriction == 1 ){ // cubic
-    Wb[1][2] = Wb[2][1] = 0.0;
-    Wb[1][3] = Wb[3][1] = 0.0;
-    Wb[2][3] = Wb[3][2] = 0.0;
-    Wb[1][1] = Wb[2][2] = Wb[3][3] = (Wb[1][1]+Wb[2][2]+Wb[3][3])/3.0;
-  }
-  else if( LatticeRestriction == 2 ){ // ortho
-    Wb[1][2] = Wb[2][1] = 0.0;
-    Wb[1][3] = Wb[3][1] = 0.0;
-    Wb[2][3] = Wb[3][2] = 0.0;
-  }
+  openmx_core_restrict_cell(dynamics->cell.restriction,Wb);
 
   // d2L = Wb*Sigma
   for( i=1; i<=3; i++ ){
@@ -6209,7 +6002,6 @@ void NPT_VS_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   for( i=1; i<=3; i++ ){
     for( al=1; al<=3; al++ ){
       dL[i][al] += d2L[i][al] * dt;
-      tv_velocity[i][al] = dL[i][al];
     }
   }
 
@@ -6281,43 +6073,12 @@ void NPT_VS_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
     }
   }
 
-  double Ubaro = 0.5*PresW*TrdLF0dL;
+  double Ubaro = 0.5*mass*TrdLF0dL;
   double Wbaro = GivenPres*Omega;
   double Ham = thermo->total + thermo->ionic_kinetic + Ubaro + Wbaro;
 
-  if ( myid == 0 ){
-
-    static int first = 1;
-    static FILE* fptr;
-    static char fileE[YOUSO10];
-
-    if ( first ){
-      first = 0;
-      
-      sprintf(fileE,"%s%s.npt.ene",filepath,filename);
-      
-      fptr = fopen(fileE,"r");
-
-      if (fptr==NULL) fptr = fopen(fileE,"w");
-      else            fptr = fopen(fileE,"a");
-
-      fprintf( fptr, "# NPT_VS_WV TimeStep=%e (fs) MassBarostat=%e (atomic mass unit)\n", 
-               MD_TimeStep, PresW/(unified_atomic_mass_unit/electron_mass) );
-      fprintf( fptr, "#  1:iter 2:time  3:Volume 4:Temp    5:Stress   6:Utot   7:Ukc    8:Ubaro  9:Wbaro    10:Hamiltonian\n");
-    }
-    else{
-      fptr = fopen(fileE,"a");
-    }  
-
-    fprintf( fptr, "%4d %f %f %f %f %f %f %f %f %f\n", iter, MD_TimeStep*(double)iter,
-	     fabs(Omega), dynamics->temperature,
-             (getStress(1,1,Omega)+getStress(2,2,Omega)+getStress(3,3,Omega))*29.42*1000/3.0, /* 1/(0.3398827*0.0001) */
-	     thermo->total, thermo->ionic_kinetic, Ubaro, Wbaro, Ham );
-
-    fflush(fptr);
-    fclose(fptr);
-  }
-
+  if (myid==Host_ID)
+    npt_energy(dynamics,thermo,OPENMX_IO_NPT_VS_WV,iter,dt,Omega,Ubaro,Wbaro,Ham);
 } // NPT_VS_WV
 
 
@@ -6331,7 +6092,7 @@ void NPT_NH_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   // lattice dynamics
   double d2L[4][4]; // acceleration
-  static double dL[4][4]; // velocity, preserved for next calls
+  double (*dL)[4]=dynamics->cell.velocity;
 
   // lattice vectors
   double L[4][4]; // real lattice vectors
@@ -6355,25 +6116,9 @@ void NPT_NH_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   double dt = 41.3411*MD_TimeStep;
   double Wscale = unified_atomic_mass_unit/electron_mass;
 
-  //---- NH PR Step 0. initialize dL[i][al] = 0
-
-  for( i=1; i<=3; i++ ){
-    for( al=1; al<=3; al++ ){
-      dL[i][al] = tv_velocity[i][al];
-    }
-  }
-
-  if( iter == 1 ){
-    if( PresW == 0.0 ) PresW = defaultMassBarostat();
-  }
-
-  // initialize thermostat
-
-  if( iter == 1 ){
-    dynamics->nose_next_friction = 0.0;
-    dynamics->nose_friction = 0.0;
-    dynamics->nose_coordinate = 0.0;
-  }
+  /* Old restart inputs may omit the default mass even for iter>1. */
+  if (dynamics->cell.barostat_mass==0.0) dynamics->cell.barostat_mass=defaultMassBarostat();
+  const double mass=dynamics->cell.barostat_mass;
 
   //---- NH PR Step 1. setup L from tv
 
@@ -6450,29 +6195,18 @@ void NPT_NH_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   //---- NH PR Step 7. evolve Nose-Hoover thermostat
 
-  double NH_dzeta = (double)atomnum*(kB/eV2Hartree)*(dynamics->temperature-dynamics->target_temperature)/(TempQ*Wscale);
+  double NH_dzeta = (double)atomnum*(kB/eV2Hartree)*(dynamics->temperature-dynamics->target_temperature)/(dynamics->heat_bath_mass*Wscale);
 
   dynamics->nose_next_friction = dynamics->nose_friction + NH_dzeta * dt;
   dynamics->nose_friction = dynamics->nose_next_friction;
   dynamics->nose_coordinate = dynamics->nose_coordinate + dynamics->nose_friction*dt;
 
-  // update GivenPressure
-  double GivenPres;
-  for( i=1; i<=PreNum; i++ ){
-    int iter_begin    = PrePara[i-1][1];
-    int iter_end      = PrePara[i  ][1];
-
-    if( iter_begin<iter && iter<=iter_end ){
-      double x = (double)(iter-iter_begin)/(iter_end-iter_begin);
-      GivenPres = PrePara[i-1][2] + (PrePara[i][2] - PrePara[i-1][2])*x;
-      break;
-    }
-  }
+  const double GivenPres=openmx_core_cell_pressure(&dynamics->cell,iter);
 
   NPT_Drift(coords,dcoords,dt,Wscale,1.0,Wa);
 
   // Wb = (sum_abcabc L[abc][xyz]*Wa[abc][abc]*L[abc][xyz]/Omega + Stress[xyz][xyz]
-  //    - Pressure[xyz][xyz])/PresW
+  //    - Pressure[xyz][xyz])/mass
   for( al=1; al<=3; al++ ){
     for( be=1; be<=3; be++ ){
       Wb[al][be] = 0.0;
@@ -6484,22 +6218,11 @@ void NPT_NH_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
       Wb[al][be] /= Omega;
       Wb[al][be] += getStress(al,be,Omega);
       Wb[al][be] -= GivenPres*(al==be ? 1.0 : 0.0)*(double)MD_applied_pressure_flag[al-1];
-      Wb[al][be] /= PresW;
+      Wb[al][be] /= mass;
     }
   }
 
-  // restrict lattice vector
-  if( LatticeRestriction == 1 ){ // cubic
-    Wb[1][2] = Wb[2][1] = 0.0;
-    Wb[1][3] = Wb[3][1] = 0.0;
-    Wb[2][3] = Wb[3][2] = 0.0;
-    Wb[1][1] = Wb[2][2] = Wb[3][3] = (Wb[1][1]+Wb[2][2]+Wb[3][3])/3.0;
-  }
-  else if( LatticeRestriction == 2 ){ // ortho
-    Wb[1][2] = Wb[2][1] = 0.0;
-    Wb[1][3] = Wb[3][1] = 0.0;
-    Wb[2][3] = Wb[3][2] = 0.0;
-  }
+  openmx_core_restrict_cell(dynamics->cell.restriction,Wb);
 
   // d2L = Wb*Sigma
   for( i=1; i<=3; i++ ){
@@ -6514,7 +6237,6 @@ void NPT_NH_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   for( i=1; i<=3; i++ ){
     for( al=1; al<=3; al++ ){
       dL[i][al] += d2L[i][al] * dt;
-      tv_velocity[i][al] = dL[i][al];
     }
   }
 
@@ -6590,44 +6312,15 @@ void NPT_NH_PR(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   }
 
-  double Uthermo = 0.5*dynamics->nose_friction*dynamics->nose_friction*TempQ*Wscale
+  double Uthermo = 0.5*dynamics->nose_friction*dynamics->nose_friction*dynamics->heat_bath_mass*Wscale
                  + 3.0*(double)atomnum*(kB/eV2Hartree)*dynamics->target_temperature*dynamics->nose_coordinate;
 
-  double Ubaro = 0.5*PresW*TrdLdL;
+  double Ubaro = 0.5*mass*TrdLdL;
   double Wbaro = GivenPres*Omega;
   double Ham = thermo->total + thermo->ionic_kinetic + Uthermo + Ubaro + Wbaro;
 
-  if ( myid == 0 ){
-
-    static int first = 1;
-    static FILE* fptr;
-    static char fileE[YOUSO10];
-
-    if ( first ){
-      first = 0;
-      
-      sprintf(fileE,"%s%s.npt.ene",filepath,filename);
-      
-      fptr = fopen(fileE,"r");
-
-      if (fptr==NULL) fptr = fopen(fileE,"w");
-      else            fptr = fopen(fileE,"a");
-
-      fprintf( fptr, "# NPT_NH_PR TimeStep=%e MassBarostat=%e\n", dt, PresW );
-      fprintf( fptr, "#  1:iter 2:Volume 3:Temp    4:Stress   5:Utot   6:Ukc    7:Ubaro  8:Wbaro    9:Hamiltonian\n");
-    }
-    else{
-      fptr = fopen(fileE,"a");
-    }  
-
-    fprintf( fptr, "%4d %f %f %+f %+f %f %f %f %+f\n", iter,
-	     fabs(Omega), dynamics->temperature, (getStress(1,1,Omega)+getStress(2,2,Omega)+getStress(3,3,Omega))*29.42*1000/3.0,
-	     thermo->total, thermo->ionic_kinetic, Ubaro, Wbaro, Ham );
-
-    fflush(fptr);
-    fclose(fptr);
-  }
-
+  if (myid==Host_ID)
+    npt_energy(dynamics,thermo,OPENMX_IO_NPT_NH_PR,iter,dt,Omega,Ubaro,Wbaro,Ham);
 } // NPT_NH_PR
 
 
@@ -6642,7 +6335,7 @@ void NPT_NH_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   // lattice dynamics
   double d2L[4][4]; // acceleration
-  static double dL[4][4]; // velocity, preserved for next calls
+  double (*dL)[4]=dynamics->cell.velocity;
 
   // lattice vectors
   double L[4][4]; // real lattice vectors
@@ -6650,10 +6343,10 @@ void NPT_NH_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
 
   // misc matrices for Wentzcovitch method
   double Sigma[4][4], G[4][4], dG[4][4], invG[4][4], invGdG[4][4];
-  double E[4][4], F[4][4], invF[4][4], dF[4][4];
+  double E[4][4], invF[4][4], dF[4][4];
   double SigmaP[4][4][4][4], FP[4][4][4][4];
   double TrEFP[4][4], dSigma[4][4], dLdF[4][4];
-  static double F0[4][4]; // F at the initial step
+  double (*F0)[4]=dynamics->cell.initial_metric;
 
   // work matrices
   double Wa[4][4], Wb[4][4];
@@ -6670,25 +6363,9 @@ void NPT_NH_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   double dt = 41.3411*MD_TimeStep;
   double Wscale = unified_atomic_mass_unit/electron_mass;
 
-  //---- NH WV Step 0. initialize dL[i][al] = 0
-
-  for( i=1; i<=3; i++ ){
-    for( al=1; al<=3; al++ ){
-      dL[i][al] = tv_velocity[i][al];
-    }
-  }
-
-  if( iter == 1 ){
-    if( PresW == 0.0 ) PresW = defaultMassBarostat();
-  }
-
-  // initialize thermostat
-
-  if( iter == 1 ){
-    dynamics->nose_next_friction = 0.0;
-    dynamics->nose_friction = 0.0;
-    dynamics->nose_coordinate = 0.0;
-  }
+  /* Old restart inputs may omit the default mass even for iter>1. */
+  if (dynamics->cell.barostat_mass==0.0) dynamics->cell.barostat_mass=defaultMassBarostat();
+  const double mass=dynamics->cell.barostat_mass;
 
   //---- NH WV Step 1. setup L from tv
 
@@ -6751,14 +6428,12 @@ void NPT_NH_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
     }
   }
 
-  // F[i][j] = sum_al L[i][al] * L[j][al]
-  for( i=1; i<=3; i++ ){
-    for( j=1; j<=3; j++ ){
-      F[i][j] = Dot_Product( Sigma[i], Sigma[j] );
-      if( iter==1 ){
-	F0[i][j] = F[i][j];
-      }
-    }
+  /* Both WV thermostats use the same initial metric across restarts.
+     Older NH checkpoints wrote an all-zero F0. Reconstruct it once from
+     the restart cell if no usable reference exists. */
+  if (iter==1 || !(F0[1][1]>0.0 && F0[2][2]>0.0 && F0[3][3]>0.0)) {
+    for (i=1;i<=3;++i)
+      for (j=1;j<=3;++j) F0[i][j]=Dot_Product(Sigma[i],Sigma[j]);
   }
 
   // invF[i][j] = sum_al L[i][al] * L[j][al] / Omega^2
@@ -6854,29 +6529,18 @@ void NPT_NH_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   }
 
   //---- NH WV Step 7. evolve Nose-Hoover thermostat
-  double NH_dzeta = atomnum*(kB/eV2Hartree)*(dynamics->temperature-dynamics->target_temperature)/(TempQ*Wscale);
+  double NH_dzeta = atomnum*(kB/eV2Hartree)*(dynamics->temperature-dynamics->target_temperature)/(dynamics->heat_bath_mass*Wscale);
 
   dynamics->nose_next_friction = dynamics->nose_friction + NH_dzeta * dt;
   dynamics->nose_friction = dynamics->nose_next_friction;
   dynamics->nose_coordinate = dynamics->nose_coordinate + dynamics->nose_friction*dt;
 
-  // update GivenPressure
-  double GivenPres;
-  for( i=1; i<=PreNum; i++ ){
-    int iter_begin    = PrePara[i-1][1];
-    int iter_end      = PrePara[i  ][1];
-
-    if( iter_begin<iter && iter<=iter_end ){
-      double x = (double)(iter-iter_begin)/(iter_end-iter_begin);
-      GivenPres = PrePara[i-1][2] + (PrePara[i][2] - PrePara[i-1][2])*x;
-      break;
-    }
-  }
+  const double GivenPres=openmx_core_cell_pressure(&dynamics->cell,iter);
 
   NPT_Drift(coords,dcoords,dt,Wscale,1.0,Wa);
 
   // Wb = (sum_abcabc L[abc][xyz]*Wa[abc][abc]*L[abc][xyz]/Omega + Stress[xyz][xyz]
-  //    - Pressure[xyz][xyz])/PresW
+  //    - Pressure[xyz][xyz])/mass
   for( al=1; al<=3; al++ ){
     for( be=1; be<=3; be++ ){
       Wb[al][be] = 0.0;
@@ -6888,22 +6552,11 @@ void NPT_NH_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
       Wb[al][be] /= Omega;
       Wb[al][be] += getStress(al,be,Omega);
       Wb[al][be] -= GivenPres*(al==be ? 1.0 : 0.0)*(double)MD_applied_pressure_flag[al-1];
-      Wb[al][be] /= PresW;
+      Wb[al][be] /= mass;
     }
   }
 
-  // restrict lattice vector
-  if( LatticeRestriction == 1 ){ // cubic
-    Wb[1][2] = Wb[2][1] = 0.0;
-    Wb[1][3] = Wb[3][1] = 0.0;
-    Wb[2][3] = Wb[3][2] = 0.0;
-    Wb[1][1] = Wb[2][2] = Wb[3][3] = (Wb[1][1]+Wb[2][2]+Wb[3][3])/3.0;
-  }
-  else if( LatticeRestriction == 2 ){ // ortho
-    Wb[1][2] = Wb[2][1] = 0.0;
-    Wb[1][3] = Wb[3][1] = 0.0;
-    Wb[2][3] = Wb[3][2] = 0.0;
-  }
+  openmx_core_restrict_cell(dynamics->cell.restriction,Wb);
 
   // d2L = Wb*Sigma
   for( i=1; i<=3; i++ ){
@@ -6935,7 +6588,6 @@ void NPT_NH_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
   for( i=1; i<=3; i++ ){
     for( al=1; al<=3; al++ ){
       dL[i][al] += d2L[i][al] * dt;
-      tv_velocity[i][al] = dL[i][al];
     }
   }
 
@@ -7008,41 +6660,12 @@ void NPT_NH_WV(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicE
       TrdLF0dL += Dot_Product( dL[i], dL[i] ) * F0[i][j];
     }
   }
-  double Uthermo = 0.5*dynamics->nose_friction*dynamics->nose_friction*TempQ*Wscale
+  double Uthermo = 0.5*dynamics->nose_friction*dynamics->nose_friction*dynamics->heat_bath_mass*Wscale
     + 3.0*atomnum*(kB/eV2Hartree)*dynamics->target_temperature*dynamics->nose_coordinate;
-  double Ubaro = 0.5*PresW*TrdLF0dL;
+  double Ubaro = 0.5*mass*TrdLF0dL;
   double Wbaro = GivenPres*Omega;
   double Ham = thermo->total + thermo->ionic_kinetic + Ubaro + Wbaro;
 
-  if ( myid == 0 ){
-
-    static int first = 1;
-    static FILE* fptr;
-    static char fileE[YOUSO10];
-
-    if ( first ){
-      first = 0;
-      
-      sprintf(fileE,"%s%s.npt.ene",filepath,filename);
-      
-      fptr = fopen(fileE,"r");
-
-      if (fptr==NULL) fptr = fopen(fileE,"w");
-      else            fptr = fopen(fileE,"a");
-
-      fprintf( fptr, "# NPT_NH_WV TimeStep=%e MassBarostat=%e\n", dt, PresW );
-      fprintf( fptr, "#  1:iter 2:Volume 3:Temp    4:Stress   5:Utot   6:Ukc    7:Ubaro  8:Wbaro    9:Hamiltonian\n");
-    }
-    else{
-      fptr = fopen(fileE,"a");
-    }  
-
-    fprintf( fptr, "%4d %f %f %+f %+f %f %f %f %+f\n", iter,
-	     fabs(Omega), dynamics->temperature, (getStress(1,1,Omega)+getStress(2,2,Omega)+getStress(3,3,Omega))*29.42*1000/3.0,
-	     thermo->total, thermo->ionic_kinetic, Ubaro, Wbaro, Ham );
-
-    fflush(fptr);
-    fclose(fptr);
-  }
-
+  if (myid==Host_ID)
+    npt_energy(dynamics,thermo,OPENMX_IO_NPT_NH_WV,iter,dt,Omega,Ubaro,Wbaro,Ham);
 } // NPT_NH_WV

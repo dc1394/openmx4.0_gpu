@@ -5,4 +5,5 @@
 #include "../modules/io/include/openmx/io/species.h"
 #include "../modules/io/include/openmx/io/atoms.h"
 #include "../modules/io/include/openmx/io/settings.h"
+#include "../modules/io/include/openmx/io/npt_energy.h"
 #endif

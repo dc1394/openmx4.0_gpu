@@ -28,6 +28,33 @@
 #include "mpi.h"
 
 
+/* The NPT blocks are replaced as a whole at the end of the new input.
+   Match full, case-insensitive keys: a velocity block can precede the cell. */
+static int skip_npt_restart_line(FILE *input, const char *line)
+{
+  char key[64];
+  if (sscanf(line,"%63s",key)!=1) return 0;
+  for (char *p=key;*p;p++) *p=(char)tolower((unsigned char)*p);
+  if (strcmp(key,"npt.mass.barostat")==0) return 1;
+  if (strcmp(key,"<atoms.unitvectors.velocity") && strcmp(key,"<npt.wv.f0")) return 0;
+  char row[800];
+  for (int i=0;i<4;i++) {
+    if (!fgets(row,sizeof(row),input)) break;
+  }
+  return 1;
+}
+
+static void write_npt_matrix(FILE *output, const char *name, const double matrix[4][4])
+{
+  fprintf(output,"\n<%s\n",name);
+  for (int i=1;i<=3;++i) {
+    for (int j=1;j<=3;++j) fprintf(output," %25.22f ",matrix[i][j]);
+    fprintf(output,"\n");
+  }
+  fprintf(output,"%s>\n",name);
+}
+
+
 void Make_InputFile_with_FinalCoord_Normal(const OpenMXDynamicsState *dynamics, char *file, int MD_iter);
 void Make_InputFile_with_FinalCoord_NEGF(char *file, int MD_iter);
 
@@ -104,9 +131,8 @@ void Make_InputFile_with_FinalCoord_Normal(const OpenMXDynamicsState *dynamics, 
   int velocity_flag;
   int MD_Current_Iter_flag;
   int Atoms_UnitVectors_flag;
-  int Atoms_UnitVectors_Velocity_flag;
+  const int npt=MD_switch>=27 && MD_switch<=30;
   int Atoms_UnitVectors_Unit_flag;
-  int NPT_WV_F0_flag;
   int rstfile_num;
   double c1,c2,c3;
   double vx,vy,vz;
@@ -136,8 +162,6 @@ void Make_InputFile_with_FinalCoord_Normal(const OpenMXDynamicsState *dynamics, 
     MD_Current_Iter_flag = 0;
     Atoms_UnitVectors_flag = 0;
     Atoms_UnitVectors_Unit_flag = 0;
-    Atoms_UnitVectors_Velocity_flag = 0;
-    NPT_WV_F0_flag = 0;
 
     /* recalculate rtv */    
 
@@ -170,6 +194,7 @@ void Make_InputFile_with_FinalCoord_Normal(const OpenMXDynamicsState *dynamics, 
 
       while (fgets(st,800,fp2)!=NULL){
 
+        if (npt && skip_npt_restart_line(fp2,st)) continue;
         string_tolower(st,st1); 
 
         /* find the specification of <atoms.speciesandcoordinates */
@@ -425,51 +450,6 @@ void Make_InputFile_with_FinalCoord_Normal(const OpenMXDynamicsState *dynamics, 
           Atoms_UnitVectors_Unit_flag = 1;
 	}
 
-        else if ( strncmp(st1,"<atoms.unitvectors.velocity",27)==0
-                 && ( MD_switch==27  ||  // NPT_VS_PR
-                      MD_switch==28  ||  // NPT_VS_WV
-                      MD_switch==29  ||  // NPT_NH_PR
-                      MD_switch==30      // NPT_NH_WV
-	      )){
-
-          /* velocity of lattice vectors at this moment */ 
-
-          fprintf(fp1,"<Atoms.Unitvectors.Velocity\n");
-
-	  for (i=1; i<=3; i++){
-	    for (j=1; j<=3; j++){
-              fprintf(fp1," %25.22f ",tv_velocity[i][j]); 
-   	    } 
-	    fprintf(fp1,"\n");
-	  } 
-
-          fprintf(fp1,"Atoms.Unitvectors.Velocity>\n");
-
-          Atoms_UnitVectors_Velocity_flag = 1;
-
-	} /* <atoms.unitvectors.velocity */
-
-        else if ( strncmp(st1,"<NPT.WV.F0",10)==0
-                 && ( MD_switch==27  ||  // NPT_VS_PR
-                      MD_switch==28  ||  // NPT_VS_WV
-                      MD_switch==29  ||  // NPT_NH_PR
-                      MD_switch==30      // NPT_NH_WV
-	      )){
-
-          fprintf(fp1,"<NPT.WV.F0\n");
-
-	  for (i=1; i<=3; i++){
-	    for (j=1; j<=3; j++){
-              fprintf(fp1," %25.22f ",NPT_WV_F0[i][j]); 
-   	    } 
-	    fprintf(fp1,"\n");
-	  } 
-
-          fprintf(fp1,"NPT.WV.F0>\n");
-
-          NPT_WV_F0_flag = 1;
-	}
-
         else{
           fprintf(fp1,"%s",st);
 	}
@@ -599,52 +579,13 @@ void Make_InputFile_with_FinalCoord_Normal(const OpenMXDynamicsState *dynamics, 
       }
     }
 
-    /* add Atoms.UnitVectors.Velocity if it was not found. */
-
-    if ( Atoms_UnitVectors_Velocity_flag==0
-	 && ( MD_switch==27  ||  // NPT_VS_PR
-	      MD_switch==28  ||  // NPT_VS_WV
-	      MD_switch==29  ||  // NPT_NH_PR
-	      MD_switch==30      // NPT_NH_WV
-      )){
-
-      fprintf(fp1,"\n");
-
-      /* velocity of lattice vectors at this moment */ 
-
-      fprintf(fp1,"<Atoms.Unitvectors.Velocity\n");
-
-      for (i=1; i<=3; i++){
-	for (j=1; j<=3; j++){
-	  fprintf(fp1," %25.22f ",tv_velocity[i][j]); 
-	} 
-	fprintf(fp1,"\n");
-      } 
-
-      fprintf(fp1,"Atoms.Unitvectors.Velocity>\n");
-
-    }
-
-    /* add NPT.WV.F0 if it was not found. */
-
-    if (NPT_WV_F0_flag==0
-	&& ( MD_switch==27  ||  // NPT_VS_PR
-	     MD_switch==28  ||  // NPT_VS_WV
-	     MD_switch==29  ||  // NPT_NH_PR
-	     MD_switch==30      // NPT_NH_WV
-      )){
-
-      fprintf(fp1,"\n");
-      fprintf(fp1,"<NPT.WV.F0\n");
-
-      for (i=1; i<=3; i++){
-	for (j=1; j<=3; j++){
-	  fprintf(fp1," %25.22f ",NPT_WV_F0[i][j]); 
-	} 
-	fprintf(fp1,"\n");
-      } 
-
-      fprintf(fp1,"NPT.WV.F0>\n");
+    if (npt) {
+      /* Save the resolved mass: the WV default depends on the original
+         volume, which cannot be inferred from the evolved lattice. */
+      fprintf(fp1,"\nNPT.Mass.Barostat  %.17g\n",
+              dynamics->cell.barostat_mass/(unified_atomic_mass_unit/electron_mass));
+      write_npt_matrix(fp1,"Atoms.Unitvectors.Velocity",dynamics->cell.velocity);
+      write_npt_matrix(fp1,"NPT.WV.F0",dynamics->cell.initial_metric);
     }
 
     /* fclose */

@@ -32,3 +32,8 @@ add_executable(openmx_io_geometry_tests test_geometry_restart.cpp)
 target_link_libraries(openmx_io_geometry_tests PRIVATE OpenMX::io)
 add_test(NAME io-geometry-restart COMMAND openmx_io_geometry_tests)
 set_tests_properties(io-geometry-restart PROPERTIES LABELS "unit;io" TIMEOUT 30)
+
+add_executable(openmx_io_npt_tests test_npt_energy.cpp)
+target_link_libraries(openmx_io_npt_tests PRIVATE OpenMX::io)
+add_test(NAME io-npt-energy COMMAND openmx_io_npt_tests)
+set_tests_properties(io-npt-energy PROPERTIES LABELS "unit;io" TIMEOUT 30)

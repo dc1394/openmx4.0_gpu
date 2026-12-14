@@ -197,6 +197,8 @@ jobs:
         run: ctest --test-dir build/cpu -R '^(core-(grid-assembly|host-simd-boundary)|dclno-residue-pool|build-backend-isolation|cpu-build-accelerator-boundary|cpu-api-|cpu-numerical-toolchain|environment-registry)' --output-on-failure
       - name: Compare two converged H2O steps and the final atomic forces
         run: python3 tests/run_scf_water.py build/cpu/openmx --ranks 2 --check-invalid
+      - name: Restart a variable-cell NPT calculation across two MPI launches
+        run: python3 tests/run_npt_restart.py build/cpu/openmx
       - name: Check calculation-local contours, band energies and converged Cluster2 and EGAC calculations
         run: |
           ctest --test-dir build/cpu -R '^(core-chemical-poles|core-chemical-cluster2|core-electronic-matrix-trace)$' --no-tests=error --output-on-failure

@@ -2272,7 +2272,7 @@ extern dcomplex **QAO2_coes;
 extern double *pre_spin_moment; // S. An
 extern char Atom_Symbol[YOUSO14][4];
 extern double Atom_Weight[YOUSO14];
-extern double tv[4][4],rtv[4][4],tv_velocity[4][4];
+extern double tv[4][4],rtv[4][4];
 extern double Left_tv[4][4],Right_tv[4][4];
 extern double gtv[4][4],rgtv[4][4],length_gtv[4];
 extern double Stress_Tensor[9];
@@ -2283,7 +2283,7 @@ extern double *Number_of_Electrons_Species;
 
 extern double Grid_Origin[4];
 extern double dipole_moment[4][4];
-extern double TempPara[30][3],PrePara[30][3];
+extern double TempPara[30][3];
 extern double MD_TimeStep,Beta;
 extern double CN_Error,E_Temp,Original_E_Temp,BCR,LNO_Occ_Cutoff,orderN_LNO_Buffer;
 extern double GP,GT,T,Weight,Cell_Volume;
@@ -2304,30 +2304,17 @@ extern double W;
 extern double SCF_Criterion;
 extern double PAO_Nkmax,Grid_Ecut;
 extern double orbitalOpt_criterion,MD_Opt_criterion,orbitalOpt_SD_step;
-extern double MD_EvsLattice_Step;
 extern double Restart_Spin_Angle_Theta,Restart_Spin_Angle_Phi;
-extern int MD_EvsLattice_flag[3];
 extern int MD_OutABC;
 extern double X_Center_Coordinate,Y_Center_Coordinate,Z_Center_Coordinate;
 /* added by mari (May 2004) */
 extern double TempScale[30],RatScale[30];
 extern int IntScale[30],NumScale[30];
 /* added by mari (May 2004) */
-/* for Nose-Hoover algorithm */
-extern double TempQ;
-/* added by MIZUHO for NPT-MD */
-extern double PresW;
-extern double TempTol;
-extern double NPT_WV_F0[4][4];
-extern int LatticeRestriction;
 
 /* for VS4 (added by T.Ohwaki) */
 extern int num_AtGr,*AtomGr,*atnum_AtGr;
 extern double *Temp_AtGr;
-
-/* for Langevin heat-bath (added by T.Ohwaki) */
-extern double FricFac;
-
 
 /* for generalized Bloch Theorem (added by T. B. Prayitno and supervised by Prof. F. Ishii) */
 extern int GB_switch;
@@ -2381,7 +2368,7 @@ extern int Max_Nd,Max_TGN_EH0,CellNN_flag;
 extern int NN_B_AB2CA_S,NN_B_AB2CA_R,NN_B_CA2CB_S,NN_B_CA2CB_R;
 extern int NN_A2B_S,NN_A2B_R,NN_B2C_S,NN_B2C_R,NN_B2D_S,NN_B2D_R;
 extern int List_YOUSO[NYOUSO];
-extern int PreNum,TempNum,TCpyCell,CpyCell;
+extern int TempNum,TCpyCell,CpyCell;
 extern int Runtest_flag;
 extern int Num_Mixing_pDM,level_stdout,level_fileout,HS_fileout;
 extern int memoryusage_fileout,monitoring_memory_usage;

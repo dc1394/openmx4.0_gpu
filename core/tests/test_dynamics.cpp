@@ -3,6 +3,7 @@
 #include <openmx_core_native_resources.h>
 #include "allocation_faults.hpp"
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <memory>
@@ -36,6 +37,71 @@ bool matches(const OpenMXDynamicsState* e,int n) {
 }
 void zero(const OpenMXDynamicsState* e) {
   for(double value:snapshot(e))require(value==0,"fresh calculation inherited dynamics values");
+}
+void cell() {
+  auto a=calculation(), b=calculation();
+  auto* state=values(a.get());
+  auto& scan=state->scan;
+  double lattice[4][4]={{17},{23,4,1,2},{0,-1,8,4},{0,2,3,16}};
+  scan.direction[0]=1;
+  scan.direction[1]=-1;
+  scan.step_percent=25;
+  require(!openmx_core_cell_scan(&scan,OPENMX_SCAN_EVSLC,2,lattice),"uninitialized scan accepted");
+  for (int i=1;i<=2;++i)
+    require(openmx_core_cell_scan(&scan,OPENMX_SCAN_EVSLC,i,lattice),"no EvsLC step");
+  require(lattice[1][1]==6 && lattice[1][2]==1.5 && lattice[2][1]==-0.5 &&
+          lattice[2][2]==4 && lattice[3][3]==16,"EvsLC reference or signs changed");
+  auto& other=values(b.get())->scan;
+  constexpr double ratios[]={0.940,0.960,0.980,1.020,1.040,1.060};
+  for (int i=1;i<=6;++i) {
+    require(openmx_core_cell_scan(&other,OPENMX_SCAN_DELTA,i,lattice),"missing delta point");
+    const double f=lattice[1][1]/6;
+    require(std::abs(f*f*f-ratios[i-1])<1e-14 && other.reference[1][1]==6,"wrong delta volume");
+  }
+  const double last=lattice[1][1];
+  require(!openmx_core_cell_scan(&other,OPENMX_SCAN_DELTA,7,lattice) && lattice[1][1]==last,
+          "seventh step changed the final cell");
+  require(lattice[0][0]==17 && lattice[1][0]==23 && scan.reference[1][1]==4,"cell padding or owner changed");
+  openmx_core_native_resources_clear(a.get());
+  require(!values(a.get())->scan.initialized && !values(a.get())->scan.step_percent &&
+          values(b.get())->scan.initialized,"scan lifetime");
+}
+void npt() {
+  auto a=calculation(), b=calculation();
+  auto* state=values(a.get());
+  auto& cell=state->cell;
+  require(openmx_core_cell_pressure(&cell,1)==0,"missing pressure is not zero");
+  cell.pressure_count=3;
+  cell.pressure_step[0]=5;cell.pressure[0]=4;
+  cell.pressure_step[1]=9;cell.pressure[1]=12;
+  cell.pressure_step[2]=15;cell.pressure[2]=0;
+  require(openmx_core_cell_pressure(&cell,1)==4 && openmx_core_cell_pressure(&cell,5)==4 &&
+          openmx_core_cell_pressure(&cell,7)==8 && openmx_core_cell_pressure(&cell,9)==12 &&
+          openmx_core_cell_pressure(&cell,10)==10 && openmx_core_cell_pressure(&cell,15)==0 &&
+          openmx_core_cell_pressure(&cell,42)==0,"pressure interpolation or bounds");
+  cell.pressure_count=1;
+  require(openmx_core_cell_pressure(&cell,500)==4,"lost last imposed pressure");
+  double force[4][4]={{13},{0,1,2,3},{0,4,5,6},{0,7,8,9}};
+  openmx_core_restrict_cell(0,force);
+  require(force[2][3]==6 && force[1][1]==1,"unrestricted cell changed");
+  openmx_core_restrict_cell(2,force);
+  require(force[1][1]==1 && force[3][3]==9 && force[2][3]==0 && force[3][2]==0,"orthorhombic constraints");
+  force[1][2]=2;
+  openmx_core_restrict_cell(1,force);
+  require(force[1][2]==0 && force[1][1]==5 && force[2][2]==5 && force[3][3]==5 &&
+          force[0][0]==13,"cubic constraints or padding");
+  cell.velocity[1][3]=9;
+  cell.initial_metric[2][2]=11;
+  cell.barostat_mass=4;
+  cell.log_started=1;
+  state->heat_bath_mass=5;
+  state->langevin_friction=3;
+  require(values(b.get())->cell.initial_metric[2][2]==0 && !values(b.get())->cell.log_started,"shared NPT state");
+  openmx_core_native_resources_clear(a.get());
+  state=values(a.get());
+  require(state->cell.velocity[1][3]==0 && state->cell.initial_metric[2][2]==0 &&
+          !state->cell.log_started && !state->cell.pressure_count && !state->cell.barostat_mass &&
+          !state->heat_bath_mass && !state->langevin_friction,"stale NPT or thermostat values");
 }
 void geometry() {
   auto a=calculation(), b=calculation();
@@ -143,7 +209,8 @@ void concurrent() {
 int main(int argc,char** argv) {
   try {
     require(argc==2,"expected dynamics energy test name");const std::string_view name=argv[1];
-    if(name=="geometry")geometry();else if(name=="ownership")ownership();else if(name=="reuse")reuse();else if(name=="invalid")invalid();
+    if(name=="cell")cell();else if(name=="npt")npt();
+    else if(name=="geometry")geometry();else if(name=="ownership")ownership();else if(name=="reuse")reuse();else if(name=="invalid")invalid();
     else if(name=="allocation")allocation();else if(name=="lifetime")lifetime();else if(name=="concurrent")concurrent();
     else throw std::runtime_error("unknown dynamics energy test");
   }catch(const std::exception& error){openmx::test::fail_allocation_after(-1);std::cerr<<error.what()<<'\n';return 1;}

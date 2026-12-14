@@ -6,9 +6,43 @@
 extern "C" {
 #endif
 
-/* Mutable temperature and Nose-Hoover state of one calculation, distinct
-   from input settings (heat-bath mass, schedules) and physical energies.
-   Native MD retains its arithmetic, units and update order. */
+/* Cell matrices retain OpenMX's one-based lattice and Cartesian indices.
+   The pressure knots, in contrast, occupy [0, pressure_count). */
+enum { OPENMX_MAX_PRESSURE_KNOTS = 29 };
+typedef struct {
+  double velocity[4][4];
+  double initial_metric[4][4]; /* Wentzcovitch F0, including on restart */
+  double barostat_mass;         /* atomic units */
+  double temperature_tolerance;
+  int restriction;
+  int log_started;
+  int pressure_count;
+  int pressure_step[OPENMX_MAX_PRESSURE_KNOTS];
+  double pressure[OPENMX_MAX_PRESSURE_KNOTS]; /* Hartree / Bohr^3 */
+} OpenMXCellDynamics;
+
+typedef struct {
+  double reference[4][4];
+  double step_percent;
+  int direction[3];
+  int initialized;
+} OpenMXCellScan;
+
+typedef enum { OPENMX_SCAN_EVSLC, OPENMX_SCAN_DELTA } OpenMXCellScanMode;
+
+/* Advance the cell after evaluating the current point. Returns 1 for a
+   new cell and 0 for an invalid request or the last delta-factor point. */
+int openmx_core_cell_scan(OpenMXCellScan *scan, OpenMXCellScanMode mode,
+    int iteration, double cell[4][4]);
+
+/* Linear interpolation, constant beyond the endpoints, zero if omitted. */
+double openmx_core_cell_pressure(const OpenMXCellDynamics *cell, int iteration);
+
+/* Project the cell driving tensor onto a cubic (1) or orthorhombic (2)
+   cell. Other values retain the unrestricted tensor. */
+void openmx_core_restrict_cell(int restriction, double driving[4][4]);
+
+/* Per-calculation thermostat, cell and geometry state. */
 typedef struct {
   double temperature;
   double target_temperature;
@@ -16,6 +50,10 @@ typedef struct {
   double nose_next_friction;
   double nose_friction;
   double nose_energy;
+  double heat_bath_mass;
+  double langevin_friction;
+  OpenMXCellDynamics cell;
+  OpenMXCellScan scan;
 
   /* Zero-initialized per calculation. A restart restores progress, but the
      current input controls the interval for subsequent method switches. */
