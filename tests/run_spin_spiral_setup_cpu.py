@@ -119,7 +119,7 @@ def setup_blocks(text):
     dimension_start = text.index('  n = 0;')
     dimension_end = text.index('  /****************************************************\n   Allocation', dimension_start)
     allocation_start = text.index('  KGrids1 = (double*)malloc')
-    allocation_end = text.index('  MP = (int*)malloc', allocation_start)
+    allocation_end = text.index('  /* Atom map and sparse storage counts.', allocation_start)
     mesh_start = text.index('  if (way_of_kpoint==')
     mesh_end = text.rfind('  /***********************************************', mesh_start,
                           text.index('allocate k-points into processors', mesh_start))

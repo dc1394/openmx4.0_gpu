@@ -48,6 +48,65 @@ void check_views() {
   openmx_core_finish(a.get());
 }
 
+void check_distribution() {
+  int roots[64], group[64];
+  for(int points=1;points<=36;++points) {
+    for(int ranks=1;ranks<=36;++ranks) {
+      int owners[64]={};
+      for(int rank=0;rank<ranks;++rank) {
+        auto plan=openmx_spin_spiral_plan(points,ranks,rank,2,0,roots,points);
+        require(plan.count>0 && plan.first>=0 && plan.first+plan.count<=points,"invalid k range");
+        require(plan.distributed==(points<=ranks),"incorrect k-point distribution");
+        require(plan.refresh_overlap==(points>ranks),"reused overlap across k points");
+        require(openmx_spin_spiral_plan(points,ranks,rank,1,0,roots,points).refresh_overlap,
+                "first iteration did not diagonalize the overlap");
+        require(openmx_spin_spiral_plan(points,ranks,rank,2,1,roots,points).refresh_overlap,
+                "ignored a rediagonalization request");
+        for(int k=plan.first;k<plan.first+plan.count;++k) {
+          if(!owners[k])require(roots[k]==rank,"broadcast root does not own the first row");
+          ++owners[k];
+        }
+        if(points<=ranks) {
+          require(plan.count==1 && openmx_spin_spiral_group(points,ranks,rank,group,points),
+                  "missing reduction group");
+          require(group[0]==rank,"reduction target is not first");
+          for(int i=1;i<points;++i) {
+            const int k=(plan.first+i)%points;
+            const int start=k*ranks/points, end=(k+1)*ranks/points;
+            require(group[i]==start+rank%(end-start),"changed cyclic density reduction");
+          }
+        }
+        else {
+          require(plan.first==rank*points/ranks &&
+                  plan.first+plan.count==(rank+1)*points/ranks,"incorrect serial k loop");
+        }
+      }
+      for(int k=0;k<points;++k)
+        require(owners[k]==(points>ranks ? 1 : (k+1)*ranks/points-k*ranks/points),
+                "incomplete k-point coverage");
+    }
+  }
+  // A product of 2^32 in the former MPI_PROD test and near-limit
+  // rank numbers must need neither a collective nor a rank-sized buffer.
+  auto split=openmx_spin_spiral_plan(64,32,31,2,0,roots,64);
+  require(!split.distributed && split.count==2 && split.first==62 && roots[63]==31,
+          "overflow in distribution across 32 ranks");
+  auto last=openmx_spin_spiral_plan(3,INT_MAX,INT_MAX-1,2,0,roots,3);
+  require(last.first==2 && roots[2]==int(2LL*INT_MAX/3),"rank product overflow");
+  require(openmx_spin_spiral_group(3,INT_MAX,INT_MAX-1,group,3) && group[0]==INT_MAX-1,
+          "large reduction group overflow");
+  roots[0]=group[0]=-1;
+  require(!openmx_spin_spiral_plan(3,3,3,1,0,roots,3).count &&
+          !openmx_spin_spiral_plan(3,2,0,1,0,roots,2).count &&
+          !openmx_spin_spiral_plan(0,2,0,1,0,roots,3).count &&
+          !openmx_spin_spiral_plan(3,2,0,1,0,nullptr,3).count && roots[0]==-1,
+          "invalid point layout changed roots");
+  require(!openmx_spin_spiral_group(3,2,0,group,3) &&
+          !openmx_spin_spiral_group(3,4,-1,group,3) &&
+          !openmx_spin_spiral_group(3,4,0,group,2) && group[0]==-1,
+          "invalid reduction layout changed group");
+}
+
 void check_failures() {
   auto c=calculation();
   const auto initial=openmx::test::live_allocations();
@@ -92,6 +151,7 @@ void check_failures() {
 
 int main() try {
   const auto initial=openmx::test::live_allocations();
+  check_distribution();
   check_views();
   check_failures();
   require(openmx::test::live_allocations()==initial,"context destruction leaked");

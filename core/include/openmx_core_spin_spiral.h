@@ -7,6 +7,19 @@
 extern "C" {
 #endif
 
+/* A rank owns a contiguous range of k points, or shares one point with
+   other ranks. roots[k] is the rank that broadcasts the eigenvalues.
+   A zero count indicates invalid arguments and leaves roots untouched. */
+typedef struct {
+  int first, count, distributed, refresh_overlap;
+} OpenMXSpinSpiralPlan;
+OpenMXSpinSpiralPlan openmx_spin_spiral_plan(int points, int ranks, int rank,
+    int iteration, int force_refresh, int *roots, size_t capacity);
+/* One rank per k point for a density reduction. The target rank comes
+   first and the remaining ranks follow cyclic k-point order. */
+int openmx_spin_spiral_group(int points, int ranks, int target,
+    int *members, size_t capacity);
+
 /* The two spin channels retain their overlap eigensystems between SCF
    iterations at fixed geometry. Each matrix is row-major with pitch n+1.
    The row tables alias the same data for legacy eigensolver calls only. */

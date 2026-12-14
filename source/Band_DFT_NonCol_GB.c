@@ -16,14 +16,23 @@
 #include <math.h>
 #include <time.h>
 #include "openmx_common.h"
+#include "openmx_solver_workspace.h"
 #include "mpi.h"
 #include <omp.h>
 
 #define  measure_time   0
 
+typedef struct {
+  OpenMXChemicalPotentials *chemical;
+  OpenMXBandEnergies *energies;
+  OpenMXSpinSpiralOverlap *overlap;
+  int iteration, mesh[3], spin;
+  double *****nh, *****ImNL, ****CntOLP, *****CDM, *****EDM;
+  double *Eele0, *Eele1;
+  const OpenMXElectronicViews *electronic;
+} SpinSpiralInput;
 
-
-
+static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *result);
 
 double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies *energies, int SCF_iter,
                        OpenMXSpinSpiralOverlap *overlap,
@@ -36,7 +45,23 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 		       double *****EDM,
 		       double Eele0[2], double Eele1[2], const OpenMXElectronicViews *electronic)
 {
-  double ******iDM=electronic->iDM;
+  SpinSpiralInput input={chemical,energies,overlap,SCF_iter,{knum_i,knum_j,knum_k},
+                         SpinP_switch,nh,ImNL,CntOLP,CDM,EDM,Eele0,Eele1,electronic};
+  return OpenMX_Solver_Run(SpinSpiral_Solve,&input);
+}
+
+static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *result)
+{
+  const SpinSpiralInput *in=(const SpinSpiralInput*)input;
+  OpenMXChemicalPotentials *chemical=in->chemical;
+  OpenMXBandEnergies *energies=in->energies;
+  OpenMXSpinSpiralOverlap *overlap=in->overlap;
+  const int SCF_iter=in->iteration, SpinP_switch=in->spin;
+  const int knum_i=in->mesh[0], knum_j=in->mesh[1], knum_k=in->mesh[2];
+  double *****nh=in->nh, *****ImNL=in->ImNL, ****CntOLP=in->CntOLP;
+  double *****CDM=in->CDM, *****EDM=in->EDM;
+  double *Eele0=in->Eele0, *Eele1=in->Eele1;
+  double ******iDM=in->electronic->iDM;
 
   int i,j,k,l,n,n2,wan;
   int ii1,m,mn,lmn,lmax;
@@ -45,7 +70,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
   int num2,RnB,l1,l2,l3,loop_num;
   int ct_AN,h_AN,wanA,tnoA,wanB,tnoB;
   int MA_AN,GA_AN,Anum;
-  double time0,sum_weights;
+  double sum_weights;
   double Imdum2,Imsum,ImsumE;
   int LB_AN,GB_AN,Bnum;
   double EV_cut0;
@@ -60,13 +85,10 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
   double x,Dnum,Dnum2,AcP,ChemP_MAX,ChemP_MIN;
   double **EIGEN;
   double d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12,d13,d14,d15,d16;
-  double *VecFkw;
-  double *VecFkwE;
-  dcomplex **H,**C;
   dcomplex Ctmp1,Ctmp2;
   int ***k_op,*T_k_op,*T_k_ID;
   int ii,ij,ik;
-  int S_knum,E_knum,T_knum,e1,s1,kloop,kloop0,num_kloop0;
+  int T_knum,kloop,kloop0;
   double *KGrids1,*KGrids2,*KGrids3;
   double *T_KGrids1,*T_KGrids2,*T_KGrids3;
   double u2,v2,uv,vu,tmp,tmp1;
@@ -94,31 +116,6 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 
   int *MP;
   int *order_GA;
-  double *ko;
-  double *koU;
-  double *koL;
-  double *S1;
-  double *RH0;
-  double *RH1;
-  double *RH2;
-  double *RH3;
-  double *IH0;
-  double *IH1;
-  double *IH2;
-
-  double *CDM0;
-  double *CDM1;
-  double *CDM2;
-  double *CDM3;
-
-  double *EDM0;
-  double *EDM1;
-  double *EDM2;
-  double *EDM3;
-
-  double *iDM0;
-  double *iDM1;
-
   int *is1,*ie1;
   int *is12,*ie12;
   int *is2,*ie2;
@@ -129,25 +126,15 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
   int *My_NZeros;
   int *SP_NZeros;
   int *SP_Atoms;
-  MPI_Comm *MPI_CommWD_CDM1; 
-  int *MPI_CDM1_flag;  
+  MPI_Comm *MPI_CommWD_CDM1=NULL;
 
   double lumos;
   int Rn,AN;
   int size_H1;
-  int all_knum;
-  int MaxN,ks,i0;
-  int ID,ID0,ID1;
+  int MaxN,ID;
   int numprocs0,myid0;
   int numprocs1,myid1;
-  int myworld1;
-  int parallel_mode;
-  int Num_Comm_World1;
-  int *NPROCS_ID1;
-  int *NPROCS_WD1;
-  int *Comm_World1;
-  int *Comm_World_StartID1;
-  MPI_Comm *MPI_CommWD1;
+  MPI_Comm point_comm=MPI_COMM_NULL;
 
   double time1,time2,time3;
   double time4,time5,time6;
@@ -222,20 +209,6 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 
   /****************************************************
    Allocation
-
-   int       MP[List_YOUSO[1]]
-   double    ko[n2]
-   double    koS[n+1];
-   dcomplex  H[n2][n2]
-   dcomplex  S[n2][n2]
-   double    M1[n2]
-   dcomplex  C[n2][n2]
-   double    EIGEN[T_knum]
-                  [n2] 
-   double    KGrids1[knum_i]
-   double    KGrids2[knum_j]
-   double    KGrids3[knum_k]
-   int       k_op[knum_i][knum_j][knum_k]
   ****************************************************/
 
   if (!overlap || overlap->orbitals!=n) {
@@ -247,18 +220,16 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
   dcomplex (*SU)[n+1]=(dcomplex (*)[n+1])overlap->upper;
   dcomplex (*SL)[n+1]=(dcomplex (*)[n+1])overlap->lower;
 
-  VecFkw = (double*)malloc(sizeof(double)*n2);
-  VecFkwE = (double*)malloc(sizeof(double)*n2);
-
-  H = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
-  for (j=0; j<n2; j++){
-    H[j] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  }
-
-  C = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
-  for (j=0; j<n2; j++){
-    C[j] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  }
+  /* The current k point owns two spinor matrices. Only the legacy
+     eigensolver and broadcast APIs require a table of row pointers. */
+  const OpenMXSolverComplexTensor h=OpenMX_Solver_OverwriteComplexView(scratch,"spiral-H",n2,n2);
+  const OpenMXSolverComplexTensor c=OpenMX_Solver_OverwriteComplexView(scratch,"spiral-C",n2,n2);
+  dcomplex (*H)[n2]=(dcomplex (*)[n2])h.values;
+  dcomplex (*C)[n2]=(dcomplex (*)[n2])c.values;
+  dcomplex **h_rows=OpenMX_Solver_ComplexAlias(scratch,"spiral-H",h.values,n2,n2);
+  dcomplex **c_rows=OpenMX_Solver_ComplexAlias(scratch,"spiral-C",c.values,n2,n2);
+  double *ko=OpenMX_Solver_OverwriteView(scratch,"spiral-eigenvalues",3,n2).values;
+  double *koU=ko+n2, *koL=koU+n2;
 
   KGrids1 = (double*)malloc(sizeof(double)*knum_i);
   KGrids2 = (double*)malloc(sizeof(double)*knum_j);
@@ -273,20 +244,14 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
   }
   /*  k_op[0:knum_i-1][0:knum_j-1][0:knum_k-1] */
 
-  MP = (int*)malloc(sizeof(int)*List_YOUSO[1]);
-  order_GA = (int*)malloc(sizeof(int)*(List_YOUSO[1]+1));
+  /* Atom map and sparse storage counts. */
+  const size_t atom_slots=List_YOUSO[1];
+  MP=OpenMX_Solver_Int(scratch,"spiral-MP",atom_slots);
+  order_GA=OpenMX_Solver_Int(scratch,"spiral-order",atom_slots+1);
+  My_NZeros=OpenMX_Solver_IntView(scratch,"spiral-nonzeros",3,numprocs0).values;
+  SP_NZeros=My_NZeros+numprocs0;
+  SP_Atoms=SP_NZeros+numprocs0;
 
-  My_NZeros = (int*)malloc(sizeof(int)*numprocs0);
-  SP_NZeros = (int*)malloc(sizeof(int)*numprocs0);
-  SP_Atoms = (int*)malloc(sizeof(int)*numprocs0);
-
-  MPI_CommWD_CDM1 = (MPI_Comm*)malloc(sizeof(MPI_Comm)*numprocs0);
-  MPI_CDM1_flag = (int*)malloc(sizeof(int)*numprocs0);
-  for (i=0; i<numprocs0; i++) MPI_CDM1_flag[i] = 0;
-
-  ko = (double*)malloc(sizeof(double)*n2);
-  koU = (double*)malloc(sizeof(double)*n2);
-  koL = (double*)malloc(sizeof(double)*n2);
   /****************************************************
     PrintMemory
   ****************************************************/
@@ -302,7 +267,6 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
     PrintMemory("Band_DFT: SU",sizeof(dcomplex)*(n+1)*(n+1),NULL);
     PrintMemory("Band_DFT: SL",sizeof(dcomplex)*(n+1)*(n+1),NULL);
     PrintMemory("Band_DFT: C",sizeof(dcomplex)*n2*n2,NULL);
-    PrintMemory("Band_DFT: M1",sizeof(double)*n2,NULL);
 
     PrintMemory("Band_DFT: EIGEN",
           sizeof(double)*List_YOUSO[27]*
@@ -510,94 +474,26 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
          allocate k-points into processors 
   ***********************************************/
 
-  if (numprocs0<T_knum){
+  /* One point per communicator when there are enough ranks. With more
+     points than ranks, the second pass needs the eigenvectors again. */
+  const OpenMXSpinSpiralPlan plan=openmx_spin_spiral_plan(T_knum,numprocs0,myid0,
+      SCF_iter,rediagonalize_flag_overlap_matrix,T_k_ID,T_knum);
+  if (!plan.count) OpenMX_Solver_Failure("invalid spin-spiral distribution");
+  const int S_knum=plan.first, num_kloop0=plan.count;
+  if (plan.distributed) {
+    MPI_Comm_split(mpi_comm_level1,S_knum,myid0,&point_comm);
+    MPI_Comm_size(point_comm,&numprocs1);
+    MPI_Comm_rank(point_comm,&myid1);
 
-    /* set parallel_mode */
-    parallel_mode = 0;
-
-    /* allocation of kloop to ID */     
-
-    for (ID=0; ID<numprocs0; ID++){
-      tmp = (double)T_knum/(double)numprocs0;
-      S_knum = (int)((double)ID*(tmp+1.0e-12)); 
-      E_knum = (int)((double)(ID+1)*(tmp+1.0e-12)) - 1;
-      if (ID==(numprocs0-1)) E_knum = T_knum - 1;
-      if (E_knum<0)          E_knum = 0;
-
-      for (k=S_knum; k<=E_knum; k++){
-        /* ID in the zeroth level world */
-        T_k_ID[k] = ID;
-      }
-    }
-
-    /* find own informations */
-
-    tmp = (double)T_knum/(double)numprocs0; 
-    S_knum = (int)((double)myid0*(tmp+1.0e-12)); 
-    E_knum = (int)((double)(myid0+1)*(tmp+1.0e-12)) - 1;
-    if (myid0==(numprocs0-1)) E_knum = T_knum - 1;
-    if (E_knum<0)             E_knum = 0;
-
-    num_kloop0 = E_knum - S_knum + 1;
-  }
-
-  else {
-
-    /* set parallel_mode */
-    parallel_mode = 1;
-    num_kloop0 = 1;
-
-    Num_Comm_World1 = T_knum;
-
-    NPROCS_ID1 = (int*)malloc(sizeof(int)*numprocs0);
-    Comm_World1 = (int*)malloc(sizeof(int)*numprocs0);
-    NPROCS_WD1 = (int*)malloc(sizeof(int)*Num_Comm_World1);
-    Comm_World_StartID1 = (int*)malloc(sizeof(int)*Num_Comm_World1);
-    MPI_CommWD1 = (MPI_Comm*)malloc(sizeof(MPI_Comm)*Num_Comm_World1);
-
-    Make_Comm_Worlds(mpi_comm_level1, myid0, numprocs0, Num_Comm_World1, &myworld1, MPI_CommWD1, 
-		     NPROCS_ID1, Comm_World1, NPROCS_WD1, Comm_World_StartID1);
-
-    MPI_Comm_size(MPI_CommWD1[myworld1],&numprocs1);
-    MPI_Comm_rank(MPI_CommWD1[myworld1],&myid1);
-
-    S_knum = myworld1;
-
-    /* allocate k-points into processors */
-    
-    for (k=0; k<T_knum; k++){
-      /* ID in the first level world */
-      T_k_ID[k] = Comm_World_StartID1[k];
-    }
-  }
-
-  /****************************************************
-   find all_knum
-   if (all_knum==1), all the calculation will be made 
-   by the first diagonalization loop, and the second 
-   diagonalization will be skipped. 
-  ****************************************************/
-
-  MPI_Allreduce(&num_kloop0, &all_knum, 1, MPI_INT, MPI_PROD, mpi_comm_level1);
-
-  if (all_knum==1){
-
-    /* allocation */ 
-
-    stat_send = malloc(sizeof(MPI_Status)*numprocs1);
-    request_send = malloc(sizeof(MPI_Request)*numprocs1);
-    request_recv = malloc(sizeof(MPI_Request)*numprocs1);
-
-    is1 = (int*)malloc(sizeof(int)*numprocs1);
-    ie1 = (int*)malloc(sizeof(int)*numprocs1);
-
-    is12 = (int*)malloc(sizeof(int)*numprocs1);
-    ie12 = (int*)malloc(sizeof(int)*numprocs1);
-
-    is2 = (int*)malloc(sizeof(int)*numprocs1);
-    ie2 = (int*)malloc(sizeof(int)*numprocs1);
-
-    /* make is1 and ie1, is12 and ie12 */ 
+    stat_send=OpenMX_Solver_Bytes(scratch,"spiral-status",numprocs1,sizeof(MPI_Status));
+    request_send=OpenMX_Solver_Bytes(scratch,"spiral-send",numprocs1,sizeof(MPI_Request));
+    request_recv=OpenMX_Solver_Bytes(scratch,"spiral-recv",numprocs1,sizeof(MPI_Request));
+    is1=OpenMX_Solver_IntView(scratch,"spiral-ranges",6,numprocs1).values;
+    ie1=is1+numprocs1;
+    is12=ie1+numprocs1;
+    ie12=is12+numprocs1;
+    is2=ie12+numprocs1;
+    ie2=is2+numprocs1;
 
     if ( numprocs1<=n ){
 
@@ -660,45 +556,19 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
        for MPI communication of CDM1 and EDM1        
     **********************************************/
 
-    {
-    MPI_Group new_group,old_group; 
-    int *new_ranks; 
-
-    new_ranks = (int*)malloc(sizeof(int)*T_knum);
-
-    /* ID: zeroth world */
-
-    for (ID=0; ID<numprocs0; ID++){
-
-      for (i=0; i<T_knum; i++){
-        if (Comm_World_StartID1[i]<=ID){
-          ks = i;
-        }
-      }
-
-      new_ranks[0] = ID; 
-      if (myid0==ID) MPI_CDM1_flag[ID] = 1;
-
-      for (i=(ks+1); i<(T_knum+ks); i++){
-        i0 = i % T_knum;
-        /* id in the zeroth world */
-        ID0 = Comm_World_StartID1[i0] + (ID % NPROCS_WD1[i0]);
-        new_ranks[i-ks] = ID0;
-        if (myid0==ID0) MPI_CDM1_flag[ID] = 1;
-      }
-
-      MPI_Comm_group(mpi_comm_level1, &old_group);
-
-      /* define a new group */
-      MPI_Group_incl(old_group,T_knum,new_ranks,&new_group);
-      MPI_Comm_create(mpi_comm_level1, new_group, &MPI_CommWD_CDM1[ID]);
-      MPI_Group_free(&new_group);
+    MPI_Group point_group,parent;
+    int *members=OpenMX_Solver_Int(scratch,"spiral-members",T_knum);
+    MPI_CommWD_CDM1=OpenMX_Solver_Bytes(scratch,"spiral-density",numprocs0,sizeof(MPI_Comm));
+    MPI_Comm_group(mpi_comm_level1,&parent);
+    for (ID=0; ID<numprocs0; ++ID) {
+      if (!openmx_spin_spiral_group(T_knum,numprocs0,ID,members,T_knum))
+        OpenMX_Solver_Failure("invalid spin-spiral density group");
+      MPI_Group_incl(parent,T_knum,members,&point_group);
+      MPI_Comm_create(mpi_comm_level1,point_group,&MPI_CommWD_CDM1[ID]);
+      MPI_Group_free(&point_group);
     }
-
-    free(new_ranks); /* never forget cleaning! */
-    }
-
-  } /* if (all_knum==1) */
+    MPI_Group_free(&parent);
+  }
 
   /****************************************************
      store in each processor all the matrix elements
@@ -711,14 +581,16 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 
   size_H1 = Get_OneD_HS_Col(0, CntOLP, &tmp, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
 
-  S1 = (double*)malloc(sizeof(double)*size_H1);
-  RH0 = (double*)malloc(sizeof(double)*size_H1);
-  RH1 = (double*)malloc(sizeof(double)*size_H1);
-  RH2 = (double*)malloc(sizeof(double)*size_H1);
-  RH3 = (double*)malloc(sizeof(double)*size_H1);
-  IH0 = (double*)malloc(sizeof(double)*size_H1);
-  IH1 = (double*)malloc(sizeof(double)*size_H1);
-  IH2 = (double*)malloc(sizeof(double)*size_H1);
+  if (size_H1<=0) OpenMX_Solver_Failure("empty spin-spiral matrix");
+  /* Keep even strides for the native SIMD loops. All 18 planes coexist
+     through density accumulation, including the reduction destinations. */
+  const size_t pitch=OpenMX_Solver_SimdColumns((size_t)size_H1);
+  double *S1=OpenMX_Solver_OverwriteView(scratch,"spiral-packed",18,pitch).values;
+  double *RH0=S1+pitch, *RH1=RH0+pitch, *RH2=RH1+pitch, *RH3=RH2+pitch;
+  double *IH0=RH3+pitch, *IH1=IH0+pitch, *IH2=IH1+pitch;
+  double *CDM0=IH2+pitch, *CDM1=CDM0+pitch, *CDM2=CDM1+pitch, *CDM3=CDM2+pitch;
+  double *EDM0=CDM3+pitch, *EDM1=EDM0+pitch, *EDM2=EDM1+pitch, *EDM3=EDM2+pitch;
+  double *iDM0=EDM3+pitch, *iDM1=iDM0+pitch;
 
   /* set S1, RH0, RH1, RH2, RH3, IH0, IH1, IH2 */
 
@@ -739,25 +611,6 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
     size_H1 = Get_OneD_HS_Col(1, ImNL[2], IH2, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
   }
  
-  /* allocate
-     CDM0, CDM1, CDM2, CDM3
-     EDM0, EDM1, EDM2, EDM3
-     iDM0, iDM1
-  */
-
-  CDM0 = (double*)malloc(sizeof(double)*size_H1);
-  CDM1 = (double*)malloc(sizeof(double)*size_H1);
-  CDM2 = (double*)malloc(sizeof(double)*size_H1);
-  CDM3 = (double*)malloc(sizeof(double)*size_H1);
-
-  EDM0 = (double*)malloc(sizeof(double)*size_H1);
-  EDM1 = (double*)malloc(sizeof(double)*size_H1);
-  EDM2 = (double*)malloc(sizeof(double)*size_H1);
-  EDM3 = (double*)malloc(sizeof(double)*size_H1);
-
-  iDM0 = (double*)malloc(sizeof(double)*size_H1);
-  iDM1 = (double*)malloc(sizeof(double)*size_H1);
-
   dtime(&Etime);
   time1 += Etime - Stime; 
 
@@ -779,7 +632,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 
     /* make S and H */
 
-    if (SCF_iter==1 || rediagonalize_flag_overlap_matrix==1 || all_knum!=1){
+    if (plan.refresh_overlap){
 
       for (i=1; i<=n; i++){
         for (j=1; j<=n; j++){
@@ -840,7 +693,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 
 	    }
 
-            if (SCF_iter==1 || rediagonalize_flag_overlap_matrix==1 || all_knum!=1){
+            if (plan.refresh_overlap){
               
               k -= tnoB; 
 
@@ -902,7 +755,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 	      k++;
 	    }
 
-            if (SCF_iter==1 || rediagonalize_flag_overlap_matrix==1 || all_knum!=1){
+            if (plan.refresh_overlap){
 
 	      k -= tnoB; 
 
@@ -958,19 +811,21 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 
     dtime(&Stime);
 
-    if (parallel_mode==0){
-      EigenBand_lapack(overlap->upper_rows,koU,n,n,1);
-	  EigenBand_lapack(overlap->lower_rows,koL,n,n,1);
+    if (plan.refresh_overlap) {
+      if (plan.distributed) {
+        Eigen_PHH(point_comm,overlap->upper_rows,koU,n,n,1);
+        Eigen_PHH(point_comm,overlap->lower_rows,koL,n,n,1);
+      }
+      else {
+        EigenBand_lapack(overlap->upper_rows,koU,n,n,1);
+        EigenBand_lapack(overlap->lower_rows,koL,n,n,1);
+      }
     }
-    else if (SCF_iter==1 || all_knum!=1){
-      Eigen_PHH(MPI_CommWD1[myworld1],overlap->upper_rows,koU,n,n,1);
-	  Eigen_PHH(MPI_CommWD1[myworld1],overlap->lower_rows,koL,n,n,1);
-    }
-	
+
     dtime(&Etime);
     time3 += Etime - Stime; 
 
-    if (SCF_iter==1 || rediagonalize_flag_overlap_matrix==1 || all_knum!=1){
+    if (plan.refresh_overlap){
 
       if (3<=level_stdout){
 	printf(" myid0=%2d kloop %2d  k1 k2 k3 %10.6f %10.6f %10.6f\n",
@@ -1032,7 +887,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 
     /* for parallelization in the first world */
 
-    if (all_knum==1){
+    if (plan.distributed){
 
       /* H * U' */
       /* C is distributed by row in each processor */
@@ -1145,7 +1000,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 
       /* broadcast H */
 
-      BroadCast_ComplexMatrix(MPI_CommWD1[myworld1],H,2*n,is12,ie12,myid1,numprocs1,
+      BroadCast_ComplexMatrix(point_comm,h_rows,2*n,is12,ie12,myid1,numprocs1,
 			      stat_send,request_send,request_recv);
 
       dtime(&Etime);
@@ -1308,12 +1163,12 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 
     n1 = 2*n;
 
-    if (parallel_mode==0){
-      EigenBand_lapack(C, ko, 2*n, MaxN, all_knum);
+    if (!plan.distributed) {
+      EigenBand_lapack(c_rows,ko,2*n,MaxN,0);
     }
     else{
       /*  The output C matrix is distributed by column. */
-      Eigen_PHH(MPI_CommWD1[myworld1],C,ko,2*n,MaxN,0);
+      Eigen_PHH(point_comm,c_rows,ko,2*n,MaxN,0);
     }
  
     dtime(&Etime);
@@ -1331,7 +1186,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
   
     /* calculation of wave functions */
 
-    if (all_knum==1){
+    if (plan.distributed){
 
       dtime(&Stime);
 
@@ -1408,7 +1263,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
        C is distributed by row in each processor
       */
 
-      BroadCast_ComplexMatrix(MPI_CommWD1[myworld1],C,2*n,is2,ie2,myid1,numprocs1,
+      BroadCast_ComplexMatrix(point_comm,c_rows,2*n,is2,ie2,myid1,numprocs1,
 			      stat_send,request_send,request_recv);
 
       /* C to H (transposition)
@@ -1424,7 +1279,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
       dtime(&Etime);
       time9 += Etime - Stime; 
 
-    } /* if (all_knum==1) */
+    } /* if (plan.distributed) */
   } /* kloop0 */
 
   /****************************************************
@@ -1508,10 +1363,10 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
   time11 += Etime - Stime; 
 
   /****************************************************
-      if all_knum==1, calculate CDM, EDM, and iDM
+      One k point per communicator: calculate CDM, EDM, and iDM
   ****************************************************/
 
-  if (all_knum==1){
+  if (plan.distributed){
 
     dtime(&Stime);
 
@@ -1601,7 +1456,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
     k2 = T_KGrids2[kloop];
     k3 = T_KGrids3[kloop];
 
-#pragma omp parallel shared(kloop,SCF_iter,numprocs0,n,EIGEN,My_NZeros,SP_NZeros,MPI_CDM1_flag,CDM0,EDM0,iDM0,CDM1,EDM1,iDM1,CDM2,EDM2,CDM3,EDM3,VecFkwE,VecFkw,H,lmax,k1,k2,k3,atv_ijk,ncn,natn,FNAN,MP,Spe_Total_CNO,WhatSpecies,order_GA,atomnum) private(OMPID,Nthrds,Nprocs,AN,GA_AN,wanA,tnoA,Anum,k,LB_AN,GB_AN,RnB,wanB,tnoB,Bnum,l1,l2,l3,kRn,qRn,si1,co1,si2,co2,i,ia,ib,j,ja,jb,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,l,tmp,po,ID)
+#pragma omp parallel shared(kloop,SCF_iter,numprocs0,n,EIGEN,My_NZeros,SP_NZeros,MPI_CommWD_CDM1,CDM0,EDM0,iDM0,CDM1,EDM1,iDM1,CDM2,EDM2,CDM3,EDM3,H,lmax,k1,k2,k3,atv_ijk,ncn,natn,FNAN,MP,Spe_Total_CNO,WhatSpecies,order_GA,atomnum) private(OMPID,Nthrds,Nprocs,AN,GA_AN,wanA,tnoA,Anum,k,LB_AN,GB_AN,RnB,wanB,tnoB,Bnum,l1,l2,l3,kRn,qRn,si1,co1,si2,co2,i,ia,ib,j,ja,jb,d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,l,tmp,po,ID)
     { 
 
       /* get info. on OpenMP */ 
@@ -1649,7 +1504,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 	      po = 0;
 	      ID = 0;
 	      do { 
-		if (MPI_CDM1_flag[ID] && SP_NZeros[ID]<=k && k<(SP_NZeros[ID]+My_NZeros[ID])) po = 1;
+		if (MPI_CommWD_CDM1[ID]!=MPI_COMM_NULL && SP_NZeros[ID]<=k && k<(SP_NZeros[ID]+My_NZeros[ID])) po = 1;
 		ID++;
 	      } while (po==0 && ID<numprocs0);
 
@@ -1769,7 +1624,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
     dtime(&Stime);
 
     for (ID=0; ID<numprocs0; ID++){
-      if (MPI_CDM1_flag[ID]){
+      if (MPI_CommWD_CDM1[ID]!=MPI_COMM_NULL){
         k = SP_NZeros[ID];
 
         MPI_Reduce(&CDM0[k], &RH0[k], My_NZeros[ID], MPI_DOUBLE, MPI_SUM, 0, MPI_CommWD_CDM1[ID]);
@@ -1832,7 +1687,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
       dtime(&Stime);
 
       for (ID=0; ID<numprocs0; ID++){
-	if (MPI_CDM1_flag[ID]){
+	if (MPI_CommWD_CDM1[ID]!=MPI_COMM_NULL){
 	  k = SP_NZeros[ID];
 	  MPI_Reduce(&EDM0[k], &RH0[k], My_NZeros[ID], MPI_DOUBLE, MPI_SUM, 0, MPI_CommWD_CDM1[ID]);
 	  MPI_Reduce(&EDM1[k], &RH1[k], My_NZeros[ID], MPI_DOUBLE, MPI_SUM, 0, MPI_CommWD_CDM1[ID]);
@@ -1880,7 +1735,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
       time16 += Etime - Stime; 
     }
 
-  } /*if (all_knum==1) */
+  } /*if (plan.distributed) */
 
   dtime(&EiloopTime);
   if (myid0==Host_ID && 0<level_stdout){
@@ -1890,7 +1745,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
   fflush(stdout);
 
   /****************************************************
-    if all_knum!=1, calculate 
+    Multiple k points per rank: calculate
 
         CDM[0]  Re alpha alpha density matrix
         CDM[1]  Re beta  beta  density matrix
@@ -1907,7 +1762,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 
   dtime(&SiloopTime);
 
-  if (all_knum!=1){
+  if (!plan.distributed){
 
     /* initialize 
        CDM0, CDM1, CDM2, CDM3
@@ -2073,14 +1928,8 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 
       /* diagonalize S */
      
-      if (parallel_mode==0){
-	    EigenBand_lapack(overlap->upper_rows,koU,n,n,1);
-		EigenBand_lapack(overlap->lower_rows,koL,n,n,1);
-      }
-      else{
-	    Eigen_PHH(MPI_CommWD1[myworld1],overlap->upper_rows,koU,n,n,1);
-		Eigen_PHH(MPI_CommWD1[myworld1],overlap->lower_rows,koL,n,n,1);
-      }
+      EigenBand_lapack(overlap->upper_rows,koU,n,n,1);
+      EigenBand_lapack(overlap->lower_rows,koL,n,n,1);
 
       if (3<=level_stdout){
 	printf(" myid0=%2d kloop %2d  k1 k2 k3 %10.6f %10.6f %10.6f\n",
@@ -2258,12 +2107,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 
       n1 = 2*n;
 
-      if (parallel_mode==0){
-	EigenBand_lapack(C, ko, 2*n, MaxN, 1);
-      }
-      else{
-        Eigen_PHH(MPI_CommWD1[myworld1],C,ko,2*n,MaxN,1);
-      } 
+      EigenBand_lapack(c_rows,ko,2*n,MaxN,1);
 
       dtime(&Etime);
       time5 += Etime - Stime; 
@@ -2589,22 +2433,6 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
        by Allreduce in MPI
     *******************************************************/
 
-    if (parallel_mode){
-      tmp = 1.0/(double)numprocs1;
-      for (i=0; i<size_H1; i++){
-	CDM0[i] *= tmp;
-	CDM1[i] *= tmp;
-	CDM2[i] *= tmp;
-	CDM3[i] *= tmp;
-	EDM0[i] *= tmp;
-	EDM1[i] *= tmp;
-	EDM2[i] *= tmp;
-	EDM3[i] *= tmp;
-	iDM0[i] *= tmp;
-	iDM1[i] *= tmp;
-      }
-    }
-
     /* CDM and iDM */
 
     MPI_Allreduce(&CDM0[0], &RH0[0], size_H1, MPI_DOUBLE, MPI_SUM, mpi_comm_level1);
@@ -2690,7 +2518,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
       }
     }
 
-  } /* if (all_knum!=1) */
+  } /* if (!plan.distributed) */
 
   dtime(&EiloopTime);
   if (myid0==Host_ID && 0<level_stdout){
@@ -2840,27 +2668,13 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
       fclose(fp_EV);
     }
     else{
-      printf("Failure of saving the EV file.\n");
-      fclose(fp_EV);
+      fprintf(stderr,"Failure of saving the EV file %s.\n",file_EV);
     }  
   }
 
   /****************************************************
                        free arrays
   ****************************************************/
-
-  free(VecFkw);
-  free(VecFkwE);
-
-  for (j=0; j<n2; j++){
-    free(H[j]);
-  }
-  free(H);
-
-  for (j=0; j<n2; j++){
-    free(C[j]);
-  }
-  free(C);
 
   free(KGrids1); free(KGrids2); free(KGrids3);
 
@@ -2883,76 +2697,12 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
   }
   free(EIGEN);
 
-  free(MP);
-  free(order_GA);
-
-  free(My_NZeros);
-  free(SP_NZeros);
-  free(SP_Atoms);
-
-  free(ko);
-  free(koU);
-  free(koL);
-
-  if (all_knum==1){
-    for (ID=0; ID<numprocs0; ID++){
-      if (MPI_CDM1_flag[ID]){
+  if (plan.distributed) {
+    for (ID=0; ID<numprocs0; ++ID) {
+      if (MPI_CommWD_CDM1[ID]!=MPI_COMM_NULL)
         MPI_Comm_free(&MPI_CommWD_CDM1[ID]);
-      }
     }
-  }
-
-  free(MPI_CommWD_CDM1);
-  free(MPI_CDM1_flag);
-
-  free(S1);
-  free(RH0);
-  free(RH1);
-  free(RH2);
-  free(RH3);
-
-  free(IH0);
-  free(IH1);
-  free(IH2);
-
-  free(CDM0);
-  free(CDM1);
-  free(CDM2);
-  free(CDM3);
-
-  free(EDM0);
-  free(EDM1);
-  free(EDM2);
-  free(EDM3);
-
-  free(iDM0);
-  free(iDM1);
-
-  if (T_knum<=numprocs0){
-
-    if (Num_Comm_World1<=numprocs0){
-      MPI_Comm_free(&MPI_CommWD1[myworld1]);
-    }
-
-    free(NPROCS_ID1);
-    free(Comm_World1);
-    free(NPROCS_WD1);
-    free(Comm_World_StartID1);
-    free(MPI_CommWD1);
-  }
-
-  if (all_knum==1){
-
-    free(stat_send);
-    free(request_send);
-    free(request_recv);
-
-    free(is1);
-    free(ie1);
-    free(is12);
-    free(ie12);
-    free(is2);
-    free(ie2);
+    MPI_Comm_free(&point_comm);
   }
 
   /* for timing */
@@ -2978,6 +2728,6 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
   }
 
   dtime(&TEtime);
-  time0 = TEtime - TStime;
-  return time0;
+  *result=TEtime-TStime;
+  return 1;
 }
