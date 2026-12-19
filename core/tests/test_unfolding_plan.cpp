@@ -1,6 +1,8 @@
 #include "openmx_core_unfolding_plan.h"
 #include "allocation_faults.hpp"
+#include <array>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -187,6 +189,138 @@ void allocation(OpenMXSolverInvocation* owner)
   f.check(owner);
 }
 
+struct ProjectorFixture : Fixture {
+  // Packed order differs from site order. Atoms 1 and 3 represent the same
+  // reference atom, but have one and three orbitals, respectively.
+  int neighbors[7] = {2,1,3, 1,3, 1,2};
+  int indices[7] = {2,0,1, 1,2, 1,0};
+  OpenMXUnfoldingRow rows[3] = {{3,3,neighbors,indices}, {1,2,neighbors+3,indices+3},
+                                 {2,2,neighbors+5,indices+5}};
+  double overlap[29] = {};
+  dcomplex vectors[13*13] = {};
+
+  ProjectorFixture() {
+    for (int i = 0; i < 28; ++i) overlap[i] = (i%5-2)*0.25;
+    for (int i = 0; i < 13*13; ++i) vectors[i] = {(i%9-4)*0.125, (i%7-2)*0.25};
+  }
+  int bind(OpenMXSolverInvocation* owner, std::size_t elements = 28) {
+    return openmx_core_unfolding_projector_prepare(owner, rows, 3, overlap, elements, error, sizeof(error));
+  }
+
+  // Evaluate the reference directly in site coordinates without the plan's
+  // image arrays, phase table or spinor indexing helpers.
+  std::array<double,6> reference(int point, int spinor) const {
+    const int start[] = {1,2,4}, width[] = {1,2,3};
+    const int stride = spinor ? 13 : 7;
+    const auto state = [&](int i, int a, int m, int spin) {
+      const auto z = vectors[i*stride + start[a] + m + 6*spin];
+      return std::complex<double>(z.r, z.i);
+    };
+    std::array<double,6> out{};
+    int k = 0;
+    for (const auto& row : rows) {
+      const int a = row.atom - 1;
+      for (int h = 0; h < row.count; ++h) {
+        const int b = row.neighbors[h] - 1;
+        const int cell = cells[row.cells[h]].index[0];
+        for (int m = 0; m < width[a]; ++m)
+          for (int l = 0; l < width[b]; ++l, ++k)
+            for (int image = 0; image < 3; ++image) {
+              if (map[image] != map[b] || l >= width[image]) continue;
+              const int displacement = (b == 2) - (image == 2) + 2*cell;
+              const auto phase = std::polar(1., displacement*plan.points[point].cartesian[0]);
+              for (int i = 2; i <= 4; ++i)
+                for (int spin = 0; spin <= spinor; ++spin)
+                  out[start[image]-1+l] += std::real(phase * overlap[k] *
+                      std::conj(state(i,a,m,spin)) * state(i,image,l,spin));
+            }
+      }
+    }
+    require(k == 28, "reference overlap size");
+    return out;
+  }
+};
+
+void projection(OpenMXSolverInvocation* owner)
+{
+  ProjectorFixture f;
+  f.check(owner);
+  require(f.bind(owner), f.error);
+  for (const int point : {2, 0, 1, 7, 2}) {
+    require(openmx_core_unfolding_select_point(owner, point), "select point");
+    for (const int spinor : {0,1}) {
+      const auto expected = f.reference(point, spinor);
+      const OpenMXUnfoldingGroup group{f.vectors, spinor ? 169u : 49u, 2, 4, spinor};
+      double local[2][6]{};
+      bool peer = false;
+      std::thread worker([&] { peer = openmx_core_unfolding_project_atom(owner, 1, &group, local[1], 6); });
+      const bool ok = openmx_core_unfolding_project_atom(owner, 0, &group, local[0], 6) &&
+                      openmx_core_unfolding_project_atom(owner, 2, &group, local[0], 6);
+      worker.join();
+      require(ok && peer, "concurrent atom projection");
+      for (int l = 0; l < 6; ++l)
+        require(close(local[0][l]+local[1][l], expected[l]), "signed orbital contribution");
+    }
+  }
+}
+
+void projection_errors(OpenMXSolverInvocation* owner)
+{
+  ProjectorFixture f;
+  f.check(owner);
+  double weights[6]{};
+  OpenMXUnfoldingGroup group{f.vectors, 49, 2, 4, 0};
+  auto project = [&] { return openmx_core_unfolding_project_atom(owner, 0, &group, weights, 6); };
+  require(!project() && !openmx_core_unfolding_select_point(owner, 0), "unbound projector");
+  require(f.bind(owner) && !project(), "unselected point");
+  require(!openmx_core_unfolding_select_point(owner, -1) &&
+          !openmx_core_unfolding_select_point(owner, f.plan.point_count), "invalid point");
+  require(openmx_core_unfolding_select_point(owner, 1), "valid point");
+  require(!f.bind(owner, 27) && !f.bind(owner, 29), "overlap extent");
+  f.indices[0] = 3;
+  require(!f.bind(owner), "invalid translation");
+  f.indices[0] = 2;
+  f.neighbors[1] = 0;
+  require(!f.bind(owner), "invalid neighbor");
+  f.neighbors[1] = 1;
+  f.rows[0].atom = 1;
+  require(!f.bind(owner), "duplicate atom");
+  group.spinor = 1;
+  require(!project(), "short spinor buffer");
+  group.spinor = 0;
+  group.last = 7;
+  require(!project(), "invalid eigenspace");
+  group.last = 4;
+  require(!openmx_core_unfolding_project_atom(owner, 0, &group, weights, 5) &&
+          !openmx_core_unfolding_project_atom(owner, 3, &group, weights, 6), "invalid atom projection");
+  for (double weight : weights) require(weight == 0, "wrote on invalid input");
+  require(project(), "failed replacement destroyed prior projector");
+  f.check(owner);
+  require(!project(), "stale geometry");
+}
+
+void projection_allocation(OpenMXSolverInvocation* owner)
+{
+  using namespace openmx::test;
+  ProjectorFixture f;
+  f.check(owner);
+  fail_allocation_after(10000);
+  const int ok = f.bind(owner);
+  const long count = 10000 - remaining_allocations();
+  fail_allocation_after(-1);
+  require(ok && count > 0 && openmx_core_unfolding_select_point(owner, 1), "projection allocation probe");
+  for (long n = 0; n < count; ++n) {
+    const long live = live_allocations();
+    fail_allocation_after(n);
+    const int status = f.bind(owner);
+    fail_allocation_after(-1);
+    require(!status && f.error[0] && live_allocations() == live, "failed projector replacement");
+    double weights[6]{};
+    const OpenMXUnfoldingGroup group{f.vectors, 49, 2, 4, 0};
+    require(openmx_core_unfolding_project_atom(owner, 0, &group, weights, 6), "lost prior projector");
+  }
+}
+
 using Case = void(*)(OpenMXSolverInvocation*);
 int run(OpenMXSolverInvocation* owner, void* operation, double* result)
 {
@@ -211,6 +345,9 @@ int main(int argc, char** argv)
   if (!std::strcmp(argv[1], "path")) return !invoke(path);
   if (!std::strcmp(argv[1], "invalid")) return !invoke(invalid);
   if (!std::strcmp(argv[1], "allocation")) return !invoke(allocation);
+  if (!std::strcmp(argv[1], "projection")) return !invoke(projection);
+  if (!std::strcmp(argv[1], "projection-errors")) return !invoke(projection_errors);
+  if (!std::strcmp(argv[1], "projection-allocation")) return !invoke(projection_allocation);
   if (!std::strcmp(argv[1], "concurrent")) {
     bool ok = false;
     std::thread worker([&] { ok = invoke(geometry); });

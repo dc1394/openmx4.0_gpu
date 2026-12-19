@@ -44,6 +44,33 @@ int openmx_core_unfolding_prepare(OpenMXSolverInvocation *scope,
     const OpenMXUnfoldingInput *input, const OpenMXUnfoldingCrystal *crystal,
     OpenMXUnfoldingPlanView *output, char *error, size_t capacity);
 
+/* One row per atom in packed overlap order. Atom and neighbor numbers are
+   one-based. Cell indices are zero-based. The lists are copied on prepare.
+   The flat overlap buffer stays valid until the solver returns. */
+typedef struct {
+  int atom, count;
+  const int *neighbors, *cells;
+} OpenMXUnfoldingRow;
+
+/* The contiguous square eigenvector matrix includes row and column zero.
+   first..last is the entire degenerate group, including any states assigned
+   to another rank. A spinor row contains two consecutive orbital blocks. */
+typedef struct {
+  const dcomplex *vectors;
+  size_t elements;
+  int first, last, spinor;
+} OpenMXUnfoldingGroup;
+
+int openmx_core_unfolding_projector_prepare(OpenMXSolverInvocation *scope,
+    const OpenMXUnfoldingRow *rows, int count, const double *overlap, size_t elements,
+    char *error, size_t capacity);
+/* Select a zero-based k point before the parallel region. All groups and
+   spin channels share its phases. Each worker adds to its own signed sums.
+   row is a zero-based index in the packed order. Return 1 on success. */
+int openmx_core_unfolding_select_point(OpenMXSolverInvocation *scope, int point);
+int openmx_core_unfolding_project_atom(const OpenMXSolverInvocation *scope, int row,
+    const OpenMXUnfoldingGroup *group, double *weights, size_t capacity);
+
 /* Begin after prepare. Output fragments belong to the invocation. All ranks
    close their files before the host publishes, and remain in the solver until
    publication has finished. Rows consume one group of eigenvalues in Hartree.

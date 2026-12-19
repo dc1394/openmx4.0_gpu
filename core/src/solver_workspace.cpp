@@ -12,6 +12,7 @@
 #include "openmx_core_angular_grid.h"
 #include "native_resources.hpp"
 #include "unfolding_plan.hpp"
+#include "unfolding_projector.hpp"
 #include <openmx/io/unfolding_output.hpp>
 #include <array>
 #include <climits>
@@ -185,6 +186,7 @@ struct OpenMXSolverInvocation {
   std::unique_ptr<openmx::core::DispersionWorkspace> dispersion;
   std::unique_ptr<openmx::basis::LebedevRule> angular_grid;
   std::unique_ptr<openmx::core::UnfoldingPlan> unfolding;
+  std::unique_ptr<openmx::core::UnfoldingProjector> unfolding_projector;
   std::unique_ptr<openmx::io::UnfoldingOutput> unfolding_output;
   NativeResourceGroups native_resources;
   explicit OpenMXSolverInvocation(int n):workers(n) {}
@@ -208,8 +210,28 @@ extern "C" int openmx_core_unfolding_prepare(OpenMXSolverInvocation* scope,
     require(!scope->unfolding_output,"cannot replace the plan during unfolding output");
     auto plan=std::make_unique<openmx::core::UnfoldingPlan>(*input,*crystal);
     *out=plan->view();
+    scope->unfolding_projector.reset();
     scope->unfolding=std::move(plan);
   });
+}
+extern "C" int openmx_core_unfolding_projector_prepare(OpenMXSolverInvocation* scope,
+    const OpenMXUnfoldingRow* rows,int count,const double* overlap,size_t elements,
+    char* error,size_t capacity) {
+  return checked(error,capacity,[&] {
+    require(scope && scope->unfolding && rows && overlap,"missing unfolding plan, rows or overlap");
+    const auto plan=scope->unfolding->view();
+    require(count==plan.atom_count && elements>0 && elements<=INT_MAX,"invalid packed unfolding dimensions");
+    scope->unfolding_projector=std::make_unique<openmx::core::UnfoldingProjector>(
+        plan,std::span(rows,static_cast<size_t>(count)),std::span(overlap,elements));
+  });
+}
+extern "C" int openmx_core_unfolding_select_point(OpenMXSolverInvocation* scope,int point) {
+  return scope && scope->unfolding_projector && scope->unfolding_projector->select_point(point);
+}
+extern "C" int openmx_core_unfolding_project_atom(const OpenMXSolverInvocation* scope,int row,
+    const OpenMXUnfoldingGroup* group,double* weights,size_t capacity) {
+  return scope && scope->unfolding_projector && group && weights &&
+         scope->unfolding_projector->project(row,*group,weights,capacity);
 }
 extern "C" int openmx_core_unfolding_output_begin(OpenMXSolverInvocation* scope,const char* directory,
     const char* name,int spin,int rank,int ranks,char* error,size_t capacity) {
