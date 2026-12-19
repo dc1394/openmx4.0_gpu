@@ -4,14 +4,14 @@
 "summary": {
 "translation units analysed": 295,
 "translation units not analysed": 0,
-"functions": 4226,
+"functions": 4231,
 "common-header objects (defined in openmx_globals.c)": 671,
-"common-header objects referenced by some function": 662,
-"common-header objects written by some function (direct or through)": 528,
-"function-object edges (common header)": 11569,
-"objects with external linkage defined outside openmx_globals.c": 198,
+"common-header objects referenced by some function": 661,
+"common-header objects written by some function (direct or through)": 525,
+"function-object edges (common header)": 11529,
+"objects with external linkage defined outside openmx_globals.c": 181,
 "file-scope statics": 299,
-"function-local statics": 134,
+"function-local statics": 132,
 "environment variables (names read, every unit)": 293,
 "functions calling getenv directly (outside openmx_env.c)": 0,
 "environment names missing from the registry": 0,
@@ -24,14 +24,13 @@
 "allocated-array/contents-fixed": 216,
 "allocated-array/contents-mutable": 68,
 "single-writer:Coulomb_Interaction.c": 13,
-"input-configuration": 167,
+"input-configuration": 168,
 "single-writer:Cluster_DFT_Col_CWF.c": 3,
 "single-writer:Generating_MP_Special_Kpt.c": 5,
 "single-writer:SetPara_DFT.c": 8,
-"single-writer:Cluster_DFT_Optical.c": 2,
+"read-only": 8,
 "single-writer:Cluster_DFT_NonCol_CWF.c": 1,
-"read-only": 7,
-"unused": 9,
+"unused": 10,
 "single-writer:Mulliken_Charge.c": 3,
 "single-writer:Orbital_Moment.c": 6,
 "single-writer:readfile.c": 1,
@@ -40,8 +39,7 @@
 "single-writer:init.c": 2,
 "single-writer:NBO_Krylov.c": 6,
 "single-writer:DFT.c": 4,
-"single-writer:SCF2File.c": 9,
-"single-writer:NabraMatrixElements.c": 1
+"single-writer:SCF2File.c": 9
 },
 "edges": [
 "ADIIS_Mixing_DM_Compute@source/ADIIS_Mixing_DM.c->Constraint_NCS_switch",
@@ -718,11 +716,6 @@
 "Band_DFT_Col_DMmu@source/Band_DFT_Col_DMmu.c->system_charge",
 "Band_DFT_Col_DMmu@source/Band_DFT_Col_DMmu.c->way_of_kpoint",
 "Band_DFT_Col_DMmu@source/Band_DFT_Col_DMmu.c->xanes_calc",
-"Band_DFT_Col_Optical_ScaLAPACK@source/Band_DFT_Col_Optical_ScaLAPACK.c->Beta",
-"Band_DFT_Col_Optical_ScaLAPACK@source/Band_DFT_Col_Optical_ScaLAPACK.c->CDDF_AddMaxE",
-"Band_DFT_Col_Optical_ScaLAPACK@source/Band_DFT_Col_Optical_ScaLAPACK.c->CDDF_Shift_ChemP",
-"Band_DFT_Col_Optical_ScaLAPACK@source/Band_DFT_Col_Optical_ScaLAPACK.c->CDDF_max_eV",
-"Band_DFT_Col_Optical_ScaLAPACK@source/Band_DFT_Col_Optical_ScaLAPACK.c->CDDF_min_eV",
 "Band_DFT_Col_Optical_ScaLAPACK@source/Band_DFT_Col_Optical_ScaLAPACK.c->FNAN",
 "Band_DFT_Col_Optical_ScaLAPACK@source/Band_DFT_Col_Optical_ScaLAPACK.c->List_YOUSO",
 "Band_DFT_Col_Optical_ScaLAPACK@source/Band_DFT_Col_Optical_ScaLAPACK.c->WhatSpecies",
@@ -1080,11 +1073,6 @@
 "Band_DFT_NonCol_DMmu@source/Band_DFT_NonCol_DMmu.c->np_rows2",
 "Band_DFT_NonCol_DMmu@source/Band_DFT_NonCol_DMmu.c->scf_eigen_lib_flag",
 "Band_DFT_NonCol_DMmu@source/Band_DFT_NonCol_DMmu.c->system_charge",
-"Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->Beta",
-"Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->CDDF_AddMaxE",
-"Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->CDDF_Shift_ChemP",
-"Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->CDDF_max_eV",
-"Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->CDDF_min_eV",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->Constraint_NCS_switch",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->FNAN",
 "Band_DFT_NonCol_Optical@source/Band_DFT_NonCol_Optical.c->Hub_U_switch",
@@ -2190,8 +2178,6 @@
 "Calc_XANES_NonCol@source/Cluster_DFT_NonCol.c->ncn",
 "Calc_XANES_NonCol@source/Cluster_DFT_NonCol.c->xanes_energy_range",
 "Calc_XANES_NonCol@source/Cluster_DFT_NonCol.c->xanes_gs_file",
-"Calc_band_optical_col_1@source/Calc_optical.c->Beta",
-"Calc_band_optical_col_1@source/Calc_optical.c->CDDF_approach",
 "Calc_band_optical_col_1@source/Calc_optical.c->FNAN",
 "Calc_band_optical_col_1@source/Calc_optical.c->Gxyz",
 "Calc_band_optical_col_1@source/Calc_optical.c->H_all",
@@ -2200,14 +2186,11 @@
 "Calc_band_optical_col_1@source/Calc_optical.c->OLPpox_all",
 "Calc_band_optical_col_1@source/Calc_optical.c->OLPpoy_all",
 "Calc_band_optical_col_1@source/Calc_optical.c->OLPpoz_all",
-"Calc_band_optical_col_1@source/Calc_optical.c->Spe_Total_CNO",
-"Calc_band_optical_col_1@source/Calc_optical.c->WhatSpecies",
 "Calc_band_optical_col_1@source/Calc_optical.c->atomnum",
 "Calc_band_optical_col_1@source/Calc_optical.c->atv_ijk",
 "Calc_band_optical_col_1@source/Calc_optical.c->natn",
 "Calc_band_optical_col_1@source/Calc_optical.c->ncn",
 "Calc_band_optical_col_1@source/Calc_optical.c->tv",
-"Calc_band_optical_noncol_1@source/Calc_optical.c->Beta",
 "Calc_band_optical_noncol_1@source/Calc_optical.c->FNAN",
 "Calc_band_optical_noncol_1@source/Calc_optical.c->Gxyz",
 "Calc_band_optical_noncol_1@source/Calc_optical.c->H_all",
@@ -2215,24 +2198,19 @@
 "Calc_band_optical_noncol_1@source/Calc_optical.c->OLPpox_all",
 "Calc_band_optical_noncol_1@source/Calc_optical.c->OLPpoy_all",
 "Calc_band_optical_noncol_1@source/Calc_optical.c->OLPpoz_all",
-"Calc_band_optical_noncol_1@source/Calc_optical.c->Spe_Total_CNO",
-"Calc_band_optical_noncol_1@source/Calc_optical.c->WhatSpecies",
 "Calc_band_optical_noncol_1@source/Calc_optical.c->atomnum",
 "Calc_band_optical_noncol_1@source/Calc_optical.c->atv_ijk",
 "Calc_band_optical_noncol_1@source/Calc_optical.c->iH_all",
 "Calc_band_optical_noncol_1@source/Calc_optical.c->natn",
 "Calc_band_optical_noncol_1@source/Calc_optical.c->ncn",
 "Calc_band_optical_noncol_1@source/Calc_optical.c->tv",
-"Calc_optical_col_2@source/Calc_optical.c->Cell_Volume",
-"Calc_optical_col_2@source/Calc_optical.c->mpi_comm_level1",
+"Calc_optical_2@source/Calc_optical.c->Cell_Volume",
+"Calc_optical_2@source/Calc_optical.c->mpi_comm_level1",
 "Calc_optical_conductivities_dielectric_functions@source/DFT.c->CDDF_Kspace_grid1",
 "Calc_optical_conductivities_dielectric_functions@source/DFT.c->CDDF_Kspace_grid2",
 "Calc_optical_conductivities_dielectric_functions@source/DFT.c->CDDF_Kspace_grid3",
-"Calc_optical_conductivities_dielectric_functions@source/DFT.c->CDDF_approach",
 "Calc_optical_conductivities_dielectric_functions@source/DFT.c->Solver",
 "Calc_optical_conductivities_dielectric_functions@source/DFT.c->SpinP_switch",
-"Calc_optical_noncol_2@source/Calc_optical.c->Cell_Volume",
-"Calc_optical_noncol_2@source/Calc_optical.c->mpi_comm_level1",
 "Cell_Opt_RF@source/MD_pac.c->Cell_Fixed_XYZ",
 "Cell_Opt_RF@source/MD_pac.c->Stress_Tensor",
 "Cell_Opt_RF@source/MD_pac.c->cellopt_switch",
@@ -2811,22 +2789,8 @@
 "Cluster_NonCol_Dosout@source/Cluster_DFT_Dosout.c->level_stdout",
 "Cluster_NonCol_Dosout@source/Cluster_DFT_Dosout.c->mpi_comm_level1",
 "Cluster_NonCol_Dosout@source/Cluster_DFT_Dosout.c->natn",
-"Cluster_collinear_Optical.omp_outlined.1@source/Cluster_DFT_Optical.c->S",
-"Cluster_collinear_Optical.omp_outlined.2@source/Cluster_DFT_Optical.c->S",
-"Cluster_collinear_Optical.omp_outlined.5@source/Cluster_DFT_Optical.c->S",
-"Cluster_collinear_Optical.omp_outlined@source/Cluster_DFT_Optical.c->IEV_S",
-"Cluster_collinear_Optical.omp_outlined@source/Cluster_DFT_Optical.c->S",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->Beta",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->CDDF_AddMaxE",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->CDDF_Shift_ChemP",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->CDDF_max_eV",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->CDDF_min_eV",
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->Cluster_HOMO",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->EV_S",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->IEV_S",
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->List_YOUSO",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->S",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->SP_PEV",
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->Size_Total_Matrix",
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->WhatSpecies",
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->atomnum",
@@ -2834,11 +2798,6 @@
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->mpi_comm_level1",
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->rediagonalize_flag_overlap_matrix",
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical.c->system_charge",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->Beta",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->CDDF_AddMaxE",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->CDDF_Shift_ChemP",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->CDDF_max_eV",
-"Cluster_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->CDDF_min_eV",
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->Cluster_HOMO",
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->EV_S",
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->IEV_S",
@@ -2863,17 +2822,6 @@
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->np_cols",
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->np_rows",
 "Cluster_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->system_charge",
-"Cluster_non_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->Beta",
-"Cluster_non_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->CDDF_AddMaxE",
-"Cluster_non_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->CDDF_Shift_ChemP",
-"Cluster_non_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->CDDF_max_eV",
-"Cluster_non_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->CDDF_min_eV",
-"Cluster_non_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->Cluster_HOMO",
-"Cluster_non_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->WhatSpecies",
-"Cluster_non_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->atomnum",
-"Cluster_non_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->cal_partial_charge",
-"Cluster_non_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->mpi_comm_level1",
-"Cluster_non_collinear_Optical@source/Cluster_DFT_Optical_ScaLAPACK.c->system_charge",
 "Construct_Band_CsHs@source/Band_DFT_Col.c->FNAN",
 "Construct_Band_CsHs@source/Band_DFT_Col.c->Spe_Total_CNO",
 "Construct_Band_CsHs@source/Band_DFT_Col.c->WhatSpecies",
@@ -5066,8 +5014,6 @@
 "Free_Arrays_DM_for_LPQ@source/Allocate_DM_for_LPQ.c->WhatSpecies",
 "Free_optical_1@source/Calc_optical.c->FNAN",
 "Free_optical_1@source/Calc_optical.c->MME_allorb",
-"Free_optical_1@source/Calc_optical.c->Spe_Total_CNO",
-"Free_optical_1@source/Calc_optical.c->WhatSpecies",
 "Free_optical_1@source/Calc_optical.c->atomnum",
 "Free_optical_1@source/Calc_optical.c->natn",
 "Free_truncation@source/truncation.c->alloc_first",
@@ -5571,11 +5517,16 @@
 "Initial_CntCoes@source/Initial_CntCoes.c->level_stdout",
 "Initial_CntCoes@source/Initial_CntCoes.c->mpi_comm_level1",
 "Initial_CntCoes@source/Initial_CntCoes.c->natn",
+"Initialize_optical@source/Calc_optical.c->Beta",
+"Initialize_optical@source/Calc_optical.c->CDDF_AddMaxE",
 "Initialize_optical@source/Calc_optical.c->CDDF_FWHM",
+"Initialize_optical@source/Calc_optical.c->CDDF_Shift_ChemP",
+"Initialize_optical@source/Calc_optical.c->CDDF_approach",
 "Initialize_optical@source/Calc_optical.c->CDDF_freq_grid_number",
 "Initialize_optical@source/Calc_optical.c->CDDF_max_eV",
 "Initialize_optical@source/Calc_optical.c->CDDF_min_eV",
-"Initialize_optical@source/Calc_optical.c->SpinP_switch",
+"Initialize_optical@source/Calc_optical.c->WhatSpecies",
+"Initialize_optical@source/Calc_optical.c->atomnum",
 "Input_Charge_Density@source/RestartFileDFT.c->ADensity_Grid_B",
 "Input_Charge_Density@source/RestartFileDFT.c->Density_Grid_B",
 "Input_Charge_Density@source/RestartFileDFT.c->Density_Periodic_Grid_B",
@@ -6806,6 +6757,12 @@
 "OpenMX_AtomicTables@source/Runtest.c->mpi_comm_level1",
 "OpenMX_AtomicTables@source/SetPara_DFT.c->mpi_comm_level1",
 "OpenMX_AtomicTables@source/openmx.c->mpi_comm_level1",
+"OpenMX_ClusterOpticalSpinor@source/Cluster_DFT_Optical_ScaLAPACK.c->Cluster_HOMO",
+"OpenMX_ClusterOpticalSpinor@source/Cluster_DFT_Optical_ScaLAPACK.c->WhatSpecies",
+"OpenMX_ClusterOpticalSpinor@source/Cluster_DFT_Optical_ScaLAPACK.c->atomnum",
+"OpenMX_ClusterOpticalSpinor@source/Cluster_DFT_Optical_ScaLAPACK.c->cal_partial_charge",
+"OpenMX_ClusterOpticalSpinor@source/Cluster_DFT_Optical_ScaLAPACK.c->mpi_comm_level1",
+"OpenMX_ClusterOpticalSpinor@source/Cluster_DFT_Optical_ScaLAPACK.c->system_charge",
 "OpenMX_GpuSolver_DenseAbort@source/Band_DFT_Col_CWF.c->mpi_comm_level1",
 "OpenMX_GpuSolver_DenseAbort@source/Band_DFT_Col_DMmu.c->mpi_comm_level1",
 "OpenMX_GpuSolver_DenseAbort@source/Band_DFT_NonCol_CWF.c->mpi_comm_level1",
@@ -6960,11 +6917,14 @@
 "OpenMX_Solver_Failure@source/Band_DFT_NonCol.c->mpi_comm_level1",
 "OpenMX_Solver_Failure@source/Band_DFT_NonCol_CWF.c->mpi_comm_level1",
 "OpenMX_Solver_Failure@source/Band_DFT_NonCol_GB.c->mpi_comm_level1",
+"OpenMX_Solver_Failure@source/Calc_optical.c->mpi_comm_level1",
 "OpenMX_Solver_Failure@source/Cluster_DFT_Col.c->mpi_comm_level1",
 "OpenMX_Solver_Failure@source/Cluster_DFT_Col_CWF.c->mpi_comm_level1",
 "OpenMX_Solver_Failure@source/Cluster_DFT_NonCol.c->mpi_comm_level1",
 "OpenMX_Solver_Failure@source/Cluster_DFT_NonCol_CWF.c->mpi_comm_level1",
+"OpenMX_Solver_Failure@source/Cluster_DFT_Optical.c->mpi_comm_level1",
 "OpenMX_Solver_Failure@source/Cluster_DFT_Optical_ScaLAPACK.c->mpi_comm_level1",
+"OpenMX_Solver_Failure@source/DFT.c->mpi_comm_level1",
 "OpenMX_Solver_Failure@source/DIIS_Mixing_DM.c->mpi_comm_level1",
 "OpenMX_Solver_Failure@source/DIIS_Mixing_Rhok.c->mpi_comm_level1",
 "OpenMX_Solver_Failure@source/Divide_Conquer.c->mpi_comm_level1",
@@ -7551,8 +7511,6 @@
 "Print_Voronoi_CDensity@source/TRAN_CDen_Main.c->filepath",
 "Print_Voronoi_CDensity@source/TRAN_CDen_Main.c->mpi_comm_level1",
 "Print_Voronoi_CDensity@source/TRAN_CDen_Main.c->tv",
-"Print_optical@source/Calc_optical.c->CDDF_freq_grid_number",
-"Print_optical@source/Calc_optical.c->SpinP_switch",
 "Print_optical@source/Calc_optical.c->filename",
 "Print_optical@source/Calc_optical.c->filepath",
 "Projection_Amatrix@source/Generate_Wannier.c->atv_ijk",
@@ -13486,13 +13444,6 @@
 "const": false
 },
 {
-"unit": "source/Band_DFT_Col_Optical_ScaLAPACK.c",
-"function": "Band_DFT_Col_Optical_ScaLAPACK",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
 "unit": "source/Band_DFT_NonCol_CWF.c",
 "function": "Allocate_Free_Band_NonCol_CWF",
 "variable": "firsttime",
@@ -13621,13 +13572,6 @@
 {
 "unit": "source/Cluster_DFT_NonCol_DMmu.c",
 "function": "Cluster_DFT_NonCol_DMmu",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_Optical.c",
-"function": "Cluster_collinear_Optical",
 "variable": "firsttime",
 "type": "i32 1",
 "const": false
@@ -15447,12 +15391,6 @@
 "units": 1
 },
 {
-"name": "CDDF_freq_grid_total_number",
-"defined_in": "source/Calc_optical.c",
-"type": "i32 0",
-"units": 1
-},
-{
 "name": "CUBE_EXTENSION",
 "defined_in": "source/OutData.c",
 "type": "[20 x i8] zeroinitializer",
@@ -16179,30 +16117,6 @@
 "units": 1
 },
 {
-"name": "cd_tensor",
-"defined_in": "source/Calc_optical.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "cd_tensor_omega0",
-"defined_in": "source/Calc_optical.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "conductivity_unit",
-"defined_in": "source/Calc_optical.c",
-"type": "double 0x41518C09FF690863",
-"units": 1
-},
-{
-"name": "d",
-"defined_in": "source/Calc_optical.c",
-"type": "i32 3",
-"units": 1
-},
-{
 "name": "dDen_Grid_e",
 "defined_in": "source/openmx_common.c",
 "type": "[2 x ptr] zeroinitializer",
@@ -16221,39 +16135,9 @@
 "units": 5
 },
 {
-"name": "df_tensor",
-"defined_in": "source/Calc_optical.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "df_tensor_omega0",
-"defined_in": "source/Calc_optical.c",
-"type": "ptr null",
-"units": 1
-},
-{
-"name": "dielectricless_unit",
-"defined_in": "source/Calc_optical.c",
-"type": "double 0x41165771270FA1DF",
-"units": 1
-},
-{
 "name": "error_counter",
 "defined_in": "source/CWF2W90.c",
 "type": "i32 0",
-"units": 1
-},
-{
-"name": "eta",
-"defined_in": "source/Calc_optical.c",
-"type": "double 0.000000e+00",
-"units": 1
-},
-{
-"name": "eta2",
-"defined_in": "source/Calc_optical.c",
-"type": "double 0.000000e+00",
 "units": 1
 },
 {
@@ -16287,12 +16171,6 @@
 "units": 1
 },
 {
-"name": "i",
-"defined_in": "source/Calc_optical.c",
-"type": "i32 0",
-"units": 1
-},
-{
 "name": "iDMmu",
 "defined_in": "source/DFT.c",
 "type": "ptr null",
@@ -16309,24 +16187,6 @@
 "defined_in": "source/openmx_common.c",
 "type": "ptr null",
 "units": 0
-},
-{
-"name": "j",
-"defined_in": "source/Calc_optical.c",
-"type": "i32 0",
-"units": 1
-},
-{
-"name": "k",
-"defined_in": "source/Calc_optical.c",
-"type": "i32 0",
-"units": 1
-},
-{
-"name": "l",
-"defined_in": "source/Calc_optical.c",
-"type": "i32 0",
-"units": 1
 },
 {
 "name": "natn_e",
@@ -16365,12 +16225,6 @@
 "units": 1
 },
 {
-"name": "range_Ha",
-"defined_in": "source/Calc_optical.c",
-"type": "double 0.000000e+00",
-"units": 1
-},
-{
 "name": "read_mode",
 "defined_in": "source/OutData.c",
 "type": "[20 x i8] zeroinitializer",
@@ -16379,12 +16233,6 @@
 {
 "name": "smallvalue",
 "defined_in": "source/Generating_MP_Special_Kpt.c",
-"type": "double 0.000000e+00",
-"units": 1
-},
-{
-"name": "step",
-"defined_in": "source/Calc_optical.c",
 "type": "double 0.000000e+00",
 "units": 1
 },
@@ -16403,12 +16251,6 @@
 {
 "name": "tot_bvector",
 "defined_in": "source/CWF2W90.c",
-"type": "i32 0",
-"units": 1
-},
-{
-"name": "total_spins",
-"defined_in": "source/Calc_optical.c",
 "type": "i32 0",
 "units": 1
 },

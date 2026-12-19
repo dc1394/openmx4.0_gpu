@@ -24,20 +24,29 @@
 
 
 
-static double Cluster_collinear_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic,
-                   char *mode,
-                   int SCF_iter,
-                   int SpinP_switch,
-                   double ***C,
-                   double **ko,
-                   double *****nh, 
-                   double ****CntOLP,
-                   double *****CDM,
-                   double *****EDM,
-                   EXX_t *exx,
-                   dcomplex ****exx_CDM,
-                   double *Uexx,
-                   double Eele0[2], double Eele1[2], const OpenMXLocalBasisViews *local_basis);
+typedef struct {
+  const OpenMXAtomicViews *atomic;
+  const OpenMXLocalBasisViews *local_basis;
+  char *mode;
+  int iteration, spin_mode;
+  double ***coefficients, **energies;
+  double *****hamiltonian, *****imaginary, ****overlap;
+} ClusterOpticalInput;
+
+static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const ClusterOpticalInput *input);
+
+static int cluster_optical_run(OpenMXSolverInvocation *owner, void *data, double *elapsed)
+{
+  const ClusterOpticalInput *input = data;
+  OpenMXOpticalCalculation calc;
+  Initialize_optical(owner,input->spin_mode,input->atomic,input->local_basis,&calc);
+  if (input->spin_mode == 3)
+    *elapsed = OpenMX_ClusterOpticalSpinor(&calc,input->atomic,input->mode,
+        input->iteration,input->hamiltonian,input->imaginary,input->overlap);
+  else
+    *elapsed = Cluster_collinear_Optical(&calc,input);
+  return 1;
+}
 
 double Cluster_DFT_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, char *mode,
 			   int SCF_iter,
@@ -54,57 +63,21 @@ double Cluster_DFT_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomi
 			   double *Uexx,
 			   double Eele0[2], double Eele1[2], const OpenMXLocalBasisViews *local_basis)
 {
-  double time0 = 0.0;
-
-  /****************************************************
-         collinear without spin-orbit coupling
-  ****************************************************/
-
-  if ( (SpinP_switch==0 || SpinP_switch==1) && SO_switch==0 ){
-
-    time0 = Cluster_collinear_Optical(chemical, atomic, mode,SCF_iter,SpinP_switch,Cluster_ReCoes,Cluster_ko,
-                              nh,CntOLP,CDM,EDM,exx,exx_CDM,Uexx,Eele0,Eele1, local_basis);
-  }
-
-  /****************************************************
-           collinear with spin-orbit coupling
-  ****************************************************/
-
-  else if ( (SpinP_switch==0 || SpinP_switch==1) && SO_switch==1 ){
-    printf("Spin-orbit coupling is not supported for collinear DFT calculations.\n");
-    MPI_Finalize();
-    exit(1);
-  }
-
-  /****************************************************
-   non-collinear with and without spin-orbit coupling
-  ****************************************************/
-
-  else if (SpinP_switch==3){
-    time0 = OpenMX_ClusterOpticalSpinor(chemical,atomic,mode,SCF_iter,nh,ImNL,CntOLP,local_basis);
-  }
-
-  return time0;
+  if (SpinP_switch != 3 && SO_switch)
+    OpenMX_Solver_Failure("collinear optical calculations do not support spin-orbit coupling");
+  ClusterOpticalInput input = {atomic,local_basis,mode,SCF_iter,SpinP_switch,
+                               Cluster_ReCoes,Cluster_ko,nh,ImNL,CntOLP};
+  return OpenMX_Solver_Run(cluster_optical_run,&input);
 }
 
-
-
-
-static double Cluster_collinear_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic,
-				char *mode,
-				int SCF_iter,
-				int SpinP_switch,
-				double ***C,
-				double **ko,
-				double *****nh, double ****CntOLP,
-				double *****CDM,
-				double *****EDM,
-				EXX_t *exx,
-				dcomplex ****exx_CDM,
-				double *Uexx,
-				double Eele0[2], double Eele1[2], const OpenMXLocalBasisViews *local_basis)
+static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const ClusterOpticalInput *input)
 {
-  static int firsttime=1;
+  double optical_mu = 0.0;
+  const OpenMXAtomicViews *atomic = input->atomic;
+  const char *mode = input->mode;
+  const int SCF_iter = input->iteration, SpinP_switch = input->spin_mode;
+  double ***C = input->coefficients, **ko = input->energies;
+  double *****nh = input->hamiltonian, ****CntOLP = input->overlap;
   int i,j,l,n,n2,n1,i1,i1s,j1,k1,l1;
   int wan,HOMO0,HOMO1;
   int *MP;
@@ -226,27 +199,13 @@ static double Cluster_collinear_Optical(OpenMXChemicalPotentials *chemical, cons
 
   is2 = (int*)malloc(sizeof(int)*numprocs1);
   ie2 = (int*)malloc(sizeof(int)*numprocs1);
-/*
-  if (firsttime){
-    PrintMemory("Cluster_DFT: H",sizeof(double)*List_YOUSO[23]*n2*n2,NULL);
-  }
-*/
-  /* YTL-start */
-
-  /* Step (1) : calculate < phi( atom a, orbital alpha ) | nabla operator | phi( atom b, orbital beta ) > */
-  Calc_NabraMatrixElements(atomic, local_basis);
-
-  Initialize_optical();
-
+  double **S = OpenMX_Solver_RealMatrix(calc->owner,"opt:overlap",n2,n2);
+  double *EV_S = OpenMX_Solver_Real(calc->owner,"opt:overlap-eigen",n2);
+  double *IEV_S = OpenMX_Solver_Real(calc->owner,"opt:inverse",n2);
   fd_dist = (double*)malloc(sizeof(double)*n);
 
   LCAO = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
   for (i1=0;i1<n2;i1++) LCAO[i1] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-
-  /* YTL-end */
-
-  /* for PrintMemory */
-  firsttime=0;
 
   if (measure_time){
     time1 = 0.0;
@@ -314,15 +273,14 @@ static double Cluster_collinear_Optical(OpenMXChemicalPotentials *chemical, cons
 
   MPI_Barrier(mpi_comm_level1);
 
-  if (SCF_iter==1 || rediagonalize_flag_overlap_matrix==1){
-    Overlap_Cluster(CntOLP,S,MP);
-  }
+  /* This invocation never borrows the SCF solver's overlap cache. */
+  Overlap_Cluster(CntOLP,S,MP);
 
   for (spin=0; spin<=SpinP_switch; spin++){
     Hamiltonian_Cluster(nh[spin],H[spin],MP);
   } 
 
-  if (SCF_iter==1 || rediagonalize_flag_overlap_matrix==1){
+  {
 
     if (measure_time) dtime(&stime);
 
@@ -355,8 +313,6 @@ static double Cluster_collinear_Optical(OpenMXChemicalPotentials *chemical, cons
     for (l=1; l<=n; l++){
       IEV_S[l] = 1.0/sqrt(ko[0][l]);
     }
-
-    SP_PEV = 1;
 
     for (i1=1; i1<=(n-3); i1+=4){
 
@@ -800,12 +756,12 @@ static double Cluster_collinear_Optical(OpenMXChemicalPotentials *chemical, cons
   
     do {
 
-      chemical->chemical_potential = 0.50*(ChemP_MAX + ChemP_MIN);
+      optical_mu = 0.50*(ChemP_MAX + ChemP_MIN);
       Num_State = 0.0;
 
       for (spin=0; spin<=SpinP_switch; spin++){
 	for (i1=1; i1<=MaxN; i1++){
-	  x = (ko[spin][i1] - chemical->chemical_potential)*Beta;
+	  x = (ko[spin][i1] - optical_mu)*calc->beta;
 	  if (x<=-max_x) x = -max_x;
 	  if (max_x<=x)  x = max_x;
 	  FermiF = 1.0/(1.0 + exp(x));
@@ -815,8 +771,8 @@ static double Cluster_collinear_Optical(OpenMXChemicalPotentials *chemical, cons
       }
 
       Dnum = (TZ - Num_State) - system_charge;
-      if (0.0<=Dnum) ChemP_MIN = chemical->chemical_potential;
-      else           ChemP_MAX = chemical->chemical_potential;
+      if (0.0<=Dnum) ChemP_MIN = optical_mu;
+      else           ChemP_MAX = optical_mu;
       if (fabs(Dnum)<1.0e-14) po = 1;
 /*
       if (myid1==Host_ID && 2<=level_stdout){
@@ -845,19 +801,19 @@ static double Cluster_collinear_Optical(OpenMXChemicalPotentials *chemical, cons
 
     /* determine the maximum unoccupied state */
 
-    const double window = (CDDF_max_eV-CDDF_min_eV)/eV2Hartree + CDDF_AddMaxE/eV2Hartree;
+    const double window = calc->window;
 
     /* YTL-New-start */
     /* Shifted Chemical Potential */
-    double ChemP_ori=chemical->chemical_potential;
-    chemical->chemical_potential=ChemP_ori+CDDF_Shift_ChemP;
+    double ChemP_ori=optical_mu;
+    optical_mu=ChemP_ori+calc->shift;
     if (myid0==Host_ID){ printf(" Chemical Potential + Shifted Chemical Potential = %8.5lf + %8.5lf = %8.5lf (eV)\n",
-                                  ChemP_ori*eV2Hartree,CDDF_Shift_ChemP*eV2Hartree,chemical->chemical_potential*eV2Hartree); fflush(stdout); }
+                                  ChemP_ori*calc->hartree_ev,calc->shift*calc->hartree_ev,optical_mu*calc->hartree_ev); fflush(stdout); }
     /* YTL-New-end */
 
     int local_states = 0;
     for (spin=0; spin<=SpinP_switch; ++spin)
-      local_states = OpenMX_OpticalExtend(local_states,ko[spin],MaxN,chemical->chemical_potential,Beta,window);
+      local_states = OpenMX_OpticalExtend(local_states,ko[spin],MaxN,optical_mu,calc->beta,window);
     const OpenMXOpticalPairs pairs = OpenMX_OpticalRange(mpi_comm_level1,local_states,MaxN,myid0,numprocs0);
 
 
@@ -870,7 +826,7 @@ static double Cluster_collinear_Optical(OpenMXChemicalPotentials *chemical, cons
     for (spin=0; spin<=SpinP_switch; spin++){
       for (i1=1; i1<=MaxN; i1++){
 
-        x = (ko[spin][i1] - chemical->chemical_potential)*Beta;
+        x = (ko[spin][i1] - optical_mu)*calc->beta;
       	if (x<=-max_x) x = -max_x;
       	if (max_x<=x)  x = max_x;
       	FermiF = 1.0/(1.0 + exp(x));
@@ -892,7 +848,7 @@ static double Cluster_collinear_Optical(OpenMXChemicalPotentials *chemical, cons
       	for (j1=1;j1<n2-1;j1++)
       	  LCAO[j1][i1] = Complex(C[spin][i1][j1],0.0);
 
-      Calc_band_optical_col_1(pairs,0.0,0.0,0.0,spin,n,ko[spin],LCAO,fd_dist,chemical->chemical_potential);
+      Calc_band_optical_col_1(calc,pairs,0.0,0.0,0.0,spin,n,ko[spin],LCAO,fd_dist,optical_mu);
       /* YTL-end */
 
     } /* spin */
@@ -916,7 +872,7 @@ static double Cluster_collinear_Optical(OpenMXChemicalPotentials *chemical, cons
     dielectric functions
   ****************************************************/
 
-  Calc_optical_col_2(n,1.0);
+  Calc_optical_2(calc,1.0);
 
 /* YTL-end */
 

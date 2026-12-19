@@ -4383,43 +4383,6 @@ extern double *****MME_allorb; /* < phi( atom a, orbital alpha) | nabla | phi( a
 
 void Calc_NabraMatrixElements(const OpenMXAtomicViews *atomic, const OpenMXLocalBasisViews *local_basis); /* < PAO(atom i, orbital alpha) | nabla | PAO(atom j, orbital beta) > */
 
-void Initialize_optical();
-/* collect data from different theads, sum k-point weight, and then calculating conductivity and dielectric function */
-void Calc_optical_col_2(int n,double sum_weights);
-void Calc_optical_noncol_2(int n,double sum_weights); 
-
-
-double Band_DFT_Col_Optical_ScaLAPACK(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, int SCF_iter,
-				      int knum_i, int knum_j, int knum_k,
-				      int SpinP_switch,
-				      double *****nh,
-				      double *****ImNL,
-				      double ****CntOLP,
-				      double *****CDM,
-				      double *****EDM,
-				      double Eele0[2], double Eele1[2], 
-				      int *MP,
-				      int *order_GA,
-				      double *ko,
-				      double *koS,
-				      double *H1,
-				      double *S1,
-				      double *CDM1,
-				      double *EDM1,
-				      dcomplex **H, const OpenMXLocalBasisViews *local_basis);
-
-double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, int SCF_iter,
-			       double *koS,
-			       dcomplex **S,
-			       int knum_i, int knum_j, int knum_k,
-			       int SpinP_switch,
-			       double *****nh,
-			       double *****ImNL,
-			       double ****CntOLP,
-			       double *****CDM,
-			       double *****EDM,
-			       double Eele0[2], double Eele1[2], const OpenMXLocalBasisViews *local_basis);
-
 double Cluster_DFT_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, char *mode,
 			   int SCF_iter,
 			   int SpinP_switch,
@@ -4434,38 +4397,6 @@ double Cluster_DFT_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomi
 			   dcomplex ****exx_CDM,
 			   double *Uexx,
 			   double Eele0[2], double Eele1[2], const OpenMXLocalBasisViews *local_basis);
-
-double Cluster_DFT_Optical_ScaLAPACK(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, char *mode,
-                   int SCF_iter,
-                   int SpinP_switch,
-                   double **Cluster_ko,
-                   double *****nh,
-                   double *****ImNL,
-                   double ****CntOLP,
-                   double *****CDM,
-                   double *****EDM,
-                   EXX_t *exx, 
-                   dcomplex ****exx_CDM,
-                   double *Uexx,
-                   double Eele0[2], double Eele1[2],
-		   int myworld1,
-		   int *NPROCS_ID1,
-		   int *Comm_World1,
-		   int *NPROCS_WD1,
-		   int *Comm_World_StartID1,
-		   MPI_Comm *MPI_CommWD1,
-		   int *is2,
-		   int *ie2,
-		   double *Ss,
-		   double *Cs,
-		   double *Hs, 
-		   double *CDM1,
-		   int size_H1, 
-                   int *SP_NZeros,
-                   int *SP_Atoms, 
-                   double **EVec1,
-                   double *Work1, const OpenMXLocalBasisViews *local_basis);
-
 
 /* YTL-end */
 

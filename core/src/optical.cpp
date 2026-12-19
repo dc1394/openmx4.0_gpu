@@ -1,4 +1,7 @@
 #include "openmx_core_optical.h"
+#include "openmx_core_solver_workspace.h"
+#include <array>
+#include <cstdio>
 #include <openmx/core/tensor.hpp>
 #include <algorithm>
 #include <climits>
@@ -132,5 +135,154 @@ extern "C" int openmx_optical_pairs(int states, int rank, int ranks, OpenMXOptic
   range->states = states;
   range->first = rank*block + std::min(uint64_t(rank),extra);
   range->end = range->first + block + (uint64_t(rank)<extra);
+  return 1;
+}
+
+namespace {
+using Spectrum = Tensor<dcomplex,4>::view_type;
+
+// MPI reduces the real and imaginary parts as contiguous pairs of doubles.
+static_assert(sizeof(dcomplex) == 2*sizeof(double) && offsetof(dcomplex,i) == sizeof(double));
+
+bool positive(double value) noexcept
+{
+  return std::isfinite(value) && value > 0.0;
+}
+
+bool valid(const OpenMXOpticalResponse *r) noexcept
+{
+  return r && r->values && (r->channels == 1 || r->channels == 2) &&
+         r->points > 0 && r->stride == std::size_t(std::max(2,r->points))+1 &&
+         r->stride <= SIZE_MAX/(18*r->channels*sizeof(dcomplex)) &&
+         r->size == 18*r->channels*r->stride && positive(r->step) && positive(r->width);
+}
+
+Spectrum spectrum(const OpenMXOpticalResponse &r) noexcept
+{
+  return Spectrum(r.values,2,r.channels,9,r.stride);
+}
+} // namespace
+
+extern "C" int openmx_optical_response_init(OpenMXSolverInvocation *owner, int spin_mode,
+    int points, double range, double width, OpenMXOpticalResponse *response,
+    char *error, size_t capacity)
+{
+  const auto fail = [&](const char *message) {
+    if (error && capacity) std::snprintf(error,capacity,"%s",message);
+    return 0;
+  };
+  if (!owner || !response || (spin_mode != 0 && spin_mode != 1 && spin_mode != 3))
+    return fail("invalid optical invocation or spin mode");
+  if (points <= 0 || !positive(range) || !positive(range/points))
+    return fail("CDDF requires a positive frequency grid and energy range");
+  if (!positive(width) || !positive(width*width))
+    return fail("CDDF.FWHM must give a finite positive squared width");
+
+  // Each bin is independent. No broadening halo is needed; only the dc
+  // extrapolation can require a bin beyond the requested output range.
+  const int channels = spin_mode == 0 ? 1 : 2;
+  const std::size_t stride = std::size_t(std::max(2,points))+1;
+  const std::size_t shape[4] = {2,static_cast<std::size_t>(channels),9,stride};
+  if (stride > SIZE_MAX/(18*channels*sizeof(dcomplex))) return fail("optical grid too large");
+  OpenMXSolverComplexTensor buffer;
+  if (!openmx_core_solver_complex_overwrite(owner,0,"opt:response",shape,&buffer,error,capacity))
+    return 0;
+  const auto size = 18*channels*stride;
+  std::fill_n(buffer.values,size,dcomplex{});
+  *response = {buffer.values,size,stride,channels,points,range/points,width};
+  return 1;
+}
+
+extern "C" int openmx_optical_add(const OpenMXOpticalResponse *r, int channel,
+    const double momentum[6], double gap, double occupation_difference,
+    double energy_minus_mu, double beta, int same_state)
+{
+  if (!valid(r) || !momentum || channel < 0 || channel >= r->channels) return 0;
+  const auto data = spectrum(*r);
+  const bool derivative = same_state || std::abs(gap) < 1.e-6;
+  if (!derivative && occupation_difference == 0.0) return 1;
+  double numerator = occupation_difference;
+  if (derivative) {
+    const double e = std::exp(std::min(100.0,energy_minus_mu*beta));
+    const double df = -e*beta/((1+e)*(1+e));
+    numerator = same_state ? -df : df;
+  }
+
+  // Form p_i conj(p_j) once. Use the conjugate for the other triangle so
+  // each pair has exactly opposite imaginary parts.
+  std::array<dcomplex,9> product;
+  for (int i=0; i<3; ++i) {
+    const double x=momentum[i], y=momentum[i+3];
+    product[4*i] = {x*x+y*y,0.0};
+    for (int j=i+1; j<3; ++j) {
+      const double re = x*momentum[j]+y*momentum[j+3];
+      const double im = y*momentum[j]-x*momentum[j+3];
+      product[3*i+j] = {re,im};
+      product[3*j+i] = {re,-im};
+    }
+  }
+
+  // Reuse the two frequency factors for all nine components without
+  // allocating per-transition buffers proportional to the grid size.
+  constexpr std::size_t block = 64;
+  std::array<double,block> shift, conductivity, dielectric;
+  const double eta2 = r->width*r->width;
+  for (std::size_t start=1; start<r->stride; start+=block) {
+    const auto count = std::min(block,r->stride-start);
+    for (std::size_t p=0; p<count; ++p) {
+      const double omega = (start+p)*r->step;
+      shift[p] = gap+omega;
+      if (derivative) {
+        conductivity[p] = numerator/(omega*omega+eta2);
+        dielectric[p] = conductivity[p]/omega;
+      } else {
+        conductivity[p] = numerator/(gap*(shift[p]*shift[p]+eta2));
+        dielectric[p] = conductivity[p]/gap;
+      }
+    }
+    for (int ij=0; ij<9; ++ij) {
+      const auto z = product[ij];
+      auto *cd = &element(data,0,channel,ij,start);
+      auto *df = &element(data,1,channel,ij,start);
+      for (std::size_t p=0; p<count; ++p) {
+        const double a = z.r*r->width-z.i*shift[p];
+        const double b = z.r*shift[p]+z.i*r->width;
+        cd[p].r += conductivity[p]*a;
+        cd[p].i += conductivity[p]*b;
+        df[p].r += dielectric[p]*b;
+        df[p].i -= dielectric[p]*a;
+      }
+    }
+  }
+  return 1;
+}
+
+extern "C" int openmx_optical_scale(const OpenMXOpticalResponse *r, double volume,
+                                     double sum_weights)
+{
+  if (!valid(r) || !positive(volume) || !positive(sum_weights) ||
+      !positive(volume*sum_weights)) return 0;
+  constexpr double siemens_per_meter = 4599847.9907856912;
+  constexpr double dielectric_unit = 366044.28814557;
+  const double factor = siemens_per_meter/(volume*sum_weights);
+  if (!positive(factor)) return 0;
+  const auto half = r->size/2;
+  for (int kind=0; kind<2; ++kind) {
+    const double unit = kind == 0 ? factor : factor/dielectric_unit;
+    for (auto &value : std::span<dcomplex>(r->values+kind*half,half)) {
+      value.r *= unit;
+      value.i *= unit;
+    }
+  }
+  return 1;
+}
+
+extern "C" int openmx_optical_extrapolate(const OpenMXOpticalResponse *r)
+{
+  if (!valid(r)) return 0;
+  for (std::size_t i=0; i<r->size; i+=r->stride) {
+    auto *row = r->values+i;
+    row[0] = {2.0*row[1].r-row[2].r, 2.0*row[1].i-row[2].i};
+  }
   return 1;
 }

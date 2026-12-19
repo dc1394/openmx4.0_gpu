@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = ("df_re", "df_im", "cd_re", "cd_im")
 
 
-def input_text(cluster=False, spin="NC"):
+def input_text(cluster=False, spin="NC", points=40):
     # Leave scf.Generation.Kpoint unspecified to exercise the GCenter default.
     if cluster:
         source = (ROOT / "work/H2O.dat").read_text()
@@ -30,7 +30,7 @@ def input_text(cluster=False, spin="NC"):
     settings = {"System.Name": "H2O" if cluster else "Si2", "DATA.PATH": ROOT / "DFT_DATA19",
                 "scf.SpinPolarization": spin, "scf.eigen.lib": "elpa2",
                 "scf.energycutoff": 100, "scf.maxIter": 3, "scf.Kgrid": grid,
-                "CDDF.Kgrid": grid, "CDDF.frequency.grid.total_number": 40}
+                "CDDF.Kgrid": grid, "CDDF.frequency.grid.total_number": points}
     if cluster:
         settings.update({"MD.Type": "Nomd", "CDDF.start": "on", "CDDF.maximum_energy": 10})
     keys = {key.lower() for key in settings}
@@ -39,13 +39,13 @@ def input_text(cluster=False, spin="NC"):
     return "\n".join(lines) + "\n"
 
 
-def spectrum(path, cluster, spin):
+def spectrum(path, cluster, spin, points):
     rows = [list(map(float, line.split())) for line in path.read_text().splitlines()
             if line.strip() and not line.startswith("#")]
     width = 11 if spin == "off" else 29
-    if len(rows) != 41 or any(len(row) != width or not all(map(math.isfinite, row)) for row in rows):
+    if len(rows) != points+1 or any(len(row) != width or not all(map(math.isfinite, row)) for row in rows):
         raise ValueError(f"invalid optical spectrum in {path}")
-    if any(abs(row[0] - index * 0.25) > 1.e-6 for index, row in enumerate(rows)):
+    if any(abs(row[0] - index * 10.0/points) > 5.1e-6 for index, row in enumerate(rows)):
         raise ValueError(f"incorrect frequency grid in {path}")
     if cluster and spin == "NC":
         # Dropping the last state splits the degenerate spin pair in H2O.
@@ -57,11 +57,27 @@ def spectrum(path, cluster, spin):
     return [value for row in rows for value in row[1:11]]
 
 
-def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC"):
+def check_dos(path, name, log):
+    # The CDDF mesh determines its own potential and applies a shift in eV.
+    # Neither value should escape to subsequent DOS or SCF output.
+    shift = re.search(r"Shifted Chemical Potential\s*=\s*\S+\s*\+\s*(\S+)", log)
+    if not shift or abs(float(shift[1])-1.25) > 1.e-5:
+        raise ValueError("missing optical shift")
+    scf = re.search(r"Chemical Potential \(Hartree\)\s*=\s*(\S+)",
+                    (path / f"{name}.out").read_text())
+    dos = re.search(r"^ChemP\s+(\S+)", (path / f"{name}.Dos.val").read_text(), re.M)
+    if not scf or not dos or not math.isclose(float(scf[1]), float(dos[1]), abs_tol=5.1e-7):
+        raise ValueError(f"optical chemical potential leaked into DOS for {name}: {scf}, {dos}")
+
+
+def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC", points=40, dos=False):
     with tempfile.TemporaryDirectory(prefix="openmx-cddf-") as folder:
         path = Path(folder)
         name = "H2O" if cluster else "Si2"
-        text = input_text(cluster, spin)
+        text = input_text(cluster, spin, points)
+        if dos:
+            text += ("CDDF.shift_ChemP 1.25\nDos.fileout on\n"
+                     "Dos.Erange -20 20\nDos.Kgrid 2 2 2\n")
         grid = r"0\.00000\s+0\.50000"
         if mode:
             text += f"scf.Generation.Kpoint {mode}\n"
@@ -79,7 +95,9 @@ def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC"):
                 len(charges) != 3 or not all(math.isclose(float(x), 8.0, abs_tol=1.e-5) for x in charges)):
             raise RuntimeError(f"{ranks} ranks failed {name} {mode or ''} optics, "
                                f"electron counts {charges}\n{proc.stdout[-2400:]}")
-        return {key: spectrum(path / f"{name}.{key}", cluster, spin) for key in FILES}
+        if dos:
+            check_dos(path, name, proc.stdout)
+        return {key: spectrum(path / f"{name}.{key}", cluster, spin, points) for key in FILES}
 
 
 def main():
@@ -104,6 +122,10 @@ def main():
         raise ValueError("missing transition to the last H2O state")
     # A scalar symmetry multiplicity must not rescale the spinor density.
     run(binary, args.launcher, 2, "none")
+    # The dc row still needs two samples when only one frequency is requested.
+    # Exercise both band paths with DOS output after the optical calculation.
+    run(binary, args.launcher, 2, "none", spin="off", points=1, dos=True)
+    run(binary, args.launcher, 2, points=1, dos=True)
 
 
 if __name__ == "__main__":

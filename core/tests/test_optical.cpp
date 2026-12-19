@@ -1,4 +1,6 @@
 #include <openmx_core_optical.h>
+#include <openmx_core_solver_workspace.h>
+#include <limits>
 #include <algorithm>
 #include <array>
 #include <climits>
@@ -158,6 +160,120 @@ void partitions()
           block.first==1 && block.end==2 && block.states==3,"invalid pair partition");
 }
 
+struct Transition {
+  double gap, weight, energy;
+  bool diagonal;
+};
+constexpr Transition cases[] = {
+    {0.0,0.0,0.0007,true}, {0.0,0.0,0.0007,false},
+    {4.0e-7,-0.9,0.07,false}, {-1.0e-6,0.3,-0.01,false},
+    {0.2,-0.2,0.0,false}, {-0.09,0.6,0.01,false}, {0.05,0.0,0.0,false}
+};
+constexpr double beta = 1500;
+constexpr double p[2][6] = {{0.11,0.2,0.23,-0.15,0.26,0.16},{-0.26,0.08,0.07,0.11,-0.2,0.31}};
+
+Z reference(int s, int i, int j, double omega, double width, int kind)
+{
+  const Z pi(p[s][i],p[s][3+i]), pj(p[s][j],p[s][3+j]);
+  Z sum{};
+  for (const auto &t : cases) {
+    const double e = std::exp(std::min(100.,t.energy*beta));
+    const double derivative = -beta*e/((1+e)*(1+e));
+    const double shifted = t.gap+omega;
+    const bool close = std::abs(t.gap) < 1.e-6;
+    const double factor = close ?
+      (t.diagonal ? -derivative : derivative)/(omega*omega+width*width) :
+      t.weight/(t.gap*(shifted*shifted+width*width));
+    const Z z = pi*std::conj(pj)*Z(width,shifted);
+    sum += kind ? factor/(close ? omega : t.gap)*Z(0.,-1.)*z : factor*z;
+  }
+  return sum;
+}
+
+void near(dcomplex z, Z expected)
+{
+  require(std::abs(Z(z.r,z.i)-expected) < 2.e-12*std::max(1.,std::abs(expected)),
+          "incorrect optical response");
+}
+
+int response_test(OpenMXSolverInvocation *owner, void *, double *result)
+{
+  char error[128]{};
+  OpenMXOpticalResponse r{};
+  for (int mode : {0,1,3}) {
+    for (int points : {1,2,63,64,65,131}) {
+      require(openmx_optical_response_init(owner,mode,points,0.45,0.02,&r,error,sizeof(error)),error);
+      const int channels = mode == 0 ? 1 : 2;
+      const auto stride = std::size_t(std::max(2,points)+1);
+      require(r.channels == channels && r.points == points && r.stride == stride &&
+              r.size == 18*channels*stride && r.step == 0.45/points && r.width == 0.02,
+              "invalid optical shape");
+      const auto add = [&](int channel) {
+        for (const auto &t : cases)
+          if (!openmx_optical_add(&r,channel,p[channel],t.gap,t.weight,t.energy,beta,t.diagonal))
+            return false;
+        return true;
+      };
+      if (channels == 2) {
+        bool ok = false;
+        std::thread worker([&] { ok=add(1); });
+        const bool main_ok = add(0);
+        worker.join();
+        require(ok && main_ok,"parallel channels");
+      } else require(add(0),"optical addition");
+
+      require(!openmx_optical_scale(&r,0.,1.) && !openmx_optical_scale(&r,1.,-1.),
+              "invalid units");
+      require(openmx_optical_scale(&r,23.,4.) && openmx_optical_extrapolate(&r),
+              "optical scale/dc");
+      for (int kind=0; kind<2; ++kind) {
+        const double scale = 4599847.9907856912/(23.*4.)/(kind ? 366044.28814557 : 1.);
+        for (int s=0; s<channels; ++s) {
+          for (int ij=0; ij<9; ++ij) {
+            const auto *row = r.values+((kind*channels+s)*9+ij)*stride;
+            const auto ref = [&](int k) {
+              return reference(s,ij/3,ij%3,k*0.45/points,0.02,kind)*scale;
+            };
+            for (std::size_t k=1; k<stride; ++k) near(row[k],ref(k));
+            near(row[0],2.*ref(1)-ref(2));
+          }
+        }
+      }
+      // A second calculation on the same owner starts from zero.
+      require(openmx_optical_response_init(owner,mode,points,0.45,0.02,&r,error,sizeof(error)),error);
+      for (std::size_t i=0; i<r.size; ++i) compare(r.values[i],{});
+    }
+  }
+  const auto *original = r.values;
+  const auto reject = [&](int mode, int points, double range, double width) {
+    require(!openmx_optical_response_init(owner,mode,points,range,width,&r,error,sizeof(error)) &&
+            error[0] && r.values == original,"invalid optical grid accepted");
+  };
+  reject(2,12,0.2,0.1);
+  reject(1,0,0.2,0.1);
+  reject(3,1,-1.,0.1);
+  reject(0,2,0.2,0.);
+  reject(0,3,0.2,std::numeric_limits<double>::infinity());
+  reject(1,1,std::numeric_limits<double>::quiet_NaN(),0.5);
+  const auto accepted = [&](int channel) {
+    return openmx_optical_add(&r,channel,p[0],0.1,1.0,0.02,beta,0);
+  };
+  require(!accepted(-1) && !accepted(r.channels),"invalid optical channel");
+  --r.size;
+  require(!accepted(0) && !openmx_optical_scale(&r,1.,1.) && !openmx_optical_extrapolate(&r),
+          "short optical view");
+  *result = 1.;
+  return 1;
+}
+
+void responses()
+{
+  double result = 0;
+  char error[256]{};
+  require(openmx_core_solver_run(1,response_test,nullptr,&result,error,sizeof(error)),error);
+  require(result == 1.,"optical invocation");
+}
+
 void errors()
 {
   double x[4]{};
@@ -185,6 +301,7 @@ int main()
 {
   try {
     transitions();
+    responses();
     partitions();
     errors();
     for (const int n: {1,2,5,8}) {

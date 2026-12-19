@@ -37,6 +37,7 @@
 #include "openmx_scf_precision.h"
 #include "openmx_io.h"
 #include "openmx_core_unfolding.h"
+#include "openmx_optical.h"
 #include "mpi.h"
 #include "tran_prototypes.h"
 #include "lapack_prototypes.h"
@@ -573,10 +574,16 @@ static void DFT_PrepareGpuSolverHSPackedCache_Cuda(OpenMXHamiltonianCache *cache
     }
 }
 
-static double Calc_optical_conductivities_dielectric_functions(
-  OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic,
-  int myid0, const DFTSolverWorkspace *ws, double Eele0[2], double Eele1[2],
-  const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis);
+typedef struct {
+  const OpenMXAtomicViews *atomic;
+  int rank;
+  const DFTSolverWorkspace *workspace;
+  const OpenMXElectronicViews *electronic;
+  const OpenMXLocalBasisViews *local_basis;
+} DFTOpticalInput;
+
+static int Calc_optical_conductivities_dielectric_functions(
+    OpenMXSolverInvocation *owner, void *data, double *elapsed);
 
 static void Output_Energies_Forces(const OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, FILE *fp);
 static void Read_SCF_keywords(OpenMXScfControl *control,OpenMXMixingSettings *mix);
@@ -2744,8 +2751,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 
   if (CDDF_on==1){
 
-    time5 += Calc_optical_conductivities_dielectric_functions(
-        chemical, atomic, myid0, ws, Eele0, Eele1, electronic, local_basis);
+    DFTOpticalInput input = {atomic,myid0,ws,electronic,local_basis};
+    time5 += OpenMX_Solver_Run(Calc_optical_conductivities_dielectric_functions,&input);
 
   }
 
@@ -4207,76 +4214,44 @@ void Output_Energies_Forces(const OpenMXThermodynamicEnergies *thermo, const Ope
 
 }
 
-static double Calc_optical_conductivities_dielectric_functions(
-  OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic,
-  int myid0, const DFTSolverWorkspace *ws, double Eele0[2], double Eele1[2],
-  const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis)
+static int Calc_optical_conductivities_dielectric_functions(
+    OpenMXSolverInvocation *owner, void *data, double *elapsed)
 {
-  double ******DM=electronic->DM;
-  double *****EDM=electronic->EDM;
-  double *****H=electronic->H;
-  double *****OLP=electronic->OLP;
-  double *****iHNL=electronic->iHNL;
+  const DFTOpticalInput *input = data;
+  const OpenMXAtomicViews *atomic = input->atomic;
+  const OpenMXElectronicViews *electronic = input->electronic;
+  const DFTSolverWorkspace *ws = input->workspace;
+  const int myid0 = input->rank;
+  OpenMXOpticalCalculation calc = {0};
+  double *****H = electronic->H;
+  double ****overlap = electronic->OLP[0];
+  double *****iHNL = electronic->iHNL;
 
-  /* YTL-start */
-  double Stime_CDDF,Etime_CDDF;
-  double time5;
+  double start, finish;
+  dtime(&start);
+  if (myid0 == Host_ID) printf("\n<Optical calculations start>\n");
+  if (Solver == 2 || Solver == 3) {
+    Initialize_optical(owner,SpinP_switch,atomic,input->local_basis,&calc);
+    if (calc.approach) Calc_OLP_r(1,myid0,electronic);
 
-  dtime(&Stime_CDDF);
-
-  /* show a message */
-  /* YTL-New-start */
-  //if (myid0==Host_ID) printf("\n<Optical calculation start>\n");
-  if (myid0==Host_ID) printf("\n<Optical calculations start>\n");
-
-  if (SpinP_switch==3) CDDF_approach=1; /* for non-collinear case */
-  if (CDDF_approach==1) Calc_OLP_r(1,myid0, electronic); /* calculate OLPpox = <a|r|b> */
-  /* YTL-New-end */
-
-  switch (Solver) {
-
-  case 2:
-
-    time5 = Cluster_DFT_Optical_ScaLAPACK(chemical, atomic,  "scf",1,SpinP_switch,
-					   ws->ko_col,H,iHNL,OLP[0],DM[0],EDM,
-					   NULL,NULL,NULL,Eele0,Eele1,
-					   ws->myworld1,ws->NPROCS_ID1,ws->Comm_World1,ws->NPROCS_WD1,
-					   ws->Comm_World_StartID1,ws->MPI_CommWD1,ws->is2,ws->ie2,
-					   ws->Ss_Re,ws->Cs_Re,ws->Hs_Re,
-                                           ws->CDM1,ws->size_H1,ws->SP_NZeros,ws->SP_Atoms,ws->EVec1_Re,ws->Work1, local_basis);
-    break;
-
-  case 3:
-
-    if (SpinP_switch<=1){
-
-    time5 = Band_DFT_Col_Optical_ScaLAPACK(chemical, atomic,  1,
-					    CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3,
-					    SpinP_switch,H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1,
-					    ws->MP,ws->order_GA,ws->ko,ws->koS,
-					    ws->H1,ws->S1,
-					    ws->CDM1,ws->EDM1,
-					    ws->H_Band_Col, local_basis);
-
+    if (Solver == 2) {
+      Cluster_DFT_Optical_ScaLAPACK(&calc,atomic,"scf",1,ws->ko_col,H,iHNL,overlap,
+          ws->myworld1,ws->NPROCS_WD1,ws->Comm_World_StartID1,ws->MPI_CommWD1,
+          ws->is2,ws->ie2,ws->Ss_Re,ws->Cs_Re,ws->Hs_Re,ws->EVec1_Re);
+    } else if (calc.spin_mode <= 1) {
+      Band_DFT_Col_Optical_ScaLAPACK(&calc,atomic,1,
+          CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3,H,overlap,
+          ws->MP,ws->order_GA,ws->ko,ws->koS,ws->H1,ws->S1,ws->CDM1,ws->H_Band_Col);
+    } else {
+      Band_DFT_NonCol_Optical(&calc,atomic,1,ws->koS,ws->S_Band,
+          CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3,H,iHNL,overlap);
     }
-    else{
-
-      time5 = Band_DFT_NonCol_Optical(chemical, atomic,  1,
-				       ws->koS,ws->S_Band,
-				       CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3,
-				       SpinP_switch,H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1, local_basis);
-    }
-
-    break;
   }
-
-  dtime(&Etime_CDDF);
-
-  if (myid0==Host_ID) printf("<Optical calculations end, time=%7.5f (s)>\n",Etime_CDDF-Stime_CDDF);
-  /* YTL-New-start */
-  if (CDDF_approach==1) free_OLP_r(); /* free OLPpox = <a|r|b> */
-  /* YTL-New-end */
-  return (Etime_CDDF-Stime_CDDF);
+  dtime(&finish);
+  *elapsed = finish-start;
+  if (myid0 == Host_ID) printf("<Optical calculations end, time=%7.5f (s)>\n",*elapsed);
+  if (calc.approach) free_OLP_r();
+  return 1;
 }
 
 static void Allocate_Free_Band_Col(DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic)

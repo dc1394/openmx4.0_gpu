@@ -20,6 +20,40 @@ int openmx_optical_active_states(const double *energies, int states, double chem
 typedef struct { uint64_t first, end; int states; } OpenMXOpticalPairs;
 int openmx_optical_pairs(int states, int rank, int ranks, OpenMXOpticalPairs *range);
 
+/* A single invocation owns both response tensors. Values are laid out as
+   [conductivity/dielectric][spin][xx..zz][frequency], including slot zero
+   and at least two positive frequencies for the dc extrapolation. Only the
+   two spin-diagonal channels are exported in non-collinear calculations.
+   points counts requested positive frequencies, stride includes padding.
+   step and width are in Hartree. */
+struct OpenMXSolverInvocation;
+typedef struct {
+  dcomplex *values;
+  size_t size, stride;
+  int channels, points;
+  double step, width;
+} OpenMXOpticalResponse;
+
+/* Set up one zeroed response per invocation. Reinitializing replaces the
+   previous view. All functions return 1 on success and 0 on invalid input. */
+int openmx_optical_response_init(struct OpenMXSolverInvocation *owner, int spin_mode,
+    int points, double range, double width, OpenMXOpticalResponse *response,
+    char *error, size_t capacity);
+
+/* Momentum contains x,y,z real, then x,y,z imaginary. gap is E_m - E_n.
+   occupation_difference is f_n - f_m including any k-point weight. As in
+   the legacy sum the derivative at m replaces it for degenerate levels.
+   Calls on distinct spin channels are independent. */
+int openmx_optical_add(const OpenMXOpticalResponse *response, int channel,
+    const double momentum[6], double gap, double occupation_difference,
+    double energy_minus_mu, double beta, int same_state);
+
+/* Scale each rank's contribution before reduction. Extrapolate only on
+   the rank holding the summed spectrum, before adding the dielectric I. */
+int openmx_optical_scale(const OpenMXOpticalResponse *response, double volume,
+                         double sum_weights);
+int openmx_optical_extrapolate(const OpenMXOpticalResponse *response);
+
 /* Contiguous row-major views with one unused leading row and column.
    The real transform X is (n+1)^2. The two disjoint complex arrays are
    (2n+1)^2 each. Lengths include padding and count elements, not bytes.

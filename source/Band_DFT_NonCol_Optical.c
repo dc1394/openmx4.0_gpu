@@ -27,18 +27,11 @@ static void get_LCAO_Coef(dcomplex **C, dcomplex **LCAO, dcomplex **S, int n, in
 
 
 
-double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, int SCF_iter,
-			       double *koS,
-			       dcomplex **S,
-			       int knum_i, int knum_j, int knum_k,
-			       int SpinP_switch,
-			       double *****nh,
-			       double *****ImNL,
-			       double ****CntOLP,
-			       double *****CDM,
-			       double *****EDM,
-			       double Eele0[2], double Eele1[2], const OpenMXLocalBasisViews *local_basis)
+double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
+    const OpenMXAtomicViews *atomic, int SCF_iter, double *koS, dcomplex **S,
+    int knum_i, int knum_j, int knum_k, double *****nh, double *****ImNL, double ****CntOLP)
 {
+  double optical_mu = 0.0;
   int i,j,k,l,n,n2,wan;
   int ii1,m,mn,lmn,lmax;
   int i1,j1,jj1,jj2,po,spin,n1;
@@ -236,9 +229,6 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
       printf("\n");
     }
   }
-
-  Calc_NabraMatrixElements(atomic, local_basis);
-  Initialize_optical();
 
   EIGEN = (double**)malloc(sizeof(double*)*T_knum);
   for (j=0; j<T_knum; j++){
@@ -1037,14 +1027,14 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
   do {
     loop_num++;
 
-    chemical->chemical_potential = 0.50*(ChemP_MAX + ChemP_MIN);
+    optical_mu = 0.50*(ChemP_MAX + ChemP_MIN);
     Num_State = 0.0;
 
     for (kloop=0; kloop<T_knum; kloop++){
 
       for (l=1; l<=MaxN; l++){
 
-	x = (EIGEN[kloop][l] - chemical->chemical_potential)*Beta;
+	x = (EIGEN[kloop][l] - optical_mu)*calc->beta;
 
 	if      (x<=-x_cut)  FermiF = 1.0;
 	else if (x>=x_cut)   FermiF = 0.0;
@@ -1058,8 +1048,8 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
     Num_State = Num_State/sum_weights;
 
     Dnum = TZ - Num_State - system_charge;
-    if (0.0<=Dnum) ChemP_MIN = chemical->chemical_potential;
-    else           ChemP_MAX = chemical->chemical_potential;
+    if (0.0<=Dnum) ChemP_MIN = optical_mu;
+    else           ChemP_MAX = optical_mu;
     if (fabs(Dnum)<10e-14) po = 1;
   }
   while (po==0 && loop_num<2000);
@@ -1077,21 +1067,21 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
 
   /* determine the maximum unoccupied state */
 
-  const double window = (CDDF_max_eV-CDDF_min_eV)/eV2Hartree + CDDF_AddMaxE/eV2Hartree;
+  const double window = calc->window;
 
   /* YTL-New-start */
   /* Shifted Chemical Potential */
-  double ChemP_ori=chemical->chemical_potential;
-  chemical->chemical_potential=ChemP_ori+CDDF_Shift_ChemP;
+  double ChemP_ori=optical_mu;
+  optical_mu=ChemP_ori+calc->shift;
   if (myid0==Host_ID){ printf(" Chemical Potential + Shifted Chemical Potential = %8.5lf + %8.5lf = %8.5lf (eV)\n",
-                                ChemP_ori*eV2Hartree,CDDF_Shift_ChemP*eV2Hartree,chemical->chemical_potential*eV2Hartree); fflush(stdout); }
+                                ChemP_ori*calc->hartree_ev,calc->shift*calc->hartree_ev,optical_mu*calc->hartree_ev); fflush(stdout); }
   /* YTL-New-end */
 
   int local_states = 0;
   for (kloop=0; kloop<T_knum; ++kloop)
     if (T_k_op[kloop] > 0)
       local_states = OpenMX_OpticalExtend(local_states,EIGEN[kloop],MaxN,
-                                          chemical->chemical_potential,Beta,window);
+                                          optical_mu,calc->beta,window);
   const OpenMXOpticalPairs pairs = OpenMX_OpticalRange(mpi_comm_level1,local_states,MaxN,
       parallel_mode ? myid1 : 0, parallel_mode ? numprocs1 : 1);
 
@@ -1118,7 +1108,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
     do{
 
       eig = EIGEN[kloop][l];
-      x = (eig - chemical->chemical_potential)*Beta;
+      x = (eig - optical_mu)*calc->beta;
 
       if      (x<-x_cut)  FermiF = 1.0;
       else if (x>x_cut)   FermiF = 0.0;
@@ -1128,7 +1118,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
     } while(l<=MaxN);
 
     /* YTL-start */
-    Calc_band_optical_noncol_1(pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],2*n,EIGEN[kloop],LCAO,fd_dist,chemical->chemical_potential);
+    Calc_band_optical_noncol_1(calc,pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],2*n,EIGEN[kloop],LCAO,fd_dist,optical_mu);
     /* YTL-end */
 
     dtime(&Etime);
@@ -1478,7 +1468,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
       do{
 
 	eig = EIGEN[kloop][l];
-	x = (eig - chemical->chemical_potential)*Beta;
+	x = (eig - optical_mu)*calc->beta;
 
 	if      (x<-x_cut)  FermiF = 1.0;
 	else if (x>x_cut)   FermiF = 0.0;
@@ -1491,7 +1481,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
       } while(po==0 && l<=MaxN);
 
       /* YTL-start */
-      Calc_band_optical_noncol_1(pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],n1,EIGEN[kloop],LCAO,fd_dist,chemical->chemical_potential);
+      Calc_band_optical_noncol_1(calc,pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],n1,EIGEN[kloop],LCAO,fd_dist,optical_mu);
       /* YTL-end */
 
     } /* kloop0 */
@@ -1509,7 +1499,7 @@ double Band_DFT_NonCol_Optical(OpenMXChemicalPotentials *chemical, const OpenMXA
     dielectric functions
   ****************************************************/
 
-  Calc_optical_noncol_2(n,sum_weights);
+  Calc_optical_2(calc,sum_weights);
 
   /* YTL-end */
 

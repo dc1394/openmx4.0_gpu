@@ -3,6 +3,7 @@
 
 #include "openmx_common.h"
 #include "openmx_core_optical.h"
+#include "openmx_solver_workspace.h"
 #include <limits.h>
 #include <mpi.h>
 #include <stdio.h>
@@ -32,16 +33,43 @@ static inline OpenMXOpticalPairs OpenMX_OpticalRange(MPI_Comm comm, int local, i
   return pairs;
 }
 
-void Calc_band_optical_col_1(OpenMXOpticalPairs pairs, double kx, double ky, double kz, int spin,
-    int n, double *energy, dcomplex **coeff, double *occupation, double chemical_potential);
-void Calc_band_optical_noncol_1(OpenMXOpticalPairs pairs, double kx, double ky, double kz,
-    int n, double *energy, dcomplex **coeff, double *occupation, double chemical_potential);
+/* Borrowed by the native solvers for one optical invocation. Atom offsets
+   use one-based atom indices and zero-based orbital indices. */
+typedef struct {
+  OpenMXSolverInvocation *owner;
+  OpenMXOpticalResponse response;
+  const int *offset;
+  int spin_mode, approach;
+  double beta, hartree_ev, window, shift;
+} OpenMXOpticalCalculation;
 
-/* Shared by the two native cluster entry points. Inputs are borrowed only
-   for the optical calculation. */
-double OpenMX_ClusterOpticalSpinor(OpenMXChemicalPotentials *chemical,
+void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, const OpenMXAtomicViews *atomic,
+    const OpenMXLocalBasisViews *local_basis, OpenMXOpticalCalculation *calc);
+void Calc_band_optical_col_1(const OpenMXOpticalCalculation *calc, OpenMXOpticalPairs pairs,
+    double kx, double ky, double kz, int spin, int n, double *energy, dcomplex **coeff,
+    double *occupation, double chemical_potential);
+void Calc_band_optical_noncol_1(const OpenMXOpticalCalculation *calc, OpenMXOpticalPairs pairs,
+    double kx, double ky, double kz, int n, double *energy, dcomplex **coeff,
+    double *occupation, double chemical_potential);
+void Calc_optical_2(const OpenMXOpticalCalculation *calc, double sum_weights);
+
+double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
+    const OpenMXAtomicViews *atomic, int SCF_iter, int knum_i, int knum_j, int knum_k,
+    double *****nh, double ****CntOLP, int *MP, int *order_GA, double *ko, double *koS,
+    double *H1, double *S1, double *CDM1, dcomplex **H);
+
+double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
+    const OpenMXAtomicViews *atomic, int SCF_iter, double *koS, dcomplex **S,
+    int knum_i, int knum_j, int knum_k, double *****nh, double *****ImNL, double ****CntOLP);
+
+double Cluster_DFT_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
+    const OpenMXAtomicViews *atomic, const char *mode, int SCF_iter, double **Cluster_ko,
+    double *****nh, double *****ImNL, double ****OLP0, int myworld1, int *NPROCS_WD1,
+    int *Comm_World_StartID1, MPI_Comm *MPI_CommWD1, int *is2, int *ie2,
+    double *Ss, double *Cs, double *Hs, double **EVec1);
+
+double OpenMX_ClusterOpticalSpinor(const OpenMXOpticalCalculation *calc,
     const OpenMXAtomicViews *atomic, const char *mode, int iteration,
-    double *****hamiltonian, double *****imaginary, double ****overlap,
-    const OpenMXLocalBasisViews *local_basis);
+    double *****hamiltonian, double *****imaginary, double ****overlap);
 
 #endif
