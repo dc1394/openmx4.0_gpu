@@ -1,6 +1,8 @@
 #include "openmx_core_partition.h"
 #include "partition.hpp"
 #include <algorithm>
+#include <climits>
+#include <span>
 
 using openmx::core::partition::boundary;
 using openmx::core::partition::owner;
@@ -49,6 +51,24 @@ extern "C" int openmx_cyclic_rank_layout(int ranks, int groups, int *rank_groups
     ++group_sizes[g];
   }
   return 1;
+}
+
+extern "C" int openmx_packed_offsets(int length, const int *counts, int base, int *offsets) {
+  if (length < 0 || (base != 0 && base != 1) || (length && (!counts || !offsets))) return -1;
+  if (!length) return 0;
+  const std::span<const int> input(counts, static_cast<size_t>(length));
+  int end = base;
+  for (const int count : input) {
+    if (count < 0 || count > INT_MAX - end) return -1;
+    end += count;
+  }
+  int start = base;
+  for (int i = 0; i < length; ++i) {
+    const int count = input[i];
+    offsets[i] = start;
+    start += count;
+  }
+  return end - base;
 }
 
 extern "C" int openmx_eigenvector_ranges(int rows, int ranks, int *first, int *last,

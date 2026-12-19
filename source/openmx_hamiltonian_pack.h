@@ -17,6 +17,15 @@ typedef struct {
     int selected, use_contracted, reuse_static, refresh_static;
 } OpenMXHamiltonianPacking;
 
+/* Native row aliases end here. In the collinear layout a neighbor block
+   precedes the next block. The spinor solver interleaves blocks by row.
+   LocalSize returns the element count or -1 on invalid input. PackLocal
+   returns 1 on success. Keep the layout unchanged between the two calls. */
+enum { SET_HAMILTONIAN_PACK_ORDER_COL = 0, SET_HAMILTONIAN_PACK_ORDER_NONCOL = 1 };
+int OpenMX_HS_LocalSize(const OpenMXHamiltonianPacking *input);
+int OpenMX_HS_PackLocal(const OpenMXHamiltonianPacking *input, double ****matrix,
+                        double *destination, int elements, int order_mode);
+
 /* Collective on comm. Returns whether atom order/overlap were rebuilt. Only
    selected ranks own arrays, in communicator-rank then local-atom order.
    H and imaginary nonlocal components are refreshed on every call. */

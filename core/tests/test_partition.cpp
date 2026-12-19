@@ -10,6 +10,31 @@ void require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
 
+void check_offsets() {
+  std::array<int,5> widths{0,3,0,2,0}, starts{};
+  require(openmx_packed_offsets(5,widths.data(),0,starts.data()) == 5 &&
+          starts == std::array<int,5>{0,0,3,3,5}, "zero-based displacements");
+  require(openmx_packed_offsets(5,widths.data(),1,widths.data()) == 5 &&
+          widths == std::array<int,5>{1,1,4,4,6}, "in-place one-based starts");
+  widths = {0,INT_MAX-1,0,1,0};
+  require(openmx_packed_offsets(5,widths.data(),0,starts.data()) == INT_MAX &&
+          starts.back() == INT_MAX, "packed int limit");
+  const auto old = widths;
+  require(openmx_packed_offsets(5,widths.data(),1,widths.data()) == -1 && widths == old,
+          "offset overflow changed input");
+  const auto saved = starts;
+  widths.back() = 1;
+  require(openmx_packed_offsets(5,widths.data(),0,starts.data()) == -1, "sum overflow");
+  widths.back() = -1;
+  require(openmx_packed_offsets(5,widths.data(),0,starts.data()) == -1 &&
+          openmx_packed_offsets(-1,widths.data(),0,starts.data()) == -1 &&
+          openmx_packed_offsets(1,nullptr,0,starts.data()) == -1 &&
+          openmx_packed_offsets(1,widths.data(),0,nullptr) == -1 &&
+          openmx_packed_offsets(1,widths.data(),2,starts.data()) == -1 &&
+          openmx_packed_offsets(0,nullptr,1,nullptr) == 0 && starts == saved,
+          "invalid offset input");
+}
+
 void check_groups() {
   for (int ranks = 1; ranks <= 128; ++ranks) {
     for (int groups = 1; groups <= ranks; ++groups) {
@@ -106,6 +131,7 @@ void check_ranges() {
 }
 
 int main() try {
+  check_offsets();
   check_groups();
   check_layouts();
   check_ranges();

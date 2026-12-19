@@ -27,6 +27,12 @@ int openmx_contiguous_rank_layout(int ranks, int groups, int *rank_sizes,
                                   int *rank_groups, int *group_sizes, int *group_roots);
 int openmx_cyclic_rank_layout(int ranks, int groups, int *rank_groups, int *group_sizes);
 
+/* Exclusive starts of nonnegative counts. base is zero for packed matrix
+   elements or one for native atom and orbital indices. The output may
+   replace counts in place. Return the sum (excluding base), or -1 without
+   writing if an input or the end of the last interval is outside int. */
+int openmx_packed_offsets(int length, const int *counts, int base, int *offsets);
+
 /* One-based, inclusive row ranges for the distributed eigensolvers. With
    fewer rows than ranks, rank r owns row r+1 if it exists, else [1,-2].
    Arrays must be distinct and both have at least capacity entries.

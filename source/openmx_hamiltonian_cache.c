@@ -1,14 +1,13 @@
 /* Host-only MPI packing shared by all native backends. Numeric loops retain
    the collinear/noncollinear sparse order; no GPU runtime is required. */
 #include "openmx_hamiltonian_pack.h"
+#include "openmx_core_partition.h"
 #include "openmx_core_native_resources.h"
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-enum { SET_HAMILTONIAN_PACK_ORDER_COL = 0, SET_HAMILTONIAN_PACK_ORDER_NONCOL = 1 };
 
 struct OpenMXHamiltonianCache {
     OpenMXNativeResources *resources;
@@ -30,18 +29,6 @@ static void packed_abort(MPI_Comm comm, const char *phase, const char *message, 
     fprintf(stderr, "Set_Hamiltonian %s (rank %d): %s\n", phase, rank, message);
     MPI_Abort(comm, 1);
     abort();
-}
-
-static size_t packed_add(MPI_Comm comm, size_t a, size_t b, const char *name, int rank)
-{
-    if (a > SIZE_MAX - b) packed_abort(comm, name, "size overflow", rank);
-    return a + b;
-}
-
-static size_t packed_mul(MPI_Comm comm, size_t a, size_t b, const char *name, int rank)
-{
-    if (a && b > SIZE_MAX / a) packed_abort(comm, name, "size overflow", rank);
-    return a * b;
 }
 
 static void *packed_malloc(OpenMXHamiltonianCache *cache, MPI_Comm comm,
@@ -75,84 +62,75 @@ void Set_Hamiltonian_Invalidate_GpuSolver_HS_Cache(OpenMXHamiltonianCache *cache
     Set_Hamiltonian_GpuSolver_Free_Cache(cache);
 }
 
-static int Set_Hamiltonian_GpuSolver_LocalPackedSize(const OpenMXHamiltonianPacking *input, MPI_Comm comm, int myid)
+int OpenMX_HS_LocalSize(const OpenMXHamiltonianPacking *input)
 {
-    size_t total = 0;
+    if (!input || input->atom_count < 0 || input->local_atom_count < 0 ||
+        input->local_atom_count > input->atom_count || input->atom_count == INT_MAX) return -1;
+    if (!input->local_atom_count) return 0;
+    if (!input->local_to_global || !input->species || !input->orbitals ||
+        !input->neighbor_count || !input->neighbors) return -1;
 
-    for (int MA_AN = 1; MA_AN <= input->local_atom_count; MA_AN++) {
-        int GA_AN = input->local_to_global[MA_AN];
-        int wanA = input->species[GA_AN];
-        int tnoA = input->orbitals[wanA];
-        size_t neighbor_orbitals = 0;
-
-        for (int LB_AN = 0; LB_AN <= input->neighbor_count[GA_AN]; LB_AN++) {
-            int GB_AN = input->neighbors[GA_AN][LB_AN];
-            int wanB = input->species[GB_AN];
-            int tnoB = input->orbitals[wanB];
-
-            neighbor_orbitals = packed_add(comm, neighbor_orbitals, (size_t)tnoB,
-                                                            "GPU solver packed neighbor orbitals", myid);
+    int total = 0;
+    for (int m = 1; m <= input->local_atom_count; ++m) {
+        const int a = input->local_to_global[m];
+        if (a < 1 || a > input->atom_count || input->species[a] < 0 ||
+            input->neighbor_count[a] < 0 || input->neighbor_count[a] == INT_MAX ||
+            !input->neighbors[a]) return -1;
+        const int rows = input->orbitals[input->species[a]];
+        if (rows < 0) return -1;
+        for (int h = 0; h <= input->neighbor_count[a]; ++h) {
+            const int b = input->neighbors[a][h];
+            if (b < 1 || b > input->atom_count || input->species[b] < 0) return -1;
+            const int columns = input->orbitals[input->species[b]];
+            const int64_t elements = (int64_t)rows * columns;
+            if (columns < 0 || elements > INT_MAX-total) return -1;
+            total += (int)elements;
         }
-
-        total = packed_add(comm,
-            total,
-            packed_mul(comm, (size_t)tnoA, neighbor_orbitals,
-                                        "GPU solver packed local matrix segment", myid),
-            "GPU solver packed local matrix segment", myid);
     }
-
-    if ((size_t)INT_MAX < total) {
-        packed_abort(comm, "GPU solver packed cache", "local packed matrix segment exceeds INT_MAX", myid);
-    }
-
-    return (int)total;
+    return total;
 }
 
-static void Set_Hamiltonian_GpuSolver_PackLocalMatrix(const OpenMXHamiltonianPacking *input, MPI_Comm comm, double ****mat, double *local, int local_size, int order_mode,
-                                                     int myid)
+static inline int copy_packed_row(double **block, int row, int width,
+                                  double *destination, int capacity, int *offset)
 {
-    int k = 0;
+    if (width < 0 || width > capacity-*offset) return 0;
+    if (!width) return 1;
+    if (!block || !block[row]) return 0;
+    memcpy(destination+*offset, block[row], (size_t)width*sizeof(double));
+    *offset += width;
+    return 1;
+}
 
-    if (mat == NULL) {
-        packed_abort(comm, "GPU solver packed cache", "NULL sparse matrix", myid);
-    }
-
-    for (int MA_AN = 1; MA_AN <= input->local_atom_count; MA_AN++) {
-        int GA_AN = input->local_to_global[MA_AN];
-        int wanA = input->species[GA_AN];
-        int tnoA = input->orbitals[wanA];
-
+int OpenMX_HS_PackLocal(const OpenMXHamiltonianPacking *input, double ****matrix,
+                        double *destination, int elements, int order_mode)
+{
+    if (!input || elements < 0 || (elements && (!matrix || !destination)) ||
+        (order_mode != SET_HAMILTONIAN_PACK_ORDER_COL && order_mode != SET_HAMILTONIAN_PACK_ORDER_NONCOL))
+        return 0;
+    int offset = 0;
+    for (int m = 1; m <= input->local_atom_count; ++m) {
+        const int a = input->local_to_global[m];
+        const int rows = input->orbitals[input->species[a]];
+        double ***blocks = matrix ? matrix[m] : NULL;
+        if (!blocks && elements) return 0;
         if (order_mode == SET_HAMILTONIAN_PACK_ORDER_COL) {
-            for (int LB_AN = 0; LB_AN <= input->neighbor_count[GA_AN]; LB_AN++) {
-                int GB_AN = input->neighbors[GA_AN][LB_AN];
-                int wanB = input->species[GB_AN];
-                int tnoB = input->orbitals[wanB];
-
-                for (int i = 0; i < tnoA; i++) {
-                    for (int j = 0; j < tnoB; j++) {
-                        local[k++] = mat[MA_AN][LB_AN][i][j];
-                    }
-                }
+            for (int h = 0; h <= input->neighbor_count[a]; ++h) {
+                const int b = input->neighbors[a][h];
+                const int width = input->orbitals[input->species[b]];
+                for (int i = 0; i < rows; ++i)
+                    if (!copy_packed_row(blocks ? blocks[h] : NULL, i, width, destination, elements, &offset)) return 0;
             }
-        }
-        else {
-            for (int i = 0; i < tnoA; i++) {
-                for (int LB_AN = 0; LB_AN <= input->neighbor_count[GA_AN]; LB_AN++) {
-                    int GB_AN = input->neighbors[GA_AN][LB_AN];
-                    int wanB = input->species[GB_AN];
-                    int tnoB = input->orbitals[wanB];
-
-                    for (int j = 0; j < tnoB; j++) {
-                        local[k++] = mat[MA_AN][LB_AN][i][j];
-                    }
+        } else {
+            for (int i = 0; i < rows; ++i) {
+                for (int h = 0; h <= input->neighbor_count[a]; ++h) {
+                    const int b = input->neighbors[a][h];
+                    const int width = input->orbitals[input->species[b]];
+                    if (!copy_packed_row(blocks ? blocks[h] : NULL, i, width, destination, elements, &offset)) return 0;
                 }
             }
         }
     }
-
-    if (k != local_size) {
-        packed_abort(comm, "GPU solver packed cache", "packed local matrix size mismatch", myid);
-    }
+    return offset == elements;
 }
 
 static void Set_Hamiltonian_GpuSolver_GatherMatrixToSelected(OpenMXHamiltonianCache *cache, const OpenMXHamiltonianPacking *input, MPI_Comm comm, double ****mat, double **target, int order_mode,
@@ -167,7 +145,8 @@ static void Set_Hamiltonian_GpuSolver_GatherMatrixToSelected(OpenMXHamiltonianCa
     *target = NULL;
     local = (double *)packed_malloc(cache, comm, sizeof(double) * (size_t)(0 < local_size ? local_size : 1),
                                              "GPU solver packed local matrix", myid);
-    Set_Hamiltonian_GpuSolver_PackLocalMatrix(input, comm, mat, local, local_size, order_mode, myid);
+    if (!OpenMX_HS_PackLocal(input, mat, local, local_size, order_mode))
+        packed_abort(comm, "GPU solver packed cache", "invalid local matrix segment", myid);
 
     if (myid == first_selected_root) {
         recvbuf = (double *)packed_malloc(cache, comm, sizeof(double) * (size_t)(0 < total_size ? total_size : 1),
@@ -228,7 +207,8 @@ int Set_Hamiltonian_Build_GpuSolver_HS_Cache(OpenMXHamiltonianCache *cache,
     order_mode = (input->spin_mode == 3) ? SET_HAMILTONIAN_PACK_ORDER_NONCOL : SET_HAMILTONIAN_PACK_ORDER_COL;
     spin_count = (input->spin_mode == 3) ? 4 : (input->spin_mode + 1);
     local_selected = input->selected ? 1 : 0;
-    local_size = Set_Hamiltonian_GpuSolver_LocalPackedSize(input, comm, myid);
+    local_size = OpenMX_HS_LocalSize(input);
+    if (local_size < 0) packed_abort(comm, "GPU solver packed cache", "invalid or oversized local matrix", myid);
     local_matomnum = input->local_atom_count;
 
     selected_roots = (int *)packed_malloc(cache, comm, sizeof(int) * (size_t)numprocs, "GPU solver selected roots", myid);
@@ -248,29 +228,12 @@ int Set_Hamiltonian_Build_GpuSolver_HS_Cache(OpenMXHamiltonianCache *cache,
             }
             selected_count++;
         }
-        if (counts[ID] < 0 || atom_counts[ID] < 0) {
-            packed_abort(comm, "GPU solver packed cache", "negative gather count", myid);
-        }
-        if ((size_t)INT_MAX < (size_t)total_size + (size_t)counts[ID]) {
-            packed_abort(comm, "GPU solver packed cache", "packed matrix size exceeds INT_MAX", myid);
-        }
-        displs[ID] = total_size;
-        total_size += counts[ID];
     }
-
-    {
-        int atom_total = 0;
-        for (int ID = 0; ID < numprocs; ID++) {
-            if ((size_t)INT_MAX < (size_t)atom_total + (size_t)atom_counts[ID]) {
-                packed_abort(comm, "GPU solver packed cache", "atom-order size exceeds INT_MAX", myid);
-            }
-            atom_displs[ID] = atom_total;
-            atom_total += atom_counts[ID];
-        }
-        if (atom_total != input->atom_count) {
-            packed_abort(comm, "GPU solver packed cache", "atom-order length mismatch", myid);
-        }
-    }
+    total_size = openmx_packed_offsets(numprocs, counts, 0, displs);
+    if (total_size < 0)
+        packed_abort(comm, "GPU solver packed cache", "invalid or oversized matrix counts", myid);
+    if (openmx_packed_offsets(numprocs, atom_counts, 0, atom_displs) != input->atom_count)
+        packed_abort(comm, "GPU solver packed cache", "atom-order length mismatch", myid);
 
     if (selected_count == 0) {
         Set_Hamiltonian_GpuSolver_Free_Cache(cache);
