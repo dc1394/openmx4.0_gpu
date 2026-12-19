@@ -133,12 +133,12 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
 /* YTL-end */
 
   /* for time */
-  MPI_Barrier(mpi_comm_level1);
+  MPI_Barrier(calc->comm);
   dtime(&TStime);
 
   /* MPI */
-  MPI_Comm_size(mpi_comm_level1,&numprocs0);
-  MPI_Comm_rank(mpi_comm_level1,&myid0);
+  numprocs0 = calc->ranks;
+  myid0 = calc->rank;
 
   Num_Comm_World1 = SpinP_switch + 1; 
 
@@ -160,7 +160,7 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
             make the first level worlds 
   ***********************************************/
 
-  Make_Comm_Worlds(mpi_comm_level1, myid0, numprocs0, Num_Comm_World1, &myworld1, MPI_CommWD1, 
+  Make_Comm_Worlds(calc->comm, myid0, numprocs0, Num_Comm_World1, &myworld1, MPI_CommWD1,
                    NPROCS_ID1, Comm_World1, NPROCS_WD1, Comm_World_StartID1);
 
   /*********************************************** 
@@ -270,7 +270,7 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
        2. search negative eigenvalues
   ****************************************************/
 
-  MPI_Barrier(mpi_comm_level1);
+  MPI_Barrier(calc->comm);
 
   /* This invocation never borrows the SCF solver's overlap cache. */
   Overlap_Cluster(CntOLP,S,MP);
@@ -288,7 +288,7 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
     bcast_flag = 1;
 
     if (numprocs0<n && 1<numprocs0)
-      Eigen_PReHH(mpi_comm_level1,S,ko[0],n,n,bcast_flag);
+      Eigen_PReHH(calc->comm,S,ko[0],n,n,bcast_flag);
     else 
       Eigen_lapack(S,ko[0],n,n);
 
@@ -301,7 +301,7 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
 
     /* print to the standard output */
 /*
-    if (2<=level_stdout && myid0==Host_ID){
+    if (2<=calc->verbosity && myid0==Host_ID){
       for (l=1; l<=n; l++){
 	printf("  Eigenvalues of OLP  %2d  %18.15f\n",l,ko[0][l]);fflush(stdout);
       }
@@ -356,7 +356,7 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
               atom i in arraies H and S
   ****************************************************/
 
-  MPI_Barrier(mpi_comm_level1);
+  MPI_Barrier(calc->comm);
 
   /* initialize ko */
   for (spin=0; spin<=SpinP_switch; spin++){
@@ -526,7 +526,7 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
       lumos = (double)n*0.200;      
 
     if (lumos<400.0) lumos = 400.0;
-    MaxN = (TZ-system_charge)/2 + (int)lumos;
+    MaxN = (TZ-calc->net_charge)/2 + (int)lumos;
     if (n<MaxN) MaxN = n;
 
     if (cal_partial_charge) MaxN = n; 
@@ -708,9 +708,9 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
 	  }
 	}
 
-        MPI_Barrier(mpi_comm_level1);
+        MPI_Barrier(calc->comm);
 	MPI_Bcast(&OneD_Mat1[0],(iend-istart+1)*n,MPI_DOUBLE,
-		  Comm_World_StartID1[spin],mpi_comm_level1);
+		  Comm_World_StartID1[spin],calc->comm);
 
 	for (i=istart; i<=iend; i++){
 	  i1 = (i - istart)*n;
@@ -724,7 +724,7 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
   }
 
   for (spin=0; spin<=SpinP_switch; spin++){
-    MPI_Bcast(&ko[spin][1],MaxN,MPI_DOUBLE,Comm_World_StartID1[spin],mpi_comm_level1);
+    MPI_Bcast(&ko[spin][1],MaxN,MPI_DOUBLE,Comm_World_StartID1[spin],calc->comm);
   }
 
   /* free */
@@ -732,7 +732,7 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
 
   if ( strcasecmp(mode,"scf")==0 ){
 /*
-    if (2<=level_stdout){
+    if (2<=calc->verbosity){
       for (i1=1; i1<=MaxN; i1++){
 	if (SpinP_switch==0)
 	  printf("  Eigenvalues of Kohn-Sham %2d %15.12f %15.12f\n",
@@ -769,12 +769,12 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
 	}
       }
 
-      Dnum = (TZ - Num_State) - system_charge;
+      Dnum = (TZ - Num_State) - calc->net_charge;
       if (0.0<=Dnum) ChemP_MIN = optical_mu;
       else           ChemP_MAX = optical_mu;
       if (fabs(Dnum)<1.0e-14) po = 1;
 /*
-      if (myid1==Host_ID && 2<=level_stdout){
+      if (myid1==Host_ID && 2<=calc->verbosity){
 	printf("ChemP=%15.12f TZ=%15.12f Num_state=%15.12f\n",ChemP,TZ,Num_State); 
       }
 */
@@ -783,7 +783,7 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
     } 
     while (po==0 && loopN<1000); 
 /*
-    if (2<=level_stdout){
+    if (2<=calc->verbosity){
       printf("  ChemP=%15.12f\n",ChemP);
     }
 */
@@ -813,7 +813,7 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
     int local_states = 0;
     for (spin=0; spin<=SpinP_switch; ++spin)
       local_states = OpenMX_OpticalExtend(local_states,ko[spin],MaxN,optical_mu,calc->beta,window);
-    const OpenMXOpticalPairs pairs = OpenMX_OpticalRange(mpi_comm_level1,local_states,MaxN,myid0,numprocs0);
+    const OpenMXOpticalPairs pairs = OpenMX_OpticalRange(calc->comm,local_states,MaxN,myid0,numprocs0);
     double *fd_dist = OpenMX_Solver_Real(calc->owner,"opt:occupations",MaxN);
     dcomplex *LCAO = OpenMX_Solver_OverwriteComplexView(calc->owner,"opt:cluster-coeff",MaxN,n).values;
     const OpenMXOpticalCoefficients coefficients = {LCAO,(size_t)MaxN*n,1,(size_t)n};
@@ -916,7 +916,7 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
 
   /* for elapsed time */
 
-  MPI_Barrier(mpi_comm_level1);
+  MPI_Barrier(calc->comm);
   dtime(&TEtime);
   time0 = TEtime - TStime;
   return time0;

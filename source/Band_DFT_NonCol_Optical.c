@@ -73,8 +73,8 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
   int OMPID,Nthrds;
 
   /* MPI */
-  MPI_Comm_size(mpi_comm_level1,&numprocs0);
-  MPI_Comm_rank(mpi_comm_level1,&myid0);
+  numprocs0 = calc->ranks;
+  myid0 = calc->rank;
 
   double *fd_dist;
 
@@ -102,10 +102,10 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
   TZ = calc->core_charge;
 
   /* The two spare one-based entries in n2 are not eigenstates. */
-  const int MaxN=openmx_spin_spiral_states(n,TZ-system_charge);
+  const int MaxN=openmx_spin_spiral_states(n,TZ-calc->net_charge);
   if (!MaxN) {
     if (myid0==Host_ID) fprintf(stderr,"Invalid noncollinear optical dimensions\n");
-    MPI_Abort(mpi_comm_level1,1);
+    MPI_Abort(calc->comm,1);
     abort();
   }
   n1 = 2*n;
@@ -116,7 +116,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
   double *ko = OpenMX_Solver_Real(scope,"opt:band-energy",n2);
   double *koS = OpenMX_Solver_Real(scope,"opt:band-overlap",n+1);
 
-  const OpenMXSpinSpiralMesh mesh = OpenMX_OpticalMesh(calc,myid0,knum_i,knum_j,knum_k);
+  const OpenMXSpinSpiralMesh mesh = OpenMX_OpticalMesh(calc,knum_i,knum_j,knum_k);
   const int T_knum = mesh.count;
   const int *T_k_op = mesh.weights;
   const double *T_KGrids1 = mesh.coordinates[0], *T_KGrids2 = mesh.coordinates[1], *T_KGrids3 = mesh.coordinates[2];
@@ -130,7 +130,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
   const int S_knum=plan.first, num_kloop0=plan.count;
   const int parallel_mode=plan.single_pass;
   if (parallel_mode) {
-    MPI_Comm_split(mpi_comm_level1,plan.group,myid0,&point_comm);
+    MPI_Comm_split(calc->comm,plan.group,myid0,&point_comm);
     MPI_Comm_size(point_comm,&numprocs1);
     MPI_Comm_rank(point_comm,&myid1);
     int *ranges = OpenMX_Solver_IntView(scope,"opt:band-ranges",6,numprocs1).values;
@@ -179,7 +179,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
     {
 /*
-      if (3<=level_stdout){
+      if (3<=calc->verbosity){
 	printf(" myid0=%2d kloop %2d  k1 k2 k3 %10.6f %10.6f %10.6f\n",
 	       myid0,kloop,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop]);
 	for (i=1; i<=n; i++){
@@ -508,7 +508,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
     for (l=1; l<=MaxN; l++)  EIGEN[kloop][l] = ko[l];
 /*
-    if (3<=level_stdout && 0<=kloop){
+    if (3<=calc->verbosity && 0<=kloop){
       printf(" myid0=%2d  kloop %i, k1 k2 k3 %10.6f %10.6f %10.6f\n",
               myid0,kloop,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop]);
       for (i1=1; i1<=2*n; i1++){
@@ -606,7 +606,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
   for (kloop=0; kloop<T_knum; kloop++){
     ID = openmx_optical_band_root(T_knum,3,numprocs0,0,kloop);
-    MPI_Bcast(&EIGEN[kloop][0], MaxN+1, MPI_DOUBLE, ID, mpi_comm_level1);
+    MPI_Bcast(&EIGEN[kloop][0], MaxN+1, MPI_DOUBLE, ID, calc->comm);
   } 
 
   dtime(&Etime);
@@ -646,7 +646,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
     Num_State = Num_State/sum_weights;
 
-    Dnum = TZ - Num_State - system_charge;
+    Dnum = TZ - Num_State - calc->net_charge;
     if (0.0<=Dnum) ChemP_MIN = optical_mu;
     else           ChemP_MAX = optical_mu;
     if (fabs(Dnum)<10e-14) po = 1;
@@ -681,7 +681,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
     if (T_k_op[kloop] > 0)
       local_states = OpenMX_OpticalExtend(local_states,EIGEN[kloop],MaxN,
                                           optical_mu,calc->beta,window);
-  const OpenMXOpticalPairs pairs = OpenMX_OpticalRange(mpi_comm_level1,local_states,MaxN,
+  const OpenMXOpticalPairs pairs = OpenMX_OpticalRange(calc->comm,local_states,MaxN,
       parallel_mode ? myid1 : 0, parallel_mode ? numprocs1 : 1);
 
   /********************************************************
@@ -727,7 +727,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
   } /*if (parallel_mode==1) */
 
   dtime(&EiloopTime);
-  if (myid0==Host_ID && 0<level_stdout){
+  if (myid0==Host_ID && 0<calc->verbosity){
   }
   SiloopTime=EiloopTime;
   fflush(stdout);
@@ -757,7 +757,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
       EigenBand_lapack(S,ko,n,n,1);
 /*
-      if (3<=level_stdout){
+      if (3<=calc->verbosity){
 	printf(" myid0=%2d kloop %2d  k1 k2 k3 %10.6f %10.6f %10.6f\n",
 	       myid0,kloop,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop]);
 	for (i=1; i<=n; i++){
@@ -925,7 +925,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
       for (l=1; l<=MaxN; l++)  EIGEN[kloop][l] = ko[l];
 /*
-      if (3<=level_stdout && 0<=kloop){
+      if (3<=calc->verbosity && 0<=kloop){
 	printf(" myid0=%2d  kloop %i, k1 k2 k3 %10.6f %10.6f %10.6f\n",
 	       myid0,kloop,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop]);
 	for (i1=1; i1<=2*n; i1++){

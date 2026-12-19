@@ -142,6 +142,36 @@ int openmx_optical_bloch(struct OpenMXSolverInvocation *owner, const OpenMXOptic
     const OpenMXOpticalBandPoint *point, const OpenMXOpticalDistribution *distribution,
     OpenMXOpticalDispatch dispatch, char *error, size_t capacity);
 
+/* Distributed collinear eigensolver. Local matrices are column-major.
+   The logical size excludes dummy storage for empty process rows.
+   Eigenvalues and diagonal entries are zero-based arrays of orbitals
+   doubles. The overlap transform is scaled in place. */
+typedef struct {
+  int orbitals;
+  OpenMXOpticalDistribution grid;
+  size_t elements;
+} OpenMXOpticalTile;
+
+int openmx_optical_collinear_states(int orbitals, double electrons);
+int openmx_optical_scale_overlap(const OpenMXOpticalTile *tile, double *overlap_eigenvalues,
+                                 dcomplex *transform);
+/* Apply the overlap penalty, returning only the locally owned diagonal.
+   Sum this vector over the process grid before decoupling high levels. */
+int openmx_optical_shift_diagonal(const OpenMXOpticalTile *tile, const double *overlap_eigenvalues,
+    double cutoff, dcomplex *hamiltonian, double *diagonal);
+int openmx_optical_decouple(const OpenMXOpticalTile *tile, const double *diagonal,
+                            dcomplex *hamiltonian);
+
+/* Synchronous all-gather on the row-major BLACS process grid. Counts and
+   offsets are in doubles (real/imaginary pairs). Return 1 on success.
+   The coefficient view borrows local on a singleton grid. Otherwise it
+   belongs to owner until the next gather in that invocation. */
+typedef int (*OpenMXOpticalGather)(void *context, const dcomplex *send, int count,
+    dcomplex *receive, const int *counts, const int *offsets);
+int openmx_optical_gather_coefficients(struct OpenMXSolverInvocation *owner,
+    const OpenMXOpticalTile *tile, int states, const dcomplex *local, OpenMXOpticalGather gather,
+    void *context, OpenMXOpticalCoefficients *out, char *error, size_t capacity);
+
 /* Accumulate one rank's pair interval at one k point. For spinors pass
    spin=0 and both diagonal channels are evaluated. Scratch belongs to
    owner and is reused across points. No concurrent calls on one owner. */

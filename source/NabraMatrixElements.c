@@ -138,10 +138,8 @@ static void displacements(int m, const double *center, int points, double *relat
 void OpenMX_AssembleOpticalBlocks(OpenMXOpticalCalculation *calc, const OpenMXAtomicViews *atomic,
     const OpenMXLocalBasisViews *local_basis, int contracted, const OpenMXElectronicViews *electronic)
 {
-  MPI_Comm comm = mpi_comm_level1;
-  int ranks, rank;
-  MPI_Comm_size(comm,&ranks);
-  MPI_Comm_rank(comm,&rank);
+  MPI_Comm comm = calc->comm;
+  const int rank = calc->rank, ranks = calc->ranks;
   OpenMXSolverInvocation *owner = calc->owner;
   int *ranges = OpenMX_Solver_IntView(owner,"opt:block-ranges",4,ranks).values;
   int *first = ranges, *last = ranges+ranks;

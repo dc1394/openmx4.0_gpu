@@ -1,6 +1,7 @@
 #include "bloch_spinor.hpp"
 #include "partition.hpp"
 #include "optical_detail.hpp"
+#include "cyclic_axis.hpp"
 #include "openmx_core_solver_workspace.h"
 #include <openmx/core/tensor.hpp>
 
@@ -83,9 +84,9 @@ bool valid_rows(const OpenMXOpticalOperators &ops, const OpenMXOpticalBandPoint 
 // ScaLAPACK tile. A foreign orbital never indexes the local matrix.
 int local_indices(int n, int block, int processes, int rank, int *indices) noexcept
 {
-  int count = 0;
-  for (int i=0; i<n; ++i) indices[i] = (i/block)%processes == rank ? count++ : -1;
-  return count;
+  const openmx::core::CyclicAxis axis{block,processes};
+  for (int i=0; i<n; ++i) indices[i] = axis.local(i,rank);
+  return axis.count(n,rank);
 }
 
 struct Assembly {

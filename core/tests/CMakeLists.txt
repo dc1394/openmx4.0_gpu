@@ -304,6 +304,11 @@ target_link_libraries(openmx_optical_band_tests PRIVATE OpenMX::core Threads::Th
 add_test(NAME core-optical-band COMMAND openmx_optical_band_tests)
 set_tests_properties(core-optical-band PROPERTIES LABELS "unit;solver;core" TIMEOUT 120)
 
+add_executable(openmx_optical_tile_tests test_optical_tile.cpp)
+target_link_libraries(openmx_optical_tile_tests PRIVATE OpenMX::core)
+add_test(NAME core-optical-tile COMMAND openmx_optical_tile_tests)
+set_tests_properties(core-optical-tile PROPERTIES LABELS "unit;solver;core" TIMEOUT 120)
+
 add_executable(openmx_partition_tests test_partition.cpp)
 target_link_libraries(openmx_partition_tests PRIVATE OpenMX::core)
 add_test(NAME core-rank-partition COMMAND openmx_partition_tests)
@@ -319,7 +324,7 @@ target_link_libraries(openmx_spin_spiral_tests PRIVATE OpenMX::core)
 add_test(NAME core-spin-spiral-overlap COMMAND openmx_spin_spiral_tests)
 set_tests_properties(core-spin-spiral-overlap PROPERTIES LABELS "unit;core;band" TIMEOUT 120)
 if(OPENMX_CORE_BACKEND MATCHES "^(CUDA|HIP)$")
-  set_source_files_properties(test_optical.cpp test_optical_transition.cpp test_optical_band.cpp test_partition.cpp test_spin_spiral.cpp test_spin_spiral_mesh.cpp PROPERTIES LANGUAGE ${OPENMX_CORE_BACKEND})
+  set_source_files_properties(test_optical.cpp test_optical_transition.cpp test_optical_band.cpp test_optical_tile.cpp test_partition.cpp test_spin_spiral.cpp test_spin_spiral_mesh.cpp PROPERTIES LANGUAGE ${OPENMX_CORE_BACKEND})
 endif()
 
 openmx_add_fault_test(openmx_mixing_history_tests test_mixing_history.cpp)

@@ -35,7 +35,11 @@ void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, OpenMXOpti
     OpenMXOpticalCalculation *calc)
 {
   char error[256];
-  *calc = (OpenMXOpticalCalculation){.owner=owner};
+  *calc = (OpenMXOpticalCalculation){
+    .owner=owner,.comm=mpi_comm_level1,.verbosity=level_stdout,.net_charge=system_charge
+  };
+  MPI_Comm_rank(calc->comm,&calc->rank);
+  MPI_Comm_size(calc->comm,&calc->ranks);
   calc->spin_mode = spin_mode;
   calc->operators.packing = packing;
   calc->approach = spin_mode == 3 ? 1 : CDDF_approach;
@@ -79,7 +83,7 @@ static void dispatch_optical(int tasks, void (*work)(void *,int), void *context)
   for (int j=0; j<tasks; ++j) work(context,j);
 }
 
-OpenMXSpinSpiralMesh OpenMX_OpticalMesh(const OpenMXOpticalCalculation *calc, int rank,
+OpenMXSpinSpiralMesh OpenMX_OpticalMesh(const OpenMXOpticalCalculation *calc,
     int knum_i, int knum_j, int knum_k)
 {
   /* The optical mesh is independent of the SCF dimensions. Only the
@@ -92,7 +96,7 @@ OpenMXSpinSpiralMesh OpenMX_OpticalMesh(const OpenMXOpticalCalculation *calc, in
   char error[256];
   if (!openmx_optical_mesh(calc->owner,calc->spin_mode,&input,&mesh,error,sizeof(error)))
     OpenMX_Solver_Failure(error);
-  if (rank == Host_ID && level_stdout > 0 && mesh.axes[0]) {
+  if (calc->rank == Host_ID && calc->verbosity > 0 && mesh.axes[0]) {
     for (int d=0; d<3; ++d) {
       printf(" CDDF.KGrids%d: ",d+1);
       for (int i=0; i<mesh.dimensions[d]; ++i) printf("%9.5f ",mesh.axes[d][i]);
@@ -137,14 +141,13 @@ void Calc_optical_2(const OpenMXOpticalCalculation *calc, double sum_weights)
   if (!openmx_optical_scale(r,Cell_Volume,sum_weights))
     OpenMX_Solver_Failure("invalid optical cell volume or k-point weight");
 
-  int rank;
-  MPI_Comm_rank(mpi_comm_level1,&rank);
+  const int rank = calc->rank;
   /* An integral number of complex pairs per chunk, even with int counts. */
   for (size_t i=0; i<r->size; ) {
     const size_t count = r->size-i > INT_MAX/2 ? INT_MAX/2 : r->size-i;
     dcomplex *chunk = r->values+i;
     if (MPI_Reduce(rank == Host_ID ? MPI_IN_PLACE : chunk,rank == Host_ID ? chunk : NULL,
-                   (int)(2*count),MPI_DOUBLE,MPI_SUM,Host_ID,mpi_comm_level1) != MPI_SUCCESS)
+                   (int)(2*count),MPI_DOUBLE,MPI_SUM,Host_ID,calc->comm) != MPI_SUCCESS)
       OpenMX_Solver_Failure("optical reduction failed");
     i += count;
   }

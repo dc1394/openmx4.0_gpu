@@ -37,11 +37,13 @@ static inline OpenMXOpticalPairs OpenMX_OpticalRange(MPI_Comm comm, int local, i
    use one-based atom indices and zero-based orbital indices. */
 typedef struct {
   OpenMXSolverInvocation *owner;
+  MPI_Comm comm; /* Borrowed for the duration of the invocation. */
+  int rank, ranks, verbosity;
   OpenMXOpticalResponse response;
   OpenMXOpticalOperators operators;
   const int *offset, *block_start;
   int atoms, spin_mode, approach;
-  double core_charge;
+  double core_charge, net_charge;
   double beta, hartree_ev, window, shift;
 } OpenMXOpticalCalculation;
 
@@ -59,7 +61,7 @@ void OpenMX_OpticalTransitions(const OpenMXOpticalCalculation *calc, OpenMXOptic
     OpenMXOpticalCoefficients coefficients, const double *occupation, int levels, double mu);
 void Calc_optical_2(const OpenMXOpticalCalculation *calc, double sum_weights);
 
-OpenMXSpinSpiralMesh OpenMX_OpticalMesh(const OpenMXOpticalCalculation *calc, int rank,
+OpenMXSpinSpiralMesh OpenMX_OpticalMesh(const OpenMXOpticalCalculation *calc,
     int knum_i, int knum_j, int knum_k);
 void OpenMX_OpticalBandMatrices(const OpenMXOpticalCalculation *calc, double k1, double k2, double k3,
     int spin, dcomplex *s, dcomplex *h, const OpenMXOpticalDistribution *distribution);
