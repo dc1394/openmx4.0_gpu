@@ -51,8 +51,6 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
         Spe_Total_NO=views.orbitals;
         Spe_Total_CNO=views.contracted_orbitals;
       }
-      Species_Top = (int*)malloc(sizeof(int)*Num_Procs);
-      Species_End = (int*)malloc(sizeof(int)*Num_Procs);
       F_Snd_Num = (int*)malloc(sizeof(int)*Num_Procs);
       S_Snd_Num = (int*)malloc(sizeof(int)*Num_Procs);
       F_Rcv_Num = (int*)malloc(sizeof(int)*Num_Procs);

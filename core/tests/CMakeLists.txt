@@ -644,7 +644,7 @@ foreach(_case layout products lifecycle host-runtime finalized-runtime invalid a
   add_test(NAME "core-reciprocal-${_case}" COMMAND openmx_reciprocal_tests "${_case}")
   set_tests_properties("core-reciprocal-${_case}" PROPERTIES LABELS "unit;core" TIMEOUT 120)
 endforeach()
-foreach(_case layout io failure allocation lifetime empty)
+foreach(_case layout io failure allocation lifetime empty exchange)
   add_test(NAME "core-reciprocal-archive-${_case}" COMMAND openmx_reciprocal_archive_tests "${_case}")
   set_tests_properties("core-reciprocal-archive-${_case}" PROPERTIES LABELS "unit;core" TIMEOUT 120)
 endforeach()

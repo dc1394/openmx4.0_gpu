@@ -847,8 +847,6 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
   }
 
   /* Species metadata is released after the last legacy consumer below. */
-  free(Species_Top);
-  free(Species_End);
   free(F_Snd_Num);
   free(S_Snd_Num);
   free(F_Rcv_Num);

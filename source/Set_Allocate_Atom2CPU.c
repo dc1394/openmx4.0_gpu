@@ -13,39 +13,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
-#include <time.h>
 #include "openmx_common.h"
 #include "openmx_core_partition.h"
 #include "mpi.h"
 
-static void Output_Atom2CPU();
-static void Allocation_Species();
-static void Allocation_Atoms_3D(int MD_iter, int NL_switch);
-
-
-
-int Set_Allocate_Atom2CPU(int MD_iter, int species_flag, int weight_flag)
-{
-  double time0;
-  time_t TStime,TEtime;
-
-  time(&TStime);
-
-  if (species_flag==1)
-    Allocation_Species(); 
-  else{ 
-    Allocation_Atoms_3D(MD_iter, weight_flag);
-  }
-  
-  time(&TEtime);
-  time0 = TEtime - TStime;
-  return time0;
-}
-
-
-
 #pragma optimization_level 1
-void Allocation_Atoms_3D(int MD_iter, int weight_flag)
+void Set_Allocate_Atom2CPU(int MD_iter, int weight_flag)
 {
   /***************************************
         allocate atoms to processes
@@ -473,107 +446,3 @@ void Allocation_Atoms_3D(int MD_iter, int weight_flag)
   }
   free(Num_Procs_in_Child);
 }
-
-
-#pragma optimization_level 1
-void Allocation_Species()
-{
-  int i,num1,num2;
-  int numprocs,myid;
-  /* MPI */
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-
-  /****************************************************
-                  partition of species
-  ****************************************************/
-
-  for (i=0; i<numprocs; i++){
-    Species_Top[i] = 0;
-    Species_End[i] = 0;
-  }
-
-  if (SpeciesNum<numprocs) Num_Procs2 = SpeciesNum;
-  else                     Num_Procs2 = numprocs;
-
-  num1 = SpeciesNum/Num_Procs2;
-  num2 = SpeciesNum%Num_Procs2;
-  for (i=0; i<Num_Procs2; i++){
-    Species_Top[i] = num1*i;
-    Species_End[i] = num1*(i + 1) - 1;
-  }
-  if (num2!=0){
-    for (i=0; i<num2; i++){
-      Species_Top[i] = Species_Top[i] + i;
-      Species_End[i] = Species_End[i] + i + 1;
-    }
-    for (i=num2; i<Num_Procs2; i++){
-      Species_Top[i] = Species_Top[i] + num2;
-      Species_End[i] = Species_End[i] + num2;
-    }
-  }
-
-  if (MYID_MPI_COMM_WORLD==Host_ID && 2<=level_stdout){
-    for (i=0; i<Num_Procs2; i++){
-      printf("proc=%4d  Species_Top=%4d  Species_End=%4d\n",
-	     i,Species_Top[i],Species_End[i]);
-    }
-  }
-
-  if (myid<Num_Procs2)
-    MSpeciesNum = Species_End[myid] - Species_Top[myid] + 1;
-  else 
-    MSpeciesNum = 0;
-
-  if (MYID_MPI_COMM_WORLD==Host_ID && 2<=level_stdout){
-    printf("myid=%i  MSpeciesNum=%i\n",myid,MSpeciesNum);
-  }
-
-}
-
-
-
-
-
-
-
-
-
-/*
-void Output_Atom2CPU()
-{
-
-  int i,numprocs;
-  char file_A2C[YOUSO10] = ".A2C";
-  FILE *fp;
-
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-
-  fnjoint(filepath,filename,file_A2C);
-
-  if ((fp = fopen(file_A2C,"w")) != NULL){
-
-    fprintf(fp,"\n");
-    fprintf(fp,"***********************************************************\n");
-    fprintf(fp,"***********************************************************\n");
-    fprintf(fp,"               Allocation of atoms to CPUs                 \n");
-    fprintf(fp,"***********************************************************\n");
-    fprintf(fp,"***********************************************************\n");
-    fprintf(fp,"\n");
-
-    fprintf(fp,"   Average weight = %5.4f\n\n",eachw);
-    fprintf(fp,"   CPU    Atoms    Top     End     CPU_Weight\n");
-    for (i=0; i<numprocs; i++){
-      fprintf(fp,"  %4d   %4d    %4d    %4d    %4d\n",
-              i,
-              Gatom_End[i]-Gatom_Top[i]+1,
-              Gatom_Top[i], 
-              Gatom_End[i],
-              CPU_Weight[i]);
-    } 
-    fclose(fp);
-  }
-  else
-    printf("Failure of saving the Set_Allocate_Atom2CPU.\n");
-}
-*/

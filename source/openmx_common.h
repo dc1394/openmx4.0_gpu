@@ -2556,11 +2556,6 @@ void xyz2spherical(double x, double y, double z,
                    double xo, double yo, double zo,
                    double S_coordinate[3]);
 int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double *****CntH, double *etime, const OpenMXElectronicViews *electronic, OpenMXCoreContext *core);
-void FT_PAO(OpenMXCoreContext *core, int device);
-void FT_NLP(OpenMXCoreContext *core, int device);
-void FT_ProExpn_VNA(OpenMXCoreContext *core, int device);
-void FT_VNA(OpenMXCoreContext *core, int device);
-void FT_ProductPAO(OpenMXCoreContext *core, int device);
 
 void Calc_OLPmo(const OpenMXAtomicViews *atomic, double *****OLPmo );
 void CWF2W90(const OpenMXChemicalPotentials *chemical, int ***k_op, int *T_k_op, int **T_k_ID,
@@ -3673,17 +3668,6 @@ void free_multidimarray(void **p,  int N, int *size);
 extern int *G2ID;
 
 /*******************************************************
- int *Species_Top,*Species_End;
-  arrays, Species_Top and Species_End, give global
-  indices of the first and last species in species
-  allocated to each processor.
-  size: Species_Top[numprocs],Species_End[numprocs]
-  allocation: Allocation_Arrays(0) in Input_std()
-  free:       call as Free_Arrays(0) in openmx.c
-*******************************************************/
-extern int *Species_Top,*Species_End;
-
-/*******************************************************
  int *F_Snd_Num;
 
   F_Snd_Num gives the number of atoms of which informations,
@@ -4236,7 +4220,7 @@ extern double *time_per_atom;
 extern int *orderN_FNAN,*orderN_SNAN;
 
 extern int Matomnum,MatomnumF,MatomnumS,Max_Matomnum;
-extern int MSpeciesNum,Num_Procs,Num_Procs2;
+extern int Num_Procs;
 extern int Num_Cells0;
 extern int My_NumGridB_AB,My_NumGridB_CB,My_NumGridB_CA;
 extern int My_Max_NumGridB,My_NumGridC,My_NumGridD;
@@ -4260,7 +4244,7 @@ extern double ESM_wall_position,ESM_wall_height;
 
  /**  ESM end  **/
 
-int Set_Allocate_Atom2CPU(int MD_iter, int isw, int weight_flag);
+void Set_Allocate_Atom2CPU(int MD_iter, int weight_flag);
 
  /* added by T.Ohwaki */
 extern int Arti_Force;

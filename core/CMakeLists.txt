@@ -126,7 +126,7 @@ set(_core_sources src/memory_log.cpp src/poles.cpp src/cluster2.cpp src/radial.c
   src/vna_simd_workspace.cpp src/vna_host_tables.cpp src/vna_preparation.cpp
   src/dsvna_workspace.cpp src/hvna_layout.cpp src/hvna_workspace.cpp src/atom_pairs.cpp
   src/projector_exchange.cpp src/vna_invocation.cpp src/block_matrix.cpp src/vna_matrix_storage.cpp
-  src/reciprocal_views.cpp src/reciprocal_archive.cpp src/species_storage.cpp src/species_api.cpp
+  src/reciprocal_views.cpp src/reciprocal_archive.cpp src/fourier.cpp src/species_storage.cpp src/species_api.cpp
   src/atomic_views.cpp src/orbital_workspace.cpp src/ragged_matrix.cpp src/matrix_scratch.cpp src/unpivoted_inverse.cpp src/pivoted_inverse.cpp src/spin_spiral.cpp src/mixing_history.cpp src/mixing_policy.cpp src/band_energy.cpp src/energy_components.cpp src/thermodynamic_energy.cpp src/dynamics.cpp src/charge_prediction.cpp src/chemical.cpp src/cwf.cpp src/cwf_workspace.cpp src/wannier_api.cpp src/dispersion_api.cpp src/unfolding_api.cpp
   src/partition.cpp src/optical.cpp src/optical_grid.cpp src/optical_transition.cpp src/optical_bloch.cpp src/optical_tile.cpp
   src/electronic_matrices.cpp src/electronic_matrix_api.cpp

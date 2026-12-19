@@ -179,9 +179,9 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
     *****************************/    
 
     if (Solver==5 || Solver==8 || Solver==11)  /* DC, Krylov, DC-LNO */
-      Set_Allocate_Atom2CPU(MD_iter,0,1);  /* 1: elapsed time */
+      Set_Allocate_Atom2CPU(MD_iter,1);  /* 1: elapsed time */
     else 
-      Set_Allocate_Atom2CPU(MD_iter,0,0);  /* 0: atomnum */
+      Set_Allocate_Atom2CPU(MD_iter,0);  /* 0: atomnum */
   }
 
   if (measure_time){

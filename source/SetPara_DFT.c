@@ -17,6 +17,7 @@
 #include <complex.h>
 #include "openmx_common.h"
 #include "openmx_reciprocal.h"
+#include "openmx_reciprocal_mpi.h"
 #include "openmx_atomic.h"
 #include "Inputtools.h"
 #include "mpi.h"
@@ -178,18 +179,17 @@ void SetPara_DFT(OpenMXCoreContext *core)
     printf("*******************************************************\n\n"); fflush(stdout); 
   }
 
-  if (core && MSpeciesNum>0 && openmx_core_has_accelerator() &&
+  if (core && myid<SpeciesNum && openmx_core_has_accelerator() &&
       scf_eigen_lib_flag == GPUSOLVER && gpu_rank_device_usable())
     core_device = OpenMXGpuBindRankLocal();
   openmx_core_set_radial_host_simd(core, OpenMX_HostSimdMode());
-  FT_PAO(core,core_device);
-  FT_NLP(core,core_device);
-
-  if (ProExpn_VNA==1){
-    FT_ProExpn_VNA(core,core_device);
-    FT_VNA(core,core_device);
-    FT_ProductPAO(core,core_device);
-  }
+  const OpenMXFourierSettings fourier={core_device,ProExpn_VNA==1,OneD_Grid,Ngrid_NormK,
+      MYID_MPI_COMM_WORLD==Host_ID ? level_stdout : 0,Radial_kmin,PAO_Nkmax};
+  const OpenMXReciprocalRun run={OpenMX_ReciprocalTeam(&mpi_comm_level1,Host_ID),
+      filepath,filename,Scf_RestartFromFile==1 ? restart_filename : NULL};
+  char fourier_error[256];
+  if (!openmx_core_fourier(core,&fourier,&run,fourier_error,sizeof(fourier_error)))
+    openmx_gpu_fatal(fourier_error,__FILE__,__LINE__);
 
   /***************************************************
    allocation of arrays:

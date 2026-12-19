@@ -47,7 +47,6 @@ double readfile(char *argv[], OpenMXCoreContext *core, int *memory_fileout)
   }
 
   Allocate_Arrays_with_context(2,core);
-  Set_Allocate_Atom2CPU(0,1,0); /* for species */
   SetPara_DFT(core);
 
   if ( TRAN_Check_Region_Lead(atomnum, WhatSpecies, Spe_Atom_Cut1, Gxyz, tv)==0 ) {
@@ -68,7 +67,7 @@ double readfile(char *argv[], OpenMXCoreContext *core, int *memory_fileout)
     1: elapsed time 
   *****************************/    
 
-  Set_Allocate_Atom2CPU(1,0,0); 
+  Set_Allocate_Atom2CPU(1,0);
 
   /***************************************************************
    NEGF:

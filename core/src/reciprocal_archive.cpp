@@ -22,7 +22,7 @@ void require(bool condition) {
 }
 
 ReciprocalArchive::ReciprocalArchive(const OpenMXReciprocalViews& v,
-    const OpenMXReciprocalArchiveInput& in)
+    const OpenMXReciprocalArchiveInput& in) : kind_(in.kind)
 {
   require(in.species>=0 && in.kind>=OPENMX_ARCHIVE_PAO && in.kind<=OPENMX_ARCHIVE_PRODUCT);
   const bool uniform=in.kind==OPENMX_ARCHIVE_PAO || in.kind==OPENMX_ARCHIVE_NONLOCAL;
@@ -104,11 +104,14 @@ void ReciprocalArchive::read(const char *path) {
     if (std::fread(row.values,sizeof(double),row.count,input.get())!=static_cast<std::size_t>(row.count))
       throw std::runtime_error("failed to read reciprocal archive row");
 }
+void ReciprocalArchive::write_rows(std::FILE *output) const {
+  for (const auto& row:rows_)
+    if (std::fwrite(row.values,sizeof(double),row.count,output)!=static_cast<std::size_t>(row.count))
+      throw std::runtime_error("failed to write reciprocal archive row");
+}
 void ReciprocalArchive::write(const char *path) const {
   auto output=file(path,"wb");
-  for (const auto& row:rows_)
-    if (std::fwrite(row.values,sizeof(double),row.count,output.get())!=static_cast<std::size_t>(row.count))
-      throw std::runtime_error("failed to write reciprocal archive row");
+  write_rows(output.get());
   // fclose reports buffered write errors; ownership is already released so
   // the error path cannot close the same stream twice.
   if (std::fclose(output.release())) throw std::runtime_error("failed to close reciprocal archive");
@@ -153,6 +156,14 @@ extern "C" int openmx_core_reciprocal_archive_write(const OpenMXReciprocalArchiv
   return checked(error,capacity,[&] {
     if (!archive) throw std::invalid_argument("missing reciprocal archive");
     archive->implementation.write(path);
+  });
+}
+extern "C" int openmx_core_reciprocal_archive_prepare(OpenMXReciprocalArchive *archive,
+    const OpenMXReciprocalRun *run, OpenMXReciprocalGenerator *generate, void *user,
+    char *error, std::size_t capacity) {
+  return checked(error,capacity,[&] {
+    if (!archive || !run || !generate) throw std::invalid_argument("missing reciprocal preparation input");
+    archive->implementation.prepare(*run,*generate,user);
   });
 }
 extern "C" void openmx_core_reciprocal_archive_destroy(OpenMXReciprocalArchive *archive) { delete archive; }

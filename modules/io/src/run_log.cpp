@@ -1,4 +1,5 @@
 #include <openmx/io/run_log.h>
+#include <openmx/io/staged_output.hpp>
 #include "staged_file.hpp"
 
 #include <array>
@@ -112,21 +113,20 @@ void write_log(const OpenMXIoRunLog& log, std::FILE* messages)
   std::error_code ec;
   if (std::filesystem::equivalent(log.input, target, ec))
     throw std::invalid_argument("input and calculation output refer to the same file");
-  StagedFile output(target + ".tmp");
-  header(output.stream(), log);
-  append(output.stream(), target, log.input, false);
   std::vector<std::string> merged;
-  for (const char* suffix : fragments) {
-    auto path = prefix + suffix;
-    if (append(output.stream(), target, path, true)) {
-      if (std::filesystem::equivalent(log.input, path, ec))
-        throw std::invalid_argument("input and log fragment refer to the same file");
-      merged.push_back(std::move(path));
+  write_staged(target, [&](std::FILE* output) {
+    header(output, log);
+    append(output, target, log.input, false);
+    for (const char* suffix : fragments) {
+      auto path = prefix + suffix;
+      if (append(output, target, path, true)) {
+        if (std::filesystem::equivalent(log.input, path, ec))
+          throw std::invalid_argument("input and log fragment refer to the same file");
+        merged.push_back(std::move(path));
+      }
     }
-  }
-  if (log.times) timing_table(output.stream(), *log.times, true);
-  output.close();
-  output.install(target);
+    if (log.times) timing_table(output, *log.times, true);
+  });
 
   // Publish before consuming the intermediates. Timing is appended in memory,
   // so an interrupted older run's .CompTime can never enter the new output.

@@ -171,6 +171,63 @@ void allocation_test() {
     }
   }
 }
+struct Peer {
+  int ready=-1,agreements=0,gathers=0,species=0;
+  bool remote_failure=false;
+  static int minimum(void *user,int *flag) {
+    auto& peer=*static_cast<Peer*>(user);
+    ++peer.agreements;
+    peer.ready=*flag;
+    if (peer.remote_failure) *flag=0;
+    return 1;
+  }
+  static int gather(void *user,double*,const int*,const int*) {
+    ++static_cast<Peer*>(user)->gathers;
+    return 0;
+  }
+  static int generate(void *user,int s,char*,std::size_t) {
+    auto& peer=*static_cast<Peer*>(user);
+    require(s==peer.species,"uneven species distribution");
+    ++peer.species;
+    return 1;
+  }
+};
+
+void exchange_test() {
+  auto owner=context();Fixture f;f.allocate_all(owner.get());
+  OpenMXReciprocalRows rows{};
+  auto archive=create(owner.get(),archive_input(f,OPENMX_ARCHIVE_PAO),rows);
+  Peer peer;
+  OpenMXReciprocalRun run{{0,2,1,&peer,Peer::minimum,Peer::gather},"","test",nullptr};
+  char error[256];
+  auto prepare=[&] {
+    return openmx_core_reciprocal_archive_prepare(archive.get(),&run,Peer::generate,&peer,error,sizeof(error));
+  };
+  for (int budget=0;budget<3;++budget) {
+    peer={};
+    openmx::test::fail_allocation_after(budget);
+    const int ok=prepare();
+    openmx::test::fail_allocation_after(-1);
+    require(!ok && error[0] && peer.agreements==1 && !peer.ready && !peer.species &&
+            !peer.gathers,"failed allocation did not notify peers");
+  }
+  peer={};peer.remote_failure=true;
+  require(!prepare() && error[0] && peer.species==2 && peer.ready &&
+          peer.agreements==1 && peer.gathers==0,"gather after peer failure");
+  peer={};
+  require(!prepare() && error[0] && peer.agreements==1 && peer.gathers==1,
+          "collective failure ignored");
+  peer={};
+  run.team.rank=2;
+  require(!prepare() && error[0] && !peer.agreements,"invalid rank accepted");
+  run.team.rank=0;run.team.allgather=nullptr;
+  require(!prepare() && error[0] && !peer.agreements,"missing gather accepted");
+  run.team.allgather=Peer::gather;
+  OpenMXFourierSettings settings{-1,0,8,4,0,1e-6,10};
+  require(!openmx_core_fourier(owner.get(),&settings,&run,error,sizeof(error)) && error[0],
+          "missing species metadata accepted");
+}
+
 void lifetime_test() {
   auto owner=context();Archive archive(nullptr,openmx_core_reciprocal_archive_destroy);
   OpenMXReciprocalRows rows;
@@ -202,6 +259,7 @@ int main(int argc,char **argv) {
     const std::string name=argc==2?argv[1]:"";
     if (name=="layout") layout_test();else if (name=="io") io_test();else if (name=="failure") failure_test();
     else if (name=="allocation") allocation_test();else if (name=="lifetime") lifetime_test();else if (name=="empty") empty_test();
+    else if (name=="exchange") exchange_test();
     else throw std::runtime_error("unknown reciprocal archive test");
     std::cout<<"PASS reciprocal archive "<<name<<'\n';return 0;
   } catch (const std::exception& e) {
