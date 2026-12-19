@@ -304,6 +304,11 @@ target_link_libraries(openmx_hermitian_tests PRIVATE OpenMX::core)
 add_test(NAME core-hermitian COMMAND openmx_hermitian_tests)
 set_tests_properties(core-hermitian PROPERTIES LABELS "unit;core;solver" TIMEOUT 60)
 
+openmx_add_fault_test(openmx_symmetric_tests test_symmetric.cpp)
+target_link_libraries(openmx_symmetric_tests PRIVATE OpenMX::core)
+add_test(NAME core-symmetric COMMAND openmx_symmetric_tests)
+set_tests_properties(core-symmetric PROPERTIES LABELS "unit;core;solver" TIMEOUT 60)
+
 openmx_add_fault_test(openmx_tridiagonal_tests test_tridiagonal.cpp)
 target_link_libraries(openmx_tridiagonal_tests PRIVATE OpenMX::core)
 add_test(NAME core-tridiagonal COMMAND openmx_tridiagonal_tests)

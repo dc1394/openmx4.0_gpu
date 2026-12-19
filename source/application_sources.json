@@ -138,8 +138,6 @@
     "Eigen_lapack.c",
     "gpusolver_Syevd.c",
     "gpusolver_Syevdx.c",
-    "Eigen_lapack2.c",
-    "Eigen_lapack3.c",
     "EigenBand_lapack.c",
     "Eigen_PReHH.c",
     "BroadCast_ReMatrix.c",

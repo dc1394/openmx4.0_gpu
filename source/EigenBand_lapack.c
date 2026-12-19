@@ -1,6 +1,7 @@
 #include "openmx_gpu_backend.h"
 #include "openmx_common.h"
 #include "openmx_core_hermitian.h"
+#include "openmx_tridiagonal.h"
 #include "f77func.h"
 #include <stdio.h>
 #include <limits.h>
@@ -9,10 +10,6 @@
 extern OpenMXZheevx F77_NAME(zheevx,ZHEEVX);
 extern OpenMXZhetrd F77_NAME(zhetrd,ZHETRD);
 extern OpenMXZunmtr F77_NAME(zunmtr,ZUNMTR);
-extern OpenMXDstegr F77_NAME(dstegr,DSTEGR);
-extern OpenMXDstedc F77_NAME(dstedc,DSTEDC);
-extern OpenMXDstevx F77_NAME(dstevx,DSTEVX);
-extern OpenMXDsteqr F77_NAME(dsteqr,DSTEQR);
 
 /* Adapt the one-based, potentially disjoint native rows at the C boundary. */
 static dcomplex *band_row(void *context, int row)
@@ -31,8 +28,7 @@ static void band_lowest(dcomplex **a, double *values, int n, int wanted, int ev_
     OpenMXHermitianOps ops = {
         F77_NAME(zheevx,ZHEEVX), device,
         F77_NAME(zhetrd,ZHETRD), F77_NAME(zunmtr,ZUNMTR),
-        {dste_flag, F77_NAME(dstegr,DSTEGR), F77_NAME(dstedc,DSTEDC),
-         F77_NAME(dstevx,DSTEVX), F77_NAME(dsteqr,DSTEQR)}
+        OpenMX_TridiagonalOperations(dste_flag)
     };
     char error[256];
     if (!openmx_core_hermitian_lowest(&problem,&ops,error,sizeof(error)))

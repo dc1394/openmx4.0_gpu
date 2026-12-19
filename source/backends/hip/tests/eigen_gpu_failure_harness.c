@@ -1,21 +1,11 @@
 /* Host harness of the GPU eigensolver failure handling in source/Eigen_lapack.c
    and source/EigenBand_lapack.c (no GPU or MPI launcher): the production files
-   are linked against stubs of the gpusolver wrappers and of MPI_Abort, built
-   by tests/run_eigen_gpu_failure.py.
+   are linked against GPU wrapper stubs by tests/run_eigen_gpu_failure.py.
 
-   A stub either solves with LAPACK (the wrappers' contract: the lowest MaxN
-   eigenvalues in W[0..MaxN-1], the vectors in the first MaxN columns of A) or
-   fails with the given code after scribbling NaN over its matrix argument (a
-   wrapper that overwrote its input before failing, as the old ones did), and
-   leaves W alone.  Checked:
-     EigenBand_lapack (N >= GPU_CPU_SWITCH_NUM, scf.eigen.lib gpusolver): a
-       failure retries Householder reduction on the original matrix, with the
-       eigenpairs of the CPU path; a success matches the CPU path.
-     Eigen_lapack (Eigen_gpusolver_x), Eigen_gpusolver_d,
-     Eigen_gpusolver_x_openmp2, Eigen_gpusolver_x_complex_openmp,
-     EigenBand_lapack_openmp: every failure (a positive info included, which
-       the old code ignored) hits the fatal error boundary before
-       anything is stored: the caller's matrix and eigenvalues are unchanged.
+   A stub either solves with LAPACK or overwrites its input with NaNs and
+   returns an error. With host rows, retry from the original matrix and
+   compare eigenvalues, residuals and guards. Mapped adapters without a
+   host retry must reach the fatal error handler on every nonzero code.
 */
 #include <math.h>
 #include <setjmp.h>
@@ -29,7 +19,7 @@ MPI_Comm mpi_comm_level1;
 
 _Noreturn void openmx_gpu_fatal(const char *message, const char *file, int line)
 {
-    if (strstr(message,"Complex GPU eigensolver failed")) MPI_Abort(mpi_comm_level1,1);
+    if (strstr(message,"GPU eigensolver failed")) MPI_Abort(mpi_comm_level1,1);
     fprintf(stderr, "FAIL: unexpected solver failure at %s:%d: %s\n", file, line, message);
     exit(2);
 }
@@ -269,8 +259,58 @@ static void test_eigenband(int n, int maxn)
     free(a); free(h); free(wref); free(w);
 }
 
-/* The aborting entry points must reach the failure handler with the
-   caller's arrays unchanged */
+static void test_real(int n, int maxn)
+{
+    const int codes[] = {0, 3, -2, -1007, 3};
+    double **h = real_matrix(n), **a = real_matrix(n);
+    double *flat = malloc((size_t)n * n * sizeof(*flat));
+    double *ref = calloc(n + 2, sizeof(*ref)), *w = malloc((n + 2) * sizeof(*w));
+    scf_eigen_lib_flag = ELPA1;
+    stub_calls = 0;
+    Eigen_lapack(a, ref, n, maxn);
+    CHECK(stub_calls == 0);
+
+    scf_eigen_lib_flag = GPUSOLVER;
+    for (int c = 0; c < 5; ++c) {
+        dste_flag = c ? c - 1 : 0;
+        stub_result = codes[c];
+        for (int adapter = 0; adapter < (c ? 2 : 3); ++adapter) {
+            stub_calls = 0;
+            for (int k = 0; k <= n + 1; ++k) w[k] = -99.0;
+            for (int i = 0; i <= n; ++i) memcpy(a[i], h[i], sizeof(double) * (n + 1));
+            if (adapter == 0) Eigen_lapack(a, w, n, maxn);
+            else if (adapter == 1) Eigen_gpusolver_d(a, w, n, maxn);
+            else {
+                for (int j = 0; j < n; ++j)
+                    for (int i = 0; i < n; ++i) flat[(size_t)j*n+i] = h[i+1][j+1];
+                Eigen_gpusolver_x_openmp2(flat, w, n, maxn);
+                for (int j = 0; j < maxn; ++j)
+                    for (int i = 0; i < n; ++i) a[i+1][j+1] = flat[(size_t)j*n+i];
+            }
+            CHECK(stub_calls == 1 && w[0] == -99.0);
+            for (int k = maxn + 1; k <= n + 1; ++k) CHECK(w[k] == -99.0);
+            for (int i = 1; i <= n; ++i) {
+                CHECK(a[i][0] == h[i][0]);
+                CHECK(!memcmp(a[i]+maxn+1, h[i]+maxn+1, (n-maxn)*sizeof(double)));
+            }
+            for (int k = 1; k <= maxn; ++k) {
+                CHECK(fabs(w[k] - ref[k]) < 1e-9);
+                double norm = 0, residual = 0;
+                for (int i = 1; i <= n; ++i) {
+                    double r = -w[k] * a[i][k];
+                    for (int j = 1; j <= n; ++j) r += h[i][j]*a[j][k];
+                    norm += a[i][k]*a[i][k];
+                    residual += r*r;
+                }
+                CHECK(fabs(norm - 1.0) < 1e-9 && sqrt(residual) < 1e-9);
+            }
+        }
+    }
+    stub_result = 0;
+    for (int i = 0; i <= n; ++i) { free(a[i]); free(h[i]); }
+    free(a); free(h); free(flat); free(ref); free(w);
+}
+
 #define EXPECT_ABORT(call, unchanged) do {                                        \
     abort_expected = 1; abort_seen = 0;                                           \
     if (setjmp(abort_jump) == 0) { call; CHECK(!"no MPI_Abort"); }                \
@@ -282,11 +322,9 @@ static void test_eigenband(int n, int maxn)
 static void test_aborts(int n, int maxn)
 {
     const int  codes[3] = {3, -2, -1007};
-    double   **ra = real_matrix(n), **rb = real_matrix(n);
     dcomplex **ca = complex_matrix(n), **cb = complex_matrix(n);
     double    *ko = malloc(sizeof(double) * (n + 2)), *flat = malloc(sizeof(double) * n * n);
-    double    *flat0 = malloc(sizeof(double) * n * n);
-    dcomplex  *cflat = malloc(sizeof(dcomplex) * n * n), *cflat0 = malloc(sizeof(dcomplex) * n * n);
+    dcomplex  *cflat = malloc(sizeof(dcomplex) * n * n);
 
     scf_eigen_lib_flag = GPUSOLVER;
     for (int c = 0; c < 3; ++c) {
@@ -295,20 +333,7 @@ static void test_aborts(int n, int maxn)
         stub_result = codes[c];
         for (int k = 0; k <= n + 1; ++k) ko[k] = -99.0;
 
-        /* Eigen_lapack -> Eigen_gpusolver_x */
-        EXPECT_ABORT(Eigen_lapack(ra, ko, n, maxn), 1);
-        same = 1;
-        for (int i = 0; i <= n; ++i) same &= memcmp(ra[i], rb[i], sizeof(double) * (n + 1)) == 0;
-        for (int k = 0; k <= n + 1; ++k) same &= ko[k] == -99.0;
-        CHECK(same);
-
-        EXPECT_ABORT(Eigen_gpusolver_d(ra, ko, n, maxn), 1);
-        same = 1;
-        for (int i = 0; i <= n; ++i) same &= memcmp(ra[i], rb[i], sizeof(double) * (n + 1)) == 0;
-        for (int k = 0; k <= n + 1; ++k) same &= ko[k] == -99.0;
-        CHECK(same);
-
-        for (size_t p = 0; p < (size_t)n * n; ++p) flat[p] = flat0[p] = 0.5 + (double)(p % 7);
+        for (size_t p = 0; p < (size_t)n * n; ++p) flat[p] = 0.5 + (double)(p % 7);
         EXPECT_ABORT(Eigen_gpusolver_x_openmp2(flat, ko, n, maxn), 1);
         same = 1;
         for (int k = 0; k <= n + 1; ++k) same &= ko[k] == -99.0;
@@ -319,35 +344,16 @@ static void test_aborts(int n, int maxn)
         for (int k = 0; k <= n + 1; ++k) same &= ko[k] == -99.0;
         CHECK(same);
 
-        for (size_t p = 0; p < (size_t)n * n; ++p) cflat[p].r = cflat0[p].r = 0.25 * (double)(p % 5), cflat[p].i = cflat0[p].i = 0.0;
+        for (size_t p = 0; p < (size_t)n * n; ++p) cflat[p].r = 0.25 * (double)(p % 5), cflat[p].i = 0.0;
         EXPECT_ABORT(EigenBand_lapack_openmp(cflat, ko, n, maxn), 1);
         same = 1;
         for (int k = 0; k <= n + 1; ++k) same &= ko[k] == -99.0;
         CHECK(same);
 
-        printf("code %d: Eigen_lapack, Eigen_gpusolver_d, _x_openmp2, _x_complex_openmp, EigenBand_lapack_openmp "
-               "abort with the caller's arrays unchanged\n", codes[c]);
     }
     stub_result = 0;
-
-    /* and the success path of Eigen_lapack against its CPU path */
-    {
-        double  **ref = real_matrix(n);
-        double   *koref = calloc(n + 2, sizeof(double));
-        double    diff = 0.0;
-
-        scf_eigen_lib_flag = ELPA1;
-        stub_calls = 0;
-        Eigen_lapack(ref, koref, n, maxn);
-        CHECK(stub_calls == 0);
-        scf_eigen_lib_flag = GPUSOLVER;
-        Eigen_lapack(ra, ko, n, maxn);
-        CHECK(stub_calls == 1);
-        for (int k = 1; k <= maxn; ++k)
-            if (fabs(ko[k] - koref[k]) > diff) diff = fabs(ko[k] - koref[k]);
-        CHECK(diff < 1e-9);
-        printf("Eigen_lapack GPU success: max |dko| vs CPU %.3e (ko[1] %.15f)\n", diff, ko[1]);
-    }
+    for (int i = 0; i <= n; ++i) { free(ca[i]); free(cb[i]); }
+    free(ca); free(cb); free(ko); free(flat); free(cflat);
 }
 
 int main(void)
@@ -356,6 +362,7 @@ int main(void)
 
     setvbuf(stdout, NULL, _IOLBF, 0);
     test_aborts(n, 24);
+    test_real(n, 24);
     test_eigenband(n, 24);
     printf("eigen GPU failure harness: all checks passed\n");
     return 0;

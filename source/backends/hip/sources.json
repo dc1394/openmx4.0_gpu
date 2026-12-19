@@ -27,7 +27,6 @@
     "EigenValue_Problem.h",
     "Eigen_HH.c",
     "Eigen_HH.h",
-    "Eigen_lapack3.c",
     "Embedded_GFM.c",
     "EulerAngle_Spin.c",
     "Expand_ReCoulomb_Kernel.c",
@@ -390,7 +389,6 @@
     "EigenValue_Problem.h": "eaa85abb38e5c10e88ef9148cfa58a9da21f6190d2ac59720d1b5a32fdd2bf50",
     "Eigen_HH.c": "c463b1f4b961c4a841cea011a159ee487b38c560c710c478e5ad4100b158a2ab",
     "Eigen_HH.h": "b72d901e518d118a2f8fd546458af6f333a3ba82940652f9bc2cc3d53cbf4868",
-    "Eigen_lapack3.c": "f8bd4230043ae9e573a1c3f51de958eb3e737b98d4c7f46853a128004df8154a",
     "Embedded_GFM.c": "b66eb55940381604556117ee495f15f113b8cc0d12a987bcee0316ec11f636c7",
     "EulerAngle_Spin.c": "7ce7af62de4e01d9dbd188e1bef2a757d81e75a36544d1d0b589de81427e8cad",
     "Expand_ReCoulomb_Kernel.c": "30a5983f09f9fa95ed6c5bd72e6aaebe35e2253a5363085933e70eddc44a8e20",
@@ -1073,11 +1071,11 @@
     "TRAN_Poisson.c",
     "check_lead.c",
     "test_mpi.c",
-    "Eigen_lapack2.c",
     "openmx_core_tridiagonal.h",
     "openmx_householder.h",
     "openmx_tridiagonal.c",
-    "openmx_tridiagonal.h"
+    "openmx_tridiagonal.h",
+    "openmx_core_symmetric.h"
   ],
   "integrated_overrides": {
     "openmx_api_mpi.f90": "src/openmx_api_mpi.f90",
@@ -1153,6 +1151,8 @@
     "lapack_dstevx2.c": "ec2759d0b67c414a9f6acf9e9c776a5978f6dad50d7fab922dd8959ed6134765",
     "lapack_dstevx3.c": "466cb6b8eb0f14ef22221a9b79d191b45346cd593f3af43e0c0a08e870c403ed",
     "lapack_dstevx4.c": "9f21bc91d0a1a25320810c52f0bdfb4525a1c72a64585d6a945c6c5f08638267",
-    "lapack_dstevx5.c": "5303f28aef8c2106ee823dd2847003ee14567002c7903a0ee18a08b5df01a09a"
+    "lapack_dstevx5.c": "5303f28aef8c2106ee823dd2847003ee14567002c7903a0ee18a08b5df01a09a",
+    "Eigen_lapack2.c": "80d45cdeded494a51581ca6d4a3f733b8eb318e99a5d89563a88e1bfccadce16",
+    "Eigen_lapack3.c": "f8bd4230043ae9e573a1c3f51de958eb3e737b98d4c7f46853a128004df8154a"
   }
 }

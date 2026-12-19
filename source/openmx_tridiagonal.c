@@ -8,12 +8,17 @@ extern OpenMXDstedc F77_NAME(dstedc,DSTEDC);
 extern OpenMXDstevx F77_NAME(dstevx,DSTEVX);
 extern OpenMXDsteqr F77_NAME(dsteqr,DSTEQR);
 
-static void solve(int method, const OpenMXTridiagonalRange *problem)
+OpenMXTridiagonalOps OpenMX_TridiagonalOperations(int method)
 {
-  const OpenMXTridiagonalOps ops = {
+  return (OpenMXTridiagonalOps){
     method, F77_NAME(dstegr,DSTEGR), F77_NAME(dstedc,DSTEDC),
     F77_NAME(dstevx,DSTEVX), F77_NAME(dsteqr,DSTEQR)
   };
+}
+
+static void solve(int method, const OpenMXTridiagonalRange *problem)
+{
+  const OpenMXTridiagonalOps ops=OpenMX_TridiagonalOperations(method);
   char error[256];
   if (!openmx_core_tridiagonal_range(problem,&ops,error,sizeof(error)))
     openmx_gpu_fatal(error,__FILE__,__LINE__);
@@ -33,23 +38,9 @@ static void store_rows(void *context, int first, int count, const double *vector
       }
     }
     else {
-      double *row=rows->flat ? rows->flat+(size_t)state*rows->stride : rows->real_rows[state];
-      memcpy(row+1,v,(size_t)n*sizeof(*v));
+      memcpy(rows->real_rows[state]+1,v,(size_t)n*sizeof(*v));
     }
   }
-}
-
-void OpenMX_Tridiagonal(int method, int n, int first, int last, const double *d,
-                        const double *e, double *values, OpenMXTridiagonalRows rows)
-{
-  if (first<1 || last<first || last>n || !values ||
-      (!!rows.real_rows + !!rows.complex_rows + !!rows.flat)!=1 ||
-      (rows.flat && rows.stride<=n))
-    openmx_gpu_fatal("Invalid tridiagonal output range",__FILE__,__LINE__);
-  const OpenMXTridiagonalRange problem = {
-    n,first,last,LAPACK_ABSTOL,d,e,values+first,&rows,store_rows
-  };
-  solve(method,&problem);
 }
 
 typedef struct {
@@ -82,7 +73,11 @@ void OpenMX_HouseholderSpectrum(OpenMXSolverInvocation *scope,
     const double *d, const double *e)
 {
   if (ranks==1) {
-    OpenMX_Tridiagonal(job->method,job->n,1,job->wanted,d,e,job->values,job->rows);
+    OpenMXTridiagonalRows rows=job->rows;
+    const OpenMXTridiagonalRange problem = {
+      job->n,1,job->wanted,LAPACK_ABSTOL,d,e,job->values+1,&rows,store_rows
+    };
+    solve(job->method,&problem);
     return;
   }
   int *counts=OpenMX_Solver_Int(scope,"spectrum exchange",2*(size_t)ranks);

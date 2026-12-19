@@ -3,6 +3,54 @@
 #include "openmx_common.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
+
+/* The same upper triangle is read through three different C interfaces.
+   Krylov overwrites the beginning of its padded input with packed columns. */
+static int symmetric(int n, int wanted, int layout)
+{
+  enum { stride=53 };
+  double a[stride*stride], before[stride*stride], *rows[stride], w[stride];
+  const int offset=layout==2 ? 0 : 1;
+  for (int i=0; i<stride; ++i) {
+    rows[i]=a+i*stride;
+    w[i]=-123;
+  }
+  for (int i=0; i<stride*stride; ++i) a[i]=-456;
+  for (int i=0; i<n; ++i)
+    for (int j=0; j<n; ++j) {
+      const int pos=layout==2 ? i*n+j : (i+1)*stride+j+1;
+      a[pos]=i>j ? NAN : i==j ? 2 : j==i+1 ? -1 : 0;
+    }
+  memcpy(before,a,sizeof(a));
+  scf_eigen_lib_flag=GPUSOLVER;
+  if (!layout) Eigen_lapack_cpu(rows,w,n,wanted);
+  else if (layout==1) Eigen_lapack2(a,stride,w,n,wanted);
+  else Eigen_lapack3(a,w,n,wanted);
+  for (int i=0; i<stride; ++i)
+    if ((i<offset || i>=offset+wanted) && w[i]!=-123) return 1;
+  for (int i=0; i<stride*stride; ++i) {
+    const int result=layout ? i<n*wanted :
+      i/stride>=1 && i/stride<=n && i%stride>=1 && i%stride<=wanted;
+    if (!result && memcmp(a+i,before+i,sizeof(double))) return 1;
+  }
+  for (int j=0; j<wanted; ++j) {
+    const double lambda=w[j+offset], expected=2-2*cos((j+1)*acos(-1.0)/(n+1));
+    if (!(fabs(lambda-expected)<1.e-12)) return 1;
+    const double *q=layout ? a+j*n : rows[1]+j+1;
+    const int step=layout ? 1 : stride;
+    double norm=0;
+    for (int i=0; i<n; ++i) {
+      double r=(2-lambda)*q[i*step];
+      if (i) r-=q[(i-1)*step];
+      if (i+1<n) r-=q[(i+1)*step];
+      if (!(fabs(r)<1.e-12)) return 1;
+      norm+=q[i*step]*q[i*step];
+    }
+    if (!(fabs(norm-1)<1.e-12)) return 1;
+  }
+  return 0;
+}
 
 static int solve(int solver)
 {
@@ -128,6 +176,13 @@ int main(int argc, char **argv)
   MPI_Comm_size(mpi_comm_level1,&ranks);
   MPI_Comm_rank(mpi_comm_level1,&rank);
   failed = ranks < 2;
+  for (int layout=0; layout<3; ++layout) {
+    if (symmetric(1,1,layout) || symmetric(5,1,layout) ||
+        symmetric(48,12,layout) || symmetric(48,48,layout)) {
+      fprintf(stderr,"rank %d, native symmetric layout %d failed\n",rank,layout);
+      failed=1;
+    }
+  }
   /* Keep the same collective order even if one rank reports a failure. */
   for (int method=0; method<=3; ++method)
     for (int real=0; real<=1; ++real)

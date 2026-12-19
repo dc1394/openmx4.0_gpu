@@ -8,10 +8,7 @@
 typedef struct {
   double **real_rows;
   dcomplex **complex_rows;
-  double *flat;
-  int stride;
 } OpenMXTridiagonalRows;
 
-void OpenMX_Tridiagonal(int method, int n, int first, int last, const double *d,
-                        const double *e, double *values, OpenMXTridiagonalRows rows);
+OpenMXTridiagonalOps OpenMX_TridiagonalOperations(int method);
 #endif
