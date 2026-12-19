@@ -225,6 +225,8 @@ jobs:
           python3 tests/test_suite_output.py
       - name: Check H2O energies, forces and noncollinear temperature control
         run: python3 tests/run_scf_water.py build/cpu/openmx --ranks 2 --check-invalid --check-temperature
+      - name: Check collective unfolding errors and a single k point
+        run: python3 tests/run_unfolding_inputs.py build/cpu/openmx
       - name: Compare spin-spiral energies and forces with three MPI ranks without atoms
         run: |
           python3 tests/run_spin_spiral_regression.py --binary build/cpu/openmx \

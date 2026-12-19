@@ -11,6 +11,7 @@
 #include <openmx/basis/lebedev.hpp>
 #include "openmx_core_angular_grid.h"
 #include "native_resources.hpp"
+#include "unfolding_plan.hpp"
 #include <array>
 #include <climits>
 #include <cstdio>
@@ -182,6 +183,7 @@ struct OpenMXSolverInvocation {
   std::vector<std::unique_ptr<openmx::core::ProjectorForce>> projector_forces;
   std::unique_ptr<openmx::core::DispersionWorkspace> dispersion;
   std::unique_ptr<openmx::basis::LebedevRule> angular_grid;
+  std::unique_ptr<openmx::core::UnfoldingPlan> unfolding;
   NativeResourceGroups native_resources;
   explicit OpenMXSolverInvocation(int n):workers(n) {}
   Worker& worker(int n) {require(n>=0 && size_t(n)<workers.size(),"invalid solver worker ID");return workers[n];}
@@ -194,6 +196,16 @@ extern "C" int openmx_core_solver_run(int workers,OpenMXSolverOperation operatio
     OpenMXSolverInvocation invocation(workers);double output;
     require(operation(&invocation,arguments,&output)==1,"solver callback failed");
     *result=output;
+  });
+}
+extern "C" int openmx_core_unfolding_prepare(OpenMXSolverInvocation* scope,
+    const OpenMXUnfoldingInput* input,const OpenMXUnfoldingCrystal* crystal,
+    OpenMXUnfoldingPlanView* out,char* error,size_t capacity) {
+  return checked(error,capacity,[&] {
+    require(scope && input && crystal && out,"missing unfolding scope, input, crystal or output");
+    auto plan=std::make_unique<openmx::core::UnfoldingPlan>(*input,*crystal);
+    *out=plan->view();
+    scope->unfolding=std::move(plan);
   });
 }
 extern "C" int openmx_core_dispersion_prepare(OpenMXSolverInvocation* scope,

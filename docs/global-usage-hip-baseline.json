@@ -4,13 +4,13 @@
 "summary": {
 "translation units analysed": 295,
 "translation units not analysed": 0,
-"functions": 4189,
+"functions": 4188,
 "common-header objects (defined in openmx_globals.c)": 672,
 "common-header objects referenced by some function": 663,
 "common-header objects written by some function (direct or through)": 529,
-"function-object edges (common header)": 11653,
+"function-object edges (common header)": 11633,
 "objects with external linkage defined outside openmx_globals.c": 202,
-"file-scope statics": 328,
+"file-scope statics": 299,
 "function-local statics": 139,
 "environment variables (names read, every unit)": 293,
 "functions calling getenv directly (outside openmx_env.c)": 0,
@@ -7018,6 +7018,7 @@
 "OpenMX_Solver_Failure@source/Set_Nonlocal.c->mpi_comm_level1",
 "OpenMX_Solver_Failure@source/Stress.c->mpi_comm_level1",
 "OpenMX_Solver_Failure@source/Total_Energy.c->mpi_comm_level1",
+"OpenMX_Solver_Failure@source/Unfolding_Bands.c->mpi_comm_level1",
 "OpenMX_Solver_Residues@source/Divide_Conquer.c->FNAN",
 "OpenMX_Solver_Residues@source/Divide_Conquer.c->M2G",
 "OpenMX_Solver_Residues@source/Divide_Conquer.c->Matomnum",
@@ -9953,13 +9954,6 @@
 "UCell_Box@source/truncation.c->scf_fixed_origin",
 "UCell_Box@source/truncation.c->time_per_atom",
 "UCell_Box@source/truncation.c->tv",
-"Unfolding_Bands_Col.omp_outlined.67@source/Unfolding_Bands.c->FNAN",
-"Unfolding_Bands_Col.omp_outlined.67@source/Unfolding_Bands.c->Spe_Total_CNO",
-"Unfolding_Bands_Col.omp_outlined.67@source/Unfolding_Bands.c->WhatSpecies",
-"Unfolding_Bands_Col.omp_outlined.67@source/Unfolding_Bands.c->atomnum",
-"Unfolding_Bands_Col.omp_outlined.67@source/Unfolding_Bands.c->natn",
-"Unfolding_Bands_Col.omp_outlined.67@source/Unfolding_Bands.c->ncn",
-"Unfolding_Bands_Col@source/Unfolding_Bands.c->Cell_Volume",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->FNAN",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->List_YOUSO",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->SpeName",
@@ -9974,14 +9968,6 @@
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->mpi_comm_level1",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->natn",
 "Unfolding_Bands_Col@source/Unfolding_Bands.c->ncn",
-"Unfolding_Bands_Col@source/Unfolding_Bands.c->rtv",
-"Unfolding_Bands_NonCol.omp_outlined.109@source/Unfolding_Bands.c->FNAN",
-"Unfolding_Bands_NonCol.omp_outlined.109@source/Unfolding_Bands.c->Spe_Total_CNO",
-"Unfolding_Bands_NonCol.omp_outlined.109@source/Unfolding_Bands.c->WhatSpecies",
-"Unfolding_Bands_NonCol.omp_outlined.109@source/Unfolding_Bands.c->atomnum",
-"Unfolding_Bands_NonCol.omp_outlined.109@source/Unfolding_Bands.c->natn",
-"Unfolding_Bands_NonCol.omp_outlined.109@source/Unfolding_Bands.c->ncn",
-"Unfolding_Bands_NonCol@source/Unfolding_Bands.c->Cell_Volume",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->Constraint_NCS_switch",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->FNAN",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->Hub_U_switch",
@@ -10001,7 +9987,6 @@
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->mpi_comm_level1",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->natn",
 "Unfolding_Bands_NonCol@source/Unfolding_Bands.c->ncn",
-"Unfolding_Bands_NonCol@source/Unfolding_Bands.c->rtv",
 "Update_Atomic_History.omp_outlined@source/MD_pac.c->Gxyz",
 "Update_Atomic_History.omp_outlined@source/MD_pac.c->atom_Fixed_XYZ",
 "Update_Atomic_History.omp_outlined@source/MD_pac.c->atomnum",
@@ -10667,7 +10652,6 @@
 "free_arrays_truncation0@source/truncation.c->scale_rc_EKC",
 "free_arrays_truncation0@source/truncation.c->scf_coulomb_cutoff_CoreHole",
 "free_arrays_truncation0@source/truncation.c->xmcd_calc",
-"free_atv_for_conceptual_cell@source/Unfolding_Bands.c->atomnum",
 "generate_gnuplot_example@source/Unfolding_Bands.c->filename",
 "generate_gnuplot_example@source/Unfolding_Bands.c->filepath",
 "generate_input_files@source/neb.c->Grid_Origin",
@@ -10684,9 +10668,6 @@
 "geometry_checkpoint@source/MD_pac.c->filepath",
 "geometry_checkpoint@source/MD_pac.c->mpi_comm_level1",
 "getStress@source/MD_pac.c->Stress_Tensor",
-"getnorbperatom@source/Unfolding_Bands.c->Spe_Total_CNO",
-"getnorbperatom@source/Unfolding_Bands.c->WhatSpecies",
-"getnorbperatom@source/Unfolding_Bands.c->atomnum",
 "gpu_rank_device_usable@source/backends/hip/src/set_hip_default_device_from_local_rank.c->SCF_Gpu_Num",
 "gpusolver_Syevd@source/gpusolver_Syevd.c->SCF_Gpu_Num",
 "grid_check@source/openmx_grid_assembly.c->mpi_comm_level1",
@@ -11533,7 +11514,6 @@
 "readfile@source/readfile.c->mpi_comm_level1",
 "readfile@source/readfile.c->restart_filename",
 "readfile@source/readfile.c->tv",
-"rtv_c_by_rtv@source/Unfolding_Bands.c->rtv",
 "run_main_with_context@source/Runtest.c->CellListAtom",
 "run_main_with_context@source/Runtest.c->CompTime",
 "run_main_with_context@source/Runtest.c->GridListAtom",
@@ -11630,21 +11610,22 @@
 "run_outputs@source/Band_DFT_kpath_parallel.c->ncn",
 "run_outputs@source/Band_DFT_kpath_parallel.c->rtv",
 "run_outputs@source/Band_DFT_kpath_parallel.c->scf_eigen_lib_flag",
-"set_KGrids@source/Unfolding_Bands.c->rtv",
-"set_atv_for_conceptual_cell@source/Unfolding_Bands.c->TCpyCell",
-"set_atv_for_conceptual_cell@source/Unfolding_Bands.c->atomnum",
-"set_atv_for_conceptual_cell@source/Unfolding_Bands.c->mpi_comm_level1",
-"set_atv_for_conceptual_cell@source/Unfolding_Bands.c->tv",
+"run_unfolding@source/Unfolding_Bands.c->Cell_Volume",
+"run_unfolding@source/Unfolding_Bands.c->Gxyz",
+"run_unfolding@source/Unfolding_Bands.c->Spe_Total_CNO",
+"run_unfolding@source/Unfolding_Bands.c->TCpyCell",
+"run_unfolding@source/Unfolding_Bands.c->WhatSpecies",
+"run_unfolding@source/Unfolding_Bands.c->atomnum",
+"run_unfolding@source/Unfolding_Bands.c->atv_ijk",
+"run_unfolding@source/Unfolding_Bands.c->level_stdout",
+"run_unfolding@source/Unfolding_Bands.c->mpi_comm_level1",
+"run_unfolding@source/Unfolding_Bands.c->rtv",
+"run_unfolding@source/Unfolding_Bands.c->tv",
 "set_hip_default_device_from_local_rank@source/backends/hip/src/set_hip_default_device_from_local_rank.c->SCF_Gpu_Num",
 "set_hip_default_device_from_local_rank@source/backends/hip/src/set_hip_default_device_from_local_rank.c->mpi_comm_level1",
 "set_hip_default_device_from_local_rank_noncollective@source/backends/hip/src/set_hip_default_device_from_local_rank.c->SCF_Gpu_Num",
 "set_openmp_device_from_local_rank@source/backends/hip/src/set_openmp_device_from_local_rank.c->SCF_Gpu_Num",
 "set_openmp_device_from_local_rank_noncollective@source/backends/hip/src/set_openmp_device_from_local_rank.c->SCF_Gpu_Num",
-"set_tabr4RN@source/Unfolding_Bands.c->Gxyz",
-"set_tabr4RN@source/Unfolding_Bands.c->TCpyCell",
-"set_tabr4RN@source/Unfolding_Bands.c->atomnum",
-"set_tabr4RN@source/Unfolding_Bands.c->atv_ijk",
-"set_tabr4RN@source/Unfolding_Bands.c->tv",
 "solver_retry_magma@source/gpusolver_Syevdx.c->level_stdout",
 "truncation@source/truncation.c->ADensity_Grid_B",
 "truncation@source/truncation.c->COrbs_Grid",
@@ -11747,8 +11728,7 @@
 "truncation@source/truncation.c->scale_rc_EKC",
 "truncation@source/truncation.c->scf_coulomb_cutoff_CoreHole",
 "truncation@source/truncation.c->time_per_atom",
-"truncation@source/truncation.c->xmcd_calc",
-"update_mapN2n@source/Unfolding_Bands.c->atomnum"
+"truncation@source/truncation.c->xmcd_calc"
 ],
 "file_statics": [
 {
@@ -13356,180 +13336,6 @@
 {
 "unit": "source/TRAN_RestartFile.c",
 "name": "tv_t",
-"type": "[4 x [4 x double]] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "Cell_Volume_c",
-"type": "double 0.000000e+00",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "CpyCell_c",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "Norb",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "Norbperatom",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "TCpyCell_c",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "T_KGrids1",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "T_KGrids2",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "T_KGrids3",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "T_kGrids1",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "T_kGrids2",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "T_kGrids3",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "T_kdis",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "T_kpath_kdis",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "atv_c",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "atv_c_ijk",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "exitcode",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "kname",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "kpath",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "mapN2rn",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "mapn2N",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "natom",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "nkpath",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "np",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "num_mapn2N",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "ratv_c",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "rtv_c",
-"type": "[4 x [4 x double]] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "tabr4RN",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "totnkpts",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/Unfolding_Bands.c",
-"name": "tv_c",
 "type": "[4 x [4 x double]] zeroinitializer",
 "const": false
 },

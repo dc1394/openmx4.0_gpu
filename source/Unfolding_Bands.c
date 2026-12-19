@@ -1,7 +1,7 @@
 /**********************************************************************
-  Unfolding_Bands_fast.c
+  Unfolding_Bands.c
 
-     Unfolding_Bands_fast.c is a subroutine to calculate unfolded weight
+     Unfolding_Bands.c is a subroutine to calculate unfolded weight
      at given k-points for the file output.
 
   Log of Band_Unfolding.c:
@@ -22,92 +22,22 @@
 #include <time.h>
 #include <unistd.h>
 #include "openmx_common.h"
-#include "openmx_core_unfolding.h"
+#include "openmx_core_unfolding_plan.h"
+#include "openmx_solver_workspace.h"
 #include "openmx_unfolding_weights.h"
 #include "mpi.h"
 #include <omp.h>
 
-static int Norb;
-static int natom;
-static int* Norbperatom;
-static int*** tabr4RN;
-static int** mapN2rn;
-static int exitcode;
-static int totnkpts;
-static int* np;
-static int** mapn2N;
-static int* num_mapn2N;
+static void Merge_unfolding_output(const char* file_EV, int digit, int numprocs);
+static void generate_gnuplot_example(const OpenMXIoUnfolding *settings,
+                                     const OpenMXUnfoldingPlanView *plan, int SpinP_switch);
 
-static double tv_c[4][4];
-static double rtv_c[4][4];
-static int CpyCell_c, TCpyCell_c;
-static double** atv_c;
-static int** atv_c_ijk;
-static int*** ratv_c;
-static double Cell_Volume_c;
-
-static int nkpath;
-static double*** kpath;
-static const char*** kname;
-
-static double *T_KGrids1;
-static double *T_KGrids2;
-static double *T_KGrids3;
-static double *T_kGrids1;
-static double *T_kGrids2;
-static double *T_kGrids3;
-static double *T_kdis;
-static double (*T_kpath_kdis)[3];
-
-static void set_nkpath(const OpenMXUnfoldingInput *input);
-static void set_kpath(const OpenMXUnfoldingInput *input);
-static void free_kpath();
-static void determine_kpts(int desired_kpoints);
-static void set_KGrids();
-static void free_KGrids();
-static double volume(const double* a,const double* b,const double* c);
-static double dot(const double* v1,const double* v2);
-static double distwovec(const double* a,const double* b);
-static void getnorbperatom();
-
-static void Merge_unfolding_output(const char* file_EV, const int digit, const int numprocs);
-static void update_mapN2n(int* mapN2n);
-static void set_atv_for_conceptual_cell(const double lattice[3][3], const double* origin, int origin_given,
-                                        int* mapN2n);
-static int  set_tabr4RN(int*** tabr4RN, double* auto_origin, double* mergin);
-static void free_atv_for_conceptual_cell();
-static void generate_gnuplot_example(const OpenMXIoUnfolding *settings, int SpinP_switch);
-
-static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
-                                const OpenMXChemicalPotentials *chemical,
-                                int SpinP_switch,
-                                double *****nh,
-                                double ****CntOLP);
-
-static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
-                                   const OpenMXChemicalPotentials *chemical,
-                                   int SpinP_switch,
-                                   double *****nh,
-                                   double *****ImNL,
-                                   double ****CntOLP);
-
-
-void Unfolding_Bands(const OpenMXUnfoldingInput *input,
-                      const OpenMXChemicalPotentials *chemical,
-                      int SpinP_switch,
-                      double *****nh,
-                      double *****ImNL,
-                      double ****CntOLP)
-{
-  if (SpinP_switch==0 || SpinP_switch==1){
-    Unfolding_Bands_Col(input, chemical,  SpinP_switch, nh, CntOLP);
-  }
-  else if (SpinP_switch==3){
-    Unfolding_Bands_NonCol(input, chemical,  SpinP_switch, nh, ImNL, CntOLP);
-  }
+static double dot(const double* v1,const double* v2) {
+  double dotsum=0.;
+  int i;
+  for (i=0; i<3; i++) dotsum+=v1[i]*v2[i];
+  return dotsum;
 }
-
-
 
 /* Both matrices are replicated on entry. For n < 100 use LAPACK directly,
    as Eigen_PHH already does below 20. Its intermediate Householder path
@@ -123,17 +53,6 @@ static void diagonalize_unfolding(MPI_Comm comm, dcomplex **matrix, double *valu
     Eigen_PHH(comm, matrix, values, n, states, broadcast);
 }
 
-static void free_unfolding_geometry(int *atom_map)
-{
-  free_atv_for_conceptual_cell();
-  free_kpath();
-  free(Norbperatom);
-  free(atom_map);
-  free(num_mapn2N);
-  for (int j = 0; j < natom; ++j) free(mapn2N[j]);
-  free(mapn2N);
-}
-
 /* Get_OneD_HS_Col supplies one-based atom numbers and orbital offsets.
    The reference-cell maps use zero-based atom numbers. */
 typedef struct {
@@ -142,9 +61,7 @@ typedef struct {
   int *const *neighbor, *const *cell;
   const int *overlap_start;
   const double *overlap;
-  const int *reference_atom, *image_count;
-  int *const *images, *const *reference_cell;
-  double *const *translation;
+  const OpenMXUnfoldingPlanView *plan;
 } UnfoldingProjection;
 
 /* Project the full eigenspace before taking absolute values or clipping.
@@ -167,16 +84,17 @@ static void project_unfolded_group(const UnfoldingProjection *p, const double K[
     for (int h = 0; h <= p->last_neighbor[a]; ++h) {
       const int b = p->neighbor[a][h] - 1;
       const int nb = p->orbitals[b];
-      const int rn = p->reference_cell[b][p->cell[a][h]];
-      const dcomplex phase = Cexp(Complex(0., dot(K, p->translation[rn]+1)));
-      const int ref = p->reference_atom[b];
-      for (int image = 0; image < p->image_count[ref]; ++image) {
-        const int mb = p->images[ref][image];
+      const OpenMXUnfoldingPlanView *plan = p->plan;
+      const size_t rn = plan->translation_ids[b * plan->cell_count + p->cell[a][h]];
+      const dcomplex phase = Cexp(Complex(0., dot(K, plan->translations[rn].v)));
+      const int ref = plan->groups[b];
+      for (int image = plan->offsets[ref]; image < plan->offsets[ref+1]; ++image) {
+        const int mb = plan->images[image];
         const int start_b = p->first_orbital[mb+1];
         /* Map only orbitals present on both sites, retaining the overlap stride. */
         const int common = nb < p->orbitals[mb] ? nb : p->orbitals[mb];
-        const int r0 = p->reference_cell[mb][0];
-        const dcomplex factor = Cmul(phase, Cexp(Complex(0., -dot(K, p->translation[r0]+1))));
+        const size_t r0 = plan->translation_ids[mb * plan->cell_count];
+        const dcomplex factor = Cmul(phase, Cexp(Complex(0., -dot(K, plan->translations[r0].v))));
         for (int i = group.first; i <= group.last; ++i) {
           const dcomplex *left = vectors[i] + start_a;
           const dcomplex *right = vectors[i] + start_b;
@@ -217,6 +135,7 @@ static void write_unfolded_group(FILE *total_file, FILE *orbital_file, double di
 }
 
 static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
+                                const OpenMXUnfoldingPlanView *plan,
                                 const OpenMXChemicalPotentials *chemical,
                                 int SpinP_switch, 
                                 double *****nh,
@@ -225,10 +144,10 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
 
   const double unfold_lbound = input->settings.lower_bound;
   const double unfold_ubound = input->settings.upper_bound;
-  const double *unfold_origin = input->settings.origin;
-  int *unfold_mapN2n;
-  double coe;
-  double K[3];
+  const double *unfold_origin = plan->origin;
+  const double coe = plan->volume_ratio;
+  const int *Norbperatom = plan->orbitals;
+  const int totnkpts = plan->point_count;
   dcomplex*** tmp_weight;
 
   int i,j,k,l,n;
@@ -251,7 +170,6 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
   dcomplex ***H,**S,***C;
   dcomplex Ctmp1,Ctmp2;
   double kRn,si,co;
-  double TStime,TEtime,SiloopTime,EiloopTime;
   char *Name_Angular[Supported_MaxL+1][2*(Supported_MaxL+1)+1];
   char file_EV[YOUSO10];
   FILE *fp_EV;
@@ -266,10 +184,6 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
   int Nthrds;
 
   int *is1,*ie1;
-  double Stime,Etime;
-  int kloopi,kloopj;
-  int* array_kloopi;
-  int* array_kloopj;
   int* count_k4S;
 
 
@@ -279,48 +193,10 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
   MPI_Request *request_send;
   MPI_Request *request_recv;
 
-  dtime(&Stime);
-
   /* MPI */
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
   digit = (int)log10(numprocs) + 1;
-  MPI_Barrier(mpi_comm_level1);
-
-  if (myid==Host_ID && 0<level_stdout) {
-    printf("\n*******************************************************\n");
-    printf("                 Unfolding of Bands \n");
-    printf("*******************************************************\n\n");fflush(stdout);
-  } 
-  dtime(&TStime);
-
-  /* Renumber a copy of the map; the input keeps the map that was read. */
-  unfold_mapN2n = (int*)malloc(sizeof(int)*atomnum);
-  for (i=0; i<atomnum; i++) unfold_mapN2n[i] = input->atom_map[i];
-  update_mapN2n(unfold_mapN2n);
-
-  /****************************************************
-                  allocation of arrays
-  ****************************************************/
-  
-  getnorbperatom();
-
-  set_nkpath(input);
-  set_kpath(input);
-
-  exitcode=0;
-
-  set_atv_for_conceptual_cell(input->settings.reference_vectors,unfold_origin,input->settings.origin_given,
-                              unfold_mapN2n);
-
-  if (exitcode==1) {
-    free_unfolding_geometry(unfold_mapN2n);
-    return;
-  }
-
-  coe=Cell_Volume/Cell_Volume_c;
-  determine_kpts(input->settings.desired_kpoints);
-
   /*****************************************************
         allocation of arrays for eigenvalue problem 
   *****************************************************/
@@ -331,11 +207,7 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
   SP_NZeros = (int*)malloc(sizeof(int)*numprocs);
   SP_Atoms = (int*)malloc(sizeof(int)*numprocs);
 
-  n = 0;
-  for (i=1; i<=atomnum; i++){
-    wanA  = WhatSpecies[i];
-    n  = n + Spe_Total_CNO[wanA];
-  }
+  n = plan->orbital_count;
 
   ko = (double**)malloc(sizeof(double*)*List_YOUSO[23]);
   for (i=0; i<List_YOUSO[23]; i++){
@@ -448,17 +320,14 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
   }
 
 
-  dtime(&SiloopTime);
 
   /*****************************************************
          Solve eigenvalue problem at each k-point
   *****************************************************/
 
-  set_KGrids();
-
   const UnfoldingProjection projection = {
     atomnum, Norbperatom, MP, order_GA, FNAN, natn, ncn, count_k4S, S1,
-    unfold_mapN2n, num_mapn2N, mapn2N, mapN2rn, atv_c
+    plan
   };
   Nthrds = omp_get_max_threads();
   tmp_weight=(dcomplex***)malloc(sizeof(dcomplex**)*Nthrds);
@@ -540,16 +409,17 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
       fprintf(fp_EV,"  The number of calculated k points on each path is \n");
  
       fprintf(fp_EV,"  For each path: ("); 
-      for (i=1; i<=nkpath; i++){
-        fprintf(fp_EV," %i",np[i]); 
+      for (i=0; i<plan->segment_count; ++i){
+        fprintf(fp_EV," %i",plan->segments[i].count);
       }
       fprintf(fp_EV," )\n\n");
 
       fprintf(fp_EV,"                 ka         kb         kc\n");
       fflush(stdout);
 
-      for (kloop=1; kloop<=totnkpts; kloop++){
-        fprintf(fp_EV,"  %3d/%3d   %10.6f %10.6f %10.6f\n",kloop,totnkpts,T_kGrids1[kloop],T_kGrids2[kloop],T_kGrids3[kloop]);
+      for (kloop=0; kloop<totnkpts; ++kloop){
+        const OpenMXUnfoldingPoint *point = &plan->points[kloop];
+        fprintf(fp_EV,"  %3d/%3d   %10.6f %10.6f %10.6f\n",kloop+1,totnkpts,point->reference[0],point->reference[1],point->reference[2]);
       }
 
       fprintf(fp_EV,"\n");
@@ -622,7 +492,7 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
 
   /* for gnuplot example */
   if (myid==Host_ID){
-    generate_gnuplot_example(&input->settings,SpinP_switch);
+    generate_gnuplot_example(&input->settings,plan,SpinP_switch);
   }
   /* end gnuplot example */
 
@@ -632,8 +502,8 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
     printf(" The number of selected k points is %i.\n",totnkpts);
 
     printf(" For each path: (");
-    for (i=1; i<=nkpath; i++){
-      printf(" %i",np[i]); 
+    for (i=0; i<plan->segment_count; ++i){
+      printf(" %i",plan->segments[i].count);
     }
     printf(" )\n\n");
     printf("                 ka         kb         kc\n");
@@ -641,73 +511,23 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
 
   MPI_Barrier(mpi_comm_level1);
 
-  /*********************************************
-                      kloopi 
-  *********************************************/
-
-  array_kloopi=(int*)malloc(sizeof(int)*(totnkpts+1));
-  array_kloopj=(int*)malloc(sizeof(int)*(totnkpts+1));
-
-  kloopi = 0;
-  kloopj = 0;
-  for (kloop=1; kloop<=totnkpts; kloop++) {
-      array_kloopi[kloop] = kloopi;
-      array_kloopj[kloop] = kloopj;
-      //printf(kloop, array_kloopi[kloop], array_kloopj[kloop]);
-
-      kloopj++;
-      if(kloopj == np[kloopi]){
-        kloopi++;
-        kloopj = 0;
-      }
-  }
-
-  /* MPI for kloop */
-  //int kloop_start, kloop_end;
-  //if (numprocs > totnkpts) {
-  //  if (myid < numprocs){
-  //    kloop_start = myid;
-  //    kloop_end = kloop_start;
-  //  }
-  //  else {
-  //      kloop_start = 0;
-  //      kloop_end = -1;
-  //  }
-  //}
-  //else {
-  //  boundary_id_k = totnkpts%numprocs;
-  //  if ( myid < boundary_id_k ){
-  //    kloop_start = myid*(totnkpts/numprocs + 1);
-  //    kloop_end = kloop_start + totnkpts/numprocs;
-  //  }
-  //  else {
-  //    kloop_start = boundary_id_k*(totnkpts/numprocs + 1) + (myid - boundary_id_k)*(totnkpts/numprocs);
-  //    kloop_end = kloop_start + totnkpts/numprocs - 1;
-  //  }
-  //}
-
-  //printf("myid, kloop_start, kloop_end = %d %d %d\n", myid, kloop_start, kloop_end);fflush(stdout);
-
-  //for (kloop=kloop_start; kloop<=kloop_end; kloop++)
-  for (kloop=1; kloop<=totnkpts; kloop++) {
-      kloopi = array_kloopi[kloop];
-      kloopj = array_kloopj[kloop];
-    
+  for (kloop=0; kloop<totnkpts; ++kloop) {
+      const OpenMXUnfoldingPoint *point = &plan->points[kloop];
       /* for standard output */
      
       if (myid==Host_ID && 0<level_stdout) {
 
-        if (kloop==totnkpts)
-          printf("  %3d/%3d   %10.6f %10.6f %10.6f\n\n",kloop,totnkpts,T_kGrids1[kloop],T_kGrids2[kloop],T_kGrids3[kloop]);
+        if (kloop+1==totnkpts)
+          printf("  %3d/%3d   %10.6f %10.6f %10.6f\n\n",kloop+1,totnkpts,point->reference[0],point->reference[1],point->reference[2]);
         else 
-          printf("  %3d/%3d   %10.6f %10.6f %10.6f\n",kloop,totnkpts,T_kGrids1[kloop],T_kGrids2[kloop],T_kGrids3[kloop]);
+          printf("  %3d/%3d   %10.6f %10.6f %10.6f\n",kloop+1,totnkpts,point->reference[0],point->reference[1],point->reference[2]);
 
         fflush(stdout);
       }
 
-      k1 = T_KGrids1[kloop];
-      k2 = T_KGrids2[kloop];
-      k3 = T_KGrids3[kloop];
+      k1 = point->supercell[0];
+      k2 = point->supercell[1];
+      k3 = point->supercell[2];
 
       /* make S */
 
@@ -755,7 +575,7 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
       diagonalize_unfolding(mpi_comm_level1,S,koS,n,n,1);
 
       if (3<=level_stdout){
-        printf("  kloop %i, k1 k2 k3 %10.6f %10.6f %10.6f\n",kloop,k1,k2,k3);
+        printf("  kloop %i, k1 k2 k3 %10.6f %10.6f %10.6f\n",kloop+1,k1,k2,k3);
         for (i1=1; i1<=n; i1++){
           printf("  Eigenvalues of OLP  %2d  %15.12f\n",i1,koS[i1]);
         }
@@ -1006,9 +826,7 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
       ****************************************************/
 
 
-      K[0]=T_KGrids1[kloop]*rtv[1][1]+T_KGrids2[kloop]*rtv[2][1]+T_KGrids3[kloop]*rtv[3][1];
-      K[1]=T_KGrids1[kloop]*rtv[1][2]+T_KGrids2[kloop]*rtv[2][2]+T_KGrids3[kloop]*rtv[3][2];
-      K[2]=T_KGrids1[kloop]*rtv[1][3]+T_KGrids2[kloop]*rtv[2][3]+T_KGrids3[kloop]*rtv[3][3];
+      const double *K = point->cartesian;
 
       const double mu = chemical->chemical_potential;
       OpenMXUnfoldRows windows[2];
@@ -1024,7 +842,7 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
           const double total = openmx_unfold_reduce(tmp_weight, Nthrds, atomnum, Norbperatom,
                                                     group.last - group.first + 1, coe);
           write_unfolded_group(spin == 0 ? fp_EV : fp_EV2, spin == 0 ? fp_EV1 : fp_EV3,
-                               T_kdis[kloop], EIGEN[spin], mu, rows, group, total,
+                               point->distance, EIGEN[spin], mu, rows, group, total,
                                atomnum, Norbperatom, tmp_weight[0]);
         }
       }
@@ -1087,23 +905,15 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
     }
   }
 
-  dtime(&Etime);
 
 
   /****************************************************
                        free arrays
   ****************************************************/
 
-  free_unfolding_geometry(unfold_mapN2n);
-  free_KGrids();
-  free(np);
   free(count_k4S);
   for (i=0; i<Nthrds; i++) for (j=0; j<atomnum; j++) free(tmp_weight[i][j]);
   for (i=0; i<Nthrds; i++) free(tmp_weight[i]); free(tmp_weight);
-
-
-  free(array_kloopi);
-  free(array_kloopj);
 
   free(stat_send);
   free(request_send);
@@ -1160,14 +970,13 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
   }
   free(H1);
 
-  dtime(&TEtime);
-  if (myid==Host_ID) printf("<Unfolding calculations end, time=%7.5f (s)>\n",TEtime-TStime);fflush(stdout);
 }
 
 
 
 
 static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
+                                   const OpenMXUnfoldingPlanView *plan,
                                    const OpenMXChemicalPotentials *chemical,
                                    int SpinP_switch, 
                                    double *****nh,
@@ -1177,10 +986,10 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
 
   const double unfold_lbound = input->settings.lower_bound;
   const double unfold_ubound = input->settings.upper_bound;
-  const double *unfold_origin = input->settings.origin;
-  int *unfold_mapN2n;
-  double coe;
-  double K[3];
+  const double *unfold_origin = plan->origin;
+  const double coe = plan->volume_ratio;
+  const int *Norbperatom = plan->orbitals;
+  const int totnkpts = plan->point_count;
   dcomplex*** tmp_weight;
 
   int i,j,k,l,n,m,jj1,jj2,n2;
@@ -1214,14 +1023,13 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
   dcomplex Ctmp1,Ctmp2;
   double **Ctmp;
   double kRn,si,co;
-  double TStime,TEtime,SiloopTime,EiloopTime;
 
   char *Name_Angular[Supported_MaxL+1][2*(Supported_MaxL+1)+1];
   char file_EV[YOUSO10];
   FILE *fp_EV;
   FILE *fp_EV1;
   int numprocs,myid,ID,digit;
-  int OMPID,Nthrds,Nprocs;
+  int OMPID,Nthrds;
   int *is1,*ie1;
   int *is2,*ie2;
   int *is12,*ie12;
@@ -1229,9 +1037,6 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
   MPI_Request *request_send;
   MPI_Request *request_recv;
 
-  int kloopi,kloopj;
-  int* array_kloopi;
-  int* array_kloopj;
   int* count_k4S;
 
   int MA;
@@ -1240,54 +1045,8 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
   digit = (int)log10(numprocs) + 1;
-  MPI_Barrier(mpi_comm_level1);
-
-  if (myid==Host_ID && 0<level_stdout) {
-    printf("\n*******************************************************\n");
-    printf("                 Unfolding of Bands \n");
-    printf("*******************************************************\n\n");fflush(stdout);
-  } 
-
-  dtime(&TStime);
-
-  /* Renumber a copy of the map; the input keeps the map that was read. */
-  unfold_mapN2n = (int*)malloc(sizeof(int)*atomnum);
-  for (i=0; i<atomnum; i++) unfold_mapN2n[i] = input->atom_map[i];
-  update_mapN2n(unfold_mapN2n);
-
-  /****************************************************
-             calculation of the array size
-  ****************************************************/
-
-  n = 0;
-  for (i=1; i<=atomnum; i++){
-    wanA  = WhatSpecies[i];
-    n  = n + Spe_Total_CNO[wanA];
-  }
+  n = plan->orbital_count;
   n2 = 2*n + 2;
-
-
-  /****************************************************
-   Allocation
-  ****************************************************/
-
-  getnorbperatom();
-
-  set_nkpath(input);
-  set_kpath(input);
-
-  exitcode=0;
-
-  set_atv_for_conceptual_cell(input->settings.reference_vectors,unfold_origin,input->settings.origin_given,
-                              unfold_mapN2n);
-
-  if (exitcode==1) {
-    free_unfolding_geometry(unfold_mapN2n);
-    return;
-  }
-
-  coe=Cell_Volume/Cell_Volume_c;
-  determine_kpts(input->settings.desired_kpoints);
 
   MP = (int*)malloc(sizeof(int)*List_YOUSO[1]);
   order_GA = (int*)malloc(sizeof(int)*(List_YOUSO[1]+1));
@@ -1448,17 +1207,14 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
   }
 
 
-  dtime(&SiloopTime);
 
   /*****************************************************
          Solve eigenvalue problem at each k-point
   *****************************************************/
 
-  set_KGrids();
-
   const UnfoldingProjection projection = {
     atomnum, Norbperatom, MP, order_GA, FNAN, natn, ncn, count_k4S, S1,
-    unfold_mapN2n, num_mapn2N, mapn2N, mapN2rn, atv_c
+    plan
   };
   Nthrds = omp_get_max_threads();
   tmp_weight=(dcomplex***)malloc(sizeof(dcomplex**)*Nthrds);
@@ -1541,16 +1297,17 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
       fprintf(fp_EV,"  The number of calculated k points on each path is \n");
 
       fprintf(fp_EV,"  For each path: ("); 
-      for (i=1; i<=nkpath; i++){
-        fprintf(fp_EV," %i",np[i]); 
+      for (i=0; i<plan->segment_count; ++i){
+        fprintf(fp_EV," %i",plan->segments[i].count);
       }
       fprintf(fp_EV," )\n\n");
 
       fprintf(fp_EV,"                 ka         kb         kc\n");
       fflush(stdout);
 
-      for (kloop=1; kloop<=totnkpts; kloop++){
-        fprintf(fp_EV,"  %3d/%3d   %10.6f %10.6f %10.6f\n",kloop,totnkpts,T_kGrids1[kloop],T_kGrids2[kloop],T_kGrids3[kloop]);
+      for (kloop=0; kloop<totnkpts; ++kloop){
+        const OpenMXUnfoldingPoint *point = &plan->points[kloop];
+        fprintf(fp_EV,"  %3d/%3d   %10.6f %10.6f %10.6f\n",kloop+1,totnkpts,point->reference[0],point->reference[1],point->reference[2]);
       }
 
       fprintf(fp_EV,"\n");
@@ -1581,7 +1338,7 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
 
   /* for gnuplot example */
   if (myid==Host_ID){
-    generate_gnuplot_example(&input->settings,SpinP_switch);
+    generate_gnuplot_example(&input->settings,plan,SpinP_switch);
   }
   /* end gnuplot example */
 
@@ -1591,82 +1348,30 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
     printf(" The number of selected k points is %i.\n",totnkpts);
 
     printf(" For each path: (");
-    for (i=1; i<=nkpath; i++){
-      printf(" %i",np[i]); 
+    for (i=0; i<plan->segment_count; ++i){
+      printf(" %i",plan->segments[i].count);
     }
     printf(" )\n\n");
     printf("                 ka         kb         kc\n"); fflush(stdout);
   }
 
-  /*********************************************
-                      kloopi 
-  *********************************************/
-
-  array_kloopi=(int*)malloc(sizeof(int)*(totnkpts+1));
-  array_kloopj=(int*)malloc(sizeof(int)*(totnkpts+1));
-
-  kloopi = 0;
-  kloopj = 0;
-  for (kloop=1; kloop<=totnkpts; kloop++) {
-      array_kloopi[kloop] = kloopi;
-      array_kloopj[kloop] = kloopj;
-      //printf(kloop, array_kloopi[kloop], array_kloopj[kloop]);
-
-      kloopj++;
-      if(kloopj == np[kloopi]){
-        kloopi++;
-        kloopj = 0;
-      }
-  }
-
-  /* MPI for kloop */
-  //int kloop_start, kloop_end;
-  //if (numprocs > totnkpts) {
-  //  if (myid < numprocs){
-  //    kloop_start = myid;
-  //    kloop_end = kloop_start;
-  //  }
-  //  else {
-  //      kloop_start = 0;
-  //      kloop_end = -1;
-  //  }
-  //}
-  //else {
-  //  boundary_id_k = totnkpts%numprocs;
-  //  if ( myid < boundary_id_k ){
-  //    kloop_start = myid*(totnkpts/numprocs + 1);
-  //    kloop_end = kloop_start + totnkpts/numprocs;
-  //  }
-  //  else {
-  //    kloop_start = boundary_id_k*(totnkpts/numprocs + 1) + (myid - boundary_id_k)*(totnkpts/numprocs);
-  //    kloop_end = kloop_start + totnkpts/numprocs - 1;
-  //  }
-  //}
-
-  //printf("myid, kloop_start, kloop_end = %d %d %d\n", myid, kloop_start, kloop_end);fflush(stdout);
-
-
-
-  //for (kloop=kloop_start; kloop<=kloop_end; kloop++)
-  for (kloop=1; kloop<=totnkpts; kloop++) {
-      kloopi = array_kloopi[kloop];
-      kloopj = array_kloopj[kloop];
-
+  for (kloop=0; kloop<totnkpts; ++kloop) {
+      const OpenMXUnfoldingPoint *point = &plan->points[kloop];
       /* for standard output */
      
       if (myid==Host_ID && 0<level_stdout) {
 
-        if (kloop==totnkpts)
-          printf("  %3d/%3d   %10.6f %10.6f %10.6f\n\n",kloop,totnkpts,T_kGrids1[kloop],T_kGrids2[kloop],T_kGrids3[kloop]);
+        if (kloop+1==totnkpts)
+          printf("  %3d/%3d   %10.6f %10.6f %10.6f\n\n",kloop+1,totnkpts,point->reference[0],point->reference[1],point->reference[2]);
         else 
-          printf("  %3d/%3d   %10.6f %10.6f %10.6f\n",kloop,totnkpts,T_kGrids1[kloop],T_kGrids2[kloop],T_kGrids3[kloop]);
+          printf("  %3d/%3d   %10.6f %10.6f %10.6f\n",kloop+1,totnkpts,point->reference[0],point->reference[1],point->reference[2]);
 
         fflush(stdout);
       }
 
-      k1 = T_KGrids1[kloop];
-      k2 = T_KGrids2[kloop];
-      k3 = T_KGrids3[kloop];
+      k1 = point->supercell[0];
+      k2 = point->supercell[1];
+      k3 = point->supercell[2];
 
       /* make S and H */
 
@@ -1830,14 +1535,13 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
       /* H * U' */
       /* C is distributed by row in each processor */
 
-#pragma omp parallel shared(C,S,H,n,is1,ie1,myid) private(OMPID,Nthrds,Nprocs,i1,j1,l)
+#pragma omp parallel shared(C,S,H,n,is1,ie1,myid) private(OMPID,Nthrds,i1,j1,l)
       { 
 
         /* get info. on OpenMP */ 
 
         OMPID = omp_get_thread_num();
         Nthrds = omp_get_num_threads();
-        Nprocs = omp_get_num_procs();
 
         for (i1=1+OMPID; i1<=2*n; i1+=Nthrds){
           for (j1=is1[myid]; j1<=ie1[myid]; j1++){
@@ -1869,14 +1573,13 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
       /* U'^+ H * U' */
       /* H is distributed by row in each processor */
 
-#pragma omp parallel shared(C,S,H,n,is1,ie1,myid) private(OMPID,Nthrds,Nprocs,i1,j1,l,jj1,jj2)
+#pragma omp parallel shared(C,S,H,n,is1,ie1,myid) private(OMPID,Nthrds,i1,j1,l,jj1,jj2)
       { 
 
         /* get info. on OpenMP */ 
 
         OMPID = omp_get_thread_num();
         Nthrds = omp_get_num_threads();
-        Nprocs = omp_get_num_procs();
 
         for (j1=is1[myid]+OMPID; j1<=ie1[myid]; j1+=Nthrds){
           for (i1=1; i1<=n; i1++){
@@ -1976,14 +1679,13 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
 
       /* C is distributed by row in each processor */
 
-#pragma omp parallel shared(C,S,H,n,is2,ie2,myid) private(OMPID,Nthrds,Nprocs,i1,j1,l,l1)
+#pragma omp parallel shared(C,S,H,n,is2,ie2,myid) private(OMPID,Nthrds,i1,j1,l,l1)
       { 
 
         /* get info. on OpenMP */ 
 
         OMPID = omp_get_thread_num();
         Nthrds = omp_get_num_threads();
-        Nprocs = omp_get_num_procs();
 
         for (j1=is2[myid]+OMPID; j1<=ie2[myid]; j1+=Nthrds){
           for (i1=1; i1<=n; i1++){
@@ -2041,9 +1743,7 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
                         Output
       ****************************************************/
 
-      K[0]=T_KGrids1[kloop]*rtv[1][1]+T_KGrids2[kloop]*rtv[2][1]+T_KGrids3[kloop]*rtv[3][1];
-      K[1]=T_KGrids1[kloop]*rtv[1][2]+T_KGrids2[kloop]*rtv[2][2]+T_KGrids3[kloop]*rtv[3][2];
-      K[2]=T_KGrids1[kloop]*rtv[1][3]+T_KGrids2[kloop]*rtv[2][3]+T_KGrids3[kloop]*rtv[3][3];
+      const double *K = point->cartesian;
 
       const double mu = chemical->chemical_potential;
       OpenMXUnfoldRows rows = openmx_unfold_window(EIGEN, MaxN, mu, unfold_lbound, unfold_ubound);
@@ -2053,7 +1753,7 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
         project_unfolded_group(&projection, K, C, n, group, Nthrds, tmp_weight);
         const double total = openmx_unfold_reduce(tmp_weight, Nthrds, atomnum, Norbperatom,
                                                   group.last - group.first + 1, coe);
-        write_unfolded_group(fp_EV, fp_EV1, T_kdis[kloop], EIGEN, mu, rows,
+        write_unfolded_group(fp_EV, fp_EV1, point->distance, EIGEN, mu, rows,
                              group, total, atomnum, Norbperatom, tmp_weight[0]);
       }
 
@@ -2084,15 +1784,10 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
                        free arrays
   ****************************************************/
 
-  free_unfolding_geometry(unfold_mapN2n);
-  free_KGrids();
-  free(np);
   free(count_k4S);
   for (i=0; i<Nthrds; i++) for (j=0; j<atomnum; j++) free(tmp_weight[i][j]);
   for (i=0; i<Nthrds; i++) free(tmp_weight[i]); free(tmp_weight);
 
-  free(array_kloopi);
-  free(array_kloopj);
 
   free(stat_send);
   free(request_send);
@@ -2148,781 +1843,96 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
   }
   free(Ctmp);
 
-  dtime(&TEtime);
-  if (myid==Host_ID) printf("<Unfolding calculations end, time=%7.5f (s)>\n",TEtime-TStime);
-
 }
 
 
-static double volume(const double* a,const double* b,const double* c) {
-  return fabs(a[0]*b[1]*c[2]+b[0]*c[1]*a[2]+c[0]*a[1]*b[2]-c[0]*b[1]*a[2]-a[1]*b[0]*c[2]-a[0]*c[1]*b[2]);}
+typedef struct {
+  const OpenMXUnfoldingInput *input;
+  const OpenMXChemicalPotentials *chemical;
+  int spin;
+  double *****nh, *****ImNL, ****CntOLP;
+} UnfoldingArguments;
 
-void update_mapN2n(int* mapN2n) {
-  /* Re-numbering atoms in conceptual cell from 1 to natom. */
-  int i, j, k;
-  int flag;
-  int* tmp_mapN2n;
-  
-  //printf("mapN2n original\n");
-  //for (i=0; i<atomnum; i++) {
-  //     printf("%d %d\n",i,mapN2n[i]);fflush(stdout);
-  //}
-
-  tmp_mapN2n=(int*)malloc(sizeof(int)*atomnum);
-
-  tmp_mapN2n[0] = 0;
-  k=1;
-  for (i=1; i<atomnum; i++) {
-    flag=0;
-    for (j=0; j<i; j++) {
-      if(mapN2n[j]==mapN2n[i]){
-        tmp_mapN2n[i] = tmp_mapN2n[j];
-        flag = 1;
-        break;
-      }
-    }
-    if (flag == 0){
-      tmp_mapN2n[i] = k;
-      k++;
-    }
+static int run_unfolding(OpenMXSolverInvocation *owner, void *opaque, double *result)
+{
+  const UnfoldingArguments *args = opaque;
+  int rank, ranks;
+  double start, end;
+  MPI_Comm_size(mpi_comm_level1, &ranks);
+  MPI_Comm_rank(mpi_comm_level1, &rank);
+  *result = 0.0;
+  if (rank == Host_ID && level_stdout > 0) {
+    printf("\n*******************************************************\n");
+    printf("                 Unfolding of Bands \n");
+    printf("*******************************************************\n\n");
+    fflush(stdout);
   }
+  dtime(&start);
 
-  natom = k;
-  //printf("natom=%d\n",natom);
-
-  for (i=0; i<atomnum; i++) {
-    mapN2n[i] = tmp_mapN2n[i];
-  }
-
-  free(tmp_mapN2n);
-  
-  //printf("mapN2n\n");
-  //for (i=0; i<atomnum; i++) {
-  //     printf("%d %d\n",i,mapN2n[i]);fflush(stdout);
-  //}
-
-  num_mapn2N=(int*)malloc(sizeof(int)*natom);
-
-  for (j=0; j<natom; j++) {
-    k = 0;
-    for (i=0; i<atomnum; i++) {
-            if (j == mapN2n[i]){
-                k++;
-            }
-    }
-    num_mapn2N[j] = k;
-  }
- 
-  mapn2N=(int**)malloc(sizeof(int*)*natom);
-  for (j=0; j<natom; j++) {
-    mapn2N[j]=(int*)malloc(sizeof(int)*num_mapn2N[j]);
-  }
-
-  for (j=0; j<natom; j++) {
-    k = 0;
-    for (i=0; i<atomnum; i++) {
-      if (j == mapN2n[i]){
-        mapn2N[j][k] = i;
-        k++;
-      }
+  OpenMXUnfoldingCrystal crystal = {0};
+  crystal.atom_count = atomnum;
+  crystal.cell_count = (size_t)TCpyCell + 1;
+  crystal.volume = Cell_Volume;
+  OpenMXUnfoldingSite *sites = OpenMX_Solver_Bytes(owner, "unfold:sites", atomnum, sizeof(*sites));
+  OpenMXUnfoldingCell *cells = OpenMX_Solver_Bytes(owner, "unfold:cells", crystal.cell_count, sizeof(*cells));
+  crystal.sites = sites;
+  crystal.cells = cells;
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      crystal.lattice[i][j] = tv[i+1][j+1];
+      crystal.reciprocal[i][j] = rtv[i+1][j+1];
     }
   }
-  
-  //printf("mapn2N\n");
-  //printf("n, num_mapn2N, N\n");
-  //for (j=0; j<natom; j++) {
-  //  for (k=0; k<num_mapn2N[j]; k++) {
-  //     printf("%d / %d, %d\n",j,num_mapn2N[j],mapn2N[j][k]);fflush(stdout);
-  //  }
-  //}
-       
+  for (int a = 0; a < atomnum; ++a) {
+    sites[a].orbitals = Spe_Total_CNO[WhatSpecies[a+1]];
+    for (int j = 0; j < 3; ++j) sites[a].position[j] = Gxyz[a+1][j+1];
+  }
+  for (size_t c = 0; c < crystal.cell_count; ++c)
+    for (int j = 0; j < 3; ++j) cells[c].index[j] = atv_ijk[c][j+1];
 
+  OpenMXUnfoldingPlanView plan;
+  char error[256] = {0};
+  const int ok = openmx_core_unfolding_prepare(owner, args->input, &crystal, &plan, error, sizeof(error));
+  /* No rank can enter the eigensolver if another rank skipped the unfolding.
+     Relay one diagnostic, including a failure local to a non-host rank. */
+  const int failure = ok ? ranks : rank;
+  int first_failure;
+  MPI_Allreduce(&failure, &first_failure, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
+  if (first_failure != ranks) {
+    MPI_Bcast(error, sizeof(error), MPI_CHAR, first_failure, mpi_comm_level1);
+    if (rank == Host_ID) fprintf(stderr, "Unfolding skipped: %s\n", error);
+    return 1;
+  }
+  if (rank == Host_ID && plan.near_boundary) {
+    printf("Unfolding: atom near a reference-cell boundary at origin (%f %f %f). "
+           "Check Unfolding.Referenceorigin.\n", plan.origin[0], plan.origin[1], plan.origin[2]);
+  }
+
+  if (args->spin == 3)
+    Unfolding_Bands_NonCol(args->input, &plan, args->chemical, args->spin, args->nh, args->ImNL, args->CntOLP);
+  else
+    Unfolding_Bands_Col(args->input, &plan, args->chemical, args->spin, args->nh, args->CntOLP);
+  dtime(&end);
+  if (rank == Host_ID) {
+    printf("<Unfolding calculations end, time=%7.5f (s)>\n", end-start);
+    fflush(stdout);
+  }
+  return 1;
 }
 
-static double distwovec(const double* a, const double* b) {return sqrt((a[2]-b[2])*(a[2]-b[2])+(a[1]-b[1])*(a[1]-b[1])+(a[0]-b[0])*(a[0]-b[0]));}
-
-
-static double dot(const double* v1,const double* v2) {
-  double dotsum=0.;
-  int i;
-  for (i=0; i<3; i++) dotsum+=v1[i]*v2[i];
-  return dotsum;
+void Unfolding_Bands(const OpenMXUnfoldingInput *input,
+                      const OpenMXChemicalPotentials *chemical,
+                      int SpinP_switch,
+                      double *****nh,
+                      double *****ImNL,
+                      double ****CntOLP)
+{
+  if (SpinP_switch != 0 && SpinP_switch != 1 && SpinP_switch != 3) return;
+  UnfoldingArguments args = {input, chemical, SpinP_switch, nh, ImNL, CntOLP};
+  OpenMX_Solver_Run(run_unfolding, &args);
 }
 
-void getnorbperatom() {
-  Norbperatom = (int*)malloc(sizeof(int)*atomnum);
-  int ct_AN, wan1, TNO1;
-  for (ct_AN=1; ct_AN<=atomnum; ct_AN++){
-    wan1 = WhatSpecies[ct_AN];
-    TNO1 = Spe_Total_CNO[wan1];
-    Norbperatom[ct_AN-1] = TNO1;
-  }
-
-  Norb=0;
-  int* Ibegin;
-  Ibegin = (int*)malloc(sizeof(int)*atomnum);
-  int i;
-  for (i=0; i<atomnum; i++) {Ibegin[i]=Norb; Norb+=Norbperatom[i];}
-  free(Ibegin);
-}
-
-
-
-int set_tabr4RN(int*** tabr4RN,
-                 double* auto_origin,
-                 double* mergin
-                 ) {
-
-  int flag_shift_lattice;
-  int max_tabr4RN;
-  int i, j;
-  double tmpxyz[4];
-  int GA_AN;
-  int Rn;
-  double tmp[4],diff;
-  int tmp_flag_shift_lattice[4];
-
-  flag_shift_lattice = 0;
-  max_tabr4RN = 0;
-
-  for (GA_AN=1; GA_AN<=atomnum; GA_AN++) {
-    for (Rn=0; Rn<(TCpyCell+1); Rn++) {
-      for (i=1; i<=3; i++){
-        tmpxyz[i] = Gxyz[GA_AN][i] - auto_origin[i];
-        for (j=1; j<=3; j++){
-          tmpxyz[i] += atv_ijk[Rn][j]*tv[j][i];
-        }
-      }
-
-      for (j=1; j<=3; j++){
-        tmp_flag_shift_lattice[j] = 0;
-   	    tmp[j] = Dot_Product(tmpxyz,rtv_c[j])*0.5/PI;
-        if(tmp[j]<0.0){
-          tabr4RN[GA_AN-1][Rn][j-1] = (int)tmp[j] - 1;
-          diff = fabs(tmp[j] - (double)((int)tmp[j]) + 1.0); // 0 ~ 1
-          if((diff < mergin[j]) || ((1.0-diff) < mergin[j])){
-              tmp_flag_shift_lattice[j] = 1;
-              //printf("j, GA_AN, Rn, tmp, (int)tmp, diff, mergin = %d %d %d %f %d %f %f\n", j, GA_AN, Rn, tmp[j], (int)tmp[j], diff, mergin[j]);fflush(stdout);
-          }
-        }
-        else{
-          tabr4RN[GA_AN-1][Rn][j-1] = (int)tmp[j];
-          diff = fabs(tmp[j] - (double)((int)tmp[j]) ); // 0 ~ 1
-          if((diff < mergin[j]) || ((1.0-diff) < mergin[j])){
-              tmp_flag_shift_lattice[j] = 1;
-              //printf("j, GA_AN, Rn, tmp, (int)tmp, diff, mergin = %d %d %d %f %d %f %f\n", j, GA_AN, Rn, tmp[j], (int)tmp[j], diff, mergin[j]);fflush(stdout);
-          }
-        }
-      }
-
-      if (3==(tmp_flag_shift_lattice[1]+tmp_flag_shift_lattice[2]+tmp_flag_shift_lattice[3])){
-        flag_shift_lattice = 1;
-      }
-
-      //for (j=1; j<=3; j++){
-      //  printf("GA_AN, Rn, j, tabr4RN = %d %d %d %d\n", GA_AN, Rn, j, tabr4RN[GA_AN-1][Rn][j-1]);fflush(stdout);
-      //}
-
-      for (j=1; j<=3; j++){
-        if( max_tabr4RN < abs(tabr4RN[GA_AN-1][Rn][j-1]) ){
-          max_tabr4RN = abs(tabr4RN[GA_AN-1][Rn][j-1]);
-          //printf("GA_AN, Rn, j, max_tabr4RN, tabr4RN = %d %d %d %d %d\n", GA_AN, Rn, j, max_tabr4RN, tabr4RN[GA_AN-1][Rn][j-1]);fflush(stdout);
-        }
-      }
-    }
-  }
-
-  CpyCell_c = max_tabr4RN;
-  TCpyCell_c = (2*CpyCell_c+1)*(2*CpyCell_c+1)*(2*CpyCell_c+1);
-
-  return flag_shift_lattice;
-
-}
-
-/* assign each R N with r */
-void set_atv_for_conceptual_cell(const double lattice[3][3], const double* origin, int origin_given,
-                                 int* mapN2n) {
-  /*** 
-   Set the following valuables:
-   tv_c, rtv_c
-   auto_origin,
-   atv_c[rn][3], atv_c_ijk[rn][3],
-   ratv_c[i+CpyCell_c][j+CpyCell_c][k+CpyCell_c], 
-
-   mapN2rn[GA_AN-1][Rn] = rn
-
-   Cell_Volume_c
-   
-   * tabr4RN is not needed for later calculations.
-   * Only mapN2rn, atv_c are needed for the unfolding weight calculation.
-   
-   ***/
-
-  int i, j, k;
-  double di,dj,dk;
-  int l1,l2,l3,num;
-  int GA_AN, ga_an;
-  int Rn, rn, Rn2, rn2;
-  int flag_shift_lattice;
-  double tmp[4];
-  double disp_origin[4],auto_origin[4],mergin[4];
-  double CellV;
-  int numprocs,myid;
-
-  /* MPI */
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-
-
-  /* lattice vector for a conceptual cell */
-  tv_c[1][1] = lattice[0][0];
-  tv_c[1][2] = lattice[0][1];
-  tv_c[1][3] = lattice[0][2];
-  tv_c[2][1] = lattice[1][0];
-  tv_c[2][2] = lattice[1][1];
-  tv_c[2][3] = lattice[1][2];
-  tv_c[3][1] = lattice[2][0];
-  tv_c[3][2] = lattice[2][1];
-  tv_c[3][3] = lattice[2][2];
-
-  Cross_Product(tv_c[2],tv_c[3],tmp);
-  CellV = Dot_Product(tv_c[1],tmp); 
-  Cell_Volume_c = CellV;
-
-  /* reciprocal lattice vector for a conceptual cell */
-  Cross_Product(tv_c[2],tv_c[3],tmp);
-  rtv_c[1][1] = 2.0*PI*tmp[1]/CellV;
-  rtv_c[1][2] = 2.0*PI*tmp[2]/CellV;
-  rtv_c[1][3] = 2.0*PI*tmp[3]/CellV;
-
-  Cross_Product(tv_c[3],tv_c[1],tmp);
-  rtv_c[2][1] = 2.0*PI*tmp[1]/CellV;
-  rtv_c[2][2] = 2.0*PI*tmp[2]/CellV;
-  rtv_c[2][3] = 2.0*PI*tmp[3]/CellV;
-  
-  Cross_Product(tv_c[1],tv_c[2],tmp);
-  rtv_c[3][1] = 2.0*PI*tmp[1]/CellV;
-  rtv_c[3][2] = 2.0*PI*tmp[2]/CellV;
-  rtv_c[3][3] = 2.0*PI*tmp[3]/CellV;
-
-  /* Set the conceptual cell at the center of the supercell. */
-  auto_origin[1] = (tv[1][1] + tv[2][1] + tv[3][1])*0.5;
-  auto_origin[2] = (tv[1][2] + tv[2][2] + tv[3][2])*0.5;
-  auto_origin[3] = (tv[1][3] + tv[2][3] + tv[3][3])*0.5;
-  auto_origin[1] = auto_origin[1] - (tv_c[1][1] + tv_c[2][1] + tv_c[3][1])*0.5;
-  auto_origin[2] = auto_origin[2] - (tv_c[1][2] + tv_c[2][2] + tv_c[3][2])*0.5;
-  auto_origin[3] = auto_origin[3] - (tv_c[1][3] + tv_c[2][3] + tv_c[3][3])*0.5;
-
-
-  /* to avoid atoms on lattice vector */
-  disp_origin[0] = 0.1;
-  for (i=1; i<=3; i++){
-    disp_origin[i] = disp_origin[0];
-    auto_origin[i] = auto_origin[i] - disp_origin[i];
-  }
-
-  /* Set tabr4RN for (GA_AN, Rn) -> atv_c_ijk[rn][3] */
-  for (i=1; i<=3; i++){
-    mergin[i] = Dot_Product(disp_origin,rtv_c[i])*0.5/PI *0.5;
-  }
-
-  tabr4RN=(int***)malloc(sizeof(int**)*atomnum);
-  for (i=0; i<atomnum; i++) {
-  tabr4RN[i]=(int**)malloc(sizeof(int*)*(TCpyCell+1));
-    for (j=0; j<(TCpyCell+1); j++) {
-      tabr4RN[i][j]=(int*)malloc(sizeof(int)*3);
-    }
-  }
-
-  //printf("CpyCell, TCpyCell = %d %d\n",CpyCell, TCpyCell);
-
-
-  if(origin_given==1){
-    for (i=0; i<3; i++){
-      auto_origin[i+1] = origin[i];
-    }
-    flag_shift_lattice = set_tabr4RN(tabr4RN, auto_origin, mergin);
-  }
-  else{
-    flag_shift_lattice = set_tabr4RN(tabr4RN, auto_origin, mergin);
-    //MPI_Barrier(mpi_comm_level1);
-    //MPI_Finalize();
-    //exit(0);
-
-    //if (myid==Host_ID){
-    //  for (GA_AN=1; GA_AN<=atomnum; GA_AN++) {
-    //    for (Rn=0; Rn<(TCpyCell+1); Rn++) {
-    //        printf("GA_AN, Rn, i, j, k = %d %d %d %d %d \n",GA_AN, Rn, tabr4RN[GA_AN-1][Rn][0], tabr4RN[GA_AN-1][Rn][1], tabr4RN[GA_AN-1][Rn][2]);
-    //    }
-    //  }
-    //}
-
-    /* shift origin again to avoid atoms on lattice vector */
-    if(flag_shift_lattice==1){
-      for (i=1; i<=3; i++){
-        auto_origin[i] = auto_origin[i] - disp_origin[i];
-      }
-    }
-
-    if(flag_shift_lattice==1){
-      flag_shift_lattice = set_tabr4RN(tabr4RN, auto_origin, mergin);
-    }
-    //MPI_Barrier(mpi_comm_level1);
-    //MPI_Finalize();
-    //exit(0);
-  }
-
-  if(flag_shift_lattice==1){
-    if (myid==Host_ID){
-      printf("Failed in set auto_origin.\n");
-      printf("Cannot assign atoms in the reference cell properly! Could be due to more than one same atom in the reference cell!\n");
-      printf("Check the input file, maybe the structure is highly disordered or you need to set the reference origin by yourself!\n\n");
-      if(origin_given==1){
-        printf("unfold_origin = %f %f %f \n",origin[0],origin[1],origin[2]);
-      }
-      else{
-        printf("auto_origin = %f %f %f \n",auto_origin[1],auto_origin[2],auto_origin[3]);
-      }
-    }
-  }
-
-
-  //if (myid==Host_ID){
-  //  printf("CpyCell_c, TCpyCell_c = %d %d\n",CpyCell_c, TCpyCell_c);
-  //}
-  //MPI_Barrier(mpi_comm_level1);
-  //MPI_Finalize();
-  //exit(0);
-
-  atv_c = (double**)malloc(sizeof(double*)*(TCpyCell_c+1));
-  for (i=0; i<(TCpyCell_c+1); i++){
-    atv_c[i] = (double*)malloc(sizeof(double)*4);
-  }
-
-  atv_c_ijk = (int**)malloc(sizeof(int*)*(TCpyCell_c+1));
-  for (i=0; i<(TCpyCell_c+1); i++){
-    atv_c_ijk[i] = (int*)malloc(sizeof(int)*4);
-  }
-
-  num = 2*CpyCell_c + 4;
-  ratv_c = (int***)malloc(sizeof(int**)*num);
-  for (i=0; i<num; i++){
-    ratv_c[i] = (int**)malloc(sizeof(int*)*num);
-    for (j=0; j<num; j++){
-      ratv_c[i][j] = (int*)malloc(sizeof(int)*num);
-    }
-  }
-
-  rn=1;
-  di = -(CpyCell_c+1);
-  for (i=-CpyCell_c; i<=CpyCell_c; i++){
-    di = di + 1.0;
-    dj = -(CpyCell_c+1);
-    for (j=-CpyCell_c; j<=CpyCell_c; j++){
-      dj = dj + 1.0;
-      dk = -(CpyCell_c+1);
-      for (k=-CpyCell_c; k<=CpyCell_c; k++){
-        dk = dk + 1.0;
-        if (i==0 && j==0 && k==0){
-          atv_c[0][1] = 0.0;
-          atv_c[0][2] = 0.0;
-          atv_c[0][3] = 0.0;
-          atv_c_ijk[0][1] = 0;
-          atv_c_ijk[0][2] = 0;
-          atv_c_ijk[0][3] = 0;
-          ratv_c[i+CpyCell_c][j+CpyCell_c][k+CpyCell_c] = 0;
-        }
-        else{
-          atv_c[rn][1] = di*tv_c[1][1] + dj*tv_c[2][1] + dk*tv_c[3][1];
-          atv_c[rn][2] = di*tv_c[1][2] + dj*tv_c[2][2] + dk*tv_c[3][2];
-          atv_c[rn][3] = di*tv_c[1][3] + dj*tv_c[2][3] + dk*tv_c[3][3];
-          atv_c_ijk[rn][1] = i;
-          atv_c_ijk[rn][2] = j;
-          atv_c_ijk[rn][3] = k;
-          ratv_c[i+CpyCell_c][j+CpyCell_c][k+CpyCell_c] = rn;
-          rn = rn+1;
-        }
-      }
-    }
-  }
-
-  mapN2rn=(int**)malloc(sizeof(int*)*atomnum);
-  for (i=0; i<atomnum; i++) {
-    mapN2rn[i]=(int*)malloc(sizeof(int)*(TCpyCell+1));
-  }
-
-  for (GA_AN=1; GA_AN<=atomnum; GA_AN++) {
-    for (Rn=0; Rn<(TCpyCell+1); Rn++) {
-      l1 = tabr4RN[GA_AN-1][Rn][0];
-      l2 = tabr4RN[GA_AN-1][Rn][1];
-      l3 = tabr4RN[GA_AN-1][Rn][2];
-      rn = ratv_c[l1+CpyCell_c][l2+CpyCell_c][l3+CpyCell_c];
-      ga_an = mapN2n[GA_AN-1]+1;
-      mapN2rn[GA_AN-1][Rn] = rn;
-      //printf("GA_AN, Rn, ga_an, rn = %d, %d, %d, %d\n",GA_AN, Rn, ga_an, rn);fflush(stdout);
-    }
-  }
-
-  /* Check whether the reference cell is proper. */
-  if (myid==Host_ID){
-    for (j=0; j<natom; j++) {
-      for (k=0; k<num_mapn2N[j]; k++) {
-        GA_AN = mapn2N[j][k] + 1;
-        for (Rn=0; Rn<(TCpyCell+1); Rn++) {
-          rn = mapN2rn[GA_AN-1][Rn];
-          for (i=k+1; i<num_mapn2N[j]; i++) {
-            for (Rn2=Rn+1; Rn2<(TCpyCell+1); Rn2++) {
-              rn2 = mapN2rn[GA_AN-1][Rn2];
-              if(rn==rn2){
-                printf("Cannot assign atoms in the reference cell properly! Could be due to more than one same atom in the reference cell!\n");fflush(stdout);
-                printf("Check the input file, maybe the structure is highly disordered or you need to set the reference origin by yourself!\n\n");fflush(stdout);
-                printf("GA_AN, Rn, Rn2, rn = %d %d %d %d\n",GA_AN, Rn, Rn2, rn);fflush(stdout);
-                l1 = tabr4RN[GA_AN-1][Rn][0];
-                l2 = tabr4RN[GA_AN-1][Rn][1];
-                l3 = tabr4RN[GA_AN-1][Rn][2];
-                printf("GA_AN, Rn, rn, l1, l2, l3= %d %d %d %d %d %d\n",GA_AN, Rn, rn, l1, l2, l3);fflush(stdout);
-                l1 = tabr4RN[GA_AN-1][Rn2][0];
-                l2 = tabr4RN[GA_AN-1][Rn2][1];
-                l3 = tabr4RN[GA_AN-1][Rn2][2];
-                printf("GA_AN, Rn2, rn2, l1, l2, l3= %d %d %d %d %d %d\n",GA_AN, Rn2, rn2, l1, l2, l3);fflush(stdout);
-                exitcode = 1;
-              } 
-            }
-          }
-        }
-      }
-    }
-  }
-
-  /* free unnecessary arrays */
-
-  for (i=0; i<atomnum; i++) for (j=0; j<(TCpyCell+1); j++) free(tabr4RN[i][j]);
-  for (i=0; i<atomnum; i++) free(tabr4RN[i]); free(tabr4RN);
-
-  for (i=0; i<(TCpyCell_c+1); i++){
-    free(atv_c_ijk[i]);
-  }
-  free(atv_c_ijk);
-
-  num = 2*CpyCell_c + 4;
-  for (i=0; i<num; i++){
-    for (j=0; j<num; j++){
-      free(ratv_c[i][j]);
-    }
-    free(ratv_c[i]);
-  }
-  free(ratv_c);
-
-  //MPI_Barrier(mpi_comm_level1);
-  ////printf("Finish setting atv_c!\n");
-  //MPI_Finalize();
-  //exit(0);
-
-}
-
-
-void free_atv_for_conceptual_cell() {
-
-  int i,j;
-  int num;
-
-  for (i=0; i<(TCpyCell_c+1); i++){
-    free(atv_c[i]);
-  }
-  free(atv_c);
-
-  for (i=0; i<atomnum; i++) {
-    free(mapN2rn[i]);
-  }
-  free(mapN2rn);
-
-  //for (i=0; i<(TCpyCell_c+1); i++){
-  //  free(atv_c_ijk[i]);
-  //}
-  //free(atv_c_ijk);
-
-  //num = 2*CpyCell_c + 4;
-  //for (i=0; i<num; i++){
-  //  for (j=0; j<num; j++){
-  //    free(ratv_c[i][j]);
-  //  }
-  //  free(ratv_c[i]);
-  //}
-  //free(ratv_c);
-
-}
-
-void set_nkpath(const OpenMXUnfoldingInput *input) {
-
-  if( input->settings.path_given == 0 ){
-    nkpath = input->settings.kpoint_count - 1;
-  }
-  else if( input->settings.path_given == 1 ){
-    nkpath = input->settings.path_count;
-  }
-
-}
-
-void set_kpath(const OpenMXUnfoldingInput *input) {
-
-  int i,j,k;
-
-  kpath = (double***)malloc(sizeof(double**)*(nkpath+1));
-  for (i=0; i<(nkpath+1); i++){
-    kpath[i] = (double**)malloc(sizeof(double*)*3);
-    for (j=0; j<3; j++){
-      kpath[i][j] = (double*)malloc(sizeof(double)*4);
-      for (k=0; k<4; k++) kpath[i][j][k] = 0.0;
-    }
-  }
-
-  kname = (const char***)malloc(sizeof(const char**)*(nkpath+1));
-  for (i=0; i<(nkpath+1); i++){
-    kname[i] = (const char**)malloc(sizeof(const char*)*3);
-    //for (j=0; j<3; j++){
-    //  kname[i][j] = (char*)malloc(sizeof(char)*YOUSO10);
-    //}
-  }
-
-  if( input->settings.path_given == 0 ){
-    for (i=1; i<=nkpath; i++) {
-      for (j=1; j<=3; j++) {
-        kpath[i][1][j] = input->kpoints[i-1].k[j-1];
-        kpath[i][2][j] = input->kpoints[i  ].k[j-1];
-      } 
-      kname[i][1] = input->kpoints[i-1].label;
-      kname[i][2] = input->kpoints[i  ].label;
-    } 
-  }
-  else if( input->settings.path_given == 1 ){
-    for (i=1; i<=nkpath; i++) {
-      for (j=1; j<=3; j++) {
-        kpath[i][1][j] = input->path[i-1].k[0][j-1];
-        kpath[i][2][j] = input->path[i-1].k[1][j-1];
-      } 
-      kname[i][1] = input->path[i-1].label[0];
-      kname[i][2] = input->path[i-1].label[1];
-    } 
-
-  }
-
-
-  //printf("nkpath=%d\n", nkpath);
-  //for (i=1; i<=nkpath; i++) {
-  //    printf("kpath (%s -> %s) : [%f, %f, %f] -> [%f, %f, %f]\n", kname[i][1], kname[i][2], kpath[i][1][1],kpath[i][1][2],kpath[i][1][3],kpath[i][2][1],kpath[i][2][2],kpath[i][2][3]);
-  //}
-
-}
-
-
-
-void free_kpath() {
-
-  int i,j;
-
-  for (i=0; i<(nkpath+1); i++){
-    for (j=0; j<3; j++){
-      free(kpath[i][j]);
-    }
-    free(kpath[i]);
-  }
-  free(kpath);
-
-  for (i=0; i<(nkpath+1); i++){
-    free(kname[i]);
-  }
-  free(kname);
-
-}
-
-
-void determine_kpts(int desired_kpoints) {
-
-  int i,j;
-    
-  double dis=0.;
-
-  for (i=1; i<=nkpath; i++) 
-    dis+=sqrt(pow((kpath[i][2][1]-kpath[i][1][1])*rtv_c[1][1]+(kpath[i][2][2]-kpath[i][1][2])*rtv_c[2][1]+(kpath[i][2][3]-kpath[i][1][3])*rtv_c[3][1],2)+
-              pow((kpath[i][2][1]-kpath[i][1][1])*rtv_c[1][2]+(kpath[i][2][2]-kpath[i][1][2])*rtv_c[2][2]+(kpath[i][2][3]-kpath[i][1][3])*rtv_c[3][2],2)+
-              pow((kpath[i][2][1]-kpath[i][1][1])*rtv_c[1][3]+(kpath[i][2][2]-kpath[i][1][2])*rtv_c[2][3]+(kpath[i][2][3]-kpath[i][1][3])*rtv_c[3][3],2));
-
-  np = (int*)malloc(sizeof(int)*(nkpath+1));
-  np[0] = 0;
-
-  if (desired_kpoints<=nkpath || dis==0.0) {
-    for (i=1; i<=nkpath; i++) np[i]=2;
-  } 
-  else {
-    double intvl=dis/(desired_kpoints-1);
-    for (i=1; i<=nkpath; i++) {
-      np[i]=
-        (int)(sqrt(pow((kpath[i][2][1]-kpath[i][1][1])*rtv_c[1][1]+(kpath[i][2][2]-kpath[i][1][2])*rtv_c[2][1]+(kpath[i][2][3]-kpath[i][1][3])*rtv_c[3][1],2)+
-                   pow((kpath[i][2][1]-kpath[i][1][1])*rtv_c[1][2]+(kpath[i][2][2]-kpath[i][1][2])*rtv_c[2][2]+(kpath[i][2][3]-kpath[i][1][3])*rtv_c[3][2],2)+
-                   pow((kpath[i][2][1]-kpath[i][1][1])*rtv_c[1][3]+(kpath[i][2][2]-kpath[i][1][2])*rtv_c[2][3]+(kpath[i][2][3]-kpath[i][1][3])*rtv_c[3][3],2))/
-              intvl);
-      if (np[i]==0) np[i]=1;
-      np[i] = np[i] + 1; /* for edge */
-    }
-  }
-  /* Each segment includes both endpoints, even for the minimum grid. */
-  totnkpts=0;
-  for (i=1; i<=nkpath; i++) totnkpts+=np[i];
-
-}
-
-
-/* rtv_c = S rtv */
-void rtv_c_by_rtv(double ** S) { 
-  double detABC=rtv[1][1]*rtv[2][2]*rtv[3][3]+rtv[2][1]*rtv[3][2]*rtv[1][3]+rtv[3][1]*rtv[1][2]*rtv[2][3]-rtv[3][1]*rtv[2][2]*rtv[1][3]-rtv[1][2]*rtv[2][1]*rtv[3][3]-rtv[1][1]*rtv[3][2]*rtv[2][3];
-  int i,j,k;
-  double** inv = (double**)malloc(sizeof(double*)*4);
-  for (i=0; i<4; i++) inv[i]=(double*)malloc(sizeof(double)*4); 
-  inv[1][1]=(rtv[2][2]*rtv[3][3]-rtv[3][2]*rtv[2][3])/detABC;
-  inv[1][2]=(rtv[1][3]*rtv[3][2]-rtv[3][3]*rtv[1][2])/detABC;
-  inv[1][3]=(rtv[1][2]*rtv[2][3]-rtv[2][2]*rtv[1][3])/detABC;
-  inv[2][1]=(rtv[2][3]*rtv[3][1]-rtv[3][3]*rtv[2][1])/detABC;
-  inv[2][2]=(rtv[1][1]*rtv[3][3]-rtv[3][1]*rtv[1][3])/detABC;
-  inv[2][3]=(rtv[1][3]*rtv[2][1]-rtv[2][3]*rtv[1][1])/detABC;
-  inv[3][1]=(rtv[2][1]*rtv[3][2]-rtv[3][1]*rtv[2][2])/detABC;
-  inv[3][2]=(rtv[1][2]*rtv[3][1]-rtv[3][2]*rtv[1][1])/detABC;
-  inv[3][3]=(rtv[1][1]*rtv[2][2]-rtv[2][1]*rtv[1][2])/detABC;
-  for (i=1; i<=3; i++) for (j=1; j<=3; j++) S[i][j]=0.;
-  for (i=1; i<=3; i++) for (j=1; j<=3; j++) for (k=1; k<=3; k++) S[i][j]+=rtv_c[i][k]*inv[k][j];
-  for (i=0; i<=3; i++) free(inv[i]); free(inv);
-}
-
-
-void set_KGrids() {
-  /* 
-    Set T_kGrids, T_kdis and T_kpath_kdis.
-
-    vec_K = Kgrid * rtv
-          = kgrid * S * rtv
-          = kgrid * rtv_c
-  */
-
-  int i, kloop, kloopi, kloopj;
-  double** frac_rtv_c;
-  double kdis, dis2pk;
-  double* vec_K;
-  double* vec_K2;
-
-  vec_K=(double*)malloc(sizeof(double)*3);
-  vec_K2=(double*)malloc(sizeof(double)*3);
-
-  frac_rtv_c = (double**)malloc(sizeof(double*)*4);
-  for (i=0; i<4; i++) frac_rtv_c[i]=(double*)malloc(sizeof(double)*4); 
-
-  rtv_c_by_rtv(frac_rtv_c); /* S: rtv_c = frac_rtv_c * rtv */
-
-  /* Both the k points and segment endpoints use one-based indices. */
-  const size_t count = (size_t)totnkpts + 1;
-  T_kGrids1 = malloc(count * sizeof(*T_kGrids1));
-  T_kGrids2 = malloc(count * sizeof(*T_kGrids2));
-  T_kGrids3 = malloc(count * sizeof(*T_kGrids3));
-  T_KGrids1 = malloc(count * sizeof(*T_KGrids1));
-  T_KGrids2 = malloc(count * sizeof(*T_KGrids2));
-  T_KGrids3 = malloc(count * sizeof(*T_KGrids3));
-  T_kdis = malloc(count * sizeof(*T_kdis));
-  T_kpath_kdis = malloc(((size_t)nkpath + 1) * sizeof(*T_kpath_kdis));
-
-  kloop = 1;
-  for (kloopi=1; kloopi<=nkpath; kloopi++) {
-    for (kloopj=1; kloopj<=np[kloopi]; kloopj++) {
-      T_kGrids1[kloop] = kpath[kloopi][1][1] + (kloopj-1)*(kpath[kloopi][2][1]-kpath[kloopi][1][1])/(np[kloopi]-1);
-      T_kGrids2[kloop] = kpath[kloopi][1][2] + (kloopj-1)*(kpath[kloopi][2][2]-kpath[kloopi][1][2])/(np[kloopi]-1);
-      T_kGrids3[kloop] = kpath[kloopi][1][3] + (kloopj-1)*(kpath[kloopi][2][3]-kpath[kloopi][1][3])/(np[kloopi]-1);
-      kloop++;
-    }
-  }
-
-  for (kloop=1; kloop<=totnkpts; kloop++){
-    T_KGrids1[kloop] =  T_kGrids1[kloop]*frac_rtv_c[1][1]
-                       +T_kGrids2[kloop]*frac_rtv_c[2][1]
-                       +T_kGrids3[kloop]*frac_rtv_c[3][1];
-    T_KGrids2[kloop] =  T_kGrids1[kloop]*frac_rtv_c[1][2]
-                       +T_kGrids2[kloop]*frac_rtv_c[2][2]
-                       +T_kGrids3[kloop]*frac_rtv_c[3][2];
-    T_KGrids3[kloop] =  T_kGrids1[kloop]*frac_rtv_c[1][3]
-                       +T_kGrids2[kloop]*frac_rtv_c[2][3]
-                       +T_kGrids3[kloop]*frac_rtv_c[3][3];
-  }
-
-  kdis = 0.0;
-  kloop = 1;
-  for (kloopi=1; kloopi<=nkpath; kloopi++) {
-
-    T_kpath_kdis[kloopi][1] = kdis;
-
-    vec_K[0]=T_KGrids1[kloop]*rtv[1][1]+T_KGrids2[kloop]*rtv[2][1]+T_KGrids3[kloop]*rtv[3][1];
-    vec_K[1]=T_KGrids1[kloop]*rtv[1][2]+T_KGrids2[kloop]*rtv[2][2]+T_KGrids3[kloop]*rtv[3][2];
-    vec_K[2]=T_KGrids1[kloop]*rtv[1][3]+T_KGrids2[kloop]*rtv[2][3]+T_KGrids3[kloop]*rtv[3][3];
-    kloop += np[kloopi] - 1;
-
-    vec_K2[0]=T_KGrids1[kloop]*rtv[1][1]+T_KGrids2[kloop]*rtv[2][1]+T_KGrids3[kloop]*rtv[3][1];
-    vec_K2[1]=T_KGrids1[kloop]*rtv[1][2]+T_KGrids2[kloop]*rtv[2][2]+T_KGrids3[kloop]*rtv[3][2];
-    vec_K2[2]=T_KGrids1[kloop]*rtv[1][3]+T_KGrids2[kloop]*rtv[2][3]+T_KGrids3[kloop]*rtv[3][3];
-
-    dis2pk=distwovec(vec_K,vec_K2);
-    kdis+=dis2pk;
-    T_kpath_kdis[kloopi][2] = kdis;
-    kloop++;
-  }
-
-  kdis=0.0;
-  T_kdis[1] = kdis;
-  for (kloop=2; kloop<=totnkpts; kloop++){
-    vec_K[0]=T_KGrids1[kloop-1]*rtv[1][1]+T_KGrids2[kloop-1]*rtv[2][1]+T_KGrids3[kloop-1]*rtv[3][1];
-    vec_K[1]=T_KGrids1[kloop-1]*rtv[1][2]+T_KGrids2[kloop-1]*rtv[2][2]+T_KGrids3[kloop-1]*rtv[3][2];
-    vec_K[2]=T_KGrids1[kloop-1]*rtv[1][3]+T_KGrids2[kloop-1]*rtv[2][3]+T_KGrids3[kloop-1]*rtv[3][3];
-    vec_K2[0]=T_KGrids1[kloop]*rtv[1][1]+T_KGrids2[kloop]*rtv[2][1]+T_KGrids3[kloop]*rtv[3][1];
-    vec_K2[1]=T_KGrids1[kloop]*rtv[1][2]+T_KGrids2[kloop]*rtv[2][2]+T_KGrids3[kloop]*rtv[3][2];
-    vec_K2[2]=T_KGrids1[kloop]*rtv[1][3]+T_KGrids2[kloop]*rtv[2][3]+T_KGrids3[kloop]*rtv[3][3];
-    dis2pk=distwovec(vec_K,vec_K2);
-    kdis+=dis2pk;
-    T_kdis[kloop] = kdis;
-  }
-
-  //kloop = 1;
-  //for (kloopi=1; kloopi<=nkpath; kloopi++) {
-  //  kloop += np[kloopi] - 1;
-  //  printf("kloop, kloopi, T_kpath_kdis, T_kdis = %d %d %f %f\n",kloop, kloopi, T_kpath_kdis[kloopi][2], T_kdis[kloop]);fflush(stdout);
-  //  kloop++;
-  //}
-  //for (kloop=1; kloop<=totnkpts; kloop++){
-  //  printf("kloop, T_kdis = %d %f\n",kloop, T_kdis[kloop]);fflush(stdout);
-  //}
-
-  for (i=0; i<4; i++) free(frac_rtv_c[i]); free(frac_rtv_c);
-
-  free(vec_K);
-  free(vec_K2);
-
-}
-
-
-void free_KGrids() {
-
-  /* k-grid for conceptual cell */
-  free(T_kGrids1);
-  free(T_kGrids2);
-  free(T_kGrids3);
-
-  /* k-grid for supercell */
-  free(T_KGrids1);
-  free(T_KGrids2);
-  free(T_KGrids3);
-
-  /* k-distance for x-axis of the band */
-
-  free(T_kdis);
-
-  free(T_kpath_kdis);
-
-}
-
-void Merge_unfolding_output(const char* file_EV, const int digit, const int numprocs) {
+static void Merge_unfolding_output(const char* file_EV, const int digit, const int numprocs) {
 
   char operate[500],operate1[500],operate2[500];
   int ID,c;
@@ -2965,11 +1975,14 @@ void Merge_unfolding_output(const char* file_EV, const int digit, const int nump
 
 }
 
-void generate_gnuplot_example(const OpenMXIoUnfolding *settings, int SpinP_switch){
+static void generate_gnuplot_example(const OpenMXIoUnfolding *settings,
+                                     const OpenMXUnfoldingPlanView *plan, int SpinP_switch)
+{
 
   char file_EV[YOUSO10];
   FILE *fp_EV0;
-  int kloopi;
+  const OpenMXUnfoldingSegment *segments = plan->segments;
+  const int last = plan->segment_count-1;
 
   /* for gnuplot example */
 
@@ -2978,7 +1991,7 @@ void generate_gnuplot_example(const OpenMXIoUnfolding *settings, int SpinP_switc
   fp_EV0 = fopen(file_EV,"w");
   if (fp_EV0 == NULL) {
     printf("Failure of saving the System.Name.unfold_plotexample file.\n");
-    fclose(fp_EV0);
+    return;
   }
 
   fprintf(fp_EV0,"set yrange [%f:%f]\n",settings->lower_bound*eV2Hartree,settings->upper_bound*eV2Hartree);
@@ -2986,25 +1999,25 @@ void generate_gnuplot_example(const OpenMXIoUnfolding *settings, int SpinP_switc
 
   //printf("UnfoldBand_path_flag = %d\n",UnfoldBand_path_flag);fflush(stdout);
 
-  fprintf(fp_EV0,"set xtics(");
-  fprintf(fp_EV0,"'%s' %f,",kname[1][1],T_kpath_kdis[1][1]); 
-  for (kloopi=1; kloopi<nkpath; kloopi++) {
-    if(strcmp(kname[kloopi+1][1],kname[kloopi][2])==0){
-      fprintf(fp_EV0,"'%s' %f,",kname[kloopi][2],T_kpath_kdis[kloopi][2]); 
-    }
-    else{
-      fprintf(fp_EV0,"'%s/%s' %f,",kname[kloopi+1][1],kname[kloopi][2],T_kpath_kdis[kloopi][2]); 
-    }
+  fprintf(fp_EV0,"set xtics('%s' %f", segments[0].first, segments[0].start);
+  for (int i = 0; i < last; ++i) {
+    if (strcmp(segments[i+1].first, segments[i].last) == 0)
+      fprintf(fp_EV0,",'%s' %f", segments[i].last, segments[i].end);
+    else
+      fprintf(fp_EV0,",'%s/%s' %f", segments[i+1].first, segments[i].last, segments[i].end);
   }
-  fprintf(fp_EV0,"'%s' %f)\n",kname[nkpath][2],T_kpath_kdis[nkpath][2]); 
-
-
-    fprintf(fp_EV0,"set xrange [0:%f]\n",T_kpath_kdis[nkpath][2]);
-    fprintf(fp_EV0,"set arrow nohead from 0,0 to %f,0\n",T_kpath_kdis[nkpath][2]);
-
-  for (kloopi=1; kloopi<nkpath; kloopi++) {
+  if (plan->point_count > 1)
+    fprintf(fp_EV0,",'%s' %f", segments[last].last, segments[last].end);
+  fprintf(fp_EV0,")\n");
+  if (segments[last].end > 0.0)
+    fprintf(fp_EV0,"set xrange [0:%f]\n", segments[last].end);
+  else
+    fprintf(fp_EV0,"set xrange [-0.5:0.5]\n");
+  fprintf(fp_EV0,"set arrow nohead from 0,0 to %f,0\n", segments[last].end);
+  for (int i = 0; i < last; ++i) {
     fprintf(fp_EV0,"set arrow nohead from ");
-    fprintf(fp_EV0,"%f,%f to %f,%f\n",T_kpath_kdis[kloopi][2],settings->lower_bound*eV2Hartree,T_kpath_kdis[kloopi][2],settings->upper_bound*eV2Hartree);
+    fprintf(fp_EV0,"%f,%f to %f,%f\n",segments[i].end,settings->lower_bound*eV2Hartree,
+            segments[i].end,settings->upper_bound*eV2Hartree);
   }
 
   fprintf(fp_EV0,"set style circle radius 0\n");
@@ -3015,7 +2028,7 @@ void generate_gnuplot_example(const OpenMXIoUnfolding *settings, int SpinP_switc
     fprintf(fp_EV0,"plot '%s.unfold_tot' using 1:2:($3)*0.05 notitle with circles lc rgb 'red'\n",filename);
   }
 
-  if (fp_EV0 != NULL) fclose(fp_EV0);
+  fclose(fp_EV0);
 
 }
 
