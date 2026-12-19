@@ -1399,7 +1399,17 @@ and record binary hashes, launch settings, elapsed time, memory usage and
 interruptions. Each input is a separate MPI job invoking its original
 `-runtest*` option; this mode does not measure cache reuse between inputs.
 Add `--together` to execute all selected inputs in one native suite call and
-check cache cleanup between systems; the comparator supports both layouts.
+check cache cleanup between systems. The comparator supports both layouts.
+
+The native `-runtest*` commands publish the `.result` file after the entire
+suite finishes. During the run, `run_gpu_suites.py` reads completed rows from
+`.result.tmp`. If an input, reference, or calculation fails, OpenMX returns
+a nonzero status and keeps the previous report. A hard interruption can
+leave a temporary file. Check that no job is using it before moving it aside.
+
+Use `-maketest*` only when you intend to replace reference data in the
+example directory. For instance, `-maketestCDDF` updates the `.out`,
+`.df_re`, and `.df_im` files for each completed input.
 
 ```sh
 python3 tools/run_gpu_suites.py --binary source/openmx --suite S --ranks 18 \

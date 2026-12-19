@@ -76,6 +76,7 @@
 #endif
 /*  end stat section */
 #include "openmx_common.h"
+#include "openmx_io.h"
 #include "openmx_core_wannier.h"
 #include "openmx_env.h"
 #include "openmx_local_basis.h"
@@ -198,10 +199,6 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
     return 0;
   } 
 
-  /* initialize Runtest_flag */
-
-  Runtest_flag = 0;
-
   /****************************************************
     ./openmx -nt # 
 
@@ -264,117 +261,17 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
     return 0;
   }
 
-  /****************************************************
-    ./openmx -maketest
-
-    making of *.out files in order to check whether 
-    OpenMX normally runs on many platforms or not.
-  ****************************************************/
-
-  if ( strcmp(argv[1],"-maketest")==0){
-    Maketest("S",argc,argv);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -runtest
-
-   check whether OpenMX normally runs on many platforms
-   or not by comparing the stored *.out and generated
-   *.out on your machine.
-  ****************************************************/
-
-  if ( strcmp(argv[1],"-runtest")==0){
-
-    if (64<numprocs){
-      if (myid==Host_ID){
-        printf("The number of MPI processes for runtest is limited to upto 64.\n");  
-      }
-      openmx_core_finish(core);
-      MPI_Finalize();
-      return 0;
+  if (openmx_io_is_example_command(argv[1])) {
+    int result;
+    if (strcmp(argv[1],"-runtest") == 0 && numprocs > 64) {
+      if (myid == Host_ID) fprintf(stderr,"The number of MPI processes for runtest is limited to 64.\n");
+      result = EXIT_FAILURE;
+    } else {
+      result = Runtest(argc,argv,core,mpi_comm_level1,myid,numprocs);
     }
-    
-    Runtest("S",argc,argv,core);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -maketestL
-
-    making of *.out files in order to check whether 
-    OpenMX normally runs for relatively large systems
-    on many platforms or not
-  ****************************************************/
-
-  if ( strcmp(argv[1],"-maketestL")==0){
-    Maketest("L",argc,argv);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -maketestL2
-
-    making of *.out files in order to check whether 
-    OpenMX normally runs for large systems on many 
-    platforms or not
-  ****************************************************/
-
-  if ( strcmp(argv[1],"-maketestL2")==0){
-    Maketest("L2",argc,argv);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -maketestL3
-
-    making of *.out files in order to check whether 
-    OpenMX normally runs for large systems on many 
-    platforms or not
-  ****************************************************/
-
-  if ( strcmp(argv[1],"-maketestL3")==0){
-    Maketest("L3",argc,argv);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -runtestL
-
-   check whether OpenMX normally runs for relatively
-   large systems on many platforms or not by comparing
-   the stored *.out and generated *.out on your machine.
-  ****************************************************/
-
-  if (strcmp(argv[1],"-runtestL")==0){
-    Runtest("L",argc,argv,core);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -runtestL2
-
-   check whether OpenMX normally runs for large systems 
-   on many platforms or not by comparing the stored *.out 
-   and generated *.out on your machine.
-  ****************************************************/
-
-  if (strcmp(argv[1],"-runtestL2")==0){
-    Runtest("L2",argc,argv,core);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -runtestL3
-
-   check whether OpenMX normally runs for small, medium size, 
-   and large systems on many platforms or not by comparing 
-   the stored *.out and generated *.out on your machine.
-  ****************************************************/
-
-  if (strcmp(argv[1],"-runtestL3")==0){
-    Runtest("L3",argc,argv,core);
-    return 0;
+    openmx_core_finish(core);
+    MPI_Finalize();
+    return result;
   }
 
   /*******************************************************
@@ -383,186 +280,6 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
 
   if ( (argc==2 || argc==3) && strcmp(argv[1],"-mltest")==0){
     Memory_Leak_test(argc,argv);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -maketestG
-
-    making of *.out files in order to check whether 
-    OpenMX normally runs for geometry optimization
-    on many platforms or not
-  ****************************************************/
-
-  if ( strcmp(argv[1],"-maketestG")==0){
-    Maketest("G",argc,argv);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -maketestC
-
-    making of *.out files in order to check whether 
-    OpenMX normally runs for geometry optimization
-    on many platforms or not
-  ****************************************************/
-
-  if ( strcmp(argv[1],"-maketestC")==0){
-    Maketest("C",argc,argv);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -runtestG
-
-   check whether OpenMX normally runs for geometry 
-   optimization on many platforms or not by comparing
-   the stored *.out and generated *.out on your machine.
-  ****************************************************/
-
-  if (strcmp(argv[1],"-runtestG")==0){
-    Runtest("G",argc,argv,core);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -runtestC
-
-   check whether OpenMX normally runs for simultaneous 
-   optimization for cell and geometry on many platforms 
-   or not by comparing the stored *.out and generated
-   *.out on your machine.
-  ****************************************************/
-
-  if (strcmp(argv[1],"-runtestC")==0){
-    Runtest("C",argc,argv,core);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -maketestCWF
-
-    making of *.out files in order to check whether 
-    OpenMX normally runs for generation of closest 
-    Wannier Functions (CWFs) on many platforms or not
-  ****************************************************/
-
-  if ( strcmp(argv[1],"-maketestCWF")==0){
-    Maketest("CWF",argc,argv);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -runtestCWF
-
-   check whether OpenMX normally runs for generating 
-   closest Wannier functions on many platforms or not 
-   by comparing the stored *.out and generated *.out 
-   on your machine.
-  ****************************************************/
-
-  if (strcmp(argv[1],"-runtestCWF")==0){
-    Runtest("CWF",argc,argv,core);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -maketestWF
-
-    making of *.out files in order to check whether 
-    OpenMX normally runs for generation of Wannier 
-    functions on many platforms or not
-  ****************************************************/
-
-  if ( strcmp(argv[1],"-maketestWF")==0){
-    Maketest("WF",argc,argv);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -runtestWF
-
-   check whether OpenMX normally runs for generating 
-   Wannier functions on many platforms or not by comparing
-   the stored *.out and generated *.out on your machine.
-  ****************************************************/
-
-  if (strcmp(argv[1],"-runtestWF")==0){
-    Runtest("WF",argc,argv,core);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -maketestNEGF
-
-    making of *.out files in order to check whether 
-    OpenMX normally runs for NEGF calculations 
-    on many platforms or not
-  ****************************************************/
-
-  if ( strcmp(argv[1],"-maketestNEGF")==0){
-    Maketest("NEGF",argc,argv);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -runtestNEGF
-
-    check whether OpenMX normally runs for NEGF calculations 
-    on many platforms or not
-  ****************************************************/
-
-  if (strcmp(argv[1],"-runtestNEGF")==0){
-    Runtest("NEGF",argc,argv,core);
-    return 0;
-  }
-
-  /********************************************************************
-   ./openmx -maketestCDDF
-
-    making of *.df_re and *.df_im files in order to check whether
-    OpenMX normally runs for CDDF calculations on many platforms or not
-  *********************************************************************/
-
-  if ( strcmp(argv[1],"-maketestCDDF")==0){
-    Maketest("CDDF",argc,argv);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -runtestCDDF
-
-    check whether OpenMX normally runs for CDDF calculations 
-    on many platforms or not
-  ****************************************************/
-
-  if (strcmp(argv[1],"-runtestCDDF")==0){
-    Runtest("CDDF",argc,argv,core);
-    return 0;
-  }
-
-  /********************************************************************
-   ./openmx -maketestDCLNO
-
-    making of *.out files in order to check whether 
-    OpenMX normally runs for DC-LNO calculations
-    on many platforms or not
-  *********************************************************************/
-
-  if ( strcmp(argv[1],"-maketestDCLNO")==0){
-    Maketest("DCLNO",argc,argv);
-    return 0;
-  }
-
-  /****************************************************
-   ./openmx -runtestDCLNO
-
-   check whether OpenMX normally runs for DCLNO calculations 
-   on many platforms or not
-  ****************************************************/
-
-  if (strcmp(argv[1],"-runtestDCLNO")==0){
-    Runtest("DCLNO",argc,argv,core);
     return 0;
   }
 

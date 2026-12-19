@@ -2,16 +2,16 @@
 "scope": "global-state usage of the C translation units of the HIP build",
 "revision": "?",
 "summary": {
-"translation units analysed": 295,
+"translation units analysed": 294,
 "translation units not analysed": 0,
-"functions": 4262,
-"common-header objects (defined in openmx_globals.c)": 649,
-"common-header objects referenced by some function": 639,
-"common-header objects written by some function (direct or through)": 510,
-"function-object edges (common header)": 11305,
+"functions": 4260,
+"common-header objects (defined in openmx_globals.c)": 648,
+"common-header objects referenced by some function": 638,
+"common-header objects written by some function (direct or through)": 509,
+"function-object edges (common header)": 11300,
 "objects with external linkage defined outside openmx_globals.c": 180,
 "file-scope statics": 298,
-"function-local statics": 132,
+"function-local statics": 125,
 "environment variables (names read, every unit)": 293,
 "functions calling getenv directly (outside openmx_env.c)": 0,
 "environment names missing from the registry": 0,
@@ -19,7 +19,7 @@
 "non-C identifiers matching common globals": 2
 },
 "classes": {
-"shared-mutable": 126,
+"shared-mutable": 125,
 "single-writer:openmx.c": 8,
 "allocated-array/contents-fixed": 216,
 "allocated-array/contents-mutable": 68,
@@ -6056,7 +6056,6 @@
 "MD_pac@source/MD_pac.c->M2G",
 "MD_pac@source/MD_pac.c->MD_switch",
 "MD_pac@source/MD_pac.c->Matomnum",
-"MD_pac@source/MD_pac.c->Runtest_flag",
 "MD_pac@source/MD_pac.c->atom_Fixed_XYZ",
 "MD_pac@source/MD_pac.c->atomnum",
 "MD_pac@source/MD_pac.c->filename",
@@ -6199,7 +6198,6 @@
 "Make_XYZ_File@source/neb.c->MPI_COMM_WORLD1",
 "Make_XYZ_File@source/neb.c->NEB_Num_Images",
 "Make_XYZ_File@source/neb.c->atomnum",
-"Maketest@source/Maketest.c->mpi_comm_level1",
 "Matrix_Band_LNO@source/Matrix_Band_LNO.c->FNAN",
 "Matrix_Band_LNO@source/Matrix_Band_LNO.c->G2ID",
 "Matrix_Band_LNO@source/Matrix_Band_LNO.c->LNO_Num",
@@ -7496,8 +7494,6 @@
 "RestartFiles4GeoOpt@source/MD_pac.c->filename",
 "RestartFiles4GeoOpt@source/MD_pac.c->filepath",
 "RestartFiles4GeoOpt@source/MD_pac.c->mpi_comm_level1",
-"Runtest@source/Runtest.c->Runtest_flag",
-"Runtest@source/Runtest.c->mpi_comm_level1",
 "SCF2File@source/SCF2File.c->FNAN",
 "SCF2File@source/SCF2File.c->M2G",
 "SCF2File@source/SCF2File.c->Matomnum",
@@ -11222,7 +11218,6 @@
 "run_openmx@source/openmx.c->Num_Procs",
 "run_openmx@source/openmx.c->Orbs_Grid",
 "run_openmx@source/openmx.c->Right_tv",
-"run_openmx@source/openmx.c->Runtest_flag",
 "run_openmx@source/openmx.c->ScaleSize",
 "run_openmx@source/openmx.c->Solver",
 "run_openmx@source/openmx.c->SpinP_switch",
@@ -13616,55 +13611,6 @@
 "function": "LU_Zinverse_Ozaki",
 "variable": "y",
 "type": "ptr null",
-"const": false
-},
-{
-"unit": "source/Maketest.c",
-"function": "Maketest",
-"variable": "Num_DatFiles",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/Maketest.c",
-"function": "Maketest",
-"variable": "fname0",
-"type": "[500 x i8] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/Maketest.c",
-"function": "Maketest",
-"variable": "fname1",
-"type": "[500 x i8] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/Maketest.c",
-"function": "Maketest",
-"variable": "fname_dat",
-"type": "[500 x i8] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/Maketest.c",
-"function": "Maketest",
-"variable": "fname_dat2",
-"type": "[500 x i8] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/Maketest.c",
-"function": "Maketest",
-"variable": "i",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/Maketest.c",
-"function": "Maketest",
-"variable": "operate",
-"type": "[800 x i8] zeroinitializer",
 "const": false
 },
 {

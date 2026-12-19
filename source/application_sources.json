@@ -195,7 +195,6 @@
     "Set_Allocate_Atom2CPU.c",
     "Cutoff.c",
     "Generating_MP_Special_Kpt.c",
-    "Maketest.c",
     "Runtest.c",
     "Memory_Leak_test.c",
     "Force_test.c",

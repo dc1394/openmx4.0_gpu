@@ -214,7 +214,6 @@ int NN_B_AB2CA_S = {0},NN_B_AB2CA_R = {0},NN_B_CA2CB_S = {0},NN_B_CA2CB_R = {0};
 int NN_A2B_S = {0},NN_A2B_R = {0},NN_B2C_S = {0},NN_B2C_R = {0},NN_B2D_S = {0},NN_B2D_R = {0};
 int List_YOUSO[NYOUSO] = {0};
 int TCpyCell = {0},CpyCell = {0};
-int Runtest_flag = {0};
 int level_stdout = {0},level_fileout = {0},HS_fileout = {0};
 int memoryusage_fileout = {0},monitoring_memory_usage = {0};
 int Cnt_switch = {0},RCnt_switch = {0},SICnt_switch = {0},ACnt_switch = {0},SCnt_switch = {0};

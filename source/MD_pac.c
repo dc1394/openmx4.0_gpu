@@ -195,10 +195,8 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
 
   /* making of an input file with the final structure */
 
-  if (Runtest_flag==0){
-
-    Make_InputFile_with_FinalCoord(dynamics, fname_input,step);
-  }
+  /* Comparison runs leave their reference inputs untouched. */
+  if (fname_input) Make_InputFile_with_FinalCoord(dynamics,fname_input,step);
 
   /*********************************************** 
     save restart files for geometry optimization

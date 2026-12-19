@@ -15,639 +15,89 @@
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
-#include <time.h>
-/*  stat section */
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <dirent.h>
-/*  end stat section */
 #include "openmx_common.h"
 #include "openmx_core_wannier.h"
 #include "openmx_local_basis.h"
 #include "openmx_electronic.h"
 #include "openmx_atomic.h"
-#include "Inputtools.h"
+#include "openmx_io.h"
 #include "mpi.h"
 #include "tran_prototypes.h"
 #include "tran_variables.h"
 
 
-int run_main(int argc, char *argv[], int numprocs0, int myid0);
-static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid0,
-                                 OpenMXCoreContext *core);
-int stringcomp( const void *a, const void *b);
+typedef struct {
+  OpenMXCoreContext *core;
+  MPI_Comm comm;
+  int rank, ranks, argc;
+  char **argv;
+} ExampleDriver;
 
-static int has_dat_suffix(const char *name)
+static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid0,
+                                 OpenMXCoreContext *core, int generate);
+
+/* The host issues one [path length, generate] command for each calculation.
+   A zero length carries the final exit status, including any I/O failure
+   before the first calculation or after the last one. */
+static int calculate(ExampleDriver *driver, char path[YOUSO10], const int command[2])
 {
-  size_t len = strlen(name);
-  return (4<=len && strcmp(name + len - 4, ".dat")==0);
+  MPI_Bcast(path,command[0],MPI_CHAR,Host_ID,driver->comm);
+  char *option = driver->argv[1];
+  driver->argv[1] = path;
+  int ok = run_main_with_context(driver->argc,driver->argv,driver->ranks,driver->rank,
+                                 driver->core,command[1]) == EXIT_SUCCESS;
+  driver->argv[1] = option;
+  MPI_Allreduce(MPI_IN_PLACE,&ok,1,MPI_INT,MPI_MIN,driver->comm);
+  return ok;
 }
 
+static int run_example(void *user, const char *input, int generate)
+{
+  ExampleDriver *driver = user;
+  char path[YOUSO10];
+  const size_t bytes = strlen(input)+1;
+  if (bytes > sizeof(path)) return 0;
+  memcpy(path,input,bytes);
+  int command[2] = {(int)bytes,generate};
+  MPI_Bcast(command,2,MPI_INT,Host_ID,driver->comm);
+  return calculate(driver,path,command);
+}
 
-typedef struct {
-  char fn[YOUSO10];
-} fname_type;
-
- 
-
-void Runtest(char *mode, int argc, char *argv[], OpenMXCoreContext *core)
-{ 
-  FILE *fp,*fp0,*fp1,*fp2,*fp3;
-  int Num_DatFiles,i,j,k,fp_OK;
-  int Num_Atoms;
-  int NGrid1_1,NGrid1_2,NGrid1_3;
-  int NGrid2_1,NGrid2_2,NGrid2_3;
-  double Utot1,Utot2,dU,dF;
-  double Spread1,Spread2;
-  double Omega1,Omega2;
-  double DM_func1,DM_func2;
-  /*S Mitsuaki Kawamura*/
-  double AveCurrent1, AveCurrent2, EigenChannel1, EigenChannel2;
-  /*E Mitsuaki Kawamura*/
-  double gx,gy,gz,fx,fy,fz;
-  double sum1,sum2;
-  double time1,TotalTime;
-  char fname[YOUSO10];
-  char fname0[YOUSO10];
-  char fname1[YOUSO10];
-  char fname2[YOUSO10];
-  char fname_dat[YOUSO10];
-  char fname_dat2[YOUSO10];
-  char fname_out1[2*YOUSO10+16];
-  char fname_out2[2*YOUSO10+16];
-  char fname_re1[2*YOUSO10+16];
-  char fname_re2[2*YOUSO10+16];
-  char fname_im1[2*YOUSO10+16];
-  char fname_im2[2*YOUSO10+16];
-  char ftmp[YOUSO10];
-  fname_type *fndat;
-  char operate[800];
-  int numprocs,myid;
-
-  char *dir;
-  char *input_dir;
-  char *output_file;
-  DIR *dp;
-  struct dirent *entry;
-
-  MPI_Request request;
-  MPI_Status  status;
-
-  /* set up MPI */
-
-  MPI_Comm_size(mpi_comm_level1, &numprocs);
-  MPI_Comm_rank(mpi_comm_level1, &myid);
-
-  if (strcasecmp(mode,"S")==0){  
-    input_dir = "input_example";
-    output_file = "runtest.result";
-  }
-  else if (strcasecmp(mode,"L")==0){  
-    input_dir = "large_example";
-    output_file = "runtestL.result";
-  }
-  else if (strcasecmp(mode,"L2")==0){  
-    input_dir = "large2_example";
-    output_file = "runtestL2.result";
-  }
-  else if (strcasecmp(mode,"L3")==0){  
-    input_dir = "large3_example";
-    output_file = "runtestL3.result";
-  }
-  else if (strcasecmp(mode,"G")==0){  
-    input_dir = "geoopt_example";
-    output_file = "runtestG.result";
-  }
-  else if (strcasecmp(mode,"C")==0){
-    input_dir = "cellopt_example";
-    output_file = "runtestC.result";
-  }
-  else if (strcasecmp(mode,"CWF")==0){  
-    input_dir = "cwf_example";
-    output_file = "runtestCWF.result";
-  }
-  else if (strcasecmp(mode,"WF")==0){  
-    input_dir = "wf_example";
-    output_file = "runtestWF.result";
-  }
-  else if (strcasecmp(mode,"NEGF")==0){  
-    input_dir = "negf_example";
-    output_file = "runtestNEGF.result";
-  }
-  else if (strcasecmp(mode,"CDDF")==0){  
-    input_dir = "cddf_example";
-    output_file = "runtestCDDF.result";
-  }
-  else if (strcasecmp(mode,"DCLNO")==0){  
-    input_dir = "dclno_example";
-    output_file = "runtestDCLNO.result";
-  }
-
-  /* set Runtest_flag */
-
-  Runtest_flag = 1;
-
-  /* initialize TotalTime */
-
-  TotalTime = 0.0;
-
-  /* print the header */
-
-  if (myid==Host_ID){
-
-    printf("\n*******************************************************\n");  fflush(stdout);
-    printf("*******************************************************\n");    fflush(stdout);
-    printf(" Welcome to OpenMX   Ver. %s                           \n",openmx_core_version()); fflush(stdout);
-    printf(" Copyright (C), 2002-2026, T. Ozaki                    \n");    fflush(stdout);
-    printf(" OpenMX comes with ABSOLUTELY NO WARRANTY.             \n");    fflush(stdout);
-    printf(" This is free software, and you are welcome to         \n");    fflush(stdout);
-    printf(" redistribute it under the constitution of the GNU-GPL.\n");    fflush(stdout);
-    printf("*******************************************************\n");    fflush(stdout);
-    printf("*******************************************************\n\n\n");fflush(stdout);  
-
-    printf("\n");
-    printf(" OpenMX is now in the mode to check whether OpenMX runs normally\n"); fflush(stdout);
-    printf(" on your machine or not by comparing reference and generated files.\n");        fflush(stdout);
-    printf("\n");fflush(stdout);
-
-    /* set dir */
-
-    dir = input_dir;
-
-    /* count the number of dat files */
-
-    if(( dp = opendir(dir) ) == NULL ){
-      printf("could not find the directory '%s'\n",input_dir);
-      openmx_core_finish(core);
-      MPI_Finalize();
-      return;
-    }
-
-    Num_DatFiles = 0;
-    while((entry = readdir(dp)) != NULL){
-
-      if ( has_dat_suffix(entry->d_name) ){
-
-        Num_DatFiles++;
-      }
-    }
-    closedir(dp);
-
-    fndat = (fname_type*)malloc(sizeof(fname_type)*Num_DatFiles);
-
-    /* store the name of dat files */
-
-    if(( dp = opendir(dir) ) == NULL ){
-      printf("could not find the directory '%s'\n",input_dir);
-      openmx_core_finish(core);
-      MPI_Finalize();
-      return;
-    }
-
-    Num_DatFiles = 0;
-    while((entry = readdir(dp)) != NULL){
-
-      if ( has_dat_suffix(entry->d_name) ){
-
-        sprintf(fndat[Num_DatFiles].fn,"%s/%s",input_dir,entry->d_name);  
-        Num_DatFiles++;
-      }
-    }
-    closedir(dp);
-
-    /* sorting fndat */
-
-    qsort(fndat, Num_DatFiles, sizeof(fname_type), stringcomp);  
-
-    /*
-    for (i=0; i<Num_DatFiles; i++){
-      printf("i=%2d %s\n",i,fndat[i].fn);
-    } 
-    */
-
-  } /* if (myid==Host_ID) */
-
-  sprintf(fname2,"%s",output_file);
-
-  if (myid==Host_ID){
-    fp = fopen(fname2, "r");   
-    if (fp!=NULL){
-      fclose(fp); 
-      sprintf(operate,"%s",fname2);
-      remove(operate);
+int Runtest(int argc, char *argv[], OpenMXCoreContext *core, MPI_Comm comm, int rank, int ranks)
+{
+  ExampleDriver driver = {core,comm,rank,ranks,argc,argv};
+  int command[2];
+  if (rank == Host_ID) {
+    char error[1024];
+    const int ok = openmx_io_run_examples(argv[1],run_example,&driver,stdout,error,sizeof(error));
+    if (!ok) fprintf(stderr,"OpenMX %s: %s\n",argv[1],error);
+    command[0] = 0;
+    command[1] = ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    MPI_Bcast(command,2,MPI_INT,Host_ID,comm);
+  } else {
+    char path[YOUSO10];
+    for (;;) {
+      MPI_Bcast(command,2,MPI_INT,Host_ID,comm);
+      if (!command[0]) break;
+      calculate(&driver,path,command);
     }
   }
-
-  if (myid==Host_ID){
-    printf(" %2d dat files are found in the directory '%s'.\n\n\n",Num_DatFiles,input_dir);
-  }
-
-  MPI_Bcast(&Num_DatFiles, 1, MPI_INT, Host_ID, mpi_comm_level1);
-
-  if (strcasecmp(mode,"CDDF")!=0){
-
-    /***********************************************************
-                 start calculations for !CDDF
-    ***********************************************************/
-
-    for (i=0; i<Num_DatFiles; i++){
-
-      if (myid==Host_ID){
-	sprintf(fname_dat,"%s",fndat[i].fn);
-      }  
-
-      MPI_Bcast(&fname_dat, YOUSO10, MPI_CHAR, Host_ID, mpi_comm_level1);
-
-      if (myid==Host_ID){
-	input_open(fname_dat);
-	input_string_n("System.Name",fname_dat2,sizeof(fname_dat2),"default");
-	input_close();
-	sprintf(fname_out1,"%s.out",fname_dat2);
-	remove(fname_out1);
-      }
-      MPI_Barrier(mpi_comm_level1);
-
-      /* run openmx */
-
-      argv[1] = fname_dat;
-      run_main_with_context(argc, argv, numprocs, myid, core);
-
-      /***********************************************************
-          comparison between two files and save the result               
-      ***********************************************************/
-
-      if (myid==Host_ID){
-
-	input_open(fname_dat);
-	input_string_n("System.Name",fname_dat2,sizeof(fname_dat2),"default");
-	input_close();
-
-	sprintf(fname_out1,"%s.out",fname_dat2);
-	sprintf(fname_out2,"%s/%s.out",input_dir,fname_dat2);
-
-	/* generated file */
-
-	input_open(fname_out1);
-	input_double("Utot.",&Utot1,(double)0.0);
-
-	/* for closest Wannier functions */
-	if (strcasecmp(mode,"CWF")==0){  
-	  input_double("DM_func.",&DM_func1,(double)0.0);
-	}
-	/* for Wannier functions */
-	if (strcasecmp(mode,"WF")==0){  
-	  input_double("Sum.of.Spreads.",&Spread1,(double)0.0);
-	  input_double("Total.Omega.=",&Omega1,(double)0.0);
-	}
-	/*S MitsuakiKAWAMURA*/
-	else if (strcasecmp(mode, "NEGF") == 0) {
-	  input_double("Sum.Eigentrans.k0.E0.S0", &EigenChannel1, (double)0.0);
-	  input_double("Max.Currentdensity", &AveCurrent1, (double)0.0);
-	}
-	/*E MitsuakiKAWAMURA*/
-
-	input_int("Num.Grid1.",&NGrid1_1,(int)0);
-	input_int("Num.Grid2.",&NGrid1_2,(int)0);
-	input_int("Num.Grid3.",&NGrid1_3,(int)0);
-
-	input_double("Elapsed.Time.",&time1,(double)0.0);
-
-	TotalTime += time1;
-
-	if ( (fp3=input_find("<coordinates.forces")) != NULL ) {
-          
-	  fscanf(fp3,"%d",&Num_Atoms);
-
-	  sum1 = 0.0;
-	  for (j=1; j<=Num_Atoms; j++){  
-	    fscanf(fp3,"%d %s %lf %lf %lf %lf %lf %lf",
-		   &k,ftmp,&gx,&gy,&gz,&fx,&fy,&fz);
-	    sum1 += fx + fy + fz;
-	  }
-
-	  if ( ! input_last("coordinates.forces>") ) {
-	    printf("Format error for coordinates.forces\n");
-	  }
-	}
-	else {
-	  sum1 = 1000.0;
-	}
-
-	input_close();
-
-	/* stored file */
-
-	input_open(fname_out2);
-
-	/* Utot */
-
-	input_double("Utot.",&Utot2,(double)0.0);
-
-	/* for closest Wannier functions */
-	if (strcasecmp(mode,"CWF")==0){  
-	  input_double("DM_func.",&DM_func2,(double)0.0);
-	}
-	/* for Wannier functions */
-	else if (strcasecmp(mode,"WF")==0){  
-	  input_double("Sum.of.Spreads.",&Spread2,(double)0.0);
-	  input_double("Total.Omega.=",&Omega2,(double)0.0);
-	}
-	/*S MitsuakiKAWAMURA*/
-	else if (strcasecmp(mode, "NEGF") == 0) {
-	  input_double("Sum.Eigentrans.k0.E0.S0", &EigenChannel2, (double)0.0);
-	  input_double("Max.Currentdensity", &AveCurrent2, (double)0.0);
-	}
-	/*E MitsuakiKAWAMURA*/
-
-	/* grids */
-
-	input_int("Num.Grid1.",&NGrid2_1,(int)0);
-	input_int("Num.Grid2.",&NGrid2_2,(int)0);
-	input_int("Num.Grid3.",&NGrid2_3,(int)0);
-
-	/* coordinates and forces */
-
-	if ( (fp3=input_find("<coordinates.forces")) != NULL ) {
-          
-	  fscanf(fp3,"%d",&Num_Atoms);
-
-	  sum2 = 0.0;
-	  for (j=1; j<=Num_Atoms; j++){  
-	    fscanf(fp3,"%d %s %lf %lf %lf %lf %lf %lf",
-		   &k,ftmp,&gx,&gy,&gz,&fx,&fy,&fz);
-	    sum2 += fx + fy + fz;
-	  }
-
-	  if ( ! input_last("coordinates.forces>") ) {
-	    /* format error */
-	    printf("Format error for coordinates.forces\n");
-	  }
-	}
-	else {
-	  sum2 = 100.0;
-	}
-
-	input_close();
-
-	dU = fabs(Utot1 - Utot2);
-	dF = fabs(sum1 - sum2);
-
-	/* write the result to a file, runtest.result */
-
-	if ( (fp2 = fopen(fname2,"a")) != NULL ){
-
-	  if (  (NGrid1_1!=NGrid2_1)
-		|| (NGrid1_2!=NGrid2_2)
-		|| (NGrid1_3!=NGrid2_3) )
-	    {
-	      fprintf(fp2,"  Invalid comparison due to the different number of grids.\n");
-	      fprintf(fp2,"  You may use a different radix for FFT.\n");
-	    }
-
-          /* CWF */
-	  if (strcasecmp(mode,"CWF")==0){  
-	    fprintf(fp2,"%4d  %-32.30s Elapsed time(s)=%8.2f  diff DM_func=%15.12f\n",
-		    i+1,fname_dat,time1,fabs(DM_func1-DM_func2));
-	  }
-          /* WF */
-	  else if (strcasecmp(mode,"WF")==0){  
-	    fprintf(fp2,"%4d  %-32.30s Elapsed time(s)=%8.2f  diff spread=%15.12f  diff Omega=%15.12f\n",
-		    i+1,fname_dat,time1,fabs(Spread1-Spread2),fabs(Omega1-Omega2));
-	  }
-	  /*S MitsuakiKAWAMURA*/
-	  else if(strcasecmp(mode, "NEGF") == 0){
-
-	    fprintf(fp2, "%4d  %-32.30s Elapsed time(s)=%8.2f  diff Utot=%15.12f  diff Force=%15.12f\n",
-		    i + 1, fname_dat, time1, dU, dF);
-	    fprintf(fp2, "                                       diff EigenChannel=%15.12f  diff CurrentDensity=%15.12f\n",
-		    fabs(EigenChannel1 - EigenChannel2), fabs(AveCurrent1 - AveCurrent2));
-	  }
-	  /*E MitsuakiKAWAMURA*/
-	  else{
-
-	    fprintf(fp2,"%4d  %-32.30s Elapsed time(s)=%8.2f  diff Utot=%15.12f  diff Force=%15.12f\n",
-		    i+1,fname_dat,time1,dU,dF);
-	  }
-
-	  if (i==(Num_DatFiles-1)){
-	    fprintf(fp2,"\n\nTotal elapsed time (s) %11.2f\n",TotalTime);
-	  }
-
-	  fclose(fp2);
-	}
-      }
-    }
-
-  }
-
-  else {
-
-    /***********************************************************
-                 start calculations for CDDF
-    ***********************************************************/
-
-    for (i=0; i<Num_DatFiles; i++){
-
-      if (myid==Host_ID){
-	sprintf(fname_dat,"%s",fndat[i].fn);
-      }  
-
-      MPI_Bcast(&fname_dat, YOUSO10, MPI_CHAR, Host_ID, mpi_comm_level1);
-
-      /* run openmx */
-
-      argv[1] = fname_dat;
-      run_main_with_context(argc, argv, numprocs, myid, core);
-
-      /***********************************************************
-          comparison between two files and save the result               
-      ***********************************************************/
-
-      if (myid==Host_ID){
-
-	input_open(fname_dat);
-	input_string_n("System.Name",fname_dat2,sizeof(fname_dat2),"default");
-	input_close();
-
-	sprintf(fname_re1,"./%s.df_re",fname_dat2);
-	sprintf(fname_re2,"./%s/%s.df_re",input_dir,fname_dat2);
-	sprintf(fname_im1,"./%s.df_im",fname_dat2);
-	sprintf(fname_im2,"./%s/%s.df_im",input_dir,fname_dat2);
-
-	FILE *fp_cddf1,*fp_cddf2; 
-	int po,num;
-	double tmp1,tmp2;
-	double abst_sum_re;
-	double abst_sum_im;
-	char readline[1000]; 
-
-	/* compare two df_re files */
-
-	po = 0;
-	if ( (fp_cddf1=fopen(fname_re1,"r"))!=NULL ) {
-	  if ( (fp_cddf2=fopen(fname_re2,"r"))!=NULL ) {
-
-	    fgets(readline, 1000, fp_cddf1);
-	    fgets(readline, 1000, fp_cddf1);
-	    fgets(readline, 1000, fp_cddf1);
-	    fgets(readline, 1000, fp_cddf2);
-	    fgets(readline, 1000, fp_cddf2);
-	    fgets(readline, 1000, fp_cddf2);
-
-	    abst_sum_re = 0.0;
-	    num = 0;
-
-	    do {
-
-	      if (fscanf(fp_cddf1,"%lf",&tmp1)==EOF) po = 1;
-	      if (fscanf(fp_cddf2,"%lf",&tmp2)==EOF) po = 1;
-
-	      abst_sum_re += fabs(tmp1-tmp2);
-
-	      if (po==0){
-		num++;
-	      }
-
-	    } while (po==0);
-
-	    fclose(fp_cddf2);
-	  }
-	  else{
-	    printf("error #2 in reading %s\n",fname_out2); 
-	  }
-
-	  fclose(fp_cddf1);
-	}
-	else{
-	  printf("error #1 in reading %s\n",fname_out1); 
-	}
-
-	/* compare two df_im files */
-
-	po = 0;
-	if ( (fp_cddf1=fopen(fname_im1,"r"))!=NULL ) {
-	  if ( (fp_cddf2=fopen(fname_im2,"r"))!=NULL ) {
-
-	    fgets(readline, 1000, fp_cddf1);
-	    fgets(readline, 1000, fp_cddf1);
-	    fgets(readline, 1000, fp_cddf1);
-	    fgets(readline, 1000, fp_cddf2);
-	    fgets(readline, 1000, fp_cddf2);
-	    fgets(readline, 1000, fp_cddf2);
-
-	    abst_sum_im = 0.0;
-	    num = 0;
-
-	    do {
-
-	      if (fscanf(fp_cddf1,"%lf",&tmp1)==EOF) po = 1;
-	      if (fscanf(fp_cddf2,"%lf",&tmp2)==EOF) po = 1;
-
-	      abst_sum_im += fabs(tmp1-tmp2);
-
-	      if (po==0){
-		num++;
-	      }
-
-	    } while (po==0);
-
-	    fclose(fp_cddf2);
-	  }
-	  else{
-	    printf("error #2 in reading %s\n",fname_out2); 
-	  }
-
-	  fclose(fp_cddf1);
-	}
-	else{
-	  printf("error #1 in reading %s\n",fname_out1); 
-	}
-
-	/* compare two out files */
-
-	sprintf(fname_out1,"%s.out",fname_dat2);
-	sprintf(fname_out2,"%s/%s.out",input_dir,fname_dat2);
-
-	input_open(fname_out1);
-	input_double("Elapsed.Time.",&time1,(double)0.0);
-        double maximum_ev, minimum_ev;
-        input_double("CDDF.maximum_energy",&maximum_ev,(double)10.0); /* default: 10.0 eV */
-        input_double("CDDF.minimum_energy",&minimum_ev,(double) 0.0); /* default: 0.0 eV */
-	input_close();
-
-	/* write the result to a file, runtest.result */
-
-	if ( (fp2 = fopen(fname2,"a")) != NULL ){
-
-          abst_sum_re = abst_sum_re/(10.0*(maximum_ev-minimum_ev));
-          abst_sum_im = abst_sum_im/(10.0*(maximum_ev-minimum_ev));
-
-	  fprintf(fp2,"%4d  %-42.40s Elapsed time(s)=%8.2f  diff Real=%15.12f  diff Imag=%15.12f\n",
-		  i+1,fname_dat,time1,abst_sum_re,abst_sum_im);
-
-	  fclose(fp2);
-	}
-
-      } /* if (myid==Host_ID) */
-
-    }
-  }
-
-  /* tell us the end of calculation */
-  if (myid==Host_ID){
-    printf("\n\n\n\n");
-    printf("The comparison can be found in a file '%s'.\n\n\n",output_file);
-  }
-
-  if (myid==Host_ID){
-    free(fndat);
-  }
-
 #ifdef LEAK_DETECT
   leak_detect_check();
 #endif
-
-  MPI_Barrier(mpi_comm_level1);
-  openmx_core_finish(core);
-  MPI_Finalize();
-  return;
-}
-
-
-
-int stringcomp( const void *a, const void *b)
-{
-  return strcmp( (char*)a, (char*)b);
-}
-
-
-
-int run_main(int argc, char *argv[], int numprocs0, int myid0)
-{
-  return run_main_with_context(argc,argv,numprocs0,myid0,NULL);
+  return command[1];
 }
 
 static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid0,
-                                 OpenMXCoreContext *core)
+                                 OpenMXCoreContext *core, int generate)
 {
   OpenMXLocalBasisViews local_basis_storage;
 
   OpenMXElectronicViews electronic_storage;
 
-  int MD_iter,i,j,po,ip;
-  char fileE[YOUSO10] = ".ene"; 
-  char fileDRC[YOUSO10] = ".md";
-  char fileMemory[YOUSO10]; 
-  char fileRestart[YOUSO10];
-  char operate[200];
+  int MD_iter,i;
+  char fileMemory[2*YOUSO10+32];
   double TStime,TEtime;
-
-  /* for idle CPUs */
-  int tag;
-  int complete;
-  MPI_Request request;
-  MPI_Status  status;
 
 #ifdef LEAK_DETECT
   leak_detect_init();
@@ -658,10 +108,19 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
   dtime(&TStime);
 
   /* allocation of CompTime */
-  CompTime = (double**)malloc(sizeof(double*)*numprocs0); 
-  for (i=0; i<numprocs0; i++){
-    CompTime[i] = (double*)malloc(sizeof(double)*30); 
-    for (j=0; j<30; j++) CompTime[i][j] = 0.0;
+  CompTime = calloc((size_t)numprocs0,sizeof(*CompTime));
+  int allocated = CompTime != NULL;
+  for (i=0; allocated && i<numprocs0; ++i) {
+    CompTime[i] = calloc(30,sizeof(**CompTime));
+    allocated = CompTime[i] != NULL;
+  }
+  MPI_Allreduce(MPI_IN_PLACE,&allocated,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+  if (!allocated) {
+    if (CompTime) for (i=0; i<numprocs0; ++i) free(CompTime[i]);
+    free(CompTime);
+    CompTime = NULL;
+    if (myid0 == Host_ID) fprintf(stderr,"Cannot allocate example timers.\n");
+    return EXIT_FAILURE;
   }
 
   if (myid0==Host_ID){  
@@ -688,6 +147,9 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
   CompTime[myid0][1] = readfile(argv,core);
   if (CompTime[myid0][1]<0) {
     if (myid0==Host_ID) fprintf(stderr,"Failed to read input file %s.\n",argv[1]);
+    for (i=0; i<numprocs0; ++i) free(CompTime[i]);
+    free(CompTime);
+    CompTime = NULL;
     return EXIT_FAILURE;
   }
   const OpenMXAtomicViews atomic_views=OpenMX_AtomicTables(core);
@@ -696,7 +158,7 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
 
   /* initialize PrintMemory routine */
 
-  sprintf(fileMemory,"%s%s.memory%i",filepath,filename,myid0);
+  snprintf(fileMemory,sizeof(fileMemory),"%s%s.memory%i",filepath,filename,myid0);
   PrintMemory(fileMemory,0,"init"); 
   PrintMemory_Fix();
  
@@ -729,9 +191,6 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
     abort();
   }
 
-  fnjoint(filepath,filename,fileE);
-  fnjoint(filepath,filename,fileDRC);
-
   /****************************************************
       SCF-DFT calculations and MD and geometrical
       optimization.
@@ -762,7 +221,7 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
       iterout(dynamics,thermo,step,dynamics->time_step_fs*step,filepath,filename);
     }
 
-    if (ML_flag==0) CompTime[myid0][4] += MD_pac(core, MD_iter,argv[1]);
+    if (ML_flag==0) CompTime[myid0][4] += MD_pac(core,MD_iter,generate ? argv[1] : NULL);
 
   } while (openmx_core_next_iteration(&MD_iter,dynamics->previous_steps,
                                        &dynamics->optimization,dynamics->converged));
@@ -844,6 +303,7 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
     free(CompTime[i]);
   }
   free(CompTime);
+  CompTime = NULL;
 
   /* merge log files */
 

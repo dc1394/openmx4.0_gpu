@@ -737,7 +737,6 @@
     "MD_pac.c",
     "Make_Comm_Worlds.c",
     "Make_InputFile_with_FinalCoord.c",
-    "Maketest.c",
     "Matrix_Band_LNO.c",
     "Merge_LogFile.c",
     "Mixing_DM.c",

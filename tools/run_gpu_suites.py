@@ -70,12 +70,21 @@ def stop_job(proc):
 
 def read_result_rows(path):
     """Read native suite rows by index: OpenMX truncates filenames to 30 chars."""
-    if not path.exists():
+    # A running suite flushes rows to a private report before the final
+    # rename. Fall back to the public name for older or completed builds.
+    for candidate in (path.with_name(path.name + '.tmp'), path):
+        try:
+            text = candidate.read_text()
+            break
+        except FileNotFoundError:
+            continue
+    else:
         return {}
     rows = {}
     pattern = (r'^\s*(\d+)\s+.*?Elapsed time\(s\)=\s*(\S+)\s+'
                r'diff Utot=\s*(\S+)\s+diff Force=\s*(\S+)')
-    for match in re.finditer(pattern, path.read_text(), re.M):
+    # Ignore an incomplete final row while the native writer is flushing.
+    for match in re.finditer(pattern, text[:text.rfind('\n') + 1], re.M):
         try:
             values = tuple(map(float, match.groups()[1:]))
         except ValueError:
@@ -119,7 +128,7 @@ def main():
     if not cases:
         parser.error('No test inputs found')
     if args.together:
-        cases.sort()  # Runtest.c sorts all input filenames before execution.
+        cases.sort()  # Match the example driver's input order.
     systems = {}
     for inp in cases:
         system = re.search(r'^System.Name\s+(\S+)', inp.read_text(), re.M | re.I)
@@ -187,7 +196,7 @@ def main():
         result_file = case / (test_option[1:] + '.result')
         start = time.monotonic()
         progress_time = start
-        progress = 0
+        rows = {}
         peak = 0
         min_available = available_bytes()
         status = 'failed'
@@ -207,9 +216,9 @@ def main():
                     peak = max(peak, group_rss(proc.pid))
                     min_available = min(min_available, available_bytes())
                     if args.together:
-                        completed = len(read_result_rows(result_file))
-                        if completed > progress:
-                            progress = completed
+                        current = read_result_rows(result_file)
+                        if len(current) > len(rows):
+                            rows.update(current)
                             progress_time = time.monotonic()
                     if min_available < args.min_available_gib * 1024**3:
                         status = 'host_memory_guard'
@@ -226,7 +235,9 @@ def main():
         if interrupted:
             status = 'interrupted'
         process_failed |= proc.returncode != 0 or status in ('timeout', 'host_memory_guard')
-        rows = read_result_rows(result_file)
+        # A failed native comparison discards its staging file. Retain rows
+        # observed earlier for the completed prefix of a --together job.
+        rows.update(read_result_rows(result_file))
         wall_seconds = time.monotonic() - start
         active_index = 1
         while active_index in rows:

@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from compare_gpu_suites import read_output
+from run_gpu_suites import read_result_rows
 
 
 class SuiteOutputTest(unittest.TestCase):
@@ -25,6 +26,19 @@ coordinates.forces>
             if trajectory is not None:
                 path.with_suffix(".md").write_text(trajectory)
             return read_output(path, require_converged=trajectory is not None)
+
+    def test_native_progress_during_report_publication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / "runtest.result"
+            stage = report.with_name("runtest.result.tmp")
+            row = " 1 a.dat Elapsed time(s)= 1.20  diff Utot= 0.1  diff Force= 0.2\n"
+            self.assertEqual(read_result_rows(report), {})
+            report.write_text(row.replace("1.20", "4.20"))
+            stage.write_text(row + " 2 b.dat Elapsed time(s)= 2.0 diff Utot= 0 diff Force= 1")
+            self.assertEqual(read_result_rows(report), {1: (1.2, 0.1, 0.2)})
+            stage.write_text(row + row.replace("1 a.dat", "2 b.dat"))
+            stage.replace(report)
+            self.assertEqual(read_result_rows(report), {1: (1.2, 0.1, 0.2), 2: (1.2, 0.1, 0.2)})
 
     def test_summary_wins_over_iteration_energy(self):
         energy, atoms, forces, grids = self.read("Utot = -1.0\nUtot. -2.5\nUtot = -3.0\n")

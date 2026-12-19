@@ -2198,7 +2198,6 @@ extern int NN_B_AB2CA_S,NN_B_AB2CA_R,NN_B_CA2CB_S,NN_B_CA2CB_R;
 extern int NN_A2B_S,NN_A2B_R,NN_B2C_S,NN_B2C_R,NN_B2D_S,NN_B2D_R;
 extern int List_YOUSO[NYOUSO];
 extern int TCpyCell,CpyCell;
-extern int Runtest_flag;
 extern int level_stdout,level_fileout,HS_fileout;
 extern int memoryusage_fileout,monitoring_memory_usage;
 extern int Cnt_switch,RCnt_switch,SICnt_switch,ACnt_switch,SCnt_switch;
@@ -2330,8 +2329,7 @@ extern double xmin_Rec_Coulomb,xmax_Rec_Coulomb;
 
 
 void Show_DFT_DATA(char *argv[]);
-void Maketest(char *mode, int argc, char *argv[]);
-void Runtest(char *mode, int argc, char *argv[], OpenMXCoreContext *core);
+int Runtest(int argc, char *argv[], OpenMXCoreContext *core, MPI_Comm comm, int rank, int ranks);
 void Memory_Leak_test(int argc, char *argv[]);
 void Get_VSZ(int MD_iter);
 void Get_VSZ2(int MD_iter);

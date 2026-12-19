@@ -231,6 +231,8 @@ jobs:
         run: |
           python3 tests/run_spin_spiral_regression.py --binary build/cpu/openmx \
             --output build/cpu/spin-spiral --launcher "mpirun --oversubscribe --bind-to none"
+      - name: Check reference generation and collective failure of example comparisons
+        run: python3 tests/run_example_driver.py build/cpu/openmx
       - name: Compare optical spectra across spin modes and MPI layouts, including empty process rows
         run: python3 tests/run_noncollinear_optics.py build/cpu/openmx --launcher "mpirun --oversubscribe --bind-to none"
       - name: Compare noncollinear DC-LNO on one, two and three ranks
