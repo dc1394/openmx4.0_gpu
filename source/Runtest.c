@@ -571,16 +571,17 @@ void Runtest(char *mode, int argc, char *argv[], OpenMXCoreContext *core)
 
 	input_open(fname_out1);
 	input_double("Elapsed.Time.",&time1,(double)0.0);
-        input_double("CDDF.maximum_energy",&CDDF_max_eV,(double)10.0); /* default: 10.0 eV */
-        input_double("CDDF.minimum_energy",&CDDF_min_eV,(double) 0.0); /* default: 0.0 eV */
+        double maximum_ev, minimum_ev;
+        input_double("CDDF.maximum_energy",&maximum_ev,(double)10.0); /* default: 10.0 eV */
+        input_double("CDDF.minimum_energy",&minimum_ev,(double) 0.0); /* default: 0.0 eV */
 	input_close();
 
 	/* write the result to a file, runtest.result */
 
 	if ( (fp2 = fopen(fname2,"a")) != NULL ){
 
-          abst_sum_re = abst_sum_re/(10.0*(CDDF_max_eV-CDDF_min_eV));
-          abst_sum_im = abst_sum_im/(10.0*(CDDF_max_eV-CDDF_min_eV));
+          abst_sum_re = abst_sum_re/(10.0*(maximum_ev-minimum_ev));
+          abst_sum_im = abst_sum_im/(10.0*(maximum_ev-minimum_ev));
 
 	  fprintf(fp2,"%4d  %-42.40s Elapsed time(s)=%8.2f  diff Real=%15.12f  diff Imag=%15.12f\n",
 		  i+1,fname_dat,time1,abst_sum_re,abst_sum_im);

@@ -30,6 +30,7 @@
 #include "openmx_core_wannier.h"
 #include "openmx_core_dispersion.h"
 #include "openmx_core_species.h"
+#include "openmx_core_optical_settings.h"
 #include "openmx_core_unfolding.h"
 
 #define MAXBUF 4096
@@ -137,8 +138,6 @@ int Input_std(char *file, OpenMXCoreContext *core)
   int ESM_wall_switch=0;                   /* ESM.wall.switch */
   double ESM_buffer_range=0.0;             /* ESM.buffer.range */
   int empty_states_atom=0;                 /* atom named by <empty.states.orbitals */
-  int CDDF_analysis=0,CDDF_printk=0;       /* CDDF.analysis, CDDF.printk */
-  double CDDF_analysis_energy=0.0,CDDF_analysis_cutoff=0.0;
 
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
@@ -1366,87 +1365,15 @@ int Input_std(char *file, OpenMXCoreContext *core)
                  eV2Hartree, E_Temp, &output_hks, OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage)))
     goto input_failed;
 
-  /* YTL-start */
-  /*************************************************************************
-    Calculate:
-    (1) nabra operator
-    (2) momentum matrix elements from occupied state to unoccupied state
-    (3) conductivity tensor
-    (4) dielectric function
-  *************************************************************************/
-
-  input_logical("CDDF.start",&CDDF_on,0); /* default=off */
-  input_double("CDDF.FWHM",&CDDF_FWHM,(double)0.2); /* default: 0.2 eV */
-  input_double("CDDF.maximum_energy",&CDDF_max_eV,(double)10.0); /* default: 10.0 eV */
-  input_double("CDDF.minimum_energy",&CDDF_min_eV,(double) 0.0); /* default: 0.0 eV */
-  input_double("CDDF.additional_maximum_energy",&CDDF_AddMaxE,(double)0.0); /* default: 0.0 eV */
-
-  /* YTL-New-start */
-  input_int("CDDF.frequency.grid.total_number",&CDDF_freq_grid_number,10000);
-  /* default: 1000 grids */
-  /*   100 grids ( Coarse grids in frequency domain, i.e. ( 10.0 - 0.0 )/  100 =   0.1 eV/grid) */
-  /*  1000 grids (Regular grids in frequency domain, i.e. ( 10.0 - 0.0 )/ 1000 =  0.01 eV/grid) */
-  /* 10000 grids (  Dense grids in frequency domain, i.e. ( 10.0 - 0.0 )/10000 = 0.001 eV/grid) */
-  //input_int("CDDF.frequency.grid.total_number",&CDDF_freq_grid_number,10000); /* default: 10000 grids (Dense grids in frequency domain.) */             
-
-  //input_int("CDDF.material_type",&CDDF_material_type,0); /* default: 0, 0 = insulator , 1 = metal */                                                    
-  input_logical("CDDF.analysis",&CDDF_analysis,0); /* default=off */
-  input_double("CDDF.analysis.energy",&CDDF_analysis_energy,3.0);  /* default=3.0 eV */
-  input_double("CDDF.analysis.cutoff",&CDDF_analysis_cutoff,10.0); /* default= 10.0 a.u. */
-
-  input_int("CDDF.approach",&CDDF_approach,0);
-  /* default: 0. Selecting a method for calculating momentum matrix elements and optical conductivity. */
-  /* 0 = Eq. (1)   in Physical Review B 102 (7), 075143 (2020) by Y. T. Lee, C. C. Lee, M. Fukuda, and T. Ozaki. (numerical approach for collinear cases)\
-   */
-  /* 1 = Eq. (A15) in Physical Review B 98 (11), 115115 (2018) by C. C. Lee, Y. T. Lee, M. Fukuda, and T. Ozaki. (for collinear/non-collinear cases)*/
-
-  input_double("CDDF.shift_ChemP",&CDDF_Shift_ChemP,0.0); /* default shifted chemical potential: 0.0 eV. The unit is eV. */
-  CDDF_Shift_ChemP/=eV2Hartree; /* change the shifted ChemP unit from eV to Hartree */
-  /* YTL-New-end */
-
-  i_vec2[0]=Kspace_grid1;
-  i_vec2[1]=Kspace_grid2;
-  i_vec2[2]=Kspace_grid3;
-  input_intv("CDDF.Kgrid",3,i_vec,i_vec2);
-  CDDF_Kspace_grid1 = i_vec[0];
-  CDDF_Kspace_grid2 = i_vec[1];
-  CDDF_Kspace_grid3 = i_vec[2];
-
-  if (Kspace_grid1==1 && Kspace_grid2==1 && Kspace_grid3==1 
-      && (CDDF_Kspace_grid1!=1 || CDDF_Kspace_grid2!=1 || CDDF_Kspace_grid3!=1) ){
-
-    if (myid==Host_ID){
-      printf("You want to 'Cluster' calculation for SCF, but 'Band' calculation for CDDF calculation.\n ");
-      printf("This is not allowed. Please use the same solver.\n ");
-      printf("For this purpose, scf.Kgrid or CDDF.Kgrid can be changed.\n ");
+  {
+    const int scf_grid[] = {Kspace_grid1,Kspace_grid2,Kspace_grid3};
+    char error[256];
+    if (!openmx_core_optical_read(core,input_keyword_files(),scf_grid,SpinP_switch,
+                                 error,sizeof(error))) {
+      if (myid == Host_ID) printf("%s\n",error);
+      goto input_failed;
     }
-
-    goto input_failed;
   }
-
-  /* YTL-New-start */
-  input_int("CDDF.printk",&CDDF_printk,0);
-  if (CDDF_printk < 0) CDDF_printk = (CDDF_Kspace_grid1*CDDF_Kspace_grid2*CDDF_Kspace_grid3) / 100;
-  /* Default: 0. (no printing)                                                                                                                            
-     n = 0 : No printing k in optical calculations.                                                                                                       
-     n > 0 : Printing k per n step in optical calculations (= k % CDDF_printk).                                                                           
-     n < 0 : Printing k at ( total number of k grids % 100 ) for checking progress.                                                                       
-  */
-  /* YTL-New-end */
-
-  if (CDDF_Kspace_grid1==1 && CDDF_Kspace_grid2==1 && CDDF_Kspace_grid3==1 
-      && (Kspace_grid1!=1 || Kspace_grid2!=1 || Kspace_grid3!=1) ){
-
-    if (myid==Host_ID){
-      printf("You want to 'Band' calculation for SCF, but 'Cluster' calculation for CDDF calculation.\n ");
-      printf("This is not allowed. Please use the same solver.\n ");
-      printf("For this purpose, scf.Kgrid or CDDF.Kgrid can be changed.\n ");
-    }
-
-    goto input_failed;
-  }
-
-  /* YTL-end */
 
   /********************************************************
     Effective Screening Medium (ESM) method Calculation 
@@ -4505,7 +4432,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
        point then */
     if (xanes_gs_fileout!=0)          conflict[conflicts++] = "XANES.gs.fileout";
     if (xanes_calc!=0)                conflict[conflicts++] = "XANES.calc";
-    if (CDDF_on!=0)                   conflict[conflicts++] = "CDDF.start";
+    if (openmx_core_optical_settings(core)->enabled) conflict[conflicts++] = "CDDF.start";
     if (NBO_switch!=0)                conflict[conflicts++] = "NBO.switch";
     if (Hub_U_switch!=0)              conflict[conflicts++] = "scf.Hubbard.U";
     if (orbitalopt!=0)                conflict[conflicts++] = "orbitalOpt.Method";

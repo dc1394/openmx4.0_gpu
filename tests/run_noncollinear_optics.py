@@ -105,7 +105,7 @@ def check_dos(path, name, log):
 
 
 def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC", points=40, dos=False,
-        threads=1, position=False, optical_grid=None):
+        threads=1, position=False, optical_grid=None, expected_error=None):
     with tempfile.TemporaryDirectory(prefix="openmx-cddf-") as folder:
         path = Path(folder)
         name = "H2O" if cluster else "Si2"
@@ -126,6 +126,12 @@ def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC", points=40,
                               text=True, errors="replace", timeout=180,
                               env=dict(os.environ, OMP_NUM_THREADS=str(threads), OPENBLAS_NUM_THREADS="1",
                                        MKL_NUM_THREADS="1", OPENMX_GPU="0"))
+        if expected_error:
+            if (proc.returncode <= 0 or expected_error not in proc.stdout or
+                    "<DFT>" in proc.stdout or "<Optical calculations start>" in proc.stdout or
+                    "The calculation was normally finished." in proc.stdout):
+                raise RuntimeError(f"expected early rejection of {expected_error}\n{proc.stdout[-1600:]}")
+            return
         charges = re.findall(r"\btotal=\s*(\S+)\s+ideal\(neutral\)", proc.stdout)
         if (proc.returncode or "The calculation was normally finished." not in proc.stdout or
                 "on entry to descinit" in proc.stdout.lower() or
@@ -158,6 +164,11 @@ def main():
     args = parser.parse_args()
     # Three SCF iterations exercise the optical path without testing convergence.
     binary = args.binary.resolve(strict=True)
+    # A malformed mesh must fail on all ranks before SCF or optical allocations.
+    run(binary, args.launcher, 2, spin="on", optical_grid="65536 256 128",
+        expected_error="CDDF.Kgrid requires positive dimensions")
+    run(binary, args.launcher, 2, cluster=True, points=0,
+        expected_error="CDDF.frequency.grid.total_number must be positive")
     # For H2O, 1 rank reads local orbitals while 4 ranks exercise halos,
     # an empty rank and per-thread scratch. Spinors always use position.
     # The collinear band uses an independent optical mesh. One rank must

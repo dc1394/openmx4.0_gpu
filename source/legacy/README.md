@@ -1,10 +1,10 @@
 # Historical C implementations
 
-The six numbered abc_col experiments and the original exx*.c implementation
-are retained here for comparison. Neither native Makefile builds them.
-CMake's CPU application uses the same object inventory. The HIP import
-manifest keeps the original checksums of the unmodified files separately
-from the files projected into an active build.
+This directory preserves the six numbered abc_col experiments, the original
+exx*.c implementation and the retired TRAN_Band.c driver. The HIP manifest
+keeps their original checksums. CMake excludes them from all three builds.
+The NEGF driver calls [TRAN_DFT.c](../TRAN_DFT.c) and
+[TRAN_DFT_NC.c](../TRAN_DFT_NC.c).
 
 The current exchange implementation starts in [Exact_Exchange.c](../Exact_Exchange.c)
 and uses [modules/exx](../../modules/exx). Legacy headers still referenced by

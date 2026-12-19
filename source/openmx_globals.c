@@ -432,12 +432,4 @@ int descS2[9] = {0},descH2[9] = {0},descC2[9] = {0};
 
 
 int scf_convergence_flag = {0};
-int CDDF_on = {0};
-int CDDF_freq_grid_number = {0};
-int CDDF_Kspace_grid1 = {0},CDDF_Kspace_grid2 = {0},CDDF_Kspace_grid3 = {0};
-double CDDF_FWHM = {0};
-double CDDF_AddMaxE = {0};
-double CDDF_max_eV = {0},CDDF_min_eV = {0};
-double CDDF_Shift_ChemP = {0};
-int CDDF_approach = {0};
 EXX_t *g_exx = {0};

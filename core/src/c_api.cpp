@@ -1042,6 +1042,21 @@ extern "C" int openmx_core_run(int argc, char** argv, OpenMXCoreEntry entry)
   return 1;
 }
 
+extern "C" int openmx_core_optical_read(OpenMXCoreContext *context, OpenMXKeywordFiles *files,
+    const int scf_grid[3], int spin_mode, char *error, size_t capacity)
+{
+  if (!context || context->implementation.finished()) {
+    if (error && capacity) std::snprintf(error,capacity,"CDDF input requires an unfinished context");
+    return 0;
+  }
+  return openmx_io_read_optical(files,scf_grid,spin_mode,&context->optical_settings,error,capacity);
+}
+
+extern "C" const OpenMXIoOptical *openmx_core_optical_settings(const OpenMXCoreContext *context)
+{
+  return context ? &context->optical_settings : nullptr;
+}
+
 extern "C" void openmx_core_finish(OpenMXCoreContext* context)
 {
   if (context) {
@@ -1060,6 +1075,7 @@ extern "C" void openmx_core_finish(OpenMXCoreContext* context)
     context->wannier_projectors.reset();
     context->dispersion_tables=OpenMXDispersionTables{};
     context->dispersion_owner.reset();
+    context->optical_settings=OpenMXIoOptical{};
     context->unfolding_input=openmx::io::UnfoldingInput{};
     context->unfolding_view=OpenMXUnfoldingInput{};
     context->species.reset();

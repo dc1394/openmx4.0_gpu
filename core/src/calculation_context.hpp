@@ -21,6 +21,7 @@
 #include <openmx_core_chemical.h>
 #include <openmx_core_poles.h>
 #include <openmx_core_cwf.h>
+#include <openmx_core_optical_settings.h>
 #include <openmx_core_unfolding.h>
 #include <openmx/io/unfolding.hpp>
 #include "cwf_observables.hpp"
@@ -92,6 +93,7 @@ struct OpenMXCoreContext {
   OpenMXIoWannier wannier_settings{};
   std::unique_ptr<openmx::core::compat::WannierProjectorsOwner> wannier_projectors;
   OpenMXIoDispersion dispersion_settings{};
+  OpenMXIoOptical optical_settings{};
   // The views borrow dispersion_owner's storage; release clears both.
   OpenMXDispersionTables dispersion_tables{};
   std::unique_ptr<openmx::core::compat::DispersionTablesOwner> dispersion_owner;

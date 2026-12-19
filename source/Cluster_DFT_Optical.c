@@ -31,6 +31,7 @@ typedef struct {
   int iteration, spin_mode;
   double ***coefficients, **energies;
   double *****hamiltonian, *****imaginary, ****overlap;
+  const OpenMXIoOptical *settings;
 } ClusterOpticalInput;
 
 static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const ClusterOpticalInput *input);
@@ -44,7 +45,7 @@ static int cluster_optical_run(OpenMXSolverInvocation *owner, void *data, double
   const OpenMXElectronicViews electronic = {
     .H=input->hamiltonian, .iHNL=input->imaginary, .OLP=&overlap
   };
-  Initialize_optical(owner,input->spin_mode,OPENMX_OPTICAL_CLUSTER,input->atomic,
+  Initialize_optical(owner,input->settings,input->spin_mode,OPENMX_OPTICAL_CLUSTER,input->atomic,
                      input->local_basis,Cnt_switch,&electronic,&calc);
   if (input->spin_mode == 3)
     *elapsed = OpenMX_ClusterOpticalSpinor(&calc,input->atomic,input->mode,
@@ -54,7 +55,7 @@ static int cluster_optical_run(OpenMXSolverInvocation *owner, void *data, double
   return 1;
 }
 
-double Cluster_DFT_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, char *mode,
+double Cluster_DFT_Optical(OpenMXCoreContext *core, const OpenMXAtomicViews *atomic, char *mode,
 			   int SCF_iter,
 			   int SpinP_switch,
 			   double ***Cluster_ReCoes,
@@ -71,8 +72,10 @@ double Cluster_DFT_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomi
 {
   if (SpinP_switch != 3 && SO_switch)
     OpenMX_Solver_Failure("collinear optical calculations do not support spin-orbit coupling");
+  if (!core) OpenMX_Solver_Failure("missing optical calculation context");
   ClusterOpticalInput input = {atomic,local_basis,mode,SCF_iter,SpinP_switch,
-                               Cluster_ReCoes,Cluster_ko,nh,ImNL,CntOLP};
+                               Cluster_ReCoes,Cluster_ko,nh,ImNL,CntOLP,
+                               openmx_core_optical_settings(core)};
   return OpenMX_Solver_Run(cluster_optical_run,&input);
 }
 

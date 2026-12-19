@@ -83,7 +83,6 @@
     "TRAN_Allocate.c",
     "TRAN_Allocate_NC.c",
     "TRAN_Apply_Bias2e.c",
-    "TRAN_Band.c",
     "TRAN_Calc_CentGreen.c",
     "TRAN_Calc_CentGreenLesser.c",
     "TRAN_Calc_CurrentDensity.c",
@@ -468,7 +467,6 @@
     "TRAN_Allocate.c": "f5c539cda0f031d65e6ff93a46ef0dd39fafc2104871c1fb16b99fb12ce2974d",
     "TRAN_Allocate_NC.c": "94b0ff7801b28f226737d1ea857e7acea03711aa48161ec182eebbaf9e97febe",
     "TRAN_Apply_Bias2e.c": "c929abf9c2001ea83eb10d12d1cf27e8fa2fd529fb2508c6866a8c12205aea78",
-    "TRAN_Band.c": "ea3733c128253f6079bd34c5fce5bf4ad2527d1ed4521f30252c1e42156f957e",
     "TRAN_Calc_CentGreen.c": "99930b5cd30f425188fadd9046b0620968d30b0a2f2c1e4c3acb57623c311189",
     "TRAN_Calc_CentGreenLesser.c": "007fea00cab225d856360a154460cae06c5aa7ec2b3573571d50fa7f1c35930f",
     "TRAN_Calc_CurrentDensity.c": "fb63f7e86efd82c816a7f2c952858bc3ebf83a3882d06417cd70481d07b77cae",
@@ -859,6 +857,7 @@
     "openmx_core_pao.h",
     "openmx_core_pao_file.h",
     "openmx_core_optical.h",
+    "openmx_core_optical_settings.h",
     "openmx_core_partition.h",
     "openmx_core_product.h",
     "openmx_core_projector_exchange.h",
@@ -1151,6 +1150,7 @@
     "openmx_target.h": "include/openmx_target.h"
   },
   "archived_sha256": {
+    "TRAN_Band.c": "ea3733c128253f6079bd34c5fce5bf4ad2527d1ed4521f30252c1e42156f957e",
     "abc_col-v1.c": "6da3833c740575d6f2cdca661c8e026eb66fdd1375fe1734b1406864085c0bfa",
     "abc_col-v2.c": "d2dd5a46d149a292756d5c8273bae0da71ccb13d50ee52b3544a8e85ac8bf7a0",
     "abc_col-v3.c": "f5311cc45f207e82fa002664ba2907fe69fb51b750a21457c27a26ebe9d76bec",

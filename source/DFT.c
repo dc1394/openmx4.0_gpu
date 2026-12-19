@@ -581,6 +581,7 @@ typedef struct {
   const DFTSolverWorkspace *workspace;
   const OpenMXElectronicViews *electronic;
   const OpenMXLocalBasisViews *local_basis;
+  const OpenMXIoOptical *settings;
 } DFTOpticalInput;
 
 static int Calc_optical_conductivities_dielectric_functions(
@@ -673,6 +674,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
     abort();
   }
   OpenMXScfControl *scf_control=openmx_core_scf_control(core);
+  const OpenMXIoOptical *optical = openmx_core_optical_settings(core);
   OpenMXMixingSettings *mix=&mixing_history->settings;
   const OpenMXDensityCacheHooks density_cache_hooks=OpenMX_ClusterNonCol_DensityHooks(solver_states.cluster_noncol);
 
@@ -1052,7 +1054,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       }
 #endif
       /* YTL-start */
-      if (CDDF_on == 1){
+      if (optical->enabled){
         time10 += Set_dOrbitals_Grid(atomic, Cnt_kind, local_basis);
         optical_contracted = Cnt_kind;
       }
@@ -2750,7 +2752,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
     developed by YTL (2018/09/13)
   *******************************************************************/
 
-  if (CDDF_on==1){
+  if (optical->enabled){
 
     OpenMXOpticalPacking packing = OPENMX_OPTICAL_CLUSTER;
     if (Solver == 3) {
@@ -2759,7 +2761,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       packing = complex_terms ? OPENMX_OPTICAL_BAND_COMPLEX : OPENMX_OPTICAL_BAND;
     }
     DFTOpticalInput input = {
-      atomic,myid0,optical_contracted,SpinP_switch,packing,ws,electronic,local_basis
+      atomic,myid0,optical_contracted,SpinP_switch,packing,ws,electronic,local_basis,optical
     };
     time5 += OpenMX_Solver_Run(Calc_optical_conductivities_dielectric_functions,&input);
 
@@ -4240,7 +4242,8 @@ static int Calc_optical_conductivities_dielectric_functions(
   dtime(&start);
   if (myid0 == Host_ID) printf("\n<Optical calculations start>\n");
   if (Solver == 2 || Solver == 3) {
-    Initialize_optical(owner,input->spin_mode,input->packing,atomic,input->local_basis,
+    const int *grid = input->settings->grid;
+    Initialize_optical(owner,input->settings,input->spin_mode,input->packing,atomic,input->local_basis,
                        input->contracted,electronic,&calc);
 
     if (Solver == 2) {
@@ -4248,9 +4251,9 @@ static int Calc_optical_conductivities_dielectric_functions(
           ws->myworld1,ws->NPROCS_WD1,ws->Comm_World_StartID1,ws->MPI_CommWD1,
           ws->is2,ws->ie2,ws->Ss_Re,ws->Cs_Re,ws->Hs_Re,ws->EVec1_Re);
     } else if (calc.spin_mode <= 1) {
-      Band_DFT_Col_Optical_ScaLAPACK(&calc,CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3);
+      Band_DFT_Col_Optical_ScaLAPACK(&calc,grid[0],grid[1],grid[2]);
     } else {
-      Band_DFT_NonCol_Optical(&calc,CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3);
+      Band_DFT_NonCol_Optical(&calc,grid[0],grid[1],grid[2]);
     }
   }
   dtime(&finish);

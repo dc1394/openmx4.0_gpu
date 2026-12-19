@@ -70,6 +70,11 @@ foreach(_case ordered spin missing blocked invalid)
   set_tests_properties(io-unfolding-output-${_case} PROPERTIES LABELS "unit;io" TIMEOUT 30)
 endforeach()
 
+add_executable(openmx_io_optical_tests test_optical.cpp)
+target_link_libraries(openmx_io_optical_tests PRIVATE OpenMX::io)
+add_test(NAME io-optical-input COMMAND openmx_io_optical_tests)
+set_tests_properties(io-optical-input PROPERTIES LABELS "unit;io" TIMEOUT 30)
+
 add_executable(openmx_io_optical_output_tests test_optical_output.cpp)
 target_link_libraries(openmx_io_optical_output_tests PRIVATE OpenMX::io)
 foreach(_case layout blocked existing invalid grid producer)

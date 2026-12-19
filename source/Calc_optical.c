@@ -29,8 +29,8 @@
 #include "openmx_mgpu_band_plan.h"
 #include "mpi.h"
 
-void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, OpenMXOpticalPacking packing,
-    const OpenMXAtomicViews *atomic,
+void Initialize_optical(OpenMXSolverInvocation *owner, const OpenMXIoOptical *settings,
+    int spin_mode, OpenMXOpticalPacking packing, const OpenMXAtomicViews *atomic,
     const OpenMXLocalBasisViews *local_basis, int contracted, const OpenMXElectronicViews *electronic,
     OpenMXOpticalCalculation *calc)
 {
@@ -42,16 +42,16 @@ void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, OpenMXOpti
   MPI_Comm_size(calc->comm,&calc->ranks);
   calc->spin_mode = spin_mode;
   calc->operators.packing = packing;
-  calc->approach = spin_mode == 3 ? 1 : CDDF_approach;
+  calc->approach = settings->approach;
   calc->beta = Beta;
   calc->hartree_ev = eV2Hartree;
-  const double range = (CDDF_max_eV-CDDF_min_eV)/calc->hartree_ev;
-  calc->window = range+CDDF_AddMaxE/calc->hartree_ev;
-  calc->shift = CDDF_Shift_ChemP;
+  const double range = (settings->maximum_ev-settings->minimum_ev)/calc->hartree_ev;
+  calc->window = range+settings->additional_ev/calc->hartree_ev;
+  calc->shift = settings->shift_ev/calc->hartree_ev;
   if (calc->approach != 0 && calc->approach != 1)
     OpenMX_Solver_Failure("CDDF.approach must be 0 or 1");
-  if (!openmx_optical_response_init(owner,spin_mode,CDDF_freq_grid_number,
-      range,CDDF_FWHM/calc->hartree_ev,
+  if (!openmx_optical_response_init(owner,spin_mode,settings->points,
+      range,settings->fwhm_ev/calc->hartree_ev,
       &calc->response,error,sizeof(error))) OpenMX_Solver_Failure(error);
 
   if (atomnum < 1 || atomnum > INT_MAX-2) OpenMX_Solver_Failure("invalid optical atom count");

@@ -4343,23 +4343,8 @@ extern int scf_convergence_flag; /* S.Yanase */
 
 /* YTL-start */
 #define PIx2  6.2831853071795864769252
-extern int CDDF_on; /* turn on / off CDDF calculation */
-extern int CDDF_freq_grid_number; /* frequnecy grid number for each conductivity tensor and dielectric function */
-/* YTL-New-start */
-//int CDDF_material_type; /* default = 0. 0 = insulator, 1 = metal */                                                                                     
-/* YTL-New-end */
-extern int CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3;
-extern double CDDF_FWHM; /* FWHM for calculating conductivity and dielectric function */
-extern double CDDF_AddMaxE; /* addition maximum energy for calculating conductivity and dielectric function */
-extern double CDDF_max_eV,CDDF_min_eV;
 
-/* YTL-New-start */
-extern double CDDF_Shift_ChemP; /* Shifted Chemical Potential */
-extern int CDDF_approach;
-
-/* YTL-New-end */
-
-double Cluster_DFT_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, char *mode,
+double Cluster_DFT_Optical(OpenMXCoreContext *core, const OpenMXAtomicViews *atomic, char *mode,
 			   int SCF_iter,
 			   int SpinP_switch,
 			   double ***Cluster_ReCoes,

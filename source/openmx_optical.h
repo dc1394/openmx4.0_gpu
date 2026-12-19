@@ -3,6 +3,7 @@
 
 #include "openmx_common.h"
 #include "openmx_core_optical.h"
+#include "openmx_core_optical_settings.h"
 #include "openmx_solver_workspace.h"
 #include <limits.h>
 #include <mpi.h>
@@ -47,8 +48,8 @@ typedef struct {
   double beta, hartree_ev, window, shift;
 } OpenMXOpticalCalculation;
 
-void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, OpenMXOpticalPacking packing,
-    const OpenMXAtomicViews *atomic,
+void Initialize_optical(OpenMXSolverInvocation *owner, const OpenMXIoOptical *settings,
+    int spin_mode, OpenMXOpticalPacking packing, const OpenMXAtomicViews *atomic,
     const OpenMXLocalBasisViews *local_basis, int contracted, const OpenMXElectronicViews *electronic,
     OpenMXOpticalCalculation *calc);
 void OpenMX_AssembleOpticalBlocks(OpenMXOpticalCalculation *calc, const OpenMXAtomicViews *atomic,
