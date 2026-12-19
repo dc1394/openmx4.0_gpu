@@ -54,6 +54,31 @@ int openmx_optical_scale(const OpenMXOpticalResponse *response, double volume,
                          double sum_weights);
 int openmx_optical_extrapolate(const OpenMXOpticalResponse *response);
 
+/* Atom and block indices here are zero-based. Each atom's blocks form
+   [block_start[a],block_start[a+1]). Convert the number of orbital pairs
+   per block in place to offsets, sorted by rank then atom. Return the
+   total or -1 on invalid topology/overflow. first/last are one-based
+   inclusive pair ranges for MPI, both scratch on failure. */
+int openmx_optical_block_offsets(int ranks, int atoms, int blocks,
+    const int *atom_rank, const int *block_start, int *pairs, int *first, int *last);
+
+/* Integrate a single neighbor block. Gradient and orbital grids use the
+   same float rounding as Orbs_Grid. The sum and output are double.
+   gradient[point][axis][row], orbitals[point][stride], result[row][axis][column].
+   right_index is NULL for halo values already in overlap order. */
+typedef struct {
+  int rows, columns, samples, left_points, right_points, stride;
+  const int *left_index, *right_index;
+  const float *gradient, *orbitals;
+  double *result;
+  size_t result_size;
+  double volume;
+} OpenMXOpticalGradientBlock;
+
+/* Independent blocks may run concurrently. Return 0 before modifying the
+   result on invalid input, 1 on success (including an empty overlap). */
+int openmx_optical_gradient_block(const OpenMXOpticalGradientBlock *block);
+
 /* Contiguous row-major views with one unused leading row and column.
    The real transform X is (n+1)^2. The two disjoint complex arrays are
    (2n+1)^2 each. Lengths include padding and count elements, not bytes.

@@ -12,297 +12,129 @@
                     for calculating momentum matrix elements
 
 ***********************************************************************/
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <time.h>
-#include <math.h>
 #include "openmx_common.h"
-#include "mpi.h"
-#include <omp.h>
+#include "openmx_optical.h"
+#include "openmx_orbitals.h"
 
-double Set_dOrbitals_Grid(const OpenMXAtomicViews *atomic, int Cnt_kind, const OpenMXLocalBasisViews *local_basis)
+typedef struct {
+  const OpenMXAtomicViews *atomic;
+  const OpenMXLocalBasisViews *basis;
+  int contracted;
+} OpticalGridInput;
+
+/* A local grid uses consecutive points. A halo block selects the central
+   atom's overlap points and translates their coordinates to the neighbor.
+   The orbital grid has the primitive row stride even for a contracted basis. */
+typedef struct {
+  int local, species, points, columns;
+  const int *grid, *cells, *index;
+  const double *center, *translation;
+  Type_Orbs_Grid *values;
+  float *gradient;
+} OpticalGridRows;
+
+static void sample_grid(OpenMXSolverInvocation *owner, const OpticalGridInput *input,
+                        const OpticalGridRows *rows)
 {
-  int i,j,n,Mc_AN,Gc_AN,Cwan,NO0,GNc,GRc;
-  int Gh_AN,Mh_AN,Rnh,Hwan,NO1,Nog,h_AN;
-  long int k,Nc;
-  double time0;
-  double x,y,z;
-  double TStime,TEtime;
-  double Cxyz[4];
-  int numprocs,myid,tag=999,ID,IDS,IDR;
-  double Stime_atom,Etime_atom;
+  if (!rows->points) return;
+  const OpenMXAtomicViews *atomic = input->atomic;
+  const int stride = atomic->species.orbitals[rows->species];
+  if (rows->points < 0 || rows->columns <= 0 || rows->columns > stride ||
+      (!rows->values && !rows->gradient)) OpenMX_Solver_Failure("invalid optical grid shape");
 
-  MPI_Status stat;
-  MPI_Request request;
-
-  /* for OpenMP */
-  int OMPID,Nthrds,Nprocs;
-
-  /* MPI */
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-  
-  dtime(&TStime);
-
-  /*****************************************************
-                Calculate orbitals on grids
-  *****************************************************/
-
-  for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
-
-    dtime(&Stime_atom);
-
-    Gc_AN = M2G[Mc_AN];    
-    Cwan = WhatSpecies[Gc_AN];
-
-    if (Cnt_kind==0)  NO0 = atomic->species.orbitals[Cwan];
-    else              NO0 = atomic->species.contracted_orbitals[Cwan];
-
-#pragma omp parallel shared(List_YOUSO,Orbs_Grid,Cnt_kind,Gxyz,atv,CellListAtom,GridListAtom,GridN_Atom,Gc_AN,Cwan,Mc_AN,NO0) private(OMPID,Nthrds,Nprocs,Nc,GNc,GRc,Cxyz,x,y,z,i,j)
-    {
-      double **dChi;
-      double Cxyz0[4]; 
-      int i,j;
-
-      /* allocation of array */
-
-      dChi = (double**)malloc(sizeof(double*)*4);
-      for (j=0; j<4; j++){
-         dChi[j] = (double*)malloc(sizeof(double)*List_YOUSO[7]);
+#pragma omp parallel
+  {
+    OpenMXOrbitalBuffers buffer;
+    OpenMX_Solver_Orbitals(owner,"opt:radial",(int)atomic->orbitals.extent[1]-1,
+                           (int)atomic->orbitals.extent[2],1,&buffer);
+    double *v = OpenMX_Solver_OverwriteView(owner,"opt:orbital",4,stride).values;
+    const OpenMXOrbitalComponents result = {v,v+stride,v+2*(size_t)stride,v+3*(size_t)stride};
+#pragma omp for schedule(static)
+    for (int p=0; p<rows->points; ++p) {
+      const int q = rows->index ? rows->index[p] : p;
+      const double *cell = atv[rows->cells[q]];
+      double r[4];
+      Get_Grid_XYZ(rows->grid[q],r);
+      for (int d=1; d<=3; ++d) {
+        r[d] = r[d]+cell[d]-rows->center[d];
+        if (rows->translation) r[d] -= rows->translation[d];
       }
-
-      /* get info. on OpenMP */ 
-
-      OMPID = omp_get_thread_num();
-      Nthrds = omp_get_num_threads();
-      Nprocs = omp_get_num_procs();
-
-      for (Nc=OMPID*GridN_Atom[Gc_AN]/Nthrds; Nc<(OMPID+1)*GridN_Atom[Gc_AN]/Nthrds; Nc++){
-
-	GNc = GridListAtom[Mc_AN][Nc]; 
-	GRc = CellListAtom[Mc_AN][Nc];
-
-	Get_Grid_XYZ(GNc,Cxyz);
-	x = Cxyz[1] + atv[GRc][1] - Gxyz[Gc_AN][1]; 
-	y = Cxyz[2] + atv[GRc][2] - Gxyz[Gc_AN][2]; 
-	z = Cxyz[3] + atv[GRc][3] - Gxyz[Gc_AN][3];
-
-	if (Cnt_kind==0){
-          Get_dOrbitals2(atomic, Cwan,x,y,z,dChi);
-	}
-	else{
-          Get_Cnt_dOrbitals2(atomic, Mc_AN,x,y,z,dChi, local_basis);
-	}
-
-	for (i=0; i<NO0; i++){
-	   Orbs_Grid[Mc_AN][Nc][i]    = (Type_Orbs_Grid)dChi[0][i];/* AITUNE */
-//	  dOrbs_Grid[0][Mc_AN][Nc][i] = (Type_Orbs_Grid)dChi[1][i];/* AITUNE */
-//	  dOrbs_Grid[1][Mc_AN][Nc][i] = (Type_Orbs_Grid)dChi[2][i];/* AITUNE */
-//	  dOrbs_Grid[2][Mc_AN][Nc][i] = (Type_Orbs_Grid)dChi[3][i];/* AITUNE */
-	}
-
-      } /* Nc */
-
-      /* freeing of array */
-
-      for (j=0; j<4; j++){
-         free(dChi[j]);
+      if (input->contracted)
+        Get_Cnt_dOrbitals_gradient(atomic,rows->local,r[1],r[2],r[3],result,buffer,
+                                   OPENMX_ORBITAL_POSITION,input->basis);
+      else
+        Get_dOrbitals_gradient(atomic,rows->species,r[1],r[2],r[3],result,buffer,
+                               OPENMX_ORBITAL_POSITION);
+      if (rows->values) {
+        Type_Orbs_Grid *values = rows->values+(size_t)p*stride;
+        for (int i=0; i<rows->columns; ++i) values[i] = (Type_Orbs_Grid)result.value[i];
       }
-      free(dChi);
-
-    } /* #pragma omp parallel */
-
-    dtime(&Etime_atom);
-    time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
-  }
-
-  /****************************************************
-     Calculate Orbs_Grid_FNAN
-  ****************************************************/
-
-  for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
-
-    Gc_AN = M2G[Mc_AN];    
-
-    for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-
-      Gh_AN = natn[Gc_AN][h_AN];
-
-      if (G2ID[Gh_AN]!=myid){
-
-        Mh_AN = F_G2M[Gh_AN];
-        Rnh = ncn[Gc_AN][h_AN];
-        Hwan = WhatSpecies[Gh_AN];
-
-        if (Cnt_kind==0)  NO1 = atomic->species.orbitals[Hwan];
-        else              NO1 = atomic->species.contracted_orbitals[Hwan];
-
-#pragma omp parallel shared(List_YOUSO,Orbs_Grid_FNAN,NO1,Mh_AN,Hwan,Cnt_kind,Rnh,Gh_AN,Gxyz,atv,NumOLG,Mc_AN,h_AN,GListTAtoms1,GridListAtom,CellListAtom) private(OMPID,Nthrds,Nprocs,Nog,Nc,GNc,GRc,x,y,z,j)
-        {
-
-     double **dChi;
-	  double Cxyz0[4]; 
-
-          /* allocation of arrays */
-
-      dChi = (double**)malloc(sizeof(double*)*4);
-      for (j=0; j<4; j++){
-         dChi[j] = (double*)malloc(sizeof(double)*List_YOUSO[7]);
-      }
-
-	  /* get info. on OpenMP */ 
-
-	  OMPID = omp_get_thread_num();
-	  Nthrds = omp_get_num_threads();
-	  Nprocs = omp_get_num_procs();
-
-	  for (Nog=OMPID*NumOLG[Mc_AN][h_AN]/Nthrds; Nog<(OMPID+1)*NumOLG[Mc_AN][h_AN]/Nthrds; Nog++){
-
-	    Nc = GListTAtoms1[Mc_AN][h_AN][Nog];
-	    GNc = GridListAtom[Mc_AN][Nc];
-	    GRc = CellListAtom[Mc_AN][Nc]; 
-
-	    Get_Grid_XYZ(GNc,Cxyz0);
-
-	    x = Cxyz0[1] + atv[GRc][1] - Gxyz[Gh_AN][1] - atv[Rnh][1];
-	    y = Cxyz0[2] + atv[GRc][2] - Gxyz[Gh_AN][2] - atv[Rnh][2];
-	    z = Cxyz0[3] + atv[GRc][3] - Gxyz[Gh_AN][3] - atv[Rnh][3];
-
-	    if (Cnt_kind==0){
-              Get_dOrbitals(atomic, Hwan,x,y,z,dChi);
-	    } 
-	    else{
-              Get_Cnt_dOrbitals(atomic, Mh_AN,x,y,z,dChi, local_basis);
-	    }
-
-	    for (j=0; j<NO1; j++){
-	       Orbs_Grid_FNAN   [Mc_AN][h_AN][Nog][j] = (Type_Orbs_Grid)dChi[0][j];/* AITUNE */
-//	      dOrbs_Grid_FNAN[0][Mc_AN][h_AN][Nog][j] = (Type_Orbs_Grid)dChi[1][j];/* AITUNE */
-//	      dOrbs_Grid_FNAN[1][Mc_AN][h_AN][Nog][j] = (Type_Orbs_Grid)dChi[2][j];/* AITUNE */
-//	      dOrbs_Grid_FNAN[2][Mc_AN][h_AN][Nog][j] = (Type_Orbs_Grid)dChi[3][j];/* AITUNE */
-	    }
-
-	  } /* Nog */
-
-          /* freeing of arrays */
-          for (j=0; j<4; j++){
-             free(dChi[j]);
-          }
-          free(dChi);
-        } 
+      if (rows->gradient) {
+        const size_t n = rows->columns;
+        float *gradient = rows->gradient+(size_t)p*3*n;
+        for (int i=0; i<rows->columns; ++i) {
+          gradient[i] = (float)result.dx[i];
+          gradient[n+i] = (float)result.dy[i];
+          gradient[2*n+i] = (float)result.dz[i];
+        }
       }
     }
   }
-
-  /* time */
-  dtime(&TEtime);
-  time0 = TEtime - TStime;
-
-  return time0;
 }
 
-// added by YTLee
-double Set_dOrbitals_Grid_xyz(const OpenMXAtomicViews *atomic, int Cnt_kind,int xyz, const OpenMXLocalBasisViews *local_basis) // type = 0,1=x,2=y,3=z
+static int fill_optical_grid(OpenMXSolverInvocation *owner, void *data, double *elapsed)
 {
-  int i,j,n,Mc_AN,Gc_AN,Cwan,NO0,GNc,GRc;
-  int Gh_AN,Mh_AN,Rnh,Hwan,NO1,Nog,h_AN;
-  long int k,Nc;
-  double time0;
-  double x,y,z;
-  double TStime,TEtime;
-  double Cxyz[4];
-  int numprocs,myid,tag=999,ID,IDS,IDR;
-  double Stime_atom,Etime_atom;
+  const OpticalGridInput *input = data;
+  const OpenMXSpeciesViews *species = &input->atomic->species;
+  const int *width = input->contracted ? species->contracted_orbitals : species->orbitals;
+  int rank;
+  MPI_Comm_rank(mpi_comm_level1,&rank);
+  double start, finish;
+  dtime(&start);
 
-  MPI_Status stat;
-  MPI_Request request;
-
-  /* for OpenMP */
-  int OMPID,Nthrds,Nprocs;
-
-  /* MPI */
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-  
-  dtime(&TStime);
-
-  /*****************************************************
-                Calculate orbitals on grids
-  *****************************************************/
-
-  for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
-
-    dtime(&Stime_atom);
-
-    Gc_AN = M2G[Mc_AN];    
-    Cwan = WhatSpecies[Gc_AN];
-
-    if (Cnt_kind==0)  NO0 = atomic->species.orbitals[Cwan];
-    else              NO0 = atomic->species.contracted_orbitals[Cwan];
-
-#pragma omp parallel shared(List_YOUSO,Orbs_Grid,Cnt_kind,Gxyz,atv,CellListAtom,GridListAtom,GridN_Atom,Gc_AN,Cwan,Mc_AN,NO0) private(OMPID,Nthrds,Nprocs,Nc,GNc,GRc,Cxyz,x,y,z,i,j)
-    {
-      double **dChi;
-      double Cxyz0[4]; 
-      int i,j;
-
-      /* allocation of array */
-
-      dChi = (double**)malloc(sizeof(double*)*4);
-      for (j=0; j<4; j++){
-         dChi[j] = (double*)malloc(sizeof(double)*List_YOUSO[7]);
-      }
-
-      /* get info. on OpenMP */ 
-
-      OMPID = omp_get_thread_num();
-      Nthrds = omp_get_num_threads();
-      Nprocs = omp_get_num_procs();
-
-      for (Nc=OMPID*GridN_Atom[Gc_AN]/Nthrds; Nc<(OMPID+1)*GridN_Atom[Gc_AN]/Nthrds; Nc++){
-
-  GNc = GridListAtom[Mc_AN][Nc]; 
-  GRc = CellListAtom[Mc_AN][Nc];
-
-  Get_Grid_XYZ(GNc,Cxyz);
-  x = Cxyz[1] + atv[GRc][1] - Gxyz[Gc_AN][1]; 
-  y = Cxyz[2] + atv[GRc][2] - Gxyz[Gc_AN][2]; 
-  z = Cxyz[3] + atv[GRc][3] - Gxyz[Gc_AN][3];
-
-  if (Cnt_kind==0){
-          Get_dOrbitals2(atomic, Cwan,x,y,z,dChi);
+  for (int m=1; m<=Matomnum; ++m) {
+    const int a = M2G[m], s = WhatSpecies[a];
+    const OpticalGridRows rows = {m,s,GridN_Atom[a],width[s],
+        GridListAtom[m],CellListAtom[m],NULL,Gxyz[a],NULL,Orbs_Grid[m][0],NULL};
+    double before, after;
+    dtime(&before);
+    sample_grid(owner,input,&rows);
+    dtime(&after);
+    time_per_atom[a] += after-before;
   }
-  else{
-          Get_Cnt_dOrbitals2(atomic, Mc_AN,x,y,z,dChi, local_basis);
+  for (int m=1; m<=Matomnum; ++m) {
+    const int a = M2G[m];
+    for (int h=0; h<=FNAN[a]; ++h) {
+      const int b = natn[a][h];
+      if (G2ID[b] == rank) continue;
+      const int s = WhatSpecies[b];
+      const OpticalGridRows rows = {F_G2M[b],s,NumOLG[m][h],width[s],
+          GridListAtom[m],CellListAtom[m],GListTAtoms1[m][h],Gxyz[b],atv[ncn[a][h]],
+          Orbs_Grid_FNAN[m][h][0],NULL};
+      sample_grid(owner,input,&rows);
+    }
   }
+  dtime(&finish);
+  *elapsed = finish-start;
+  return 1;
+}
 
-  for (i=0; i<NO0; i++){
-    Orbs_Grid[Mc_AN][Nc][i]    = (Type_Orbs_Grid)dChi[xyz][i];/* AITUNE */
-    //Orbs_Grid[Mc_AN][Nc][i]    = (Type_Orbs_Grid)dChi[0][i];/* AITUNE */
-    //dOrbs_Grid[0][Mc_AN][Nc][i] = (Type_Orbs_Grid)dChi[1][i];/* AITUNE */
-    //dOrbs_Grid[1][Mc_AN][Nc][i] = (Type_Orbs_Grid)dChi[2][i];/* AITUNE */
-    //dOrbs_Grid[2][Mc_AN][Nc][i] = (Type_Orbs_Grid)dChi[3][i];/* AITUNE */
-  }
+double Set_dOrbitals_Grid(const OpenMXAtomicViews *atomic, int contracted,
+                          const OpenMXLocalBasisViews *local_basis)
+{
+  OpticalGridInput input = {atomic,local_basis,contracted};
+  return OpenMX_Solver_Run(fill_optical_grid,&input);
+}
 
-      } /* Nc */
-
-      /* freeing of array */
-
-      for (j=0; j<4; j++){
-         free(dChi[j]);
-      }
-      free(dChi);
-
-    } /* #pragma omp parallel */
-
-    dtime(&Etime_atom);
-    time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
-  }
-
-  /* time */
-  dtime(&TEtime);
-  time0 = TEtime - TStime;
-
-  return time0;
+/* One atom at a time, with no writes to the SCF orbital grid. Reuse the
+   caller's buffer for all three components, rounded exactly as Orbs_Grid. */
+void OpenMX_OpticalGradient(OpenMXSolverInvocation *owner, const OpenMXAtomicViews *atomic,
+    const OpenMXLocalBasisViews *local_basis, int contracted, int local, int columns,
+    float *gradient)
+{
+  const OpticalGridInput input = {atomic,local_basis,contracted};
+  const int a = M2G[local];
+  const OpticalGridRows rows = {local,WhatSpecies[a],GridN_Atom[a],columns,
+      GridListAtom[local],CellListAtom[local],NULL,Gxyz[a],NULL,NULL,gradient};
+  sample_grid(owner,&input,&rows);
 }

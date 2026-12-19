@@ -39,7 +39,7 @@ static int cluster_optical_run(OpenMXSolverInvocation *owner, void *data, double
 {
   const ClusterOpticalInput *input = data;
   OpenMXOpticalCalculation calc;
-  Initialize_optical(owner,input->spin_mode,input->atomic,input->local_basis,&calc);
+  Initialize_optical(owner,input->spin_mode,input->atomic,input->local_basis,Cnt_switch,&calc);
   if (input->spin_mode == 3)
     *elapsed = OpenMX_ClusterOpticalSpinor(&calc,input->atomic,input->mode,
         input->iteration,input->hamiltonian,input->imaginary,input->overlap);

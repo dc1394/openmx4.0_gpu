@@ -5,8 +5,29 @@
 #include <stdlib.h>
 #include "mpi.h"
 #include "openmx_core_orbital_workspace.h"
+#include "openmx_core_local_basis.h"
 #include "openmx_orbital_harmonics.h"
 #include "openmx_basis_orbital_radial.h"
+
+/* Derivatives with respect to the grid point and the orbital center
+   have opposite signs. Both directions use the same radial and angular
+   evaluation. Buffer ownership stays with the calling worker. */
+typedef enum { OPENMX_ORBITAL_CENTER, OPENMX_ORBITAL_POSITION } OpenMXOrbitalDerivative;
+typedef struct { double *value, *dx, *dy, *dz; } OpenMXOrbitalComponents;
+
+static inline OpenMXOrbitalComponents OpenMX_OrbitalRows(double **rows)
+{
+  const OpenMXOrbitalComponents result = {rows[0],rows[1],rows[2],rows[3]};
+  return result;
+}
+
+void Get_dOrbitals_gradient(const OpenMXAtomicViews *atomic, int wan,
+    double x, double y, double z, OpenMXOrbitalComponents out,
+    OpenMXOrbitalBuffers buffer, OpenMXOrbitalDerivative direction);
+void Get_Cnt_dOrbitals_gradient(const OpenMXAtomicViews *atomic, int Mc_AN,
+    double x, double y, double z, OpenMXOrbitalComponents out,
+    OpenMXOrbitalBuffers buffer, OpenMXOrbitalDerivative direction,
+    const OpenMXLocalBasisViews *local_basis);
 
 /* One point's stencil is shared by its active radial rows. The mathematical
    kernel is also the independent C++ basis API's orbital interpolation.

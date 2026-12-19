@@ -70,7 +70,8 @@ def check_dos(path, name, log):
         raise ValueError(f"optical chemical potential leaked into DOS for {name}: {scf}, {dos}")
 
 
-def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC", points=40, dos=False):
+def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC", points=40, dos=False,
+        threads=1):
     with tempfile.TemporaryDirectory(prefix="openmx-cddf-") as folder:
         path = Path(folder)
         name = "H2O" if cluster else "Si2"
@@ -83,17 +84,17 @@ def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC", points=40,
             text += f"scf.Generation.Kpoint {mode}\n"
             grid = r"-0\.25000\s+0\.25000"
         (path / f"{name}.dat").write_text(text)
-        cmd = [*shlex.split(launcher), "-np", str(ranks), str(binary), f"{name}.dat", "-nt", "1"]
+        cmd = [*shlex.split(launcher), "-np", str(ranks), str(binary), f"{name}.dat", "-nt", str(threads)]
         proc = subprocess.run(cmd, cwd=path, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace", timeout=180,
-                              env=dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
+                              env=dict(os.environ, OMP_NUM_THREADS=str(threads), OPENBLAS_NUM_THREADS="1",
                                        MKL_NUM_THREADS="1", OPENMX_GPU="0"))
         charges = re.findall(r"\btotal=\s*(\S+)\s+ideal\(neutral\)", proc.stdout)
         if (proc.returncode or "The calculation was normally finished." not in proc.stdout or
                 "<Optical calculations end" not in proc.stdout or
                 (not cluster and not re.search(r"CDDF\.KGrids1:\s+" + grid, proc.stdout)) or
                 len(charges) != 3 or not all(math.isclose(float(x), 8.0, abs_tol=1.e-5) for x in charges)):
-            raise RuntimeError(f"{ranks} ranks failed {name} {mode or ''} optics, "
+            raise RuntimeError(f"{ranks} ranks x {threads} threads failed {name} {mode or ''} optics, "
                                f"electron counts {charges}\n{proc.stdout[-2400:]}")
         if dos:
             check_dos(path, name, proc.stdout)
@@ -107,14 +108,19 @@ def main():
     args = parser.parse_args()
     # Three SCF iterations exercise the optical path without testing convergence.
     binary = args.binary.resolve(strict=True)
-    for cluster, name in ((False, "Si2"), (True, "H2O")):
-        serial, shared = (run(binary, args.launcher, n, cluster=cluster) for n in (1, 4))
+    # In the collinear gradient path, 1 rank reads local orbitals while
+    # 4 ranks also exercise halos, an empty rank and per-thread scratch.
+    for cluster, name, spin in ((False, "Si2", "NC"), (True, "H2O", "NC"),
+                                (True, "H2O", "off")):
+        serial = run(binary, args.launcher, 1, cluster=cluster, spin=spin)
+        shared = run(binary, args.launcher, 4, cluster=cluster, spin=spin,
+                     threads=2 if spin == "off" else 1)
         for key in FILES:
             scale = max(map(abs, serial[key]))
             delta = max(abs(a - b) for a, b in zip(serial[key], shared[key]))
             if not scale or delta > scale * 1.e-5:
-                raise ValueError(f"{name} {key} peak {scale}, maximum difference {delta}")
-            print(f"{name} {key} max difference / peak {delta / scale:.3g}")
+                raise ValueError(f"{name} {spin} {key} peak {scale}, maximum difference {delta}")
+            print(f"{name} {spin} {key} max difference / peak {delta / scale:.3g}")
     # The only allowed empty orbital in this window is the final one.
     # A zero-based index used as a count produces no absorption at all.
     water = run(binary, args.launcher, 2, cluster=True, spin="off")

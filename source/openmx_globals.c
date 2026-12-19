@@ -432,7 +432,6 @@ int descS2[9] = {0},descH2[9] = {0},descC2[9] = {0};
 
 
 int scf_convergence_flag = {0};
-int Global_Cnt_kind = {0};
 int CDDF_on = {0};
 int CDDF_freq_grid_number = {0};
 int CDDF_Kspace_grid1 = {0},CDDF_Kspace_grid2 = {0},CDDF_Kspace_grid3 = {0};
@@ -449,5 +448,4 @@ double ****OLP_all = {0};
 double ****OLPpox_all = {0};
 double ****OLPpoy_all = {0};
 double ****OLPpoz_all = {0};
-double *****MME_allorb = {0};
 EXX_t *g_exx = {0};

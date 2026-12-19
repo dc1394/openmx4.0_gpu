@@ -2370,7 +2370,6 @@ void Get_Cnt_dOrbitals(const OpenMXAtomicViews *atomic, int Mc_AN, double x, dou
 void Get_dOrbitals2(const OpenMXAtomicViews *atomic, int wan, double R, double Q, double P, double **dChi);
 void Get_Cnt_dOrbitals2(const OpenMXAtomicViews *atomic, int Mc_AN, double x, double y, double z, double **dChi, const OpenMXLocalBasisViews *local_basis);
 double Set_dOrbitals_Grid(const OpenMXAtomicViews *atomic, int Cnt_kind, const OpenMXLocalBasisViews *local_basis);
-double Set_dOrbitals_Grid_xyz(const OpenMXAtomicViews *atomic, int Cnt_kind,int xyz, const OpenMXLocalBasisViews *local_basis);
 /* Fukuda+YTL-end */
 
 double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrbitalGpuState *orbital_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, int Cnt_kind, const OpenMXLocalBasisViews *local_basis);
@@ -4344,7 +4343,6 @@ extern int scf_convergence_flag; /* S.Yanase */
 
 /* YTL-start */
 #define PIx2  6.2831853071795864769252
-extern int Global_Cnt_kind; /* for calculating matrix element of Nabra operator */
 extern int CDDF_on; /* turn on / off CDDF calculation */
 extern int CDDF_freq_grid_number; /* frequnecy grid number for each conductivity tensor and dielectric function */
 /* YTL-New-start */
@@ -4378,10 +4376,6 @@ void broadcast_Hnoncol_matrix_elements_to_all_processes(int myid0, const OpenMXE
 void broadcast_S_matrix_elements_to_all_processes(int myid0, const OpenMXElectronicViews *electronic); /* S overlap matrix elements */
 void broadcast_Position_matrix_elements_to_all_processes(int myid0); /* position x/y/z matrix elements */
 /* YTL-New-end */
-
-extern double *****MME_allorb; /* < phi( atom a, orbital alpha) | nabla | phi( atom b, orbital beta) > */
-
-void Calc_NabraMatrixElements(const OpenMXAtomicViews *atomic, const OpenMXLocalBasisViews *local_basis); /* < PAO(atom i, orbital alpha) | nabla | PAO(atom j, orbital beta) > */
 
 double Cluster_DFT_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, char *mode,
 			   int SCF_iter,

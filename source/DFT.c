@@ -576,7 +576,7 @@ static void DFT_PrepareGpuSolverHSPackedCache_Cuda(OpenMXHamiltonianCache *cache
 
 typedef struct {
   const OpenMXAtomicViews *atomic;
-  int rank;
+  int rank, contracted;
   const DFTSolverWorkspace *workspace;
   const OpenMXElectronicViews *electronic;
   const OpenMXLocalBasisViews *local_basis;
@@ -707,7 +707,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
   double TotalE;
   double S_coordinate[3];
   double tmp,tmp0;
-  int Cnt_kind,Calc_CntOrbital_ON,spin,spinmax,m;
+  int Cnt_kind=0, optical_contracted=0, Calc_CntOrbital_ON,spin,spinmax,m;
   int SCF_iter,SCF_iter_shift,SCF_MAX;
   OpenMXScfPrecision scf_precision = {0};
   int exx_inner_start = 0;  /* SCF_iter at which the present inner SCF of a hybrid functional began */
@@ -1053,7 +1053,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
       /* YTL-start */
       if (CDDF_on == 1){
         time10 += Set_dOrbitals_Grid(atomic, Cnt_kind, local_basis);
-        Global_Cnt_kind = Cnt_kind;
+        optical_contracted = Cnt_kind;
       }
       /* YTL-end */
 
@@ -2751,7 +2751,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 
   if (CDDF_on==1){
 
-    DFTOpticalInput input = {atomic,myid0,ws,electronic,local_basis};
+    DFTOpticalInput input = {atomic,myid0,optical_contracted,ws,electronic,local_basis};
     time5 += OpenMX_Solver_Run(Calc_optical_conductivities_dielectric_functions,&input);
 
   }
@@ -4231,7 +4231,7 @@ static int Calc_optical_conductivities_dielectric_functions(
   dtime(&start);
   if (myid0 == Host_ID) printf("\n<Optical calculations start>\n");
   if (Solver == 2 || Solver == 3) {
-    Initialize_optical(owner,SpinP_switch,atomic,input->local_basis,&calc);
+    Initialize_optical(owner,SpinP_switch,atomic,input->local_basis,input->contracted,&calc);
     if (calc.approach) Calc_OLP_r(1,myid0,electronic);
 
     if (Solver == 2) {

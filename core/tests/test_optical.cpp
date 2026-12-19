@@ -274,6 +274,92 @@ void responses()
   require(result == 1.,"optical invocation");
 }
 
+void block_offsets()
+{
+  int first[6]{}, last[6]{};
+  const int ranks[] = {3,2,3,0};
+  const int starts[] = {0,2,3,5,7};
+  int pairs[] = {2,3,4,5,0,1,7};
+  require(openmx_optical_block_offsets(6,4,7,ranks,starts,pairs,first,last)==22,
+          "invalid total number of orbital pairs");
+  const int expected[] = {12,14,8,17,22,0,1};
+  const int lo[] = {1,1,9,13,1,1}, hi[] = {8,0,12,22,0,0};
+  require(std::equal(pairs,pairs+7,expected) && std::equal(first,first+6,lo) &&
+          std::equal(last,last+6,hi),"invalid rank or block order");
+  require(openmx_optical_block_offsets(1,0,0,nullptr,starts,nullptr,first,last)==0 &&
+          first[0]>last[0],"empty topology");
+
+  const int bad[] = {0,2,1,4,7};
+  require(openmx_optical_block_offsets(3,4,7,ranks,starts,pairs,first,last)<0 &&
+          openmx_optical_block_offsets(4,4,7,ranks,bad,pairs,first,last)<0 &&
+          openmx_optical_block_offsets(4,4,6,ranks,starts,pairs,first,last)<0,
+          "invalid topology accepted");
+  int huge[] = {INT_MAX,1};
+  require(openmx_optical_block_offsets(5,1,2,ranks,starts,huge,first,last)<0 &&
+          huge[0]==INT_MAX && huge[1]==1,"pair count overflow");
+  huge[1] = 0;
+  require(openmx_optical_block_offsets(5,1,2,ranks,starts,huge,first,last)==INT_MAX &&
+          first[3]==1 && last[3]==INT_MAX && first[4]>last[4],"last empty rank");
+}
+
+void gradient_block()
+{
+  constexpr int rows=3, columns=7, stride=11, points=4, samples=5;
+  constexpr double volume=0.037;
+  float gradient[points][3][rows]{}, right[points][stride]{}, halo[samples][stride]{};
+  const int left_index[samples]={1,2,3,1,0};
+  int right_index[samples]={3,2,0,3,1};
+  for (int p=0; p<points; ++p) {
+    for (int d=0; d<3; ++d)
+      for (int i=0; i<rows; ++i)
+        gradient[p][d][i] = float((1+p*9-d*4+i)*0.13);
+    for (int j=0; j<stride; ++j) right[p][j] = float((j-4*p)*0.31);
+  }
+  for (int p=0; p<samples; ++p)
+    std::copy_n(right[right_index[p]],stride,halo[p]);
+  constexpr int count=3*rows*columns;
+  std::array<double,count+1> output;
+  OpenMXOpticalGradientBlock b{rows,columns,samples,points,points,stride,left_index,right_index,
+      &gradient[0][0][0],&right[0][0],output.data(),count,volume};
+  const auto check = [&] {
+    output.fill(-17.0);
+    require(openmx_optical_gradient_block(&b),"optical gradient block");
+    for (int i=0; i<rows; ++i) {
+      for (int j=0; j<columns; ++j) {
+        for (int d=0; d<3; ++d) {
+          double sum=0.0;
+          for (int p=0; p<samples; ++p)
+            sum += double(gradient[left_index[p]][d][i])*right[right_index[p]][j];
+          require(output[(i*3+d)*columns+j] == sum*volume,"gradient integration");
+        }
+      }
+    }
+    require(output.back()==-17.0,"gradient overrun");
+  };
+  check();
+  right_index[4]=points;
+  output.fill(2.0);
+  require(!openmx_optical_gradient_block(&b) && output[0]==2.0,"invalid right grid index");
+  right_index[4]=1;
+  b.right_index=nullptr;
+  require(!openmx_optical_gradient_block(&b),"truncated halo");
+  b.right_points=samples;
+  b.orbitals=&halo[0][0];
+  check();
+  b.left_points=points-1;
+  require(!openmx_optical_gradient_block(&b),"invalid left grid index");
+  b.left_points=points;
+  --b.result_size;
+  require(!openmx_optical_gradient_block(&b),"short gradient output");
+  ++b.result_size;
+  b.samples=0;
+  b.gradient=b.orbitals=nullptr;
+  b.left_index=nullptr;
+  require(openmx_optical_gradient_block(&b) &&
+          std::all_of(output.begin(),output.end()-1,[](double x){return x==0.0;}) &&
+          output.back()==-17.0,"empty gradient overlap");
+}
+
 void errors()
 {
   double x[4]{};
@@ -302,6 +388,8 @@ int main()
   try {
     transitions();
     responses();
+    block_offsets();
+    gradient_block();
     partitions();
     errors();
     for (const int n: {1,2,5,8}) {

@@ -29,10 +29,10 @@
 #include "mpi.h"
 
 void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, const OpenMXAtomicViews *atomic,
-    const OpenMXLocalBasisViews *local_basis, OpenMXOpticalCalculation *calc)
+    const OpenMXLocalBasisViews *local_basis, int contracted, OpenMXOpticalCalculation *calc)
 {
   char error[256];
-  calc->owner = owner;
+  *calc = (OpenMXOpticalCalculation){.owner=owner};
   calc->spin_mode = spin_mode;
   calc->approach = spin_mode == 3 ? 1 : CDDF_approach;
   calc->beta = Beta;
@@ -56,24 +56,7 @@ void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, const Open
     offset[a+1] = offset[a]+count;
   }
   calc->offset = offset;
-  if (!calc->approach) Calc_NabraMatrixElements(atomic,local_basis);
-}
-
-static void Free_optical_1(const int *offset)
-{
-  for (int a=1; a<=atomnum; ++a) {
-    for (int h=0; h<=FNAN[a]; ++h) {
-      const int b = natn[a][h];
-      for (int k=0; k<offset[a+1]-offset[a]; ++k) {
-        for (int l=0; l<offset[b+1]-offset[b]; ++l) free(MME_allorb[a][h][k][l]);
-        free(MME_allorb[a][h][k]);
-      }
-      free(MME_allorb[a][h]);
-    }
-    free(MME_allorb[a]);
-  }
-  free(MME_allorb);
-  MME_allorb = NULL;
+  if (!calc->approach) Calc_NabraMatrixElements(calc,atomic,local_basis,contracted);
 }
 
 static void Print_optical(const OpenMXOpticalCalculation *calc, int doesPrintCD,
@@ -632,6 +615,8 @@ void Calc_band_optical_col_1(const OpenMXOpticalCalculation *calc, OpenMXOptical
         Gh_AN = natn[Gc_AN][h_AN];
         tno1  = (offset[Gh_AN+1]-offset[Gh_AN]);
         int o2=offset[Gh_AN]+1;
+        const double *gradient = calc->approach ? NULL :
+            calc->gradient+3*OpenMX_OpticalBlockOffset(&calc->blocks,Gc_AN,h_AN);
 
         Rn=ncn[Gc_AN][h_AN]; l1 = atv_ijk[Rn][1]; l2 = atv_ijk[Rn][2]; l3 = atv_ijk[Rn][3];
 
@@ -676,9 +661,9 @@ void Calc_band_optical_col_1(const OpenMXOpticalCalculation *calc, OpenMXOptical
 
             /* step (2) */
             if (calc->approach==0){
-              MME_x_cuj_x_pf[0] = Cadd( MME_x_cuj_x_pf[0], RCmul( MME_allorb[Gc_AN][h_AN][k][o][0], cuj_x_pf ) ) ;
-              MME_x_cuj_x_pf[1] = Cadd( MME_x_cuj_x_pf[1], RCmul( MME_allorb[Gc_AN][h_AN][k][o][1], cuj_x_pf ) ) ;
-              MME_x_cuj_x_pf[2] = Cadd( MME_x_cuj_x_pf[2], RCmul( MME_allorb[Gc_AN][h_AN][k][o][2], cuj_x_pf ) ) ;
+              const double *row = gradient+3*(size_t)k*tno1+o;
+              for (int d=0; d<3; ++d)
+                MME_x_cuj_x_pf[d] = Cadd(MME_x_cuj_x_pf[d],RCmul(row[(size_t)d*tno1],cuj_x_pf));
             }else if (calc->approach==1){
               double H_matrix_element =   H_all[spin_index][Gc_AN][h_AN][k][o];
               double S_matrix_element = OLP_all[Gc_AN][h_AN][k][o];
@@ -895,7 +880,6 @@ void Calc_band_optical_noncol_1(const OpenMXOpticalCalculation *calc, OpenMXOpti
 void Calc_optical_2(const OpenMXOpticalCalculation *calc, double sum_weights)
 {
   const OpenMXOpticalResponse *r = &calc->response;
-  if (!calc->approach) Free_optical_1(calc->offset);
   if (!openmx_optical_scale(r,Cell_Volume,sum_weights))
     OpenMX_Solver_Failure("invalid optical cell volume or k-point weight");
 

@@ -33,18 +33,38 @@ static inline OpenMXOpticalPairs OpenMX_OpticalRange(MPI_Comm comm, int local, i
   return pairs;
 }
 
+/* Each atom has a contiguous run of neighbor blocks, each block its
+   own run of orbital pairs. Indices into the flat matrix count pairs. */
+typedef struct {
+  const int *atom_start, *pair_start;
+  int pairs;
+} OpenMXOpticalBlocks;
+
+static inline size_t OpenMX_OpticalBlockOffset(const OpenMXOpticalBlocks *layout,
+                                               int atom, int neighbor)
+{
+  return (size_t)layout->pair_start[layout->atom_start[atom]+neighbor];
+}
+
 /* Borrowed by the native solvers for one optical invocation. Atom offsets
    use one-based atom indices and zero-based orbital indices. */
 typedef struct {
   OpenMXSolverInvocation *owner;
   OpenMXOpticalResponse response;
+  OpenMXOpticalBlocks blocks;
+  const double *gradient;
   const int *offset;
   int spin_mode, approach;
   double beta, hartree_ev, window, shift;
 } OpenMXOpticalCalculation;
 
 void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, const OpenMXAtomicViews *atomic,
-    const OpenMXLocalBasisViews *local_basis, OpenMXOpticalCalculation *calc);
+    const OpenMXLocalBasisViews *local_basis, int contracted, OpenMXOpticalCalculation *calc);
+void Calc_NabraMatrixElements(OpenMXOpticalCalculation *calc, const OpenMXAtomicViews *atomic,
+                              const OpenMXLocalBasisViews *local_basis, int contracted);
+void OpenMX_OpticalGradient(OpenMXSolverInvocation *owner, const OpenMXAtomicViews *atomic,
+    const OpenMXLocalBasisViews *local_basis, int contracted, int local, int columns,
+    float *gradient);
 void Calc_band_optical_col_1(const OpenMXOpticalCalculation *calc, OpenMXOpticalPairs pairs,
     double kx, double ky, double kz, int spin, int n, double *energy, dcomplex **coeff,
     double *occupation, double chemical_potential);
