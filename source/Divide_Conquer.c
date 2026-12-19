@@ -16,6 +16,7 @@
 #include "openmx_env.h"
 #include "openmx_solver_workspace.h"
 #include "openmx_dc_collinear.h"
+#include "openmx_core_dc_spinor.h"
 #include "openmx_native_resources.h"
 #include <assert.h>
 #include <math.h>
@@ -27,8 +28,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#if OPENMX_GPU_HIP
 #include <limits.h>
+#if OPENMX_GPU_HIP
 #include "set_hip_default_device_from_local_rank.h"
 #include "set_openmp_device_from_local_rank.h"
 
@@ -2389,9 +2390,6 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
         for (Mc_AN = 0; Mc_AN <= Matomnum; Mc_AN++) {
 
             if (Mc_AN == 0) {
-                Gc_AN        = 0;
-                FNAN[0]      = 1;
-                SNAN[0]      = 0;
                 n2           = 1;
                 Msize[Mc_AN] = 1;
             } else {
@@ -3456,7 +3454,6 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
     }
 
     /* Storage is released by the enclosing C++ invocation. */
-    FNAN[0] = 1;
 
     /* for time */
     dtime(&TEtime);
@@ -3468,55 +3465,28 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
     return time0;
 }
 
-#if !OPENMX_GPU_HIP
-/* Flat-store analogue of Eigen_gpusolver_x_complex_openacc: C_store (leading
-   dimension ld) is already present on the device; the eigen driver reuses a
-   cached cusolver context instead of recreating one per atom. */
-static void DCNonCol_EigenGpuFlat(DCState *state, dcomplex *C_store, int ld, double *ko, int n)
+#if OPENMX_GPU_CUDA
+#include "openmx_dc_noncol_cuda.h"
+#endif
+
+extern void EigenBand_lapack_cpu(dcomplex **, double *, int, int, int);
+
+/* Interleaved real and imaginary components are independent rows of a
+   real BLAS product with the same orthogonalizer for both spin blocks. */
+static void DCNonCol_HostProduct(int transpose, int rows, int cols, int inner,
+                                 const dcomplex *a, int lda, const double *b, int ldb,
+                                 dcomplex *c, int ldc)
 {
-    int       info;
-    dcomplex *A = (dcomplex *)DC_MallocArray(state, (size_t)n * (size_t)n, sizeof(dcomplex), "DC NonCol eigen buffer");
-
-#pragma acc data present(C_store[0 : (size_t)ld * (size_t)ld], ko[0 : n + 1])
-#pragma acc data create(A[0 : (size_t)n * (size_t)n])
-    {
-#pragma acc kernels
-#pragma acc loop independent
-        for (int i = 0; i < n; i++) {
-#pragma acc loop independent
-            for (int j = 0; j < n; j++) {
-                A[(size_t)i * (size_t)n + (size_t)j].r = C_store[(size_t)(i + 1) * (size_t)ld + (size_t)(j + 1)].r;
-                A[(size_t)i * (size_t)n + (size_t)j].i = C_store[(size_t)(i + 1) * (size_t)ld + (size_t)(j + 1)].i;
-            }
-        }
-
-        info = gpusolver_Syevdx_Complex_openacc_cached(A, ko, n, n);
-
-#pragma acc kernels
-#pragma acc loop independent
-        for (int i = 0; i < n; i++) {
-#pragma acc loop independent
-            for (int j = 0; j < n; j++) {
-                C_store[(size_t)(j + 1) * (size_t)ld + (size_t)(i + 1)].r = A[(size_t)i * (size_t)n + (size_t)j].r;
-                C_store[(size_t)(j + 1) * (size_t)ld + (size_t)(i + 1)].i = A[(size_t)i * (size_t)n + (size_t)j].i;
-            }
-        }
-
-#pragma acc kernels
-#pragma acc loop seq
-        for (int i = n; i >= 1; i--) {
-            ko[i] = ko[i - 1];
-        }
-    }
-
-    if (info < 0) {
-        printf("cusolverDnXsyevdx: info=%d\n", info);
-        exit(10);
-    }
-
-    openmx_core_native_free(state->resources,A);
+    _Static_assert(sizeof(dcomplex)==2*sizeof(double),"DC complex storage must be interleaved");
+    char normal='N', right=transpose ? 'T' : 'N';
+    double one=1.0, zero=0.0;
+    rows *= 2;
+    lda *= 2;
+    ldc *= 2;
+    F77_NAME(dgemm,DGEMM)(&normal,&right,&rows,&cols,&inner,&one,
+                           (double*)a,&lda,(double*)b,&ldb,&zero,(double*)c,&ldc);
 }
-#endif /* OPENMX_GPU_HIP */
+
 #pragma optimization_level 2
 typedef struct {
   DCState *state;
@@ -3565,14 +3535,14 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
     int             Mc_AN, Gc_AN, i, Gi, wan, wanA, wanB, Anum;
     int             size1, size2, num, NUM, NUM1, n2, Cwan, Hwan;
     int             ih, ig, ian, j, kl, jg, jan, Bnum, m, n, spin, so;
-    int             l, i1, j1, P_min, m_size;
+    int             l, i1, j1, P_min;
+    size_t          m_size;
     int             po, loopN, tno1, tno2, h_AN, Gh_AN;
-    int             k, ii1, jj1, k1, l1, ompi;
+    int             ompi;
     int             MA_AN, GA_AN, GB_AN, tnoA, tnoB;
     double          My_TZ, TZ, sum, FermiF, time0;
     double          My_Num_State, Num_State, x, Dnum;
-    double          sum_r, sum_i, tmp1, tmp2;
-    double          sum1_r, sum1_i, sum2_r, sum2_i;
+    double          tmp1;
     double          TStime, TEtime;
     double          My_Eele0[2], My_Eele1[2];
     double          max_x = 50.0;
@@ -3648,9 +3618,6 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
     for (Mc_AN = 0; Mc_AN <= Matomnum; Mc_AN++) {
 
         if (Mc_AN == 0) {
-            Gc_AN        = 0;
-            FNAN[0]      = 1;
-            SNAN[0]      = 0;
             n2           = 1;
             Msize[Mc_AN] = 1;
         } else {
@@ -3661,9 +3628,11 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
                 wanA = WhatSpecies[Gi];
                 Anum = Anum + Spe_Total_CNO[wanA];
             }
-            NUM          = Anum - 1;
+            NUM = Anum - 1;
+            if (NUM < 1 || NUM > (INT_MAX/4-3)/2)
+                DC_AbortWithMessage("Invalid non-collinear DC matrix size.");
             Msize[Mc_AN] = NUM;
-            n2           = 2 * NUM + 3;
+            n2 = 2*NUM+3;
         }
 
         m_size += n2;
@@ -4258,22 +4227,15 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
                 atom i in arraies H and S
     ****************************************************/
 
-    // #pragma omp parallel shared(List_YOUSO, time_per_atom, Residues, EVal, S12, OLP_eigen_cut, ImNL, Hks, Zeeman_NCO_switch, Zeeman_NCS_switch, Constraint_NCS_switch, Hub_U_switch, SO_switch, OLP0, SCF_iter, RMI1, S_G2M, Spe_Total_CNO, natn, SNAN, FNAN, WhatSpecies, M2G, Matomnum) private(OMPID, Nthrds, Nprocs, Mc_AN, Etime_atom, Stime_atom, Gc_AN, wan, Anum, i, MP, Gi, wanA, NUM, n2, S_DC, H_DC, ko, M1, C, ig, ian, ih, j, kl, jg, jan, Bnum, m, n, P_min, l, i1, j1, tmp1, tmp2, k, jj1, k1, sum_r, sum_i, l1, sum1_r, sum1_i, sum2_r, sum2_i, ii1, NUM1, tno1, h_AN, Gh_AN, wanB, tno2)
     {
-
-        /* get info. on OpenMP */
-
-        OMPID  = 0;  // omp_get_thread_num();
-        Nthrds = 1;  // omp_get_num_threads();
-        Nprocs = 1;  // omp_get_num_procs();
-
+        int gpu_clusters = 0;
+        /* This loop reuses the per-invocation solver scratch and the
+           rank's accelerator context. BLAS owns the inner parallelism. */
         /* allocation of arrays */
 
         MP=OpenMX_Solver_Int(solver_owner,"MP",((size_t)1) * List_YOUSO[2]);
 
-        /* start of the Mc_AN loop which is parallelized by OpenMP */
-
-        for (Mc_AN = 1 + OMPID; Mc_AN <= Matomnum; Mc_AN += Nthrds) {
+        for (Mc_AN = 1; Mc_AN <= Matomnum; ++Mc_AN) {
 
             dtime(&Stime_atom);
 
@@ -4300,39 +4262,16 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
 
             n2 = 2 * NUM + 3;
 
-            /***********************************************
-             allocation of arrays:
-
-             double   S_DC[NUM+2][NUM+2];
-             dcomplex H_DC[n2][n2];
-             double   ko[n2];
-             double   M1[n2];
-             dcomplex C[n2][n2];
-            ***********************************************/
-
-#if OPENMX_GPU_HIP
-            /* contiguous stores: one allocation per matrix, and the GPU
-               solve stages each one with a single transfer */
-#else
-            /* contiguous stores so the OpenACC data regions move each matrix
-               as ONE transfer instead of one transfer per row */
-#endif
-            double *S_DC_store=OpenMX_Solver_Real(solver_owner,"S_DC_store",(size_t)(NUM + 2) * (size_t)(NUM + 2));
+            const size_t s_count = DC_CheckedMulCount(NUM+2,NUM+2,"DC overlap");
+            const size_t z_count = DC_CheckedMulCount(n2,n2,"DC spinor");
+            double *S_DC_store=OpenMX_Solver_Real(solver_owner,"S_DC_store",s_count);
+            dcomplex *H_DC_store=OpenMX_Solver_Complex(solver_owner,"H_DC_store",z_count);
+            dcomplex *C_store=OpenMX_Solver_Complex(solver_owner,"C_store",z_count);
             S_DC = OpenMX_Solver_RealAlias(solver_owner,"S_DC",S_DC_store,NUM+2,NUM+2);
-
-            dcomplex *H_DC_store=OpenMX_Solver_Complex(solver_owner,"H_DC_store",(size_t)n2 * (size_t)n2);
             H_DC = OpenMX_Solver_ComplexAlias(solver_owner,"H_DC",H_DC_store,n2,n2);
-
-#if OPENMX_GPU_HIP
-            ko=OpenMX_Solver_Real(solver_owner,"ko",(size_t)n2);
-            M1=OpenMX_Solver_Real(solver_owner,"M1",(size_t)n2);
-#else
-            ko=OpenMX_Solver_Real(solver_owner,"ko",((size_t)1) * n2);
-            M1=OpenMX_Solver_Real(solver_owner,"M1",((size_t)1) * n2);
-#endif
-
-            dcomplex *C_store=OpenMX_Solver_Complex(solver_owner,"C_store",(size_t)n2 * (size_t)n2);
             C = OpenMX_Solver_ComplexAlias(solver_owner,"C",C_store,n2,n2);
+            ko=OpenMX_Solver_Real(solver_owner,"ko",n2);
+            M1=OpenMX_Solver_Real(solver_owner,"M1",n2);
 
             if (SCF_iter <= 2) {
                 memset(S_DC_store, 0, sizeof(double) * (size_t)(NUM + 2) * (size_t)(NUM + 2));
@@ -4492,516 +4431,48 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
                 // dtime(&timeC);
             }
 
-            /*
-            printf("S_DC Gc_AN=%2d\n",Gc_AN);
-
-          if (Gc_AN==1){
-
-          printf("S_DC\n");
-
-          for (i=1; i<=NUM; i++){
-            for (j=1; j<=NUM; j++){
-              printf("S_DC i=%2d j=%2d %7.4f\n",i,j,S_DC[i][j]);
-            }
-          }
-
-          }
-            */
-
-            /***********************************************
-                   transform Hamiltonian matrix
-            ************************************************/
-
+            /* The retained overlap columns contribute two spin states each.
+               A reduced subspace and failed device solves both take the
+               same CPU path, regardless of the input eigensolver setting. */
+            int solved = 0;
+            if (P_min < 1 || P_min > NUM)
+                DC_AbortWithMessage("No active overlap basis in non-collinear DC.");
+            NUM1 = 2 * (NUM - P_min + 1);
 #if OPENMX_GPU_HIP
-            /* GPU solve for the larger clusters.  It needs P_min == 1: for
-               P_min > 1 the index arithmetic of the CPU path below solves
-               NUM1 = 2*NUM-(P_min-1) states although its transform fills
-               only 2*(NUM-P_min+1), so such clusters keep that path as it is. */
-            int use_dc_gpu = (0 < dc_gpu_capacity && DC_NonCol_GPU_Threshold(state) <= 2 * NUM && P_min == 1 &&
-                              !DC_GpuSolver_GemmDisabled(state) && !DC_GpuSolver_EigenDisabled(state));
-
-            if (use_dc_gpu && DCNonCol_GpuSolve(state, NUM, dc_gpu_capacity, S_DC, H_DC, C, ko)) {
-                NUM1 = 2 * NUM;
-#else
-            int use_dc_openacc = (scf_eigen_lib_flag == GPUSOLVER && DC_NonCol_GPU_Threshold() <= 2*NUM);
-
-/* flat views of the contiguous stores for the device kernels; the host code
-   keeps using the row-pointer arrays over the same memory */
-#define DCNC_S(a, b) S_DC_store[(size_t)(a) * (size_t)(NUM + 2) + (size_t)(b)]
-#define DCNC_H(a, b) H_DC_store[(size_t)(a) * (size_t)n2 + (size_t)(b)]
-#define DCNC_C(a, b) C_store[(size_t)(a) * (size_t)n2 + (size_t)(b)]
-
-            if (use_dc_openacc) {
-                // compiler's bug
-
-                Anum = 1;
-                for (i = 0; i <= (FNAN[Gc_AN] + SNAN[Gc_AN]); i++) {
-                    MP[i] = Anum;
-                    Gi    = natn[Gc_AN][i];
-                    wanA  = WhatSpecies[Gi];
-                    Anum  = Anum + Spe_Total_CNO[wanA];
-                }
-                NUM = Anum - 1;
-
-                n2 = 2 * NUM + 3;
-
-                /* transpose S */
-
-#pragma acc data copyin(H_DC_store[0 : (size_t)n2 * (size_t)n2])
-#pragma acc data copyin(S_DC_store[0 : (size_t)(NUM + 2) * (size_t)(NUM + 2)])
-#pragma acc data copy(C_store[0 : (size_t)n2 * (size_t)n2], ko[0 : n2])
-                {
-#pragma acc kernels
-#pragma acc loop independent
-                    for (i1 = 1; i1 <= NUM; i1++) {
-#pragma acc loop independent
-                        for (j1 = i1 + 1; j1 <= NUM; j1++) {
-                            double tmp1    = DCNC_S(i1, j1);
-                            double tmp2    = DCNC_S(j1, i1);
-                            DCNC_S(i1, j1) = tmp2;
-                            DCNC_S(j1, i1) = tmp1;
-                        }
-                    }
-
-                    /* H * U * M1 */
-
-#pragma acc kernels
-#pragma acc loop independent collapse(3) private(jj1, k1, l1, sum_r, sum_i) gang vector
-                    for (j1 = P_min; j1 <= NUM; j1++) {
-                        for (k = 0; k <= 1; k++) {
-                            for (i1 = 1; i1 <= 2 * NUM; i1++) {
-                                jj1 = 2 * j1 - P_min + k;
-                                k1  = k * NUM;
-
-                                double sum_r = 0.0;
-                                double sum_i = 0.0;
-#pragma acc loop independent reduction(+ : sum_r) reduction(+ : sum_i)
-                                for (l = 1; l <= NUM; l++) {
-                                    l1 = k1 + l;
-                                    sum_r += DCNC_H(i1, l1).r * DCNC_S(j1, l);
-                                    sum_i += DCNC_H(i1, l1).i * DCNC_S(j1, l);
-                                }
-
-                                DCNC_C(jj1, i1).r = sum_r;
-                                DCNC_C(jj1, i1).i = sum_i;
-                            }
-                        }
-                    }
-
-                    /*
-                if (Gc_AN==1){
-                printf("C.r\n");
-                for (i=1; i<=NUM*2; i++){
-                    for (j=1; j<=NUM*2; j++){
-                    printf("ABC1 C.r i=%2d j=%2d %7.4f\n",i,j,C[i][j].r);
-                    }
-                }
-
-                printf("C.i\n");
-                for (i=1; i<=NUM*2; i++){
-                    for (j=1; j<=NUM*2; j++){
-                    printf("ABC1 C.i i=%2d j=%2d %7.4f\n",i,j,C[i][j].i);
-                    }
-                }
-                }
-                    */
-
-                    /* M1 * U^+ H * U * M1 */
-
-#pragma acc kernels
-#pragma acc loop independent collapse(2)
-                    for (j1 = 1; j1 <= 2 * NUM; j1++) {
-                        for (i1 = P_min; i1 <= NUM; i1++) {
-
-                            double sum1_r = 0.0;
-                            double sum1_i = 0.0;
-                            double sum2_r = 0.0;
-                            double sum2_i = 0.0;
-
-#pragma acc loop independent reduction(+ : sum1_r) reduction(+ : sum1_i)
-                            for (l = 1; l <= NUM; l++) {
-                                sum1_r += DCNC_S(i1, l) * DCNC_C(j1, l).r;
-                                sum1_i += DCNC_S(i1, l) * DCNC_C(j1, l).i;
-                            }
-
-#pragma acc loop independent reduction(+ : sum2_r) reduction(+ : sum2_i)
-                            for (l = NUM + 1; l <= 2 * NUM; l++) {
-                                l1 = l - NUM;
-                                sum2_r += DCNC_S(i1, l1) * DCNC_C(j1, l).r;
-                                sum2_i += DCNC_S(i1, l1) * DCNC_C(j1, l).i;
-                            }
-
-                            int ii1           = 2 * i1 - P_min;
-                            DCNC_H(j1, ii1).r = sum1_r;
-                            DCNC_H(j1, ii1).i = sum1_i;
-
-                            ii1               = 2 * i1 - P_min + 1;
-                            DCNC_H(j1, ii1).r = sum2_r;
-                            DCNC_H(j1, ii1).i = sum2_i;
-                        }
-                    }
-
-                    /* H to C (transposition) */
-
-#pragma acc kernels
-#pragma acc loop independent collapse(2)
-                    for (i1 = P_min; i1 <= 2 * NUM; i1++) {
-                        for (j1 = P_min; j1 <= 2 * NUM; j1++) {
-                            DCNC_C(j1 - (P_min - 1), i1 - (P_min - 1)).r = DCNC_H(i1, j1).r;
-                            DCNC_C(j1 - (P_min - 1), i1 - (P_min - 1)).i = DCNC_H(i1, j1).i;
-                        }
-                    }
-
-                    if (Gc_AN == 1) {
-
-                        /*
-                printf("C.r\n");
-                for (i=1; i<=NUM*2; i++){
-                    for (j=1; j<=NUM*2; j++){
-                    printf("ABC2 C.r i=%2d j=%2d %7.4f\n",i,j,C[i][j].r);
-                    }
-                }
-
-                printf("C.i\n");
-                for (i=1; i<=NUM*2; i++){
-                    for (j=1; j<=NUM*2; j++){
-                    printf("ABC2 C.i i=%2d j=%2d %7.4f\n",i,j,C[i][j].i);
-                    }
-                }
-                    */
-
-                        /*
-                printf("C.r\n");
-                for (i=1; i<=NUM*2; i++){
-                    for (j=1; j<=NUM*2; j++){
-                    printf("%7.4f",C[i][j].r);
-                    }
-                    printf("\n");
-                }
-
-                printf("C.i\n");
-                for (i=1; i<=NUM*2; i++){
-                    for (j=1; j<=NUM*2; j++){
-                    printf("%7.4f",C[i][j].i);
-                    }
-                    printf("\n");
-                }
-                    */
-                    }
-
-                    /***********************************************
-                 diagonalize the trasformed Hamiltonian matrix
-                ************************************************/
-
-                    // dtime(&timeD);
-                    // printf("timeC = %.3f\n", timeD - timeC);
-
-                    NUM1 = 2 * NUM - (P_min - 1);
-
-                    DCNonCol_EigenGpuFlat(state, C_store, n2, ko, NUM1);
-
-                    // dtime(&timeE);
-                    // printf("timeD = %.3f\n", timeE - timeD);
-
-                    /*
-            if (Gc_AN==1){
-                for (l=1; l<=NUM1; l++){
-                printf("ABC10 myid=%2d l=%2d ko=%15.12f\n",myid,l,ko[l]);fflush(stdout);
-                }
+            if (dc_gpu_capacity > 0 && P_min == 1 && DC_NonCol_GPU_Threshold(state) <= NUM1 &&
+                !DC_GpuSolver_GemmDisabled(state) && !DC_GpuSolver_EigenDisabled(state))
+                solved = DCNonCol_GpuSolve(state,NUM,dc_gpu_capacity,S_DC,H_DC,C,ko);
+#elif OPENMX_GPU_CUDA
+            if (scf_eigen_lib_flag == GPUSOLVER && P_min == 1 && DC_NonCol_GPU_Threshold() <= NUM1 &&
+                !DC_GpuSolver_EigenDisabled(state)) {
+                dcomplex *packed = OpenMX_Solver_Complex(solver_owner,"dc_spinor_packed",(size_t)NUM1*NUM1);
+                const int info = DCNonCol_OpenACC(NUM,S_DC_store,H_DC_store,C_store,packed,ko);
+                if (!info) solved = 1;
+                else DC_GpuSolver_DisableEigenPathInfo(state,"non-collinear Hamiltonian",info);
             }
-
-            MPI_Finalize();
-            exit(0);
-                */
-
-                    /* C to H (transposition) */
-
-#pragma acc kernels
-#pragma acc loop independent collapse(2)
-                    for (i1 = 1; i1 <= NUM1; i1++) {
-                        for (j1 = 1; j1 <= NUM1; j1++) {
-                            DCNC_H(j1, i1).r = DCNC_C(i1, j1).r;
-                            DCNC_H(j1, i1).i = DCNC_C(i1, j1).i;
-                        }
-                    }
-
-                    /***********************************************
-                    transformation to the original eigen vectors.
-                    NOTE 244P    C = U * lambda^{-1/2} * D
-                    ***********************************************/
-
-                    /* transpose S */
-#pragma acc kernels
-#pragma acc loop independent
-                    for (i1 = 1; i1 <= NUM; i1++) {
-#pragma acc loop independent
-                        for (j1 = i1 + 1; j1 <= NUM; j1++) {
-                            double tmp1    = DCNC_S(i1, j1);
-                            double tmp2    = DCNC_S(j1, i1);
-                            DCNC_S(i1, j1) = tmp2;
-                            DCNC_S(j1, i1) = tmp1;
-                        }
-                    }
-
-#pragma acc kernels
-#pragma acc loop independent collapse(3)
-                    for (j1 = 1; j1 <= NUM1; j1++) {
-                        for (k = 0; k <= 1; k++) {
-                            for (i1 = 1; i1 <= NUM; i1++) {
-                                double sum_r = 0.0;
-                                double sum_i = 0.0;
-
-#pragma acc loop independent reduction(+ : sum_r) reduction(+ : sum_i)
-                                for (int l = P_min; l <= NUM; l++) {
-                                    sum_r += DCNC_S(i1, l) * DCNC_H(j1, 2 * (l - P_min) + 1 + k).r;
-                                    sum_i += DCNC_S(i1, l) * DCNC_H(j1, 2 * (l - P_min) + 1 + k).i;
-                                }
-                                DCNC_C(i1 + k * NUM, j1).r = sum_r;
-                                DCNC_C(i1 + k * NUM, j1).i = sum_i;
-                            }
-                        }
-                    }
-                }
-#endif /* OPENMX_GPU_HIP */
-            } else {
-                /* transpose S */
-
-                for (i1 = 1; i1 <= NUM; i1++) {
-                    for (j1 = i1 + 1; j1 <= NUM; j1++) {
-                        tmp1         = S_DC[i1][j1];
-                        tmp2         = S_DC[j1][i1];
-                        S_DC[i1][j1] = tmp2;
-                        S_DC[j1][i1] = tmp1;
-                    }
-                }
-
-                /* H * U * M1 */
-
-                for (j1 = P_min; j1 <= NUM; j1++) {
-                    for (k = 0; k <= 1; k++) {
-                        jj1 = 2 * j1 - P_min + k;
-                        k1  = k * NUM;
-
-                        for (i1 = 1; i1 <= 2 * NUM; i1++) {
-
-                            sum_r = 0.0;
-                            sum_i = 0.0;
-
-                            for (l = 1; l <= NUM; l++) {
-                                l1 = k1 + l;
-                                sum_r += H_DC[i1][l1].r * S_DC[j1][l];
-                                sum_i += H_DC[i1][l1].i * S_DC[j1][l];
-                            }
-
-                            C[jj1][i1].r = sum_r;
-                            C[jj1][i1].i = sum_i;
-                        }
-                    }
-                }
-
-                /*
-              if (Gc_AN==1){
-              printf("C.r\n");
-              for (i=1; i<=NUM*2; i++){
-                for (j=1; j<=NUM*2; j++){
-                  printf("ABC1 C.r i=%2d j=%2d %7.4f\n",i,j,C[i][j].r);
-                }
-              }
-
-              printf("C.i\n");
-              for (i=1; i<=NUM*2; i++){
-                for (j=1; j<=NUM*2; j++){
-                  printf("ABC1 C.i i=%2d j=%2d %7.4f\n",i,j,C[i][j].i);
-                }
-              }
-              }
-                */
-
-                /* M1 * U^+ H * U * M1 */
-
-                for (j1 = 1; j1 <= 2 * NUM; j1++) {
-                    for (i1 = P_min; i1 <= NUM; i1++) {
-
-                        sum1_r = 0.0;
-                        sum1_i = 0.0;
-                        sum2_r = 0.0;
-                        sum2_i = 0.0;
-
-                        for (l = 1; l <= NUM; l++) {
-                            sum1_r += S_DC[i1][l] * C[j1][l].r;
-                            sum1_i += S_DC[i1][l] * C[j1][l].i;
-                        }
-
-                        for (l = NUM + 1; l <= 2 * NUM; l++) {
-                            l1 = l - NUM;
-                            sum2_r += S_DC[i1][l1] * C[j1][l].r;
-                            sum2_i += S_DC[i1][l1] * C[j1][l].i;
-                        }
-
-                        ii1             = 2 * i1 - P_min;
-                        H_DC[j1][ii1].r = sum1_r;
-                        H_DC[j1][ii1].i = sum1_i;
-
-                        ii1             = 2 * i1 - P_min + 1;
-                        H_DC[j1][ii1].r = sum2_r;
-                        H_DC[j1][ii1].i = sum2_i;
-                    }
-                }
-
-                /* H to C (transposition) */
-
-                for (i1 = P_min; i1 <= 2 * NUM; i1++) {
-                    for (j1 = P_min; j1 <= 2 * NUM; j1++) {
-                        C[j1 - (P_min - 1)][i1 - (P_min - 1)].r = H_DC[i1][j1].r;
-                        C[j1 - (P_min - 1)][i1 - (P_min - 1)].i = H_DC[i1][j1].i;
-                    }
-                }
-
-                if (Gc_AN == 1) {
-
-                    /*
-                  printf("C.r\n");
-                  for (i=1; i<=NUM*2; i++){
-                    for (j=1; j<=NUM*2; j++){
-                      printf("ABC2 C.r i=%2d j=%2d %7.4f\n",i,j,C[i][j].r);
-                    }
-                  }
-
-                  printf("C.i\n");
-                  for (i=1; i<=NUM*2; i++){
-                    for (j=1; j<=NUM*2; j++){
-                      printf("ABC2 C.i i=%2d j=%2d %7.4f\n",i,j,C[i][j].i);
-                    }
-                  }
-                    */
-
-                    /*
-                  printf("C.r\n");
-                  for (i=1; i<=NUM*2; i++){
-                    for (j=1; j<=NUM*2; j++){
-                      printf("%7.4f",C[i][j].r);
-                    }
-                    printf("\n");
-                  }
-
-                  printf("C.i\n");
-                  for (i=1; i<=NUM*2; i++){
-                    for (j=1; j<=NUM*2; j++){
-                      printf("%7.4f",C[i][j].i);
-                    }
-                    printf("\n");
-                  }
-                    */
-                }
-
-                /***********************************************
-                 diagonalize the trasformed Hamiltonian matrix
-                ************************************************/
-
-                // dtime(&timeD);
-                // printf("timeC = %.3f\n", timeD - timeC);
-
-                NUM1 = 2 * NUM - (P_min - 1);
-#if OPENMX_GPU_HIP
-                DC_EigenBand_lapack_cpu(C, ko, NUM1);
-#else
-                EigenBand_lapack(C, ko, NUM1, NUM1, 1);
 #endif
-
-                // dtime(&timeE);
-                // printf("timeD = %.3f\n", timeE - timeD);
-
-                /*
-              if (Gc_AN==1){
-                for (l=1; l<=NUM1; l++){
-                  printf("ABC10 myid=%2d l=%2d ko=%15.12f\n",myid,l,ko[l]);fflush(stdout);
-                }
-              }
-
-              MPI_Finalize();
-              exit(0);
-                */
-
-                /* C to H (transposition) */
-
-                for (i1 = 1; i1 <= NUM1; i1++) {
-                    for (j1 = 1; j1 <= NUM1; j1++) {
-                        H_DC[j1][i1].r = C[i1][j1].r;
-                        H_DC[j1][i1].i = C[i1][j1].i;
-                    }
-                }
-
-                /***********************************************
-                transformation to the original eigen vectors.
-                NOTE 244P    C = U * lambda^{-1/2} * D
-                ***********************************************/
-
-                /* transpose S */
-
-                for (i1 = 1; i1 <= NUM; i1++) {
-                    for (j1 = i1 + 1; j1 <= NUM; j1++) {
-                        tmp1         = S_DC[i1][j1];
-                        tmp2         = S_DC[j1][i1];
-                        S_DC[i1][j1] = tmp2;
-                        S_DC[j1][i1] = tmp1;
-                    }
-                }
-
-                for (j1 = 1; j1 <= NUM1; j1++) {
-                    for (k = 0; k <= 1; k++) {
-                        for (i1 = 1; i1 <= NUM; i1++) {
-                            sum_r = 0.0;
-                            sum_i = 0.0;
-                            for (l = P_min; l <= NUM; l++) {
-                                sum_r += S_DC[i1][l] * H_DC[j1][2 * (l - P_min) + 1 + k].r;
-                                sum_i += S_DC[i1][l] * H_DC[j1][2 * (l - P_min) + 1 + k].i;
-                            }
-                            C[i1 + k * NUM][j1].r = sum_r;
-                            C[i1 + k * NUM][j1].i = sum_i;
-                        }
-                    }
-                }
+            gpu_clusters += solved;
+            if (!solved) {
+                const OpenMXDCSpinor problem = {NUM,P_min,S_DC_store,s_count,
+                                               H_DC_store,z_count,C_store,z_count};
+                if (openmx_dc_spinor_project(&problem,DCNonCol_HostProduct) != NUM1)
+                    DC_AbortWithMessage("Invalid non-collinear DC projection.");
+                EigenBand_lapack_cpu(H_DC,ko,NUM1,NUM1,1);
+                if (openmx_dc_spinor_expand(&problem,DCNonCol_HostProduct) != NUM1)
+                    DC_AbortWithMessage("Invalid non-collinear DC expansion.");
             }
 
-#if !OPENMX_GPU_HIP
-#undef DCNC_S
-#undef DCNC_H
-#undef DCNC_C
-#endif
-            // dtime(&timeF);
-            // printf("timeE = %.3f\n", timeF - timeE);
-
-            /***********************************************
-              store eigenvalues and residues of poles
-            ***********************************************/
-
-            {
-              double *eval_row_12=openmx_solver_field_row(&EVal,0,Mc_AN);
-              for (i1 = 1; i1 <= 2 * NUM; i1++) {
-                eval_row_12[i1 - 1] = 1000.0;
-            }
-            }
-            {
-              double *eval_row_11=openmx_solver_field_row(&EVal,0,Mc_AN);
-              for (i1 = 1; i1 <= NUM1; i1++) {
-                eval_row_11[i1 - 1] = ko[i1];
-            }
-            }
-
+            /* From here on the occupation, density and DOS loops consume
+               only the eigenpairs that were actually computed. The field
+               capacity and the PAO row stride still use the full basis. */
+            Msize[Mc_AN] = NUM1/2;
+            memcpy(openmx_solver_field_row(&EVal,0,Mc_AN),ko+1,(size_t)NUM1*sizeof(double));
             wanA = WhatSpecies[Gc_AN];
             tno1 = Spe_Total_CNO[wanA];
 
-            if (is_scf_mode) {
-                {
-                  double *pdos_dc_row_10=openmx_solver_field_row(&PDOS_DC,0,Mc_AN);
-                  for (i1 = 0; i1 < 2 * Msize[Mc_AN]; i1++) {
-                    pdos_dc_row_10[i1] = 0.0;
-                }
-                }
-            }
-
             {
-              double *pdos_dc_row_9=openmx_solver_field_row(&PDOS_DC,0,Mc_AN);
+              double *pdos = openmx_solver_field_row(&PDOS_DC,0,Mc_AN);
+              if (is_scf_mode) memset(pdos,0,(size_t)NUM1*sizeof(double));
               for (i = 0; i < tno1; i++) {
                 for (h_AN = 0; h_AN <= FNAN[Gc_AN]; h_AN++) {
                     Gh_AN = natn[Gc_AN][h_AN];
@@ -5023,7 +4494,7 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
                             openmx_solver_complex_residue_row(&Residues,1,Mc_AN,h_AN,i,j)[i1 - 1].r = re22;
 
                             if (is_scf_mode) {
-                                pdos_dc_row_9[i1 - 1] += (re11 + re22) * tmp1;
+                                pdos[i1 - 1] += (re11 + re22) * tmp1;
                             }
 
                             /* Re12 */
@@ -5058,25 +4529,13 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
             }
             }
 
-            // dtime(&timeG);
-            // printf("timeF = %.3f\n", timeG - timeF);
-
             dtime(&Etime_atom);
             time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
-
-            /*
-              for (i1=1; i1<=NUM1; i1++){
-              printf("Mc_AN=%2d i1=%2d EVal=%15.12f\n",Mc_AN,i1,EVal[Mc_AN][i1-1]);
-              }
-            */
-
         } /* end of Mc_AN */
 
-        /* freeing of arrays */
-
-        ;
-
-    } /* //#pragma omp parallel */
+        if (level_stdout >= 2 && scf_eigen_lib_flag == GPUSOLVER)
+            printf("<DC>  Noncollinear GPU clusters on rank %d: %d of %d\n",myid,gpu_clusters,Matomnum);
+    }
 
 #if OPENMX_GPU_HIP
     /* the device matrices of the non-collinear GPU solve go back to the
@@ -5342,7 +4801,6 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
     // dtime(&timeH);
     // printf("timeG = %.3f\n", timeH - timeG);
     /* Storage is released by the enclosing C++ invocation. */
-    FNAN[0] = 1;
 
     /* for time */
     dtime(&TEtime);

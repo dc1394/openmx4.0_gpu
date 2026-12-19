@@ -4,19 +4,6 @@
    GPU solve of the non-collinear clusters (DC_NonCol)
 ****************************************************/
 
-/* EigenBand_lapack on the CPU at every size: under scf.eigen.lib gpusolver
-   it would send n >= GPU_CPU_SWITCH_NUM to the GPU solver wrappers, which
-   the CPU path of DC_NonCol (also the fallback of its GPU solve) must not
-   do. */
-static void DC_EigenBand_lapack_cpu(dcomplex **a, double *ko, int n)
-{
-    int saved_scf_eigen_lib_flag = scf_eigen_lib_flag;
-
-    scf_eigen_lib_flag = ELPA2;
-    EigenBand_lapack(a, ko, n, n, 1);
-    scf_eigen_lib_flag = saved_scf_eigen_lib_flag;
-}
-
 /* Device memory a GPU eigensolve leaves free (the NVIDIA version's cuSOLVER
    workspace preflight).  The collinear solves use MAGMA, which sizes and
    checks its own workspace; the non-collinear admission keeps this much

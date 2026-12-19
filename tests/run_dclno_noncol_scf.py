@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare three noncollinear DC-LNO iterations across ranks or devices.
+"""Compare three noncollinear DC or DC-LNO iterations across ranks or devices.
 
 The CPU-only test uses displaced Si2 to exercise unequal atom groups.
 The CPU/GPU comparison uses Si8 to check the complex back-transformation.
@@ -22,7 +22,7 @@ from exx_force_checks import forces_of
 from run_gpu_suites import stop_job
 
 
-def prepare_input(solver, atoms=8):
+def prepare_input(solver, atoms=8, method="DC-LNO"):
     template = (ROOT / "work/Si8-LNO.dat").read_text()
     if template.count("Si7.0-s2p2d1") != 1:
         raise ValueError("expected the Si8-LNO basis")
@@ -50,21 +50,30 @@ Atoms.UnitVectors>""" + template[end:]
         lambda m: f"{m[1]} 2.1 1.9 50.0 {40 * int(m[2])}.0 0.0 0.0 0 off", template)
     if count != atoms:
         raise ValueError(f"expected {atoms} Si sites")
-    return input_text(template, {
+    settings = {
         "System.Name": "lno", "DATA.PATH": ROOT / "DFT_DATA19",
         "level.of.stdout": 2, "level.of.fileout": 1, "MD.maxIter": 1,
         "scf.SpinPolarization": "NC", "scf.eigen.lib": solver, "scf.maxIter": 3,
         "scf.energycutoff": 100.0, "orderN.HoppingRanges": 3.0,
         "scf.fp32.enable": "off", "scf.restart": "off",
-    })
+    }
+    if method == "DC":
+        if atoms == 8:
+            # Make the force comparison sensitive to a change in spin density.
+            template, changed = re.subn(r"(?m)^([ \t]*5[ \t]+Si[ \t]+)1\.35750+", r"\g<1>1.4175", template)
+            if changed != 1:
+                raise ValueError("expected site 5 in Si8")
+        settings.update({"scf.EigenvalueSolver": "DC", "scf.SpinOrbit.Coupling": "on"})
+    return input_text(template, settings)
 
 
-def run(binary, folder, gpu, launcher, ranks=2, atoms=8):
+def run(binary, folder, gpu, launcher, ranks=2, atoms=8, method="DC-LNO"):
     folder.mkdir(parents=True)
-    (folder / "input.dat").write_text(prepare_input("gpusolver" if gpu else "elpa2", atoms))
+    (folder / "input.dat").write_text(prepare_input("gpusolver" if gpu else "elpa2", atoms, method))
     env = {key: val for key, val in os.environ.items() if not key.startswith("OPENMX_")}
     env.update(OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
-               OPENMX_GPU=str(int(gpu)), OPENMX_DCLNO_NONCOL_GPU_THRESHOLD="1")
+               OPENMX_GPU=str(int(gpu)), OPENMX_DCLNO_NONCOL_GPU_THRESHOLD="1",
+               OPENMX_DC_NONCOL_GPU_THRESHOLD="1")
     path = folder / "run.log"
     with path.open("w") as log:
         job = subprocess.Popen(launcher + ["-n", str(ranks), str(binary), "input.dat", "-nt", "1"],
@@ -78,10 +87,19 @@ def run(binary, folder, gpu, launcher, ranks=2, atoms=8):
     text = path.read_text(errors="replace")
     if job.returncode or "The calculation was normally finished." not in text:
         raise RuntimeError(f"calculation failed, see {path}")
-    if ("GPUSOLVER direct per-rank dispatch (noncollinear)" in text) != gpu:
-        raise RuntimeError(f"unexpected DC-LNO dispatch, see {path}")
-    if gpu and ("retrying on CPU" in text or "DCLNO_NC_GUARD" in text):
-        raise RuntimeError(f"DC-LNO fell back to the host, see {path}")
+    if method == "DC":
+        counts = re.findall(r"<DC>\s+Noncollinear GPU clusters on rank (\d+): (\d+) of (\d+)", text)
+        if gpu:
+            if (len(counts) != 3*ranks or sum(int(n) for _, n, _ in counts) != 3*atoms or
+                    any(done != total for _, done, total in counts)):
+                raise RuntimeError(f"missing or incomplete noncollinear DC GPU solve, see {path}")
+        elif counts:
+            raise RuntimeError(f"unexpected DC GPU dispatch, see {path}")
+    else:
+        if ("GPUSOLVER direct per-rank dispatch (noncollinear)" in text) != gpu:
+            raise RuntimeError(f"unexpected DC-LNO dispatch, see {path}")
+        if gpu and ("retrying on CPU" in text or "DCLNO_NC_GUARD" in text):
+            raise RuntimeError(f"DC-LNO fell back to the host, see {path}")
     norms = re.findall(r"^<DFT>\s+NormRD\s*=\s*(\S+)", text, re.MULTILINE)
     report = (folder / "lno.out").read_text(errors="replace")
     energies = re.findall(r"^\s*Utot\.\s+(\S+)", report, re.MULTILINE)
@@ -97,6 +115,7 @@ def run(binary, folder, gpu, launcher, ranks=2, atoms=8):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--solver", choices=["DC", "DC-LNO"], default="DC-LNO")
     parser.add_argument("--gpu", type=Path, help="compare Si8 against the CPU route")
     parser.add_argument("--cpu", type=Path, help="without --gpu, compare Si2 with 1, 2 and 3 ranks")
     parser.add_argument("--output", type=Path, required=True)
@@ -107,24 +126,26 @@ def main():
         if not args.cpu:
             parser.error("specify --cpu or --gpu")
         binary = args.cpu.resolve(strict=True)
-        reference = run(binary, args.output / "rank1", False, launcher, 1, 2)
+        reference = run(binary, args.output / "rank1", False, launcher, 1, 2, args.solver)
         if max(map(abs, reference[4:])) < 1.e-5:
             raise ValueError("displaced Si2 produced no measurable force")
         for ranks in (2, 3):
-            other = run(binary, args.output / f"rank{ranks}", False, launcher, ranks, 2)
+            other = run(binary, args.output / f"rank{ranks}", False, launcher, ranks, 2, args.solver)
             diff = [abs(a - b) for a, b in zip(reference, other)]
-            print(f"Si2 DC-LNO 1 vs {ranks} ranks |dE|={diff[0]:.3e} Ha, "
+            print(f"Si2 {args.solver} 1 vs {ranks} ranks |dE|={diff[0]:.3e} Ha, "
                   f"max |dF|={max(diff[4:]):.3e} Ha/bohr, max |dNormRD|={max(diff[1:4]):.3e}")
             if max(diff) > 1.e-7:
-                raise SystemExit("DC-LNO rank disagreement")
+                raise SystemExit(f"{args.solver} rank disagreement")
         return
-    cpu = run((args.cpu or args.gpu).resolve(strict=True), args.output / "cpu", False, launcher)
-    gpu = run(args.gpu.resolve(strict=True), args.output / "gpu", True, launcher)
+    cpu = run((args.cpu or args.gpu).resolve(strict=True), args.output / "cpu", False, launcher, method=args.solver)
+    if args.solver == "DC" and max(map(abs, cpu[4:])) < 1.e-5:
+        raise ValueError("displaced Si8 produced no measurable force")
+    gpu = run(args.gpu.resolve(strict=True), args.output / "gpu", True, launcher, method=args.solver)
     diff = [abs(a - b) for a, b in zip(cpu, gpu)]
-    print(f"Si8 DC-LNO (3 steps) |dE|={diff[0]:.3e} Ha, max |dF|={max(diff[4:]):.3e} Ha/bohr, "
+    print(f"Si8 {args.solver} (3 steps) |dE|={diff[0]:.3e} Ha, max |dF|={max(diff[4:]):.3e} Ha/bohr, "
           f"max |dNormRD|={max(diff[1:4]):.3e}")
     if max(diff) > 1e-7:
-        raise SystemExit("DC-LNO route disagreement")
+        raise SystemExit(f"{args.solver} route disagreement")
 
 
 if __name__ == "__main__":

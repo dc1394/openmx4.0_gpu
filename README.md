@@ -679,6 +679,15 @@ while their local cuSOLVER eigensolves remain FP64. See
 [O(N) two-GPU validation](doc/rtx5090_ordern.txt) for the Si555/Si666 runner
 and the distinction from the MAGMA FP32 path.
 
+For noncollinear DC, `OPENMX_DC_NONCOL_GPU_THRESHOLD` sets the minimum
+spinor dimension for a GPU solve. A cluster with discarded overlap modes
+uses the reduced basis on the CPU. If the device eigensolver fails, the CPU
+retries the original cluster. With `level.of.stdout 2`, the GPU path reports
+the number of clusters actually solved on each rank at each SCF step.
+For calculations with spin-orbit coupling or nonzero imaginary spin blocks,
+recheck results produced by the earlier CUDA DC path. It passed the transpose
+of the complex Hamiltonian to cuSOLVER.
+
 For Band, each of the **K actually computed k-points** receives
 `floor(G/K)` GPUs from the permitted pool G. At least two GPUs per k-point
 are required. Three k-points with four GPUs cannot cooperate; with eight

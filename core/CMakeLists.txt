@@ -131,7 +131,7 @@ set(_core_sources src/memory_log.cpp src/poles.cpp src/cluster2.cpp src/radial.c
   src/partition.cpp src/optical.cpp src/optical_grid.cpp src/optical_transition.cpp src/optical_bloch.cpp src/optical_tile.cpp
   src/electronic_matrices.cpp src/electronic_matrix_api.cpp
   src/local_basis_state.cpp src/local_basis_api.cpp
-  src/orbital_optimization.cpp src/orbital_optimization_api.cpp src/solver_workspace.cpp src/unfolding_plan.cpp src/unfolding_projector.cpp src/native_resources.cpp src/grid_assembly.cpp src/host_simd_api.cpp src/olg_api.cpp src/olg_cache_api.cpp src/energy_simd_api.cpp src/orbitals_simd_api.cpp src/force_simd_api.cpp src/vna_simd_api.cpp src/c_api.cpp)
+  src/orbital_optimization.cpp src/orbital_optimization_api.cpp src/solver_workspace.cpp src/dc_spinor.cpp src/unfolding_plan.cpp src/unfolding_projector.cpp src/native_resources.cpp src/grid_assembly.cpp src/host_simd_api.cpp src/olg_api.cpp src/olg_cache_api.cpp src/energy_simd_api.cpp src/orbitals_simd_api.cpp src/force_simd_api.cpp src/vna_simd_api.cpp src/c_api.cpp)
 add_library(openmx_core SHARED ${_core_sources} $<TARGET_OBJECTS:openmx_xc> $<TARGET_OBJECTS:openmx_io> $<TARGET_OBJECTS:openmx_exx> $<TARGET_OBJECTS:openmx_scf>)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/OpenMXCompilerRuntime.cmake")
 add_library(OpenMX::core ALIAS openmx_core)

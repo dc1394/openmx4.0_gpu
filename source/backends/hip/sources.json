@@ -808,6 +808,7 @@
     "openmx_core_atom_pairs.h",
     "openmx_core_atomic.h",
     "openmx_core_chemical.h",
+    "openmx_core_dc_spinor.h",
     "openmx_core_poles.h",
     "openmx_core_cluster2.h",
     "openmx_core_core_hole.h",

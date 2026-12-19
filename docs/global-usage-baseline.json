@@ -1,10 +1,10 @@
 {
 "scope": "global-state usage of the C translation units of the NVIDIA build",
-"revision": "37c307fd",
+"revision": "dccb8f52",
 "summary": {
 "translation units analysed": 295,
 "translation units not analysed": 0,
-"functions": 4018,
+"functions": 4019,
 "common-header objects (defined in openmx_globals.c)": 646,
 "common-header objects referenced by some function": 636,
 "common-header objects written by some function (direct or through)": 508,
