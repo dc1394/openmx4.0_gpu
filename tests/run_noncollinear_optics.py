@@ -39,14 +39,30 @@ def input_text(cluster=False, spin="NC", points=40):
     return "\n".join(lines) + "\n"
 
 
-def spectrum(path, cluster, spin, points):
+def read_rows(path, width, points):
     rows = [list(map(float, line.split())) for line in path.read_text().splitlines()
             if line.strip() and not line.startswith("#")]
-    width = 11 if spin == "off" else 29
     if len(rows) != points+1 or any(len(row) != width or not all(map(math.isfinite, row)) for row in rows):
         raise ValueError(f"invalid optical spectrum in {path}")
     if any(abs(row[0] - index * 10.0/points) > 5.1e-6 for index, row in enumerate(rows)):
         raise ValueError(f"incorrect frequency grid in {path}")
+    return rows
+
+
+def spectrum(path, cluster, spin, points):
+    rows = read_rows(path, 11 if spin == "off" else 29, points)
+    for row in rows:
+        if not math.isclose((row[1]+row[5]+row[9])/3, row[10], rel_tol=1.e-13, abs_tol=1.1e-7):
+            raise ValueError(f"incorrect diagonal average at {row[0]} eV in {path}")
+        if spin == "off":
+            continue
+        for i in range(9):
+            # Spin columns contain response contributions. The identity
+            # enters the total dielectric tensor once, also at zero energy.
+            identity = int(path.suffix == ".df_re" and i in (0, 4, 8))
+            a, b = row[11+i], row[20+i]
+            if abs(row[1+i]-a-b-identity) > 1.6e-7 + 1.e-14*(abs(a)+abs(b)):
+                raise ValueError(f"incorrect spin sum at {row[0]} eV, component {i} in {path}")
     if cluster and spin == "NC":
         # Dropping the last state splits the degenerate spin pair in H2O.
         peak = max(abs(x) for row in rows for x in row[1:10])
@@ -55,6 +71,24 @@ def spectrum(path, cluster, spin, points):
             raise ValueError(f"spin imbalance {imbalance} at peak {peak} in {path}")
     # Total tensor and trace are independent of the choice of degenerate spinors.
     return [value for row in rows for value in row[1:11]]
+
+
+def check_properties(path, name, points, spectra):
+    keys = ("refractive_index", "extinction", "absorption", "reflection", "transmission")
+    props = [read_rows(path / f"{name}.{key}", 10, points) for key in keys]
+    for k in range(points+1):
+        energy = 10.0*k/points
+        for i in range(9):
+            n, extinction, absorption, reflection, transmission = (p[k][i+1] for p in props)
+            real, imag = (spectra[key][10*k+i] for key in ("df_re", "df_im"))
+            # Allow for seven digits after the decimal point in every column.
+            tolerance = 1.1e-7*(1 + n + extinction)
+            expected = 100*((n-1)**2 + extinction**2)/((n+1)**2 + extinction**2)
+            if (n < 0 or extinction < 0 or abs(n*n-extinction**2-real) > tolerance or
+                    abs(2*n*extinction-abs(imag)) > tolerance or
+                    abs(2*energy*extinction*1.e9/(0.65821195144*299792458)-absorption) > 6.e-6 or
+                    abs(reflection-expected) > 3.e-5 or abs(reflection+transmission-100) > 1.1e-7):
+                raise ValueError(f"invalid optical properties for {name} at {energy} eV, component {i}")
 
 
 def check_dos(path, name, log):
@@ -98,7 +132,9 @@ def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC", points=40,
                                f"electron counts {charges}\n{proc.stdout[-2400:]}")
         if dos:
             check_dos(path, name, proc.stdout)
-        return {key: spectrum(path / f"{name}.{key}", cluster, spin, points) for key in FILES}
+        spectra = {key: spectrum(path / f"{name}.{key}", cluster, spin, points) for key in FILES}
+        check_properties(path, name, points, spectra)
+        return spectra
 
 
 def main():
@@ -126,6 +162,7 @@ def main():
     water = run(binary, args.launcher, 2, cluster=True, spin="off")
     if not max(map(abs, water["cd_re"])) or not max(map(abs, water["df_im"])):
         raise ValueError("missing transition to the last H2O state")
+    run(binary, args.launcher, 2, cluster=True, spin="on")
     # A scalar symmetry multiplicity must not rescale the spinor density.
     run(binary, args.launcher, 2, "none")
     # The dc row still needs two samples when only one frequency is requested.

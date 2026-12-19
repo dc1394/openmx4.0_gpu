@@ -1,6 +1,9 @@
 #include "openmx_core_optical.h"
 #include "openmx_core_solver_workspace.h"
+#include <openmx/io/optical_output.hpp>
 #include <array>
+#include <exception>
+#include <string>
 #include <cstdio>
 #include <openmx/core/tensor.hpp>
 #include <algorithm>
@@ -285,4 +288,90 @@ extern "C" int openmx_optical_extrapolate(const OpenMXOpticalResponse *r)
     row[0] = {2.0*row[1].r-row[2].r, 2.0*row[1].i-row[2].i};
   }
   return 1;
+}
+
+namespace {
+openmx::io::OpticalTensor output_tensor(const Spectrum &values, int channels,
+                                         int quantity, bool imag, std::size_t k)
+{
+  openmx::io::OpticalTensor tensor{};
+  const bool dielectric_real = quantity == 1 && !imag;
+  for (int i=0; i<9; ++i) {
+    for (int s=0; s<channels; ++s) {
+      const auto z = element(values,quantity,s,i,k);
+      tensor.spin[s][i] = imag ? z.i : z.r;
+    }
+    double sum = tensor.spin[0][i];
+    if (channels == 2) sum += tensor.spin[1][i];
+    // The vacuum term belongs to the total, including at zero frequency.
+    if (dielectric_real && i%4 == 0) sum += 1.0;
+    tensor.total[i] = sum;
+  }
+
+  // Keep the original summation order for the printed diagonal average.
+  const bool identity_first = dielectric_real && channels == 2 && k == 0;
+  double trace = tensor.spin[0][0];
+  if (identity_first) trace += 3.0;
+  trace += tensor.spin[0][4];
+  trace += tensor.spin[0][8];
+  if (channels == 2) {
+    trace += tensor.spin[1][0];
+    trace += tensor.spin[1][4];
+    trace += tensor.spin[1][8];
+  }
+  if (dielectric_real && !identity_first) trace += 3.0;
+  tensor.mean = trace/3.0;
+  return tensor;
+}
+
+openmx::io::OpticalRow output_row(const Spectrum &values, const OpenMXOpticalResponse &r,
+                                   std::size_t k, double hartree_ev)
+{
+  openmx::io::OpticalRow row{};
+  row.energy_ev = k*r.step*hartree_ev;
+  row.conductivity_real = output_tensor(values,r.channels,0,false,k);
+  row.conductivity_imag = output_tensor(values,r.channels,0,true,k);
+  row.dielectric_real = output_tensor(values,r.channels,1,false,k);
+  row.dielectric_imag = output_tensor(values,r.channels,1,true,k);
+
+  // E/(hbar*c) in units of 10^6 / m for a photon energy in eV.
+  constexpr double inverse_hbar = 1.e9/0.65821195144;
+  constexpr double speed_of_light = 299792458.;
+  for (int i=0; i<9; ++i) {
+    const double re = row.dielectric_real.total[i], im = row.dielectric_imag.total[i];
+    const double squared = re*re+im*im;
+    const double magnitude = std::isnormal(squared)
+        ? std::sqrt(squared) : std::hypot(re,im);
+    const double n = std::sqrt((magnitude+re)*0.5);
+    const double extinction = std::sqrt((magnitude-re)*0.5);
+    row.refractive_index[i] = n;
+    row.extinction[i] = extinction;
+    row.absorption[i] = 2.0*row.energy_ev*extinction*inverse_hbar/speed_of_light;
+    const double e2 = extinction*extinction;
+    row.reflection[i] = 100.0*((n-1.0)*(n-1.0)+e2)/((n+1.0)*(n+1.0)+e2);
+    row.transmission[i] = 100.0-row.reflection[i];
+  }
+  return row;
+}
+} // namespace
+
+extern "C" int openmx_optical_write(const OpenMXOpticalResponse *r, double hartree_ev,
+    const char *directory, const char *name, char *error, size_t capacity)
+{
+  const auto fail = [&](const char *message) {
+    if (error && capacity) std::snprintf(error,capacity,"%s",message);
+    return 0;
+  };
+  if (!valid(r) || !positive(hartree_ev) || !directory || !name || !*name)
+    return fail("invalid optical output path, spectrum or energy conversion");
+  try {
+    const auto values = spectrum(*r);
+    openmx::io::write_optical_spectrum(std::string(directory)+name,r->channels,
+        std::size_t(r->points)+1, [&](std::size_t k) { return output_row(values,*r,k,hartree_ev); });
+    return 1;
+  } catch (const std::exception &e) {
+    return fail(e.what());
+  } catch (...) {
+    return fail("cannot write optical spectrum");
+  }
 }

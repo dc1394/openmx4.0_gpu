@@ -7,6 +7,7 @@
 #include <vector>
 
 namespace openmx::io {
+namespace detail { class StagedFile; }
 struct UnfoldingReport {
   std::span<const double,3> origin;
   std::span<const OpenMXIoUnfoldingOrbital> orbitals;
@@ -32,7 +33,7 @@ class UnfoldingOutput {
   void publish(const UnfoldingReport& report);
 
  private:
-  class Fragment;
+  using Fragment = detail::StagedFile;
   std::string part_name(const std::string& target, int rank) const;
   void plot(std::FILE* file, const UnfoldingReport& report) const;
   void summary(std::FILE* file, const UnfoldingReport& report) const;

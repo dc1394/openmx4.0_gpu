@@ -54,6 +54,11 @@ int openmx_optical_scale(const OpenMXOpticalResponse *response, double volume,
                          double sum_weights);
 int openmx_optical_extrapolate(const OpenMXOpticalResponse *response);
 
+/* Call on the writer rank after reduction and dc extrapolation. The
+   borrowed spectrum is unchanged. Return 0 with a diagnostic on failure. */
+int openmx_optical_write(const OpenMXOpticalResponse *response, double hartree_ev,
+    const char *directory, const char *name, char *error, size_t capacity);
+
 /* Atom and block indices here are zero-based. Each atom's blocks form
    [block_start[a],block_start[a+1]). Convert the number of orbital pairs
    per block in place to offsets, sorted by rank then atom. Return the

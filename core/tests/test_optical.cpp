@@ -259,8 +259,13 @@ int response_test(OpenMXSolverInvocation *owner, void *, double *result)
     return openmx_optical_add(&r,channel,p[0],0.1,1.0,0.02,beta,0);
   };
   require(!accepted(-1) && !accepted(r.channels),"invalid optical channel");
+  require(!openmx_optical_write(&r,1.,nullptr,"test",nullptr,0) &&
+          !openmx_optical_write(&r,1.,"","",error,sizeof(error)) &&
+          !openmx_optical_write(&r,0.,"","test",error,sizeof(error)),
+          "invalid optical output accepted");
   --r.size;
-  require(!accepted(0) && !openmx_optical_scale(&r,1.,1.) && !openmx_optical_extrapolate(&r),
+  require(!accepted(0) && !openmx_optical_scale(&r,1.,1.) && !openmx_optical_extrapolate(&r) &&
+          !openmx_optical_write(&r,1.,"","test",error,sizeof(error)),
           "short optical view");
   *result = 1.;
   return 1;
