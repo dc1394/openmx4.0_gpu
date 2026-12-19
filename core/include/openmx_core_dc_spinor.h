@@ -35,6 +35,21 @@ typedef void (*OpenMXDCProduct)(int transpose_b, int rows, int columns, int inne
 int openmx_dc_spinor_project(const OpenMXDCSpinor *problem, OpenMXDCProduct product);
 int openmx_dc_spinor_expand(const OpenMXDCSpinor *problem, OpenMXDCProduct product);
 
+/* LP64 LAPACK ZHEEVD, supplied by the application. No provider is stored. */
+typedef void OpenMXDCZheevd(char *vectors, char *triangle, int *n, dcomplex *matrix,
+                            int *ld, double *values, dcomplex *work, int *lwork,
+                            double *rwork, int *lrwork, int *iwork, int *liwork,
+                            int *info);
+struct OpenMXSolverInvocation;
+/* Between project and expand, use the worker's reusable workspace for a
+   full Hermitian solve. On success H holds eigenvectors in columns and
+   values[1..2*(n-first+1)] holds the spectrum. On failure H and values
+   are unchanged for a CPU retry. C is disposable scratch in either case. */
+int openmx_dc_spinor_diagonalize(struct OpenMXSolverInvocation *owner, int worker,
+                                 const OpenMXDCSpinor *problem, double *values,
+                                 size_t count, OpenMXDCZheevd *solve,
+                                 char *error, size_t capacity);
+
 #ifdef __cplusplus
 }
 #endif

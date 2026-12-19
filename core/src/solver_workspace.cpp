@@ -11,6 +11,7 @@
 #include <openmx/basis/lebedev.hpp>
 #include "openmx_core_angular_grid.h"
 #include "native_resources.hpp"
+#include "dc_spinor.hpp"
 #include "openmx_core_optical.h"
 #include "spin_spiral.hpp"
 #include "unfolding_plan.hpp"
@@ -90,6 +91,7 @@ struct Worker {
   Slots<std::max_align_t> bytes;
   std::unique_ptr<openmx::core::UnpivotedInverse> inverse;
   std::unique_ptr<openmx::core::PivotedInverse> pivoted_inverse;
+  std::unique_ptr<openmx::core::dc::Workspace> dc_spectrum;
   Aliases<double> real_aliases;
   Aliases<dcomplex> complex_aliases;
   std::map<std::string,std::unique_ptr<openmx::core::OrbitalWorkspace>,std::less<>> orbitals;
@@ -322,6 +324,20 @@ extern "C" int openmx_core_solver_matrix_scratch(OpenMXSolverInvocation* scope,
     require(scope && source && out,"missing scratch matrix scope, shape or output");
     auto owner=std::make_unique<openmx::core::MatrixScratch>(*source,group);
     const auto view=owner->view();scope->matrices.push_back(std::move(owner));*out=view;
+  });
+}
+extern "C" int openmx_dc_spinor_diagonalize(OpenMXSolverInvocation* scope, int worker,
+    const OpenMXDCSpinor* p, double* values, size_t count, OpenMXDCZheevd* solve,
+    char* error, size_t capacity) {
+  return checked(error,capacity,[&]{
+    require(scope && p,"missing DC solver scope or input");
+    auto& workspace=scope->worker(worker).dc_spectrum;
+    try {
+      openmx::core::dc::diagonalize(workspace,*p,values,count,solve);
+    } catch (...) {
+      workspace.reset(); // Release the quadratic buffers before a fallback.
+      throw;
+    }
   });
 }
 extern "C" int openmx_core_solver_inverse_unpivoted(OpenMXSolverInvocation* scope,int worker,int last_index,

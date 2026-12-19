@@ -88,6 +88,8 @@ def run(binary, folder, gpu, launcher, ranks=2, atoms=8, method="DC-LNO"):
     if job.returncode or "The calculation was normally finished." not in text:
         raise RuntimeError(f"calculation failed, see {path}")
     if method == "DC":
+        if "Retrying with ZHEEVX." in text:
+            raise RuntimeError(f"DC fell back from the full-spectrum host solver, see {path}")
         counts = re.findall(r"<DC>\s+Noncollinear GPU clusters on rank (\d+): (\d+) of (\d+)", text)
         if gpu:
             if (len(counts) != 3*ranks or sum(int(n) for _, n, _ in counts) != 3*atoms or

@@ -3470,6 +3470,7 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
 #endif
 
 extern void EigenBand_lapack_cpu(dcomplex **, double *, int, int, int);
+extern OpenMXDCZheevd F77_NAME(zheevd,ZHEEVD);
 
 /* Interleaved real and imaginary components are independent rows of a
    real BLAS product with the same orthogonalizer for both spin blocks. */
@@ -4457,7 +4458,13 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
                                                H_DC_store,z_count,C_store,z_count};
                 if (openmx_dc_spinor_project(&problem,DCNonCol_HostProduct) != NUM1)
                     DC_AbortWithMessage("Invalid non-collinear DC projection.");
-                EigenBand_lapack_cpu(H_DC,ko,NUM1,NUM1,1);
+                char error[256];
+                if (!openmx_dc_spinor_diagonalize(solver_owner,omp_get_thread_num(),&problem,
+                                                  ko,n2,F77_NAME(zheevd,ZHEEVD),error,sizeof(error))) {
+                    if (level_stdout >= 2)
+                        fprintf(stderr,"<DC> rank %d atom %d: %s. Retrying with ZHEEVX.\n",myid,Gc_AN,error);
+                    EigenBand_lapack_cpu(H_DC,ko,NUM1,NUM1,1);
+                }
                 if (openmx_dc_spinor_expand(&problem,DCNonCol_HostProduct) != NUM1)
                     DC_AbortWithMessage("Invalid non-collinear DC expansion.");
             }
