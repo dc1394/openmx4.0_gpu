@@ -34,6 +34,7 @@ static double remote_values[5][3],*remote_rows[5],**remote_neighbors[2]={0,remot
 static double dm_values[4][2][3][3],*dm_columns[4][2][3],**dm_neighbors[4][2],***dm_atoms[4][2],****dm_spins[4],*****dm_groups[1];
 static int xc_calls,orbital_calls,cnt_calls,collectives;
 #include "openmx_stress_workspace.h"
+#include "solver_failure_harness.h"
 int MPI_Abort(MPI_Comm comm,int code){(void)comm;(void)code;_Exit(77);}
 int MPI_Comm_size(MPI_Comm comm,int *n){(void)comm;*n=1;return 0;}
 int MPI_Comm_rank(MPI_Comm comm,int *n){(void)comm;*n=0;return 0;}

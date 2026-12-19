@@ -33,13 +33,110 @@ static int solve(int solver)
   return 0;
 }
 
+/* Known spectra exercise both a tridiagonal matrix and a dense Householder
+   similarity of diag(1,...,n). A diagonal unitary phase rotates the complex
+   problem without changing the spectrum. The third case rotates triply
+   degenerate eigenvalues with an orthogonal sine transform. */
+enum { order=24 };
+
+static dcomplex coefficient(int i, int j, int real, int dense)
+{
+  double a;
+  if (dense==2) {
+    const double theta=acos(-1.0)/(order+1);
+    a=0;
+    for (int k=1; k<=order; ++k)
+      a+=2.0*(1+(k-1)/3)*sin(i*k*theta)*sin(j*k*theta)/(order+1);
+  }
+  else if (dense) {
+    const double c=2.0/order;
+    a=(i==j ? i : 0) - c*(i+j) + c*(order+1);
+  }
+  else {
+    a=(i==j ? 2.0 : (i==j-1 || i==j+1 ? 1.0 : 0.0));
+  }
+  switch (real ? 0 : (j-i+4*order)%4) {
+    case 1: return (dcomplex){0,a};
+    case 2: return (dcomplex){-a,0};
+    case 3: return (dcomplex){0,-a};
+    default: return (dcomplex){a,0};
+  }
+}
+
+static int householder(int rank, int ranks, int wanted, int real, int dense, int method, int broadcast)
+{
+  double r[order+1][order+1]={{0}}, *rr[order+1], w[order+2];
+  dcomplex z[order+1][order+1]={{{0}}}, *zr[order+1];
+  for (int i=0; i<=order; ++i) {
+    rr[i]=r[i];
+    zr[i]=z[i];
+    if (!i) continue;
+    for (int j=1; j<=order; ++j) {
+      z[i][j]=coefficient(i,j,real,dense);
+      r[i][j]=z[i][j].r;
+    }
+  }
+  for (int j=0; j<order+2; ++j) w[j]=-12.0;
+  scf_eigen_lib_flag=0;
+  dste_flag=method;
+  if (real) Eigen_PReHH(mpi_comm_level1,rr,w,order,wanted,broadcast);
+  else Eigen_PHH(mpi_comm_level1,zr,w,order,wanted,broadcast);
+
+  const int first=wanted<ranks ? rank+1 : rank*wanted/ranks+1;
+  const int last=wanted<ranks ? rank+1 : (rank+1)*wanted/ranks;
+  int failed=w[0]!=-12.0 || w[wanted+1]!=-12.0;
+  for (int k=1; k<=wanted; ++k) {
+    double expected=dense==2 ? 1+(k-1)/3 : dense ? k : 2.0-2.0*cos(k*acos(-1.0)/(order+1));
+    failed |= !(fabs(w[k]-expected)<1.e-10);
+    if (!broadcast && (k<first || k>last)) continue;
+    double norm=0, residual=0;
+    for (int i=1; i<=order; ++i) {
+      dcomplex v=real ? (dcomplex){r[i][k],0} : z[i][k];
+      double x=-w[k]*v.r, y=-w[k]*v.i;
+      for (int j=1; j<=order; ++j) {
+        dcomplex a=coefficient(i,j,real,dense);
+        dcomplex u=real ? (dcomplex){r[j][k],0} : z[j][k];
+        x+=a.r*u.r-a.i*u.i;
+        y+=a.r*u.i+a.i*u.r;
+      }
+      norm+=v.r*v.r+v.i*v.i;
+      residual+=x*x+y*y;
+    }
+    failed |= !(fabs(norm-1)<1.e-10 && sqrt(residual)<1.e-10);
+    for (int j=broadcast ? 1 : first; j<k; ++j) {
+      double x=0, y=0;
+      for (int i=1; i<=order; ++i) {
+        dcomplex v=real ? (dcomplex){r[i][k],0} : z[i][k];
+        dcomplex u=real ? (dcomplex){r[i][j],0} : z[i][j];
+        x+=u.r*v.r+u.i*v.i;
+        y+=u.r*v.i-u.i*v.r;
+      }
+      failed |= !(hypot(x,y)<1.e-10);
+    }
+  }
+  if (failed)
+    fprintf(stderr,"rank %d, method %d, %s, dense %d, states %d, broadcast %d failed\n",
+            rank,method,real ? "real" : "complex",dense,wanted,broadcast);
+  return failed;
+}
+
 int main(int argc, char **argv)
 {
-  int provided, ranks, failed, any;
+  int provided, rank, ranks, failed, any;
   MPI_Init_thread(&argc,&argv,MPI_THREAD_FUNNELED,&provided);
   mpi_comm_level1 = MPI_COMM_WORLD;
   MPI_Comm_size(mpi_comm_level1,&ranks);
+  MPI_Comm_rank(mpi_comm_level1,&rank);
   failed = ranks < 2;
+  /* Keep the same collective order even if one rank reports a failure. */
+  for (int method=0; method<=3; ++method)
+    for (int real=0; real<=1; ++real)
+      for (int broadcast=0; broadcast<=1; ++broadcast) {
+        failed |= householder(rank,ranks,1,real,0,method,broadcast);
+        failed |= householder(rank,ranks,7,real,1,method,broadcast);
+        failed |= householder(rank,ranks,order,real,1,method,broadcast);
+        failed |= householder(rank,ranks,7,real,2,method,broadcast);
+      }
   failed |= solve(ELPA2);
   failed |= solve(GPUSOLVER);
   MPI_Allreduce(&failed,&any,1,MPI_INT,MPI_MAX,mpi_comm_level1);

@@ -1,6 +1,7 @@
 #ifndef OPENMX_SOLVER_WORKSPACE_H
 #define OPENMX_SOLVER_WORKSPACE_H
 #include "openmx_core_solver_workspace.h"
+#include "openmx_gpu_error.h"
 #include "mpi.h"
 #include <omp.h>
 #include <stdio.h>
@@ -10,8 +11,9 @@
    owns the storage and releases it automatically on every callback return. */
 static inline void OpenMX_Solver_Failure(const char *error)
 {
-  fprintf(stderr,"OpenMX solver workspace: %s\n",error);
-  MPI_Abort(mpi_comm_level1,1);abort();
+  char message[512];
+  snprintf(message,sizeof(message),"OpenMX solver workspace: %s",error);
+  openmx_gpu_fatal(message,__FILE__,__LINE__);
 }
 static inline double OpenMX_Solver_Run(OpenMXSolverOperation operation,void *arguments)
 {

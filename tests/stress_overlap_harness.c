@@ -13,6 +13,7 @@ static int FNAN[A]={99,2,2,2},neighbors[A][H]={{0},{1,2,3},{2,3,1},{3,1,2}},*nat
 static int F_Snd_Num[4],F_Rcv_Num[4],F_TopMAN[4],snd_man[4][1],snd_gan[4][1],rcv_gan[4][1];
 static int *Snd_MAN[4],*Snd_GAN[4],*Rcv_GAN[4];
 #include "openmx_stress_workspace.h"
+#include "solver_failure_harness.h"
 static void failure(int line,const char *what){
   fprintf(stderr,"FAIL line %d rank %d: %s\n",line,rank_id,what);
 #if STRESS_REAL_MPI

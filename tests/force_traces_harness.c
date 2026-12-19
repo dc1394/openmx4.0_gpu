@@ -7,6 +7,7 @@
 static int mpi_comm_level1;
 static int atomnum,Matomnum,SpeciesNum,*M2G,*WhatSpecies,*FNAN,**natn,Spe_Total_CNO[2];
 #include "openmx_force_workspace.h"
+#include "solver_failure_harness.h"
 
 enum { capacity=7 };
 static int SpinP_switch,List_YOUSO[8],Hwan=0,Qwan=1,ian,jan;

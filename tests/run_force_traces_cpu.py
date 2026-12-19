@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory(prefix="openmx-force-traces-") as directory:
             exe = source.with_suffix("")
             command = shlex.split(os.environ.get("CC", "cc")) + shlex.split(os.environ.get("CFLAGS", "")) + [
                 "-std=c11", "-O2", "-fopenmp", "-ffp-contract=off", "-I" + str(tmp),
-                "-I" + str(ROOT / "source"), str(source), str(CORE),
+                "-I" + str(ROOT / "source"), "-I" + str(ROOT / "tests"), str(source), str(CORE),
                 "-Wl,-rpath," + str(CORE.parent), "-lm", "-o", str(exe)]
             subprocess.run(command, check=True)
             subprocess.run([str(exe)], check=True, timeout=90)

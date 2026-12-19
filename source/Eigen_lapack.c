@@ -14,6 +14,7 @@
 
 #include "openmx_common.h"
 #include "lapack_prototypes.h"
+#include "openmx_tridiagonal.h"
 #include <assert.h>
 #include <math.h>
 #include <stdint.h>
@@ -77,7 +78,7 @@ static void Eigen_lapack_dispatch(double **a, double *ko, int n, int EVmax, int 
 
 	sum = 0.0;
 	for (k=1; k<=n; k++){
-	  sum += a[i][k]*a[j][k]; 
+	  sum += a[k][i]*a[k][j];
 	}
 
 	if      (i==j && 0.00001<fabs(sum-1.0)){ po = 1; }
@@ -161,7 +162,10 @@ void Eigen_lapack_x(double **a, double *ko, int n0, int EVmax)
   int i,j;
 
   A=(double*)malloc(sizeof(double)*n*n);
-  Z=(double*)malloc(sizeof(double)*n*n);
+  /* DSYEVX expects a full n-entry W even for a selected range. Keep
+     the one-based caller's padding and unrequested spectrum untouched. */
+  Z=(double*)malloc(sizeof(double)*n*((size_t)EVmax+1));
+  double *values=Z+(size_t)EVmax*n;
 
   LWORK=n*8;
   WORK=(double*)malloc(sizeof(double)*LWORK);
@@ -189,7 +193,7 @@ void Eigen_lapack_x(double **a, double *ko, int n0, int EVmax)
 #endif
 
   F77_NAME(dsyevx,DSYEVX)( JOBZ, RANGE, UPLO, &n, A, &LDA, &VL, &VU, &IL, &IU,
-           &ABSTOL, &M, ko, Z, &LDZ, WORK, &LWORK, IWORK,
+           &ABSTOL, &M, values, Z, &LDZ, WORK, &LWORK, IWORK,
            IFAIL, &INFO ); 
 
 
@@ -201,10 +205,7 @@ void Eigen_lapack_x(double **a, double *ko, int n0, int EVmax)
     }
   }
 
-  /* shift ko by 1 */
-  for (i=EVmax; i>=1; i--){
-    ko[i]= ko[i-1];
-  }
+  for (i=0; i<EVmax; ++i) ko[i+1]=values[i];
 
   /*
   if (INFO>0) {
@@ -720,12 +721,11 @@ void Eigen_HH(double **ac, double *ko, int n, int EVmax)
 
   for (i=1; i<=n; i++){
     D[i-1] = ad[i][i];
-    E[i-1] = ad[i][i+1];
+    if (i<n) E[i-1] = ad[i][i+1];
   }
 
-  if      (dste_flag==0) lapack_dstegr1(n,EVmax,D,E,ko,ac);
-  else if (dste_flag==1) lapack_dstedc1(n,D,E,ko,ac);
-  else if (dste_flag==2) lapack_dstevx1(n,EVmax,D,E,ko,ac);
+  OpenMX_Tridiagonal(dste_flag,n,1,EVmax,D,E,ko,
+                     (OpenMXTridiagonalRows){.real_rows=ac});
 
   if (measure_time==1){
     dtime(&Etime);

@@ -3533,20 +3533,6 @@ void BroadCast_ComplexMatrix(MPI_Comm MPI_Current_Comm_WD,
                              MPI_Status *stat_send,
                              MPI_Request *request_send,
                              MPI_Request *request_recv);
-void lapack_dstedc1(INTEGER N, double *D, double *E, double *W, double **ev);
-void lapack_dstedc2(INTEGER N, double *D, double *E, double *W, dcomplex **ev);
-void lapack_dstedc3(INTEGER N, double *D, double *E, double *W, double *ev, INTEGER csize);
-void lapack_dstegr1(INTEGER N, INTEGER EVmax, double *D, double *E, double *W, double **ev);
-void lapack_dstegr2(INTEGER N, INTEGER EVmax, double *D, double *E, double *W, dcomplex **ev);
-void lapack_dstegr3(INTEGER N, INTEGER EVmax, double *D, double *E, double *W, double *ev, INTEGER csize);
-
-void lapack_dstevx1(INTEGER N, INTEGER EVmax, double *D, double *E, double *W, double **ev);
-void lapack_dstevx2(INTEGER N, INTEGER EVmax, double *D, double *E, double *W, dcomplex **ev, int ev_flag);
-void lapack_dstevx3(INTEGER N, INTEGER EVmax, double *D, double *E, double *W, double *ev, INTEGER csize);
-void lapack_dstevx4(INTEGER N, INTEGER IL, INTEGER IU, double *D, double *E, double *W, double **ev);
-void lapack_dstevx5(INTEGER N, INTEGER IL, INTEGER IU, double *D, double *E, double *W, dcomplex **ev, int ev_flag);
-void lapack_dsteqr1(INTEGER N, double *D, double *E, double *W, double **ev);
-
 void LU_inverse(int n, dcomplex **a);
 void ReLU_inverse(int n, double **a, double **ia);
 void spline3(double r, double r1, double rcut,

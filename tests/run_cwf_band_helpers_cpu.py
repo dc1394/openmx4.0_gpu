@@ -107,7 +107,7 @@ def main():
             (folder / 'openmx_cwf_workspace.h').write_text(included)
             executable = folder / name
             command = compiler_command('c') + ['-DOPENMX_GPU_HIP=' + str(backend),
-                '-I' + str(folder), '-I' + str(ROOT / 'source'), '-I' + str(ROOT / 'core/include'),
+                '-I' + str(folder), '-I' + str(ROOT / 'source'), '-I' + str(ROOT / 'tests'), '-I' + str(ROOT / 'core/include'),
                 '-x', 'c', str(folder / 'fixture.c'), '-x', 'none', str(library),
                 '-Wl,-rpath,' + str(library.parent), '-lm', '-o', str(executable)]
             subprocess.run(command, check=True)

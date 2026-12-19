@@ -35,11 +35,23 @@ int main(int argc, char **argv)
         CHECK(data[0] == 0xff && data[1+rows*17] == 0xff);
         for (int i = 1; i <= rows; ++i)
           for (int j = 0; j < 17; ++j) CHECK(data[1+(i-1)*17+j] == i+j);
+        unsigned char local[sizeof(data)];
+        memset(local, 0xff, sizeof(local));
+        const int owned = first[rank] > last[rank] ? 0 : last[rank]-first[rank]+1;
+        CHECK(OpenMX_ScatterRows(rank ? NULL : data+1, rank && owned ? local+1 : NULL,
+                                rows, 17, first, last, rank, ranks, counts, offsets,
+                                windows[w], MPI_COMM_WORLD) == MPI_SUCCESS);
+        CHECK(local[0] == 0xff && local[1+owned*17] == 0xff);
+        if (rank)
+          for (int i = 0; i < owned; ++i)
+            for (int j = 0; j < 17; ++j) CHECK(local[1+i*17+j] == first[rank]+i+j);
       }
     }
   }
   CHECK(OpenMX_AllgatherRows(NULL, 2, SIZE_MAX, first, last, ranks, counts, offsets,
                             INT_MAX, MPI_COMM_WORLD) == MPI_ERR_COUNT);
+  CHECK(OpenMX_ScatterRows(NULL, NULL, 2, SIZE_MAX, first, last, rank, ranks, counts, offsets,
+                          INT_MAX, MPI_COMM_WORLD) == MPI_ERR_COUNT);
   first[0] = 2;
   CHECK(OpenMX_AllgatherRows(NULL, 18, 1, first, last, ranks, counts, offsets,
                             INT_MAX, MPI_COMM_WORLD) == MPI_ERR_COUNT);

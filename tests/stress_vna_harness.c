@@ -26,6 +26,7 @@ static double potential[A*H*O*O];
 static size_t atom_offsets[A],block_offsets[A*H];static int shapes[A*H*2];
 static OpenMXVnaMatrixViews vna;
 #include "openmx_stress_workspace.h"
+#include "solver_failure_harness.h"
 static int openmx_fp32_requested(void){return precision;}
 /* Smooth surrogate isolates damping terms and produces nonzero derivatives. */
 static double dampingF(double cutoff,double r){return r>=cutoff?0:exp(-.07*r*r);}

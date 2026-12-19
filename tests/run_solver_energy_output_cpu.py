@@ -25,8 +25,8 @@ PREFIX = r'''
 #include <strings.h>
 #include <math.h>
 #define CHECK(condition) do { if (!(condition)) { fprintf(stderr,"FAIL: line %d: %s\n",__LINE__,#condition); exit(2); } } while(0)
-static int mpi_comm_level1;
-static void MPI_Abort(int comm,int code) { (void)comm;(void)code;abort(); }
+static void openmx_gpu_fatal(const char *message,const char *file,int line)
+{ (void)message;(void)file;(void)line;abort(); }
 static int omp_get_max_threads(void) { return 1; }
 static int solving,invocations;
 '''

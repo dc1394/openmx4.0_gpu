@@ -18,6 +18,7 @@ void MPI_Abort(int,int){throw AllocationAbort();}
 void check(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
 void equal(long double a,long double b){check(std::isfinite(a) && std::abs(a-b)<1e-11L*(1+std::abs(b)),"workspace numerical value differs");}
 #include "openmx_mixing_rhok_workspace.h"
+#include "solver_failure_harness.h"
 
 #define F77_NAME(lower,upper) lower
 int lapack_n=0,lu_calls=0,inverse_calls=0;

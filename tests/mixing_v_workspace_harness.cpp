@@ -31,6 +31,7 @@ void dtime(double *value){
   clock_calls++;
 }
 #include "openmx_mixing_v_workspace.h"
+#include "solver_failure_harness.h"
 static double Mixing_V_Compute(OpenMXSolverInvocation*,MixingVState*,int,int,int);
 #define F77_NAME(lower,upper) lower
 int lapack_n=0,lu_calls=0,inverse_calls=0;

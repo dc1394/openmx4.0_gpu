@@ -21,6 +21,7 @@ static double rcut_dftD=24,cncut_dftD=20,k1_dftD=16,k3_dftD=4;
 static double s6_dftD=1,s8_dftD=.5,sr6_dftD=1.2,sr8_dftD=1,alp6_dftD=14,alp8_dftD=16;
 static double a1_dftD=.4,a2_dftD=3.7;
 #include "openmx_energy_workspace.h"
+#include "solver_failure_harness.h"
 static OpenMXIoDispersion dispersion_settings;
 static OpenMXDispersionTables *dispersion_tables;
 int MPI_Abort(MPI_Comm c,int code){(void)c;(void)code;_Exit(77);}

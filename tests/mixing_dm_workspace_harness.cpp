@@ -21,6 +21,7 @@ void check(bool ok,const char* message){if(!ok)throw std::runtime_error(message)
 void equal(long double a,long double b){check(std::isfinite(a) && std::abs(a-b)<1e-11L*(1+std::abs(b)),"mixing numerical value differs");}
 static void record_bytes(OpenMXMemoryLog* log,const char*,size_t bytes){if (!log) throw std::runtime_error("missing memory log");equal(bytes,26*sizeof(double));prints[log_kind]++;}
 #include "openmx_mixing_dm_workspace.h"
+#include "solver_failure_harness.h"
 
 MixDM_ScratchArguments expected{};int selected=-1,behavior=0;
 static void operation(int tag,OpenMXSolverInvocation* scratch,const MixDM_ScratchArguments* args){

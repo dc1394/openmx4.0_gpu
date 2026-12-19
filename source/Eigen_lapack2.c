@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include "openmx_common.h"
 #include "lapack_prototypes.h"
+#include "openmx_tridiagonal.h"
 
 #define  measure_time   0
 
@@ -349,12 +350,11 @@ void Eigen_HH2(double *ac, int csize, double *ko, int n, int EVmax)
 
   for (i=1; i<=n; i++){
     D[i-1] = ad[i][i];
-    E[i-1] = ad[i][i+1];
+    if (i<n) E[i-1] = ad[i][i+1];
   }
 
-  if      (dste_flag==0) lapack_dstegr3(n,EVmax,D,E,ko,ac,csize);
-  else if (dste_flag==1) lapack_dstedc3(n,D,E,ko,ac,csize);
-  else if (dste_flag==2) lapack_dstevx3(n,EVmax,D,E,ko,ac,csize);
+  OpenMX_Tridiagonal(dste_flag,n,1,EVmax,D,E,ko,
+                     (OpenMXTridiagonalRows){.flat=ac,.stride=csize});
 
   if (measure_time==1){
     dtime(&Etime);

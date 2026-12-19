@@ -15,6 +15,8 @@
 #include <stdlib.h>
 #include <math.h>
 #include "openmx_common.h"
+#include "openmx_householder.h"
+#include <limits.h>
 #include "mpi.h"
 #include "f77func.h"
 
@@ -28,8 +30,6 @@ void elpa_solve_evp_complex_2stage_double_impl_( int *n2, int *MaxN, dcomplex *H
                                                  int *mpi_comm_rows_int, int *mpi_comm_cols_int, int *mpiworld );
 
 
-static void Eigen_Original_PHH(MPI_Comm MPI_Current_Comm_WD,
-			       dcomplex **ac, double *ko, int n, int EVmax, int bcast_flag);
 static void Eigen_Improved_PHH(MPI_Comm MPI_Current_Comm_WD,
 			       dcomplex **ac, double *ko, int n, int EVmax, int bcast_flag);
 static void Eigen_ELPA1_Co(MPI_Comm MPI_Current_Comm_WD, 
@@ -45,10 +45,13 @@ void Eigen_PHH(MPI_Comm MPI_Current_Comm_WD,
 {
   int numprocs;
 
+  if (EVmax==0 && n>=0) return;
+  if (n<1 || EVmax<1 || EVmax>n)
+    openmx_gpu_fatal("Invalid distributed eigensystem dimensions",__FILE__,__LINE__);
   MPI_Comm_size(MPI_Current_Comm_WD,&numprocs);
 
-  if (n<20 || n<numprocs)
-    EigenBand_lapack(ac, ko, n, n, 1);
+  if (n<20 || n<=numprocs)
+    EigenBand_lapack(ac, ko, n, EVmax, 1);
 
   else if (scf_eigen_lib_flag==0 || n<100)
     Eigen_Improved_PHH(MPI_Current_Comm_WD, ac, ko, n, EVmax, bcast_flag);
@@ -500,10 +503,24 @@ int numrocC(int N, int NB, int IPROC, int ISRCPROC, int NPROCS)
 }
 
 
-#pragma optimization_level 1
-void Eigen_Improved_PHH(MPI_Comm MPI_Current_Comm_WD,
-                        dcomplex **ac, double *ko, int n, int EVmax, int bcast_flag)
+static int householder(OpenMXSolverInvocation *scope, void *context, double *result);
+
+static void Eigen_Improved_PHH(MPI_Comm comm, dcomplex **ac, double *ko,
+                                 int n, int wanted, int broadcast)
 {
+  if (n>INT_MAX/4-5)
+    openmx_gpu_fatal("Householder communication exceeds MPI limits",__FILE__,__LINE__);
+  OpenMXHouseholder job={comm,n,wanted,broadcast,dste_flag,ko,{.complex_rows=ac}};
+  OpenMX_Solver_Run(householder,&job);
+}
+
+#pragma optimization_level 1
+static int householder(OpenMXSolverInvocation *scope, void *context, double *result)
+{
+  const OpenMXHouseholder *job=context;
+  MPI_Comm MPI_Current_Comm_WD=job->comm;
+  const int n=job->n, EVmax=job->wanted, bcast_flag=job->broadcast;
+  dcomplex **ac=job->rows.complex_rows;
   double ABSTOL=LAPACK_ABSTOL;
   dcomplex **ad,*u,*b1,*p,*q,tmp0,tmp1,tmp2,u1,u2,p1,ss,ss0,ss1;
   double *uu,*alphar,*alphai,
@@ -521,7 +538,7 @@ void Eigen_Improved_PHH(MPI_Comm MPI_Current_Comm_WD,
   double Stime1, Etime1;
   double time1,time2,time1a,time1b,time1c,time1d,time1e;
   int *is1,*ie1,*is2,*ie2,*row_flag;
-  double av_num,*a1d;
+  double *a1d;
   int numprocs,myid,tag=999,ID;
 
   MPI_Status stat;
@@ -535,71 +552,25 @@ void Eigen_Improved_PHH(MPI_Comm MPI_Current_Comm_WD,
   MPI_Comm_size(MPI_Current_Comm_WD,&numprocs);
   MPI_Comm_rank(MPI_Current_Comm_WD,&myid);
 
-  stat_send = malloc(sizeof(MPI_Status)*numprocs);
-  request_send = malloc(sizeof(MPI_Request)*numprocs);
-  request_recv = malloc(sizeof(MPI_Request)*numprocs);
-
-  /****************************************************
-         find the numbers of partions for MPI
-  ****************************************************/
-
-  is1 = (int*)malloc(sizeof(int)*numprocs);
-  ie1 = (int*)malloc(sizeof(int)*numprocs);
-
-  if ( numprocs<=EVmax ){
-
-    av_num = (double)EVmax/(double)numprocs;
-
-    for (ID=0; ID<numprocs; ID++){
-      is1[ID] = (int)(av_num*(double)ID) + 1; 
-      ie1[ID] = (int)(av_num*(double)(ID+1)); 
-    }
-
-    is1[0] = 1;
-    ie1[numprocs-1] = EVmax; 
-  }
-
-  else {
-    for (ID=0; ID<EVmax; ID++){
-      is1[ID] = ID + 1; 
-      ie1[ID] = ID + 1;
-    }
-    for (ID=EVmax; ID<numprocs; ID++){
-      is1[ID] =  1;
-      ie1[ID] = -2;
-    }
-  }
-
-  /****************************************************
-    allocation of arrays:
-  ****************************************************/
-
+  stat_send = OpenMX_Solver_Bytes(scope,"statuses",numprocs,sizeof(*stat_send));
+  request_send = OpenMX_Solver_Bytes(scope,"sends",numprocs,sizeof(*request_send));
+  request_recv = OpenMX_Solver_Bytes(scope,"receives",numprocs,sizeof(*request_recv));
+  is1 = OpenMX_Solver_Int(scope,"first",numprocs);
+  ie1 = OpenMX_Solver_Int(scope,"last",numprocs);
+  OpenMX_HouseholderRanges(EVmax,numprocs,is1,ie1);
   n2 = n + 5;
-
-  is2 = (int*)malloc(sizeof(int)*numprocs);
-  ie2 = (int*)malloc(sizeof(int)*numprocs);
-
-  row_flag = (int*)malloc(sizeof(int)*n2);
-
-  ad = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
-  for (i=0; i<n2; i++){
-    ad[i] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  }
-
-  b1 = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  u = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  uu = (double*)malloc(sizeof(double)*n2);
-  p = (dcomplex*)malloc(sizeof(dcomplex)*2*n2);
-  q = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  a1d = (double*)malloc(sizeof(double)*4*n2);
-
-  alphar = (double*)malloc(sizeof(double)*n2);
-  alphai = (double*)malloc(sizeof(double)*n2);
-
-  for (i=1; i<=(n+2); i++){
-    uu[i] = 0.0;
-    b1[i] = Complex(0.0,0.0); 
-  }
+  uu = OpenMX_Solver_Real(scope,"norms",n2);
+  is2 = OpenMX_Solver_Int(scope,"row first",numprocs);
+  ie2 = OpenMX_Solver_Int(scope,"row last",numprocs);
+  row_flag = OpenMX_Solver_Int(scope,"row owner",n2);
+  ad = OpenMX_Solver_ComplexMatrix(scope,"reflectors",n2,n2);
+  b1 = OpenMX_Solver_Complex(scope,"subdiagonal",n2);
+  u = OpenMX_Solver_Complex(scope,"u",n2);
+  p = OpenMX_Solver_Complex(scope,"p",2*n2);
+  q = OpenMX_Solver_Complex(scope,"q",n2);
+  a1d = OpenMX_Solver_Real(scope,"packed",4*n2);
+  alphar = OpenMX_Solver_Real(scope,"alpha real",n2);
+  alphai = OpenMX_Solver_Real(scope,"alpha imaginary",n2);
 
   if (measure_time==1) printf("size n=%3d EVmax=%2d\n",n,EVmax);
   if (measure_time==1) dtime(&Stime);
@@ -616,38 +587,7 @@ void Eigen_Improved_PHH(MPI_Comm MPI_Current_Comm_WD,
                Householder transformation
   ****************************************************/
 
-  /* make is2 and ie2 */
-
-  if ( numprocs<=(n-1) ){
-
-    av_num = (double)(n-1)/(double)numprocs;
-
-    for (ID=0; ID<numprocs; ID++){
-      is2[ID] = (int)(av_num*(double)ID) + 2;
-      ie2[ID] = (int)(av_num*(double)(ID+1)) + 1;
-    }
-
-    is2[0] = 2;
-    ie2[numprocs-1] = n;
-  }
-
-  else{
-    for (ID=0; ID<(n-1); ID++){
-      is2[ID] = ID + 2;
-      ie2[ID] = ID + 2;
-    }
-    for (ID=(n-1); ID<numprocs; ID++){
-      is2[ID] = 2;
-      ie2[ID] = 0;
-    }
-  }
-
-  row_flag[1] = 0;
-  for (ID=0; ID<numprocs; ID++){
-    for (i=is2[ID]; i<=ie2[ID]; i++){
-      row_flag[i] = ID;
-    }
-  }
+  OpenMX_HouseholderRows(n,numprocs,is2,ie2,row_flag);
 
   /* loop for i */
 
@@ -991,33 +931,10 @@ void Eigen_Improved_PHH(MPI_Comm MPI_Current_Comm_WD,
 
   for (i=1; i<=n; i++){
     a1d[i-1]   = ad[i][i].r;
-    a1d[i-1+n] = ad[i][i+1].r;
+    if (i<n) a1d[i-1+n] = ad[i][i+1].r;
   }
 
-  if      (dste_flag==0) lapack_dstegr2(n,EVmax,&a1d[0],&a1d[n],ko,ac);
-  else if (dste_flag==1) lapack_dstedc2(n,&a1d[0],&a1d[n],ko,ac);
-  else if (dste_flag==2){
-
-    /*
-    lapack_dstevx2(n,EVmax,&a1d[0],&a1d[n],ko,ac,1);
-    */
-
-    if (is1[myid]<=ie1[myid]){
-      lapack_dstevx5(n,is1[myid],ie1[myid],&a1d[0],&a1d[n],ko,ac,1);
-
-      /* MPI_Bcast */
-      for (ID=0; ID<numprocs; ID++){
-
-	num1 = ie1[ID] - is1[ID] + 1;
-	i = is1[ID];
-
-	if (0<num1){
-	  MPI_Bcast(&ko[i], num1, MPI_DOUBLE, ID, MPI_Current_Comm_WD);
-	}
-      }
-
-    }
-  }
+  OpenMX_HouseholderSpectrum(scope,job,myid,numprocs,is1,ie1,a1d,a1d+n);
 
   if (measure_time==1){
     dtime(&Etime);
@@ -1156,466 +1073,6 @@ void Eigen_Improved_PHH(MPI_Comm MPI_Current_Comm_WD,
     }
   }
 
-  /****************************************************
-                  freeing of arrays:
-  ****************************************************/
-
-  free(stat_send);
-  free(request_send);
-  free(request_recv);
-
-  free(is1);
-  free(ie1);
-  free(is2);
-  free(ie2);
-
-  free(row_flag);
-
-  for (i=0; i<n2; i++){  
-    free(ad[i]);
-  }
-  free(ad);
-
-  free(b1);
-  free(u);
-  free(uu);
-  free(p);  
-  free(q);
-  free(a1d);
-  free(alphar);
-  free(alphai);
+  *result=0;
+  return 1;
 }
-
-
-
-
-void Eigen_Original_PHH(MPI_Comm MPI_Current_Comm_WD,
-                        dcomplex **ac, double *ko, int n, int EVmax, int bcast_flag)
-{
-  double ABSTOL=LAPACK_ABSTOL;
-  dcomplex **ad,*u,*b1,*p,*q,tmp1,tmp2,u1,u2,p1,ss;
-  double *D,*E,*uu,*alphar,*alphai,
-         s1,s2,s3,r,
-         sum,ar,ai,br,bi,e,
-         a1,a2,a3,a4,a5,a6,b7,r1,r2,
-         r3,x1,x2,xap,
-         bb,bb1,ui,uj,uij;
-
-  int jj,jj1,jj2,k,ii,ll,i3,i2,j2,
-      i,j,i1,j1,n1,n2,ik,
-      jk,po1,nn,count;
-
-  double Stime, Etime;
-  double Stime1, Etime1,time1,time2,time1a,time1b,time1c;
-  int *is1,*ie1,*is2,*ie2;
-  double av_num;
-  int numprocs,myid,tag=999,ID;
-
-  MPI_Status stat;
-  MPI_Request request;
-
-  MPI_Status *stat_send;
-  MPI_Request *request_send;
-  MPI_Request *request_recv;
-
-  /* MPI */
-  MPI_Comm_size(MPI_Current_Comm_WD,&numprocs);
-  MPI_Comm_rank(MPI_Current_Comm_WD,&myid);
-
-  /****************************************************
-         find the numbers of partions for MPI
-  ****************************************************/
-
-  is1 = (int*)malloc(sizeof(int)*numprocs);
-  ie1 = (int*)malloc(sizeof(int)*numprocs);
-
-  stat_send = malloc(sizeof(MPI_Status)*numprocs);
-  request_send = malloc(sizeof(MPI_Request)*numprocs);
-  request_recv = malloc(sizeof(MPI_Request)*numprocs);
-
-  if ( numprocs<=EVmax ){
-
-    av_num = (double)EVmax/(double)numprocs;
-
-    for (ID=0; ID<numprocs; ID++){
-      is1[ID] = (int)(av_num*(double)ID) + 1; 
-      ie1[ID] = (int)(av_num*(double)(ID+1)); 
-    }
-
-    is1[0] = 1;
-    ie1[numprocs-1] = EVmax; 
-  }
-
-  else {
-    for (ID=0; ID<EVmax; ID++){
-      is1[ID] = ID + 1; 
-      ie1[ID] = ID + 1;
-    }
-    for (ID=EVmax; ID<numprocs; ID++){
-      is1[ID] =  1;
-      ie1[ID] = -2;
-    }
-  }
-
-  /****************************************************
-    allocation of arrays:
-  ****************************************************/
-
-  is2 = (int*)malloc(sizeof(int)*numprocs);
-  ie2 = (int*)malloc(sizeof(int)*numprocs);
-
-  n2 = n + 5;
-
-  ad = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
-  for (i=0; i<n2; i++){
-    ad[i] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  }
-
-  b1 = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  u = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  uu = (double*)malloc(sizeof(double)*n2);
-  p = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  q = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-
-  D = (double*)malloc(sizeof(double)*n2);
-  E = (double*)malloc(sizeof(double)*n2);
-
-  alphar = (double*)malloc(sizeof(double)*n2);
-  alphai = (double*)malloc(sizeof(double)*n2);
-
-  for (i=1; i<=(n+2); i++){
-    uu[i] = 0.0;
-  }
-
-  if (measure_time==1) printf("size n=%3d EVmax=%2d\n",n,EVmax);
-  if (measure_time==1) dtime(&Stime);
-
-  time1 = 0.0;
-  time2 = 0.0;
-  time1a = 0.0;
-  time1b = 0.0;
-  time1c = 0.0;
-
-  /****************************************************
-               Householder transformation
-  ****************************************************/
-
-  for (i=1; i<=(n-1); i++){
-
-    /* make is2 and ie2 */
-
-    /*
-    if ( numprocs<=(n-i) ){
-
-      av_num = (double)(n-i)/(double)numprocs;
-
-      for (ID=0; ID<numprocs; ID++){
-        is2[ID] = (int)(av_num*(double)ID) + i + 1; 
-        ie2[ID] = (int)(av_num*(double)(ID+1)) + i; 
-      }
-
-      is2[0] = i + 1;
-      ie2[numprocs-1] = n;
-    }
-
-    else{
-      for (ID=0; ID<(n-i); ID++){
-        is2[ID] = ID + i + 1; 
-        ie2[ID] = ID + i + 1;
-      }
-      for (ID=(n-i); ID<numprocs; ID++){
-        is2[ID] = i + 1; 
-        ie2[ID] = i - 1;
-      }
-    }
-    */
-
-    s1 = ac[i+1][i].r * ac[i+1][i].r + ac[i+1][i].i * ac[i+1][i].i;
-    s2 = 0.0;
-
-    u[i+1].r = ac[i+1][i].r;
-    u[i+1].i = ac[i+1][i].i;
- 
-    for (i1=i+2; i1<=n; i1++){
-
-      tmp1.r = ac[i1][i].r; 
-      tmp1.i = ac[i1][i].i; 
-
-      s2 += tmp1.r*tmp1.r + tmp1.i*tmp1.i;
-
-      u[i1].r = tmp1.r;
-      u[i1].i = tmp1.i;
-    }
-
-    s3 = fabs(s1 + s2);
-
-    if ( ABSTOL<(fabs(ac[i+1][i].r)+fabs(ac[i+1][i].i)) ){
-      if (ac[i+1][i].r<0.0)  s3 =  sqrt(s3);
-      else                   s3 = -sqrt(s3);
-    }
-    else{
-      s3 = sqrt(s3);
-    }
-
-    if ( ABSTOL<fabs(s2) || i==(n-1) ){
-
-      ss.r = ac[i+1][i].r;
-      ss.i = ac[i+1][i].i;
-
-      ac[i+1][i].r = s3;
-      ac[i+1][i].i = 0.0;
-      ac[i][i+1].r = s3;
-      ac[i][i+1].i = 0.0;
-
-      u[i+1].r = u[i+1].r - s3;
-      u[i+1].i = u[i+1].i;
-      
-      u1.r = s3 * s3 - ss.r * s3;
-      u1.i =         - ss.i * s3;
-      u2.r = 2.0 * u1.r;
-      u2.i = 2.0 * u1.i;
-      
-      e = u2.r/(u1.r*u1.r + u1.i*u1.i);
-      ar = e*u1.r;
-      ai = e*u1.i;
-
-      /* store alpha */
-      alphar[i] = ar;
-      alphai[i] = ai;
-
-      /* store u2 */
-      uu[i] = u2.r;
-
-      /* store the first component of u */
-      b1[i].r = ss.r - s3;
-      b1[i].i = ss.i;
-
-      if (measure_time==1) dtime(&Stime1);
-
-      r = 0.0;
-      for (i1=i+1; i1<=n; i1++){
-
-	p1.r = 0.0;
-	p1.i = 0.0;
-	for (j=i+1; j<=n; j++){
-	  p1.r += ac[i1][j].r * u[j].r - ac[i1][j].i * u[j].i;
-	  p1.i += ac[i1][j].r * u[j].i + ac[i1][j].i * u[j].r;
-	}
-	p[i1].r = p1.r / u1.r;
-	p[i1].i = p1.i / u1.r;
-
-	r += u[i1].r * p[i1].r + u[i1].i * p[i1].i;
-      }
-
-      r = 0.5*r / u2.r;
-
-      br =  ar*r;
-      bi = -ai*r;
-
-      for (i1=i+1; i1<=n; i1++){
-	tmp1.r = 0.5*(p[i1].r - (br * u[i1].r - bi*u[i1].i));
-	tmp1.i = 0.5*(p[i1].i - (br * u[i1].i + bi*u[i1].r));
-	q[i1].r = ar * tmp1.r - ai * tmp1.i; 
-	q[i1].i = ar * tmp1.i + ai * tmp1.r; 
-      }
-
-      if (measure_time==1){
-        dtime(&Etime1);
-        time1 += Etime1 - Stime1;
-      }
-
-
-      if (measure_time==1) dtime(&Stime1);
-
-
-      for (i1=i+1; i1<=n; i1++){
-        tmp1.r = u[i1].r;
-        tmp1.i = u[i1].i;
-        tmp2.r = q[i1].r; 
-        tmp2.i = q[i1].i; 
-	for (j1=i+1; j1<=n; j1++){
-	  ac[i1][j1].r -= ( tmp1.r * q[j1].r + tmp1.i * q[j1].i
-                           +tmp2.r * u[j1].r + tmp2.i * u[j1].i );
-	  ac[i1][j1].i -= (-tmp1.r * q[j1].i + tmp1.i * q[j1].r
-                           -tmp2.r * u[j1].i + tmp2.i * u[j1].r );
-	}
-      }
-
-
-
-      if (measure_time==1){
-        dtime(&Etime1);
-        time2 += Etime1-Stime1;
-      }
-
-
-    }
-  }
-
-  for (i=1; i<=n; i++){
-    for (j=1; j<=n; j++){
-      ad[i][j].r = ac[i][j].r;
-      ad[i][j].i = ac[i][j].i;
-    }
-  }
-
-
-  if (measure_time==1){
-    printf("T0  myid=%2d time1 =%15.12f time2 =%15.12f\n",myid,time1,time2);
-    printf("T0a myid=%2d time1a=%15.12f time1b=%15.12f time1c=%15.12f\n",myid,time1a,time1b,time1c);
-  }
-
-  if (measure_time==1){
-    dtime(&Etime);
-    printf("T1 myid=%2d   %15.12f\n",myid,Etime-Stime);
-  }
-
-  /****************************************************
-                call a lapack routine
-  ****************************************************/
-
-  if (measure_time==1) dtime(&Stime);
-
-  for (i=1; i<=n; i++){
-    D[i-1] = ad[i][i].r;
-    E[i-1] = ad[i][i+1].r;
-  }
-
-  if      (dste_flag==0) lapack_dstegr2(n,EVmax,D,E,ko,ac);
-  else if (dste_flag==1) lapack_dstedc2(n,D,E,ko,ac);
-  else if (dste_flag==2) lapack_dstevx2(n,EVmax,D,E,ko,ac,1);
-
-  if (measure_time==1){
-    dtime(&Etime);
-    printf("T2   %15.12f\n",Etime-Stime);
-  }
-
-  /****************************************************
-    transformation of eigenvectors to original space
-  ****************************************************/
-
-  if (measure_time==1) dtime(&Stime);
-
-  /* ad stores u */
-  for (i=2; i<=n; i++){
-    ad[i-1][i].r = b1[i-1].r;
-    ad[i-1][i].i =-b1[i-1].i;
-    ad[i][i-1].r = b1[i-1].r;
-    ad[i][i-1].i = b1[i-1].i;
-  }
-  
-
-  for (k=is1[myid]; k<=ie1[myid]; k++){
-    for (nn=1; nn<=n-1; nn++){
-
-      if ( (1.0e-3*ABSTOL)<fabs(uu[n-nn])){
-
-	tmp1.r = 0.0;
-	tmp1.i = 0.0;
-
-	for (i=n-nn+1; i<=n; i++){
-	  tmp1.r += ad[n-nn][i].r * ac[k][i].r - ad[n-nn][i].i * ac[k][i].i;
-	  tmp1.i += ad[n-nn][i].i * ac[k][i].r + ad[n-nn][i].r * ac[k][i].i;
-	}
-
-	ss.r = (alphar[n-nn]*tmp1.r - alphai[n-nn]*tmp1.i) / uu[n-nn];
-	ss.i = (alphar[n-nn]*tmp1.i + alphai[n-nn]*tmp1.r) / uu[n-nn];
-	for (i=n-nn+1; i<=n; i++){
-	  ac[k][i].r -= ss.r * ad[n-nn][i].r + ss.i * ad[n-nn][i].i;
-	  ac[k][i].i -=-ss.r * ad[n-nn][i].i + ss.i * ad[n-nn][i].r;
-	}
-
-      }
-    }
-  }
-
-  if (measure_time==1){
-    dtime(&Etime);
-    printf("T3 myid=%2d   %15.12f\n",myid,Etime-Stime);
-  }
-
-  /****************************************************
-                     normalization
-  ****************************************************/
-
-  if (measure_time==1) dtime(&Stime);
-
-  for (j=is1[myid]; j<=ie1[myid]; j++){
-    sum = 0.0;
-    for (i=1; i<=n; i++){
-      sum += ac[j][i].r * ac[j][i].r + ac[j][i].i * ac[j][i].i;
-    }
-    sum = 1.0/sqrt(sum);
-    for (i=1; i<=n; i++){
-      ac[j][i].r = ac[j][i].r * sum;
-      ac[j][i].i = ac[j][i].i * sum;
-    }
-  }
-
-  if (measure_time==1){
-    dtime(&Etime);
-    printf("T4 myid=%2d   %15.12f\n",myid,Etime-Stime);
-  }
-
-  /******************************************************
-   MPI:
-
-    broadcast the full ac matrix in Host_ID
-  ******************************************************/
-
-  if (bcast_flag==1){
-
-    if (measure_time==1) dtime(&Stime);
-
-    BroadCast_ComplexMatrix(MPI_Current_Comm_WD,ac,n,is1,ie1,myid,numprocs,
-                            stat_send,request_send,request_recv);
-
-
-    if (measure_time==1){
-      dtime(&Etime);
-      printf("T5 myid=%2d   %15.12f\n",myid,Etime-Stime);
-    }
-  }
-
-  /****************************************************
-                     transpose ac
-  ****************************************************/
-
-  for (i=1; i<=n; i++){
-    for (j=(i+1); j<=n; j++){
-      tmp1 = ac[i][j];
-      tmp2 = ac[j][i];
-      ac[i][j] = tmp2;
-      ac[j][i] = tmp1;
-    }
-  }
-
-  /****************************************************
-                  freeing of arrays:
-  ****************************************************/
-
-  free(stat_send);
-  free(request_send);
-  free(request_recv);
-
-  free(is1);
-  free(ie1);
-  free(is2);
-  free(ie2);
-
-  for (i=0; i<n2; i++){
-    free(ad[i]);
-  }
-  free(ad);
-
-  free(b1);
-  free(u);
-  free(uu);
-  free(p);
-  free(q);
-  free(D);
-  free(E);
-  free(alphar);
-  free(alphai);
-}
-

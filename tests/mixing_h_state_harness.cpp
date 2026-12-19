@@ -45,6 +45,7 @@ static void MPI_Allreduce(const void* from,void* to,int count,int type,int,int){
   if(from!=MPI_IN_PLACE)std::memcpy(to,from,count*(type==MPI_INT?sizeof(int):sizeof(unsigned long long)));
 }
 #include "openmx_solver_workspace.h"
+#include "solver_failure_harness.h"
 #define F77_NAME(lower,upper) lower
 static void dgetrf(int*,int*,double*,int*,int*,int*){std::abort();}
 static void dgetri(int*,double*,int*,int*,double*,int*,int*){std::abort();}

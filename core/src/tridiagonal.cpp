@@ -1,22 +1,32 @@
 #include "tridiagonal.hpp"
+#include "eigensystem.hpp"
 #include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
 namespace openmx::core::eigen {
+namespace {
+bool full_spectrum(int method)
+{
+    return method==OPENMX_DSTEDC || method==OPENMX_DSTEQR;
+}
+}
+
 OverwriteTensor<double,2> tridiagonal(const OpenMXTridiagonalOps& ops, int n, int wanted,
-    bool vectors, double tolerance, double* d, double* e, double* w)
+    bool vectors, double tolerance, double* d, double* e, double* w, int first)
 {
     if (!d || !e || !w || n<1 || n>INT_MAX/18 || wanted<1 || wanted>n ||
-        !std::isfinite(tolerance) || tolerance<0)
+        first<1 || first>n-wanted+1 || !std::isfinite(tolerance) || tolerance<0)
         throw std::invalid_argument("invalid tridiagonal eigenproblem");
 
     // QR and divide-and-conquer compute the complete spectrum. Only the
     // requested columns pass through the subsequent back-transformation.
-    const bool full = ops.method==OPENMX_DSTEDC || ops.method==OPENMX_DSTEQR;
+    const bool full = full_spectrum(ops.method);
     const std::int64_t dc_work = 1 + 4LL*n + std::int64_t(n)*n;
     if (vectors && ops.method==OPENMX_DSTEDC && dc_work>INT_MAX)
         throw std::length_error("DSTEDC workspace exceeds LP64");
@@ -25,7 +35,7 @@ OverwriteTensor<double,2> tridiagonal(const OpenMXTridiagonalOps& ops, int n, in
     int ld = vectors ? n : 1;
     const std::size_t columns = vectors ? (full ? n : wanted) : 1;
     OverwriteTensor<double,2> z({columns,static_cast<std::size_t>(ld)});
-    int info=0, first=1, last=wanted, found=0;
+    int info=0, last=first+wanted-1, found=0;
     char job = vectors ? 'V' : 'N', comp = vectors ? 'I' : 'N', range='I';
     double vl=0, vu=0;
     switch (ops.method) {
@@ -65,8 +75,52 @@ OverwriteTensor<double,2> tridiagonal(const OpenMXTridiagonalOps& ops, int n, in
     }
     if (info)
         throw std::runtime_error("tridiagonal solver failed with INFO="+std::to_string(info));
-    if (full) std::copy_n(d,wanted,w);
+    if (full) std::copy_n(d+(first-1),wanted,w);
     else if (found!=wanted) throw std::runtime_error("incomplete tridiagonal spectrum");
     return z;
 }
+
+namespace {
+void range(const OpenMXTridiagonalRange& p, const OpenMXTridiagonalOps& ops)
+{
+    if (p.n<1 || p.n>INT_MAX/18 || p.first<1 || p.last<p.first || p.last>p.n ||
+        !p.diagonal || (p.n>1 && !p.off_diagonal) || !p.values || !p.store)
+        throw std::invalid_argument("invalid tridiagonal range");
+
+    // LAPACK may overwrite both input arrays and requires room for n
+    // eigenvalues even when this rank owns a single state.
+    const std::size_t n=p.n;
+    const int count=p.last-p.first+1;
+    OverwriteTensor<double,2> buffers({3,n});
+    auto* d=buffers.data();
+    auto* e=d+n;
+    auto* w=e+n;
+    std::copy_n(p.diagonal,n,d);
+    if (n>1) std::copy_n(p.off_diagonal,n-1,e);
+    e[n-1]=0;
+    std::fill_n(w,count,std::numeric_limits<double>::quiet_NaN());
+    auto z=tridiagonal(ops,p.n,count,true,p.tolerance,d,e,w,p.first);
+    const auto* first=z.data()+(full_spectrum(ops.method) ? (p.first-1)*n : 0);
+    if (!valid_spectrum(w,first,p.n,p.n,count))
+        throw std::runtime_error("invalid tridiagonal eigenpairs");
+    std::copy_n(w,count,p.values);
+    p.store(p.context,p.first,count,first,p.n);
+}
+}
 } // namespace openmx::core::eigen
+
+extern "C" int openmx_core_tridiagonal_range(const OpenMXTridiagonalRange* p,
+    const OpenMXTridiagonalOps* ops, char* error, size_t capacity)
+{
+    if (error && capacity) *error=0;
+    try {
+        if (!p || !ops) throw std::invalid_argument("missing tridiagonal solver arguments");
+        openmx::core::eigen::range(*p,*ops);
+        return 1;
+    } catch (const std::exception& e) {
+        if (error && capacity) std::snprintf(error,capacity,"%s",e.what());
+    } catch (...) {
+        if (error && capacity) std::snprintf(error,capacity,"tridiagonal solver failed");
+    }
+    return 0;
+}

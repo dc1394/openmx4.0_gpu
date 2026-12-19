@@ -22,6 +22,7 @@ static MPI_Comm mpi_comm_level1=1;
 static int atomnum,Matomnum,SpeciesNum,*M2G,*WhatSpecies,*Spe_Total_CNO,*FNAN,**natn,**ncn,**atv_ijk;
 static int nblk,np_rows,np_cols,my_prow,my_pcol,na_rows;
 #include "openmx_cwf_workspace.h"
+#include "solver_failure_harness.h"
 
 static int Host_ID=0,level_stdout=0,SpinP_switch,scf_eigen_lib_flag,GPU_CPU_SWITCH_NUM=0;
 static char filename[YOUSO10],filepath[YOUSO10];

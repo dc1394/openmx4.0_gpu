@@ -17,6 +17,8 @@
 #include <string.h>
 #include "mpi.h"
 #include "openmx_common.h"
+#include "openmx_householder.h"
+#include <limits.h>
 #include "lapack_prototypes.h"
 #include <omp.h>
 #include "f77func.h"
@@ -32,9 +34,6 @@ void elpa_solve_evp_real_2stage_double_impl_( int *n1, int *n2, double *Cs, int 
                                               int *nblk, int *na_cols1, int *mpi_comm_rows_int, int *mpi_comm_cols_int, int *mpiworld);
 
  
-static void Eigen_Original_PReHH(MPI_Comm MPI_Current_Comm_WD, 
-			 double **ac, double *ko, int n, int EVmax, int bcast_flag);
-
 static void Eigen_Improved_PReHH(MPI_Comm MPI_Current_Comm_WD, 
 		 	double **ac, double *ko, int n, int EVmax, int bcast_flag);
 
@@ -44,17 +43,12 @@ static void Eigen_ELPA2_Re(MPI_Comm MPI_Current_Comm_WD,
                            double **ac, double *ko, int n, int EVmax, int bcast_flag);
 
 
-static void myHH( MPI_Comm MPI_Current_Comm_WD, int numprocs, int myid, int n, double **ac, double **ad, 
+static void myHH(OpenMXSolverInvocation *scope, double *p, double *q,
+           MPI_Comm MPI_Current_Comm_WD, int numprocs, int myid, int n, double **ac, double **ad,
 		  double *uu, double *b1, 
 		  MPI_Request *request_send, 
 		  MPI_Request *request_recv, 
 		  MPI_Status *stat_send);
-
-static void call_dsytrd( MPI_Comm MPI_Current_Comm_WD, int numprocs, int myid, int n, double **ac, double **ad, 
-			 double *uu, double *p, double *q, double *b1, 
-			 MPI_Request *request_send, 
-			 MPI_Request *request_recv, 
-			 MPI_Status *stat_send);
 
 static int numrocC(int N, int NB, int IPROC, int ISRCPROC, int NPROCS);
 
@@ -63,11 +57,14 @@ void Eigen_PReHH(MPI_Comm MPI_Current_Comm_WD,
 {
   int numprocs;
 
+  if (EVmax==0 && n>=0) return;
+  if (n<1 || EVmax<1 || EVmax>n)
+    openmx_gpu_fatal("Invalid distributed eigensystem dimensions",__FILE__,__LINE__);
   MPI_Comm_size(MPI_Current_Comm_WD,&numprocs);
 
   //printf("scf_eigen_lib_flag=%d n=%2d\n",scf_eigen_lib_flag,n);fflush(stdout); 
 
-  if (n<20){
+  if (n<20 || n<=numprocs){
     Eigen_lapack(ac,ko,n,EVmax);
   }
 
@@ -514,10 +511,24 @@ int numrocC(int N, int NB, int IPROC, int ISRCPROC, int NPROCS)
 }
 
 
-#pragma optimization_level 1
-void Eigen_Improved_PReHH(MPI_Comm MPI_Current_Comm_WD, 
-                          double **ac, double *ko, int n, int EVmax, int bcast_flag)
+static int householder(OpenMXSolverInvocation *scope, void *context, double *result);
+
+static void Eigen_Improved_PReHH(MPI_Comm comm, double **ac, double *ko,
+                                 int n, int wanted, int broadcast)
 {
+  if (n>INT_MAX/4-5)
+    openmx_gpu_fatal("Householder communication exceeds MPI limits",__FILE__,__LINE__);
+  OpenMXHouseholder job={comm,n,wanted,broadcast,dste_flag,ko,{.real_rows=ac}};
+  OpenMX_Solver_Run(householder,&job);
+}
+
+#pragma optimization_level 1
+static int householder(OpenMXSolverInvocation *scope, void *context, double *result)
+{
+  const OpenMXHouseholder *job=context;
+  MPI_Comm MPI_Current_Comm_WD=job->comm;
+  const int n=job->n, EVmax=job->wanted, bcast_flag=job->broadcast;
+  double **ac=job->rows.real_rows;
   double ABSTOL=LAPACK_ABSTOL;
   double *q,*p;
   double **ad,*b1,*uu,
@@ -535,7 +546,6 @@ void Eigen_Improved_PReHH(MPI_Comm MPI_Current_Comm_WD,
 
   int is0;
   int *is1,*ie1;
-  double av_num;
   double Stime, Etime;
   int numprocs,nump,myid,tag=999,ID,IDS,IDR,ID0,ID1;
   double Stime1, Etime1,time1,time2;
@@ -552,60 +562,18 @@ void Eigen_Improved_PReHH(MPI_Comm MPI_Current_Comm_WD,
   MPI_Comm_size(MPI_Current_Comm_WD,&numprocs);
   MPI_Comm_rank(MPI_Current_Comm_WD,&myid);
 
-  stat_send = malloc(sizeof(MPI_Status)*numprocs);
-  request_send = malloc(sizeof(MPI_Request)*numprocs);
-  request_recv = malloc(sizeof(MPI_Request)*numprocs);
-  
-  /****************************************************
-         find the numbers of partions for MPI
-  ****************************************************/
-
-  is1 = (int*)malloc(sizeof(int)*numprocs);
-  ie1 = (int*)malloc(sizeof(int)*numprocs);
-
-  if ( numprocs<=EVmax ){
-
-    av_num = (double)EVmax/(double)numprocs;                                                                
-    for (ID=0; ID<numprocs; ID++){                                                                          
-      is1[ID] = (int)(av_num*(double)ID) + 1;                                                               
-      ie1[ID] = (int)(av_num*(double)(ID+1));                                                               
-    }                                               
-
-    is1[0] = 1;
-    ie1[numprocs-1] = EVmax; 
-  }
-
-  else {
-    for (ID=0; ID<EVmax; ID++){
-      is1[ID] = ID + 1; 
-      ie1[ID] = ID + 1;
-    }
-    for (ID=EVmax; ID<numprocs; ID++){
-      is1[ID] =  1;
-      ie1[ID] = -2;
-    }
-  }
-
-  /****************************************************
-    allocation of arrays:
-  ****************************************************/
-
+  stat_send = OpenMX_Solver_Bytes(scope,"statuses",numprocs,sizeof(*stat_send));
+  request_send = OpenMX_Solver_Bytes(scope,"sends",numprocs,sizeof(*request_send));
+  request_recv = OpenMX_Solver_Bytes(scope,"receives",numprocs,sizeof(*request_recv));
+  is1 = OpenMX_Solver_Int(scope,"first",numprocs);
+  ie1 = OpenMX_Solver_Int(scope,"last",numprocs);
+  OpenMX_HouseholderRanges(EVmax,numprocs,is1,ie1);
   n2 = n + 5;
-
-  ad = (double**)malloc(sizeof(double*)*n2);
-  for (i=0; i<n2; i++){
-    ad[i] = (double*)malloc(sizeof(double)*n2);
-  }
-
-  b1 = (double*)malloc(sizeof(double)*n2);
-  uu = (double*)malloc(sizeof(double)*n2);
-  q = (double*)malloc(sizeof(double)*n2);
-  p = (double*)malloc(sizeof(double)*2*n2);
-
-  for (i=1; i<=(n+2); i++){
-    uu[i] = 0.0;
-    b1[i] = 0.0;
-  }
+  uu = OpenMX_Solver_Real(scope,"norms",n2);
+  ad = OpenMX_Solver_RealMatrix(scope,"reflectors",n2,n2);
+  b1 = OpenMX_Solver_Real(scope,"subdiagonal",n2);
+  p = OpenMX_Solver_Real(scope,"p",2*n2);
+  q = OpenMX_Solver_Real(scope,"q",n2);
 
   if (measure_time==1) printf("size n=%3d EVmax=%2d\n",n,EVmax);
 
@@ -616,11 +584,8 @@ void Eigen_Improved_PReHH(MPI_Comm MPI_Current_Comm_WD,
                    Householder method
   ****************************************************/
 
-  myHH(MPI_Current_Comm_WD, numprocs, myid, n, ac, ad, uu, b1, request_send, request_recv, stat_send);
-
-  /*
-  call_dsytrd(MPI_Current_Comm_WD, numprocs, myid, n, ac, ad, uu, p, q, b1, request_send, request_recv, stat_send);
-  */
+  myHH(scope,p,q,MPI_Current_Comm_WD,numprocs,myid,n,ac,ad,uu,b1,
+       request_send,request_recv,stat_send);
 
   /****************************************************
                    call a lapack routine
@@ -630,34 +595,10 @@ void Eigen_Improved_PReHH(MPI_Comm MPI_Current_Comm_WD,
 
   for (i=1; i<=n; i++){
     p[i-1] = ad[i][i];
-    q[i-1] = ad[i][i+1];
+    if (i<n) q[i-1] = ad[i][i+1];
   }
 
-  if      (dste_flag==0) lapack_dstegr1(n,EVmax,p,q,ko,ac);
-  else if (dste_flag==1) lapack_dstedc1(n,p,q,ko,ac);
-  else if (dste_flag==2) {
-
-    /*
-    lapack_dstevx1(n,EVmax,p,q,ko,ac);
-    */
-
-    if (is1[myid]<=ie1[myid]){
-      lapack_dstevx4(n,is1[myid],ie1[myid],p,q,ko,ac);
-    }
-
-    /* MPI_Bcast */
-    for (ID=0; ID<numprocs; ID++){
-
-      num1 = ie1[ID] - is1[ID] + 1;
-      i = is1[ID];
-
-      if (0<num1){
-        MPI_Bcast(&ko[i], num1, MPI_DOUBLE, ID, MPI_Current_Comm_WD);
-      }
-    }
-  }
-
-  else if (dste_flag==3) lapack_dsteqr1(n,p,q,ko,ac);
+  OpenMX_HouseholderSpectrum(scope,job,myid,numprocs,is1,ie1,p,q);
 
   if (measure_time==1){
     dtime(&Etime);
@@ -793,86 +734,12 @@ void Eigen_Improved_PReHH(MPI_Comm MPI_Current_Comm_WD,
   }
 
 
-  if (myid==0 && 0){
-
-  printf("ko myid=%2d\n",myid);
-  for (i=1; i<=n; i++){
-    printf("i=%2d %10.5f\n",i,ko[i]);
-  }
-
-  printf("ac myid=%2d\n",myid);
-  for (i=1; i<=n; i++){
-    for (j=1; j<=n; j++){
-      printf("%10.5f ",ac[i][j]);
-    }
-    printf("\n");
-  }
-
-  }
-
-
-  /****************************************************
-                  freeing of arrays:
-  ****************************************************/
-
-  free(stat_send);
-  free(request_send);
-  free(request_recv);
-
-  free(is1);
-  free(ie1);
-
-  for (i=0; i<n2; i++){
-    free(ad[i]);
-  }
-  free(ad);
-
-  free(b1);
-  free(uu);
-  free(q);
-  free(p);
+  *result=0;
+  return 1;
 }
 
-
-
-void call_dsytrd( MPI_Comm MPI_Current_Comm_WD, int numprocs, int myid, int n, double **ac, double **ad, 
-		  double *uu, double *p, double *q, double *b1, 
-		  MPI_Request *request_send, 
-		  MPI_Request *request_recv, 
-		  MPI_Status *stat_send)
-{
-  char  *UPLO="U";
-  int i,j,lwork,info;
-  double *A,*work;
-
-  lwork = 2*n;
-
-  A = (double*)malloc(sizeof(double)*n*n) ;
-  work = (double*)malloc(sizeof(double)*lwork) ;
-
-  for (i=1; i<=n; i++){
-    for (j=1; j<=n; j++){
-       A[(j-1)*n+(i-1)]= ac[i][j];
-    }
-  }
-       
-  dsytrd_( UPLO, &n, A, &n, p, q, b1, work, &lwork, &info);
-
-  for (j=0; j<n; j++) {
-    for (i=0; i<=j; i++) {
-      ad[i+1][j+1] = A[j*n+i];
-      ad[j+1][i+1] = A[j*n+i];
-    }
-  }
-
-  free(A);
-  free(work);
-}
-
-
-
-
-void myHH( MPI_Comm MPI_Current_Comm_WD, int numprocs, int myid, int n, double **ac, double **ad, 
+static void myHH(OpenMXSolverInvocation *scope, double *p, double *q,
+           MPI_Comm MPI_Current_Comm_WD, int numprocs, int myid, int n, double **ac, double **ad,
            double *uu, double *b1, 
            MPI_Request *request_send, 
            MPI_Request *request_recv, 
@@ -884,11 +751,11 @@ void myHH( MPI_Comm MPI_Current_Comm_WD, int numprocs, int myid, int n, double *
   int IDS,IDR,num1,tag=999;
   int *is2,*ie2,*row_flag;
   double p0,p1,p2,p3;
-  double *p,*q,*u;
+  double *u;
   double u1,u2,ss,my_r,r;
   double s1,s2,s3,s20,s21,s22,s23,tmp1,tmp2;
   double time1a,time1b,time1c,time1d,time1e;
-  double Stime1, Etime1,av_num;
+  double Stime1, Etime1;
   double Stime, Etime;
   int OMPID,Nthrds; 
 
@@ -899,12 +766,10 @@ void myHH( MPI_Comm MPI_Current_Comm_WD, int numprocs, int myid, int n, double *
 
   /* allocation of arrays */
   
-  u = (double*)malloc(sizeof(double)*n2);
-  is2 = (int*)malloc(sizeof(int)*numprocs);
-  ie2 = (int*)malloc(sizeof(int)*numprocs);
-  row_flag = (int*)malloc(sizeof(int)*n2);
-  q = (double*)malloc(sizeof(double)*n2);
-  p = (double*)malloc(sizeof(double)*2*n2);
+  u = OpenMX_Solver_Real(scope,"u",n2);
+  is2 = OpenMX_Solver_Int(scope,"row first",numprocs);
+  ie2 = OpenMX_Solver_Int(scope,"row last",numprocs);
+  row_flag = OpenMX_Solver_Int(scope,"row owner",n2);
 
   time1a = 0.0;
   time1b = 0.0;
@@ -918,37 +783,7 @@ void myHH( MPI_Comm MPI_Current_Comm_WD, int numprocs, int myid, int n, double *
                    Householder method
   ****************************************************/
 
-  /* make is2 and ie2 */
-
-  if ( numprocs<=(n-1) ){
-
-    av_num = (double)(n-1)/(double)numprocs;
-    for (ID=0; ID<numprocs; ID++){
-      is2[ID] = (int)(av_num*(double)ID) + 2;
-      ie2[ID] = (int)(av_num*(double)(ID+1)) + 1;
-    }
-
-    is2[0] = 2;
-    ie2[numprocs-1] = n;
-  }
-
-  else{
-    for (ID=0; ID<(n-1); ID++){
-      is2[ID] = ID + 2;
-      ie2[ID] = ID + 2;
-    }
-    for (ID=(n-1); ID<numprocs; ID++){
-      is2[ID] = 2;
-      ie2[ID] = 0;
-    }
-  }
-
-  row_flag[1] = 0;
-  for (ID=0; ID<numprocs; ID++){
-    for (i=is2[ID]; i<=ie2[ID]; i++){
-      row_flag[i] = ID;
-    }
-  }
+  OpenMX_HouseholderRows(n,numprocs,is2,ie2,row_flag);
 
   /* loop for i */
 
@@ -1249,368 +1084,4 @@ void myHH( MPI_Comm MPI_Current_Comm_WD, int numprocs, int myid, int n, double *
     dtime(&Etime);
     printf("T1 myid=%2d   %15.12f\n",myid,Etime-Stime);
   }
-
-  /* freeing of arrays */
-
-  free(row_flag);
-  free(is2);
-  free(ie2);
-  free(u);
-  free(q);
-  free(p);
-
-}
-
-
-
-
-
-
-
-
-void Eigen_Original_PReHH(MPI_Comm MPI_Current_Comm_WD, 
-                  double **ac, double *ko, int n, int EVmax, int bcast_flag)
-{
-  double ABSTOL=LAPACK_ABSTOL;
-  double **ad,*D,*E,
-    *b1,*u,*uu,
-    *p,*q,
-    s1,s2,s3,ss,u1,u2,r,p1,my_r, 
-    xsum,bunbo,si,co,sum,
-    a1,a2,a3,a4,a5,a6,b7,r1,r2,
-    r3,x1,x2,xap,tmp1,tmp2,
-    bb,bb1,ui,uj,uij;
-
-  int jj,jj1,jj2,k,ii,ll,i3,i2,j2,
-    i,j,i1,j1,n1,n2,ik,
-    jk,po1,nn,count,num;
-
-  int *is1,*ie1,*is2,*ie2;
-  double av_num,*ac1;
-  double Stime, Etime;
-  int numprocs,myid,tag=0,ID;
-  double Stime1, Etime1,time1,time2,time1a,time1b,time1c,time1d;
-
-  MPI_Status stat;
-  MPI_Request request;
-
-  MPI_Status *stat_send;
-  MPI_Request *request_send;
-  MPI_Request *request_recv;
-
-  /* MPI */
-  MPI_Comm_size(MPI_Current_Comm_WD,&numprocs);
-  MPI_Comm_rank(MPI_Current_Comm_WD,&myid);
-
-  stat_send = malloc(sizeof(MPI_Status)*numprocs);
-  request_send = malloc(sizeof(MPI_Request)*numprocs);
-  request_recv = malloc(sizeof(MPI_Request)*numprocs);
-
-  /****************************************************
-         find the numbers of partions for MPI
-  ****************************************************/
-
-  is1 = (int*)malloc(sizeof(int)*numprocs);
-  ie1 = (int*)malloc(sizeof(int)*numprocs);
-
-  if ( numprocs<=EVmax ){
-
-    av_num = (double)EVmax/(double)numprocs;
-
-    for (ID=0; ID<numprocs; ID++){
-      is1[ID] = (int)(av_num*(double)ID) + 1; 
-      ie1[ID] = (int)(av_num*(double)(ID+1)); 
-    }
-
-    is1[0] = 1;
-    ie1[numprocs-1] = EVmax; 
-  }
-
-  else {
-    for (ID=0; ID<EVmax; ID++){
-      is1[ID] = ID + 1; 
-      ie1[ID] = ID + 1;
-    }
-    for (ID=EVmax; ID<numprocs; ID++){
-      is1[ID] =  1;
-      ie1[ID] = -2;
-    }
-  }
-
-  /****************************************************
-    allocation of arrays:
-  ****************************************************/
-
-  is2 = (int*)malloc(sizeof(int)*numprocs);
-  ie2 = (int*)malloc(sizeof(int)*numprocs);
-
-  n2 = n + 5;
-
-  ad = (double**)malloc(sizeof(double*)*n2);
-  for (i=0; i<n2; i++){
-    ad[i] = (double*)malloc(sizeof(double)*n2);
-  }
-
-  b1 = (double*)malloc(sizeof(double)*n2);
-  u = (double*)malloc(sizeof(double)*n2);
-  uu = (double*)malloc(sizeof(double)*n2);
-  p = (double*)malloc(sizeof(double)*n2);
-  q = (double*)malloc(sizeof(double)*n2);
-
-  D = (double*)malloc(sizeof(double)*n2);
-  E = (double*)malloc(sizeof(double)*n2);
-
-  for (i=1; i<=(n+2); i++){
-    uu[i] = 0.0;
-  }
-
-  if (measure_time==1) printf("size n=%3d EVmax=%2d\n",n,EVmax);
-  if (measure_time==1) dtime(&Stime);
-
-
-  time1 = 0.0;
-  time2 = 0.0;
-  time1a = 0.0;
-  time1b = 0.0;
-  time1c = 0.0;
-  time1d = 0.0;
-
-  /****************************************************
-                   Householder method
-  ****************************************************/
-
-  for (i=1; i<=(n-2); i++){
-
-    /* make u vector */
-
-    s1 = ac[i+1][i] * ac[i+1][i];
-    s2 = 0.0;
-    u[i+1] = ac[i+1][i];
-    for (i1=i+2; i1<=n; i1++){
-      tmp1 = ac[i1][i]; 
-      s2 += tmp1*tmp1;
-      u[i1] = tmp1;
-    }
-    s3 = fabs(s1 + s2);
-
-    if (ABSTOL<fabs(ac[i+1][i])){
-      if (ac[i+1][i]<0.0)    s3 =  sqrt(s3);
-      else                   s3 = -sqrt(s3);
-    }
-    else{
-      s3 = sqrt(s3);
-    }
-
-    if (ABSTOL<fabs(s2)){
-
-      ss = ac[i+1][i];
-      ac[i+1][i] = s3;
-      ac[i][i+1] = s3;
-      u[i+1] = u[i+1] - s3;
-      u1 = s3 * s3 - ss * s3;
-      u2 = 2.0 * u1;
-      uu[i] = u2;
-      b1[i] = ss - s3;
-
-      if (measure_time==1) dtime(&Stime1);
-
-      r = 0.0;
-      for (i1=i+1; i1<=n; i1++){
-	p1 = 0.0;
-	for (j=i+1; j<=n; j++){
-	  p1 += ac[i1][j] * u[j];
-	}
-	p[i1] = p1 / u1;
-	r += u[i1] * p[i1];
-      }
-
-      if (measure_time==1){
-        dtime(&Etime1);
-        time1a += Etime1 - Stime1;
-      }
-
-      if (measure_time==1) dtime(&Stime1);
-
-      r = r / u2;
-      for (i1=i+1; i1<=n; i1++){
-	q[i1] = p[i1] - r * u[i1];
-      }
-
-      if (measure_time==1){
-        dtime(&Etime1);
-        time1c += Etime1-Stime1;      
-      }
-
-      if (measure_time==1) dtime(&Stime1);
-
-      for (i1=i+1; i1<=n; i1++){
-
-        tmp1 = u[i1];
-        tmp2 = q[i1];
-
-	for (j1=i+1; j1<=n; j1++){
-	  ac[i1][j1] -= tmp1 * q[j1] + tmp2 * u[j1];
-	}
-      }
-
-      if (measure_time==1){
-        dtime(&Etime1);
-        time2 += Etime1-Stime1;
-      }
-
-    }
-  }
-
-  for (i=1; i<=n; i++){
-    for (j=1; j<=n; j++){
-      ad[i][j] = ac[i][j];
-    }
-  }
-
-  if (measure_time==1){
-    printf("T0  myid=%2d time1 =%15.12f time2 =%15.12f\n",myid,time1,time2);
-    printf("T0a myid=%2d time1a=%15.12f time1b=%15.12f time1c=%15.12f time1d=%15.12f\n",
-            myid,time1a,time1b,time1c,time1d);
-  }
-
-  if (measure_time==1){
-    dtime(&Etime);
-    printf("T1 myid=%2d   %15.12f\n",myid,Etime-Stime);
-  }
-
-  /****************************************************
-                   call a lapack routine
-  ****************************************************/
-
-  if (measure_time==1) dtime(&Stime);
-
-  for (i=1; i<=n; i++){
-    D[i-1] = ad[i][i];
-    E[i-1] = ad[i][i+1];
-  }
-
-  if      (dste_flag==0) lapack_dstegr1(n,EVmax,D,E,ko,ac);
-  else if (dste_flag==1) lapack_dstedc1(n,D,E,ko,ac);
-  else if (dste_flag==2) lapack_dstevx1(n,EVmax,D,E,ko,ac);
-  else if (dste_flag==3) lapack_dsteqr1(n,D,E,ko,ac);
-
-  if (measure_time==1){
-    dtime(&Etime);
-    printf("T2 myid=%2d   %15.12f\n",myid,Etime-Stime); 
-  }
-
-  /****************************************************
-    transformation of eigenvectors to original space
-  ****************************************************/
-
-  if (measure_time==1) dtime(&Stime);
-
-  for (i=2; i<=n-1; i++){
-    ad[i-1][i] = b1[i-1];
-  }
-
-  for (k=is1[myid]; k<=ie1[myid]; k++){
-    for (nn=2; nn<=n-1; nn++){
-
-      if ( (1.0e-3*ABSTOL)<fabs(uu[n-nn])){
-	ss = 0.0;
-	for (i=n-nn+1; i<=n; i++){
-	  ss += ad[n-nn][i] * ac[k][i];
-	}
-	ss = 2.0*ss/uu[n-nn];
-	for (i=n-nn+1; i<=n; i++){
-	  ac[k][i] -= ss * ad[n-nn][i];
-	}
-      }
-    }
-  }
-
-  if (measure_time==1){
-    dtime(&Etime);
-    printf("T3 myid=%2d   %15.12f\n",myid,Etime-Stime);
-  }
-
-  /****************************************************
-                     normalization
-  ****************************************************/
-
-  if (measure_time==1) dtime(&Stime);
-
-  for (j=is1[myid]; j<=ie1[myid]; j++){
-    sum = 0.0;
-    for (i=1; i<=n; i++){
-      sum = sum + ac[j][i] * ac[j][i];
-    }
-    sum = 1.0/sqrt(sum);
-    for (i=1; i<=n; i++){
-      ac[j][i] = ac[j][i] * sum;
-    }
-  }
-
-  if (measure_time==1){
-    dtime(&Etime);
-    printf("T4 myid=%2d   %15.12f\n",myid,Etime-Stime);
-  }
-
-  /******************************************************
-   MPI:
-
-    broadcast the full ac matrix in Host_ID
-  ******************************************************/
-
-  if (bcast_flag==1){
-
-    if (measure_time==1) dtime(&Stime);
-
-    BroadCast_ReMatrix(MPI_Current_Comm_WD,ac,n,is1,ie1,myid,numprocs,
-                       stat_send,request_send,request_recv);
-
-    if (measure_time==1){
-      dtime(&Etime);
-      printf("T5 myid=%2d   %15.12f\n",myid,Etime-Stime);
-    }
-  }
-  
-  /****************************************************
-            Eigenvectors to the "ac" array
-
-             ac is distributed by column
-             row:     1 to n
-             column:  1 to MaxN
-  ****************************************************/
-
-  for (i=1; i<=n; i++){
-    for (j=(i+1); j<=n; j++){
-      tmp1 = ac[i][j];
-      tmp2 = ac[j][i];
-      ac[i][j] = tmp2;
-      ac[j][i] = tmp1;
-    }
-  }
-
-  /****************************************************
-                  freeing of arrays:
-  ****************************************************/
-
-  free(stat_send);
-  free(request_send);
-  free(request_recv);
-
-  free(is1);
-  free(ie1);
-  free(is2);
-  free(ie2);
-
-  for (i=0; i<n2; i++){
-    free(ad[i]);
-  }
-  free(ad);
-
-  free(b1);
-  free(u);
-  free(uu);
-  free(p);
-  free(q);
-  free(D);
-  free(E);
 }

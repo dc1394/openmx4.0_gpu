@@ -12,8 +12,7 @@ import shlex
 import subprocess
 import tempfile
 
-PRODUCTION = ("Eigen_lapack.c", "EigenBand_lapack.c", "lapack_dstedc1.c",
-              "lapack_dstegr1.c", "lapack_dstevx1.c")
+PRODUCTION = ("Eigen_lapack.c", "EigenBand_lapack.c", "openmx_tridiagonal.c")
 
 
 def main():

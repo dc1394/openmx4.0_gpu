@@ -26,6 +26,7 @@ static int Host_ID,level_stdout,Max_Nd,Max_TGN_EH0,CoarseGL_Mesh=2,*fixture_coun
 static double CoarseGL_Abscissae[3]={-.5,.5,0},CoarseGL_Weight[3]={1,1,0},*fixture_spacing;
 static OpenMXNeutralGridTables fixture_tables;
 #include "openmx_stress_workspace.h"
+#include "solver_failure_harness.h"
 static void near(double a,double b){if(!isfinite(a)||fabs(a-b)>3e-10*(1+fabs(b))){fprintf(stderr,"values %.17g %.17g\n",a,b);CHECK(0);}}
 static int allocations;
 static double ticks;

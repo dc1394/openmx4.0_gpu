@@ -15,6 +15,7 @@ static MPI_Comm mpi_comm_level1=1;
 /* Names used only in other inline legacy workspace adapters. */
 static int atomnum,Matomnum,SpeciesNum,*M2G,*WhatSpecies,*Spe_Total_CNO,*FNAN,**natn;
 #include "openmx_energy_workspace.h"
+#include "solver_failure_harness.h"
 static int SpinP_switch,TNum_CWFs,XC_switch,Host_ID,scf_eigen_lib_flag;
 static int Max_Grid_Index_D[4]={0,5,5,5},Min_Grid_Index_D[4]={0,0,0,0};
 static int Num_Rcv_Grid_B2D[1]={4},*Index_Rcv_Grid_B2D[1],*Index_Snd_Grid_B2D[1];

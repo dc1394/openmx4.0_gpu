@@ -28,6 +28,7 @@ static double CoarseGL_Abscissae[2]={-.5,.5},CoarseGL_Weight[2]={1,1},*fixture_s
 static OpenMXNeutralGridTables fixture_tables;
 static double dec[2][4],*dec_rows[2][4],**DecEscc[2];
 #include "openmx_energy_workspace.h"
+#include "solver_failure_harness.h"
 static double ticks;
 static int batch_calls,grid_allocations;
 static void near(double a,double b){CHECK(isfinite(a)&&isfinite(b)&&fabs(a-b)<2e-12*(1+fabs(b)));}

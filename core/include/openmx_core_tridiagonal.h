@@ -1,5 +1,6 @@
 #ifndef OPENMX_CORE_TRIDIAGONAL_H
 #define OPENMX_CORE_TRIDIAGONAL_H
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,6 +28,23 @@ typedef struct {
     OpenMXDstevx *vx;
     OpenMXDsteqr *qr;
 } OpenMXTridiagonalOps;
+
+typedef struct {
+    int n, first, last; /* LAPACK's one-based inclusive state range */
+    double tolerance;
+    const double *diagonal;     /* n entries */
+    const double *off_diagonal; /* n-1 entries, may be NULL when n=1 */
+    double *values;             /* last-first+1 entries */
+    void *context;
+    /* Called once with a borrowed row-major [count][n] block, after all
+       selected eigenpairs have passed validation and values are available. */
+    void (*store)(void *context, int first, int count, const double *vectors, int n);
+} OpenMXTridiagonalRange;
+
+/* Returns 1 on success. On failure returns 0 without publishing any output.
+   The original diagonal and off-diagonal remain available to the caller. */
+int openmx_core_tridiagonal_range(const OpenMXTridiagonalRange*, const OpenMXTridiagonalOps*,
+                                  char *error, size_t capacity);
 
 #ifdef __cplusplus
 }

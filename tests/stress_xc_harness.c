@@ -30,6 +30,7 @@ static int counted_lebedev_prepare(OpenMXSolverInvocation *owner,int points,
 }
 #define openmx_core_solver_lebedev_rule counted_lebedev_prepare
 #include "openmx_stress_workspace.h"
+#include "solver_failure_harness.h"
 #undef openmx_core_solver_lebedev_rule
 int MPI_Abort(MPI_Comm comm,int code){(void)comm;(void)code;_Exit(77);}
 int MPI_Allreduce(const void *s,void *r,int n,int type,int op,MPI_Comm comm){(void)comm;CHECK(n==9&&type==MPI_DOUBLE&&op==MPI_SUM);memcpy(r,s,9*sizeof(double));return 0;}

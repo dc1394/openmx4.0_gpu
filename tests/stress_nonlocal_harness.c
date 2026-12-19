@@ -24,6 +24,7 @@ static OpenMXElectronicViews electronic;
 static double ds[2][4][A][H][O][P],*ds_rows[2][4][A][H][O],**ds_blocks[2][4][A][H],***ds_atoms[2][4][A],****ds_parts[2][4],*****DS[2];
 static double potential[2][3][A][H][O][O],*potential_rows[2][3][A][H][O],**potential_blocks[2][3][A][H],***potential_atoms[2][3][A],****HV[2][3];
 #include "openmx_stress_workspace.h"
+#include "solver_failure_harness.h"
 static void failure(int line,const char *what){fprintf(stderr,"FAIL line %d: %s\n",line,what);exit(2);}
 #define CHECK(c) do{if(!(c))failure(__LINE__,#c);}while(0)
 int MPI_Abort(MPI_Comm comm,int code){(void)comm;(void)code;_Exit(77);}

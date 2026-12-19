@@ -35,6 +35,7 @@ static int *Snd_MAN[4],*Snd_GAN[4],*Rcv_GAN[4];
 static double xyz[4][4]={{0},{.2,-.7,.4},{1.3,.8,-.2},{-.5,1.7,1.2}},*Gxyz[4];
 static double atv[2][4]={{0},{0,.15,-.12,.18}},time_per_atom[4],Stress_Tensor[9];
 #include "openmx_stress_workspace.h"
+#include "solver_failure_harness.h"
 #include "openmx_core_local_basis.h"
 #if !STRESS_REAL_MPI
 int MPI_Abort(MPI_Comm comm,int code){(void)comm;(void)code;_Exit(77);}

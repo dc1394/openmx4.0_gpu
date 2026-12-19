@@ -27,6 +27,49 @@ static inline void OpenMX_RowByteWindow(size_t stride, const int *first, const i
   }
 }
 
+static inline int OpenMX_RowLayoutValid(int rows, size_t stride, const int *first,
+    const int *last, int ranks, int window_bytes)
+{
+  if (rows < 0 || ranks <= 0 || window_bytes <= 0 || !stride || (size_t)rows > SIZE_MAX/stride)
+    return 0;
+  int assigned = 0;
+  for (int r = 0; r < ranks; ++r) {
+    if (last[r] < first[r]) continue;
+    if (first[r] < 1 || first[r] - 1 != assigned || last[r] > rows) return 0;
+    assigned = last[r];
+  }
+  return assigned == rows;
+}
+
+/* Rank zero retains its rows in data. Every other rank receives its own
+   packed interval starting at local[0]. No scratch or source pointer is
+   needed for a rank with no rows. */
+static inline int OpenMX_ScatterRows(const void *data, void *local, int rows, size_t stride,
+    const int *first, const int *last, int rank, int ranks, int *counts, int *offsets,
+    int window_bytes, MPI_Comm comm)
+{
+  if (!OpenMX_RowLayoutValid(rows,stride,first,last,ranks,window_bytes) ||
+      rank < 0 || rank >= ranks) return MPI_ERR_COUNT;
+  if (ranks == 1) return MPI_SUCCESS;
+  const size_t bytes = (size_t)rows * stride;
+  size_t received = 0;
+  for (size_t begin = 0; begin < bytes;) {
+    const size_t left = bytes - begin;
+    const size_t end = left > (size_t)window_bytes ? begin + (size_t)window_bytes : bytes;
+    OpenMX_RowByteWindow(stride,first,last,ranks,begin,end,counts,offsets);
+    unsigned char unused = 0;
+    const void *send = rank == 0 ? (const unsigned char *)data + begin : &unused;
+    void *recv = rank == 0 ? MPI_IN_PLACE :
+        (counts[rank] ? (unsigned char *)local + received : &unused);
+    const int rc = MPI_Scatterv(send,counts,offsets,MPI_BYTE,recv,counts[rank],
+                                MPI_BYTE,0,comm);
+    if (rc != MPI_SUCCESS) return rc;
+    received += (size_t)counts[rank];
+    begin = end;
+  }
+  return MPI_SUCCESS;
+}
+
 /* data starts at the first physical row. The stride includes initialized
    padding. All row counts and byte offsets are checked before conversion
    to MPI's int arguments. Scratch arrays have ranks elements each. */
@@ -34,15 +77,7 @@ static inline int OpenMX_AllgatherRows(void *data, int rows, size_t stride,
     const int *first, const int *last, int ranks, int *counts, int *offsets,
     int window_bytes, MPI_Comm comm)
 {
-  if (rows < 0 || ranks <= 0 || window_bytes <= 0 || !stride || (size_t)rows > SIZE_MAX/stride)
-    return MPI_ERR_COUNT;
-  int assigned = 0;
-  for (int r = 0; r < ranks; ++r) {
-    if (last[r] < first[r]) continue;
-    if (first[r] < 1 || first[r] - 1 != assigned || last[r] > rows) return MPI_ERR_COUNT;
-    assigned = last[r];
-  }
-  if (assigned != rows) return MPI_ERR_COUNT;
+  if (!OpenMX_RowLayoutValid(rows,stride,first,last,ranks,window_bytes)) return MPI_ERR_COUNT;
   if (ranks == 1) return MPI_SUCCESS;
   const size_t bytes = (size_t)rows * stride;
   for (size_t begin = 0; begin < bytes;) {

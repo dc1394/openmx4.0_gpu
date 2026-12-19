@@ -17,6 +17,7 @@ static double DecEscc[2][4],rtv[4][4],Cell_Volume=40;
 static int Ngrid1=4,Ngrid2=4,Ngrid3=2,My_Max_NumGridB,My_NumGridB_CB,F_dVHart_flag;
 static int logical_team=1,logical_worker;
 #include "openmx_stress_workspace.h"
+#include "solver_failure_harness.h"
 static double ticks;
 static void dtime(double *t){*t=++ticks;}
 int MPI_Abort(MPI_Comm c,int code){(void)c;(void)code;_Exit(77);}
