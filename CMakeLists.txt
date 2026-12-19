@@ -389,7 +389,9 @@ if(BUILD_TESTING)
         "${CMAKE_SOURCE_DIR}/tests/run_native_mpi.py" tests/md_atoms_mpi.c source/openmx_md_step.c)
       add_test(NAME comm-worlds-mpi COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_SOURCE_DIR}/tests/run_native_mpi.py" tests/comm_worlds_mpi.c source/Make_Comm_Worlds.c)
-      set_tests_properties(md-atom-exchange-mpi comm-worlds-mpi PROPERTIES
+      add_test(NAME row-allgather-mpi COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_SOURCE_DIR}/tests/run_native_mpi.py" tests/mpi_rows.c)
+      set_tests_properties(md-atom-exchange-mpi comm-worlds-mpi row-allgather-mpi PROPERTIES
         ENVIRONMENT "OPENMX_CORE_LIBRARY=$<TARGET_FILE:openmx_core>;MPICC=${OPENMX_TEST_MPICC};MPIEXEC=${OPENMX_TEST_MPIEXEC}"
         LABELS "unit;mpi" TIMEOUT 100 PROCESSORS 4)
     endif()
@@ -426,7 +428,7 @@ if(BUILD_TESTING)
       TIMEOUT 200 PROCESSORS 4)
     if(_backend STREQUAL "CUDA" AND OPENMX_TEST_MPICC STREQUAL "${NVHPC_MPI_BIN}/mpicc")
       # HPC-X invokes nvc/nvc++ by name even with an absolute path to mpicc.
-      foreach(_test md-atom-exchange-mpi comm-worlds-mpi gpu-vector-packet-mpi gpu-task-packet-mpi
+      foreach(_test md-atom-exchange-mpi comm-worlds-mpi row-allgather-mpi gpu-vector-packet-mpi gpu-task-packet-mpi
                     projector-exchange-mpi vna-exchange-mpi band-kpath-packing-mpi reciprocal-archive-mpi)
         if(TEST ${_test})
           set_property(TEST ${_test} APPEND PROPERTY ENVIRONMENT_MODIFICATION ${_cuda_mpi_environment})

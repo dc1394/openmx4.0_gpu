@@ -9,22 +9,19 @@ static int check_rotation(double angle)
 {
   const double c = cos(angle), s = sin(angle);
   const double vectors[2][2] = {{c, s}, {-s, c}};
-  const int orbitals[2] = {1, 2};
-  dcomplex work[2][3] = {0};
-  dcomplex *a[] = {work[0], work[0]+1}, *b[] = {work[1], work[1]+1};
-  dcomplex **threads[] = {a, b};
+  double work[6] = {0};
   for (int i = 0; i < 2; ++i) {
     const double x = vectors[i][0], y = vectors[i][1];
-    work[0][0].r += 2*x*x + x*y;
-    work[1][0].r -= 0.5*y*y;
-    work[1][1].r += 0.5*y*y;
-    work[0][2].r -= x*x;
+    work[0] += 2*x*x + x*y;
+    work[3] -= 0.5*y*y;
+    work[4] += 0.5*y*y;
+    work[2] -= x*x;
   }
-  const double total = openmx_unfold_reduce(threads, 2, 2, orbitals, 2, 2.0);
+  const double total = openmx_unfold_reduce(work, 2, 3, 2, 2.0);
   CHECK(fabs(total - 0.25) < 1e-14);
-  CHECK(fabs(work[0][0].r - 0.375) < 1e-14);
-  CHECK(fabs(work[0][1].r - 0.125) < 1e-14);
-  CHECK(work[0][2].r == 0.0);
+  CHECK(fabs(work[0] - 0.375) < 1e-14);
+  CHECK(fabs(work[1] - 0.125) < 1e-14);
+  CHECK(work[2] == 0.0);
   return 0;
 }
 

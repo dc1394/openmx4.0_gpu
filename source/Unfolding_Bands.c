@@ -24,6 +24,8 @@
 #include "openmx_common.h"
 #include "openmx_core_unfolding_plan.h"
 #include "openmx_solver_workspace.h"
+#include "openmx_core_partition.h"
+#include "openmx_mpi_rows.h"
 #include "openmx_unfolding_weights.h"
 #include "mpi.h"
 #include <omp.h>
@@ -68,15 +70,14 @@ typedef struct {
    spin_offset is zero for a scalar state and n for the second spinor block. */
 static void project_unfolded_group(const UnfoldingProjection *p, const double K[3],
                                     dcomplex *const *vectors, int spin_offset,
-                                    OpenMXUnfoldRows group, int threads, dcomplex ***weights)
+                                    OpenMXUnfoldRows group, int threads, double *weights)
 {
-  for (int t = 0; t < threads; ++t)
-    for (int a = 0; a < p->atoms; ++a)
-      memset(weights[t][a], 0, p->orbitals[a] * sizeof(dcomplex));
+  const size_t orbitals = p->plan->orbital_count;
+  memset(weights, 0, (size_t)threads * orbitals * sizeof(*weights));
 
 #pragma omp parallel for
   for (int ma = 0; ma < p->atoms; ++ma) {
-    dcomplex **local = weights[omp_get_thread_num()];
+    double *local = weights + omp_get_thread_num() * orbitals;
     const int a = p->order[ma+1];
     const int na = p->orbitals[a-1];
     const int start_a = p->first_orbital[a];
@@ -105,7 +106,7 @@ static void project_unfolded_group(const UnfoldingProjection *p, const double K[
               if (spin_offset)
                 pair = Cadd(pair, Cmul(Conjg(left[m+spin_offset]), right[l+spin_offset]));
               const dcomplex term = Cmul(factor, RCmul(p->overlap[k++], pair));
-              local[mb][l] = Cadd(local[mb][l], term);
+              local[start_b-1+l] += term.r;
             }
           }
         }
@@ -118,8 +119,8 @@ static void project_unfolded_group(const UnfoldingProjection *p, const double K[
 /* Keep the energy, multiplicity and MPI file order of the selected bands. */
 static void write_unfolded_group(FILE *total_file, FILE *orbital_file, double distance,
                                  const double *e, double mu, OpenMXUnfoldRows rows,
-                                 OpenMXUnfoldRows group, double total, int atoms,
-                                 const int *orbitals, dcomplex **weights)
+                                 OpenMXUnfoldRows group, double total, int orbitals,
+                                 const double *weights)
 {
   const int first = group.first > rows.first ? group.first : rows.first;
   const int last = group.last < rows.last ? group.last : rows.last;
@@ -127,17 +128,113 @@ static void write_unfolded_group(FILE *total_file, FILE *orbital_file, double di
     const double energy = (e[i] - mu) * eV2Hartree;
     fprintf(total_file, "%f %f %10.7f\n", distance, energy, total);
     fprintf(orbital_file, "%f %f ", distance, energy);
-    for (int j = 0; j < atoms; ++j)
-      for (int k = 0; k < orbitals[j]; ++k)
-        fprintf(orbital_file, "%e ", weights[j][k].r);
+    for (int j = 0; j < orbitals; ++j) fprintf(orbital_file, "%e ", weights[j]);
     fprintf(orbital_file, "\n");
   }
 }
 
-static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
+/* The one-based matrices are flat C++ tensors. Only the legacy eigensolvers
+   and native loops need row aliases. Column zero travels with each row. */
+static dcomplex **unfolding_matrix(OpenMXSolverInvocation *owner, const char *name, int n)
+{
+  const size_t stride = (size_t)n + 1;
+  dcomplex *values = OpenMX_Solver_OverwriteComplexView(owner, name, stride, stride).values;
+  dcomplex **rows = OpenMX_Solver_ComplexAlias(owner, name, values, stride, stride);
+  for (int row = 0; row <= n; ++row) rows[row][0] = Complex(0.0, 0.0);
+  return rows;
+}
+
+typedef struct {
+  int rows, ranks;
+  int *first, *last, *counts, *offsets;
+} UnfoldingRows;
+
+static UnfoldingRows unfolding_rows(OpenMXSolverInvocation *owner, const char *name, int rows, int ranks)
+{
+  int *ranges = OpenMX_Solver_IntView(owner, name, 4, ranks).values;
+  UnfoldingRows layout = {rows, ranks, ranges, ranges + ranks,
+                          ranges + 2*(size_t)ranks, ranges + 3*(size_t)ranks};
+  if (!openmx_eigenvector_ranges(rows, ranks, layout.first, layout.last, ranks))
+    OpenMX_Solver_Failure("invalid unfolding eigensolver partition");
+  return layout;
+}
+
+/* Each owner of an orbital computes two adjacent spinor rows of H.
+   Gather them as a single record without another set of rank ranges. */
+static void gather_unfolding_rows(MPI_Comm comm, const UnfoldingRows *layout,
+                                  dcomplex *matrix, int rows_per_record)
+{
+  const size_t stride = (size_t)layout->rows * rows_per_record + 1;
+  const int status = OpenMX_AllgatherRows(matrix + stride, layout->rows,
+      stride * rows_per_record * sizeof(dcomplex), layout->first, layout->last,
+      layout->ranks, layout->counts, layout->offsets, INT_MAX, comm);
+  if (status != MPI_SUCCESS) OpenMX_Solver_Failure("cannot gather unfolding matrix rows");
+}
+
+typedef struct {
+  int *first_orbital, *order, *overlap_start;
+  double *overlap, *real[4], *imag[3];
+} UnfoldingPacked;
+
+static UnfoldingPacked pack_unfolding(OpenMXSolverInvocation *owner, const OpenMXUnfoldingPlanView *plan,
+    int ranks, const int *last_neighbor, int *const *neighbor,
+    double ****overlap, double *****real, int components, double *****imag)
+{
+  UnfoldingPacked packed = {0};
+  const int atoms = plan->atom_count;
+  int size = 0;
+  /* The packed native interface takes int counts, including for MPI.
+     Check the replicated topology before its per-rank sums are formed. */
+  for (int a = 1; a <= atoms; ++a) {
+    const int na = plan->orbitals[a-1];
+    for (int h = 0; h <= last_neighbor[a]; ++h) {
+      const int nb = plan->orbitals[neighbor[a][h]-1];
+      if (na > (INT_MAX-size)/nb) OpenMX_Solver_Failure("unfolding matrix exceeds MPI count range");
+      size += na*nb;
+    }
+  }
+  packed.first_orbital = OpenMX_Solver_Int(owner, "unfold:mp", (size_t)atoms+1);
+  packed.order = OpenMX_Solver_Int(owner, "unfold:order", (size_t)atoms+2);
+  packed.overlap_start = OpenMX_Solver_Int(owner, "unfold:starts", atoms);
+  int *counts = OpenMX_Solver_Int(owner, "unfold:counts", ranks);
+  int *starts = OpenMX_Solver_Int(owner, "unfold:displacements", ranks);
+  int *atom_starts = OpenMX_Solver_Int(owner, "unfold:atomStarts", ranks);
+  const int channels = 1 + components + (imag ? 3 : 0);
+  double *storage = OpenMX_Solver_OverwriteView(owner, "unfold:packed", channels, size).values;
+  for (int c = 0; c < channels; ++c) {
+    double *dst = storage + (size_t)c * size;
+    double ****src;
+    if (c == 0) {
+      packed.overlap = dst;
+      src = overlap;
+    }
+    else if (c <= components) {
+      packed.real[c-1] = dst;
+      src = real[c-1];
+    }
+    else {
+      const int i = c-components-1;
+      packed.imag[i] = dst;
+      src = imag[i];
+    }
+    if (Get_OneD_HS_Col(1, src, dst, packed.first_orbital, packed.order, counts, starts, atom_starts) != size)
+      OpenMX_Solver_Failure("inconsistent unfolding matrix size");
+  }
+  int offset = 0;
+  for (int i = 0; i < atoms; ++i) {
+    const int a = packed.order[i+1];
+    packed.overlap_start[i] = offset;
+    for (int h = 0; h <= last_neighbor[a]; ++h)
+      offset += plan->orbitals[a-1] * plan->orbitals[neighbor[a][h]-1];
+  }
+  return packed;
+}
+
+static void Unfolding_Bands_Col(OpenMXSolverInvocation *owner,
+                                const OpenMXUnfoldingInput *input,
                                 const OpenMXUnfoldingPlanView *plan,
                                 const OpenMXChemicalPotentials *chemical,
-                                int SpinP_switch, 
+                                int SpinP_switch,
                                 double *****nh,
                                 double ****CntOLP)
 {
@@ -146,28 +243,19 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
   const double unfold_ubound = input->settings.upper_bound;
   const double *unfold_origin = plan->origin;
   const double coe = plan->volume_ratio;
-  const int *Norbperatom = plan->orbitals;
   const int totnkpts = plan->point_count;
-  dcomplex*** tmp_weight;
-
-  int i,j,k,l,n;
-  int *MP,*order_GA,*My_NZeros,*SP_NZeros,*SP_Atoms;
-  int i1,j1,spin,size_H1;
+  const int n = plan->orbital_count;
+  int i,j,k,l;
+  int i1,j1,spin;
   int l1,l2,l3,kloop;
-  int h_AN,wanA,tnoA,wanB,tnoB;
+  int wanA,tnoA,wanB,tnoB;
   int GA_AN,Anum;
   int Rn,AN;
-  int mul,m,wan1,TNO1,Gc_AN;
-  int Gh_AN, wan2, TNO2;
+  int mul,m,wan1,Gc_AN;
   int LB_AN,GB_AN,Bnum;
 
-  double tmp,av_num;
   double k1,k2,k3,sum,sumi;
   double EV_cut0;
-  double **ko,*M1,**EIGEN;
-  double *koS;
-  double *S1,**H1;
-  dcomplex ***H,**S,***C;
   dcomplex Ctmp1,Ctmp2;
   double kRn,si,co;
   char *Name_Angular[Supported_MaxL+1][2*(Supported_MaxL+1)+1];
@@ -176,168 +264,33 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
   FILE *fp_EV1;
   FILE *fp_EV2;
   FILE *fp_EV3;
-  //char buf[fp_bsize];          /* setvbuf */
-  //char buf1[fp_bsize];          /* setvbuf */
-  //char buf2[fp_bsize];          /* setvbuf */
-  //char buf3[fp_bsize];          /* setvbuf */
-  int numprocs,myid,ID,digit,fd;
-  int Nthrds;
-
-  int *is1,*ie1;
-  int* count_k4S;
-
-
-  int MA;
-
-  MPI_Status *stat_send;
-  MPI_Request *request_send;
-  MPI_Request *request_recv;
+  int numprocs,myid,digit,fd;
 
   /* MPI */
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
   digit = (int)log10(numprocs) + 1;
-  /*****************************************************
-        allocation of arrays for eigenvalue problem 
-  *****************************************************/
 
-  MP = (int*)malloc(sizeof(int)*List_YOUSO[1]);
-  order_GA = (int*)malloc(sizeof(int)*(List_YOUSO[1]+1));
-  My_NZeros = (int*)malloc(sizeof(int)*numprocs);
-  SP_NZeros = (int*)malloc(sizeof(int)*numprocs);
-  SP_Atoms = (int*)malloc(sizeof(int)*numprocs);
-
-  n = plan->orbital_count;
-
-  ko = (double**)malloc(sizeof(double*)*List_YOUSO[23]);
-  for (i=0; i<List_YOUSO[23]; i++){
-    ko[i] = (double*)malloc(sizeof(double)*(n+1));
-  }
-
-  koS = (double*)malloc(sizeof(double)*(n+1));
-
-  EIGEN = (double**)malloc(sizeof(double*)*List_YOUSO[23]);
-  for (j=0; j<List_YOUSO[23]; j++){
-    EIGEN[j] = (double*)malloc(sizeof(double)*(n+1));
-  }
-
-  H = (dcomplex***)malloc(sizeof(dcomplex**)*List_YOUSO[23]);
-  for (i=0; i<List_YOUSO[23]; i++){
-    H[i] = (dcomplex**)malloc(sizeof(dcomplex*)*(n+1));
-    for (j=0; j<n+1; j++){
-      H[i][j] = (dcomplex*)malloc(sizeof(dcomplex)*(n+1));
-    }
-  }
-
-  S = (dcomplex**)malloc(sizeof(dcomplex*)*(n+1));
-  for (i=0; i<n+1; i++){
-    S[i] = (dcomplex*)malloc(sizeof(dcomplex)*(n+1));
-  }
-
-  M1 = (double*)malloc(sizeof(double)*(n+1));
-
-  C = (dcomplex***)malloc(sizeof(dcomplex**)*List_YOUSO[23]);
-  for (i=0; i<List_YOUSO[23]; i++){
-    C[i] = (dcomplex**)malloc(sizeof(dcomplex*)*(n+1));
-    for (j=0; j<n+1; j++){
-      C[i][j] = (dcomplex*)malloc(sizeof(dcomplex)*(n+1));
-    }
-  }
-
-  /*****************************************************
-        allocation of arrays for parallelization 
-  *****************************************************/
-
-  stat_send = malloc(sizeof(MPI_Status)*numprocs);
-  request_send = malloc(sizeof(MPI_Request)*numprocs);
-  request_recv = malloc(sizeof(MPI_Request)*numprocs);
-
-  is1 = (int*)malloc(sizeof(int)*numprocs);
-  ie1 = (int*)malloc(sizeof(int)*numprocs);
-
-  if ( numprocs<=n ){
-
-    av_num = (double)n/(double)numprocs;
-
-    for (ID=0; ID<numprocs; ID++){
-      is1[ID] = (int)(av_num*(double)ID) + 1; 
-      ie1[ID] = (int)(av_num*(double)(ID+1)); 
-    }
-
-    is1[0] = 1;
-    ie1[numprocs-1] = n; 
-
-  }
-
-  else{
-
-    for (ID=0; ID<n; ID++){
-      is1[ID] = ID + 1; 
-      ie1[ID] = ID + 1;
-    }
-    for (ID=n; ID<numprocs; ID++){
-      is1[ID] =  1;
-      ie1[ID] = -2;
-    }
-  }
-
-  /* find size_H1 */
-  size_H1 = Get_OneD_HS_Col(0, CntOLP, &tmp, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-
-  /* allocation of S1 and H1 */
-  S1 = (double*)malloc(sizeof(double)*size_H1);
-  H1 = (double**)malloc(sizeof(double*)*(SpinP_switch+1));
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    H1[spin] = (double*)malloc(sizeof(double)*size_H1);
-  }
-
-  /* Get S1 */
-  size_H1 = Get_OneD_HS_Col(1, CntOLP, S1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-
-  if (SpinP_switch==0){ 
-    size_H1 = Get_OneD_HS_Col(1, nh[0], H1[0], MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  }
-  else {
-    size_H1 = Get_OneD_HS_Col(1, nh[0], H1[0], MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-    size_H1 = Get_OneD_HS_Col(1, nh[1], H1[1], MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  }
-
-  count_k4S = (int*)malloc(sizeof(int)*atomnum);
-
-  k=0;
-  for (MA=0; MA<atomnum; MA++) {
-    count_k4S[MA] = k;
-    GA_AN = order_GA[MA+1];
-    wan1 = WhatSpecies[GA_AN];
-    TNO1 = Spe_Total_CNO[wan1];
-    for (h_AN=0; h_AN<=FNAN[GA_AN]; h_AN++) {
-      Gh_AN = natn[GA_AN][h_AN];
-      wan2 = WhatSpecies[Gh_AN];
-      TNO2 = Spe_Total_CNO[wan2];
-
-      k = k + TNO1*TNO2;
-    }
-  }
-
-
-
-  /*****************************************************
-         Solve eigenvalue problem at each k-point
-  *****************************************************/
-
+  const UnfoldingRows scalar = unfolding_rows(owner, "unfold:scalar", n, numprocs);
+  const int *is1 = scalar.first, *ie1 = scalar.last;
+  double *koS = OpenMX_Solver_OverwriteReal(owner, "unfold:koS", (size_t)n+1);
+  dcomplex **S = unfolding_matrix(owner, "unfold:S", n);
+  double *M1 = OpenMX_Solver_OverwriteReal(owner, "unfold:inverse", (size_t)n+1);
+  /* Only the eigenvectors and eigenvalues must survive the spin loop. */
+  dcomplex **H = unfolding_matrix(owner, "unfold:H", n);
+  dcomplex **C[2] = {unfolding_matrix(owner, "unfold:C-up", n), NULL};
+  if (SpinP_switch) C[1] = unfolding_matrix(owner, "unfold:C-down", n);
+  double *eigen = OpenMX_Solver_OverwriteView(owner, "unfold:eigen", SpinP_switch+1, (size_t)n+1).values;
+  double *EIGEN[2] = {eigen, SpinP_switch ? eigen+n+1 : NULL};
+  const UnfoldingPacked packed = pack_unfolding(owner, plan, numprocs, FNAN, natn,
+                                                CntOLP, nh, SpinP_switch+1, NULL);
+  const int *MP = packed.first_orbital, *order_GA = packed.order;
+  const double *S1 = packed.overlap;
   const UnfoldingProjection projection = {
-    atomnum, Norbperatom, MP, order_GA, FNAN, natn, ncn, count_k4S, S1,
-    plan
+    plan->atom_count, plan->orbitals, MP, order_GA, FNAN, natn, ncn, packed.overlap_start, S1, plan
   };
-  Nthrds = omp_get_max_threads();
-  tmp_weight=(dcomplex***)malloc(sizeof(dcomplex**)*Nthrds);
-  for (i=0; i<Nthrds; i++){
-    tmp_weight[i]=(dcomplex**)malloc(sizeof(dcomplex*)*atomnum);
-    for (j=0; j<atomnum; j++){
-      tmp_weight[i][j]=(dcomplex*)malloc(sizeof(dcomplex)*Norbperatom[j]);
-    }
-  }
-
+  int Nthrds = omp_get_max_threads();
+  double *tmp_weight = OpenMX_Solver_OverwriteView(owner, "unfold:weights", Nthrds, n).values;
 
   Name_Angular[0][0] = "s          ";
   Name_Angular[1][0] = "px         ";
@@ -608,7 +561,7 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
 
         for (i1=1; i1<=n; i1++){
           for (j1=1; j1<=n; j1++){
-            H[spin][i1][j1] = Complex(0.0,0.0);
+            H[i1][j1] = Complex(0.0,0.0);
           } 
         } 
 
@@ -638,8 +591,8 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
 
               for (j=0; j<tnoB; j++){
 
-                H[spin][Anum+i][Bnum+j].r += H1[spin][k]*co;
-                H[spin][Anum+i][Bnum+j].i += H1[spin][k]*si;
+                H[Anum+i][Bnum+j].r += packed.real[spin][k]*co;
+                H[Anum+i][Bnum+j].i += packed.real[spin][k]*si;
 
                 k++;
 
@@ -675,11 +628,11 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
             double sumi0 = 0.0, sumi1 = 0.0;
 
             for (l=1; l<=n; l++){
-              sum0  += H[spin][i1+0][l].r*S[j1][l].r - H[spin][i1+0][l].i*S[j1][l].i;
-              sum1  += H[spin][i1+1][l].r*S[j1][l].r - H[spin][i1+1][l].i*S[j1][l].i;
+              sum0  += H[i1+0][l].r*S[j1][l].r - H[i1+0][l].i*S[j1][l].i;
+              sum1  += H[i1+1][l].r*S[j1][l].r - H[i1+1][l].i*S[j1][l].i;
 
-              sumi0 += H[spin][i1+0][l].r*S[j1][l].i + H[spin][i1+0][l].i*S[j1][l].r;
-              sumi1 += H[spin][i1+1][l].r*S[j1][l].i + H[spin][i1+1][l].i*S[j1][l].r;
+              sumi0 += H[i1+0][l].r*S[j1][l].i + H[i1+0][l].i*S[j1][l].r;
+              sumi1 += H[i1+1][l].r*S[j1][l].i + H[i1+1][l].i*S[j1][l].r;
             }
 
             C[spin][j1][i1+0].r = sum0;
@@ -695,8 +648,8 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
             double sumi = 0.0;
 
             for (l=1; l<=n; l++){
-              sum  += H[spin][i1][l].r*S[j1][l].r - H[spin][i1][l].i*S[j1][l].i;
-              sumi += H[spin][i1][l].r*S[j1][l].i + H[spin][i1][l].i*S[j1][l].r;
+              sum  += H[i1][l].r*S[j1][l].r - H[i1][l].i*S[j1][l].i;
+              sumi += H[i1][l].r*S[j1][l].i + H[i1][l].i*S[j1][l].r;
             }
 
             C[spin][j1][i1].r = sum;
@@ -720,22 +673,21 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
               sumi +=  S[i1][l].r*C[spin][j1][l].i - S[i1][l].i*C[spin][j1][l].r;
             }
 
-            H[spin][j1][i1].r = sum;
-            H[spin][j1][i1].i = sumi;
+            H[j1][i1].r = sum;
+            H[j1][i1].i = sumi;
 
           }
         } 
 
         /* broadcast H */
 
-        BroadCast_ComplexMatrix(mpi_comm_level1,H[spin],n,is1,ie1,myid,numprocs,
-                                stat_send,request_send,request_recv);
+        gather_unfolding_rows(mpi_comm_level1, &scalar, H[0], 1);
 
         /* H to C */
 
         for (i1=1; i1<=n; i1++){
           for (j1=1; j1<=n; j1++){
-            C[spin][j1][i1] = H[spin][i1][j1];
+            C[spin][j1][i1] = H[i1][j1];
           }
         }
 
@@ -761,11 +713,7 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
         }
 
         /* diagonalization of C */
-        diagonalize_unfolding(mpi_comm_level1,C[spin],ko[spin],n,n,0);
-
-        for (i1=1; i1<=n; i1++){
-          EIGEN[spin][i1] = ko[spin][i1];
-        }
+        diagonalize_unfolding(mpi_comm_level1,C[spin],EIGEN[spin],n,n,0);
 
         /****************************************************
           transformation to the original eigenvectors.
@@ -776,7 +724,7 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
 
         for (i1=1; i1<=n; i1++){
           for (j1=is1[myid]; j1<=ie1[myid]; j1++){
-            H[spin][j1][i1] = C[spin][i1][j1];
+            H[j1][i1] = C[spin][i1][j1];
           }
         }
 
@@ -801,8 +749,8 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
             sum  = 0.0;
             sumi = 0.0;
             for (l=1; l<=n; l++){
-              sum  += S[i1][l].r*H[spin][j1][l].r - S[i1][l].i*H[spin][j1][l].i;
-              sumi += S[i1][l].r*H[spin][j1][l].i + S[i1][l].i*H[spin][j1][l].r;
+              sum  += S[i1][l].r*H[j1][l].r - S[i1][l].i*H[j1][l].i;
+              sumi += S[i1][l].r*H[j1][l].i + S[i1][l].i*H[j1][l].r;
             }
 
             C[spin][j1][i1].r = sum;
@@ -814,8 +762,7 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
            C is distributed by row in each processor
         */
 
-        BroadCast_ComplexMatrix(mpi_comm_level1,C[spin],n,is1,ie1,myid,numprocs,
-                                stat_send,request_send,request_recv);
+        gather_unfolding_rows(mpi_comm_level1, &scalar, C[spin][0], 1);
 
       } /* spin */
 
@@ -839,11 +786,11 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
         OpenMXUnfoldRows group = {0, 0};
         while (openmx_unfold_next_group(EIGEN[spin], n, rows, &group)) {
           project_unfolded_group(&projection, K, C[spin], 0, group, Nthrds, tmp_weight);
-          const double total = openmx_unfold_reduce(tmp_weight, Nthrds, atomnum, Norbperatom,
+          const double total = openmx_unfold_reduce(tmp_weight, Nthrds, n,
                                                     group.last - group.first + 1, coe);
           write_unfolded_group(spin == 0 ? fp_EV : fp_EV2, spin == 0 ? fp_EV1 : fp_EV3,
                                point->distance, EIGEN[spin], mu, rows, group, total,
-                               atomnum, Norbperatom, tmp_weight[0]);
+                               n, tmp_weight);
         }
       }
 
@@ -904,81 +851,13 @@ static void Unfolding_Bands_Col(const OpenMXUnfoldingInput *input,
       Merge_unfolding_output(file_EV, digit, numprocs);
     }
   }
-
-
-
-  /****************************************************
-                       free arrays
-  ****************************************************/
-
-  free(count_k4S);
-  for (i=0; i<Nthrds; i++) for (j=0; j<atomnum; j++) free(tmp_weight[i][j]);
-  for (i=0; i<Nthrds; i++) free(tmp_weight[i]); free(tmp_weight);
-
-  free(stat_send);
-  free(request_send);
-  free(request_recv);
-
-  free(is1);
-  free(ie1);
-
-  free(MP);
-  free(order_GA);
-  free(My_NZeros);
-  free(SP_NZeros);
-  free(SP_Atoms);
-
-  for (i=0; i<List_YOUSO[23]; i++){
-    free(ko[i]);
-  }
-  free(ko);
-
-  free(koS);
-
-  for (j=0; j<List_YOUSO[23]; j++){
-    free(EIGEN[j]);
-  }
-  free(EIGEN);
-
-  for (i=0; i<List_YOUSO[23]; i++){
-    for (j=0; j<n+1; j++){
-      free(H[i][j]);
-    }
-    free(H[i]);
-  }
-  free(H);  
-
-  for (i=0; i<n+1; i++){
-    free(S[i]);
-  }
-  free(S);
-
-  free(M1);
-
-  for (i=0; i<List_YOUSO[23]; i++){
-    for (j=0; j<n+1; j++){
-      free(C[i][j]);
-    }
-    free(C[i]);
-  }
-  free(C);
-
-  free(S1);
-
-  for (spin=0; spin<(SpinP_switch+1); spin++){
-    free(H1[spin]);
-  }
-  free(H1);
-
 }
 
-
-
-
-static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
+static void Unfolding_Bands_NonCol(OpenMXSolverInvocation *owner,
+                                   const OpenMXUnfoldingInput *input,
                                    const OpenMXUnfoldingPlanView *plan,
                                    const OpenMXChemicalPotentials *chemical,
-                                   int SpinP_switch, 
+                                   int SpinP_switch,
                                    double *****nh,
                                    double *****ImNL,
                                    double ****CntOLP)
@@ -988,242 +867,55 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
   const double unfold_ubound = input->settings.upper_bound;
   const double *unfold_origin = plan->origin;
   const double coe = plan->volume_ratio;
-  const int *Norbperatom = plan->orbitals;
   const int totnkpts = plan->point_count;
-  dcomplex*** tmp_weight;
-
-  int i,j,k,l,n,m,jj1,jj2,n2;
-  int *MP;
-  int *order_GA;
-  int *My_NZeros;
-  int *SP_NZeros;
-  int *SP_Atoms;
-  int i1,j1,size_H1;
+  const int n = plan->orbital_count, MaxN = 2*n;
+  int i,j,k,l,m,jj1,jj2;
+  int i1,j1;
   int l1,l2,l3,kloop,AN,Rn;
-  int h_AN,wanA,tnoA,wanB,tnoB;
-  int GA_AN, wan1, TNO1, Anum;
-  int Gh_AN, wan2, TNO2;
-  int MaxN;
+  int wanA,tnoA,wanB,tnoB;
+  int GA_AN, wan1, Anum;
   int mul,Gc_AN;
   int LB_AN,GB_AN,Bnum;
 
-  double tmp,av_num;
   double k1,k2,k3;
-  double *S1;
-  double *RH0;
-  double *RH1;
-  double *RH2;
-  double *RH3;
-  double *IH0;
-  double *IH1;
-  double *IH2;
-  double *ko,*M1,*EIGEN;
-  double *koS;
-  dcomplex **H,**S,**C;
   dcomplex Ctmp1,Ctmp2;
-  double **Ctmp;
   double kRn,si,co;
 
   char *Name_Angular[Supported_MaxL+1][2*(Supported_MaxL+1)+1];
   char file_EV[YOUSO10];
   FILE *fp_EV;
   FILE *fp_EV1;
-  int numprocs,myid,ID,digit;
-  int OMPID,Nthrds;
-  int *is1,*ie1;
-  int *is2,*ie2;
-  int *is12,*ie12;
-  MPI_Status *stat_send;
-  MPI_Request *request_send;
-  MPI_Request *request_recv;
-
-  int* count_k4S;
-
-  int MA;
+  int numprocs,myid,digit;
+  int OMPID;
 
   /* MPI */
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
   digit = (int)log10(numprocs) + 1;
-  n = plan->orbital_count;
-  n2 = 2*n + 2;
 
-  MP = (int*)malloc(sizeof(int)*List_YOUSO[1]);
-  order_GA = (int*)malloc(sizeof(int)*(List_YOUSO[1]+1));
-
-  My_NZeros = (int*)malloc(sizeof(int)*numprocs);
-  SP_NZeros = (int*)malloc(sizeof(int)*numprocs);
-  SP_Atoms = (int*)malloc(sizeof(int)*numprocs);
-
-  ko = (double*)malloc(sizeof(double)*n2);
-  koS = (double*)malloc(sizeof(double)*(n+1));
-
-  EIGEN = (double*)malloc(sizeof(double)*n2);
-
-  H = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
-  for (j=0; j<n2; j++){
-    H[j] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  }
-
-  S = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
-  for (i=0; i<n2; i++){
-    S[i] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  }
-
-  M1 = (double*)malloc(sizeof(double)*n2);
-
-  C = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
-  for (j=0; j<n2; j++){
-    C[j] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  }
-
-  Ctmp = (double**)malloc(sizeof(double*)*n2);
-  for (j=0; j<n2; j++){
-    Ctmp[j] = (double*)malloc(sizeof(double)*n2);
-  }
-
-  /*****************************************************
-        allocation of arrays for parallelization 
-  *****************************************************/
-
-  stat_send = malloc(sizeof(MPI_Status)*numprocs);
-  request_send = malloc(sizeof(MPI_Request)*numprocs);
-  request_recv = malloc(sizeof(MPI_Request)*numprocs);
-
-  is1 = (int*)malloc(sizeof(int)*numprocs);
-  ie1 = (int*)malloc(sizeof(int)*numprocs);
-
-  is12 = (int*)malloc(sizeof(int)*numprocs);
-  ie12 = (int*)malloc(sizeof(int)*numprocs);
-
-  is2 = (int*)malloc(sizeof(int)*numprocs);
-  ie2 = (int*)malloc(sizeof(int)*numprocs);
-
-  if ( numprocs<=n ){
-
-    av_num = (double)n/(double)numprocs;
-
-    for (ID=0; ID<numprocs; ID++){
-      is1[ID] = (int)(av_num*(double)ID) + 1; 
-      ie1[ID] = (int)(av_num*(double)(ID+1)); 
-    }
-
-    is1[0] = 1;
-    ie1[numprocs-1] = n; 
-
-  }
-
-  else{
-
-    for (ID=0; ID<n; ID++){
-      is1[ID] = ID + 1; 
-      ie1[ID] = ID + 1;
-    }
-    for (ID=n; ID<numprocs; ID++){
-      is1[ID] =  1;
-      ie1[ID] = -2;
-    }
-  }
-
-  for (ID=0; ID<numprocs; ID++){
-    is12[ID] = 2*is1[ID] - 1;
-    ie12[ID] = 2*ie1[ID];
-  }
-
-  /* make is2 and ie2 */ 
-
-  MaxN = 2*n;
-
-  if ( numprocs<=MaxN ){
-
-    av_num = (double)MaxN/(double)numprocs;
-
-    for (ID=0; ID<numprocs; ID++){
-      is2[ID] = (int)(av_num*(double)ID) + 1; 
-      ie2[ID] = (int)(av_num*(double)(ID+1)); 
-    }
-
-    is2[0] = 1;
-    ie2[numprocs-1] = MaxN; 
-  }
-
-  else{
-    for (ID=0; ID<MaxN; ID++){
-      is2[ID] = ID + 1; 
-      ie2[ID] = ID + 1;
-    }
-    for (ID=MaxN; ID<numprocs; ID++){
-      is2[ID] =  1;
-      ie2[ID] = -2;
-    }
-  }
-
-  /* find size_H1 */
-  size_H1 = Get_OneD_HS_Col(0, CntOLP, &tmp, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-
-  /* allocation of arrays */
-  S1  = (double*)malloc(sizeof(double)*size_H1);
-  RH0 = (double*)malloc(sizeof(double)*size_H1);
-  RH1 = (double*)malloc(sizeof(double)*size_H1);
-  RH2 = (double*)malloc(sizeof(double)*size_H1);
-  RH3 = (double*)malloc(sizeof(double)*size_H1);
-  IH0 = (double*)malloc(sizeof(double)*size_H1);
-  IH1 = (double*)malloc(sizeof(double)*size_H1);
-  IH2 = (double*)malloc(sizeof(double)*size_H1);
-
-  /* set S1, RH0, RH1, RH2, RH3, IH0, IH1, IH2 */
-
-  size_H1 = Get_OneD_HS_Col(1, CntOLP, S1,  MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  size_H1 = Get_OneD_HS_Col(1, nh[0],  RH0, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  size_H1 = Get_OneD_HS_Col(1, nh[1],  RH1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  size_H1 = Get_OneD_HS_Col(1, nh[2],  RH2, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  size_H1 = Get_OneD_HS_Col(1, nh[3],  RH3, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-
-  if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0 
-      && Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0){  
-    
-    /* nothing is done. */
-  }
-  else {
-    size_H1 = Get_OneD_HS_Col(1, ImNL[0], IH0, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-    size_H1 = Get_OneD_HS_Col(1, ImNL[1], IH1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-    size_H1 = Get_OneD_HS_Col(1, ImNL[2], IH2, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  }
-
-  count_k4S = (int*)malloc(sizeof(int)*atomnum);
-  k=0;
-  for (MA=0; MA<atomnum; MA++) {
-    count_k4S[MA] = k;
-    GA_AN = order_GA[MA+1];
-    wan1 = WhatSpecies[GA_AN];
-    TNO1 = Spe_Total_CNO[wan1];
-    for (h_AN=0; h_AN<=FNAN[GA_AN]; h_AN++) {
-      Gh_AN = natn[GA_AN][h_AN];
-      wan2 = WhatSpecies[Gh_AN];
-      TNO2 = Spe_Total_CNO[wan2];
-
-      k = k + TNO1*TNO2;
-    }
-  }
-
-
-
-  /*****************************************************
-         Solve eigenvalue problem at each k-point
-  *****************************************************/
-
+  const UnfoldingRows scalar = unfolding_rows(owner, "unfold:scalar", n, numprocs);
+  const int *is1 = scalar.first, *ie1 = scalar.last;
+  double *koS = OpenMX_Solver_OverwriteReal(owner, "unfold:koS", (size_t)n+1);
+  dcomplex **S = unfolding_matrix(owner, "unfold:S", n);
+  const UnfoldingRows spinor = unfolding_rows(owner, "unfold:spinor", MaxN, numprocs);
+  const int *is2 = spinor.first, *ie2 = spinor.last;
+  double *EIGEN = OpenMX_Solver_OverwriteReal(owner, "unfold:eigen", (size_t)MaxN+1);
+  dcomplex **H = unfolding_matrix(owner, "unfold:H", MaxN);
+  dcomplex **C = unfolding_matrix(owner, "unfold:C", MaxN);
+  const int use_imag = SO_switch || Hub_U_switch || Constraint_NCS_switch ||
+                       Zeeman_NCS_switch || Zeeman_NCO_switch;
+  if (use_imag && !ImNL) OpenMX_Solver_Failure("missing imaginary unfolding Hamiltonian");
+  const UnfoldingPacked packed = pack_unfolding(owner, plan, numprocs, FNAN, natn,
+                                                CntOLP, nh, 4, use_imag ? ImNL : NULL);
+  const double *RH0 = packed.real[0], *RH1 = packed.real[1], *RH2 = packed.real[2], *RH3 = packed.real[3];
+  const double *IH0 = packed.imag[0], *IH1 = packed.imag[1], *IH2 = packed.imag[2];
+  const int *MP = packed.first_orbital, *order_GA = packed.order;
+  const double *S1 = packed.overlap;
   const UnfoldingProjection projection = {
-    atomnum, Norbperatom, MP, order_GA, FNAN, natn, ncn, count_k4S, S1,
-    plan
+    plan->atom_count, plan->orbitals, MP, order_GA, FNAN, natn, ncn, packed.overlap_start, S1, plan
   };
-  Nthrds = omp_get_max_threads();
-  tmp_weight=(dcomplex***)malloc(sizeof(dcomplex**)*Nthrds);
-  for (i=0; i<Nthrds; i++){
-    tmp_weight[i]=(dcomplex**)malloc(sizeof(dcomplex*)*atomnum);
-    for (j=0; j<atomnum; j++){
-      tmp_weight[i][j]=(dcomplex*)malloc(sizeof(dcomplex)*Norbperatom[j]);
-    }
-  }
+  int Nthrds = omp_get_max_threads();
+  double *tmp_weight = OpenMX_Solver_OverwriteView(owner, "unfold:weights", Nthrds, n).values;
 
   Name_Angular[0][0] = "s          ";
   Name_Angular[1][0] = "px         ";
@@ -1388,8 +1080,7 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
       } 
 
       /* non-spin-orbit coupling and non-LDA+U */
-      if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0 
-          && Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0){  
+      if (!use_imag) {
 
         k = 0;
         for (AN=1; AN<=atomnum; AN++){
@@ -1633,8 +1324,7 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
 
       /* broadcast H */
 
-      BroadCast_ComplexMatrix(mpi_comm_level1,H,2*n,is12,ie12,myid,numprocs,
-                              stat_send,request_send,request_recv);
+      gather_unfolding_rows(mpi_comm_level1, &scalar, H[0], 2);
 
       /* H to C (transposition) */
 
@@ -1650,11 +1340,7 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
       /* solve the standard eigenvalue problem */
       /*  The output C matrix is distributed by column. */
 
-      diagonalize_unfolding(mpi_comm_level1,C,ko,2*n,MaxN,0);
-
-      for (i1=1; i1<=MaxN; i1++){
-        EIGEN[i1] = ko[i1];
-      }
+      diagonalize_unfolding(mpi_comm_level1,C,EIGEN,MaxN,MaxN,0);
 
       /* calculation of wave functions */
 
@@ -1724,8 +1410,7 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
 
       /* broadcast C: C is distributed by row in each processor */
 
-      BroadCast_ComplexMatrix(mpi_comm_level1,C,2*n,is2,ie2,myid,numprocs,
-                              stat_send,request_send,request_recv);
+      gather_unfolding_rows(mpi_comm_level1, &spinor, C[0], 1);
 
       /* C to H (transposition)
          H consists of column vectors
@@ -1751,10 +1436,10 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
       OpenMXUnfoldRows group = {0, 0};
       while (openmx_unfold_next_group(EIGEN, MaxN, rows, &group)) {
         project_unfolded_group(&projection, K, C, n, group, Nthrds, tmp_weight);
-        const double total = openmx_unfold_reduce(tmp_weight, Nthrds, atomnum, Norbperatom,
+        const double total = openmx_unfold_reduce(tmp_weight, Nthrds, n,
                                                   group.last - group.first + 1, coe);
         write_unfolded_group(fp_EV, fp_EV1, point->distance, EIGEN, mu, rows,
-                             group, total, atomnum, Norbperatom, tmp_weight[0]);
+                             group, total, n, tmp_weight);
       }
 
       MPI_Barrier(mpi_comm_level1);
@@ -1778,71 +1463,6 @@ static void Unfolding_Bands_NonCol(const OpenMXUnfoldingInput *input,
     fnjoint(filepath,filename,file_EV);
     Merge_unfolding_output(file_EV, digit, numprocs);
   }
-
-
-  /****************************************************
-                       free arrays
-  ****************************************************/
-
-  free(count_k4S);
-  for (i=0; i<Nthrds; i++) for (j=0; j<atomnum; j++) free(tmp_weight[i][j]);
-  for (i=0; i<Nthrds; i++) free(tmp_weight[i]); free(tmp_weight);
-
-
-  free(stat_send);
-  free(request_send);
-  free(request_recv);
-
-  free(is1);
-  free(ie1);
-  free(is2);
-  free(ie2);
-  free(is12);
-  free(ie12);
-
-  free(MP);
-  free(order_GA);
-
-  free(My_NZeros);
-  free(SP_NZeros);
-  free(SP_Atoms);
-
-  free(ko);
-  free(koS);
-
-  free(S1);
-  free(RH0);
-  free(RH1);
-  free(RH2);
-  free(RH3);
-  free(IH0);
-  free(IH1);
-  free(IH2);
-
-  free(EIGEN);
-
-  for (j=0; j<n2; j++){
-    free(H[j]);
-  }
-  free(H);
-
-  for (i=0; i<n2; i++){
-    free(S[i]);
-  }
-  free(S);
-
-  free(M1);
-
-  for (j=0; j<n2; j++){
-    free(C[j]);
-  }
-  free(C);
-
-  for (j=0; j<n2; j++){
-    free(Ctmp[j]);
-  }
-  free(Ctmp);
-
 }
 
 
@@ -1909,9 +1529,9 @@ static int run_unfolding(OpenMXSolverInvocation *owner, void *opaque, double *re
   }
 
   if (args->spin == 3)
-    Unfolding_Bands_NonCol(args->input, &plan, args->chemical, args->spin, args->nh, args->ImNL, args->CntOLP);
+    Unfolding_Bands_NonCol(owner, args->input, &plan, args->chemical, args->spin, args->nh, args->ImNL, args->CntOLP);
   else
-    Unfolding_Bands_Col(args->input, &plan, args->chemical, args->spin, args->nh, args->CntOLP);
+    Unfolding_Bands_Col(owner, args->input, &plan, args->chemical, args->spin, args->nh, args->CntOLP);
   dtime(&end);
   if (rank == Host_ID) {
     printf("<Unfolding calculations end, time=%7.5f (s)>\n", end-start);

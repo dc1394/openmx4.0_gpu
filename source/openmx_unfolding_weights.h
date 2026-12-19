@@ -2,7 +2,7 @@
 #define OPENMX_UNFOLDING_WEIGHTS_H
 
 #include <math.h>
-#include "openmx_complex.h"
+#include <stddef.h>
 
 /* Eigenvalues and eigenvectors in Unfolding_Bands.c are one-based.
    Keep the original contiguous MPI split of the selected rows, counting
@@ -68,18 +68,16 @@ static inline int openmx_unfold_next_group(const double *e, int n,
    by multiplicity on each original row. Apply the plotting convention only
    after summation, including for the absolute value of the total weight.
    Reuse the first thread's buffer for the final orbital weights. */
-static inline double openmx_unfold_reduce(dcomplex ***weights, int threads,
-    int atoms, const int *orbitals, int multiplicity, double cells)
+static inline double openmx_unfold_reduce(double *weights, int threads,
+    int orbitals, int multiplicity, double cells)
 {
   const double scale = cells * multiplicity;
   double total = 0.0;
-  for (int j = 0; j < atoms; ++j) {
-    for (int k = 0; k < orbitals[j]; ++k) {
-      double w = 0.0;
-      for (int t = 0; t < threads; ++t) w += weights[t][j][k].r;
-      total += w;
-      weights[0][j][k].r = (w < 0.0 ? 0.0 : w) / scale;
-    }
+  for (int i = 0; i < orbitals; ++i) {
+    double w = 0.0;
+    for (int t = 0; t < threads; ++t) w += weights[(size_t)t * orbitals + i];
+    total += w;
+    weights[i] = (w < 0.0 ? 0.0 : w) / scale;
   }
   return fabs(total) / scale;
 }

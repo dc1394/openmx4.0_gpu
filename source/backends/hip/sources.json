@@ -915,6 +915,7 @@
     "openmx_gpu_dm_entry.h",
     "openmx_force_checked.h",
     "openmx_mpi_bytes.h",
+    "openmx_mpi_rows.h",
     "openmx_gpu_error.c",
     "openmx_gpu_error.h",
     "openmx_gpu_memory.hpp",

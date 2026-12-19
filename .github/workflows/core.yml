@@ -249,8 +249,8 @@ jobs:
           build/cpu/mpi-byte-chunks
       - name: Check the MPI exchange of MD atom records
         run: ctest --test-dir build/cpu -R '^md-atom-exchange-mpi$' --no-tests=error --output-on-failure
-      - name: Check solver communicator membership and rank ordering
-        run: ctest --test-dir build/cpu -R '^comm-worlds-mpi$' --no-tests=error --output-on-failure
+      - name: Check solver communicators, rank ordering and matrix exchange
+        run: ctest --test-dir build/cpu -R '^(comm-worlds|row-allgather)-mpi$' --no-tests=error --output-on-failure
       - name: Reject GPU runtime dependencies
         run: |
           ldd build/cpu/openmx > build/cpu/runtime-libraries.txt
