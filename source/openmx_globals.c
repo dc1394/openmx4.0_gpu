@@ -435,7 +435,6 @@ int scf_convergence_flag = {0};
 int Global_Cnt_kind = {0};
 int CDDF_on = {0};
 int CDDF_freq_grid_number = {0};
-int CDDF_max_unoccupied_state = {0};
 int CDDF_Kspace_grid1 = {0},CDDF_Kspace_grid2 = {0},CDDF_Kspace_grid3 = {0};
 double CDDF_FWHM = {0};
 double CDDF_AddMaxE = {0};

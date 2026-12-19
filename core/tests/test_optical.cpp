@@ -1,0 +1,198 @@
+#include <openmx_core_optical.h>
+#include <algorithm>
+#include <array>
+#include <climits>
+#include <cmath>
+#include <complex>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+namespace {
+using Z = std::complex<double>;
+constexpr dcomplex pad{13.,-209.};
+
+void require(bool ok, const char *reason)
+{
+  if (!ok) throw std::runtime_error(reason);
+}
+
+void compare(dcomplex z, Z ref)
+{
+  require(std::abs(Z(z.r,z.i) - ref) < 1e-12, "spinor matrix element");
+}
+
+void spinor(int n, bool parallel)
+{
+  const int m = 2*n, stride = m+1;
+  std::vector<double> x((n+1)*(n+1), 77.);
+  std::vector<dcomplex> h(stride*stride,pad), work(h);
+  OpenMXOpticalSpinor buffers{n,x.data(),x.size(),h.data(),h.size(),work.data(),work.size()};
+
+  // Build the full spin blocks independently. Indices are zero
+  // based here; H is deliberately complex and nonsymmetric.
+  std::vector<double> full(m*m);
+  std::vector<Z> orig(m*m);
+  for (int i=0; i<n; ++i) {
+    for (int j=0; j<n; ++j) {
+      const double z = (2*i-3*j+1)/16.;
+      x[(j+1)*(n+1)+i+1] = z;
+      for (int s=0; s<2; ++s) full[(i+s*n)*m+2*j+s] = z;
+    }
+  }
+  for (int i=0; i<m; ++i) {
+    for (int j=0; j<m; ++j) {
+      const Z z(5*i+j,-7*j+i);
+      orig[i*m+j] = z;
+      h[(i+1)*stride+j+1] = {z.real(),z.imag()};
+    }
+  }
+  const auto run = [&](auto kernel, int count) {
+    const int workers = parallel ? 4 : 1;
+    std::array<int,4> failed{};
+    auto apply = [&](int worker) {
+      for (int j=worker+1; j<=count; j+=workers)
+        if (!kernel(&buffers,j)) failed[worker] = 1;
+    };
+    if (parallel) {
+      std::vector<std::thread> threads;
+      for (int i=0; i<workers; ++i) threads.emplace_back(apply,i);
+      for (auto &t: threads) t.join();
+    } else apply(0);
+    for (const int flag: failed) require(!flag,"valid spinor row rejected");
+  };
+  run(openmx_optical_spinor_right,n);
+  run(openmx_optical_spinor_left,n);
+  for (int i=0; i<m; ++i) {
+    for (int j=0; j<m; ++j) {
+      Z z{};
+      for (int a=0; a<m; ++a)
+        for (int b=0; b<m; ++b)
+          z += full[a*m+i] * orig[a*m+b] * full[b*m+j];
+      compare(h[(j+1)*stride+i+1],z);
+    }
+  }
+  for (int i=1; i<=n; ++i)
+    for (int j=1; j<i; ++j) std::swap(x[i*(n+1)+j],x[j*(n+1)+i]);
+  run(openmx_optical_spinor_back,m);
+  for (int state=0; state<m; ++state) {
+    for (int i=0; i<m; ++i) {
+      Z z{};
+      for (int j=0; j<m; ++j) {
+        const auto v = h[(state+1)*stride+j+1];
+        z += full[i*m+j]*Z(v.r,v.i);
+      }
+      compare(work[(state+1)*stride+i+1],z);
+    }
+  }
+  for (const auto *v : {&h,&work}) {
+    for (int i=0; i<stride; ++i) {
+      compare((*v)[i],Z(pad.r,pad.i));
+      compare((*v)[i*stride],Z(pad.r,pad.i));
+    }
+  }
+}
+
+void transitions()
+{
+  // The last two empty states are degenerate. Both belong to the
+  // response, including when the separation equals the energy window.
+  const double levels[] = {-5.,-1.,2.,2.,9.};
+  require(openmx_optical_active_states(levels,5,0.,50.,3.) == 4,"degenerate edge");
+  require(openmx_optical_active_states(levels,3,0.,50.,3.) == 3,"final transition");
+  require(openmx_optical_active_states(levels,5,0.,50.,2.999) == 0,"outside window");
+  require(openmx_optical_active_states(levels,5,0.,0.,100.) == 0,"equal occupations");
+  require(openmx_optical_active_states(nullptr,0,0.,1.,0.) == 0,"empty spectrum");
+  require(openmx_optical_active_states(nullptr,1,0.,1.,0.) == -1 &&
+          openmx_optical_active_states(levels,-1,0.,1.,0.) == -1 &&
+          openmx_optical_active_states(levels,1,NAN,1.,0.) == -1,"invalid spectrum");
+  const double bad[] = {1.,INFINITY};
+  require(openmx_optical_active_states(bad,2,0.,1.,0.) == -1,"infinite eigenvalue");
+
+  // Explicit all-pairs control, including a permuted spectrum.
+  std::array<double,8> energies{-4.,-2.,-2.,-0.25,0.25,0.25,1.,5.};
+  for (int trial=0; trial<18; ++trial) {
+    for (double beta: {0.5,7.5,100.0}) {
+      const auto f = [beta](double e) {
+        const double x = (e-0.25)*beta;
+        if (x < -30.0) return 1.;
+        if (x > 30.0) return 0.;
+        return 1./(1.+std::exp(x));
+      };
+      for (int step=0; step<37; ++step) {
+        const double cutoff = step*0.25;
+        int count=0;
+        for (int j=1; j<8; ++j)
+          for (int i=0; i<j; ++i)
+            if (std::abs(energies[i]-energies[j]) <= cutoff && f(energies[i]) != f(energies[j]))
+              count = j+1;
+        require(openmx_optical_active_states(energies.data(),8,0.25,beta,cutoff) == count,
+                "state count differs from all pairs");
+      }
+    }
+    std::next_permutation(energies.begin(),energies.end());
+  }
+}
+
+void partitions()
+{
+  for (int states: {0,1,2,3,18,46341,65536,INT_MAX}) {
+    for (int ranks: {1,2,3,4,8,18,257}) {
+      const uint64_t pairs = uint64_t(states)*states;
+      uint64_t next=0;
+      for (int rank=0; rank<ranks; ++rank) {
+        OpenMXOpticalPairs block{};
+        require(openmx_optical_pairs(states,rank,ranks,&block) && block.states == states &&
+                block.first == next && block.end-block.first ==
+                pairs/ranks + (uint64_t(rank) < pairs%ranks),"pair partition");
+        next = block.end;
+      }
+      require(next == pairs,"incomplete transition coverage");
+    }
+  }
+  OpenMXOpticalPairs block{1,2,3};
+  require(!openmx_optical_pairs(-1,0,1,&block) && !openmx_optical_pairs(1,-1,1,&block) &&
+          !openmx_optical_pairs(1,1,1,&block) && !openmx_optical_pairs(1,0,0,&block) &&
+          !openmx_optical_pairs(1,0,1,nullptr) &&
+          block.first==1 && block.end==2 && block.states==3,"invalid pair partition");
+}
+
+void errors()
+{
+  double x[4]{};
+  dcomplex h[9]{pad}, work[9]{pad};
+  h[4] = work[4] = pad;
+  OpenMXOpticalSpinor b{1,x,4,h,9,work,9};
+  const auto reject = [&](OpenMXOpticalSpinor bad) {
+    require(!openmx_optical_spinor_right(&bad,1) && !openmx_optical_spinor_left(&bad,1) &&
+            !openmx_optical_spinor_back(&bad,1),"bad input accepted");
+    compare(h[4],Z(pad.r,pad.i));
+    compare(work[4],Z(pad.r,pad.i));
+  };
+  require(!openmx_optical_spinor_right(nullptr,1) && !openmx_optical_spinor_right(&b,0) &&
+          !openmx_optical_spinor_left(&b,2) && !openmx_optical_spinor_back(&b,3),"invalid row");
+  auto bad=b; bad.orbitals=INT_MAX; reject(bad);
+  bad=b; bad.transform_size--; reject(bad);
+  bad=b; bad.matrix_size--; reject(bad);
+  bad=b; bad.work_size--; reject(bad);
+  bad=b; bad.work=h; reject(bad);
+  bad=b; bad.transform=nullptr; reject(bad);
+}
+} // namespace
+
+int main()
+{
+  try {
+    transitions();
+    partitions();
+    errors();
+    for (const int n: {1,2,5,8}) {
+      spinor(n,false);
+      spinor(n,true);
+    }
+  } catch (const std::exception &error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}

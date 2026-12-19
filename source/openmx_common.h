@@ -4347,7 +4347,6 @@ extern int scf_convergence_flag; /* S.Yanase */
 extern int Global_Cnt_kind; /* for calculating matrix element of Nabra operator */
 extern int CDDF_on; /* turn on / off CDDF calculation */
 extern int CDDF_freq_grid_number; /* frequnecy grid number for each conductivity tensor and dielectric function */
-extern int CDDF_max_unoccupied_state; /* maximum unoccupied state for calculating conductivity and dielectric function */
 /* YTL-New-start */
 //int CDDF_material_type; /* default = 0. 0 = insulator, 1 = metal */                                                                                     
 /* YTL-New-end */
@@ -4384,11 +4383,7 @@ extern double *****MME_allorb; /* < phi( atom a, orbital alpha) | nabla | phi( a
 
 void Calc_NabraMatrixElements(const OpenMXAtomicViews *atomic, const OpenMXLocalBasisViews *local_basis); /* < PAO(atom i, orbital alpha) | nabla | PAO(atom j, orbital beta) > */
 
-void Set_MPIworld_for_optical(int myid,int numprocs);
 void Initialize_optical();
-/* at each thread */
-void Calc_band_optical_col_1( double kx,double ky,double kz,int spin_index,int n,double* EIGEN, dcomplex** H, double* fd_dist,double ChemP);
-void Calc_band_optical_noncol_1(double kx,double ky,double kz,int n,double* EIGEN, dcomplex** H, double* fd_dist,double ChemP);
 /* collect data from different theads, sum k-point weight, and then calculating conductivity and dielectric function */
 void Calc_optical_col_2(int n,double sum_weights);
 void Calc_optical_noncol_2(int n,double sum_weights); 

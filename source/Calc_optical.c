@@ -25,12 +25,11 @@
 #include <string.h>
 #include <math.h>
 #include "openmx_common.h"
+#include "openmx_optical.h"
 #include "mpi.h"
 
 int i,j,k,l,d=3,total_spins;
 int CDDF_freq_grid_total_number;
-int tnos; /* total number of states */
-unsigned int n0;
 double conductivity_unit = 4599847.9907856912; /* S/m = Mho/m = (Ohm*m)^{-1} , = 4599847.99078569120128773568916 */
 double dielectricless_unit = 366044.28814557; /* (F/(m*s) = Ohm*m) */
 double eta, eta2; /* setup eta and eta^2 in Hartree */
@@ -40,15 +39,6 @@ dcomplex**** cd_tensor; /* for omega = 1~N */
 dcomplex**** df_tensor; /* for omega = 1~N */
 dcomplex*** cd_tensor_omega0; /* for omega = 0 */
 dcomplex*** df_tensor_omega0; /* for omega = 0 */
-
-/* MPI */
-int myid2=0;
-int numprocs2=1; /* initial value = 1 when MPI_CommWD2 doesn't be activated or used for parallelization of bands. */
-
-void Set_MPIworld_for_optical(int myid_for_MPIWD2,int numprocs_for_MPIWD2){
-  myid2 = myid_for_MPIWD2;
-  numprocs2 = numprocs_for_MPIWD2;
-}
 
 void Free_optical_1(){
   int Gc_AN,h_AN,tno0;
@@ -660,47 +650,13 @@ void Print_optical(int doesPrintCD,int doesPrintDF,int doesPrintOP){
   }
 }
 
-void Calc_band_optical_col_1( double kx,double ky,double kz,int spin_index,int n, 
+void Calc_band_optical_col_1(OpenMXOpticalPairs pairs, double kx,double ky,double kz,int spin_index,int n,
                               double* EIGEN, dcomplex** coeff, double* fd_dist,double ChemP)
 {
   double k2,k3,omega,p1,p5,p2,p3,p4,kRn,sx;
   double dFD,dEuv,dEuv2,dEuv_p_omega,dFDdEuvdeno,dFDdEuvdeno2;
   double dE_limit = 1.0E-6; /* for intra-band and degenerate states */
   int Gc_AN,h_AN,Gh_AN,Rn,l1,l2,l3,o,state_m,state_n,tno0,tno1;
-
-  /* set tnos */ 
-
-  tnos = CDDF_max_unoccupied_state;
-
-  /* ### MPI for bands ### */
-  n0 = tnos*tnos;
-  unsigned int n1 = n0/numprocs2, n2 = n0%numprocs2, n3[numprocs2], n5[numprocs2+1], ui, ul, uk; /* for step 1 */
-
-  if (numprocs2>1){
-
-    /* initialization by T. Ozaki */
-    for (ui=0; ui<=numprocs2; ui++) n5[ui] = 0; 
-
-    for (ui=0; ui<numprocs2; ui++){
-      n3[ui]=n1;
-      if (ui<n2) n3[ui]++;
-    }
-
-    uk=0; ul=n3[0]; n5[0]=0; n5[1]=ul;
-    for (ui=0; ui<n0; ui++){
-      if (ui>=ul){
-        uk++;
-        ul += n3[uk];
-        n5[uk+1] = ul;
-      }
-    }
-
-  }
-  else{
-    n5[0] = 0; 
-    n5[1] = n0;
-    n3[0] = n0;
-  }
 
   /* initial atomic orbital index */
   int atomic_orbital_index[atomnum];
@@ -715,10 +671,10 @@ void Calc_band_optical_col_1( double kx,double ky,double kz,int spin_index,int n
   int numm=3;
   if (CDDF_approach==1) numm=9;
 
-  for (ul=n5[myid2]; ul<n5[myid2+1]; ul++){
+  for (uint64_t ul=pairs.first; ul<pairs.end; ++ul){
 
-    state_m = ul/tnos; /* occupied state */
-    state_n = ul%tnos; /* unoccupied state */
+    state_m = (int)(ul/pairs.states); /* occupied state */
+    state_n = (int)(ul%pairs.states); /* unoccupied state */
 
     double dfd_x_kw = fd_dist[state_n] - fd_dist[state_m];
     if (dfd_x_kw==0.0) continue; /* check */
@@ -924,41 +880,12 @@ void Calc_band_optical_col_1( double kx,double ky,double kz,int spin_index,int n
 
 }
 
-void Calc_band_optical_noncol_1(double kx,double ky,double kz,int n,double* EIGEN, dcomplex** LCAO, double* fd_dist,double ChemP){
+void Calc_band_optical_noncol_1(OpenMXOpticalPairs pairs, double kx,double ky,double kz,int n,double* EIGEN, dcomplex** LCAO, double* fd_dist,double ChemP){
   double k2,k3,omega,p1,p5,p2,p3,p4,kRn,sx;
   double dFD,dEuv,dEuv_p_omega,dFDdEuvdeno,dFDdEuvdeno2;
   double dE_limit = 1.0E-6; /* for intra-band and degenerate states */
   int Gc_AN,h_AN,Gh_AN,Rn,l1,l2,l3,o,sp,state_m,state_n;
   int total_number_of_orbitals = n*0.5; /* for spin-up and spin-down */
-
-  tnos = CDDF_max_unoccupied_state;
-
-  /* ### MPI for bands ### */
-  n0 = tnos*tnos;
-  unsigned int n1 = n0/numprocs2, n2 = n0%numprocs2, n3[numprocs2], n5[numprocs2+1], ui, ul, uk; /* for step 1 */
-
-  if (numprocs2>1){
-
-    /* initialization by T. Ozaki */
-    for (ui=0; ui<=numprocs2; ui++) n5[ui] = 0;
-
-    for (ui=0;ui<numprocs2;ui++){
-      n3[ui]=n1;
-      if (ui<n2) n3[ui]++;
-    }
-
-    uk=0; ul=n3[0]; n5[0]=0; n5[1]=ul;
-    for (ui=0;ui<n0;ui++){
-      if (ui>=ul){
-        uk++;
-        ul+=n3[uk];
-        n5[uk+1]=ul;
-      }
-    }
-  }else{
-    n5[0]=0; n5[1]=n0;
-    n3[0]=n0;
-  }
 
   /* initial atomic orbital index */
   int atomic_orbital_index[2][atomnum];
@@ -982,9 +909,9 @@ void Calc_band_optical_noncol_1(double kx,double ky,double kz,int n,double* EIGE
     else if (sp==2){ sp1=0; sp2=1; } // up down
     else if (sp==3){ sp1=1; sp2=0; } // down up
 
-    for (ul=n5[myid2];ul<n5[myid2+1];ul++){ /* occupied state u */
-      state_m = ul/tnos; /* occupied state */
-      state_n = ul%tnos; /* unoccupied state */
+    for (uint64_t ul=pairs.first; ul<pairs.end; ++ul){ /* occupied state u */
+      state_m = (int)(ul/pairs.states); /* occupied state */
+      state_n = (int)(ul%pairs.states); /* unoccupied state */
 
       double dfd_x_kw = fd_dist[state_n] - fd_dist[state_m];
 

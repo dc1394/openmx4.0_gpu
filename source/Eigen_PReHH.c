@@ -80,16 +80,19 @@ void Eigen_PReHH(MPI_Comm MPI_Current_Comm_WD,
   }
 
   /* ELPA1 is used in case of numprocs=1 since ELPA2 seems to be unstable when numprocs=1. */
-  else if (scf_eigen_lib_flag==1 || numprocs==1){ 
+  else if (scf_eigen_lib_flag==ELPA1 || numprocs==1){
     Eigen_ELPA1_Re(MPI_Current_Comm_WD, ac, ko, n, EVmax, bcast_flag); 
   }
 
+  /* This is a host solve even if a GPU solver was selected for SCF.
+     As in Eigen_PHH, the remaining cases must produce a full result. */
+  else {
 #ifndef kcomp
-  else if (scf_eigen_lib_flag==2){
-    Eigen_ELPA2_Re(MPI_Current_Comm_WD, ac, ko, n, EVmax, bcast_flag); 
-  }
+    Eigen_ELPA2_Re(MPI_Current_Comm_WD, ac, ko, n, EVmax, bcast_flag);
+#else
+    Eigen_Improved_PReHH(MPI_Current_Comm_WD, ac, ko, n, EVmax, bcast_flag);
 #endif
-
+  }
 }
 
 #ifndef kcomp

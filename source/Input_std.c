@@ -1379,7 +1379,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
   input_double("CDDF.FWHM",&CDDF_FWHM,(double)0.2); /* default: 0.2 eV */
   input_double("CDDF.maximum_energy",&CDDF_max_eV,(double)10.0); /* default: 10.0 eV */
   input_double("CDDF.minimum_energy",&CDDF_min_eV,(double) 0.0); /* default: 0.0 eV */
-  input_double("CDDF.additional_maximum_energy",&CDDF_AddMaxE,(double)0.0); /* default: 0.0 eV (if CDDF_max_unoccupied_state==0) */
+  input_double("CDDF.additional_maximum_energy",&CDDF_AddMaxE,(double)0.0); /* default: 0.0 eV */
 
   /* YTL-New-start */
   input_int("CDDF.frequency.grid.total_number",&CDDF_freq_grid_number,10000);
@@ -1389,7 +1389,6 @@ int Input_std(char *file, OpenMXCoreContext *core)
   /* 10000 grids (  Dense grids in frequency domain, i.e. ( 10.0 - 0.0 )/10000 = 0.001 eV/grid) */
   //input_int("CDDF.frequency.grid.total_number",&CDDF_freq_grid_number,10000); /* default: 10000 grids (Dense grids in frequency domain.) */             
 
-  //input_int("CDDF.maximum_unoccupied_state",&CDDF_max_unoccupied_state,0); /* default: 0 => off , >=1 => on */                                          
   //input_int("CDDF.material_type",&CDDF_material_type,0); /* default: 0, 0 = insulator , 1 = metal */                                                    
   input_logical("CDDF.analysis",&CDDF_analysis,0); /* default=off */
   input_double("CDDF.analysis.energy",&CDDF_analysis_energy,3.0);  /* default=3.0 eV */

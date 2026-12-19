@@ -336,6 +336,13 @@ if(OPENMX_BUILD_API)
     add_executable(openmx_api_smoke "${CMAKE_SOURCE_DIR}/tests/test_external_api.c")
     target_link_libraries(openmx_api_smoke PRIVATE openmx_api)
     set_target_properties(openmx_api_smoke PROPERTIES LINKER_LANGUAGE CXX BUILD_RPATH "${_cpu_runtime_dirs}")
+    add_executable(openmx_host_overlap_mpi "${CMAKE_SOURCE_DIR}/tests/host_overlap_mpi.c")
+    target_link_libraries(openmx_host_overlap_mpi PRIVATE openmx_api)
+    set_target_properties(openmx_host_overlap_mpi PROPERTIES LINKER_LANGUAGE CXX BUILD_RPATH "${_cpu_runtime_dirs}")
+    add_test(NAME cpu-api-host-overlap COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2
+      ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:openmx_host_overlap_mpi>" ${MPIEXEC_POSTFLAGS})
+    set_tests_properties(cpu-api-host-overlap PROPERTIES LABELS "integration;cpu;mpi" PROCESSORS 2 TIMEOUT 120
+      ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1")
     add_test(NAME cpu-api-host-lifecycle COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2
       ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:openmx_api_smoke>" ${MPIEXEC_POSTFLAGS})
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/bad-species.dat" CONTENT "Species.Number -1\n")

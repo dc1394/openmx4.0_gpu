@@ -17,6 +17,7 @@
 #include <time.h>
 #include "mpi.h"
 #include "openmx_common.h"
+#include "openmx_optical.h"
 #include "lapack_prototypes.h"
 #include <omp.h>
 
@@ -49,7 +50,7 @@ double Band_DFT_Col_Optical_ScaLAPACK(OpenMXChemicalPotentials *chemical, const 
 {
   static int firsttime=1;
   int i,j,k,l,m,n,wan,MaxN,i0,ks;
-  int i1,i1s,j1,ia,jb,lmax,po,po1,spin,s1,e1;
+  int i1,i1s,j1,ia,jb,po,po1,spin,s1,e1;
   int num2,RnB,l1,l2,l3,loop_num,ns,ne;
   int ct_AN,h_AN,wanA,tnoA,wanB,tnoB;
   int MA_AN,GA_AN,Anum,num_kloop0;
@@ -87,7 +88,6 @@ double Band_DFT_Col_Optical_ScaLAPACK(OpenMXChemicalPotentials *chemical, const 
   double Imsum,ImsumE,Imdum,Imdum2;
   double TStime,TEtime,SiloopTime,EiloopTime;
   double Stime,Etime,Stime0,Etime0;
-  double FermiEps=1.0e-14;
   double x_cut=30.0;
 
 #ifdef xt3
@@ -561,7 +561,6 @@ double Band_DFT_Col_Optical_ScaLAPACK(OpenMXChemicalPotentials *chemical, const 
     MPI_Comm_size(MPI_CommWD2[myworld2],&numprocs2);
     MPI_Comm_rank(MPI_CommWD2[myworld2],&myid2);
 
-    Set_MPIworld_for_optical(myid2,numprocs2);
   }
 
   else {
@@ -583,7 +582,6 @@ double Band_DFT_Col_Optical_ScaLAPACK(OpenMXChemicalPotentials *chemical, const 
       T_k_ID[myworld1][k] = Comm_World_StartID2[k];
     }
 
-    Set_MPIworld_for_optical(myid2,numprocs2);
   }
 
   /****************************************************
@@ -1263,18 +1261,12 @@ double Band_DFT_Col_Optical_ScaLAPACK(OpenMXChemicalPotentials *chemical, const 
   while (po==0 && loop_num<2000);
 
   /*************************************************
-     determination of CDDF_max_unoccupied_state
+     select the optical transition window
   *************************************************/
-
-  /* YTL-start */
-  for (i=0; i<n; i++) fd_dist[i] = 0.0; /* initialize fermi-dirac distribution */
-  /* YTL-end */
 
   /* determine the maximum unoccupied state */
 
-  double range_Ha=(CDDF_max_eV-CDDF_min_eV)/eV2Hartree; /* in Hartree */
-  double p1 = CDDF_AddMaxE/eV2Hartree;
-  double FDFi, FDFl;
+  const double window = (CDDF_max_eV-CDDF_min_eV)/eV2Hartree + CDDF_AddMaxE/eV2Hartree;
 
   /* YTL-New-start */
   /* Shifted Chemical Potential */
@@ -1284,45 +1276,14 @@ double Band_DFT_Col_Optical_ScaLAPACK(OpenMXChemicalPotentials *chemical, const 
 			      ChemP_ori*eV2Hartree,CDDF_Shift_ChemP*eV2Hartree,chemical->chemical_potential*eV2Hartree); fflush(stdout); }
   /* YTL-New-end */
 
-  j = 0;
-  for (spin=0; spin<=SpinP_switch; spin++){
-    for (kloop=0; kloop<T_knum; kloop++){
+  int local_states = 0;
+  for (spin=0; spin<=SpinP_switch; ++spin)
+    for (kloop=0; kloop<T_knum; ++kloop)
+      if (T_k_op[kloop] > 0)
+        local_states = OpenMX_OpticalExtend(local_states,EIGEN[spin][kloop],MaxN,
+                                            chemical->chemical_potential,Beta,window);
+  const OpenMXOpticalPairs pairs = OpenMX_OpticalRange(mpi_comm_level1,local_states,MaxN,myid2,numprocs2);
 
-      if (0<T_k_op[kloop]){
-
-	for (i=0; i<MaxN; i++){ /* occupied state */
-
-          eig = EIGEN[spin][kloop][i+1];
-          x = (eig - chemical->chemical_potential)*Beta;
-	  if      (x<-x_cut)  FDFi = 1.0;
-	  else if (x>x_cut)   FDFi = 0.0;
-	  else                FDFi = 1.0/(1.0 + exp(x));
-
-	  for (l=i+1; l<MaxN; l++){ /* unoccupied state */
-
-	    eig = EIGEN[spin][kloop][l+1];
-	    x = (eig - chemical->chemical_potential)*Beta;
-	    if      (x<-x_cut)  FDFl = 1.0;
-	    else if (x>x_cut)   FDFl = 0.0;
-	    else                FDFl = 1.0/(1.0 + exp(x));
-
-	    k2 = FDFi - FDFl; /* dFE */
-            k3 = fabs( EIGEN[spin][kloop][i+1] - EIGEN[spin][kloop][l+1] ) ; /* dE */
-	    if ( k2!=0 && k3 <= range_Ha + p1 && l > j) j = l; /* update the highest state */
-	  }
-	}
-      }
-    }
-  }
-
-  if (j > CDDF_max_unoccupied_state){
-    CDDF_max_unoccupied_state = j; /* set the highest state. */
-  }
-  else{ 
-    j = CDDF_max_unoccupied_state;
-  }
-      
-  MPI_Allreduce(&j, &CDDF_max_unoccupied_state, 1, MPI_INT, MPI_MAX, mpi_comm_level1);
 
   /* YTL-end */
 
@@ -1349,40 +1310,15 @@ double Band_DFT_Col_Optical_ScaLAPACK(OpenMXChemicalPotentials *chemical, const 
 
     kw = (double)T_k_op[kloop];
 
-    /* store Fermi function */
-
-    po = 0;
-    l = 1;
-    do{
-
-      eig = EIGEN[spin][kloop][l];
-      x = (eig - chemical->chemical_potential)*Beta;
-
-      if      (x<-x_cut)  FermiF = 1.0;
-      else if (x>x_cut)   FermiF = 0.0;
-      else                FermiF = 1.0/(1.0 + exp(x));
-
-      /* YTL-start */
-      if (SpinP_switch==0){
-        fd_dist[l-1] = 2.0*FermiF*kw;
-      }else if (SpinP_switch==1){
-        fd_dist[l-1] = FermiF*kw;
-      }
-      /* YTL-end */
-
-      if ( FermiF<=FermiEps && po==0 ) {
-      	lmax = l;  
-      	po = 1;
-      }
-
-      l++;
-
-    } while(po==0 && l<=MaxN);
-
-    if (po==0) lmax = MaxN;
+    /* Refresh even the empty levels if the Fermi edge moved since the previous k point. */
+    for (l=1; l<=pairs.states; ++l) {
+      const double arg = (EIGEN[spin][kloop][l]-chemical->chemical_potential)*Beta;
+      const double occupation = arg < -x_cut ? 1.0 : arg > x_cut ? 0.0 : 1.0/(1.0+exp(arg));
+      fd_dist[l-1] = (SpinP_switch==0 ? 2.0 : 1.0)*occupation*kw;
+    }
 
     /* YTL-start */
-    Calc_band_optical_col_1( T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],
+    Calc_band_optical_col_1(pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],
                              spin,n,EIGEN[spin][kloop],H,fd_dist,chemical->chemical_potential );
     /* YTL-end */
 
@@ -1861,40 +1797,15 @@ double Band_DFT_Col_Optical_ScaLAPACK(OpenMXChemicalPotentials *chemical, const 
 
       kw = (double)T_k_op[kloop];
 
-      /* store Fermi function */
-
-      po = 0;
-      l = 1;
-      do{
-
-      	eig = EIGEN[spin][kloop][l];
-        x = (eig - chemical->chemical_potential)*Beta;
-
-      	if      (x<-x_cut)  FermiF = 1.0;
-      	else if (x>x_cut)   FermiF = 0.0;
-      	else                FermiF = 1.0/(1.0 + exp(x));
-
-	/* YTL-start */
-	if (SpinP_switch==0){
-	  fd_dist[l-1] = 2.0*FermiF*kw;
-	}else if (SpinP_switch==1){
-	  fd_dist[l-1] = FermiF*kw;
-	}
-	/* YTL-end */
-
-      	if ( FermiF<=FermiEps && po==0 ) {
-      	  lmax = l;  
-      	  po = 1;
-      	}
-
-      	l++;
-
-      } while(po==0 && l<=MaxN);
-
-      if (po==0) lmax = MaxN;
+      /* Refresh even the empty levels if the Fermi edge moved since the previous k point. */
+      for (l=1; l<=pairs.states; ++l) {
+        const double arg = (EIGEN[spin][kloop][l]-chemical->chemical_potential)*Beta;
+        const double occupation = arg < -x_cut ? 1.0 : arg > x_cut ? 0.0 : 1.0/(1.0+exp(arg));
+        fd_dist[l-1] = (SpinP_switch==0 ? 2.0 : 1.0)*occupation*kw;
+      }
 
       /* YTL-start */
-      Calc_band_optical_col_1( T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],
+      Calc_band_optical_col_1(pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],
                                spin,n,EIGEN[spin][kloop],H,fd_dist,chemical->chemical_potential );
       /* YTL-end */
 
