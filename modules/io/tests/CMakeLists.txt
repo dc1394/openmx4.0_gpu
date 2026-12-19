@@ -88,3 +88,8 @@ foreach(_case commands ordinary specialized optical)
   add_test(NAME io-examples-${_case} COMMAND openmx_io_example_tests ${_case})
   set_tests_properties(io-examples-${_case} PROPERTIES LABELS "unit;io" TIMEOUT 30)
 endforeach()
+
+add_executable(openmx_io_run_log_tests test_run_log.cpp)
+target_link_libraries(openmx_io_run_log_tests PRIVATE OpenMX::io)
+add_test(NAME io-run-log COMMAND openmx_io_run_log_tests)
+set_tests_properties(io-run-log PROPERTIES LABELS "unit;io" TIMEOUT 30)

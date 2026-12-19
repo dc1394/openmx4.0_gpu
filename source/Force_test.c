@@ -302,7 +302,7 @@ void Check_Force(char *argv[], OpenMXCoreContext *core)
 
     MD_iter = 1;
     time1 = truncation(MD_iter,1,core);
-    time2 = DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core);
+    time2 = DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core,NULL);
     Utot1 = thermo->total;
 
     /* analytic force */
@@ -319,7 +319,7 @@ void Check_Force(char *argv[], OpenMXCoreContext *core)
     MD_iter = 2;
     Gxyz[1][ixyz] -= step; 
     time1 = truncation(MD_iter,1,core);
-    time2 = DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core);
+    time2 = DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core,NULL);
     Utot2 = thermo->total;
 
     /*  do not use the restart files for later calculations */
@@ -328,7 +328,7 @@ void Check_Force(char *argv[], OpenMXCoreContext *core)
     MD_iter = 3;
     Gxyz[1][ixyz] += 2.0*step; 
     time1 = truncation(MD_iter,1,core);
-    time2 = DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core);
+    time2 = DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core,NULL);
     Utot3 = thermo->total;
 
     /* numerical force */

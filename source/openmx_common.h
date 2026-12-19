@@ -5,6 +5,7 @@
 #include "openmx_gpu_policy.h"
 #include "openmx_gpu_error.h"
 #include "openmx_core.h"
+#include "openmx_run_log.h"
 #include "openmx_core_mixing.h"
 #include "openmx_core_spin_spiral.h"
 #include "openmx_core_energy.h"
@@ -2215,8 +2216,6 @@ extern int empty_occupation_flag,empty_occupation_num;
 extern int empty_states_flag;
 extern int empty_states_orbitals_num;
 
-extern double **CompTime;
-
 extern char filename[YOUSO10],filepath[YOUSO10],command[YOUSO10];
 extern char restart_filename[YOUSO10];
 extern char DFT_DATA_PATH[YOUSO10];
@@ -2329,7 +2328,7 @@ extern double xmin_Rec_Coulomb,xmax_Rec_Coulomb;
 
 
 void Show_DFT_DATA(char *argv[]);
-int Runtest(int argc, char *argv[], OpenMXCoreContext *core, MPI_Comm comm, int rank, int ranks);
+int Runtest(int argc, char *argv[], OpenMXCoreContext *core, MPI_Comm comm, int rank);
 void Memory_Leak_test(int argc, char *argv[]);
 void Get_VSZ(int MD_iter);
 void Get_VSZ2(int MD_iter);
@@ -2765,7 +2764,7 @@ int Input_std(char *filename, OpenMXCoreContext *core);
 
 double truncation(int MD_iter, int UCell_flag, OpenMXCoreContext *core);
 double truncation_FEF(int MD_iter, int UCell_flag);
-double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core);
+double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *timings);
 
 double Cluster_DFT_Col(OpenMXClusterColState *state, const OpenMXAtomicViews *atomic, char *mode,
                    int SCF_iter,
@@ -3356,10 +3355,10 @@ void Diamond_structure(double aa);
 void HCP_structure(double aa, double coa);
 void FCC_structure(double aa);
 void SetPara_DFT(OpenMXCoreContext *core);
-void Output_CompTime();
+int Output_CompTime(const OpenMXTimings *timings, OpenMXTimeReport *report, int rank, MPI_Comm comm);
 void Output_Energy_Decomposition();
 void Make_FracCoord(char *file);
-void Merge_LogFile(char *file);
+int Merge_LogFile(const char *file, const OpenMXTimings *timings);
 void Make_InputFile_with_FinalCoord(const OpenMXDynamicsState *dynamics, char *file, int MD_iter);
 void Eigen_lapack(double **a, double *ko, int n, int EVmax);
 void Eigen_lapack_cpu(double **a, double *ko, int n, int EVmax);

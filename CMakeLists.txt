@@ -394,7 +394,10 @@ if(BUILD_TESTING)
       add_test(NAME packed-hs-mpi COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_SOURCE_DIR}/tests/run_native_mpi.py" tests/packed_hs_mpi.c
         source/Get_OneD_HS_Col.c source/openmx_hamiltonian_cache.c)
-      set_tests_properties(md-atom-exchange-mpi comm-worlds-mpi row-allgather-mpi packed-hs-mpi PROPERTIES
+      add_test(NAME run-timing-mpi COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_SOURCE_DIR}/tests/run_native_mpi.py" tests/run_timing_mpi.c source/Output_CompTime.c)
+      set_tests_properties(md-atom-exchange-mpi comm-worlds-mpi row-allgather-mpi packed-hs-mpi
+        run-timing-mpi PROPERTIES
         ENVIRONMENT "OPENMX_CORE_LIBRARY=$<TARGET_FILE:openmx_core>;MPICC=${OPENMX_TEST_MPICC};MPIEXEC=${OPENMX_TEST_MPIEXEC}"
         LABELS "unit;mpi" TIMEOUT 100 PROCESSORS 4)
     endif()

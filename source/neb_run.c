@@ -44,13 +44,7 @@ int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int inde
 
   dtime(&TStime);
 
-  /* allocation of CompTime */
-
-  CompTime = (double**)malloc(sizeof(double*)*numprocs); 
-  for (i=0; i<numprocs; i++){
-    CompTime[i] = (double*)malloc(sizeof(double)*30); 
-    for (j=0; j<30; j++) CompTime[i][j] = 0.0;
-  }
+  OpenMXTimings timings = {{0}};
 
   Init_List_YOUSO();
   remake_headfile = 0;
@@ -60,14 +54,11 @@ int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int inde
                    Read the input file
   ****************************************************/
 
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-
   init_alloc_first();
-  CompTime[myid][1] = readfile(argv,core);
-  if (CompTime[myid][1]<0) {
+  timings.seconds[OPENMX_TIME_READ] = readfile(argv,core);
+  if (timings.seconds[OPENMX_TIME_READ]<0) {
     if (myid==Host_ID) fprintf(stderr,"Failed to read input file %s.\n",argv[1]);
-    goto failed;
+    return EXIT_FAILURE;
   }
 
   MPI_Barrier(mpi_comm_level1);
@@ -90,7 +81,7 @@ int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int inde
   MPI_Allreduce(&ready,&all_ready,1,MPI_INT,MPI_MIN,mpi_comm_level1);
   if (!all_ready) {
     Free_Arrays_with_context(0,core);
-    goto failed;
+    return EXIT_FAILURE;
   }
 
   /* for DFTD-vdW by okuno and DFT-D3 by Ellner */
@@ -101,8 +92,8 @@ int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int inde
   ****************************************************/
 
   MD_iter = 1;
-  CompTime[myid][2] += truncation(MD_iter,1,core);
-  CompTime[myid][3] += DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core);
+  timings.seconds[OPENMX_TIME_TRUNCATION] += truncation(MD_iter,1,core);
+  timings.seconds[OPENMX_TIME_DFT] += DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core,&timings);
 
   /****************************************************
    store the total energy, coordinates, and gradients
@@ -178,18 +169,9 @@ int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int inde
   /* elapsed time */
 
   dtime(&TEtime);
-  CompTime[myid][0] = TEtime - TStime;
+  timings.seconds[OPENMX_TIME_TOTAL] = TEtime - TStime;
 
-  Output_CompTime();
-
-  for (i=0; i<numprocs; i++){
-    free(CompTime[i]);
-  }
-  free(CompTime);
-
-  /* merge log files */
-
-  Merge_LogFile(argv[1]);
+  const int log_status = Merge_LogFile(argv[1],&timings);
 
   /* print memory */
 
@@ -198,11 +180,5 @@ int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int inde
   /* free arrays */
 
   Free_Arrays_with_context(0,core);
-  return EXIT_SUCCESS;
-
-failed:
-  for (i=0; i<numprocs; ++i) free(CompTime[i]);
-  free(CompTime);
-  CompTime=NULL;
-  return EXIT_FAILURE;
+  return log_status;
 }

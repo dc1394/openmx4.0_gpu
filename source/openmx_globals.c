@@ -230,7 +230,6 @@ int Cell_Fixed_XYZ[4][4] = {0};
 int empty_occupation_flag = {0},empty_occupation_num = {0};
 int empty_states_flag = {0};
 int empty_states_orbitals_num = {0};
-double **CompTime = {0};
 char filename[YOUSO10] = {0},filepath[YOUSO10] = {0},command[YOUSO10] = {0};
 char restart_filename[YOUSO10] = {0};
 char DFT_DATA_PATH[YOUSO10] = {0};

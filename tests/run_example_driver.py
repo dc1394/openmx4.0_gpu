@@ -72,7 +72,24 @@ def main():
             sample = input_text(True, "off", 10).replace("System.Name H2O", f"System.Name {name}")
             (ordinary / f"{name}.dat").write_text(sample.replace("CDDF.start on", "CDDF.start off"))
         invoke("-maketest", count=2)
+        previous = folder / "alpha.out"
+        saved = previous.read_bytes()
+        blocked = folder / "alpha.out.tmp"
+        blocked.mkdir()
+        invoke("-runtest", error="OpenMX calculation log:")
+        if previous.read_bytes() != saved or not (folder / "alpha.DFTSCF").is_file():
+            raise ValueError("failed log merge consumed calculation data")
+        blocked.rmdir()
+        # The next calculation must not append to the failed run's log.
+        for fragment in folder.glob("alpha.*"):
+            if fragment.is_file():
+                fragment.unlink()
         invoke("-runtest", count=2)
+        for name in ("alpha", "zinc"):
+            output = (folder / f"{name}.out").read_text()
+            if (output.count("Elapsed.Time.") != 1 or output.count("*** In DFT ***") != 1 or
+                    (folder / f"{name}.CompTime").exists()):
+                raise ValueError(f"invalid timing table for {name}")
         rows = (folder / "runtest.result").read_text().splitlines()
         for row, name in zip(rows, ("alpha", "zinc")):
             if (f"{name}.dat" not in row or "diff Utot=" not in row or "diff Force=" not in row or

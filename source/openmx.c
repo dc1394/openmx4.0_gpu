@@ -267,7 +267,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
       if (myid == Host_ID) fprintf(stderr,"The number of MPI processes for runtest is limited to 64.\n");
       result = EXIT_FAILURE;
     } else {
-      result = Runtest(argc,argv,core,mpi_comm_level1,myid,numprocs);
+      result = Runtest(argc,argv,core,mpi_comm_level1,myid);
     }
     openmx_core_finish(core);
     MPI_Finalize();
@@ -347,15 +347,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
     return status;
   }
 
-  /*******************************************************
-   allocation of CompTime and show the greeting message 
-  *******************************************************/
-
-  CompTime = (double**)malloc(sizeof(double*)*numprocs); 
-  for (i=0; i<numprocs; i++){
-    CompTime[i] = (double*)malloc(sizeof(double)*30); 
-    for (j=0; j<30; j++) CompTime[i][j] = 0.0;
-  }
+  OpenMXTimings timings = {{0}};
 
   if (myid==Host_ID){  
     printf("\n*******************************************************\n"); 
@@ -379,8 +371,8 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
 
   init_alloc_first();
 
-  CompTime[myid][1] = readfile(argv,core);
-  if (CompTime[myid][1]<0) {
+  timings.seconds[OPENMX_TIME_READ] = readfile(argv,core);
+  if (timings.seconds[OPENMX_TIME_READ]<0) {
     if (myid==Host_ID) fprintf(stderr,"Failed to read input file %s.\n",argv[1]);
     openmx_core_finish(core);
     MPI_Finalize();
@@ -477,12 +469,12 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
   if (ForceConsistency_flag==1){
 
     Check_Force(argv,core);
-    CompTime[myid][20] = OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
-    Merge_LogFile(argv[1]);
+    OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
+    const int status = Merge_LogFile(argv[1],NULL);
     Free_Arrays_with_context(0,core);
     openmx_core_finish(core);
     MPI_Finalize();
-    return 0;
+    return status;
   }
 
   /* check "-stresstest2" mode */
@@ -515,12 +507,12 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
 
   if (StressConsistency_flag==1){
     Check_Stress(argv,core);
-    CompTime[myid][20] = OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
-    Merge_LogFile(argv[1]);
+    OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
+    const int status = Merge_LogFile(argv[1],NULL);
     Free_Arrays_with_context(0,core);
     openmx_core_finish(core);
     MPI_Finalize();
-    return 0;
+    return status;
   }
 
   /****************************************************
@@ -536,11 +528,11 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
     DFTD_init(core,MD_iter);
 
     if (MD_switch==12)
-      CompTime[myid][2] += truncation(1,1,core);  /* EvsLC */
+      timings.seconds[OPENMX_TIME_TRUNCATION] += truncation(1,1,core);  /* EvsLC */
     else if (MD_cellopt_flag==1)
-      CompTime[myid][2] += truncation(1,1,core);  /* cell optimization */
+      timings.seconds[OPENMX_TIME_TRUNCATION] += truncation(1,1,core);  /* cell optimization */
     else{ 
-      CompTime[myid][2] += truncation(MD_iter,1,core);
+      timings.seconds[OPENMX_TIME_TRUNCATION] += truncation(MD_iter,1,core);
     }
 
     if (ML_flag==1 && myid==Host_ID) Get_VSZ(MD_iter);
@@ -563,13 +555,13 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
       }
 
 #endif
-      CompTime[myid][3] += DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core);
+      timings.seconds[OPENMX_TIME_DFT] += DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core,&timings);
       const int step=MD_iter+dynamics->previous_steps;
       iterout(dynamics,thermo,step,dynamics->time_step_fs*(step-1),filepath,filename);
 
       /* MD or geometry optimization */
 
-      if (ML_flag==0) CompTime[myid][4] += MD_pac(core, MD_iter,argv[1]);
+      if (ML_flag==0) timings.seconds[OPENMX_TIME_MD] += MD_pac(core, MD_iter,argv[1]);
     }
     else{
       dynamics->converged = 1;
@@ -658,7 +650,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
                   Making of output files
   ****************************************************/
 
-  CompTime[myid][20] = OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
+  timings.seconds[OPENMX_TIME_OUTPUT] = OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
 
   /****************************************************
     write connectivity, Hamiltonian, overlap, density
@@ -670,15 +662,8 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
   /* elapsed time */
 
   dtime(&TEtime);
-  CompTime[myid][0] = TEtime - TStime;
-  Output_CompTime();
-  for (i=0; i<numprocs; i++){
-    free(CompTime[i]);
-  }
-  free(CompTime);
-
-  /* merge log files */
-  Merge_LogFile(argv[1]);
+  timings.seconds[OPENMX_TIME_TOTAL] = TEtime - TStime;
+  const int log_status = Merge_LogFile(argv[1],&timings);
 
   /* free arrays for NEGF */
 
@@ -706,7 +691,9 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
 
   MPI_Barrier(MPI_COMM_WORLD1);
   if (myid==Host_ID){
-    printf("%s",output_status==EXIT_SUCCESS ? "\nThe calculation was normally finished.\n" : "\nHKS output failed.\n");fflush(stdout);
+    if (output_status!=EXIT_SUCCESS) printf("\nHKS output failed.\n");
+    else if (log_status==EXIT_SUCCESS) printf("\nThe calculation was normally finished.\n");
+    fflush(stdout);
   }
 
   /* shut down the ELPA library of gpusolver2 (no-op otherwise) */
@@ -715,5 +702,5 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
   openmx_core_finish(core);
 
   MPI_Finalize();
-  return output_status;
+  return output_status==EXIT_SUCCESS ? log_status : output_status;
 }

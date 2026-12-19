@@ -295,7 +295,7 @@ void Check_Stress(char *argv[], OpenMXCoreContext *core)
 
   MD_iter = 1;
   time1 = truncation(MD_iter,1,core);
-  time2 = DFT(MD_iter,0,core);
+  time2 = DFT(MD_iter,0,core,NULL);
 
   for (i=0; i<9; i++){
     Analytic_Stress[i] = Stress_Tensor[i];
@@ -372,7 +372,7 @@ void Check_Stress(char *argv[], OpenMXCoreContext *core)
 
     MD_iter = 2;
     time1 = truncation(MD_iter,1,core);
-    time2 = DFT(MD_iter,0,core);
+    time2 = DFT(MD_iter,0,core,NULL);
     Utot2 = thermo->total;
 
     /**********************
@@ -430,7 +430,7 @@ void Check_Stress(char *argv[], OpenMXCoreContext *core)
 
     MD_iter = 3;
     time1 = truncation(MD_iter,1,core);
-    time2 = DFT(MD_iter,0,core);
+    time2 = DFT(MD_iter,0,core,NULL);
     Utot3 = thermo->total;
 
     /**********************

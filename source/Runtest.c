@@ -29,11 +29,11 @@
 typedef struct {
   OpenMXCoreContext *core;
   MPI_Comm comm;
-  int rank, ranks, argc;
+  int rank, argc;
   char **argv;
 } ExampleDriver;
 
-static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid0,
+static int run_main_with_context(int argc, char *argv[], int myid0,
                                  OpenMXCoreContext *core, int generate);
 
 /* The host issues one [path length, generate] command for each calculation.
@@ -44,7 +44,7 @@ static int calculate(ExampleDriver *driver, char path[YOUSO10], const int comman
   MPI_Bcast(path,command[0],MPI_CHAR,Host_ID,driver->comm);
   char *option = driver->argv[1];
   driver->argv[1] = path;
-  int ok = run_main_with_context(driver->argc,driver->argv,driver->ranks,driver->rank,
+  int ok = run_main_with_context(driver->argc,driver->argv,driver->rank,
                                  driver->core,command[1]) == EXIT_SUCCESS;
   driver->argv[1] = option;
   MPI_Allreduce(MPI_IN_PLACE,&ok,1,MPI_INT,MPI_MIN,driver->comm);
@@ -63,9 +63,9 @@ static int run_example(void *user, const char *input, int generate)
   return calculate(driver,path,command);
 }
 
-int Runtest(int argc, char *argv[], OpenMXCoreContext *core, MPI_Comm comm, int rank, int ranks)
+int Runtest(int argc, char *argv[], OpenMXCoreContext *core, MPI_Comm comm, int rank)
 {
-  ExampleDriver driver = {core,comm,rank,ranks,argc,argv};
+  ExampleDriver driver = {core,comm,rank,argc,argv};
   int command[2];
   if (rank == Host_ID) {
     char error[1024];
@@ -88,7 +88,7 @@ int Runtest(int argc, char *argv[], OpenMXCoreContext *core, MPI_Comm comm, int 
   return command[1];
 }
 
-static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid0,
+static int run_main_with_context(int argc, char *argv[], int myid0,
                                  OpenMXCoreContext *core, int generate)
 {
   OpenMXLocalBasisViews local_basis_storage;
@@ -107,21 +107,7 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
 
   dtime(&TStime);
 
-  /* allocation of CompTime */
-  CompTime = calloc((size_t)numprocs0,sizeof(*CompTime));
-  int allocated = CompTime != NULL;
-  for (i=0; allocated && i<numprocs0; ++i) {
-    CompTime[i] = calloc(30,sizeof(**CompTime));
-    allocated = CompTime[i] != NULL;
-  }
-  MPI_Allreduce(MPI_IN_PLACE,&allocated,1,MPI_INT,MPI_MIN,mpi_comm_level1);
-  if (!allocated) {
-    if (CompTime) for (i=0; i<numprocs0; ++i) free(CompTime[i]);
-    free(CompTime);
-    CompTime = NULL;
-    if (myid0 == Host_ID) fprintf(stderr,"Cannot allocate example timers.\n");
-    return EXIT_FAILURE;
-  }
+  OpenMXTimings timings = {{0}};
 
   if (myid0==Host_ID){  
     printf("\n*******************************************************\n"); 
@@ -144,12 +130,9 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
   ****************************************************/
 
   init_alloc_first();
-  CompTime[myid0][1] = readfile(argv,core);
-  if (CompTime[myid0][1]<0) {
+  timings.seconds[OPENMX_TIME_READ] = readfile(argv,core);
+  if (timings.seconds[OPENMX_TIME_READ]<0) {
     if (myid0==Host_ID) fprintf(stderr,"Failed to read input file %s.\n",argv[1]);
-    for (i=0; i<numprocs0; ++i) free(CompTime[i]);
-    free(CompTime);
-    CompTime = NULL;
     return EXIT_FAILURE;
   }
   const OpenMXAtomicViews atomic_views=OpenMX_AtomicTables(core);
@@ -204,7 +187,7 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
        before truncation/DFT, including every system in the test suite. */
     DFTD_init(core,MD_iter);
 
-    CompTime[myid0][2] += truncation(MD_iter,1,core);
+    timings.seconds[OPENMX_TIME_TRUNCATION] += truncation(MD_iter,1,core);
 
     if (ML_flag==1 && myid0==Host_ID) Get_VSZ(MD_iter);  
 
@@ -215,13 +198,13 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
       /* output: TRAN_region[], TRAN_grid_bound */
     }
 
-    CompTime[myid0][3] += DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core);
+    timings.seconds[OPENMX_TIME_DFT] += DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core,&timings);
     if (myid0==Host_ID) {
       const int step=MD_iter+dynamics->previous_steps;
       iterout(dynamics,thermo,step,dynamics->time_step_fs*step,filepath,filename);
     }
 
-    if (ML_flag==0) CompTime[myid0][4] += MD_pac(core,MD_iter,generate ? argv[1] : NULL);
+    if (ML_flag==0) timings.seconds[OPENMX_TIME_MD] += MD_pac(core,MD_iter,generate ? argv[1] : NULL);
 
   } while (openmx_core_next_iteration(&MD_iter,dynamics->previous_steps,
                                        &dynamics->optimization,dynamics->converged));
@@ -285,7 +268,7 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
                   Making of output files
   ****************************************************/
 
-  CompTime[myid0][20] = OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
+  timings.seconds[OPENMX_TIME_OUTPUT] = OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
 
   /****************************************************
     write connectivity, Hamiltonian, overlap, density
@@ -297,17 +280,8 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
   /* elapsed time */
 
   dtime(&TEtime);
-  CompTime[myid0][0] = TEtime - TStime;
-  Output_CompTime();
-  for (i=0; i<numprocs0; i++){
-    free(CompTime[i]);
-  }
-  free(CompTime);
-  CompTime = NULL;
-
-  /* merge log files */
-
-  Merge_LogFile(argv[1]);
+  timings.seconds[OPENMX_TIME_TOTAL] = TEtime - TStime;
+  const int log_status = Merge_LogFile(argv[1],&timings);
 
   /* free arrays for NEGF */
 
@@ -328,14 +302,15 @@ static int run_main_with_context(int argc, char *argv[], int numprocs0, int myid
 
   MPI_Barrier(mpi_comm_level1);
   if (myid0==Host_ID){
-    printf("%s",output_status==EXIT_SUCCESS ? "\nThe calculation was normally finished.\n" : "\nHKS output failed.\n");
+    if (output_status!=EXIT_SUCCESS) printf("\nHKS output failed.\n");
+    else if (log_status==EXIT_SUCCESS) printf("\nThe calculation was normally finished.\n");
   }
 
 #ifdef LEAK_DETECT
   leak_detect_check();
 #endif
 
-  return output_status;
+  return output_status==EXIT_SUCCESS ? log_status : output_status;
 }
 
 

@@ -76,17 +76,7 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
   const int is_neb=neb_check(argv);
   if (is_neb!=0) return is_neb<0 ? EXIT_FAILURE : neb(argc,argv,core);
 
-  /*******************************************************
-   allocation of CompTime and show the greeting message 
-  *******************************************************/
-
-  CompTime = (double**)calloc((size_t)numprocs,sizeof(*CompTime));
-  i=0;
-  if (CompTime) for (;i<numprocs;i++) {
-    CompTime[i]=(double*)calloc(30,sizeof(double));
-    if (!CompTime[i]) break;
-  }
-  if (!openmx_all_ok(mpi_commWD,i==numprocs)) goto failed;
+  OpenMXTimings timings = {{0}};
 
   if (myid==Host_ID){  
     printf("\n*******************************************************\n"); 
@@ -115,12 +105,9 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
      inputs. This context owns PAO/VPS, reciprocal tables and VNA matrices;
      its host radial mode never owns a Kokkos runtime. It survives matrix
      topology rebuilds and is destroyed after calculation array teardown. */
-  CompTime[myid][1] = readfile(argv,core);
-  if (CompTime[myid][1]<0) {
+  timings.seconds[OPENMX_TIME_READ] = readfile(argv,core);
+  if (timings.seconds[OPENMX_TIME_READ]<0) {
     if (myid==Host_ID) fprintf(stderr,"Failed to read input file %s.\n",argv[1]);
-    for (i=0; i<numprocs; ++i) free(CompTime[i]);
-    free(CompTime);
-    CompTime=NULL;
     return EXIT_FAILURE;
   }
   const OpenMXAtomicViews atomic_views=OpenMX_AtomicTables(core);
@@ -148,7 +135,7 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
   if (!ready) fprintf(stderr,"OpenMX API: %s\n",error);
   if (!openmx_all_ok(mpi_commWD,ready)) {
     Free_Arrays_with_context(0,core);
-    goto failed;
+    return EXIT_FAILURE;
   }
 
   /****************************************************
@@ -164,11 +151,11 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
     DFTD_init(core,MD_iter);
 
     if (MD_switch==12)
-      CompTime[myid][2] += truncation(1,1,core);  /* EvsLC */
+      timings.seconds[OPENMX_TIME_TRUNCATION] += truncation(1,1,core);  /* EvsLC */
     else if (MD_cellopt_flag==1)
-      CompTime[myid][2] += truncation(1,1,core);  /* cell optimization */
+      timings.seconds[OPENMX_TIME_TRUNCATION] += truncation(1,1,core);  /* cell optimization */
     else{ 
-      CompTime[myid][2] += truncation(MD_iter,1,core);
+      timings.seconds[OPENMX_TIME_TRUNCATION] += truncation(MD_iter,1,core);
     }
 
     if (ML_flag==1 && myid==Host_ID) Get_VSZ(MD_iter);
@@ -182,13 +169,13 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
 
     if (Solver!=4 || TRAN_SCF_skip==0){
 
-      CompTime[myid][3] += DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core);
+      timings.seconds[OPENMX_TIME_DFT] += DFT(MD_iter,(MD_iter-1)%orbitalOpt_per_MDIter+1,core,&timings);
       const int step=MD_iter+dynamics->previous_steps;
       iterout(dynamics,thermo,step,dynamics->time_step_fs*(step-1),filepath,filename);
 
       /* MD or geometry optimization */
 
-      if (ML_flag==0) CompTime[myid][4] += MD_pac(core, MD_iter,argv[1]);
+      if (ML_flag==0) timings.seconds[OPENMX_TIME_MD] += MD_pac(core, MD_iter,argv[1]);
     }
     else{
       dynamics->converged = 1;
@@ -277,7 +264,7 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
                   Making of output files
   ****************************************************/
 
-  CompTime[myid][20] = OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
+  timings.seconds[OPENMX_TIME_OUTPUT] = OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
 
   /****************************************************
     write connectivity, Hamiltonian, overlap, density
@@ -289,16 +276,8 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
   /* elapsed time */
 
   dtime(&TEtime);
-  CompTime[myid][0] = TEtime - TStime;
-  Output_CompTime();
-  for (i=0; i<numprocs; i++){
-    free(CompTime[i]);
-  }
-  free(CompTime);
-  CompTime=NULL;
-
-  /* merge log files */
-  Merge_LogFile(argv[1]);
+  timings.seconds[OPENMX_TIME_TOTAL] = TEtime - TStime;
+  const int log_status = Merge_LogFile(argv[1],&timings);
 
   /* free arrays for NEGF */
 
@@ -319,16 +298,12 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
 
   MPI_Barrier(MPI_COMM_WORLD1);
   if (myid==Host_ID){
-    printf("%s",output_status==EXIT_SUCCESS ? "\nThe calculation was normally finished.\n" : "\nHKS output failed.\n");fflush(stdout);
+    if (output_status!=EXIT_SUCCESS) printf("\nHKS output failed.\n");
+    else if (log_status==EXIT_SUCCESS) printf("\nThe calculation was normally finished.\n");
+    fflush(stdout);
   }
 
-  return output_status;
-
-failed:
-  if (CompTime) for (i=0;i<numprocs;i++) free(CompTime[i]);
-  free(CompTime);
-  CompTime=NULL;
-  return EXIT_FAILURE;
+  return output_status==EXIT_SUCCESS ? log_status : output_status;
 }
 
 static int mpi_running(void)
