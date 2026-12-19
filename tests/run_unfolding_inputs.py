@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check collective rejection of bad reference cells and one-point unfolding."""
+"""Exercise collective setup, rank-local I/O errors and one-point unfolding."""
 import argparse
 import math
 import os
@@ -21,7 +21,7 @@ def check_case(command, folder, case):
         'scf.maxIter': 1, 'scf.energycutoff': 105, 'scf.eigen.lib': 'elpa2',
         'scf.restart': 'off', 'Unfolding.desired_totalnkpt': 14,
     })
-    if case == 'single':
+    if case in ('single', 'blocked', 'publish'):
         text = re.sub(r'Unfolding.Nkpoint\s+5.*?Unfolding.kpoint>',
                       'Unfolding.Nkpoint 1\n<Unfolding.kpoint\n G 0 0 0\nUnfolding.kpoint>',
                       text, flags=re.S)
@@ -32,6 +32,11 @@ def check_case(command, folder, case):
         text = re.sub(r'<Unfolding.ReferenceVectors\s.*?Unfolding.ReferenceVectors>',
                       f'<Unfolding.ReferenceVectors\n {edge} 0 0\n 0 5.74 0\n 0 0 5.74\nUnfolding.ReferenceVectors>',
                       text, flags=re.S)
+    if case in ('blocked', 'publish'):
+        previous = folder / 'probe.unfold_totup'
+        previous.write_text('previous good data\n')
+        obstacle = folder / ('probe.unfold_totup_1' if case == 'blocked' else 'probe.unfold_orbup')
+        obstacle.mkdir()
     (folder / 'input.dat').write_text(text)
     env = dict(os.environ, OPENMX_GPU='0', OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1',
                MKL_NUM_THREADS='1', BLIS_NUM_THREADS='1')
@@ -46,6 +51,13 @@ def check_case(command, folder, case):
             raise
     message = log.read_text()
     assert proc.returncode == 0 and 'The calculation was normally finished.' in message, message[-1200:]
+    if case in ('blocked', 'publish'):
+        prefix = 'Unfolding skipped:' if case == 'blocked' else 'Unfolding output failed:'
+        assert message.count(prefix) == 1 and obstacle.name in message, message[-1200:]
+        assert 'Unfolding calculations end' not in message
+        assert previous.read_text() == 'previous good data\n' and obstacle.is_dir()
+        assert set(folder.glob('probe.unfold_*')) == {previous, obstacle}
+        return
     if case != 'single':
         reason = 'Duplicate translation' if case == 'duplicate' else 'singular or non-finite'
         assert message.count('Unfolding skipped:') == 1 and reason in message, message[-1200:]
@@ -72,7 +84,7 @@ def main():
     args = parser.parse_args()
     command = shlex.split(args.launcher) + ['-np', '2', str(args.binary.resolve(strict=True)),
                                             'input.dat', '-nt', '1']
-    for case in ('duplicate', 'singular', 'single'):
+    for case in ('duplicate', 'singular', 'single', 'blocked', 'publish'):
         with tempfile.TemporaryDirectory(prefix='openmx-unfold-') as folder:
             check_case(command, Path(folder), case)
         print(f'Unfolding {case} passed on two ranks')

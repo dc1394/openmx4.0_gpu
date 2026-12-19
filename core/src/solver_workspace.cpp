@@ -12,6 +12,7 @@
 #include "openmx_core_angular_grid.h"
 #include "native_resources.hpp"
 #include "unfolding_plan.hpp"
+#include <openmx/io/unfolding_output.hpp>
 #include <array>
 #include <climits>
 #include <cstdio>
@@ -184,6 +185,7 @@ struct OpenMXSolverInvocation {
   std::unique_ptr<openmx::core::DispersionWorkspace> dispersion;
   std::unique_ptr<openmx::basis::LebedevRule> angular_grid;
   std::unique_ptr<openmx::core::UnfoldingPlan> unfolding;
+  std::unique_ptr<openmx::io::UnfoldingOutput> unfolding_output;
   NativeResourceGroups native_resources;
   explicit OpenMXSolverInvocation(int n):workers(n) {}
   Worker& worker(int n) {require(n>=0 && size_t(n)<workers.size(),"invalid solver worker ID");return workers[n];}
@@ -203,9 +205,45 @@ extern "C" int openmx_core_unfolding_prepare(OpenMXSolverInvocation* scope,
     OpenMXUnfoldingPlanView* out,char* error,size_t capacity) {
   return checked(error,capacity,[&] {
     require(scope && input && crystal && out,"missing unfolding scope, input, crystal or output");
+    require(!scope->unfolding_output,"cannot replace the plan during unfolding output");
     auto plan=std::make_unique<openmx::core::UnfoldingPlan>(*input,*crystal);
     *out=plan->view();
     scope->unfolding=std::move(plan);
+  });
+}
+extern "C" int openmx_core_unfolding_output_begin(OpenMXSolverInvocation* scope,const char* directory,
+    const char* name,int spin,int rank,int ranks,char* error,size_t capacity) {
+  return checked(error,capacity,[&] {
+    require(scope && scope->unfolding && !scope->unfolding_output,"missing plan or duplicate unfolding output");
+    scope->unfolding_output=std::make_unique<openmx::io::UnfoldingOutput>(
+        directory,name,spin,rank,ranks,scope->unfolding->view().orbital_count);
+  });
+}
+extern "C" void openmx_core_unfolding_output_rows(OpenMXSolverInvocation* scope,int channel,double distance,
+    const double* energies,size_t count,double mu,double total,const double* weights) {
+  if (!scope || !scope->unfolding_output) return;
+  const auto n=static_cast<size_t>(scope->unfolding->view().orbital_count);
+  if (!energies || !weights || count>2*n) {
+    scope->unfolding_output->write(-1,distance,{},mu,total,{});
+    return;
+  }
+  scope->unfolding_output->write(channel,distance,{energies,count},mu,total,{weights,n});
+}
+extern "C" int openmx_core_unfolding_output_close(OpenMXSolverInvocation* scope,char* error,size_t capacity) {
+  return checked(error,capacity,[&] {
+    require(scope && scope->unfolding_output,"missing unfolding output");
+    scope->unfolding_output->close();
+  });
+}
+extern "C" int openmx_core_unfolding_output_publish(OpenMXSolverInvocation* scope,const OpenMXIoUnfolding* settings,
+    const OpenMXIoUnfoldingOrbital* orbitals,int count,char* error,size_t capacity) {
+  return checked(error,capacity,[&] {
+    require(scope && scope->unfolding_output && settings && orbitals,"missing unfolding output or metadata");
+    const auto plan=scope->unfolding->view();
+    require(count==plan.orbital_count,"inconsistent number of unfolding orbitals");
+    scope->unfolding_output->publish({plan.origin,{orbitals,static_cast<size_t>(count)},
+        {plan.points,static_cast<size_t>(plan.point_count)},{plan.segments,static_cast<size_t>(plan.segment_count)},
+        settings->lower_bound,settings->upper_bound});
   });
 }
 extern "C" int openmx_core_dispersion_prepare(OpenMXSolverInvocation* scope,

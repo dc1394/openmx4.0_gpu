@@ -19,8 +19,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include <time.h>
-#include <unistd.h>
 #include "openmx_common.h"
 #include "openmx_core_unfolding_plan.h"
 #include "openmx_solver_workspace.h"
@@ -29,10 +27,6 @@
 #include "openmx_unfolding_weights.h"
 #include "mpi.h"
 #include <omp.h>
-
-static void Merge_unfolding_output(const char* file_EV, int digit, int numprocs);
-static void generate_gnuplot_example(const OpenMXIoUnfolding *settings,
-                                     const OpenMXUnfoldingPlanView *plan, int SpinP_switch);
 
 static double dot(const double* v1,const double* v2) {
   double dotsum=0.;
@@ -117,20 +111,15 @@ static void project_unfolded_group(const UnfoldingProjection *p, const double K[
 }
 
 /* Keep the energy, multiplicity and MPI file order of the selected bands. */
-static void write_unfolded_group(FILE *total_file, FILE *orbital_file, double distance,
+static void write_unfolded_group(OpenMXSolverInvocation *owner, int channel, double distance,
                                  const double *e, double mu, OpenMXUnfoldRows rows,
-                                 OpenMXUnfoldRows group, double total, int orbitals,
-                                 const double *weights)
+                                 OpenMXUnfoldRows group, double total, const double *weights)
 {
   const int first = group.first > rows.first ? group.first : rows.first;
   const int last = group.last < rows.last ? group.last : rows.last;
-  for (int i = first; i <= last; ++i) {
-    const double energy = (e[i] - mu) * eV2Hartree;
-    fprintf(total_file, "%f %f %10.7f\n", distance, energy, total);
-    fprintf(orbital_file, "%f %f ", distance, energy);
-    for (int j = 0; j < orbitals; ++j) fprintf(orbital_file, "%e ", weights[j]);
-    fprintf(orbital_file, "\n");
-  }
+  if (first <= last)
+    openmx_core_unfolding_output_rows(owner, channel, distance, e+first,
+                                      (size_t)(last-first+1), mu, total, weights);
 }
 
 /* The one-based matrices are flat C++ tensors. Only the legacy eigensolvers
@@ -241,7 +230,6 @@ static void Unfolding_Bands_Col(OpenMXSolverInvocation *owner,
 
   const double unfold_lbound = input->settings.lower_bound;
   const double unfold_ubound = input->settings.upper_bound;
-  const double *unfold_origin = plan->origin;
   const double coe = plan->volume_ratio;
   const int totnkpts = plan->point_count;
   const int n = plan->orbital_count;
@@ -251,25 +239,17 @@ static void Unfolding_Bands_Col(OpenMXSolverInvocation *owner,
   int wanA,tnoA,wanB,tnoB;
   int GA_AN,Anum;
   int Rn,AN;
-  int mul,m,wan1,Gc_AN;
   int LB_AN,GB_AN,Bnum;
 
   double k1,k2,k3,sum,sumi;
   double EV_cut0;
   dcomplex Ctmp1,Ctmp2;
   double kRn,si,co;
-  char *Name_Angular[Supported_MaxL+1][2*(Supported_MaxL+1)+1];
-  char file_EV[YOUSO10];
-  FILE *fp_EV;
-  FILE *fp_EV1;
-  FILE *fp_EV2;
-  FILE *fp_EV3;
-  int numprocs,myid,digit,fd;
+  int numprocs,myid;
 
   /* MPI */
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
-  digit = (int)log10(numprocs) + 1;
 
   const UnfoldingRows scalar = unfolding_rows(owner, "unfold:scalar", n, numprocs);
   const int *is1 = scalar.first, *ie1 = scalar.last;
@@ -291,178 +271,6 @@ static void Unfolding_Bands_Col(OpenMXSolverInvocation *owner,
   };
   int Nthrds = omp_get_max_threads();
   double *tmp_weight = OpenMX_Solver_OverwriteView(owner, "unfold:weights", Nthrds, n).values;
-
-  Name_Angular[0][0] = "s          ";
-  Name_Angular[1][0] = "px         ";
-  Name_Angular[1][1] = "py         ";
-  Name_Angular[1][2] = "pz         ";
-  Name_Angular[2][0] = "d3z^2-r^2  ";
-  Name_Angular[2][1] = "dx^2-y^2   ";
-  Name_Angular[2][2] = "dxy        ";
-  Name_Angular[2][3] = "dxz        ";
-  Name_Angular[2][4] = "dyz        ";
-  Name_Angular[3][0] = "f5z^2-3r^2 ";
-  Name_Angular[3][1] = "f5xz^2-xr^2";
-  Name_Angular[3][2] = "f5yz^2-yr^2";
-  Name_Angular[3][3] = "fzx^2-zy^2 ";
-  Name_Angular[3][4] = "fxyz       ";
-  Name_Angular[3][5] = "fx^3-3*xy^2";
-  Name_Angular[3][6] = "f3yx^2-y^3 ";
-  Name_Angular[4][0] = "g1         ";
-  Name_Angular[4][1] = "g2         ";
-  Name_Angular[4][2] = "g3         ";
-  Name_Angular[4][3] = "g4         ";
-  Name_Angular[4][4] = "g5         ";
-  Name_Angular[4][5] = "g6         ";
-  Name_Angular[4][6] = "g7         ";
-  Name_Angular[4][7] = "g8         ";
-  Name_Angular[4][8] = "g9         ";
-
-  if (myid==Host_ID){
-    strcpy(file_EV,".EV");
-    fnjoint(filepath,filename,file_EV);
-    if ((fp_EV = fopen(file_EV,"a")) != NULL){
-      fprintf(fp_EV,"\n");
-      fprintf(fp_EV,"***********************************************************\n");
-      fprintf(fp_EV,"***********************************************************\n");
-      fprintf(fp_EV,"          Unfolding calculation for band structure         \n");
-      fprintf(fp_EV,"***********************************************************\n");
-      fprintf(fp_EV,"***********************************************************\n");
-      fprintf(fp_EV,"                                                                          \n");
-      fprintf(fp_EV," Origin of the Reference cell is set to (%f %f %f) (Bohr).\n\n",
-              unfold_origin[0],unfold_origin[1],unfold_origin[2]);
-      fprintf(fp_EV," Unfolded weights at specified k points are stored in System.Name.unfold_totup(dn).\n");
-      fprintf(fp_EV," Individual orbital weights are stored in System.Name.unfold_orbup(dn).\n");
-      fprintf(fp_EV," The format is: k_dis(Bohr^{-1})  energy(eV)  weight.\n\n");
-      fprintf(fp_EV," The sequence for the orbital weights in System.Name.unfold_orbup(dn) is given below.\n\n");
-
-      i1 = 1;
-
-      for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
-        wan1 = WhatSpecies[Gc_AN];
-        for (l=0; l<=Supported_MaxL; l++){
-          for (mul=0; mul<Spe_Num_CBasis[wan1][l]; mul++){
-            for (m=0; m<(2*l+1); m++){
-              fprintf(fp_EV,"  %4d ",i1);
-              if (l==0 && mul==0 && m==0)
-                fprintf(fp_EV,"%4d %3s %d %s",
-                        Gc_AN,SpeName[wan1],mul,Name_Angular[l][m]);
-              else
-                fprintf(fp_EV,"         %d %s",
-                        mul,Name_Angular[l][m]);
-              fprintf(fp_EV,"\n");
-              i1++;
-            }
-          }
-        }
-      }
-
-      fprintf(fp_EV,"\n"); 
-      fprintf(fp_EV,"\n  The total number of calculated k points is %i.\n",totnkpts);
-      fprintf(fp_EV,"  The number of calculated k points on each path is \n");
- 
-      fprintf(fp_EV,"  For each path: ("); 
-      for (i=0; i<plan->segment_count; ++i){
-        fprintf(fp_EV," %i",plan->segments[i].count);
-      }
-      fprintf(fp_EV," )\n\n");
-
-      fprintf(fp_EV,"                 ka         kb         kc\n");
-      fflush(stdout);
-
-      for (kloop=0; kloop<totnkpts; ++kloop){
-        const OpenMXUnfoldingPoint *point = &plan->points[kloop];
-        fprintf(fp_EV,"  %3d/%3d   %10.6f %10.6f %10.6f\n",kloop+1,totnkpts,point->reference[0],point->reference[1],point->reference[2]);
-      }
-
-      fprintf(fp_EV,"\n");
-      fclose(fp_EV);
-
-    }
-    else{
-      printf("Failure of saving the EV file.\n");
-      fclose(fp_EV);
-    }
-  }
-
-  if (SpinP_switch==0) {
-
-    //strcpy(file_EV,".unfold_totup");
-    sprintf(file_EV,".unfold_totup_%0*i",digit,myid);
-    fnjoint(filepath,filename,file_EV);
-
-    fp_EV = fopen(file_EV,"w");
-    if (fp_EV == NULL) {
-      printf("Failure of saving the System.Name.unfold_totup file.\n");
-      fclose(fp_EV);
-    }
-
-    //strcpy(file_EV,".unfold_orbup");
-    sprintf(file_EV,".unfold_orbup_%0*i",digit,myid);
-    fnjoint(filepath,filename,file_EV);
-    fp_EV1 = fopen(file_EV,"w");
-
-    if (fp_EV1 == NULL) {
-      printf("Failure of saving the System.Name.unfold_orbup file.\n");
-      fclose(fp_EV1);
-    }
-
-  } 
-  else if (SpinP_switch==1) {
-    //strcpy(file_EV,".unfold_totup");
-    sprintf(file_EV,".unfold_totup_%0*i",digit,myid);
-    fnjoint(filepath,filename,file_EV);
-    fp_EV = fopen(file_EV,"w");
-    if (fp_EV == NULL) {
-      printf("Failure of saving the System.Name.unfold_totup file.\n");
-      fclose(fp_EV);
-    }
-    //strcpy(file_EV,".unfold_orbup");
-    sprintf(file_EV,".unfold_orbup_%0*i",digit,myid);
-    fnjoint(filepath,filename,file_EV);
-    fp_EV1 = fopen(file_EV,"w");
-    if (fp_EV1 == NULL) {
-      printf("Failure of saving the System.Name.unfold_orbup file.\n");
-      fclose(fp_EV1);
-    }
-    //strcpy(file_EV,".unfold_totdn");
-    sprintf(file_EV,".unfold_totdn_%0*i",digit,myid);
-    fnjoint(filepath,filename,file_EV);
-    fp_EV2 = fopen(file_EV,"w");
-    if (fp_EV2 == NULL) {
-      printf("Failure of saving the System.Name.unfold_totdn file.\n");
-      fclose(fp_EV2);
-    }
-    //strcpy(file_EV,".unfold_orbdn");
-    sprintf(file_EV,".unfold_orbdn_%0*i",digit,myid);
-    fnjoint(filepath,filename,file_EV);
-    fp_EV3 = fopen(file_EV,"w");
-    if (fp_EV3 == NULL) {
-      printf("Failure of saving the System.Name.unfold_orbdn file.\n");
-      fclose(fp_EV3);
-    }
-  }
-
-  /* for gnuplot example */
-  if (myid==Host_ID){
-    generate_gnuplot_example(&input->settings,plan,SpinP_switch);
-  }
-  /* end gnuplot example */
-
-  /* for standard output */
-
-  if (myid==Host_ID && 0<level_stdout) {
-    printf(" The number of selected k points is %i.\n",totnkpts);
-
-    printf(" For each path: (");
-    for (i=0; i<plan->segment_count; ++i){
-      printf(" %i",plan->segments[i].count);
-    }
-    printf(" )\n\n");
-    printf("                 ka         kb         kc\n");
-  }
-
-  MPI_Barrier(mpi_comm_level1);
 
   for (kloop=0; kloop<totnkpts; ++kloop) {
       const OpenMXUnfoldingPoint *point = &plan->points[kloop];
@@ -788,76 +596,18 @@ static void Unfolding_Bands_Col(OpenMXSolverInvocation *owner,
           project_unfolded_group(&projection, K, C[spin], 0, group, Nthrds, tmp_weight);
           const double total = openmx_unfold_reduce(tmp_weight, Nthrds, n,
                                                     group.last - group.first + 1, coe);
-          write_unfolded_group(spin == 0 ? fp_EV : fp_EV2, spin == 0 ? fp_EV1 : fp_EV3,
-                               point->distance, EIGEN[spin], mu, rows, group, total,
-                               n, tmp_weight);
+          write_unfolded_group(owner, spin, point->distance, EIGEN[spin], mu, rows,
+                               group, total, tmp_weight);
         }
       }
 
   }  /* kloop */
-
-  if (fp_EV != NULL) {
-    fd = fileno(fp_EV); 
-    fsync(fd);
-    fclose(fp_EV);
-  }
-  if (fp_EV1 != NULL){
-    fd = fileno(fp_EV1); 
-    fsync(fd);
-    fclose(fp_EV1);
-  }
-  if ((SpinP_switch==1)&&(fp_EV2 != NULL)) {
-    fd = fileno(fp_EV2); 
-    fsync(fd);
-    fclose(fp_EV2);
-  }
-  if ((SpinP_switch==1)&&(fp_EV3 != NULL)) {
-    fd = fileno(fp_EV3); 
-    fsync(fd);
-    fclose(fp_EV3);
-  }
-
-  MPI_Barrier(mpi_comm_level1);
-
-  /* Merge output files */
-
-  if (myid==Host_ID){
-    if (SpinP_switch==0) {
-
-      sprintf(file_EV,".unfold_totup");
-      fnjoint(filepath,filename,file_EV);
-      Merge_unfolding_output(file_EV, digit, numprocs);
-
-      sprintf(file_EV,".unfold_orbup");
-      fnjoint(filepath,filename,file_EV);
-      Merge_unfolding_output(file_EV, digit, numprocs);
-
-    } 
-    else if (SpinP_switch==1) {
-      sprintf(file_EV,".unfold_totup");
-      fnjoint(filepath,filename,file_EV);
-      Merge_unfolding_output(file_EV, digit, numprocs);
-
-      sprintf(file_EV,".unfold_orbup");
-      fnjoint(filepath,filename,file_EV);
-      Merge_unfolding_output(file_EV, digit, numprocs);
-
-      sprintf(file_EV,".unfold_totdn");
-      fnjoint(filepath,filename,file_EV);
-      Merge_unfolding_output(file_EV, digit, numprocs);
-
-      sprintf(file_EV,".unfold_orbdn");
-      fnjoint(filepath,filename,file_EV);
-      Merge_unfolding_output(file_EV, digit, numprocs);
-    }
-  }
 }
 
 static void Unfolding_Bands_NonCol(OpenMXSolverInvocation *owner,
                                    const OpenMXUnfoldingInput *input,
                                    const OpenMXUnfoldingPlanView *plan,
                                    const OpenMXChemicalPotentials *chemical,
-                                   int SpinP_switch,
                                    double *****nh,
                                    double *****ImNL,
                                    double ****CntOLP)
@@ -865,33 +615,26 @@ static void Unfolding_Bands_NonCol(OpenMXSolverInvocation *owner,
 
   const double unfold_lbound = input->settings.lower_bound;
   const double unfold_ubound = input->settings.upper_bound;
-  const double *unfold_origin = plan->origin;
   const double coe = plan->volume_ratio;
   const int totnkpts = plan->point_count;
   const int n = plan->orbital_count, MaxN = 2*n;
-  int i,j,k,l,m,jj1,jj2;
+  int i,j,k,l,jj1,jj2;
   int i1,j1;
   int l1,l2,l3,kloop,AN,Rn;
   int wanA,tnoA,wanB,tnoB;
-  int GA_AN, wan1, Anum;
-  int mul,Gc_AN;
+  int GA_AN,Anum;
   int LB_AN,GB_AN,Bnum;
 
   double k1,k2,k3;
   dcomplex Ctmp1,Ctmp2;
   double kRn,si,co;
 
-  char *Name_Angular[Supported_MaxL+1][2*(Supported_MaxL+1)+1];
-  char file_EV[YOUSO10];
-  FILE *fp_EV;
-  FILE *fp_EV1;
-  int numprocs,myid,digit;
+  int numprocs,myid;
   int OMPID;
 
   /* MPI */
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
-  digit = (int)log10(numprocs) + 1;
 
   const UnfoldingRows scalar = unfolding_rows(owner, "unfold:scalar", n, numprocs);
   const int *is1 = scalar.first, *ie1 = scalar.last;
@@ -916,136 +659,6 @@ static void Unfolding_Bands_NonCol(OpenMXSolverInvocation *owner,
   };
   int Nthrds = omp_get_max_threads();
   double *tmp_weight = OpenMX_Solver_OverwriteView(owner, "unfold:weights", Nthrds, n).values;
-
-  Name_Angular[0][0] = "s          ";
-  Name_Angular[1][0] = "px         ";
-  Name_Angular[1][1] = "py         ";
-  Name_Angular[1][2] = "pz         ";
-  Name_Angular[2][0] = "d3z^2-r^2  ";
-  Name_Angular[2][1] = "dx^2-y^2   ";
-  Name_Angular[2][2] = "dxy        ";
-  Name_Angular[2][3] = "dxz        ";
-  Name_Angular[2][4] = "dyz        ";
-  Name_Angular[3][0] = "f5z^2-3r^2 ";
-  Name_Angular[3][1] = "f5xz^2-xr^2";
-  Name_Angular[3][2] = "f5yz^2-yr^2";
-  Name_Angular[3][3] = "fzx^2-zy^2 ";
-  Name_Angular[3][4] = "fxyz       ";
-  Name_Angular[3][5] = "fx^3-3*xy^2";
-  Name_Angular[3][6] = "f3yx^2-y^3 ";
-  Name_Angular[4][0] = "g1         ";
-  Name_Angular[4][1] = "g2         ";
-  Name_Angular[4][2] = "g3         ";
-  Name_Angular[4][3] = "g4         ";
-  Name_Angular[4][4] = "g5         ";
-  Name_Angular[4][5] = "g6         ";
-  Name_Angular[4][6] = "g7         ";
-  Name_Angular[4][7] = "g8         ";
-  Name_Angular[4][8] = "g9         ";
-
-  if (myid==Host_ID){
-    strcpy(file_EV,".EV");
-    fnjoint(filepath,filename,file_EV);
-    if ((fp_EV = fopen(file_EV,"a")) != NULL){
-      fprintf(fp_EV,"\n");
-      fprintf(fp_EV,"***********************************************************\n");
-      fprintf(fp_EV,"***********************************************************\n");
-      fprintf(fp_EV,"          Unfolding calculation for band structure         \n");
-      fprintf(fp_EV,"***********************************************************\n");
-      fprintf(fp_EV,"***********************************************************\n");
-      fprintf(fp_EV,"                                                                          \n");
-      fprintf(fp_EV," Origin of the Reference cell is set to (%f %f %f) (Bohr).\n\n",
-              unfold_origin[0],unfold_origin[1],unfold_origin[2]);
-      fprintf(fp_EV," Unfolded weights at specified k points are stored in System.Name.unfold_totup(dn).\n");
-      fprintf(fp_EV," Individual orbital weights are stored in System.Name.unfold_orbup(dn).\n");
-      fprintf(fp_EV," The format is: k_dis(Bohr^{-1})  energy(eV)  weight.\n\n");
-      fprintf(fp_EV," The sequence for the orbital weights in System.Name.unfold_orbup(dn) is given below.\n\n");
-      fflush(stdout);
-
-      i1 = 1;
-
-      for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
-        wan1 = WhatSpecies[Gc_AN];
-        for (l=0; l<=Supported_MaxL; l++){
-          for (mul=0; mul<Spe_Num_CBasis[wan1][l]; mul++){
-            for (m=0; m<(2*l+1); m++){
-              fprintf(fp_EV,"  %4d ",i1);
-              if (l==0 && mul==0 && m==0)
-                fprintf(fp_EV,"%4d %3s %d %s",
-                        Gc_AN,SpeName[wan1],mul,Name_Angular[l][m]);
-              else
-                fprintf(fp_EV,"         %d %s",
-                        mul,Name_Angular[l][m]);
-              fprintf(fp_EV,"\n");
-              i1++;
-            }
-          }
-        }
-      }
-      fflush(stdout);
-  
-      fprintf(fp_EV,"\n"); 
-      fprintf(fp_EV,"\n  The total number of calculated k points is %i.\n",totnkpts);
-      fprintf(fp_EV,"  The number of calculated k points on each path is \n");
-
-      fprintf(fp_EV,"  For each path: ("); 
-      for (i=0; i<plan->segment_count; ++i){
-        fprintf(fp_EV," %i",plan->segments[i].count);
-      }
-      fprintf(fp_EV," )\n\n");
-
-      fprintf(fp_EV,"                 ka         kb         kc\n");
-      fflush(stdout);
-
-      for (kloop=0; kloop<totnkpts; ++kloop){
-        const OpenMXUnfoldingPoint *point = &plan->points[kloop];
-        fprintf(fp_EV,"  %3d/%3d   %10.6f %10.6f %10.6f\n",kloop+1,totnkpts,point->reference[0],point->reference[1],point->reference[2]);
-      }
-
-      fprintf(fp_EV,"\n");
-      fclose(fp_EV);
-    }
-    else{
-      printf("Failure of saving the EV file.\n");
-      fclose(fp_EV);
-    }
-  }
-
-  //strcpy(file_EV,".unfold_tot");
-  sprintf(file_EV,".unfold_tot_%0*i",digit,myid);
-  fnjoint(filepath,filename,file_EV);
-  fp_EV = fopen(file_EV,"w");
-  if (fp_EV == NULL) {
-    printf("Failure of saving the System.Name.unfold_totup file.\n");
-    fclose(fp_EV);
-  }
-  //strcpy(file_EV,".unfold_orb");
-  sprintf(file_EV,".unfold_orb_%0*i",digit,myid);
-  fnjoint(filepath,filename,file_EV);
-  fp_EV1 = fopen(file_EV,"w");
-  if (fp_EV1 == NULL) {
-    printf("Failure of saving the System.Name.unfold_orbup file.\n");
-    fclose(fp_EV1);
-  }
-
-  /* for gnuplot example */
-  if (myid==Host_ID){
-    generate_gnuplot_example(&input->settings,plan,SpinP_switch);
-  }
-  /* end gnuplot example */
-
-  /* for standard output */
-
-  if (myid==Host_ID && 0<level_stdout) {
-    printf(" The number of selected k points is %i.\n",totnkpts);
-
-    printf(" For each path: (");
-    for (i=0; i<plan->segment_count; ++i){
-      printf(" %i",plan->segments[i].count);
-    }
-    printf(" )\n\n");
-    printf("                 ka         kb         kc\n"); fflush(stdout);
-  }
 
   for (kloop=0; kloop<totnkpts; ++kloop) {
       const OpenMXUnfoldingPoint *point = &plan->points[kloop];
@@ -1438,31 +1051,12 @@ static void Unfolding_Bands_NonCol(OpenMXSolverInvocation *owner,
         project_unfolded_group(&projection, K, C, n, group, Nthrds, tmp_weight);
         const double total = openmx_unfold_reduce(tmp_weight, Nthrds, n,
                                                   group.last - group.first + 1, coe);
-        write_unfolded_group(fp_EV, fp_EV1, point->distance, EIGEN, mu, rows,
-                             group, total, n, tmp_weight);
+        write_unfolded_group(owner, 0, point->distance, EIGEN, mu, rows, group, total, tmp_weight);
       }
 
       MPI_Barrier(mpi_comm_level1);
 
   }  /* kloop */
-
-
-  if (fp_EV != NULL) fclose(fp_EV);
-  if (fp_EV1 != NULL) fclose(fp_EV1);
-
-  MPI_Barrier(mpi_comm_level1);
-
-  /* Merge output files */
-
-  if (myid==Host_ID){
-    sprintf(file_EV,".unfold_tot");
-    fnjoint(filepath,filename,file_EV);
-    Merge_unfolding_output(file_EV, digit, numprocs);
-
-    sprintf(file_EV,".unfold_orb");
-    fnjoint(filepath,filename,file_EV);
-    Merge_unfolding_output(file_EV, digit, numprocs);
-  }
 }
 
 
@@ -1472,6 +1066,20 @@ typedef struct {
   int spin;
   double *****nh, *****ImNL, ****CntOLP;
 } UnfoldingArguments;
+
+/* No rank enters the eigensolver or publishes results if another rank failed.
+   Relay one diagnostic, including failures local to a non-host rank. */
+static int unfolding_agree(MPI_Comm comm, int rank, int ranks, int host, int ok,
+                           char *error, int capacity)
+{
+  const int failure = ok ? ranks : rank;
+  int first_failure;
+  MPI_Allreduce(&failure, &first_failure, 1, MPI_INT, MPI_MIN, comm);
+  if (first_failure == ranks) return 1;
+  MPI_Bcast(error, capacity, MPI_CHAR, first_failure, comm);
+  if (rank == host) fprintf(stderr, "Unfolding skipped: %s\n", error);
+  return 0;
+}
 
 static int run_unfolding(OpenMXSolverInvocation *owner, void *opaque, double *result)
 {
@@ -1512,26 +1120,60 @@ static int run_unfolding(OpenMXSolverInvocation *owner, void *opaque, double *re
 
   OpenMXUnfoldingPlanView plan;
   char error[256] = {0};
-  const int ok = openmx_core_unfolding_prepare(owner, args->input, &crystal, &plan, error, sizeof(error));
-  /* No rank can enter the eigensolver if another rank skipped the unfolding.
-     Relay one diagnostic, including a failure local to a non-host rank. */
-  const int failure = ok ? ranks : rank;
-  int first_failure;
-  MPI_Allreduce(&failure, &first_failure, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
-  if (first_failure != ranks) {
-    MPI_Bcast(error, sizeof(error), MPI_CHAR, first_failure, mpi_comm_level1);
-    if (rank == Host_ID) fprintf(stderr, "Unfolding skipped: %s\n", error);
-    return 1;
-  }
+  int ok = openmx_core_unfolding_prepare(owner, args->input, &crystal, &plan, error, sizeof(error));
+  if (ok)
+    ok = openmx_core_unfolding_output_begin(owner, filepath, filename, args->spin, rank, ranks,
+                                            error, sizeof(error));
+  if (!unfolding_agree(mpi_comm_level1, rank, ranks, Host_ID, ok, error, sizeof(error))) return 1;
   if (rank == Host_ID && plan.near_boundary) {
     printf("Unfolding: atom near a reference-cell boundary at origin (%f %f %f). "
            "Check Unfolding.Referenceorigin.\n", plan.origin[0], plan.origin[1], plan.origin[2]);
   }
+  if (rank == Host_ID && level_stdout > 0) {
+    printf(" The number of selected k points is %i.\n", plan.point_count);
+    printf(" For each path: (");
+    for (int i = 0; i < plan.segment_count; ++i) printf(" %i", plan.segments[i].count);
+    printf(" )\n\n");
+    printf("                 ka         kb         kc\n");
+    fflush(stdout);
+  }
 
   if (args->spin == 3)
-    Unfolding_Bands_NonCol(owner, args->input, &plan, args->chemical, args->spin, args->nh, args->ImNL, args->CntOLP);
+    Unfolding_Bands_NonCol(owner, args->input, &plan, args->chemical, args->nh, args->ImNL, args->CntOLP);
   else
     Unfolding_Bands_Col(owner, args->input, &plan, args->chemical, args->spin, args->nh, args->CntOLP);
+
+  ok = openmx_core_unfolding_output_close(owner, error, sizeof(error));
+  if (!unfolding_agree(mpi_comm_level1, rank, ranks, Host_ID, ok, error, sizeof(error))) return 1;
+  if (rank == Host_ID) {
+    OpenMXIoUnfoldingOrbital *metadata = OpenMX_Solver_Bytes(owner, "unfold:orbitals",
+                                                           plan.orbital_count, sizeof(*metadata));
+    int count = 0;
+    for (int a = 1; a <= plan.atom_count && ok; ++a) {
+      const int species = WhatSpecies[a];
+      for (int l = 0; l <= Supported_MaxL && ok; ++l) {
+        const int radial = Spe_Num_CBasis[species][l];
+        if (radial < 0 || radial > (plan.orbital_count-count)/(2*l+1)) {
+          ok = 0;
+          break;
+        }
+        for (int r = 0; r < radial; ++r)
+          for (int m = 0; m <= 2*l; ++m)
+            metadata[count++] = (OpenMXIoUnfoldingOrbital){SpeName[species], a, l, r, m};
+      }
+    }
+    if (!ok || count != plan.orbital_count) {
+      ok = 0;
+      snprintf(error, sizeof(error), "inconsistent orbital count in unfolding report");
+    } else {
+      ok = openmx_core_unfolding_output_publish(owner, &args->input->settings, metadata, count,
+                                               error, sizeof(error));
+    }
+    if (!ok) fprintf(stderr, "Unfolding output failed: %s\n", error);
+  }
+  /* Every owner must keep its rank files until the host has finished reading. */
+  MPI_Bcast(&ok, 1, MPI_INT, Host_ID, mpi_comm_level1);
+  if (!ok) return 1;
   dtime(&end);
   if (rank == Host_ID) {
     printf("<Unfolding calculations end, time=%7.5f (s)>\n", end-start);
@@ -1551,104 +1193,3 @@ void Unfolding_Bands(const OpenMXUnfoldingInput *input,
   UnfoldingArguments args = {input, chemical, SpinP_switch, nh, ImNL, CntOLP};
   OpenMX_Solver_Run(run_unfolding, &args);
 }
-
-static void Merge_unfolding_output(const char* file_EV, const int digit, const int numprocs) {
-
-  char operate[500],operate1[500],operate2[500];
-  int ID,c;
-  FILE *fp1,*fp2;
-
-  /* check whether the file exists, and if it exists, remove it. */
-
-  sprintf(operate1,"%s",file_EV);
-  fp1 = fopen(operate1, "r");   
-
-  if (fp1!=NULL){
-    fclose(fp1); 
-    remove(operate1);
-  }
-
-  /* merge all the fraction files */
-
-  for (ID=0; ID<numprocs; ID++){
-
-    sprintf(operate1,"%s",file_EV);
-    fp1 = fopen(operate1, "a");   
-    fseek(fp1,0,SEEK_END);
-
-    sprintf(operate2,"%s_%0*i",file_EV,digit,ID);
-    fp2 = fopen(operate2,"r");
-
-    if (fp2!=NULL){
-      for (c=getc(fp2); c!=EOF; c=getc(fp2))  putc(c,fp1); 
-      fclose(fp2); 
-    }
-
-    fclose(fp1); 
-  }
-
-   /* remove all the fraction files */
-  for (ID=0; ID<numprocs; ID++){
-    sprintf(operate,"%s_%0*i",file_EV,digit,ID);
-    remove(operate);
-  }
-
-}
-
-static void generate_gnuplot_example(const OpenMXIoUnfolding *settings,
-                                     const OpenMXUnfoldingPlanView *plan, int SpinP_switch)
-{
-
-  char file_EV[YOUSO10];
-  FILE *fp_EV0;
-  const OpenMXUnfoldingSegment *segments = plan->segments;
-  const int last = plan->segment_count-1;
-
-  /* for gnuplot example */
-
-  strcpy(file_EV,".unfold_plotexample");
-  fnjoint(filepath,filename,file_EV);
-  fp_EV0 = fopen(file_EV,"w");
-  if (fp_EV0 == NULL) {
-    printf("Failure of saving the System.Name.unfold_plotexample file.\n");
-    return;
-  }
-
-  fprintf(fp_EV0,"set yrange [%f:%f]\n",settings->lower_bound*eV2Hartree,settings->upper_bound*eV2Hartree);
-  fprintf(fp_EV0,"set ylabel 'Energy (eV)'\n");
-
-  //printf("UnfoldBand_path_flag = %d\n",UnfoldBand_path_flag);fflush(stdout);
-
-  fprintf(fp_EV0,"set xtics('%s' %f", segments[0].first, segments[0].start);
-  for (int i = 0; i < last; ++i) {
-    if (strcmp(segments[i+1].first, segments[i].last) == 0)
-      fprintf(fp_EV0,",'%s' %f", segments[i].last, segments[i].end);
-    else
-      fprintf(fp_EV0,",'%s/%s' %f", segments[i+1].first, segments[i].last, segments[i].end);
-  }
-  if (plan->point_count > 1)
-    fprintf(fp_EV0,",'%s' %f", segments[last].last, segments[last].end);
-  fprintf(fp_EV0,")\n");
-  if (segments[last].end > 0.0)
-    fprintf(fp_EV0,"set xrange [0:%f]\n", segments[last].end);
-  else
-    fprintf(fp_EV0,"set xrange [-0.5:0.5]\n");
-  fprintf(fp_EV0,"set arrow nohead from 0,0 to %f,0\n", segments[last].end);
-  for (int i = 0; i < last; ++i) {
-    fprintf(fp_EV0,"set arrow nohead from ");
-    fprintf(fp_EV0,"%f,%f to %f,%f\n",segments[i].end,settings->lower_bound*eV2Hartree,
-            segments[i].end,settings->upper_bound*eV2Hartree);
-  }
-
-  fprintf(fp_EV0,"set style circle radius 0\n");
-  if (SpinP_switch==0 || SpinP_switch==1){
-    fprintf(fp_EV0,"plot '%s.unfold_totup' using 1:2:($3)*0.05 notitle with circles lc rgb 'red'\n",filename);
-  }
-  else if(SpinP_switch==3){
-    fprintf(fp_EV0,"plot '%s.unfold_tot' using 1:2:($3)*0.05 notitle with circles lc rgb 'red'\n",filename);
-  }
-
-  fclose(fp_EV0);
-
-}
-

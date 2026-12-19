@@ -2,6 +2,7 @@
 #define OPENMX_CORE_UNFOLDING_PLAN_H
 #include "openmx_core_solver_workspace.h"
 #include "openmx_core_unfolding.h"
+#include "../../modules/io/include/openmx/io/unfolding_output.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -18,14 +19,8 @@ typedef struct {
 } OpenMXUnfoldingCrystal;
 
 typedef struct { double v[3]; } OpenMXUnfoldingVector;
-typedef struct {
-  double reference[3], supercell[3], cartesian[3], distance;
-} OpenMXUnfoldingPoint;
-typedef struct {
-  int count;
-  double start, end;
-  char first[OPENMX_IO_UNFOLDING_LABEL_CAPACITY], last[OPENMX_IO_UNFOLDING_LABEL_CAPACITY];
-} OpenMXUnfoldingSegment;
+typedef OpenMXIoUnfoldingSample OpenMXUnfoldingPoint;
+typedef OpenMXIoUnfoldingInterval OpenMXUnfoldingSegment;
 
 /* All arrays are owned by the solver invocation, including the labels.
    The view expires on the next successful prepare or return from the solver.
@@ -48,6 +43,18 @@ typedef struct {
 int openmx_core_unfolding_prepare(OpenMXSolverInvocation *scope,
     const OpenMXUnfoldingInput *input, const OpenMXUnfoldingCrystal *crystal,
     OpenMXUnfoldingPlanView *output, char *error, size_t capacity);
+
+/* Begin after prepare. Output fragments belong to the invocation. All ranks
+   close their files before the host publishes, and remain in the solver until
+   publication has finished. Rows consume one group of eigenvalues in Hartree.
+   Write errors are deferred to close to keep the MPI loop collective. */
+int openmx_core_unfolding_output_begin(OpenMXSolverInvocation *scope, const char *directory,
+    const char *name, int spin, int rank, int ranks, char *error, size_t capacity);
+void openmx_core_unfolding_output_rows(OpenMXSolverInvocation *scope, int channel, double distance,
+    const double *energies, size_t count, double mu, double total, const double *weights);
+int openmx_core_unfolding_output_close(OpenMXSolverInvocation *scope, char *error, size_t capacity);
+int openmx_core_unfolding_output_publish(OpenMXSolverInvocation *scope, const OpenMXIoUnfolding *settings,
+    const OpenMXIoUnfoldingOrbital *orbitals, int count, char *error, size_t capacity);
 
 #ifdef __cplusplus
 }
