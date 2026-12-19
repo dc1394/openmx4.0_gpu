@@ -20,7 +20,7 @@ struct AllocationAbort:std::exception {};
 void MPI_Abort(int,int){throw AllocationAbort();}
 void allocation_abort(){throw AllocationAbort();}
 void check(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
-void PrintMemory(const char*,double,const char*){prints[log_kind]++;}
+static void record_bytes(OpenMXMemoryLog* log,const char*,size_t){if (!log) throw std::runtime_error("missing memory log");prints[log_kind]++;}
 int clock_calls=0;long clock_live=0;
 void MPI_Comm_size(int,int *size){*size=4;}
 void MPI_Comm_rank(int,int *rank){*rank=0;}
@@ -75,7 +75,9 @@ static void Eigen_lapack3(double* a,double* eigenvalues,int n,int){
 #include "openmx_mixing_lapack.h"
 
 #define abort allocation_abort
+#define openmx_memory_record record_bytes
 #include "mixing_v_workspace.inc"
+#undef openmx_memory_record
 #undef abort
 
 

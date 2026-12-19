@@ -18,14 +18,14 @@
 #include "mpi.h"
 
 
-static double DC_Dosout_Col(const OpenMXChemicalPotentials *chemical, double *****Hks, double ****OLP0);
-static double DC_Dosout_NonCol(const OpenMXChemicalPotentials *chemical, double *****Hks,
+static double DC_Dosout_Col(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical, double *****Hks, double ****OLP0);
+static double DC_Dosout_NonCol(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical, double *****Hks,
                                double *****ImNL,
                                double ****OLP0);
 
 
 
-double Divide_Conquer_Dosout(const OpenMXChemicalPotentials *chemical, double *****Hks,
+double Divide_Conquer_Dosout(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical, double *****Hks,
                              double *****ImNL,
                              double ****OLP0)
 {
@@ -36,7 +36,7 @@ double Divide_Conquer_Dosout(const OpenMXChemicalPotentials *chemical, double **
   ****************************************************/
 
   if ( (SpinP_switch==0 || SpinP_switch==1) && SO_switch==0 ){
-    time0 = DC_Dosout_Col(chemical, Hks,OLP0);
+    time0 = DC_Dosout_Col(memory_log, chemical, Hks,OLP0);
   }
 
   /****************************************************
@@ -54,7 +54,7 @@ double Divide_Conquer_Dosout(const OpenMXChemicalPotentials *chemical, double **
   ****************************************************/
 
   else if (SpinP_switch==3){
-    time0 = DC_Dosout_NonCol(chemical, Hks,ImNL,OLP0);
+    time0 = DC_Dosout_NonCol(memory_log, chemical, Hks,ImNL,OLP0);
   }
 
   return time0;
@@ -63,9 +63,9 @@ double Divide_Conquer_Dosout(const OpenMXChemicalPotentials *chemical, double **
 
 
 
-static double DC_Dosout_Col(const OpenMXChemicalPotentials *chemical, double *****Hks, double ****OLP0)
+static double DC_Dosout_Col(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical, double *****Hks, double ****OLP0)
 {
-  static int firsttime=1;
+  const int report_memory = openmx_memory_first(memory_log, __func__);
   int Mc_AN,Gc_AN,i,Gi,wan,wanA,wanB,Anum;
   int size1,size2,num,NUM,NUM1,n2,Cwan,Hwan;
   int ih,ig,ian,j,kl,jg,jan,Bnum,m,n,spin;
@@ -152,8 +152,8 @@ static double DC_Dosout_Col(const OpenMXChemicalPotentials *chemical, double ***
     }
   }
 
-  if (firsttime)
-  PrintMemory("Divide_Conquer_Dosout: EVal",sizeof(double)*m_size,NULL);
+  if (report_memory)
+  openmx_memory_record(memory_log, "Divide_Conquer_Dosout: EVal",sizeof(double)*m_size);
 
   if (2<=level_stdout){
     for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
@@ -222,8 +222,8 @@ static double DC_Dosout_Col(const OpenMXChemicalPotentials *chemical, double ***
   }
 
 
-  if (firsttime)
-  PrintMemory("Divide_Conquer_Dosout: Residues",sizeof(double)*m_size,NULL);
+  if (report_memory)
+  openmx_memory_record(memory_log, "Divide_Conquer_Dosout: Residues",sizeof(double)*m_size);
 
   /****************************************************
    MPI
@@ -1009,7 +1009,6 @@ static double DC_Dosout_Col(const OpenMXChemicalPotentials *chemical, double ***
   time0 = TEtime - TStime;
 
   /* for PrintMemory */
-  firsttime=0;
 
   return time0;
 }
@@ -1022,11 +1021,11 @@ static double DC_Dosout_Col(const OpenMXChemicalPotentials *chemical, double ***
 
 
 
-static double DC_Dosout_NonCol(const OpenMXChemicalPotentials *chemical, double *****Hks,
+static double DC_Dosout_NonCol(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical, double *****Hks,
                                double *****ImNL,
                                double ****OLP0)
 {
-  static int firsttime=1;
+  const int report_memory = openmx_memory_first(memory_log, __func__);
   int Mc_AN,Gc_AN,i,Gi,wan,wanA,wanB,Anum;
   int size1,size2,num,NUM,NUM1,n2,Cwan,Hwan;
   int ih,ig,ian,j,kl,jg,jan,Bnum,m,n,spin;
@@ -1114,8 +1113,8 @@ static double DC_Dosout_NonCol(const OpenMXChemicalPotentials *chemical, double 
     EVal[Mc_AN] = (double*)malloc(sizeof(double)*n2);
   }
 
-  if (firsttime)
-  PrintMemory("Divide_Conquer_Dosout: EVal",sizeof(double)*m_size,NULL);
+  if (report_memory)
+  openmx_memory_record(memory_log, "Divide_Conquer_Dosout: EVal",sizeof(double)*m_size);
 
   if (2<=level_stdout){
     for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
@@ -1183,8 +1182,8 @@ static double DC_Dosout_NonCol(const OpenMXChemicalPotentials *chemical, double 
   }
 
 
-  if (firsttime)
-  PrintMemory("Divide_Conquer_Dosout: Residues",sizeof(double)*m_size,NULL);
+  if (report_memory)
+  openmx_memory_record(memory_log, "Divide_Conquer_Dosout: Residues",sizeof(double)*m_size);
 
   /****************************************************
    MPI
@@ -2067,7 +2066,6 @@ static double DC_Dosout_NonCol(const OpenMXChemicalPotentials *chemical, double 
   time0 = TEtime - TStime;
 
   /* for PrintMemory */
-  firsttime=0;
 
   return time0;
 }

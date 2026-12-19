@@ -70,7 +70,8 @@ def main():
         ordinary.mkdir()
         for name in ("zinc", "alpha"):
             sample = input_text(True, "off", 10).replace("System.Name H2O", f"System.Name {name}")
-            (ordinary / f"{name}.dat").write_text(sample.replace("CDDF.start on", "CDDF.start off"))
+            (ordinary / f"{name}.dat").write_text(sample.replace("CDDF.start on", "CDDF.start off") +
+                                                   "memory.usage.fileout on\n")
         invoke("-maketest", count=2)
         previous = folder / "alpha.out"
         saved = previous.read_bytes()
@@ -90,6 +91,11 @@ def main():
             if (output.count("Elapsed.Time.") != 1 or output.count("*** In DFT ***") != 1 or
                     (folder / f"{name}.CompTime").exists()):
                 raise ValueError(f"invalid timing table for {name}")
+        for rank in range(2):
+            memory = [(folder / f"{name}.memory{rank}").read_bytes() for name in ("alpha", "zinc")]
+            if (memory[0] != memory[1] or memory[0].count(b"Memory: total ") != 1 or
+                    b"Memory: truncation:" not in memory[0] or b"Memory: Set_OLP_Kin:" not in memory[0]):
+                raise ValueError(f"memory accounting changed on repeated input at rank {rank}")
         rows = (folder / "runtest.result").read_text().splitlines()
         for row, name in zip(rows, ("alpha", "zinc")):
             if (f"{name}.dat" not in row or "diff Utot=" not in row or "diff Force=" not in row or
@@ -97,6 +103,29 @@ def main():
                 raise ValueError(f"unexpected test report {rows}")
         if len(rows) < 2 or "Total elapsed time" not in "\n".join(rows):
             raise ValueError(f"incomplete report {rows}")
+
+        # Only the non-host process loses its optional diagnostic. It must
+        # still participate in SCF, report failure and leave the previous
+        # comparison result in place.
+        blocked = folder / "alpha.memory1"
+        blocked.unlink()
+        blocked.mkdir()
+        previous.unlink()
+        invoke("-runtest", error="alpha.memory1")
+        if (not blocked.is_dir() or "Elapsed.Time." not in previous.read_text() or
+                (folder / "runtest.result").read_text().splitlines() != rows):
+            raise ValueError("a memory report failure lost the calculation or replaced a result")
+
+        # A spinor band solve packs the same workspace many times. Each
+        # component should contribute exactly once to the per-run total.
+        sample = re.sub(r"(?im)^CDDF\.start\s+on\b", "CDDF.start off", input_text(False, "NC", 10))
+        (folder / "Si2.dat").write_text(sample + "memory.usage.fileout on\n")
+        invoke("Si2.dat")
+        for rank in range(2):
+            memory = (folder / f"Si2.memory{rank}").read_text()
+            for item in ("My_NZeros", "My_Matomnum"):
+                if memory.count(f"Memory: Construct_Band_Ms: {item} ") != 1:
+                    raise ValueError(f"incorrect noncollinear band report for {item} at rank {rank}")
 
 
 if __name__ == "__main__":

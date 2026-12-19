@@ -106,7 +106,7 @@ void elpa_solve_evp_complex_2stage_double_impl_( int *n2, int *MaxN, dcomplex *H
                                                  int *na_rows2_2, int *nblk2, int *na_cols2, 
                                                  int *mpi_comm_rows_int, int *mpi_comm_cols_int, int *mpiworld );
 
-double Cluster_DFT_NonCol_DMmu(OpenMXChemicalPotentials *chemical,
+double Cluster_DFT_NonCol_DMmu(OpenMXMemoryLog *memory_log, OpenMXChemicalPotentials *chemical,
                    char *mode,
                    int SCF_iter,
                    int SpinP_switch,
@@ -135,7 +135,6 @@ double Cluster_DFT_NonCol_DMmu(OpenMXChemicalPotentials *chemical,
                    dcomplex *EVec1,
                    double *Work1)
 {
-  static int firsttime=1;
   int i,j,l,n,n2,n1,i1,i1s,j1,k1,l1;
   int ii1,jj1,jj2,ki,kj;
   int wan,HOMO0,HOMO1;
@@ -366,19 +365,18 @@ double Cluster_DFT_NonCol_DMmu(OpenMXChemicalPotentials *chemical,
 
   /* print memory size */
 
-  if (firsttime && memoryusage_fileout){
-    PrintMemory("Cluster_DFT_NonCol: is1",sizeof(int)*numprocs,NULL);
-    PrintMemory("Cluster_DFT_NonCol: ie1",sizeof(int)*numprocs,NULL);
-    PrintMemory("Cluster_DFT_NonCol: Num_Snd_EV",sizeof(int)*numprocs,NULL);
-    PrintMemory("Cluster_DFT_NonCol: Num_Ecv_EV",sizeof(int)*numprocs,NULL);
-    PrintMemory("Cluster_DFT_NonCol: index_Snd_i",sizeof(int)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Cluster_DFT_NonCol: index_Snd_j",sizeof(int)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Cluster_DFT_NonCol: index_Rcv_i",sizeof(int)*Max_Num_Rcv_EV,NULL);
-    PrintMemory("Cluster_DFT_NonCol: index_Rcv_j",sizeof(int)*Max_Num_Rcv_EV,NULL);
-    PrintMemory("Cluster_DFT_NonCol: EVec_Snd",sizeof(double)*Max_Num_Snd_EV*2,NULL);
-    PrintMemory("Cluster_DFT_NonCol: EVec_Rcv",sizeof(double)*Max_Num_Rcv_EV*2,NULL);
+  if (openmx_memory_first(memory_log, __func__)){
+    openmx_memory_record(memory_log, "Cluster_DFT_NonCol: is1",sizeof(int)*numprocs);
+    openmx_memory_record(memory_log, "Cluster_DFT_NonCol: ie1",sizeof(int)*numprocs);
+    openmx_memory_record(memory_log, "Cluster_DFT_NonCol: Num_Snd_EV",sizeof(int)*numprocs);
+    openmx_memory_record(memory_log, "Cluster_DFT_NonCol: Num_Ecv_EV",sizeof(int)*numprocs);
+    openmx_memory_record(memory_log, "Cluster_DFT_NonCol: index_Snd_i",sizeof(int)*Max_Num_Snd_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_NonCol: index_Snd_j",sizeof(int)*Max_Num_Snd_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_NonCol: index_Rcv_i",sizeof(int)*Max_Num_Rcv_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_NonCol: index_Rcv_j",sizeof(int)*Max_Num_Rcv_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_NonCol: EVec_Snd",sizeof(double)*Max_Num_Snd_EV*2);
+    openmx_memory_record(memory_log, "Cluster_DFT_NonCol: EVec_Rcv",sizeof(double)*Max_Num_Rcv_EV*2);
   }
-  firsttime=0;
 
   /* ***************************************************
             diagonalize the overlap matrix     

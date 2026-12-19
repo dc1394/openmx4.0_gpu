@@ -23,6 +23,7 @@
 #define  measure_time   0
 
 typedef struct {
+  OpenMXMemoryLog *memory_log;
   OpenMXChemicalPotentials *chemical;
   OpenMXBandEnergies *energies;
   OpenMXSpinSpiralOverlap *overlap;
@@ -34,7 +35,7 @@ typedef struct {
 
 static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *result);
 
-double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies *energies, int SCF_iter,
+double Band_DFT_NonCol_GB(OpenMXMemoryLog *memory_log, OpenMXChemicalPotentials *chemical, OpenMXBandEnergies *energies, int SCF_iter,
                        OpenMXSpinSpiralOverlap *overlap,
 		       int SpinP_switch,
 		       double *****nh,
@@ -44,7 +45,7 @@ double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies
 		       double *****EDM,
 		       double Eele0[2], double Eele1[2], const OpenMXElectronicViews *electronic)
 {
-  SpinSpiralInput input={chemical,energies,overlap,SCF_iter,
+  SpinSpiralInput input={memory_log,chemical,energies,overlap,SCF_iter,
                          SpinP_switch,nh,ImNL,CntOLP,CDM,EDM,Eele0,Eele1,electronic};
   return OpenMX_Solver_Run(SpinSpiral_Solve,&input);
 }
@@ -218,19 +219,19 @@ static int SpinSpiral_Solve(OpenMXSolverInvocation *scratch,void *input,double *
 
   if (overlap->report_memory) {
 
-    PrintMemory("Band_DFT: ko",sizeof(double)*n2,NULL);
-    PrintMemory("Band_DFT: koU",sizeof(double)*n2,NULL);
-    PrintMemory("Band_DFT: koL",sizeof(double)*n2,NULL);
-    PrintMemory("Band_DFT: H",sizeof(dcomplex)*n2*n2,NULL);
-    PrintMemory("Band_DFT: koSU",sizeof(double)*(n+1),NULL);
-    PrintMemory("Band_DFT: koSL",sizeof(double)*(n+1),NULL);
-    PrintMemory("Band_DFT: SU",sizeof(dcomplex)*(n+1)*(n+1),NULL);
-    PrintMemory("Band_DFT: SL",sizeof(dcomplex)*(n+1)*(n+1),NULL);
-    PrintMemory("Band_DFT: C",sizeof(dcomplex)*n2*n2,NULL);
+    openmx_memory_record(in->memory_log, "Band_DFT: ko",sizeof(double)*n2);
+    openmx_memory_record(in->memory_log, "Band_DFT: koU",sizeof(double)*n2);
+    openmx_memory_record(in->memory_log, "Band_DFT: koL",sizeof(double)*n2);
+    openmx_memory_record(in->memory_log, "Band_DFT: H",sizeof(dcomplex)*n2*n2);
+    openmx_memory_record(in->memory_log, "Band_DFT: koSU",sizeof(double)*(n+1));
+    openmx_memory_record(in->memory_log, "Band_DFT: koSL",sizeof(double)*(n+1));
+    openmx_memory_record(in->memory_log, "Band_DFT: SU",sizeof(dcomplex)*(n+1)*(n+1));
+    openmx_memory_record(in->memory_log, "Band_DFT: SL",sizeof(dcomplex)*(n+1)*(n+1));
+    openmx_memory_record(in->memory_log, "Band_DFT: C",sizeof(dcomplex)*n2*n2);
 
-    PrintMemory("Band_DFT: EIGEN",sizeof(double)*T_knum*n2,NULL);
-    PrintMemory("Band_DFT: k coordinates",sizeof(double)*3*T_knum,NULL);
-    PrintMemory("Band_DFT: k weights and roots",sizeof(int)*2*T_knum,NULL);
+    openmx_memory_record(in->memory_log, "Band_DFT: EIGEN",sizeof(double)*T_knum*n2);
+    openmx_memory_record(in->memory_log, "Band_DFT: k coordinates",sizeof(double)*3*T_knum);
+    openmx_memory_record(in->memory_log, "Band_DFT: k weights and roots",sizeof(int)*2*T_knum);
     overlap->report_memory=0;
   }
 

@@ -25,6 +25,21 @@ void openmx_core_destroy(OpenMXCoreContext *context);
 /* Release calculation storage and the owned Kokkos runtime before
    MPI_Finalize. Invalidates all borrowed views. Idempotent. */
 void openmx_core_finish(OpenMXCoreContext *context);
+/* A context owns one per-rank allocation report. Begin/finish require
+   quiescent users. Record is safe from worker threads. A null or disabled
+   log ignores records. Errors are held until finish (1 success, 0 failure)
+   so all ranks can complete the calculation before returning a status. */
+typedef struct OpenMXMemoryLog OpenMXMemoryLog;
+OpenMXMemoryLog *openmx_core_memory_log(OpenMXCoreContext *context);
+void openmx_memory_begin(OpenMXMemoryLog *log, int enabled,
+                         const char *directory, const char *name, int rank);
+int openmx_memory_enabled(const OpenMXMemoryLog *log);
+/* Claim a memory-only reporting section once per enabled calculation.
+   The name is copied. This guard must never control numerical work. */
+int openmx_memory_first(OpenMXMemoryLog *log, const char *section);
+void openmx_memory_record(OpenMXMemoryLog *log, const char *name, size_t bytes);
+int openmx_memory_finish(OpenMXMemoryLog *log, char *error, size_t capacity);
+
 int openmx_core_has_accelerator(void);
 /* Select the radial host kernel using an already resolved OPENMX_GRID_* mode.
    Applies to CPU requests and capacity recovery within this context. */

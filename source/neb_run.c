@@ -30,7 +30,7 @@ int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int inde
   int i,j,k,MD_iter; 
   int numprocs,myid;
   double TStime,TEtime;
-  char fileMemory[2*YOUSO10+32];
+  int memory_fileout = 0;
 
   mpi_comm_level1 = mpi_commWD;
   MPI_Comm_size(mpi_comm_level1,&numprocs);
@@ -55,7 +55,7 @@ int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int inde
   ****************************************************/
 
   init_alloc_first();
-  timings.seconds[OPENMX_TIME_READ] = readfile(argv,core);
+  timings.seconds[OPENMX_TIME_READ] = readfile(argv,core,&memory_fileout);
   if (timings.seconds[OPENMX_TIME_READ]<0) {
     if (myid==Host_ID) fprintf(stderr,"Failed to read input file %s.\n",argv[1]);
     return EXIT_FAILURE;
@@ -63,11 +63,7 @@ int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int inde
 
   MPI_Barrier(mpi_comm_level1);
 
-  /* initialize PrintMemory routine */
-
-  sprintf(fileMemory,"%s%s.memory%i",filepath,filename,myid);
-  PrintMemory(fileMemory,0,"init"); 
-  PrintMemory_Fix();
+  OpenMXMemoryLog *memory_log = PrintMemory_Begin(core,memory_fileout,filepath,filename,myid);
 
   /* initialize */
 
@@ -171,11 +167,7 @@ int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int inde
   dtime(&TEtime);
   timings.seconds[OPENMX_TIME_TOTAL] = TEtime - TStime;
 
-  const int log_status = Merge_LogFile(argv[1],&timings);
-
-  /* print memory */
-
-  PrintMemory("total",0,"sum");
+  const int log_status = Merge_LogFile(argv[1],&timings,memory_log);
 
   /* free arrays */
 

@@ -83,7 +83,7 @@ void Kerker_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState 
   Kerker_weight = OpenMX_Solver_OverwriteReal(scratch,"rhok-Kerker_Mixing_Rhok_Normal-weight",My_NumGridB_CB);
 
   if (state->kerker_first_normal)
-  PrintMemory("Kerker_Mixing_Rhok: Kerker_weight",sizeof(double)*size_Kerker_weight,NULL);
+  openmx_memory_record(state->memory_log, "Kerker_Mixing_Rhok: Kerker_weight",sizeof(double)*size_Kerker_weight);
   state->kerker_first_normal=0;
 
   /* find an optimum G0 */
@@ -265,7 +265,7 @@ void Kerker_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState 
              MPI: from the partitions B to D
   ******************************************************/
 
-  Density_Grid_Copy_B2D(Density_Grid_B);
+  Density_Grid_Copy_B2D(state->memory_log, Density_Grid_B);
 
   /****************************************************
       set ReVk and ImVk which are used in Poisson.c
@@ -347,7 +347,7 @@ void Kerker_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *s
   GNs = ((myid*N2D+numprocs-1)/numprocs)*Ngrid1;
 
   if (state->kerker_first_negf)
-  PrintMemory("Kerker_Mixing_Rhok: Kerker_weight",sizeof(double)*size_Kerker_weight,NULL);
+  openmx_memory_record(state->memory_log, "Kerker_Mixing_Rhok: Kerker_weight",sizeof(double)*size_Kerker_weight);
   state->kerker_first_negf=0;
 
   for (k=0; k<My_NumGridB_CB; k+=Ngrid1){
@@ -522,7 +522,7 @@ void Kerker_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *s
              MPI: from the partitions B to D
   ******************************************************/
 
-  Density_Grid_Copy_B2D(Density_Grid_B);
+  Density_Grid_Copy_B2D(state->memory_log, Density_Grid_B);
 
   /* freeing of arrays */
 

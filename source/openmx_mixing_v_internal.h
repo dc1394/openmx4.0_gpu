@@ -6,6 +6,7 @@
 #include "openmx_core_energy.h"
 
 struct OpenMXMixingVState {
+  OpenMXMemoryLog *memory_log;
   OpenMXReciprocalHistory *potential; /* grid storage belongs to the calculation */
   OpenMXMixingHistory *history; /* borrowed from this calculation */
   OpenMXBandEnergies *energies; /* borrowed from this calculation */

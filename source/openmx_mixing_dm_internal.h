@@ -5,6 +5,7 @@
 #include "openmx_core_mixing.h"
 #include "openmx_core_energy.h"
 struct OpenMXMixingDMState {
+  OpenMXMemoryLog *memory_log;
   OpenMXMixingHistory *history; /* shared with reciprocal/Hamiltonian/potential mixing */
   OpenMXBandEnergies *energies; /* borrowed from this calculation */
   int initialized;

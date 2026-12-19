@@ -38,7 +38,7 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
   OpenMXElectronicViews electronic_storage;
   OpenMXLocalBasisViews local_basis_storage;
   double TStime,TEtime;
-  char fileMemory[2*YOUSO10+32];
+  int memory_fileout = 0;
   char input_file_buf[YOUSO10];
   /* MPI set-up */
 
@@ -105,7 +105,7 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
      inputs. This context owns PAO/VPS, reciprocal tables and VNA matrices;
      its host radial mode never owns a Kokkos runtime. It survives matrix
      topology rebuilds and is destroyed after calculation array teardown. */
-  timings.seconds[OPENMX_TIME_READ] = readfile(argv,core);
+  timings.seconds[OPENMX_TIME_READ] = readfile(argv,core,&memory_fileout);
   if (timings.seconds[OPENMX_TIME_READ]<0) {
     if (myid==Host_ID) fprintf(stderr,"Failed to read input file %s.\n",argv[1]);
     return EXIT_FAILURE;
@@ -114,11 +114,7 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
   const OpenMXAtomicViews *atomic=&atomic_views;
   MPI_Barrier(MPI_COMM_WORLD1);
 
-  /* initialize PrintMemory routine */
-
-  sprintf(fileMemory,"%s%s.memory%i",filepath,filename,myid);
-  PrintMemory(fileMemory,0,"init"); 
-  PrintMemory_Fix();
+  OpenMXMemoryLog *memory_log = PrintMemory_Begin(core,memory_fileout,filepath,filename,myid);
 
   /* initialize */
 
@@ -264,7 +260,7 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
                   Making of output files
   ****************************************************/
 
-  timings.seconds[OPENMX_TIME_OUTPUT] = OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
+  timings.seconds[OPENMX_TIME_OUTPUT] = OutData(memory_log, chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
 
   /****************************************************
     write connectivity, Hamiltonian, overlap, density
@@ -277,7 +273,7 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
 
   dtime(&TEtime);
   timings.seconds[OPENMX_TIME_TOTAL] = TEtime - TStime;
-  const int log_status = Merge_LogFile(argv[1],&timings);
+  const int log_status = Merge_LogFile(argv[1],&timings,memory_log);
 
   /* free arrays for NEGF */
 
@@ -291,10 +287,6 @@ static int run_api(MPI_Comm mpi_commWD, const char *omp_input_file, int OMP_thre
   /* free arrays */
 
   Free_Arrays_with_context(0,core);
-
-  /* print memory */
-
-  PrintMemory("total",0,"sum");
 
   MPI_Barrier(MPI_COMM_WORLD1);
   if (myid==Host_ID){

@@ -51,7 +51,7 @@ static void Set_In_First_Cell();
 /* hmweng */
 static int Analyze_Wannier_Projectors(int p, const char *ctmp,
                                       const OpenMXWannierProjectors *projectors);
-int Input_std(char *file, OpenMXCoreContext *core)
+int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
 {
   int opened=0,parsed=0;
   OpenMXChemicalPotentials *chemical=NULL;
@@ -175,7 +175,7 @@ int Input_std(char *file, OpenMXCoreContext *core)
   }
   input_int("level.of.stdout", &level_stdout,1);
   input_int("level.of.fileout",&level_fileout,1);
-  input_logical("memory.usage.fileout",&memoryusage_fileout,0); /* default=off */
+  input_logical("memory.usage.fileout",memory_fileout,0); /* default=off */
   input_logical("monitoring.memory.usage",&monitoring_memory_usage,0); /* default=off */
 
   /* check range of level_stdout and level_fileout */

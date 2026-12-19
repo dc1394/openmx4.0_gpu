@@ -3261,6 +3261,7 @@ static void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, do
 #include "openmx_force_stages.h"
 
 typedef struct {
+  OpenMXMemoryLog *memory_log;
     OpenMXHamiltonianGpuState *hamiltonian_state;
     OpenMXDensityGpuState *density_state;
     const OpenMXAtomicViews *atomic;
@@ -3271,7 +3272,7 @@ typedef struct {
     const OpenMXLocalBasisViews *local_basis;
     const double *exact_exchange_gradient;
 } ForceArguments;
-static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double***** H0,
+static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double***** H0,
     double****** DS_NL,
     double***** OLP,
     double***** CDM,
@@ -3280,11 +3281,11 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
 static int Force_Operation(const OpenMXForceWorkspace *work,void *opaque,double *result)
 {
     const ForceArguments *a=opaque;
-    *result=Force_Impl(a->hamiltonian_state, a->density_state,a->atomic,a->vna,a->reciprocal,a->H0,a->DS_NL,a->OLP,a->CDM,a->EDM,
+    *result=Force_Impl(a->memory_log, a->hamiltonian_state, a->density_state,a->atomic,a->vna,a->reciprocal,a->H0,a->DS_NL,a->OLP,a->CDM,a->EDM,
         a->electronic,a->local_basis,a->exact_exchange_gradient,work);
     return 1;
 }
-double Force(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double***** H0,
+double Force(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double***** H0,
     double****** DS_NL,
     double***** OLP,
     double***** CDM,
@@ -3295,7 +3296,7 @@ double Force(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDensityGpuState
         || Constraint_NCS_switch>=1 || Zeeman_NCS_switch==1 || Zeeman_NCO_switch==1);
     const OpenMXForceInput input={atomnum,Matomnum,MatomnumF,SpeciesNum,SpinP_switch,imaginary,
         F_M2G,WhatSpecies,atomic->species.contracted_orbitals,FNAN,natn};
-    ForceArguments args={hamiltonian_state,density_state,atomic,vna,reciprocal,H0,DS_NL,OLP,CDM,EDM,electronic,local_basis,
+    ForceArguments args={memory_log, hamiltonian_state,density_state,atomic,vna,reciprocal,H0,DS_NL,OLP,CDM,EDM,electronic,local_basis,
         exact_exchange_gradient};
     double begin,end;
     dtime(&begin);
@@ -3304,7 +3305,7 @@ double Force(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDensityGpuState
     return end-begin;
 }
 
-static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double***** H0,
+static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double***** H0,
     double****** DS_NL,
     double***** OLP,
     double***** CDM,
@@ -3317,7 +3318,6 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
   double *****CntOLP=electronic->CntOLP;
   double ******iDM=electronic->iDM;
 
-    static int firsttime = 1;
     int Nc, GNc, GRc, Cwan, s1, s2, BN_AB;
     int Mc_AN, Gc_AN, MNc, start_q_AN;
     double x, y, z, dx, dy, dz, tmp0, tmp1, tmp2, tmp3;
@@ -3429,15 +3429,14 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
                         PrintMemory
     ****************************************************/
 
-    if (firsttime) {
-        PrintMemory("Force: Hx", sizeof(dcomplex) * List_YOUSO[7] * List_YOUSO[7], NULL);
-        PrintMemory("Force: Hy", sizeof(dcomplex) * List_YOUSO[7] * List_YOUSO[7], NULL);
-        PrintMemory("Force: Hz", sizeof(dcomplex) * List_YOUSO[7] * List_YOUSO[7], NULL);
-        PrintMemory("Force: CDM0", sizeof(double) * size_CDM0, NULL);
+    if (openmx_memory_first(memory_log, __func__)) {
+        openmx_memory_record(memory_log, "Force: Hx", sizeof(dcomplex) * List_YOUSO[7] * List_YOUSO[7]);
+        openmx_memory_record(memory_log, "Force: Hy", sizeof(dcomplex) * List_YOUSO[7] * List_YOUSO[7]);
+        openmx_memory_record(memory_log, "Force: Hz", sizeof(dcomplex) * List_YOUSO[7] * List_YOUSO[7]);
+        openmx_memory_record(memory_log, "Force: CDM0", sizeof(double) * size_CDM0);
         if (use_iDM0) {
-            PrintMemory("Force: iDM0", sizeof(double) * size_iDM0, NULL);
+            openmx_memory_record(memory_log, "Force: iDM0", sizeof(double) * size_iDM0);
         }
-        firsttime = 0;
     }
 
     /****************************************************
@@ -3861,10 +3860,10 @@ static double Force_Impl(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDen
         RefVxc_Grid_B[BN_AB] = openmx_xc_ceperley_alder(tot_den, XC_P_switch);
     }
 
-    Data_Grid_Copy_B2C_1(RefVxc_Grid_B, RefVxc_Grid);
-    Data_Grid_Copy_B2C_1(dVHart_Grid_B, dVHart_Grid);
-    Data_Grid_Copy_B2C_2(Vxc_Grid_B, Vxc_Grid);
-    Data_Grid_Copy_B2C_2(Density_Grid_B, Density_Grid);
+    Data_Grid_Copy_B2C_1(memory_log, RefVxc_Grid_B, RefVxc_Grid);
+    Data_Grid_Copy_B2C_1(memory_log, dVHart_Grid_B, dVHart_Grid);
+    Data_Grid_Copy_B2C_2(memory_log, Vxc_Grid_B, Vxc_Grid);
+    Data_Grid_Copy_B2C_2(memory_log, Density_Grid_B, Density_Grid);
 
 #pragma omp parallel shared(atomic,myid, time_per_atom, level_stdout, GridVol, Vxc_Grid, RefVxc_Grid, SpinP_switch, F_Vxc_flag, PCC_switch, dVHart_Grid, F_dVHart_flag, Gxyz, atv, MGridListAtom, CellListAtom, GridListAtom, GridN_Atom, WhatSpecies, M2G, Matomnum) private(OMPID, Nthrds, Nprocs, Mc_AN, Stime_atom, Etime_atom, Gc_AN, Cwan, sumx, sumy, sumz, Nc, GNc, GRc, MNc, Cxyz, x, y, z, dx, dy, dz, r, r2, tmp0, tmp1, tmp2, xx)
     {

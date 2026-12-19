@@ -17,14 +17,14 @@
 #include "mpi.h"
 
 
-void Matrix_Band_LNO( int Host_ID1,
+void Matrix_Band_LNO(OpenMXMemoryLog *memory_log, int Host_ID1,
                        int spin,
                        double ****Mat,
                        dcomplex **S, int *MP,
                        double k1, double k2, double k3, const OpenMXLocalBasisViews *local_basis)
 {
 
-  static int firsttime=1;
+  const int report_memory = openmx_memory_first(memory_log, __func__);
   int i,j,k,wanA,wanB,tnoA,tnoB,Anum,Bnum;
   int NUM,MA_AN,GA_AN,LB_AN,GB_AN,MB_AN;
   int l1,l2,l3,Rn,n2,noA,noB,p,q;
@@ -59,18 +59,17 @@ void Matrix_Band_LNO( int Host_ID1,
   for (i=0; i<n2; i++){
     S1[i] = (double*)malloc(sizeof(double)*n2);
   }
-  if (firsttime)
-  PrintMemory("Overlap_Band_LNO: S1",sizeof(double)*n2*n2,NULL);
+  if (report_memory)
+  openmx_memory_record(memory_log, "Overlap_Band_LNO: S1",sizeof(double)*n2*n2);
 
   S2 = (double**)malloc(sizeof(double*)*n2);
   for (i=0; i<n2; i++){
     S2[i] = (double*)malloc(sizeof(double)*n2);
   }
-  if (firsttime)
-  PrintMemory("Overlap_Band_LNO: S2",sizeof(double)*n2*n2,NULL);
+  if (report_memory)
+  openmx_memory_record(memory_log, "Overlap_Band_LNO: S2",sizeof(double)*n2*n2);
 
   /* for PrintMemory */
-  firsttime=0;
 
   /****************************************************
                        set overlap

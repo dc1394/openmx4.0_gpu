@@ -124,7 +124,7 @@ static double Calc_DM_Cluster_collinear_LNO(const OpenMXChemicalPotentials *chem
 					    int *SP_Atoms , const OpenMXLocalBasisViews *local_basis);
 
 
-double Cluster_DFT_Col_LNO(OpenMXChemicalPotentials *chemical,
+double Cluster_DFT_Col_LNO(OpenMXMemoryLog *memory_log, OpenMXChemicalPotentials *chemical,
                    char *mode,
                    int SCF_iter,
                    int SpinP_switch,
@@ -157,7 +157,6 @@ double Cluster_DFT_Col_LNO(OpenMXChemicalPotentials *chemical,
                    double **EVec1,
                    double *Work1, const OpenMXLocalBasisViews *local_basis)
 {
-  static int firsttime=1;
   int i,j,l,n1,i1,i1s,j1,k1,l1;
   int wan,HOMO0,HOMO1;
   int spin,po,num0,num1,ires;
@@ -517,19 +516,18 @@ double Cluster_DFT_Col_LNO(OpenMXChemicalPotentials *chemical,
 
   /* for PrintMemory */
 
-  if (firsttime && memoryusage_fileout){
-    PrintMemory("Cluster_DFT_Col: is1",sizeof(int)*numprocs1,NULL);
-    PrintMemory("Cluster_DFT_Col: ie1",sizeof(int)*numprocs1,NULL);
-    PrintMemory("Cluster_DFT_Col: Num_Snd_EV",sizeof(int)*numprocs1,NULL);
-    PrintMemory("Cluster_DFT_Col: Num_Snd_EV",sizeof(int)*numprocs1,NULL);
-    PrintMemory("Cluster_DFT_Col: index_Snd_i",sizeof(int)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: index_Snd_j",sizeof(int)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: index_Rcv_i",sizeof(int)*Max_Num_Rcv_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: index_Rcv_j",sizeof(int)*Max_Num_Rcv_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: EVec_Snd",sizeof(double)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: EVec_Rcv",sizeof(double)*Max_Num_Rcv_EV,NULL);
+  if (openmx_memory_first(memory_log, __func__)){
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: is1",sizeof(int)*numprocs1);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: ie1",sizeof(int)*numprocs1);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: Num_Snd_EV",sizeof(int)*numprocs1);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: Num_Snd_EV",sizeof(int)*numprocs1);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: index_Snd_i",sizeof(int)*Max_Num_Snd_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: index_Snd_j",sizeof(int)*Max_Num_Snd_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: index_Rcv_i",sizeof(int)*Max_Num_Rcv_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: index_Rcv_j",sizeof(int)*Max_Num_Rcv_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: EVec_Snd",sizeof(double)*Max_Num_Snd_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: EVec_Rcv",sizeof(double)*Max_Num_Rcv_EV);
   }
-  firsttime=0;
 
   /* initialize ko */
   for (spin=0; spin<=SpinP_switch; spin++){

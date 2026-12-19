@@ -117,6 +117,7 @@ typedef struct {
 } DCNonColGpuCtx;
 #endif
 struct OpenMXDCState {
+  OpenMXMemoryLog *memory_log;
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
   int initialized;
@@ -2413,7 +2414,7 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
     }
 
     if (state->Col_owned_firsttime)
-        PrintMemory("Divide_Conquer: EVal", sizeof(double) * m_size, NULL);
+        openmx_memory_record(state->memory_log, "Divide_Conquer: EVal", sizeof(double) * m_size);
 
 #if OPENMX_GPU_HIP
     /* needs the cluster sizes Msize[] of this call */
@@ -2456,7 +2457,7 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
     }
 
     if (state->Col_owned_firsttime)
-        PrintMemory("Divide_Conquer: Residues", sizeof(double) * m_size, NULL);
+        openmx_memory_record(state->memory_log, "Divide_Conquer: Residues", sizeof(double) * m_size);
 
     /****************************************************
       allocation of arrays:
@@ -2482,7 +2483,7 @@ static double DC_Col_owned(DCState *state, char * mode, int SCF_iter, double ***
     }
 
     if (state->Col_owned_firsttime)
-        PrintMemory("Divide_Conquer: PDOS_DC", sizeof(double) * m_size, NULL);
+        openmx_memory_record(state->memory_log, "Divide_Conquer: PDOS_DC", sizeof(double) * m_size);
 
     /****************************************************
      MPI
@@ -3671,7 +3672,7 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
     }
 
     if (state->NonCol_owned_firsttime)
-        PrintMemory("Divide_Conquer: EVal", sizeof(double) * m_size, NULL);
+        openmx_memory_record(state->memory_log, "Divide_Conquer: EVal", sizeof(double) * m_size);
 
     if (2 <= level_stdout) {
         for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
@@ -3705,7 +3706,7 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
     }
 
     if (state->NonCol_owned_firsttime)
-        PrintMemory("Divide_Conquer: Residues", sizeof(dcomplex) * m_size, NULL);
+        openmx_memory_record(state->memory_log, "Divide_Conquer: Residues", sizeof(dcomplex) * m_size);
 
     /****************************************************
       allocation of arrays:
@@ -3729,7 +3730,7 @@ static double DC_NonCol_owned(DCState *state, char * mode, int SCF_iter, double 
     }
 
     if (state->NonCol_owned_firsttime)
-        PrintMemory("Divide_Conquer: PDOS_DC", sizeof(double) * m_size, NULL);
+        openmx_memory_record(state->memory_log, "Divide_Conquer: PDOS_DC", sizeof(double) * m_size);
 
     /* allocation of a temporal array for OpenMP */
 
@@ -5687,6 +5688,7 @@ OpenMXDCState *Divide_Conquer_Bind_Resources(OpenMXCoreContext *core)
   DCState *state = (DCState *)metadata;
   if (!state->initialized) {
     state->resources = owner;
+    state->memory_log = openmx_core_memory_log(core);
 #if OPENMX_GPU_HIP
     state->gpusolver_gemmul8_disabled = DC_GPUSOLVER_GEMMUL8_DISABLED_DEFAULT;
     state->NonCol_owned_firsttime = 1;

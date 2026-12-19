@@ -271,6 +271,7 @@ typedef struct
 #endif /* OPENMX_GPU_HIP */
 
 struct OpenMXBandColState {
+  OpenMXMemoryLog *memory_log;
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
   OpenMXBandEnergies *energies; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
@@ -391,6 +392,7 @@ OpenMXBandColState *Band_DFT_Col_Bind_Resources(OpenMXCoreContext *core)
   BandColState *state = (BandColState *)metadata;
   if (!state->initialized) {
     state->resources = owner;
+    state->memory_log = openmx_core_memory_log(core);
     state->scf_control = openmx_core_scf_control(core);
 #if OPENMX_GPU_HIP
     state->hamiltonian_state = Set_Hamiltonian_GPU_Bind_Resources(core);
@@ -5075,23 +5077,23 @@ static double Band_DFT_Col_owned(BandColState *state, int SCF_iter, int knum_i, 
        PrintMemory
     ****************************************************/
 
-    if (state->Band_DFT_Col_owned_firsttime && memoryusage_fileout) {
-        PrintMemory("Band_DFT_Col: My_NZeros", sizeof(int) * numprocs0, NULL);
-        PrintMemory("Band_DFT_Col: SP_NZeros", sizeof(int) * numprocs0, NULL);
-        PrintMemory("Band_DFT_Col: SP_Atoms", sizeof(int) * numprocs0, NULL);
+    if (state->Band_DFT_Col_owned_firsttime && openmx_memory_enabled(state->memory_log)) {
+        openmx_memory_record(state->memory_log, "Band_DFT_Col: My_NZeros", sizeof(int) * numprocs0);
+        openmx_memory_record(state->memory_log, "Band_DFT_Col: SP_NZeros", sizeof(int) * numprocs0);
+        openmx_memory_record(state->memory_log, "Band_DFT_Col: SP_Atoms", sizeof(int) * numprocs0);
         if (all_knum == 1) {
-            PrintMemory("Band_DFT_Col: is1", sizeof(int) * numprocs2, NULL);
-            PrintMemory("Band_DFT_Col: ie1", sizeof(int) * numprocs2, NULL);
-            PrintMemory("Band_DFT_Col: is2", sizeof(int) * numprocs2, NULL);
-            PrintMemory("Band_DFT_Col: ie2", sizeof(int) * numprocs2, NULL);
-            PrintMemory("Band_DFT_Col: Num_Snd_EV", sizeof(int) * numprocs2, NULL);
-            PrintMemory("Band_DFT_Col: Num_Rcv_EV", sizeof(int) * numprocs2, NULL);
-            PrintMemory("Band_DFT_Col: index_Snd_i", sizeof(int) * Max_Num_Snd_EV, NULL);
-            PrintMemory("Band_DFT_Col: index_Snd_j", sizeof(int) * Max_Num_Snd_EV, NULL);
-            PrintMemory("Band_DFT_Col: EVec_Snd", sizeof(double) * Max_Num_Snd_EV * 2, NULL);
-            PrintMemory("Band_DFT_Col: index_Rcv_i", sizeof(int) * Max_Num_Rcv_EV, NULL);
-            PrintMemory("Band_DFT_Col: index_Rcv_j", sizeof(int) * Max_Num_Rcv_EV, NULL);
-            PrintMemory("Band_DFT_Col: EVec_Rcv", sizeof(double) * Max_Num_Rcv_EV * 2, NULL);
+            openmx_memory_record(state->memory_log, "Band_DFT_Col: is1", sizeof(int) * numprocs2);
+            openmx_memory_record(state->memory_log, "Band_DFT_Col: ie1", sizeof(int) * numprocs2);
+            openmx_memory_record(state->memory_log, "Band_DFT_Col: is2", sizeof(int) * numprocs2);
+            openmx_memory_record(state->memory_log, "Band_DFT_Col: ie2", sizeof(int) * numprocs2);
+            openmx_memory_record(state->memory_log, "Band_DFT_Col: Num_Snd_EV", sizeof(int) * numprocs2);
+            openmx_memory_record(state->memory_log, "Band_DFT_Col: Num_Rcv_EV", sizeof(int) * numprocs2);
+            openmx_memory_record(state->memory_log, "Band_DFT_Col: index_Snd_i", sizeof(int) * Max_Num_Snd_EV);
+            openmx_memory_record(state->memory_log, "Band_DFT_Col: index_Snd_j", sizeof(int) * Max_Num_Snd_EV);
+            openmx_memory_record(state->memory_log, "Band_DFT_Col: EVec_Snd", sizeof(double) * Max_Num_Snd_EV * 2);
+            openmx_memory_record(state->memory_log, "Band_DFT_Col: index_Rcv_i", sizeof(int) * Max_Num_Rcv_EV);
+            openmx_memory_record(state->memory_log, "Band_DFT_Col: index_Rcv_j", sizeof(int) * Max_Num_Rcv_EV);
+            openmx_memory_record(state->memory_log, "Band_DFT_Col: EVec_Rcv", sizeof(double) * Max_Num_Rcv_EV * 2);
         }
     }
 

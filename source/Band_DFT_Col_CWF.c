@@ -92,7 +92,7 @@ static void Band_Dispersion_Col_CWF(OpenMXCWFGrids *grids, OpenMXSolverInvocatio
 				     int TNum_CWFs, const OpenMXCWFBlocks *TB_Hopping,
 				     int knum_i, int knum_j, int knum_k, MPI_Comm mpi_comm_level5 ); 
 
-static void Allocate_Free_Band_Col_CWF(OpenMXCWFGrids *grids, OpenMXSolverInvocation *scratch, OpenMXBandColCWFWorkspace *workspace,  int todo_flag,
+static void Allocate_Free_Band_Col_CWF(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXSolverInvocation *scratch, OpenMXBandColCWFWorkspace *workspace,  int todo_flag,
 					int myworld2, 
 					MPI_Comm *MPI_CommWD2,
 					int n,
@@ -101,7 +101,7 @@ static void Allocate_Free_Band_Col_CWF(OpenMXCWFGrids *grids, OpenMXSolverInvoca
                                         int knum_i, int knum_j, int knum_k);
 
 
-static double Calc_CWF_Band_Col(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, OpenMXSolverInvocation *scratch, OpenMXBandColCWFWorkspace *workspace, const OpenMXChemicalPotentials *chemical,
+static double Calc_CWF_Band_Col(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, OpenMXSolverInvocation *scratch, OpenMXBandColCWFWorkspace *workspace, const OpenMXChemicalPotentials *chemical,
 				char *mode,
                                 int own_calc_flag,
                                 int sp,
@@ -141,6 +141,7 @@ static double Calc_CWF_Band_Col(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf
 
 
 typedef struct {
+  OpenMXMemoryLog *memory_log;
   OpenMXCWFGrids *grids;
   OpenMXCWFObservables *cwf_values;
   const OpenMXChemicalPotentials *chemical;
@@ -194,7 +195,7 @@ typedef struct {
   const OpenMXElectronicViews *electronic;
 } BandColCWFArguments;
 
-static double Band_DFT_Col_CWF_owned(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, OpenMXSolverInvocation *scratch, const OpenMXChemicalPotentials *chemical,
+static double Band_DFT_Col_CWF_owned(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, OpenMXSolverInvocation *scratch, const OpenMXChemicalPotentials *chemical,
                     int SCF_iter,
                     int knum_i, int knum_j, int knum_k,
 		    int SpinP_switch,
@@ -241,11 +242,11 @@ static double Band_DFT_Col_CWF_owned(OpenMXCWFGrids *grids, OpenMXCWFObservables
 static int BandColCWFOperation(OpenMXSolverInvocation *scratch,void *opaque,double *result)
 {
   const BandColCWFArguments *a=(const BandColCWFArguments*)opaque;
-  *result=Band_DFT_Col_CWF_owned(a->grids, a->cwf_values, scratch, a->chemical, a->SCF_iter, a->knum_i, a->knum_j, a->knum_k, a->SpinP_switch, a->nh, a->ImNL, a->CntOLP, a->CDM, a->EDM, a->Eele0, a->Eele1, a->MP, a->order_GA, a->ko, a->koS, a->EIGEN, a->H1, a->S1, a->CDM1, a->EDM1, a->EVec1, a->Ss, a->Cs, a->Hs, a->k_op, a->T_k_op, a->T_k_ID, a->T_KGrids1, a->T_KGrids2, a->T_KGrids3, a->myworld1, a->NPROCS_ID1, a->Comm_World1, a->NPROCS_WD1, a->Comm_World_StartID1, a->MPI_CommWD1, a->myworld2, a->NPROCS_ID2, a->NPROCS_WD2, a->Comm_World2, a->Comm_World_StartID2, a->MPI_CommWD2, a->nkpath, a->n_perk, a->kpath, a->kname, a->electronic);
+  *result=Band_DFT_Col_CWF_owned(a->memory_log, a->grids, a->cwf_values, scratch, a->chemical, a->SCF_iter, a->knum_i, a->knum_j, a->knum_k, a->SpinP_switch, a->nh, a->ImNL, a->CntOLP, a->CDM, a->EDM, a->Eele0, a->Eele1, a->MP, a->order_GA, a->ko, a->koS, a->EIGEN, a->H1, a->S1, a->CDM1, a->EDM1, a->EVec1, a->Ss, a->Cs, a->Hs, a->k_op, a->T_k_op, a->T_k_ID, a->T_KGrids1, a->T_KGrids2, a->T_KGrids3, a->myworld1, a->NPROCS_ID1, a->Comm_World1, a->NPROCS_WD1, a->Comm_World_StartID1, a->MPI_CommWD1, a->myworld2, a->NPROCS_ID2, a->NPROCS_WD2, a->Comm_World2, a->Comm_World_StartID2, a->MPI_CommWD2, a->nkpath, a->n_perk, a->kpath, a->kname, a->electronic);
   return 1;
 }
 
-double Band_DFT_Col_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
+double Band_DFT_Col_CWF(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
                     int SCF_iter,
                     int knum_i, int knum_j, int knum_k,
 		    int SpinP_switch,
@@ -289,11 +290,11 @@ double Band_DFT_Col_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values,
                     int nkpath, int *n_perk, 
                     double ***kpath, char ***kname, const OpenMXElectronicViews *electronic)
 {
-  BandColCWFArguments arguments={grids, cwf_values, chemical, SCF_iter, knum_i, knum_j, knum_k, SpinP_switch, nh, ImNL, CntOLP, CDM, EDM, Eele0, Eele1, MP, order_GA, ko, koS, EIGEN, H1, S1, CDM1, EDM1, EVec1, Ss, Cs, Hs, k_op, T_k_op, T_k_ID, T_KGrids1, T_KGrids2, T_KGrids3, myworld1, NPROCS_ID1, Comm_World1, NPROCS_WD1, Comm_World_StartID1, MPI_CommWD1, myworld2, NPROCS_ID2, NPROCS_WD2, Comm_World2, Comm_World_StartID2, MPI_CommWD2, nkpath, n_perk, kpath, kname, electronic};
+  BandColCWFArguments arguments={memory_log, grids, cwf_values, chemical, SCF_iter, knum_i, knum_j, knum_k, SpinP_switch, nh, ImNL, CntOLP, CDM, EDM, Eele0, Eele1, MP, order_GA, ko, koS, EIGEN, H1, S1, CDM1, EDM1, EVec1, Ss, Cs, Hs, k_op, T_k_op, T_k_ID, T_KGrids1, T_KGrids2, T_KGrids3, myworld1, NPROCS_ID1, Comm_World1, NPROCS_WD1, Comm_World_StartID1, MPI_CommWD1, myworld2, NPROCS_ID2, NPROCS_WD2, Comm_World2, Comm_World_StartID2, MPI_CommWD2, nkpath, n_perk, kpath, kname, electronic};
   return OpenMX_Solver_Run(BandColCWFOperation,&arguments);
 }
 
-static double Band_DFT_Col_CWF_owned(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, OpenMXSolverInvocation *scratch, const OpenMXChemicalPotentials *chemical,
+static double Band_DFT_Col_CWF_owned(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, OpenMXSolverInvocation *scratch, const OpenMXChemicalPotentials *chemical,
                     int SCF_iter,
                     int knum_i, int knum_j, int knum_k,
 		    int SpinP_switch,
@@ -340,7 +341,6 @@ static double Band_DFT_Col_CWF_owned(OpenMXCWFGrids *grids, OpenMXCWFObservables
   OpenMXBandColCWFWorkspace workspace={0};
   double *****ParDM=electronic->ParDM;
 
-  static int firsttime=1;
   int i,j,k,l,m,n,p,wan,MaxN,MinN,i0,ks;
   int i1,i1s,j1,ia,jb,lmax,kmin,kmax,po,po1,spin;
   int num2,RnB,l1,l2,l3,loop_num,ns,ne;
@@ -1084,22 +1084,22 @@ static double Band_DFT_Col_CWF_owned(OpenMXCWFGrids *grids, OpenMXCWFObservables
      PrintMemory
   ****************************************************/
 
-  if (firsttime && memoryusage_fileout) {
-    PrintMemory("Band_DFT_Col: My_NZeros", sizeof(int)*numprocs0,NULL);
-    PrintMemory("Band_DFT_Col: SP_NZeros", sizeof(int)*numprocs0,NULL);
-    PrintMemory("Band_DFT_Col: SP_Atoms", sizeof(int)*numprocs0,NULL);
-    PrintMemory("Band_DFT_Col: is1", sizeof(int)*numprocs2,NULL);
-    PrintMemory("Band_DFT_Col: ie1", sizeof(int)*numprocs2,NULL);
-    PrintMemory("Band_DFT_Col: is2", sizeof(int)*numprocs2,NULL);
-    PrintMemory("Band_DFT_Col: ie2", sizeof(int)*numprocs2,NULL);
-    PrintMemory("Band_DFT_Col: Num_Snd_EV", sizeof(int)*numprocs2,NULL);
-    PrintMemory("Band_DFT_Col: Num_Rcv_EV", sizeof(int)*numprocs2,NULL);
-    PrintMemory("Band_DFT_Col: index_Snd_i", sizeof(int)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Band_DFT_Col: index_Snd_j", sizeof(int)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Band_DFT_Col: EVec_Snd", sizeof(double)*Max_Num_Snd_EV*2,NULL);
-    PrintMemory("Band_DFT_Col: index_Rcv_i", sizeof(int)*Max_Num_Rcv_EV,NULL);
-    PrintMemory("Band_DFT_Col: index_Rcv_j", sizeof(int)*Max_Num_Rcv_EV,NULL);
-    PrintMemory("Band_DFT_Col: EVec_Rcv", sizeof(double)*Max_Num_Rcv_EV*2,NULL);
+  if (openmx_memory_first(memory_log, __func__)) {
+    openmx_memory_record(memory_log, "Band_DFT_Col: My_NZeros", sizeof(int)*numprocs0);
+    openmx_memory_record(memory_log, "Band_DFT_Col: SP_NZeros", sizeof(int)*numprocs0);
+    openmx_memory_record(memory_log, "Band_DFT_Col: SP_Atoms", sizeof(int)*numprocs0);
+    openmx_memory_record(memory_log, "Band_DFT_Col: is1", sizeof(int)*numprocs2);
+    openmx_memory_record(memory_log, "Band_DFT_Col: ie1", sizeof(int)*numprocs2);
+    openmx_memory_record(memory_log, "Band_DFT_Col: is2", sizeof(int)*numprocs2);
+    openmx_memory_record(memory_log, "Band_DFT_Col: ie2", sizeof(int)*numprocs2);
+    openmx_memory_record(memory_log, "Band_DFT_Col: Num_Snd_EV", sizeof(int)*numprocs2);
+    openmx_memory_record(memory_log, "Band_DFT_Col: Num_Rcv_EV", sizeof(int)*numprocs2);
+    openmx_memory_record(memory_log, "Band_DFT_Col: index_Snd_i", sizeof(int)*Max_Num_Snd_EV);
+    openmx_memory_record(memory_log, "Band_DFT_Col: index_Snd_j", sizeof(int)*Max_Num_Snd_EV);
+    openmx_memory_record(memory_log, "Band_DFT_Col: EVec_Snd", sizeof(double)*Max_Num_Snd_EV*2);
+    openmx_memory_record(memory_log, "Band_DFT_Col: index_Rcv_i", sizeof(int)*Max_Num_Rcv_EV);
+    openmx_memory_record(memory_log, "Band_DFT_Col: index_Rcv_j", sizeof(int)*Max_Num_Rcv_EV);
+    openmx_memory_record(memory_log, "Band_DFT_Col: EVec_Rcv", sizeof(double)*Max_Num_Rcv_EV*2);
    }
 
   /****************************************************
@@ -1148,7 +1148,7 @@ static double Band_DFT_Col_CWF_owned(OpenMXCWFGrids *grids, OpenMXCWFObservables
       allocation of arrays for Calc_CWF_Band_Col
   ****************************************************/
 
-  Calc_CWF_Band_Col(grids, cwf_values, scratch, &workspace, chemical,  "allocate", 0,spin,kloop,knum_i,knum_j,knum_k,
+  Calc_CWF_Band_Col(memory_log, grids, cwf_values, scratch, &workspace, chemical,  "allocate", 0,spin,kloop,knum_i,knum_j,knum_k,
 		     T_KGrids1,T_KGrids2,T_KGrids3,sum_weights,0.0,
 		     myid0,numprocs0,myid1,numprocs1,myid2,numprocs2,myworld1,myworld2,
 		     is2,ie2,MP,n,MinN,MaxN,TNum_CWFs,MPI_CommWD1,
@@ -1588,7 +1588,7 @@ diagonalize1:
 
     if (measure_time) dtime(&Stime);
 
-    Calc_CWF_Band_Col(grids, cwf_values, scratch, &workspace, chemical,  "calc",(kloop0<num_kloop0),spin,kloop,knum_i,knum_j,knum_k,
+    Calc_CWF_Band_Col(memory_log, grids, cwf_values, scratch, &workspace, chemical,  "calc",(kloop0<num_kloop0),spin,kloop,knum_i,knum_j,knum_k,
                        T_KGrids1,T_KGrids2,T_KGrids3,sum_weights,(double)T_k_op[kloop],
                        myid0,numprocs0,myid1,numprocs1,myid2,numprocs2,myworld1,myworld2,
 		       is2,ie2,MP,n,MinN,MaxN,TNum_CWFs,MPI_CommWD1,
@@ -1619,7 +1619,7 @@ diagonalize1:
 
   if (measure_time) dtime(&Stime);
 
-  Calc_CWF_Band_Col(grids, cwf_values, scratch, &workspace, chemical,  "free",0,spin,kloop,knum_i,knum_j,knum_k,
+  Calc_CWF_Band_Col(memory_log, grids, cwf_values, scratch, &workspace, chemical,  "free",0,spin,kloop,knum_i,knum_j,knum_k,
 		     T_KGrids1,T_KGrids2,T_KGrids3,sum_weights,0.0,
 		     myid0,numprocs0,myid1,numprocs1,myid2,numprocs2,myworld1,myworld2,
 		     is2,ie2,MP,n,MinN,MaxN,TNum_CWFs,MPI_CommWD1,
@@ -1645,7 +1645,6 @@ diagonalize1:
 
 
   /* for PrintMemory and allocation */
-  firsttime=0;
 
   /* for elapsed time */
 
@@ -1666,7 +1665,7 @@ diagonalize1:
 }
 
 
-static double Calc_CWF_Band_Col(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, OpenMXSolverInvocation *scratch, OpenMXBandColCWFWorkspace *workspace, const OpenMXChemicalPotentials *chemical,
+static double Calc_CWF_Band_Col(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, OpenMXSolverInvocation *scratch, OpenMXBandColCWFWorkspace *workspace, const OpenMXChemicalPotentials *chemical,
     char *mode,
     int own_calc_flag,
     int spin0,
@@ -1760,7 +1759,7 @@ static double Calc_CWF_Band_Col(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf
 
   if (strcasecmp(mode,"allocate")==0){
 
-    Allocate_Free_Band_Col_CWF(grids, scratch, workspace, 1, myworld2, MPI_CommWD2, n, MaxN, TNum_CWFs, knum_i, knum_j, knum_k);
+    Allocate_Free_Band_Col_CWF(memory_log, grids, scratch, workspace, 1, myworld2, MPI_CommWD2, n, MaxN, TNum_CWFs, knum_i, knum_j, knum_k);
 
     return 0.0;
   }
@@ -2477,7 +2476,7 @@ static double Calc_CWF_Band_Col(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf
                            free arrays and return
     **************************************************************/
 
-    Allocate_Free_Band_Col_CWF(grids, scratch, workspace, 2, myworld2, MPI_CommWD2, n, MaxN, TNum_CWFs, knum_i, knum_j, knum_k);
+    Allocate_Free_Band_Col_CWF(memory_log, grids, scratch, workspace, 2, myworld2, MPI_CommWD2, n, MaxN, TNum_CWFs, knum_i, knum_j, knum_k);
 
     return 0.0;
   }
@@ -3241,7 +3240,7 @@ static double Calc_CWF_Band_Col(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf
 }
 
 
-void Allocate_Free_Band_Col_CWF(OpenMXCWFGrids *grids, OpenMXSolverInvocation *scratch, OpenMXBandColCWFWorkspace *workspace,  int todo_flag,
+void Allocate_Free_Band_Col_CWF(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXSolverInvocation *scratch, OpenMXBandColCWFWorkspace *workspace,  int todo_flag,
 				 int myworld2, 
 				 MPI_Comm *MPI_CommWD2,
 				 int n,
@@ -3254,7 +3253,6 @@ void Allocate_Free_Band_Col_CWF(OpenMXCWFGrids *grids, OpenMXSolverInvocation *s
   OpenMXCWFGrid *cwf_projection=&grids->matrix[OPENMX_CWF_PROJECTION_GRID];
   OpenMXCWFGrid *cwf_eigenvectors=&grids->matrix[OPENMX_CWF_EIGENVECTORS_GRID];
 
-  static int firsttime=1;
   int ZERO=0, ONE=1,info,myid2,numprocs2;
   int i,j,k,p,nblk_m,nblk_m2,wanA,spin,size_EVec1;
   double tmp,tmp1;
@@ -3448,17 +3446,16 @@ void Allocate_Free_Band_Col_CWF(OpenMXCWFGrids *grids, OpenMXSolverInvocation *s
 
     /* save information of the memory usage */
 
-    if (firsttime && memoryusage_fileout) {
-      PrintMemory("Allocate_Free_Band_Col_CWF: Cs  ",sizeof(dcomplex)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns,NULL);
-      PrintMemory("Allocate_Free_Band_Col_CWF: Hs  ",sizeof(dcomplex)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns,NULL);
-      PrintMemory("Allocate_Free_Band_Col_CWF: Vs  ",sizeof(dcomplex)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns,NULL);
-      PrintMemory("Allocate_Free_Band_Col_CWF: Ws  ",sizeof(dcomplex)*cwf_projection->maximum_rows*cwf_projection->maximum_columns,NULL);
-      PrintMemory("Allocate_Free_Band_Col_CWF: WFs ",sizeof(dcomplex)*cwf_orbitals->maximum_rows*cwf_orbitals->maximum_columns,NULL);
-      PrintMemory("Allocate_Free_Band_Col_CWF: EVs_PAO",sizeof(dcomplex)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns,NULL);
-      PrintMemory("Allocate_Free_Band_Col_CWF: Hop",sizeof(double)*(SpinP_switch+1)*knum_i*knum_j*knum_k*cwf_hopping->maximum_rows*cwf_hopping->maximum_columns,NULL);
+    if (openmx_memory_first(memory_log, __func__)) {
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col_CWF: Cs  ",sizeof(dcomplex)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col_CWF: Hs  ",sizeof(dcomplex)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col_CWF: Vs  ",sizeof(dcomplex)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col_CWF: Ws  ",sizeof(dcomplex)*cwf_projection->maximum_rows*cwf_projection->maximum_columns);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col_CWF: WFs ",sizeof(dcomplex)*cwf_orbitals->maximum_rows*cwf_orbitals->maximum_columns);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col_CWF: EVs_PAO",sizeof(dcomplex)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col_CWF: Hop",sizeof(double)*(SpinP_switch+1)*knum_i*knum_j*knum_k*cwf_hopping->maximum_rows*cwf_hopping->maximum_columns);
     }
 
-    firsttime = 0;
   }
 
   /********************************************

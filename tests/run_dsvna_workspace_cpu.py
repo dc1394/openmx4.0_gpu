@@ -63,7 +63,7 @@ static dcomplex Im_pow(int sign,int power){
   return i==0?Complex(1,0):i==1?Complex(0,1):i==2?Complex(-1,0):Complex(0,-1);
 }
 static void dtime(double *t){static _Thread_local double tick;*t=tick++;}
-static void PrintMemory(const char *name,size_t bytes,const char *mode){(void)name;(void)bytes;(void)mode;}
+
 static void SetPro_gpu_abort(const char *message){fprintf(stderr,"%s\n",message);abort();}
 static void xyz2spherical(double x,double y,double z,double a,double b,double c,double *s){
   (void)a;(void)b;(void)c;s[0]=sqrt(x*x+y*y+z*z);s[1]=atan2(hypot(x,y),z);s[2]=atan2(y,x);
@@ -161,7 +161,7 @@ int main(void)
     OpenMXAtomPairBuffers pairs;OpenMXAtomPairPlan *plan=test_vna_pairs(&pairs);
     const SetProVnaTables tables={{&Spe_VNA_Bessel[0][0][0][0],{NS,3,2,NP}},{0},{0},
         &Comp2Real[0][0][0],5,NULL,Radial_kmin,PAO_Nkmax,time_per_atom};
-    SetPro_DSVNA_CPU(&matrix,owner,&view,wavevectors,&pairs,&tables,timing,timing+1,timing+2);
+    SetPro_DSVNA_CPU(NULL,&matrix,owner,&view,wavevectors,&pairs,&tables,timing,timing+1,timing+2);
     openmx_core_atom_pairs_destroy(plan);
     memcpy(List_YOUSO,saved,sizeof(saved));memcpy(Spe_Num_Basis,basis_cases[basis],sizeof(Spe_Num_Basis));
     for(int a=1;a<=NA;a++)assert(time_per_atom[a]==NH);

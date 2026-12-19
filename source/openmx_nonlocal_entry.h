@@ -5,6 +5,7 @@
 #include "openmx_core_solver_workspace.h"
 
 typedef struct {
+  OpenMXMemoryLog *memory_log;
   const OpenMXAtomicViews *atomic;
   const OpenMXReciprocalViews *reciprocal;
   double *****hamiltonian, ******projectors;
@@ -13,9 +14,9 @@ typedef struct {
 } SetNonlocalArguments;
 
 void OpenMX_NonlocalEvaluate(SetNonlocalArguments *args, OpenMXSolverInvocation *scratch);
-double Set_Nonlocal(const OpenMXAtomicViews *atomic,const OpenMXReciprocalViews *reciprocal,
+double Set_Nonlocal(OpenMXMemoryLog *memory_log, const OpenMXAtomicViews *atomic,const OpenMXReciprocalViews *reciprocal,
     double *****HNL,double ******DS_NL,const OpenMXElectronicViews *electronic);
-double OpenMX_SetNonlocalWithStatus(const OpenMXAtomicViews *atomic,const OpenMXReciprocalViews *reciprocal,
+double OpenMX_SetNonlocalWithStatus(OpenMXMemoryLog *memory_log, const OpenMXAtomicViews *atomic,const OpenMXReciprocalViews *reciprocal,
     double *****HNL,double ******DS_NL,const OpenMXElectronicViews *electronic, int *used_gpu);
 
 #endif

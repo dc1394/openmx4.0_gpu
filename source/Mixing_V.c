@@ -238,9 +238,9 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
   if (SCF_iter==1){
     /* memory calc. done, only 1st iteration */
     if (state->diis_first) {
-      PrintMemory("DIIS_Mixing_VKSk: Re_OptVKSk",sizeof(double)*size_Re_OptVKSk,NULL);
-      PrintMemory("DIIS_Mixing_VKSk: Im_OptVKSk",sizeof(double)*size_Re_OptVKSk,NULL);
-      PrintMemory("DIIS_Mixing_VKSk: Kerker_weight",sizeof(double)*size_Kerker_weight,NULL);
+      openmx_memory_record(state->memory_log, "DIIS_Mixing_VKSk: Re_OptVKSk",sizeof(double)*size_Re_OptVKSk);
+      openmx_memory_record(state->memory_log, "DIIS_Mixing_VKSk: Im_OptVKSk",sizeof(double)*size_Re_OptVKSk);
+      openmx_memory_record(state->memory_log, "DIIS_Mixing_VKSk: Kerker_weight",sizeof(double)*size_Kerker_weight);
       state->diis_first=0;
     }
 
@@ -606,7 +606,7 @@ void Kerker_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state,  i
   ImVk = OpenMX_Solver_OverwriteReal(scratch,"mixv-Kerker_Mixing_VKSk-ImVk",My_Max_NumGridB);
 
   if (state->kerker_first)
-  PrintMemory("Kerker_Mixing_VKSk: Kerker_weight",sizeof(double)*size_Kerker_weight,NULL);
+  openmx_memory_record(state->memory_log, "Kerker_Mixing_VKSk: Kerker_weight",sizeof(double)*size_Kerker_weight);
   state->kerker_first=0;
 
   /* find an optimum G0 */
@@ -1140,6 +1140,7 @@ OpenMXMixingVState *Mixing_V_Bind_Resources(OpenMXCoreContext *core)
     abort();
   }
   MixingVState *state=(MixingVState*)metadata;
+  state->memory_log=openmx_core_memory_log(core);
   if (!state->initialized) {
     state->potential=openmx_core_potential_history(core);
     if(!openmx_core_mixing_history(core,&state->history,error,sizeof(error))) {

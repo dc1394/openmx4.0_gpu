@@ -71,7 +71,7 @@ void Save_Projection_Matrix(char *mode,
 
 static void lapack_dsyevx(int n0, int EVmax, double *A, double *Z, double *EVal);
 
-static void Allocate_Free_Cluster_Col_CWF(OpenMXCWFGrids *grids, OpenMXSolverInvocation *scratch, int todo_flag,
+static void Allocate_Free_Cluster_Col_CWF(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXSolverInvocation *scratch, int todo_flag,
 					   int myworld1, 
 					   MPI_Comm *MPI_CommWD1,
 					   int n,
@@ -84,7 +84,7 @@ static void Allocate_Free_Cluster_Col_CWF(OpenMXCWFGrids *grids, OpenMXSolverInv
 					   double **EVs_PAO,
 					   double ***WFs );
 
-static double Calc_CWF_Cluster_Col(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
+static double Calc_CWF_Cluster_Col(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
     int myid0,
     int numprocs0,
     int myid1,
@@ -113,7 +113,7 @@ void elpa_solve_evp_real_2stage_double_impl_( int *n1, int *n2, double *Cs, int 
 
 
 
-double Cluster_DFT_Col_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
+double Cluster_DFT_Col_CWF(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
                    int SCF_iter,
                    int SpinP_switch,
                    double **ko,
@@ -145,7 +145,6 @@ double Cluster_DFT_Col_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_valu
 {
   double *****ParDM=electronic->ParDM;
 
-  static int firsttime=1;
   int i,j,l,n,n2,n1,i1,i1s,j1,k1,l1;
   int wan,HOMO0,HOMO1;
   int spin,po,num0,num1,ires;
@@ -567,19 +566,18 @@ double Cluster_DFT_Col_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_valu
 
   /* for PrintMemory */
 
-  if (firsttime && memoryusage_fileout){
-    PrintMemory("Cluster_DFT_Col: is1",sizeof(int)*numprocs1,NULL);
-    PrintMemory("Cluster_DFT_Col: ie1",sizeof(int)*numprocs1,NULL);
-    PrintMemory("Cluster_DFT_Col: Num_Snd_EV",sizeof(int)*numprocs1,NULL);
-    PrintMemory("Cluster_DFT_Col: Num_Snd_EV",sizeof(int)*numprocs1,NULL);
-    PrintMemory("Cluster_DFT_Col: index_Snd_i",sizeof(int)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: index_Snd_j",sizeof(int)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: index_Rcv_i",sizeof(int)*Max_Num_Rcv_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: index_Rcv_j",sizeof(int)*Max_Num_Rcv_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: EVec_Snd",sizeof(double)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: EVec_Rcv",sizeof(double)*Max_Num_Rcv_EV,NULL);
+  if (openmx_memory_first(memory_log, __func__)){
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: is1",sizeof(int)*numprocs1);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: ie1",sizeof(int)*numprocs1);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: Num_Snd_EV",sizeof(int)*numprocs1);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: Num_Rcv_EV",sizeof(int)*numprocs1);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: index_Snd_i",sizeof(int)*Max_Num_Snd_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: index_Snd_j",sizeof(int)*Max_Num_Snd_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: index_Rcv_i",sizeof(int)*Max_Num_Rcv_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: index_Rcv_j",sizeof(int)*Max_Num_Rcv_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: EVec_Snd",sizeof(double)*Max_Num_Snd_EV);
+    openmx_memory_record(memory_log, "Cluster_DFT_Col: EVec_Rcv",sizeof(double)*Max_Num_Rcv_EV);
   }
-  firsttime=0;
 
   /*********************************************** 
        create a director to save EVec1 files
@@ -811,7 +809,7 @@ double Cluster_DFT_Col_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_valu
               calculation of CWFs
   ***********************************************/
 
-  time6 += Calc_CWF_Cluster_Col(grids, cwf_values, chemical,  myid0,numprocs0,myid1,numprocs1,myworld1,
+  time6 += Calc_CWF_Cluster_Col(memory_log, grids, cwf_values, chemical,  myid0,numprocs0,myid1,numprocs1,myworld1,
 			         size_H1,is2,ie2,MP,n,MinN,MaxN,MPI_CommWD1,Comm_World_StartID1,
 			         CntOLP,ko,EVec1,Full_EVec );
 
@@ -855,6 +853,7 @@ double Cluster_DFT_Col_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_valu
   
 
 typedef struct {
+  OpenMXMemoryLog *memory_log;
   OpenMXCWFGrids *grids;
   OpenMXCWFObservables *cwf_values;
   const OpenMXChemicalPotentials *chemical;
@@ -867,7 +866,7 @@ typedef struct {
   dcomplex *Full_EVec;
 } ClusterColCWFArguments;
 
-static double Calc_CWF_Cluster_Col_owned(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, OpenMXSolverInvocation *scratch, const OpenMXChemicalPotentials *chemical,
+static double Calc_CWF_Cluster_Col_owned(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, OpenMXSolverInvocation *scratch, const OpenMXChemicalPotentials *chemical,
     int myid0,
     int numprocs0,
     int myid1,
@@ -890,11 +889,11 @@ static double Calc_CWF_Cluster_Col_owned(OpenMXCWFGrids *grids, OpenMXCWFObserva
 static int ClusterColCWFOperation(OpenMXSolverInvocation *scratch, void *opaque, double *result)
 {
   const ClusterColCWFArguments *a=(const ClusterColCWFArguments*)opaque;
-  *result=Calc_CWF_Cluster_Col_owned(a->grids, a->cwf_values, scratch, a->chemical, a->myid0, a->numprocs0, a->myid1, a->numprocs1, a->myworld1, a->size_H1, a->is2, a->ie2, a->MP, a->n, a->MinN, a->MaxN, a->MPI_CommWD1, a->Comm_World_StartID1, a->OLP0, a->ko, a->EVec1, a->Full_EVec);
+  *result=Calc_CWF_Cluster_Col_owned(a->memory_log, a->grids, a->cwf_values, scratch, a->chemical, a->myid0, a->numprocs0, a->myid1, a->numprocs1, a->myworld1, a->size_H1, a->is2, a->ie2, a->MP, a->n, a->MinN, a->MaxN, a->MPI_CommWD1, a->Comm_World_StartID1, a->OLP0, a->ko, a->EVec1, a->Full_EVec);
   return 1;
 }
 
-double Calc_CWF_Cluster_Col(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
+double Calc_CWF_Cluster_Col(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
     int myid0,
     int numprocs0,
     int myid1,
@@ -914,11 +913,11 @@ double Calc_CWF_Cluster_Col(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_val
     double **EVec1,
     dcomplex *Full_EVec )
 {
-  ClusterColCWFArguments arguments={grids, cwf_values, chemical, myid0, numprocs0, myid1, numprocs1, myworld1, size_H1, is2, ie2, MP, n, MinN, MaxN, MPI_CommWD1, Comm_World_StartID1, OLP0, ko, EVec1, Full_EVec};
+  ClusterColCWFArguments arguments={memory_log, grids, cwf_values, chemical, myid0, numprocs0, myid1, numprocs1, myworld1, size_H1, is2, ie2, MP, n, MinN, MaxN, MPI_CommWD1, Comm_World_StartID1, OLP0, ko, EVec1, Full_EVec};
   return OpenMX_Solver_Run(ClusterColCWFOperation,&arguments);
 }
 
-static double Calc_CWF_Cluster_Col_owned(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, OpenMXSolverInvocation *scratch, const OpenMXChemicalPotentials *chemical,
+static double Calc_CWF_Cluster_Col_owned(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, OpenMXSolverInvocation *scratch, const OpenMXChemicalPotentials *chemical,
     int myid0,
     int numprocs0,
     int myid1,
@@ -992,7 +991,7 @@ static double Calc_CWF_Cluster_Col_owned(OpenMXCWFGrids *grids, OpenMXCWFObserva
 
   /* setting of arrays for SCALAPCK */
 
-  Allocate_Free_Cluster_Col_CWF(grids, scratch, 1, myworld1, MPI_CommWD1, n, MaxN, TNum_CWFs, &Cs, &Hs, &Vs, &Ws, &EVs_PAO, &WFs );
+  Allocate_Free_Cluster_Col_CWF(memory_log, grids, scratch, 1, myworld1, MPI_CommWD1, n, MaxN, TNum_CWFs, &Cs, &Hs, &Vs, &Ws, &EVs_PAO, &WFs );
 
   /* find the maximum size of EVec1 */
 
@@ -2096,7 +2095,7 @@ static double Calc_CWF_Cluster_Col_owned(OpenMXCWFGrids *grids, OpenMXCWFObserva
 
   /* freeing of arrays for SCALAPCK */
 
-  Allocate_Free_Cluster_Col_CWF(grids, scratch, 2, myworld1, MPI_CommWD1, n, MaxN, TNum_CWFs, &Cs, &Hs, &Vs, &Ws, &EVs_PAO, &WFs );
+  Allocate_Free_Cluster_Col_CWF(memory_log, grids, scratch, 2, myworld1, MPI_CommWD1, n, MaxN, TNum_CWFs, &Cs, &Hs, &Vs, &Ws, &EVs_PAO, &WFs );
 
   /* mearuring elapsed time */
 
@@ -2106,7 +2105,7 @@ static double Calc_CWF_Cluster_Col_owned(OpenMXCWFGrids *grids, OpenMXCWFObserva
 
 
 
-void Allocate_Free_Cluster_Col_CWF(OpenMXCWFGrids *grids, OpenMXSolverInvocation *scratch, int todo_flag,
+void Allocate_Free_Cluster_Col_CWF(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXSolverInvocation *scratch, int todo_flag,
 				    int myworld1, 
 				    MPI_Comm *MPI_CommWD1,
 				    int n,
@@ -2124,7 +2123,6 @@ void Allocate_Free_Cluster_Col_CWF(OpenMXCWFGrids *grids, OpenMXSolverInvocation
   OpenMXCWFGrid *cwf_projection=&grids->matrix[OPENMX_CWF_PROJECTION_GRID];
   OpenMXCWFGrid *cwf_eigenvectors=&grids->matrix[OPENMX_CWF_EIGENVECTORS_GRID];
 
-  static int firsttime=1;
   int ZERO=0, ONE=1,info,myid0,numprocs0,myid1,numprocs1;
   int i,k,nblk_m,nblk_m2,wanA,spin,size_EVec1;
   double tmp,tmp1;
@@ -2304,16 +2302,15 @@ void Allocate_Free_Cluster_Col_CWF(OpenMXCWFGrids *grids, OpenMXSolverInvocation
 
     /* save information of the memory usage */
 
-    if (firsttime && memoryusage_fileout) {
-      PrintMemory("Allocate_Free_Cluster_Col_CWF: Cs  ",sizeof(double)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_CWF: Hs  ",sizeof(double)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_CWF: Vs  ",sizeof(double)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_CWF: Ws  ",sizeof(double)*cwf_projection->maximum_rows*cwf_projection->maximum_columns,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_CWF: WFs ",sizeof(double)*cwf_orbitals->maximum_rows*cwf_orbitals->maximum_columns,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_CWF: EVs_PAO",sizeof(double)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns,NULL);
+    if (openmx_memory_first(memory_log, __func__)) {
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_CWF: Cs  ",sizeof(double)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_CWF: Hs  ",sizeof(double)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_CWF: Vs  ",sizeof(double)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_CWF: Ws  ",sizeof(double)*cwf_projection->maximum_rows*cwf_projection->maximum_columns);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_CWF: WFs ",sizeof(double)*cwf_orbitals->maximum_rows*cwf_orbitals->maximum_columns);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_CWF: EVs_PAO",sizeof(double)*cwf_eigenvectors->maximum_rows*cwf_eigenvectors->maximum_columns);
     }
 
-    firsttime = 0;
   }
 
   /********************************************

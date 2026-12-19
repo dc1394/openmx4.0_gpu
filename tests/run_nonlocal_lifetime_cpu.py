@@ -52,9 +52,9 @@ int main(void){
     for(size_t i=0;i<sizeof(sequence)/sizeof(sequence[0]);++i){
       requested_gpu=sequence[i];
       int status=-1;
-      assert(OpenMX_SetNonlocalWithStatus(NULL,NULL,NULL,NULL,NULL,&status)==1);
+      assert(OpenMX_SetNonlocalWithStatus(NULL,NULL,NULL,NULL,NULL,NULL,&status)==1);
       assert(status==requested_gpu);
-      assert(Set_Nonlocal(NULL,NULL,NULL,NULL,NULL)==1);
+      assert(Set_Nonlocal(NULL,NULL,NULL,NULL,NULL,NULL)==1);
       calls+=2;
     }
   }

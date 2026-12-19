@@ -81,9 +81,11 @@ static void Force_CoreHole(const OpenMXAtomicViews *a,double *****d,double *****
   assert(a==expected_atomic && d==expected_cdm && im==expected_edm && !e);stage_scratch(s);
 }
 #include "openmx_force_stages.h"
+static OpenMXMemoryLog *expected_memory;
 '''
 BODY = r'''
 {
+  assert(memory_log==expected_memory);
   assert(hamiltonian_state==expected_hamiltonian_state && density_state==expected_density_state);
   assert(atomic==expected_atomic && !vna && !reciprocal && !electronic && !local_basis);
   assert(H0==expected_h0 && DS_NL==expected_ds && OLP==expected_olp && CDM==expected_cdm && EDM==expected_edm);
@@ -116,6 +118,10 @@ BODY = r'''
 '''
 MAIN = r'''
 int main(void){
+  char error[256];
+  OpenMXCoreContext *core=openmx_core_create_host(error,sizeof(error));
+  expected_memory=openmx_core_memory_log(core);
+  assert(expected_memory);
   int hamiltonian_token=0;expected_hamiltonian_state=(OpenMXHamiltonianGpuState*)&hamiltonian_token;
   int density_token=0;expected_density_state=(OpenMXDensityGpuState*)&density_token;
   OpenMXAtomicViews atomic={{Spe_Total_CNO}};expected_atomic=&atomic;
@@ -130,7 +136,7 @@ int main(void){
         SO_switch=mode==1;Hub_U_switch=F_U_flag=mode==2;Constraint_NCS_switch=mode==3;
         Zeeman_NCS_switch=mode==4;Zeeman_NCO_switch=mode==5;
         expected_imaginary=(mode==1 || (mode==2 && spin==3) || (mode>=3 && mode<=5));
-        assert(Force(expected_hamiltonian_state,expected_density_state,&atomic,NULL,NULL,expected_h0,expected_ds,expected_olp,expected_cdm,expected_edm,NULL,NULL,expected_gradient)==1);
+        assert(Force(expected_memory,expected_hamiltonian_state,expected_density_state,&atomic,NULL,NULL,expected_h0,expected_ds,expected_olp,expected_cdm,expected_edm,NULL,NULL,expected_gradient)==1);
       }
     }
   }
@@ -141,6 +147,7 @@ int main(void){
     OpenMX_ForceCoreHole(&atomic,expected_cdm,expected_edm,NULL);
   }
   assert(stage_calls==12);
+  openmx_core_destroy(core);
   printf("PASS: %d Force invocations with real topology/RAII owner, argument forwarding and 1-8 workers\n",invocations);
 }
 '''
@@ -148,8 +155,8 @@ with tempfile.TemporaryDirectory(prefix="openmx-force-lifetime-") as directory:
     tmp = Path(directory)
     for backend in ("cuda", "hip"):
         source = native_source(ROOT / "source/Force.c", backend)
-        arguments = re.search(r"typedef struct \{\s*OpenMXHamiltonianGpuState \*hamiltonian_state;\s*OpenMXDensityGpuState \*density_state;\s*const OpenMXAtomicViews \*atomic;.*?\} ForceArguments;", source, re.S)
-        assert arguments, name
+        arguments = re.search(r"typedef struct \{\s*OpenMXMemoryLog \*memory_log;\s*OpenMXHamiltonianGpuState \*hamiltonian_state;\s*OpenMXDensityGpuState \*density_state;\s*const OpenMXAtomicViews \*atomic;.*?\} ForceArguments;", source, re.S)
+        assert arguments, backend
         first = source.index("static double Force_Impl(")
         declaration = source[first:source.index(";", first)]
         adapter = function((ROOT / "source/openmx_solver_workspace.h").read_text(),

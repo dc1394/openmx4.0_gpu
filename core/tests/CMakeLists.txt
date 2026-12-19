@@ -294,6 +294,11 @@ target_link_libraries(openmx_optical_settings_tests PRIVATE OpenMX::core)
 add_test(NAME core-optical-settings COMMAND openmx_optical_settings_tests)
 set_tests_properties(core-optical-settings PROPERTIES LABELS "unit;core" TIMEOUT 120)
 
+add_executable(openmx_memory_log_tests test_memory_log.cpp)
+target_link_libraries(openmx_memory_log_tests PRIVATE OpenMX::core Threads::Threads)
+add_test(NAME core-memory-log COMMAND openmx_memory_log_tests)
+set_tests_properties(core-memory-log PROPERTIES LABELS "unit;core" TIMEOUT 60)
+
 add_executable(openmx_optical_tests test_optical.cpp)
 target_link_libraries(openmx_optical_tests PRIVATE OpenMX::core Threads::Threads)
 add_test(NAME core-optical-spinor COMMAND openmx_optical_tests)

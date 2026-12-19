@@ -37,7 +37,7 @@ static void One_dim_FFT(FILE *fp,
                         double prefac);
 
 
-double Poisson_ESM(int fft_charge_flag,
+double Poisson_ESM(OpenMXMemoryLog *memory_log, int fft_charge_flag,
                    double *ReRhok, double *ImRhok)
 { 
   int i,j,k,k1,k2,k3,kz1;
@@ -104,7 +104,7 @@ double Poisson_ESM(int fft_charge_flag,
                  FFT of charge density 
   ****************************************************/
 
-  if (fft_charge_flag==1 || fft_charge_flag==2) FFT_Density(0,ReRhok,ImRhok);
+  if (fft_charge_flag==1 || fft_charge_flag==2) FFT_Density(memory_log, 0,ReRhok,ImRhok);
 
   if (myid==Host_ID){ 
     printf("<Poisson_ESM> Total number of electrons = %12.9f \n",ReRhok[0]*GridVol);fflush(stdout);

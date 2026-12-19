@@ -18,10 +18,9 @@
 #include "mpi.h"
 
 
-void Initial_CntCoes(double *****nh, double *****OLP, const OpenMXLocalBasisViews *local_basis)
+void Initial_CntCoes(OpenMXMemoryLog *memory_log, double *****nh, double *****OLP, const OpenMXLocalBasisViews *local_basis)
 {
 
-  static int firsttime=1;
   int i,j,l,n,n2,i1,j1;
   int wan;
   int P_min,po;
@@ -123,14 +122,13 @@ void Initial_CntCoes(double *****nh, double *****OLP, const OpenMXLocalBasisView
 
   /* PrintMemory */
 
-  if (firsttime) {
-    PrintMemory("Initial_CntCoes: tmp_index",sizeof(int)*(List_YOUSO[25]+1)*
-                                            (2*(List_YOUSO[25]+1)+1),NULL);
-    PrintMemory("Initial_CntCoes: tmp_index2",sizeof(int)*(List_YOUSO[25]+1)*
-                             List_YOUSO[24]*(2*(List_YOUSO[25]+1)+1) ,NULL);
-    PrintMemory("Initial_CntCoes: Check_ko",sizeof(double)*(List_YOUSO[25]+1)*
-                                            (2*(List_YOUSO[25]+1)+1),NULL);
-    firsttime=0;
+  if (openmx_memory_first(memory_log, __func__)) {
+    openmx_memory_record(memory_log, "Initial_CntCoes: tmp_index",sizeof(int)*(List_YOUSO[25]+1)*
+                                            (2*(List_YOUSO[25]+1)+1));
+    openmx_memory_record(memory_log, "Initial_CntCoes: tmp_index2",sizeof(int)*(List_YOUSO[25]+1)*
+                             List_YOUSO[24]*(2*(List_YOUSO[25]+1)+1) );
+    openmx_memory_record(memory_log, "Initial_CntCoes: Check_ko",sizeof(double)*(List_YOUSO[25]+1)*
+                                            (2*(List_YOUSO[25]+1)+1));
   }
 
   /****************************************************

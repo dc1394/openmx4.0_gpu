@@ -102,7 +102,7 @@ void elpa_solve_evp_complex_2stage_double_impl_
         int *na_rows2, int *nblk, int *na_cols1,
         int *mpi_comm_rows_int, int *mpi_comm_cols_int, int *mpiworld );
 
-double Band_DFT_Col_DMmu(OpenMXChemicalPotentials *chemical,
+double Band_DFT_Col_DMmu(OpenMXMemoryLog *memory_log, OpenMXChemicalPotentials *chemical,
                     int SCF_iter,
                     int knum_i, int knum_j, int knum_k,
                     int SpinP_switch,
@@ -141,7 +141,6 @@ double Band_DFT_Col_DMmu(OpenMXChemicalPotentials *chemical,
                     int *Comm_World_StartID2,
                     MPI_Comm *MPI_CommWD2)
 {
-  static int firsttime=1;
   int i,j,k,l,m,n,p,wan,MaxN,i0,ks;
   int i1,i1s,j1,ia,jb,lmax,kmin,kmax,po,po1,spin,s1,e1;
   int num2,RnB,l1,l2,l3,loop_num,ns,ne;
@@ -645,23 +644,23 @@ double Band_DFT_Col_DMmu(OpenMXChemicalPotentials *chemical,
      PrintMemory
   ****************************************************/
 
-  if (firsttime && memoryusage_fileout) {
-    PrintMemory("Band_DFT_Col: My_NZeros", sizeof(int)*numprocs0,NULL);
-    PrintMemory("Band_DFT_Col: SP_NZeros", sizeof(int)*numprocs0,NULL);
-    PrintMemory("Band_DFT_Col: SP_Atoms", sizeof(int)*numprocs0,NULL);
+  if (openmx_memory_first(memory_log, __func__)) {
+    openmx_memory_record(memory_log, "Band_DFT_Col: My_NZeros", sizeof(int)*numprocs0);
+    openmx_memory_record(memory_log, "Band_DFT_Col: SP_NZeros", sizeof(int)*numprocs0);
+    openmx_memory_record(memory_log, "Band_DFT_Col: SP_Atoms", sizeof(int)*numprocs0);
     if (all_knum==1){
-      PrintMemory("Band_DFT_Col: is1", sizeof(int)*numprocs2,NULL);
-      PrintMemory("Band_DFT_Col: ie1", sizeof(int)*numprocs2,NULL);
-      PrintMemory("Band_DFT_Col: is2", sizeof(int)*numprocs2,NULL);
-      PrintMemory("Band_DFT_Col: ie2", sizeof(int)*numprocs2,NULL);
-      PrintMemory("Band_DFT_Col: Num_Snd_EV", sizeof(int)*numprocs2,NULL);
-      PrintMemory("Band_DFT_Col: Num_Rcv_EV", sizeof(int)*numprocs2,NULL);
-      PrintMemory("Band_DFT_Col: index_Snd_i", sizeof(int)*Max_Num_Snd_EV,NULL);
-      PrintMemory("Band_DFT_Col: index_Snd_j", sizeof(int)*Max_Num_Snd_EV,NULL);
-      PrintMemory("Band_DFT_Col: EVec_Snd", sizeof(double)*Max_Num_Snd_EV*2,NULL);
-      PrintMemory("Band_DFT_Col: index_Rcv_i", sizeof(int)*Max_Num_Rcv_EV,NULL);
-      PrintMemory("Band_DFT_Col: index_Rcv_j", sizeof(int)*Max_Num_Rcv_EV,NULL);
-      PrintMemory("Band_DFT_Col: EVec_Rcv", sizeof(double)*Max_Num_Rcv_EV*2,NULL);
+      openmx_memory_record(memory_log, "Band_DFT_Col: is1", sizeof(int)*numprocs2);
+      openmx_memory_record(memory_log, "Band_DFT_Col: ie1", sizeof(int)*numprocs2);
+      openmx_memory_record(memory_log, "Band_DFT_Col: is2", sizeof(int)*numprocs2);
+      openmx_memory_record(memory_log, "Band_DFT_Col: ie2", sizeof(int)*numprocs2);
+      openmx_memory_record(memory_log, "Band_DFT_Col: Num_Snd_EV", sizeof(int)*numprocs2);
+      openmx_memory_record(memory_log, "Band_DFT_Col: Num_Rcv_EV", sizeof(int)*numprocs2);
+      openmx_memory_record(memory_log, "Band_DFT_Col: index_Snd_i", sizeof(int)*Max_Num_Snd_EV);
+      openmx_memory_record(memory_log, "Band_DFT_Col: index_Snd_j", sizeof(int)*Max_Num_Snd_EV);
+      openmx_memory_record(memory_log, "Band_DFT_Col: EVec_Snd", sizeof(double)*Max_Num_Snd_EV*2);
+      openmx_memory_record(memory_log, "Band_DFT_Col: index_Rcv_i", sizeof(int)*Max_Num_Rcv_EV);
+      openmx_memory_record(memory_log, "Band_DFT_Col: index_Rcv_j", sizeof(int)*Max_Num_Rcv_EV);
+      openmx_memory_record(memory_log, "Band_DFT_Col: EVec_Rcv", sizeof(double)*Max_Num_Rcv_EV*2);
     }
   }
 
@@ -2395,7 +2394,6 @@ diagonalize1:
   free(My_NZeros);
 
   /* for PrintMemory and allocation */
-  firsttime=0;
 
   /* for elapsed time */
 

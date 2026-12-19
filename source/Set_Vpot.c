@@ -25,18 +25,18 @@
 #include <omp.h>
 
 #if OPENMX_GPU_HIP
-static void Make_VNA_Grid(const OpenMXAtomicViews *atomic);
+static void Make_VNA_Grid(OpenMXMemoryLog *memory_log, const OpenMXAtomicViews *atomic);
 #endif
 
 #if OPENMX_GPU_HIP
 /* set_hamiltonian_hip.cu: the precision of the grid integrals' kernels */
 void openmx_grid_precision_announce(void);
 #else
-static void Make_VNA_Grid(const OpenMXAtomicViews *atomic);
+static void Make_VNA_Grid(OpenMXMemoryLog *memory_log, const OpenMXAtomicViews *atomic);
 #endif
 
 
-void Set_Vpot(OpenMXMixingVState *mixing_v,const OpenMXAtomicViews *atomic, int MD_iter,
+void Set_Vpot(OpenMXMemoryLog *memory_log, OpenMXMixingVState *mixing_v,const OpenMXAtomicViews *atomic, int MD_iter,
               int SCF_iter, 
               int SCF_iter0,
               int TRAN_Poisson_flag2,
@@ -136,7 +136,7 @@ void Set_Vpot(OpenMXMixingVState *mixing_v,const OpenMXAtomicViews *atomic, int 
   ****************************************************/
 
   dtime(&vp_t1); vp_d2b = vp_t1 - vp_t0; vp_t0 = vp_t1;
-  if (SCF_iter<=2 && ProExpn_VNA==0) Make_VNA_Grid(atomic);
+  if (SCF_iter<=2 && ProExpn_VNA==0) Make_VNA_Grid(memory_log, atomic);
   dtime(&vp_t1); vp_vna = vp_t1 - vp_t0; vp_t0 = vp_t1;
 
   /****************************************************
@@ -189,7 +189,7 @@ void Set_Vpot(OpenMXMixingVState *mixing_v,const OpenMXAtomicViews *atomic, int 
     } 
 
     /* MPI: from the partitions B to C */
-    Data_Grid_Copy_B2C_1( VEF_Grid_B, VEF_Grid );
+    Data_Grid_Copy_B2C_1(memory_log, VEF_Grid_B, VEF_Grid );
  
   } /* if ( SCF_iter<=2 && E_Field_switch==1 ) */
 
@@ -329,7 +329,7 @@ void Set_Vpot(OpenMXMixingVState *mixing_v,const OpenMXAtomicViews *atomic, int 
 
     const OpenMXReciprocalHistory *potential=mixing_v->potential;
     for (spin=0; spin<(int)potential->real.spins; ++spin) {
-      time15 += FFT_Density(6+spin,openmx_mix_row(&potential->real,0,spin),
+      time15 += FFT_Density(memory_log, 6+spin,openmx_mix_row(&potential->real,0,spin),
                                     openmx_mix_row(&potential->imag,0,spin));
     }
 
@@ -345,7 +345,7 @@ void Set_Vpot(OpenMXMixingVState *mixing_v,const OpenMXAtomicViews *atomic, int 
   ******************************************************/
 
   dtime(&vp_t1); vp_mix = vp_t1 - vp_t0; vp_t0 = vp_t1;
-  Data_Grid_Copy_B2C_2( Vpot_Grid_B, Vpot_Grid );
+  Data_Grid_Copy_B2C_2(memory_log, Vpot_Grid_B, Vpot_Grid );
   dtime(&vp_t1); vp_b2c = vp_t1 - vp_t0;
   if (vp_prof) {
     fprintf(stderr, "SETVPOTPROF id=%d it=%d xc=%.3f d2b=%.3f vna=%.3f asm=%.3f mix=%.3f b2c=%.3f\n", myid, SCF_iter,
@@ -356,9 +356,8 @@ void Set_Vpot(OpenMXMixingVState *mixing_v,const OpenMXAtomicViews *atomic, int 
 
 
 
-void Make_VNA_Grid(const OpenMXAtomicViews *atomic)
+void Make_VNA_Grid(OpenMXMemoryLog *memory_log, const OpenMXAtomicViews *atomic)
 {
-  static int firsttime=1;
   unsigned long long int n2D,N2D,GNc,GN;
   int i,Mc_AN,Gc_AN,BN,CN,LN,GRc,N3[4];
   int AN,Nc,MN,Cwan,NN_S,NN_R;
@@ -411,10 +410,10 @@ void Make_VNA_Grid(const OpenMXAtomicViews *atomic)
   }
 
   /* PrintMemory */
-  if (firsttime) {
-    PrintMemory("Set_Vpot: AtomVNA_Grid",sizeof(double)*size_AtomVNA_Grid,NULL);
-    PrintMemory("Set_Vpot: AtomVNA_Snd_Grid_A2B",sizeof(double)*size_AtomVNA_Snd_Grid_A2B,NULL);
-    PrintMemory("Set_Vpot: AtomVNA_Rcv_Grid_A2B",sizeof(double)*size_AtomVNA_Rcv_Grid_A2B,NULL);
+  if (openmx_memory_first(memory_log, __func__)) {
+    openmx_memory_record(memory_log, "Set_Vpot: AtomVNA_Grid",sizeof(double)*size_AtomVNA_Grid);
+    openmx_memory_record(memory_log, "Set_Vpot: AtomVNA_Snd_Grid_A2B",sizeof(double)*size_AtomVNA_Snd_Grid_A2B);
+    openmx_memory_record(memory_log, "Set_Vpot: AtomVNA_Rcv_Grid_A2B",sizeof(double)*size_AtomVNA_Rcv_Grid_A2B);
   }
 
   /* calculation of AtomVNA_Grid */
@@ -549,7 +548,7 @@ void Make_VNA_Grid(const OpenMXAtomicViews *atomic)
            MPI: from the partitions B to C
   ******************************************************/
 
-  Data_Grid_Copy_B2C_1( VNA_Grid_B, VNA_Grid );
+  Data_Grid_Copy_B2C_1(memory_log, VNA_Grid_B, VNA_Grid );
 
   /* freeing of arrays */
 

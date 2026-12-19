@@ -46,7 +46,7 @@ static void SetPro_Vna23Host_Free(SetProVna23Host *host)
 
 /* Internal host adapter shared by CUDA/HIP and both pair orientations.
    Basis and geometry are owned snapshots; Fourier/output tables are explicit borrowed views. */
-static void SetPro_VNA23_CPU(const OpenMXDoubleBlockMatrix *HVNA23, int mirror, const double *GL_NormK,
+static void SetPro_VNA23_CPU(OpenMXMemoryLog *memory_log, const OpenMXDoubleBlockMatrix *HVNA23, int mirror, const double *GL_NormK,
     const OpenMXVnaPreparation *owner,const OpenMXVnaPreparationBuffers *preparation,const OpenMXAtomPairBuffers *pairs,
     const SetProVnaTables *tables)
 {
@@ -112,10 +112,10 @@ static void SetPro_VNA23_CPU(const OpenMXDoubleBlockMatrix *HVNA23, int mirror, 
 
     if (!mirror && omp_get_thread_num() == 0) {
       const size_t bytes = sizeof(dcomplex)*buffers.orbital_capacity*buffers.orbital_capacity;
-      PrintMemory("Set_ProExpn_VNA: TmpHNA",bytes,NULL);
-      PrintMemory("Set_ProExpn_VNA: TmpHNAr",bytes,NULL);
-      PrintMemory("Set_ProExpn_VNA: TmpHNAt",bytes,NULL);
-      PrintMemory("Set_ProExpn_VNA: TmpHNAp",bytes,NULL);
+      openmx_memory_record(memory_log, "Set_ProExpn_VNA: TmpHNA",bytes);
+      openmx_memory_record(memory_log, "Set_ProExpn_VNA: TmpHNAr",bytes);
+      openmx_memory_record(memory_log, "Set_ProExpn_VNA: TmpHNAt",bytes);
+      openmx_memory_record(memory_log, "Set_ProExpn_VNA: TmpHNAp",bytes);
     }
 
     /* get info. on OpenMP */

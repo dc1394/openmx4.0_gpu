@@ -113,6 +113,7 @@ typedef struct {
 } Krylov_KUCache;
 
 struct OpenMXKrylovState {
+  OpenMXMemoryLog *memory_log;
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
   OpenMXMixingHistory *history; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
@@ -1230,7 +1231,7 @@ static double Krylov_Col_owned(KrylovState *state, char *mode,
   }
 
   if (state->Col_owned_firsttime){
-  PrintMemory("Krylov: EVal",  sizeof(double)*m_size,NULL);
+  openmx_memory_record(state->memory_log, "Krylov: EVal",  sizeof(double)*m_size);
   }
 
   if (2<=level_stdout){
@@ -1259,7 +1260,7 @@ static double Krylov_Col_owned(KrylovState *state, char *mode,
   }
 
   if (state->Col_owned_firsttime){
-  PrintMemory("Krylov: PDOS_DC",sizeof(double)*m_size,NULL);
+  openmx_memory_record(state->memory_log, "Krylov: PDOS_DC",sizeof(double)*m_size);
   }
 
   /****************************************************
@@ -1651,9 +1652,9 @@ static double Krylov_Col_owned(KrylovState *state, char *mode,
     tmpvec2=OpenMX_Solver_RealView(solver_owner,"tmpvec2",((size_t)1)*EKC_core_size_max,((size_t)1)*Msize2_max);
 
     if (state->Col_owned_firsttime && OMPID==0){
-      PrintMemory("Krylov: tmpvec0",sizeof(double)*EKC_core_size_max*Msize2_max,NULL);
-      PrintMemory("Krylov: tmpvec1",sizeof(double)*EKC_core_size_max*Msize2_max,NULL);
-      PrintMemory("Krylov: tmpvec2",sizeof(double)*EKC_core_size_max*Msize2_max,NULL);
+      openmx_memory_record(state->memory_log, "Krylov: tmpvec0",sizeof(double)*EKC_core_size_max*Msize2_max);
+      openmx_memory_record(state->memory_log, "Krylov: tmpvec1",sizeof(double)*EKC_core_size_max*Msize2_max);
+      openmx_memory_record(state->memory_log, "Krylov: tmpvec2",sizeof(double)*EKC_core_size_max*Msize2_max);
     }
 
     /***********************************************
@@ -2151,7 +2152,7 @@ static double Krylov_Col_owned(KrylovState *state, char *mode,
       }
     }
 
-    PrintMemory("Krylov: Residues",sizeof(double)*Residues_size,NULL);
+    openmx_memory_record(state->memory_log, "Krylov: Residues",sizeof(double)*Residues_size);
   }
 
   /****************************************************
@@ -6415,7 +6416,7 @@ static double Krylov_Col_trd_owned(KrylovState *state, char *mode,
   }
 
   if (state->Col_trd_owned_firsttime){
-  PrintMemory("Krylov: EVal",  sizeof(double)*m_size,NULL);
+  openmx_memory_record(state->memory_log, "Krylov: EVal",  sizeof(double)*m_size);
   }
 
   if (2<=level_stdout){
@@ -6444,7 +6445,7 @@ static double Krylov_Col_trd_owned(KrylovState *state, char *mode,
   }
 
   if (state->Col_trd_owned_firsttime){
-  PrintMemory("Krylov: PDOS_DC",sizeof(double)*m_size,NULL);
+  openmx_memory_record(state->memory_log, "Krylov: PDOS_DC",sizeof(double)*m_size);
   }
 
   /****************************************************
@@ -6847,9 +6848,9 @@ static double Krylov_Col_trd_owned(KrylovState *state, char *mode,
     tmpvec2=OpenMX_Solver_RealView(solver_owner,"tmpvec2",((size_t)1)*EKC_core_size_max,((size_t)1)*Msize2_max);
 
     if (state->Col_trd_owned_firsttime && OMPID==0){
-      PrintMemory("Krylov: tmpvec0",sizeof(double)*EKC_core_size_max*Msize2_max,NULL);
-      PrintMemory("Krylov: tmpvec1",sizeof(double)*EKC_core_size_max*Msize2_max,NULL);
-      PrintMemory("Krylov: tmpvec2",sizeof(double)*EKC_core_size_max*Msize2_max,NULL);
+      openmx_memory_record(state->memory_log, "Krylov: tmpvec0",sizeof(double)*EKC_core_size_max*Msize2_max);
+      openmx_memory_record(state->memory_log, "Krylov: tmpvec1",sizeof(double)*EKC_core_size_max*Msize2_max);
+      openmx_memory_record(state->memory_log, "Krylov: tmpvec2",sizeof(double)*EKC_core_size_max*Msize2_max);
     }
 
     /***********************************************
@@ -7342,7 +7343,7 @@ static double Krylov_Col_trd_owned(KrylovState *state, char *mode,
       }
     }
 
-    PrintMemory("Krylov: Residues",sizeof(double)*Residues_size,NULL);
+    openmx_memory_record(state->memory_log, "Krylov: Residues",sizeof(double)*Residues_size);
   }
 
   /****************************************************
@@ -11601,6 +11602,7 @@ OpenMXKrylovState *Krylov_Bind_Resources(OpenMXCoreContext *core)
   KrylovState *state = (KrylovState *)metadata;
   if (!state->initialized) {
     state->resources = owner;
+    state->memory_log = openmx_core_memory_log(core);
     if(!openmx_core_mixing_history(core,&state->history,error,sizeof(error))) {
       fprintf(stderr,"OpenMX Krylov mixing state: %s\n",error);
       abort();

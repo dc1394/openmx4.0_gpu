@@ -4,14 +4,14 @@
 "summary": {
 "translation units analysed": 294,
 "translation units not analysed": 0,
-"functions": 4260,
-"common-header objects (defined in openmx_globals.c)": 647,
-"common-header objects referenced by some function": 637,
+"functions": 4264,
+"common-header objects (defined in openmx_globals.c)": 646,
+"common-header objects referenced by some function": 636,
 "common-header objects written by some function (direct or through)": 508,
-"function-object edges (common header)": 11292,
+"function-object edges (common header)": 11256,
 "objects with external linkage defined outside openmx_globals.c": 180,
 "file-scope statics": 298,
-"function-local statics": 125,
+"function-local statics": 75,
 "environment variables (names read, every unit)": 293,
 "functions calling getenv directly (outside openmx_env.c)": 0,
 "environment names missing from the registry": 0,
@@ -24,7 +24,7 @@
 "allocated-array/contents-fixed": 216,
 "allocated-array/contents-mutable": 68,
 "single-writer:Coulomb_Interaction.c": 13,
-"input-configuration": 159,
+"input-configuration": 158,
 "single-writer:Cluster_DFT_Col_CWF.c": 3,
 "single-writer:Generating_MP_Special_Kpt.c": 5,
 "single-writer:SetPara_DFT.c": 8,
@@ -266,7 +266,6 @@
 "Allocate_Free_Band_Col@source/DFT.c->descH",
 "Allocate_Free_Band_Col@source/DFT.c->descS",
 "Allocate_Free_Band_Col@source/DFT.c->ictxt2",
-"Allocate_Free_Band_Col@source/DFT.c->memoryusage_fileout",
 "Allocate_Free_Band_Col@source/DFT.c->mpi_comm_level1",
 "Allocate_Free_Band_Col@source/DFT.c->my_pcol",
 "Allocate_Free_Band_Col@source/DFT.c->my_prow",
@@ -280,7 +279,6 @@
 "Allocate_Free_Band_Col@source/DFT.c->num_non_eq_kpt",
 "Allocate_Free_Band_Col@source/DFT.c->way_of_kpoint",
 "Allocate_Free_Band_Col_CWF@source/Band_DFT_Col_CWF.c->SpinP_switch",
-"Allocate_Free_Band_Col_CWF@source/Band_DFT_Col_CWF.c->memoryusage_fileout",
 "Allocate_Free_Band_Col_CWF@source/Band_DFT_Col_CWF.c->mpi_comm_level1",
 "Allocate_Free_Band_NonCol@source/DFT.c->GB_switch",
 "Allocate_Free_Band_NonCol@source/DFT.c->Kspace_grid1",
@@ -304,7 +302,6 @@
 "Allocate_Free_Band_NonCol@source/DFT.c->descS2",
 "Allocate_Free_Band_NonCol@source/DFT.c->ictxt1_2",
 "Allocate_Free_Band_NonCol@source/DFT.c->ictxt2",
-"Allocate_Free_Band_NonCol@source/DFT.c->memoryusage_fileout",
 "Allocate_Free_Band_NonCol@source/DFT.c->mpi_comm_level1",
 "Allocate_Free_Band_NonCol@source/DFT.c->my_pcol",
 "Allocate_Free_Band_NonCol@source/DFT.c->my_pcol2",
@@ -326,7 +323,6 @@
 "Allocate_Free_Band_NonCol@source/DFT.c->np_rows2",
 "Allocate_Free_Band_NonCol@source/DFT.c->num_non_eq_kpt",
 "Allocate_Free_Band_NonCol@source/DFT.c->way_of_kpoint",
-"Allocate_Free_Band_NonCol_CWF@source/Band_DFT_NonCol_CWF.c->memoryusage_fileout",
 "Allocate_Free_Band_NonCol_CWF@source/Band_DFT_NonCol_CWF.c->mpi_comm_level1",
 "Allocate_Free_Cluster_Col@source/DFT.c->List_YOUSO",
 "Allocate_Free_Cluster_Col@source/DFT.c->Spe_Total_CNO",
@@ -339,7 +335,6 @@
 "Allocate_Free_Cluster_Col@source/DFT.c->descH",
 "Allocate_Free_Cluster_Col@source/DFT.c->descS",
 "Allocate_Free_Cluster_Col@source/DFT.c->ictxt1",
-"Allocate_Free_Cluster_Col@source/DFT.c->memoryusage_fileout",
 "Allocate_Free_Cluster_Col@source/DFT.c->mpi_comm_level1",
 "Allocate_Free_Cluster_Col@source/DFT.c->my_pcol",
 "Allocate_Free_Cluster_Col@source/DFT.c->my_prow",
@@ -351,7 +346,6 @@
 "Allocate_Free_Cluster_Col@source/DFT.c->np_cols",
 "Allocate_Free_Cluster_Col@source/DFT.c->np_rows",
 "Allocate_Free_Cluster_Col_CWF@source/Cluster_DFT_Col_CWF.c->SpinP_switch",
-"Allocate_Free_Cluster_Col_CWF@source/Cluster_DFT_Col_CWF.c->memoryusage_fileout",
 "Allocate_Free_Cluster_Col_CWF@source/Cluster_DFT_Col_CWF.c->mpi_comm_level1",
 "Allocate_Free_Cluster_Col_LNO@source/DFT.c->LNOs_Num_predefined",
 "Allocate_Free_Cluster_Col_LNO@source/DFT.c->List_YOUSO",
@@ -365,7 +359,6 @@
 "Allocate_Free_Cluster_Col_LNO@source/DFT.c->descH",
 "Allocate_Free_Cluster_Col_LNO@source/DFT.c->descS",
 "Allocate_Free_Cluster_Col_LNO@source/DFT.c->ictxt1",
-"Allocate_Free_Cluster_Col_LNO@source/DFT.c->memoryusage_fileout",
 "Allocate_Free_Cluster_Col_LNO@source/DFT.c->mpi_comm_level1",
 "Allocate_Free_Cluster_Col_LNO@source/DFT.c->my_pcol",
 "Allocate_Free_Cluster_Col_LNO@source/DFT.c->my_prow",
@@ -390,7 +383,6 @@
 "Allocate_Free_Cluster_NonCol@source/DFT.c->descS2",
 "Allocate_Free_Cluster_NonCol@source/DFT.c->ictxt1",
 "Allocate_Free_Cluster_NonCol@source/DFT.c->ictxt1_2",
-"Allocate_Free_Cluster_NonCol@source/DFT.c->memoryusage_fileout",
 "Allocate_Free_Cluster_NonCol@source/DFT.c->mpi_comm_level1",
 "Allocate_Free_Cluster_NonCol@source/DFT.c->my_pcol",
 "Allocate_Free_Cluster_NonCol@source/DFT.c->my_pcol2",
@@ -410,20 +402,17 @@
 "Allocate_Free_Cluster_NonCol@source/DFT.c->np_cols2",
 "Allocate_Free_Cluster_NonCol@source/DFT.c->np_rows",
 "Allocate_Free_Cluster_NonCol@source/DFT.c->np_rows2",
-"Allocate_Free_Cluster_NonCol_CWF@source/Cluster_DFT_NonCol_CWF.c->memoryusage_fileout",
 "Allocate_Free_Cluster_NonCol_CWF@source/Cluster_DFT_NonCol_CWF.c->mpi_comm_level1",
 "Allocate_Free_Electric_Polarization@source/Electric_Polarization_BandCol.c->FNAN",
 "Allocate_Free_Electric_Polarization@source/Electric_Polarization_BandCol.c->M2G",
 "Allocate_Free_Electric_Polarization@source/Electric_Polarization_BandCol.c->Matomnum",
 "Allocate_Free_Electric_Polarization@source/Electric_Polarization_BandCol.c->Spe_Total_CNO",
 "Allocate_Free_Electric_Polarization@source/Electric_Polarization_BandCol.c->WhatSpecies",
-"Allocate_Free_Electric_Polarization@source/Electric_Polarization_BandCol.c->memoryusage_fileout",
 "Allocate_Free_Electric_Polarization@source/Electric_Polarization_BandCol.c->mpi_comm_level1",
 "Allocate_Free_Electric_Polarization@source/Electric_Polarization_BandCol.c->natn",
 "Allocate_Free_NEGF_NonCol@source/DFT.c->Spe_Total_CNO",
 "Allocate_Free_NEGF_NonCol@source/DFT.c->WhatSpecies",
 "Allocate_Free_NEGF_NonCol@source/DFT.c->atomnum",
-"Allocate_Free_NEGF_NonCol@source/DFT.c->memoryusage_fileout",
 "Allocate_Free_NEGF_NonCol@source/DFT.c->mpi_comm_level1",
 "Allocation_Atoms_3D@source/Set_Allocate_Atom2CPU.c->G2ID",
 "Allocation_Atoms_3D@source/Set_Allocate_Atom2CPU.c->Gxyz",
@@ -656,7 +645,6 @@
 "Band_DFT_Col_CWF_owned@source/Band_DFT_Col_CWF.c->filepath",
 "Band_DFT_Col_CWF_owned@source/Band_DFT_Col_CWF.c->ictxt2",
 "Band_DFT_Col_CWF_owned@source/Band_DFT_Col_CWF.c->level_stdout",
-"Band_DFT_Col_CWF_owned@source/Band_DFT_Col_CWF.c->memoryusage_fileout",
 "Band_DFT_Col_CWF_owned@source/Band_DFT_Col_CWF.c->mpi_comm_level1",
 "Band_DFT_Col_CWF_owned@source/Band_DFT_Col_CWF.c->my_pcol",
 "Band_DFT_Col_CWF_owned@source/Band_DFT_Col_CWF.c->my_prow",
@@ -695,7 +683,6 @@
 "Band_DFT_Col_DMmu@source/Band_DFT_Col_DMmu.c->descS",
 "Band_DFT_Col_DMmu@source/Band_DFT_Col_DMmu.c->ictxt2",
 "Band_DFT_Col_DMmu@source/Band_DFT_Col_DMmu.c->level_stdout",
-"Band_DFT_Col_DMmu@source/Band_DFT_Col_DMmu.c->memoryusage_fileout",
 "Band_DFT_Col_DMmu@source/Band_DFT_Col_DMmu.c->mpi_comm_level1",
 "Band_DFT_Col_DMmu@source/Band_DFT_Col_DMmu.c->my_pcol",
 "Band_DFT_Col_DMmu@source/Band_DFT_Col_DMmu.c->my_prow",
@@ -741,7 +728,6 @@
 "Band_DFT_Col_owned@source/Band_DFT_Col.c->gpusolver2_flag",
 "Band_DFT_Col_owned@source/Band_DFT_Col.c->ictxt2",
 "Band_DFT_Col_owned@source/Band_DFT_Col.c->level_stdout",
-"Band_DFT_Col_owned@source/Band_DFT_Col.c->memoryusage_fileout",
 "Band_DFT_Col_owned@source/Band_DFT_Col.c->mpi_comm_level1",
 "Band_DFT_Col_owned@source/Band_DFT_Col.c->my_pcol",
 "Band_DFT_Col_owned@source/Band_DFT_Col.c->my_prow",
@@ -993,7 +979,6 @@
 "Band_DFT_NonCol_CWF_owned@source/Band_DFT_NonCol_CWF.c->ictxt1",
 "Band_DFT_NonCol_CWF_owned@source/Band_DFT_NonCol_CWF.c->ictxt1_2",
 "Band_DFT_NonCol_CWF_owned@source/Band_DFT_NonCol_CWF.c->level_stdout",
-"Band_DFT_NonCol_CWF_owned@source/Band_DFT_NonCol_CWF.c->memoryusage_fileout",
 "Band_DFT_NonCol_CWF_owned@source/Band_DFT_NonCol_CWF.c->mpi_comm_level1",
 "Band_DFT_NonCol_CWF_owned@source/Band_DFT_NonCol_CWF.c->my_pcol",
 "Band_DFT_NonCol_CWF_owned@source/Band_DFT_NonCol_CWF.c->my_pcol2",
@@ -1028,7 +1013,6 @@
 "Band_DFT_NonCol_DMmu@source/Band_DFT_NonCol_DMmu.c->ictxt1",
 "Band_DFT_NonCol_DMmu@source/Band_DFT_NonCol_DMmu.c->ictxt1_2",
 "Band_DFT_NonCol_DMmu@source/Band_DFT_NonCol_DMmu.c->level_stdout",
-"Band_DFT_NonCol_DMmu@source/Band_DFT_NonCol_DMmu.c->memoryusage_fileout",
 "Band_DFT_NonCol_DMmu@source/Band_DFT_NonCol_DMmu.c->mpi_comm_level1",
 "Band_DFT_NonCol_DMmu@source/Band_DFT_NonCol_DMmu.c->my_pcol",
 "Band_DFT_NonCol_DMmu@source/Band_DFT_NonCol_DMmu.c->my_pcol2",
@@ -1076,7 +1060,6 @@
 "Band_DFT_NonCol_owned@source/Band_DFT_NonCol.c->ictxt1",
 "Band_DFT_NonCol_owned@source/Band_DFT_NonCol.c->ictxt1_2",
 "Band_DFT_NonCol_owned@source/Band_DFT_NonCol.c->level_stdout",
-"Band_DFT_NonCol_owned@source/Band_DFT_NonCol.c->memoryusage_fileout",
 "Band_DFT_NonCol_owned@source/Band_DFT_NonCol.c->mpi_comm_level1",
 "Band_DFT_NonCol_owned@source/Band_DFT_NonCol.c->my_pcol",
 "Band_DFT_NonCol_owned@source/Band_DFT_NonCol.c->my_pcol2",
@@ -1162,7 +1145,6 @@
 "Begin_Orbital_Optimization@source/Opt_Contraction.c->WhatSpecies",
 "Begin_Orbital_Optimization@source/Opt_Contraction.c->atomnum",
 "Begin_Orbital_Optimization@source/Opt_Contraction.c->level_stdout",
-"Begin_Orbital_Optimization@source/Opt_Contraction.c->memoryusage_fileout",
 "Begin_Orbital_Optimization@source/Opt_Contraction.c->mpi_comm_level1",
 "Begin_Orbital_Optimization@source/Opt_Contraction.c->natn",
 "Begin_Orbital_Optimization@source/Opt_Contraction.c->orbitalOpt_History",
@@ -2369,7 +2351,6 @@
 "Cluster_DFT_Col_CWF@source/Cluster_DFT_Col_CWF.c->filepath",
 "Cluster_DFT_Col_CWF@source/Cluster_DFT_Col_CWF.c->ictxt1",
 "Cluster_DFT_Col_CWF@source/Cluster_DFT_Col_CWF.c->level_stdout",
-"Cluster_DFT_Col_CWF@source/Cluster_DFT_Col_CWF.c->memoryusage_fileout",
 "Cluster_DFT_Col_CWF@source/Cluster_DFT_Col_CWF.c->mpi_comm_level1",
 "Cluster_DFT_Col_CWF@source/Cluster_DFT_Col_CWF.c->my_pcol",
 "Cluster_DFT_Col_CWF@source/Cluster_DFT_Col_CWF.c->my_prow",
@@ -2394,7 +2375,6 @@
 "Cluster_DFT_Col_DMmu@source/Cluster_DFT_Col_DMmu.c->descS",
 "Cluster_DFT_Col_DMmu@source/Cluster_DFT_Col_DMmu.c->ictxt1",
 "Cluster_DFT_Col_DMmu@source/Cluster_DFT_Col_DMmu.c->level_stdout",
-"Cluster_DFT_Col_DMmu@source/Cluster_DFT_Col_DMmu.c->memoryusage_fileout",
 "Cluster_DFT_Col_DMmu@source/Cluster_DFT_Col_DMmu.c->mpi_comm_level1",
 "Cluster_DFT_Col_DMmu@source/Cluster_DFT_Col_DMmu.c->my_pcol",
 "Cluster_DFT_Col_DMmu@source/Cluster_DFT_Col_DMmu.c->my_prow",
@@ -2422,7 +2402,6 @@
 "Cluster_DFT_Col_LNO@source/Cluster_DFT_Col_LNO.c->descS",
 "Cluster_DFT_Col_LNO@source/Cluster_DFT_Col_LNO.c->ictxt1",
 "Cluster_DFT_Col_LNO@source/Cluster_DFT_Col_LNO.c->level_stdout",
-"Cluster_DFT_Col_LNO@source/Cluster_DFT_Col_LNO.c->memoryusage_fileout",
 "Cluster_DFT_Col_LNO@source/Cluster_DFT_Col_LNO.c->mpi_comm_level1",
 "Cluster_DFT_Col_LNO@source/Cluster_DFT_Col_LNO.c->my_pcol",
 "Cluster_DFT_Col_LNO@source/Cluster_DFT_Col_LNO.c->my_prow",
@@ -2463,7 +2442,6 @@
 "Cluster_DFT_Col_owned@source/Cluster_DFT_Col.c->ictxt1",
 "Cluster_DFT_Col_owned@source/Cluster_DFT_Col.c->level_fileout",
 "Cluster_DFT_Col_owned@source/Cluster_DFT_Col.c->level_stdout",
-"Cluster_DFT_Col_owned@source/Cluster_DFT_Col.c->memoryusage_fileout",
 "Cluster_DFT_Col_owned@source/Cluster_DFT_Col.c->mpi_comm_level1",
 "Cluster_DFT_Col_owned@source/Cluster_DFT_Col.c->my_pcol",
 "Cluster_DFT_Col_owned@source/Cluster_DFT_Col.c->my_prow",
@@ -2504,7 +2482,6 @@
 "Cluster_DFT_NonCol_CWF@source/Cluster_DFT_NonCol_CWF.c->ictxt1",
 "Cluster_DFT_NonCol_CWF@source/Cluster_DFT_NonCol_CWF.c->ictxt1_2",
 "Cluster_DFT_NonCol_CWF@source/Cluster_DFT_NonCol_CWF.c->level_stdout",
-"Cluster_DFT_NonCol_CWF@source/Cluster_DFT_NonCol_CWF.c->memoryusage_fileout",
 "Cluster_DFT_NonCol_CWF@source/Cluster_DFT_NonCol_CWF.c->mpi_comm_level1",
 "Cluster_DFT_NonCol_CWF@source/Cluster_DFT_NonCol_CWF.c->my_pcol",
 "Cluster_DFT_NonCol_CWF@source/Cluster_DFT_NonCol_CWF.c->my_pcol2",
@@ -2536,7 +2513,6 @@
 "Cluster_DFT_NonCol_DMmu@source/Cluster_DFT_NonCol_DMmu.c->ictxt1",
 "Cluster_DFT_NonCol_DMmu@source/Cluster_DFT_NonCol_DMmu.c->ictxt1_2",
 "Cluster_DFT_NonCol_DMmu@source/Cluster_DFT_NonCol_DMmu.c->level_stdout",
-"Cluster_DFT_NonCol_DMmu@source/Cluster_DFT_NonCol_DMmu.c->memoryusage_fileout",
 "Cluster_DFT_NonCol_DMmu@source/Cluster_DFT_NonCol_DMmu.c->mpi_comm_level1",
 "Cluster_DFT_NonCol_DMmu@source/Cluster_DFT_NonCol_DMmu.c->my_pcol",
 "Cluster_DFT_NonCol_DMmu@source/Cluster_DFT_NonCol_DMmu.c->my_pcol2",
@@ -2592,7 +2568,6 @@
 "Cluster_DFT_NonCol_owned@source/Cluster_DFT_NonCol.c->ictxt1_2",
 "Cluster_DFT_NonCol_owned@source/Cluster_DFT_NonCol.c->level_fileout",
 "Cluster_DFT_NonCol_owned@source/Cluster_DFT_NonCol.c->level_stdout",
-"Cluster_DFT_NonCol_owned@source/Cluster_DFT_NonCol.c->memoryusage_fileout",
 "Cluster_DFT_NonCol_owned@source/Cluster_DFT_NonCol.c->mpi_comm_level1",
 "Cluster_DFT_NonCol_owned@source/Cluster_DFT_NonCol.c->my_pcol",
 "Cluster_DFT_NonCol_owned@source/Cluster_DFT_NonCol.c->my_pcol2",
@@ -2701,7 +2676,6 @@
 "Construct_Band_DMs@source/Electric_Polarization_BandNonCol.c->Spe_Total_CNO",
 "Construct_Band_DMs@source/Electric_Polarization_BandNonCol.c->WhatSpecies",
 "Construct_Band_DMs@source/Electric_Polarization_BandNonCol.c->atomnum",
-"Construct_Band_DMs@source/Electric_Polarization_BandNonCol.c->memoryusage_fileout",
 "Construct_Band_DMs@source/Electric_Polarization_BandNonCol.c->mpi_comm_level1",
 "Construct_Band_DMs@source/Electric_Polarization_BandNonCol.c->my_pcol",
 "Construct_Band_DMs@source/Electric_Polarization_BandNonCol.c->my_prow",
@@ -2719,7 +2693,6 @@
 "Construct_Band_Mps@source/Electric_Polarization_BandNonCol.c->atomnum",
 "Construct_Band_Mps@source/Electric_Polarization_BandNonCol.c->atv",
 "Construct_Band_Mps@source/Electric_Polarization_BandNonCol.c->atv_ijk",
-"Construct_Band_Mps@source/Electric_Polarization_BandNonCol.c->memoryusage_fileout",
 "Construct_Band_Mps@source/Electric_Polarization_BandNonCol.c->mpi_comm_level1",
 "Construct_Band_Mps@source/Electric_Polarization_BandNonCol.c->my_pcol",
 "Construct_Band_Mps@source/Electric_Polarization_BandNonCol.c->my_prow",
@@ -2736,7 +2709,6 @@
 "Construct_Band_Ms@source/Band_DFT_NonCol.c->WhatSpecies",
 "Construct_Band_Ms@source/Band_DFT_NonCol.c->atomnum",
 "Construct_Band_Ms@source/Band_DFT_NonCol.c->atv_ijk",
-"Construct_Band_Ms@source/Band_DFT_NonCol.c->memoryusage_fileout",
 "Construct_Band_Ms@source/Band_DFT_NonCol.c->mpi_comm_level1",
 "Construct_Band_Ms@source/Band_DFT_NonCol.c->my_pcol",
 "Construct_Band_Ms@source/Band_DFT_NonCol.c->my_prow",
@@ -2753,7 +2725,6 @@
 "Construct_Band_Ms@source/Band_DFT_NonCol_CWF.c->WhatSpecies",
 "Construct_Band_Ms@source/Band_DFT_NonCol_CWF.c->atomnum",
 "Construct_Band_Ms@source/Band_DFT_NonCol_CWF.c->atv_ijk",
-"Construct_Band_Ms@source/Band_DFT_NonCol_CWF.c->memoryusage_fileout",
 "Construct_Band_Ms@source/Band_DFT_NonCol_CWF.c->mpi_comm_level1",
 "Construct_Band_Ms@source/Band_DFT_NonCol_CWF.c->my_pcol",
 "Construct_Band_Ms@source/Band_DFT_NonCol_CWF.c->my_prow",
@@ -2770,7 +2741,6 @@
 "Construct_Band_Ms@source/Band_DFT_NonCol_DMmu.c->WhatSpecies",
 "Construct_Band_Ms@source/Band_DFT_NonCol_DMmu.c->atomnum",
 "Construct_Band_Ms@source/Band_DFT_NonCol_DMmu.c->atv_ijk",
-"Construct_Band_Ms@source/Band_DFT_NonCol_DMmu.c->memoryusage_fileout",
 "Construct_Band_Ms@source/Band_DFT_NonCol_DMmu.c->mpi_comm_level1",
 "Construct_Band_Ms@source/Band_DFT_NonCol_DMmu.c->my_pcol",
 "Construct_Band_Ms@source/Band_DFT_NonCol_DMmu.c->my_prow",
@@ -2787,7 +2757,6 @@
 "Construct_Band_Ms@source/Electric_Polarization_BandNonCol.c->WhatSpecies",
 "Construct_Band_Ms@source/Electric_Polarization_BandNonCol.c->atomnum",
 "Construct_Band_Ms@source/Electric_Polarization_BandNonCol.c->atv_ijk",
-"Construct_Band_Ms@source/Electric_Polarization_BandNonCol.c->memoryusage_fileout",
 "Construct_Band_Ms@source/Electric_Polarization_BandNonCol.c->mpi_comm_level1",
 "Construct_Band_Ms@source/Electric_Polarization_BandNonCol.c->my_pcol",
 "Construct_Band_Ms@source/Electric_Polarization_BandNonCol.c->my_prow",
@@ -3716,7 +3685,6 @@
 "Electric_Polarization_BandCol@source/Electric_Polarization_BandCol.c->filepath",
 "Electric_Polarization_BandCol@source/Electric_Polarization_BandCol.c->ictxt2",
 "Electric_Polarization_BandCol@source/Electric_Polarization_BandCol.c->level_stdout",
-"Electric_Polarization_BandCol@source/Electric_Polarization_BandCol.c->memoryusage_fileout",
 "Electric_Polarization_BandCol@source/Electric_Polarization_BandCol.c->mpi_comm_level1",
 "Electric_Polarization_BandCol@source/Electric_Polarization_BandCol.c->my_pcol",
 "Electric_Polarization_BandCol@source/Electric_Polarization_BandCol.c->my_prow",
@@ -3751,7 +3719,6 @@
 "Electric_Polarization_BandNonCol@source/Electric_Polarization_BandNonCol.c->ictxt1",
 "Electric_Polarization_BandNonCol@source/Electric_Polarization_BandNonCol.c->ictxt1_2",
 "Electric_Polarization_BandNonCol@source/Electric_Polarization_BandNonCol.c->level_stdout",
-"Electric_Polarization_BandNonCol@source/Electric_Polarization_BandNonCol.c->memoryusage_fileout",
 "Electric_Polarization_BandNonCol@source/Electric_Polarization_BandNonCol.c->mpi_comm_level1",
 "Electric_Polarization_BandNonCol@source/Electric_Polarization_BandNonCol.c->my_pcol",
 "Electric_Polarization_BandNonCol@source/Electric_Polarization_BandNonCol.c->my_pcol2",
@@ -5617,7 +5584,6 @@
 "Input_std@source/Input_std.c->iESM",
 "Input_std@source/Input_std.c->level_fileout",
 "Input_std@source/Input_std.c->level_stdout",
-"Input_std@source/Input_std.c->memoryusage_fileout",
 "Input_std@source/Input_std.c->monitoring_memory_usage",
 "Input_std@source/Input_std.c->mpi_comm_level1",
 "Input_std@source/Input_std.c->neb_type_switch",
@@ -7175,9 +7141,7 @@
 "Prepare_GridData@source/DFT.c->My_Max_NumGridB",
 "Prepare_GridData@source/DFT.c->My_NumGridB_CB",
 "Prepare_GridData@source/DFT.c->SpinP_switch",
-"Prepare_GridData@source/DFT.c->memoryusage_fileout",
 "Prepare_GridData@source/DFT.c->mpi_comm_level1",
-"PrintMemory@source/PrintMemory.c->memoryusage_fileout",
 "PrintMemory_Fix@source/PrintMemory_Fix.c->List_YOUSO",
 "Print_CubeCData_CDensity@source/TRAN_CDen_Main.c->Ngrid1",
 "Print_CubeCData_CDensity@source/TRAN_CDen_Main.c->Ngrid2",
@@ -13179,76 +13143,6 @@
 ],
 "function_statics": [
 {
-"unit": "source/Band_DFT_Col_CWF.c",
-"function": "Allocate_Free_Band_Col_CWF",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Band_DFT_Col_CWF.c",
-"function": "Band_DFT_Col_CWF_owned",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Band_DFT_Col_DMmu.c",
-"function": "Band_DFT_Col_DMmu",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Band_DFT_NonCol_CWF.c",
-"function": "Allocate_Free_Band_NonCol_CWF",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Band_DFT_NonCol_CWF.c",
-"function": "Band_DFT_NonCol_CWF_owned",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Band_DFT_NonCol_CWF.c",
-"function": "Construct_Band_Ms",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Band_DFT_NonCol_DMmu.c",
-"function": "Band_DFT_NonCol_DMmu",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Band_DFT_NonCol_DMmu.c",
-"function": "Construct_Band_Ms",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Band_DFT_kpath.c",
-"function": "Band_DFT_kpath_Col",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Band_DFT_kpath_LNO.c",
-"function": "Band_DFT_kpath_Col",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
 "unit": "source/Cluster_DFT_Col.c",
 "function": "Calc_XANES_Col",
 "variable": "xanes_double0_flag",
@@ -13277,101 +13171,10 @@
 "const": true
 },
 {
-"unit": "source/Cluster_DFT_Col_CWF.c",
-"function": "Allocate_Free_Cluster_Col_CWF",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_Col_CWF.c",
-"function": "Cluster_DFT_Col_CWF",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_Col_DMmu.c",
-"function": "Cluster_DFT_Col_DMmu",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_Col_LNO.c",
-"function": "Cluster_DFT_Col_LNO",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
 "unit": "source/Cluster_DFT_Dosout.c",
 "function": "Cluster_DFT_Dosout",
 "variable": "time0",
 "type": "double 0.000000e+00",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_NonCol_CWF.c",
-"function": "Allocate_Free_Cluster_NonCol_CWF",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_NonCol_CWF.c",
-"function": "Cluster_DFT_NonCol_CWF",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Cluster_DFT_NonCol_DMmu.c",
-"function": "Cluster_DFT_NonCol_DMmu",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/DFT.c",
-"function": "Allocate_Free_Band_Col",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/DFT.c",
-"function": "Allocate_Free_Band_NonCol",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/DFT.c",
-"function": "Allocate_Free_Cluster_Col",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/DFT.c",
-"function": "Allocate_Free_Cluster_Col_LNO",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/DFT.c",
-"function": "Allocate_Free_Cluster_NonCol",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/DFT.c",
-"function": "Allocate_Free_NEGF_NonCol",
-"variable": "firsttime",
-"type": "i32 1",
 "const": false
 },
 {
@@ -13382,66 +13185,10 @@
 "const": false
 },
 {
-"unit": "source/Divide_Conquer_Dosout.c",
-"function": "DC_Dosout_Col",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Divide_Conquer_Dosout.c",
-"function": "DC_Dosout_NonCol",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
 "unit": "source/Eigen_lapack.c",
 "function": "Eigen_lapack_d",
 "variable": "name",
 "type": "ptr @.str.6",
-"const": false
-},
-{
-"unit": "source/Electric_Polarization_BandCol.c",
-"function": "Allocate_Free_Electric_Polarization",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Electric_Polarization_BandCol.c",
-"function": "Electric_Polarization_BandCol",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Electric_Polarization_BandNonCol.c",
-"function": "Construct_Band_DMs",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Electric_Polarization_BandNonCol.c",
-"function": "Construct_Band_Mps",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Electric_Polarization_BandNonCol.c",
-"function": "Construct_Band_Ms",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Electric_Polarization_BandNonCol.c",
-"function": "Electric_Polarization_BandNonCol",
-"variable": "firsttime",
-"type": "i32 1",
 "const": false
 },
 {
@@ -13450,13 +13197,6 @@
 "variable": "known",
 "type": "[7 x ptr] [ptr @.str.48",
 "const": true
-},
-{
-"unit": "source/Force.c",
-"function": "Force_Impl",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
 },
 {
 "unit": "source/Force_test.c",
@@ -13482,27 +13222,6 @@
 {
 "unit": "source/Hamiltonian_Band_NC.c",
 "function": "Hamiltonian_Band_NC",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Hamiltonian_Cluster_SO.c",
-"function": "Hamiltonian_Cluster_SO",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Initial_CntCoes.c",
-"function": "Initial_CntCoes",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Initial_CntCoes2.c",
-"function": "Initial_CntCoes2",
 "variable": "firsttime",
 "type": "i32 1",
 "const": false
@@ -13606,38 +13325,10 @@
 "const": false
 },
 {
-"unit": "source/Matrix_Band_LNO.c",
-"function": "Matrix_Band_LNO",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
 "unit": "source/Overlap_Band.c",
 "function": "Overlap_Band",
 "variable": "firsttime",
 "type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Poisson.c",
-"function": "FFT_Poisson",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/PrintMemory.c",
-"function": "PrintMemory_Output",
-"variable": "filename",
-"type": "ptr null",
-"const": false
-},
-{
-"unit": "source/PrintMemory.c",
-"function": "PrintMemory_Output",
-"variable": "sumsize",
-"type": "x86_fp80 0xK00000000000000000000",
 "const": false
 },
 {
@@ -13690,29 +13381,8 @@
 "const": false
 },
 {
-"unit": "source/Set_Aden_Grid.c",
-"function": "Set_Aden_Grid",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
 "unit": "source/Set_CoreHoleMatrix.c",
 "function": "Set_CoreHoleMatrix",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Set_Density_Grid.c",
-"function": "Data_Grid_Copy_B2C_1",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Set_Density_Grid.c",
-"function": "Density_Grid_Copy_B2D",
 "variable": "firsttime",
 "type": "i32 1",
 "const": false
@@ -13734,22 +13404,8 @@
 {
 "unit": "source/Set_Density_Grid.c",
 "function": "Set_Density_Grid",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Set_Density_Grid.c",
-"function": "Set_Density_Grid",
 "variable": "sd_prof",
 "type": "i32 -1",
-"const": false
-},
-{
-"unit": "source/Set_Nonlocal.c",
-"function": "OpenMX_NonlocalEvaluate",
-"variable": "firsttime",
-"type": "i32 1",
 "const": false
 },
 {
@@ -13757,20 +13413,6 @@
 "function": "SetNonlocal_CalcDSNL_Part",
 "variable": "fail_notice_done",
 "type": "i32 0",
-"const": false
-},
-{
-"unit": "source/Set_OLP_Kin.c",
-"function": "Set_OLP_Kin",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/Set_Vpot.c",
-"function": "Make_VNA_Grid",
-"variable": "firsttime",
-"type": "i32 1",
 "const": false
 },
 {
@@ -14013,20 +13655,6 @@
 },
 {
 "unit": "source/truncation.c",
-"function": "Construct_MPI_Data_Structure_Grid",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/truncation.c",
-"function": "Set_RMI",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/truncation.c",
 "function": "UCellBox_OLG_GPU_Part",
 "variable": "active_done",
 "type": "i32 0",
@@ -14037,20 +13665,6 @@
 "function": "UCellBox_OLG_GPU_Part",
 "variable": "notice_done",
 "type": "i32 0",
-"const": false
-},
-{
-"unit": "source/truncation.c",
-"function": "UCell_Box",
-"variable": "firsttime",
-"type": "i32 1",
-"const": false
-},
-{
-"unit": "source/truncation.c",
-"function": "truncation",
-"variable": "firsttime",
-"type": "i32 1",
 "const": false
 }
 ],

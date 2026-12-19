@@ -56,7 +56,7 @@ static const OpenMXReciprocalViews radial_views={0};
 static const OpenMXReciprocalViews *reciprocal=&radial_views;
 static _Thread_local int mode,notes,ends;
 static void SetPro_note(const char *stage,const char *format,...){(void)stage;(void)format;notes++;}
-static double SetPro_Separable(const OpenMXVnaMatrixViews *matrices,const OpenMXReciprocalViews *reciprocal,
+static double SetPro_Separable(OpenMXMemoryLog *memory_log,const OpenMXVnaMatrixViews *matrices,const OpenMXReciprocalViews *reciprocal,
     const OpenMXVnaInvocationBuffers *call,const SetProVnaTables *tables,int *status){
  (void)reciprocal;(void)matrices;(void)tables;const double *k=call->wavevectors;
  assert(*status==0);
@@ -67,7 +67,7 @@ static double SetPro_Separable(const OpenMXVnaMatrixViews *matrices,const OpenMX
 }
 static int SetPro_VNA23_GpuBegin(const OpenMXReciprocalViews *reciprocal,const dcomplex *coefficients,size_t width,SetProGpu3Context *g){(void)reciprocal;assert(coefficients==conversion.coefficients && width==conversion.width && coefficients[0].r==1);g->enabled=!(mode&8);return g->enabled;}
 static void SetPro_VNA23_GpuEnd(SetProGpu3Context *g){assert(g->enabled);memset(g,0,sizeof(*g));ends++;}
-static double SetPro_OneCenter(const OpenMXVnaMatrixViews *matrices,int mirror,
+static double SetPro_OneCenter(OpenMXMemoryLog *memory_log,const OpenMXVnaMatrixViews *matrices,int mirror,
     const OpenMXVnaInvocationBuffers *call,const SetProVnaTables *tables,SetProGpu3Context *g){
  (void)matrices;(void)call;(void)tables;
  if(g->enabled && (mode & (mirror?4:2)))g->used_gpu=1;return mirror?3:2;
@@ -86,15 +86,15 @@ int main(void){
   for(int scenario=0;scenario<16;++scenario){
    mode=scenario;notes=ends=0;
    int result=77;
-   double time=Set_ProExpn_VNA_WithStatus(&conversion,&quadrature,NULL,reciprocal,&result);
+   double time=Set_ProExpn_VNA_WithStatus(NULL,&conversion,&quadrature,NULL,reciprocal,&result);
    const int expected=!!(mode&1) || (!(mode&8) && !!(mode&6));
    assert(time==6 && result==expected && notes==2 && ends==!(mode&8));calls++;
    /* Compatibility calls and a subsequent CPU call must not retain a
       previous caller's marker. End has already cleared its local batch. */
-   notes=ends=0;assert(Set_ProExpn_VNA(&conversion,&quadrature,NULL,reciprocal)==6);
+   notes=ends=0;assert(Set_ProExpn_VNA(NULL,&conversion,&quadrature,NULL,reciprocal)==6);
    assert(notes==2 && ends==!(mode&8));calls++;
    mode=0;result=77;notes=ends=0;
-   assert(Set_ProExpn_VNA_WithStatus(&conversion,&quadrature,NULL,reciprocal,&result)==6 && result==0);
+   assert(Set_ProExpn_VNA_WithStatus(NULL,&conversion,&quadrature,NULL,reciprocal,&result)==6 && result==0);
    assert(notes==2 && ends==1);calls++;
   }
  }

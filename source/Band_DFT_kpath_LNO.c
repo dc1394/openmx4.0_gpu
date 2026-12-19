@@ -31,7 +31,7 @@ typedef void (*BandKPathEigen)(dcomplex **, double *, int, int, int);
 extern void EigenBand_lapack_cpu(dcomplex **, double *, int, int, int);
 
 
-static void Band_DFT_kpath_Col(const OpenMXChemicalPotentials *chemical,
+static void Band_DFT_kpath_Col(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical,
                       int nkpath, int *n_perk,
                       double ***kpath, char ***kname, 
                       int  SpinP_switch, 
@@ -47,7 +47,7 @@ static void Band_DFT_kpath_NonCol(const OpenMXChemicalPotentials *chemical,
                       double *****ImNL,
                       double ****CntOLP);
 
-void Band_DFT_kpath_LNO(const OpenMXChemicalPotentials *chemical,  int nkpath, int *n_perk,
+void Band_DFT_kpath_LNO(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical,  int nkpath, int *n_perk,
                          double ***kpath, char ***kname, 
                          int  SpinP_switch, 
                          double *****nh,
@@ -58,7 +58,7 @@ void Band_DFT_kpath_LNO(const OpenMXChemicalPotentials *chemical,  int nkpath, i
   if (SpinP_switch==0 || SpinP_switch==1){
     if (openmx_band_kpath_parallel(chemical,nkpath,n_perk,kpath,kname,
                                   SpinP_switch,nh,ImNL,CntOLP,local_basis,NULL)) return;
-    Band_DFT_kpath_Col(chemical, nkpath, n_perk, kpath, kname, SpinP_switch,
+    Band_DFT_kpath_Col(memory_log, chemical, nkpath, n_perk, kpath, kname, SpinP_switch,
                        nh, ImNL, CntOLP, local_basis, EigenBand_lapack_cpu);
   }
   else if (SpinP_switch==3){
@@ -75,14 +75,14 @@ void Band_DFT_kpath_LNO(const OpenMXChemicalPotentials *chemical,  int nkpath, i
 }
 
 
-void Band_DFT_kpath_Col(const OpenMXChemicalPotentials *chemical,  int nkpath, int *n_perk,
+void Band_DFT_kpath_Col(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical,  int nkpath, int *n_perk,
                          double ***kpath, char ***kname, 
                          int  SpinP_switch, 
                          double *****nh,
                          double *****ImNL,
                          double ****CntOLP, const OpenMXLocalBasisViews *local_basis, BandKPathEigen solve)
 {
-  static int firsttime=1;
+  const int report_memory = openmx_memory_first(memory_log, "Band_DFT_kpath_LNO: Band_DFT_kpath_Col");
   int i,j,k,l,n,wan;
   int *MP,*arpo,num_kloop0,T_knum;
   int i1,j1,po,spin,spinsize,n1;
@@ -151,8 +151,8 @@ void Band_DFT_kpath_Col(const OpenMXChemicalPotentials *chemical,  int nkpath, i
 
   koS = (double*)malloc(sizeof(double)*(n+1));
 
-  if (firsttime) {
-  PrintMemory("Band_DFT_kpath_LNO: ko",sizeof(double)*List_YOUSO[23]*(n+1),NULL);
+  if (report_memory) {
+  openmx_memory_record(memory_log, "Band_DFT_kpath_LNO: ko",sizeof(double)*List_YOUSO[23]*(n+1));
   }
 
   H = (dcomplex**)malloc(sizeof(dcomplex*)*(n+1));
@@ -200,13 +200,12 @@ void Band_DFT_kpath_Col(const OpenMXChemicalPotentials *chemical,  int nkpath, i
     Dummy_ImNL[0][0][0] = (double*)malloc(sizeof(double)*1);
   }
 
-  if (firsttime)
-  PrintMemory("Band_DFT_kpath_LNO: D",
+  if (report_memory)
+  openmx_memory_record(memory_log, "Band_DFT_kpath_LNO: D",
         sizeof(double)*List_YOUSO[23]*List_YOUSO[27]*
-                       List_YOUSO[28]*List_YOUSO[29]*(n+1),NULL);
+                       List_YOUSO[28]*List_YOUSO[29]*(n+1));
 
   /* for PrintMemory */
-  firsttime=0;
 
   dtime(&SiloopTime);
 
@@ -295,7 +294,7 @@ void Band_DFT_kpath_Col(const OpenMXChemicalPotentials *chemical,  int nkpath, i
 	  id=3;
 	  k3 = openmx_band_kpath_coordinate(kpath[ik],id,i_perk-1,n_perk[ik]);
 
-	  Matrix_Band_LNO(ID,spin,CntOLP,TmpM,MP,k1,k2,k3, local_basis);
+	  Matrix_Band_LNO(memory_log, ID,spin,CntOLP,TmpM,MP,k1,k2,k3, local_basis);
 	  n = TmpM[0][0].r;
 
 	  if (myid==ID){
@@ -383,7 +382,7 @@ void Band_DFT_kpath_Col(const OpenMXChemicalPotentials *chemical,  int nkpath, i
 	  id=3;
 	  k3 = openmx_band_kpath_coordinate(kpath[ik],id,i_perk-1,n_perk[ik]);
 
-          Matrix_Band_LNO(ID, spin, nh[spin], TmpM, MP, k1, k2, k3, local_basis);
+          Matrix_Band_LNO(memory_log, ID, spin, nh[spin], TmpM, MP, k1, k2, k3, local_basis);
 
           if (myid==ID){
 	    for (i1=1; i1<=n; i1++){

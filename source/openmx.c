@@ -106,7 +106,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
 
   int numprocs=0,myid=0;
   int MD_iter=0,i=0,j=0,po=0,ip=0;
-  char fileMemory[YOUSO10];
+  int memory_fileout = 0;
   double TStime,TEtime;
   MPI_Comm mpi_comm_parent;
   int env_synchronized = 0;
@@ -371,7 +371,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
 
   init_alloc_first();
 
-  timings.seconds[OPENMX_TIME_READ] = readfile(argv,core);
+  timings.seconds[OPENMX_TIME_READ] = readfile(argv,core,&memory_fileout);
   if (timings.seconds[OPENMX_TIME_READ]<0) {
     if (myid==Host_ID) fprintf(stderr,"Failed to read input file %s.\n",argv[1]);
     openmx_core_finish(core);
@@ -387,11 +387,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
   const OpenMXAtomicViews *atomic=&atomic_views;
   MPI_Barrier(MPI_COMM_WORLD1);
 
-  /* initialize PrintMemory routine */
-
-  sprintf(fileMemory,"%s%s.memory%i",filepath,filename,myid);
-  PrintMemory(fileMemory,0,"init"); 
-  PrintMemory_Fix();
+  OpenMXMemoryLog *memory_log = PrintMemory_Begin(core,memory_fileout,filepath,filename,myid);
 
   /* initialize */
 
@@ -469,8 +465,8 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
   if (ForceConsistency_flag==1){
 
     Check_Force(argv,core);
-    OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
-    const int status = Merge_LogFile(argv[1],NULL);
+    OutData(memory_log, chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
+    const int status = Merge_LogFile(argv[1],NULL,memory_log);
     Free_Arrays_with_context(0,core);
     openmx_core_finish(core);
     MPI_Finalize();
@@ -507,8 +503,8 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
 
   if (StressConsistency_flag==1){
     Check_Stress(argv,core);
-    OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
-    const int status = Merge_LogFile(argv[1],NULL);
+    OutData(memory_log, chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
+    const int status = Merge_LogFile(argv[1],NULL,memory_log);
     Free_Arrays_with_context(0,core);
     openmx_core_finish(core);
     MPI_Finalize();
@@ -650,7 +646,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
                   Making of output files
   ****************************************************/
 
-  timings.seconds[OPENMX_TIME_OUTPUT] = OutData(chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
+  timings.seconds[OPENMX_TIME_OUTPUT] = OutData(memory_log, chemical, atomic, argv[1], OpenMX_ElectronicMatricesAt(core,mpi_comm_level1,&electronic_storage), OpenMX_LocalBasisAt(core,mpi_comm_level1,&local_basis_storage));
 
   /****************************************************
     write connectivity, Hamiltonian, overlap, density
@@ -663,7 +659,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
 
   dtime(&TEtime);
   timings.seconds[OPENMX_TIME_TOTAL] = TEtime - TStime;
-  const int log_status = Merge_LogFile(argv[1],&timings);
+  const int log_status = Merge_LogFile(argv[1],&timings,memory_log);
 
   /* free arrays for NEGF */
 
@@ -684,10 +680,6 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
     leak_detect_check();
     leak_detect_finalize();
 #endif
-
-  /* print memory */
-
-  PrintMemory("total",0,"sum");
 
   MPI_Barrier(MPI_COMM_WORLD1);
   if (myid==Host_ID){

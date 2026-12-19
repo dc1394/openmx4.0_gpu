@@ -1,6 +1,7 @@
 #pragma once
 
 #include "charge_prediction.hpp"
+#include "memory_log.hpp"
 #include "spin_spiral.hpp"
 #include "pao_compat.hpp"
 #include "species_compat.hpp"
@@ -46,6 +47,7 @@ struct OpenMXCoreContext {
   OpenMXCoreContext(OpenMXCoreContext&&)=delete;
   OpenMXCoreContext& operator=(OpenMXCoreContext&&)=delete;
   openmx::core::Context implementation;
+  OpenMXMemoryLog memory_log;
   // Immutable after initialization; native resources may borrow it until
   // their synchronous drain completes, before this owner is destroyed.
   std::unique_ptr<openmx::basis::GaussLegendreRule> radial_quadrature;

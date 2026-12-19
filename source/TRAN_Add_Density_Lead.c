@@ -20,12 +20,12 @@
 #include "tran_variables.h"
 #include "tran_prototypes.h"
 
-void Density_Grid_Copy_B2D(double **Density_Grid_B0);
+void Density_Grid_Copy_B2D(OpenMXMemoryLog *memory_log, double **Density_Grid_B0);
 
 
 
 
-void TRAN_Add_Density_Lead(
+void TRAN_Add_Density_Lead(OpenMXMemoryLog *memory_log,
             MPI_Comm comm1,
             int SpinP_switch,
             int Ngrid1,
@@ -95,5 +95,5 @@ void TRAN_Add_Density_Lead(
              MPI: from the partitions B to D
   ******************************************************/
 
-  Density_Grid_Copy_B2D(Density_Grid_B);
+  Density_Grid_Copy_B2D(memory_log, Density_Grid_B);
 }

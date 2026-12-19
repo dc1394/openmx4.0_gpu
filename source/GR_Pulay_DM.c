@@ -103,7 +103,7 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
 
   if (SCF_iter==1){
     if (state->gr_first) {
-      PrintMemory("GR_Pulay_DM: OptRDM",sizeof(double)*size_OptRDM,NULL);
+      openmx_memory_record(state->memory_log, "GR_Pulay_DM: OptRDM",sizeof(double)*size_OptRDM);
       state->gr_first=0;
     }
 

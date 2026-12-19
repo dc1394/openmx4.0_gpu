@@ -62,7 +62,7 @@ static void Analytic_Berry_Connection(
 
 
 void Calc_OLPpo( double ******OLPpo );
-void Allocate_Free_Electric_Polarization(int todo_flag);
+void Allocate_Free_Electric_Polarization(OpenMXMemoryLog *memory_log, int todo_flag);
 static double EP1( double ****OLP0, double ******OLPpo, double *****CDM, 
     	           double EPol[2][3], double CPol[3], double EPol_BG[3] );
 
@@ -79,7 +79,7 @@ static int desc12[2][9];
 double ******OLPpo;
 
 
-double Electric_Polarization_BandCol(
+double Electric_Polarization_BandCol(OpenMXMemoryLog *memory_log,
                     int SCF_iter,
                     int knum_i, int knum_j, int knum_k,
 		    int SpinP_switch,
@@ -120,7 +120,6 @@ double Electric_Polarization_BandCol(
 		    int *Comm_World_StartID2,
 		    MPI_Comm *MPI_CommWD2)
 {
-  static int firsttime=1;
   int i,j,k,l,m,n,p,q,wan,MaxN,i0,ks;
   int i1,i1s,j1,ia,jb,lmax,kmin,kmax,po,po1,spin,s1,e1;
   int num2,RnB,l1,l2,l3,loop_num,ns,ne,n1,n2;
@@ -617,10 +616,10 @@ double Electric_Polarization_BandCol(
      PrintMemory
   ****************************************************/
 
-  if (firsttime && memoryusage_fileout) {
-    PrintMemory("Electric_Polarization_BandCol: My_NZeros", sizeof(int)*numprocs0,NULL);
-    PrintMemory("Electric_Polarization_BandCol: SP_NZeros", sizeof(int)*numprocs0,NULL);
-    PrintMemory("Electric_Polarization_BandCol: SP_Atoms", sizeof(int)*numprocs0,NULL);
+  if (openmx_memory_first(memory_log, __func__)) {
+    openmx_memory_record(memory_log, "Electric_Polarization_BandCol: My_NZeros", sizeof(int)*numprocs0);
+    openmx_memory_record(memory_log, "Electric_Polarization_BandCol: SP_NZeros", sizeof(int)*numprocs0);
+    openmx_memory_record(memory_log, "Electric_Polarization_BandCol: SP_Atoms", sizeof(int)*numprocs0);
   }
 
   /****************************************************
@@ -1564,9 +1563,9 @@ Calc_PFs:
           calculation of the other contribution
   ****************************************************/
 
-  Allocate_Free_Electric_Polarization(1);
+  Allocate_Free_Electric_Polarization(memory_log, 1);
   time11 += EP1(CntOLP,OLPpo,CDM, EPol, CPol, EPol_BG);
-  Allocate_Free_Electric_Polarization(2);
+  Allocate_Free_Electric_Polarization(memory_log, 2);
 
   /****************************************************
                 show and save the results
@@ -1754,7 +1753,6 @@ Calc_PFs:
   }
 
   /* for PrintMemory and allocation */
-  firsttime=0;
 
   /* for elapsed time */
 
@@ -2521,9 +2519,8 @@ void Calc_OLPpo( double ******OLPpo )
 }
 
 
-void Allocate_Free_Electric_Polarization(int todo_flag)
+void Allocate_Free_Electric_Polarization(OpenMXMemoryLog *memory_log, int todo_flag)
 {
-  static int firsttime=1;
   int tno0,tno1,i,j,Cwan,Hwan,h_AN,Gh_AN,Mc_AN,Gc_AN;
   int size_OLPpo=0;
   int direction,order,order_max;
@@ -2581,10 +2578,9 @@ void Allocate_Free_Electric_Polarization(int todo_flag)
 
     /* PrintMemory */
 
-    if (firsttime && memoryusage_fileout) {
-      PrintMemory("Allocate_Free_Electric_Polarization: OLPpo",sizeof(double)*size_OLPpo,NULL);
+    if (openmx_memory_first(memory_log, __func__)) {
+      openmx_memory_record(memory_log, "Allocate_Free_Electric_Polarization: OLPpo",sizeof(double)*size_OLPpo);
     }
-    firsttime = 0;
 
   } /* end of if (todo_flag==1) */
 

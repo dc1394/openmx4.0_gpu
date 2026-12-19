@@ -257,7 +257,7 @@ static int SetOLP_ProfileEnabled(void)
 }
 
 
-double Set_OLP_Kin(const OpenMXRealHarmonicData *conversion,const OpenMXReciprocalViews *reciprocal, double *****OLP, double *****H0, const OpenMXElectronicViews *electronic)
+double Set_OLP_Kin(OpenMXMemoryLog *memory_log, const OpenMXRealHarmonicData *conversion,const OpenMXReciprocalViews *reciprocal, double *****OLP, double *****H0, const OpenMXElectronicViews *electronic)
 {
   double *****OLP_L=electronic->OLP_L;
 
@@ -265,7 +265,6 @@ double Set_OLP_Kin(const OpenMXRealHarmonicData *conversion,const OpenMXReciproc
           Evaluate overlap and kinetic integrals
                  in the momentum space
   ****************************************************/
-  static int firsttime=1;
   size_t orbitals,radial_channels;
   double time0;
   double TStime,TEtime;
@@ -293,15 +292,14 @@ double Set_OLP_Kin(const OpenMXRealHarmonicData *conversion,const OpenMXReciproc
 
   /* PrintMemory */
 
-  if (firsttime) {
+  if (openmx_memory_first(memory_log, __func__)) {
 
     radial_channels = (size_t)(List_YOUSO[25]+1)*List_YOUSO[24];
     orbitals = radial_channels*(List_YOUSO[25]+1);
-    PrintMemory("Set_OLP_Kin: angular workspace",8*sizeof(dcomplex)*orbitals*orbitals,NULL);
-    PrintMemory("Set_OLP_Kin: conversion workspace",8*sizeof(dcomplex)*(2*List_YOUSO[25]+1)*(2*List_YOUSO[25]+1),NULL);
-    PrintMemory("Set_OLP_Kin: radial workspace",sizeof(double)*(2*radial_channels*(OneD_Grid+1)+
-                4*(2*List_YOUSO[25]+1)*radial_channels*radial_channels+OneD_Grid+1),NULL);
-    firsttime=0;
+    openmx_memory_record(memory_log, "Set_OLP_Kin: angular workspace",8*sizeof(dcomplex)*orbitals*orbitals);
+    openmx_memory_record(memory_log, "Set_OLP_Kin: conversion workspace",8*sizeof(dcomplex)*(2*List_YOUSO[25]+1)*(2*List_YOUSO[25]+1));
+    openmx_memory_record(memory_log, "Set_OLP_Kin: radial workspace",sizeof(double)*(2*radial_channels*(OneD_Grid+1)+
+                4*(2*List_YOUSO[25]+1)*radial_channels*radial_channels+OneD_Grid+1));
   }
 
   const OpenMXAtomPairInput pair_input={atomnum,Matomnum,SpeciesNum,TCpyCell+1,

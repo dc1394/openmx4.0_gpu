@@ -7,10 +7,10 @@
 #include <stdlib.h>
 #include "openmx_common.h"
 
-int Merge_LogFile(const char *file, const OpenMXTimings *timings)
+int Merge_LogFile(const char *file, const OpenMXTimings *timings, OpenMXMemoryLog *memory_log)
 {
   OpenMXTimeReport report;
-  int ranks, rank, show = 0, ok = 0;
+  int ranks, rank, show = 0, ok = 1;
   MPI_Comm_size(mpi_comm_level1,&ranks);
   MPI_Comm_rank(mpi_comm_level1,&rank);
 
@@ -29,6 +29,9 @@ int Merge_LogFile(const char *file, const OpenMXTimings *timings)
     ok = openmx_io_write_run_log(&log,show ? stdout : NULL,error,sizeof(error));
     if (!ok) fprintf(stderr,"OpenMX calculation log: %s\n",error);
   }
-  MPI_Bcast(&ok,1,MPI_INT,Host_ID,mpi_comm_level1);
+  /* A failed optional memory report still leaves the calculation log.
+     Return the same failure on every participant, including NEB images. */
+  if (!PrintMemory_Finish(memory_log)) ok = 0;
+  MPI_Allreduce(MPI_IN_PLACE,&ok,1,MPI_INT,MPI_MIN,mpi_comm_level1);
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

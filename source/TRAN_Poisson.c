@@ -39,11 +39,11 @@ static void FFT1D_Poisson(double *ReRhok, double *ImRhok,
 static void Inverse_FFT1D_Poisson(double *ReRhok, double *ImRhok); 
 
 static double TRAN_Poisson_FD(double *ReRhok, double *ImRhok,int SCF_iter,int TRAN_SCF_Iter_Band,int SucceedReadingDMfile);
-static double TRAN_Poisson_FFT(double *ReRhok, double *ImRhok);
+static double TRAN_Poisson_FFT(OpenMXMemoryLog *memory_log, double *ReRhok, double *ImRhok);
 
 
 
-double TRAN_Poisson(double *ReRhok, double *ImRhok,int SCF_iter,int TRAN_SCF_Iter_Band,int SucceedReadingDMfile)
+double TRAN_Poisson(OpenMXMemoryLog *memory_log, double *ReRhok, double *ImRhok,int SCF_iter,int TRAN_SCF_Iter_Band,int SucceedReadingDMfile)
 { 
   double time;
 
@@ -54,7 +54,7 @@ double TRAN_Poisson(double *ReRhok, double *ImRhok,int SCF_iter,int TRAN_SCF_Ite
     break;
 
     case 2:
-      time = TRAN_Poisson_FFT(ReRhok, ImRhok);
+      time = TRAN_Poisson_FFT(memory_log, ReRhok, ImRhok);
     break;
 
     /* added by mari 09.12.2014 */
@@ -69,7 +69,7 @@ double TRAN_Poisson(double *ReRhok, double *ImRhok,int SCF_iter,int TRAN_SCF_Ite
 
 
 
-double TRAN_Poisson_FFT(double *ReRhok, double *ImRhok)
+double TRAN_Poisson_FFT(OpenMXMemoryLog *memory_log, double *ReRhok, double *ImRhok)
 {
   int i,j,k,BN_AB,k1,k2,k3;
   int N2D,GNs,GN,BN_CB,ip,MN1;
@@ -99,7 +99,7 @@ double TRAN_Poisson_FFT(double *ReRhok, double *ImRhok)
                  FFT of charge density 
   ****************************************************/
   
-  FFT_Density(0,ReRhok,ImRhok);
+  FFT_Density(memory_log, 0,ReRhok,ImRhok);
   
   /****************************************************
                        4*PI/G2/N^3

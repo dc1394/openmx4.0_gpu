@@ -31,11 +31,12 @@
 static int  Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic);
 static void Output_HKS(int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic);
 static void Output_Charge_Density(int MD_iter, int depth);
-static int Input_Charge_Density(int MD_iter, const double *extpln_coes, int depth);
+static int Input_Charge_Density(OpenMXMemoryLog *memory_log, int MD_iter, const double *extpln_coes, int depth);
 
 
 int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double *****CntH, double *etime, const OpenMXElectronicViews *electronic, OpenMXCoreContext *core)
 {
+  OpenMXMemoryLog *memory_log = openmx_core_memory_log(core);
   int ret,ret1;
   int numprocs,myid;
   const int depth=openmx_core_coordinate_history(core).charge.count;
@@ -89,7 +90,7 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
 
     /* read charge density */
 
-    ret1 = Input_Charge_Density(MD_iter,extpln_coes,depth);
+    ret1 = Input_Charge_Density(memory_log, MD_iter,extpln_coes,depth);
 
     /* pohao 2017. 8. 25 */
     if (Use_of_Collinear_Restart==0){
@@ -739,7 +740,7 @@ void Output_Charge_Density(int MD_iter, int depth)
 
 
 
-int Input_Charge_Density(int MD_iter, const double *extpln_coes, int depth)
+int Input_Charge_Density(OpenMXMemoryLog *memory_log, int MD_iter, const double *extpln_coes, int depth)
 {
   double phi[2],theta[2],si_sq,co_sq,sc, Qx; /*pohao*/
   double Re11,Re22,Re12,Im12;    /*pohao*/
@@ -896,7 +897,7 @@ int Input_Charge_Density(int MD_iter, const double *extpln_coes, int depth)
 
     /* MPI: from the partitions B to D */
 
-    Density_Grid_Copy_B2D(Density_Grid_B);
+    Density_Grid_Copy_B2D(memory_log, Density_Grid_B);
 
     /* copy Density_Grid_B in a core hole calculation to Density_Periodic_Grid_B */
 

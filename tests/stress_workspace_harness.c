@@ -25,7 +25,7 @@ int MPI_Comm_rank(MPI_Comm c,int *n){(void)c;*n=0;return 0;}
 int MPI_Barrier(MPI_Comm c){(void)c;return 0;}
 int MPI_Allreduce(const void *s,void *r,int n,int type,int op,MPI_Comm c)
 {(void)c;CHECK(n==9&&type==MPI_DOUBLE&&op==MPI_SUM);memcpy(r,s,9*sizeof(double));return 0;}
-static double FFT_Density(int mode,double *re,double *im)
+static double FFT_Density(OpenMXMemoryLog *memory_log,int mode,double *re,double *im)
 {
   CHECK(mode==0&&re&&im&&re!=im);
   for(int i=0;i<My_Max_NumGridB;i++){CHECK(re[i]==0&&im[i]==0);re[i]=sin(.1*(i+1));im[i]=cos(.3*i+.2);}
@@ -85,7 +85,7 @@ static int run(OpenMXSolverInvocation *owner,void *unused,double *result)
     double initial[9];memcpy(initial,Stress_Tensor,sizeof(initial));
     /* Grow, shrink to an empty rank, then rebind the larger FFT view. */
     My_Max_NumGridB=repeat==1?0:33;My_NumGridB_CB=repeat==1?0:32;
-    Stress_H1(owner);
+    Stress_H1(NULL,owner);
     for(int i=0;i<3;i++)for(int j=0;j<3;j++){
       long double derivative=(reciprocal_energy(i,j,h)-reciprocal_energy(i,j,-h))/(2*h);
       near(Stress_Tensor[3*i+j]-initial[3*i+j],derivative);

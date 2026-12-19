@@ -119,7 +119,7 @@ extern void dgemm_(const char *, const char *, const int *, const int *, const i
 extern void dsyevd_(const char *, const char *, const int *, double *, const int *,
                     double *, double *, const int *, int *, const int *, int *);
 #define wait_hipfunc(call) CHECK((call) == 0)
-typedef struct OpenMXChemicalPotentials OpenMXChemicalPotentials;
+#include "openmx_core_chemical.h"
 typedef struct OpenMXMixingHistory OpenMXMixingHistory;
 
 /* MPI, one rank */

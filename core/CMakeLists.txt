@@ -120,7 +120,7 @@ if(OPENMX_BUILD_APPLICATION AND _backend STREQUAL "CUDA")
   target_compile_definitions(openmx_scf PRIVATE OPENMX_SCF_FUSED_INTERPOLATION=1)
 endif()
 
-set(_core_sources src/poles.cpp src/cluster2.cpp src/radial.cpp src/radial_table.cpp src/pao_storage.cpp src/pao_file_api.cpp src/vps_storage.cpp src/vps_file_api.cpp src/atomic_density_api.cpp src/quadrature_api.cpp src/real_harmonics_api.cpp
+set(_core_sources src/memory_log.cpp src/poles.cpp src/cluster2.cpp src/radial.cpp src/radial_table.cpp src/pao_storage.cpp src/pao_file_api.cpp src/vps_storage.cpp src/vps_file_api.cpp src/atomic_density_api.cpp src/quadrature_api.cpp src/real_harmonics_api.cpp
   src/product_storage.cpp src/neutral_projectors.cpp src/pair_bessel.cpp
   src/force_workspace.cpp src/force_recovery.cpp src/force_hnl_batch.cpp src/core_hole.cpp src/projector_force.cpp src/dispersion_workspace.cpp src/two_center.cpp src/overlap_workspace.cpp src/nonlocal_workspace.cpp src/vna_workspace.cpp
   src/vna_simd_workspace.cpp src/vna_host_tables.cpp src/vna_preparation.cpp

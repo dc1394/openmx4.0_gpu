@@ -82,10 +82,12 @@ def typedef(source, name):
 
 
 COMMON = r'''
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "openmx_core_chemical.h"
 #include "openmx_env.h"
 #include <string.h>
 
@@ -290,6 +292,7 @@ static int device_live, pinned_live, fail_malloc_countdown = -1;
 '''
 
 STUBS = r'''
+#define openmx_gpu_consume_oom() ((void)hipGetLastError())
 #define DC_GPUSOLVER_GEMMUL8_DISABLED_DEFAULT 1
 static int gemmul8_calls;
 static hipblasStatus_t openmx_gemmul8Dgemm(hipblasHandle_t h, hipblasOperation_t ta, hipblasOperation_t tb, int m,
@@ -897,7 +900,8 @@ def main():
                        f"-Wl,-rpath,{Path(args.rocm) / 'lib'}", "-lhipblas", "-lamdhip64",
                        *shlex.split(args.libs), "-lm"]
         else:
-            command = [args.cc, *flags, "-std=c11", "-D__HIP_PLATFORM_AMD__", "-I"+str(root / "source"), str(harness), "-o",
+            command = [*shlex.split(args.cc), *flags, "-std=c11", "-D__HIP_PLATFORM_AMD__",
+                       "-I"+str(root / "source"), str(harness), str(root / "source/openmx_env.c"), "-o",
                        str(executable), *shlex.split(args.libs), "-lm"]
             if args.sanitize:
                 command[1:1] = ["-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"]

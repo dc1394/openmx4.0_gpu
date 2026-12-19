@@ -31,7 +31,7 @@
 typedef void (*BandKPathEigen)(dcomplex **, double *, int, int, int);
 extern void EigenBand_lapack_cpu(dcomplex **, double *, int, int, int);
 
-static void Band_DFT_kpath_Col(const OpenMXChemicalPotentials *chemical,
+static void Band_DFT_kpath_Col(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical,
                       int nkpath, int *n_perk,
                       double ***kpath, char ***kname, 
                       int  SpinP_switch, 
@@ -48,7 +48,7 @@ static void Band_DFT_kpath_NonCol(const OpenMXChemicalPotentials *chemical,
                       double *****ImNL,
                       double ****CntOLP, BandKPathEigen solve);
 
-void Band_DFT_kpath(const OpenMXChemicalPotentials *chemical,  int nkpath, int *n_perk,
+void Band_DFT_kpath(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical,  int nkpath, int *n_perk,
                      double ***kpath, char ***kname, 
                      int  SpinP_switch, 
                      double *****nh,
@@ -62,7 +62,7 @@ void Band_DFT_kpath(const OpenMXChemicalPotentials *chemical,  int nkpath, int *
     openmx_band_kpath_parallel(chemical,nkpath,n_perk,kpath,kname,
                              SpinP_switch,nh,ImNL,CntOLP,NULL,exact_exchange);
   if (!solved && (SpinP_switch==0 || SpinP_switch==1)){
-    Band_DFT_kpath_Col(chemical, nkpath, n_perk, kpath, kname, SpinP_switch,
+    Band_DFT_kpath_Col(memory_log, chemical, nkpath, n_perk, kpath, kname, SpinP_switch,
                       nh, ImNL, CntOLP, EigenBand_lapack_cpu, exact_exchange);
   }
   else if (!solved && SpinP_switch==3){
@@ -87,7 +87,7 @@ void Band_DFT_kpath(const OpenMXChemicalPotentials *chemical,  int nkpath, int *
 
 
 
-void Band_DFT_kpath_Col(const OpenMXChemicalPotentials *chemical,  int nkpath, int *n_perk,
+void Band_DFT_kpath_Col(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical,  int nkpath, int *n_perk,
                          double ***kpath, char ***kname, 
                          int  SpinP_switch, 
                          double *****nh,
@@ -95,7 +95,6 @@ void Band_DFT_kpath_Col(const OpenMXChemicalPotentials *chemical,  int nkpath, i
                          double ****CntOLP, BandKPathEigen solve,
                          struct OpenMXExactExchangeState *exact_exchange)
 {
-  static int firsttime=1;
   int i,j,k,l,n,wan;
   int *MP,*arpo,num_kloop0,T_knum;
   int i1,j1,po,spin,spinsize,n1;
@@ -164,8 +163,8 @@ void Band_DFT_kpath_Col(const OpenMXChemicalPotentials *chemical,  int nkpath, i
 
   koS = (double*)malloc(sizeof(double)*(n+1));
 
-  if (firsttime) {
-  PrintMemory("Band_DFT: ko",sizeof(double)*List_YOUSO[23]*(n+1),NULL);
+  if (openmx_memory_first(memory_log, "Band_DFT_kpath: Band_DFT_kpath_Col")) {
+  openmx_memory_record(memory_log, "Band_DFT: ko",sizeof(double)*List_YOUSO[23]*(n+1));
   }
 
   H = (dcomplex**)malloc(sizeof(dcomplex*)*(n+1));
@@ -201,7 +200,6 @@ void Band_DFT_kpath_Col(const OpenMXChemicalPotentials *chemical,  int nkpath, i
   }
 
   /* for PrintMemory */
-  firsttime=0;
 
   dtime(&SiloopTime);
 

@@ -2200,7 +2200,7 @@ extern int NN_A2B_S,NN_A2B_R,NN_B2C_S,NN_B2C_R,NN_B2D_S,NN_B2D_R;
 extern int List_YOUSO[NYOUSO];
 extern int TCpyCell,CpyCell;
 extern int level_stdout,level_fileout,HS_fileout;
-extern int memoryusage_fileout,monitoring_memory_usage;
+extern int monitoring_memory_usage;
 extern int Cnt_switch,RCnt_switch,SICnt_switch,ACnt_switch,SCnt_switch;
 extern int E_Field_switch,Simple_InitCnt[10];
 extern int orbitalOpt_SCF,orbitalOpt_MD,orbitalOpt_per_MDIter;
@@ -2370,17 +2370,17 @@ double Set_dOrbitals_Grid(const OpenMXAtomicViews *atomic, int Cnt_kind, const O
 /* Fukuda+YTL-end */
 
 double Set_Orbitals_Grid(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXOrbitalGpuState *orbital_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, int Cnt_kind, const OpenMXLocalBasisViews *local_basis);
-double Set_Aden_Grid(const OpenMXAtomicViews *atomic);
-double Set_Density_Grid(OpenMXDensityGpuState *density_state, OpenMXGridWorkspace *grid, const OpenMXDensityCacheHooks *cache_hooks, const OpenMXAtomicViews *atomic, int Cnt_kind, int Calc_CntOrbital_ON, double *****CDM, double **Density_Grid_B0, const OpenMXLocalBasisViews *local_basis);
+double Set_Aden_Grid(OpenMXMemoryLog *memory_log, const OpenMXAtomicViews *atomic);
+double Set_Density_Grid(OpenMXMemoryLog *memory_log, OpenMXDensityGpuState *density_state, OpenMXGridWorkspace *grid, const OpenMXDensityCacheHooks *cache_hooks, const OpenMXAtomicViews *atomic, int Cnt_kind, int Calc_CntOrbital_ON, double *****CDM, double **Density_Grid_B0, const OpenMXLocalBasisViews *local_basis);
 #if !OPENMX_GPU_HIP
-int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const OpenMXDensityCacheHooks *cache_hooks, int Cnt_kind, int Calc_CntOrbital_ON, double *****CDM,
+int Set_Density_Grid_GPU_Service(OpenMXMemoryLog *memory_log, OpenMXDensityGpuState *density_state, const OpenMXDensityCacheHooks *cache_hooks, int Cnt_kind, int Calc_CntOrbital_ON, double *****CDM,
                                  double **Density_Grid_B0, double *elapsed);
 #endif
 void diagonalize_nc_density(double **Density_Grid_B0);
-void Data_Grid_Copy_B2C_1(double *data_B, double *data_C); 
+void Data_Grid_Copy_B2C_1(OpenMXMemoryLog *memory_log, double *data_B, double *data_C);
 void OpenMX_Release_Density_Exchange(void);
-void Data_Grid_Copy_B2C_2(double **data_B, double **data_C); 
-void Density_Grid_Copy_B2D(double **Density_Grid_B0);
+void Data_Grid_Copy_B2C_2(OpenMXMemoryLog *memory_log, double **data_B, double **data_C);
+void Density_Grid_Copy_B2D(OpenMXMemoryLog *memory_log, double **Density_Grid_B0);
 double Set_Initial_DM(double *****CDM, double *****H);
 double Mulliken_Charge( char *mode , const OpenMXElectronicViews *electronic);
 double LNO(char *mode, int SCF_iter, double ****OLP0, double *****Hks, double *****CDM, const OpenMXLocalBasisViews *local_basis);
@@ -2466,7 +2466,7 @@ void Overlap_Cluster_NC_Ss2( double *Ss, dcomplex *Ss2);
 void Overlap_Band_NC_Ss2( dcomplex *Ss, dcomplex *Ss2, MPI_Comm mpi_commWD );
 void Hamiltonian_Cluster_NC(double *****RH, double *****IH,
                             dcomplex **H, int *MP);
-void Hamiltonian_Cluster_SO(double ****RH, double ****IH, dcomplex **H, int *MP);
+void Hamiltonian_Cluster_SO(OpenMXMemoryLog *memory_log, double ****RH, double ****IH, dcomplex **H, int *MP);
 void Hamiltonian_Band(int Host_ID1, double ****RH,
                       dcomplex **H, int *MP,
                       double k1, double k2, double k3);
@@ -2478,11 +2478,11 @@ int Get_OneD_HS_Col(int set_flag, double ****RH, double *H1, int *MP,
 void Overlap_Band(int Host_ID1, double ****OLP, dcomplex **S, int *MP,
                   double k1, double k2, double k3);
 
-void Matrix_Band_LNO(int Host_ID1, int spin, double ****OLP, dcomplex **S, int *MP,
+void Matrix_Band_LNO(OpenMXMemoryLog *memory_log, int Host_ID1, int spin, double ****OLP, dcomplex **S, int *MP,
                      double k1, double k2, double k3, const OpenMXLocalBasisViews *local_basis);
 
-void Initial_CntCoes(double *****nh, double *****OLP, const OpenMXLocalBasisViews *local_basis);
-void Initial_CntCoes2(double *****nh, double *****OLP, const OpenMXLocalBasisViews *local_basis);
+void Initial_CntCoes(OpenMXMemoryLog *memory_log, double *****nh, double *****OLP, const OpenMXLocalBasisViews *local_basis);
+void Initial_CntCoes2(OpenMXMemoryLog *memory_log, double *****nh, double *****OLP, const OpenMXLocalBasisViews *local_basis);
 
 
 void Contract_Hamiltonian(double *****H,   double *****CntH,
@@ -2539,7 +2539,7 @@ double Krylov(OpenMXKrylovState *state,char *mode,
               double *****CDM,
               double *****EDM,
               double Eele0[2], double Eele1[2]);
-double Divide_Conquer_Dosout(const OpenMXChemicalPotentials *chemical, double *****Hks,
+double Divide_Conquer_Dosout(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical, double *****Hks,
                              double *****ImNL,
                              double ****OLP0);
 struct OpenMXCorePoleView;
@@ -2567,10 +2567,10 @@ void CWF2W90(const OpenMXChemicalPotentials *chemical, int ***k_op, int *T_k_op,
              double *T_KGrids1, double *T_KGrids2, 
              double *T_KGrids3, int *MP, int *order_GA);
 
-double Poisson(int fft_charge_flag,
+double Poisson(OpenMXMemoryLog *memory_log, int fft_charge_flag,
                double *ReDenk, double *ImDenk);
 
-double FFT_Density(int den_flag,
+double FFT_Density(OpenMXMemoryLog *memory_log, int den_flag,
                    double *ReDenk, double *ImDenk);
 
 void Get_Value_inReal(int complex_flag,
@@ -2580,17 +2580,17 @@ void Get_Value_inReal(int complex_flag,
 void Inverse_FFT_Poisson(double *ReRhor, double *ImRhor, 
                          double *ReRhok, double *ImRhok);
 
-void FFT_Poisson(double *ReRhor, double *ImRhor, 
+void FFT_Poisson(OpenMXMemoryLog *memory_log, double *ReRhor, double *ImRhor,
                  double *ReRhok, double *ImRhok);
 
  /** Effective Screening Medium (ESM) Method Calculation (added by T.Ohwaki) **/
 
-double Poisson_ESM(int fft_charge_flag,
+double Poisson_ESM(OpenMXMemoryLog *memory_log, int fft_charge_flag,
 		   double *ReRhok, double *ImRhok);
 
  /**  ESM end  **/
 
-double Set_Hamiltonian(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridWorkspace *grid, OpenMXMixingVState *mixing_v, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, char *mode,
+double Set_Hamiltonian(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridWorkspace *grid, OpenMXMixingVState *mixing_v, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, char *mode,
                        int MD_iter,
                        int SCF_iter,
                        int SCF_iter0,
@@ -2616,7 +2616,7 @@ void Set_Hamiltonian_Invalidate_OpenMP_MatrixElements_Cache(OpenMXHamiltonianGpu
 void Set_Hamiltonian_OTF_Release(OpenMXHamiltonianGpuState *hamiltonian_state);
 void Set_Orbitals_Grid_OTF_Release(OpenMXOrbitalGpuState *orbital_state);
 void Set_Hamiltonian_OnTheFly_EndCycle(OpenMXHamiltonianGpuState *hamiltonian_state);
-int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const OpenMXDensityCacheHooks *cache_hooks, int Cnt_kind, int Calc_CntOrbital_ON,
+int Set_Density_Grid_GPU_Service(OpenMXMemoryLog *memory_log, OpenMXDensityGpuState *density_state, const OpenMXDensityCacheHooks *cache_hooks, int Cnt_kind, int Calc_CntOrbital_ON,
                                  double *****CDM, double **Density_Grid_B0,
                                  double *elapsed);
 #else
@@ -2685,7 +2685,7 @@ void Set_Hamiltonian_GpuSolver_SetMP(int *MP);
 
 double Total_Energy(OpenMXCoreContext *core, const OpenMXBandEnergies *energies, const OpenMXCWFObservables *cwf_values, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, int MD_iter, double ECE[], const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis,
                     double exx_alpha, double exx_omega);
-double Force(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna,const OpenMXReciprocalViews *reciprocal, double *****H0,
+double Force(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna,const OpenMXReciprocalViews *reciprocal, double *****H0,
 	     double ******DS_NL, 
 	     double *****OLP,
 	     double *****CDM, 
@@ -2697,14 +2697,14 @@ double Stress(OpenMXCoreContext *core,OpenMXThermodynamicEnergies *thermo, const
 	      double *****CDM,
 	      double *****EDM, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis,
               double exx_alpha, double exx_omega);
-double Set_OLP_Kin(const OpenMXRealHarmonicData *conversion,const OpenMXReciprocalViews *reciprocal, double *****OLP, double *****H0, const OpenMXElectronicViews *electronic);
-double Set_Nonlocal(const OpenMXAtomicViews *atomic, const OpenMXReciprocalViews *reciprocal, double *****HNL, double ******DS_NL, const OpenMXElectronicViews *electronic);
+double Set_OLP_Kin(OpenMXMemoryLog *memory_log, const OpenMXRealHarmonicData *conversion,const OpenMXReciprocalViews *reciprocal, double *****OLP, double *****H0, const OpenMXElectronicViews *electronic);
+double Set_Nonlocal(OpenMXMemoryLog *memory_log, const OpenMXAtomicViews *atomic, const OpenMXReciprocalViews *reciprocal, double *****HNL, double ******DS_NL, const OpenMXElectronicViews *electronic);
 double Set_CoreHoleMatrix(double *****HCH, const OpenMXElectronicViews *electronic);
 double Set_XMCD_penalty(int mode,double *pre_spin_moment,int SCF_iter, const OpenMXElectronicViews *electronic);  // S. An
 double Set_OLP_p(double *****OLP_p);
 
-double Set_ProExpn_VNA(const OpenMXRealHarmonicData *conversion,const OpenMXGaussRuleData *radial,const OpenMXVnaMatrixViews *vna,const OpenMXReciprocalViews *reciprocal);
-void Set_Vpot(OpenMXMixingVState *mixing_v,const OpenMXAtomicViews *atomic, int MD_iter,
+double Set_ProExpn_VNA(OpenMXMemoryLog *memory_log, const OpenMXRealHarmonicData *conversion,const OpenMXGaussRuleData *radial,const OpenMXVnaMatrixViews *vna,const OpenMXReciprocalViews *reciprocal);
+void Set_Vpot(OpenMXMemoryLog *memory_log, OpenMXMixingVState *mixing_v,const OpenMXAtomicViews *atomic, int MD_iter,
               int SCF_iter, 
               int SCF_iter0,
               int TRAN_Poisson_flag2,
@@ -2759,8 +2759,8 @@ void Calc_NAO_Krylov(const OpenMXChemicalPotentials *chemical, double *****Hks, 
 
 /*-----------------------------------------------------------------------*/
 
-double readfile(char *argv[],OpenMXCoreContext *core);
-int Input_std(char *filename, OpenMXCoreContext *core);
+double readfile(char *argv[],OpenMXCoreContext *core, int *memory_fileout);
+int Input_std(char *filename, OpenMXCoreContext *core, int *memory_fileout);
 
 double truncation(int MD_iter, int UCell_flag, OpenMXCoreContext *core);
 double truncation_FEF(int MD_iter, int UCell_flag);
@@ -2796,7 +2796,7 @@ double Cluster_DFT_Col(OpenMXClusterColState *state, const OpenMXAtomicViews *at
                    double **EVec1,
                    double *Work1, const OpenMXElectronicViews *electronic);
 
-double Cluster_DFT_Col_LNO(OpenMXChemicalPotentials *chemical,
+double Cluster_DFT_Col_LNO(OpenMXMemoryLog *memory_log, OpenMXChemicalPotentials *chemical,
                    char *mode,
                    int SCF_iter,
                    int SpinP_switch,
@@ -2998,7 +2998,7 @@ double Band_DFT_NonCol(OpenMXBandNonColState *state,
 		    int *Comm_World_StartID2,
 		    MPI_Comm *MPI_CommWD2, const OpenMXElectronicViews *electronic);
 
-double Band_DFT_NonCol_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
+double Band_DFT_NonCol_CWF(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
                     int SCF_iter,
                     int knum_i, int knum_j, int knum_k,
 		    int SpinP_switch,
@@ -3045,7 +3045,7 @@ double Band_DFT_NonCol_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_valu
                     int nkpath, int *n_perk, 
                     double ***kpath, char ***kname, const OpenMXElectronicViews *electronic);
 
-double Band_DFT_Col_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
+double Band_DFT_Col_CWF(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
                     int SCF_iter,
                     int knum_i, int knum_j, int knum_k,
 		    int SpinP_switch,
@@ -3090,7 +3090,7 @@ double Band_DFT_Col_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values,
                     double ***kpath, char ***kname, const OpenMXElectronicViews *electronic);
 
 
-double Cluster_DFT_Col_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
+double Cluster_DFT_Col_CWF(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
                    int SCF_iter,
                    int SpinP_switch,
                    double **ko,
@@ -3121,7 +3121,7 @@ double Cluster_DFT_Col_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_valu
                    double *Work1, const OpenMXElectronicViews *electronic);
 
 
-double Cluster_DFT_NonCol_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
+double Cluster_DFT_NonCol_CWF(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_values, const OpenMXChemicalPotentials *chemical,
                    int SCF_iter,
                    int SpinP_switch,
                    double *ko,
@@ -3151,7 +3151,7 @@ double Cluster_DFT_NonCol_CWF(OpenMXCWFGrids *grids, OpenMXCWFObservables *cwf_v
                    double *Work1, const OpenMXElectronicViews *electronic);
 
 
-double Electric_Polarization_BandCol(
+double Electric_Polarization_BandCol(OpenMXMemoryLog *memory_log,
                     int SCF_iter,
                     int knum_i, int knum_j, int knum_k,
 		    int SpinP_switch,
@@ -3193,7 +3193,7 @@ double Electric_Polarization_BandCol(
 		    MPI_Comm *MPI_CommWD2);
 
 
-double Electric_Polarization_BandNonCol(
+double Electric_Polarization_BandNonCol(OpenMXMemoryLog *memory_log,
                     int SCF_iter,
                     int knum_i, int knum_j, int knum_k,
 		    int SpinP_switch,
@@ -3284,7 +3284,7 @@ double ABC_BandCol(
   For generalized Bloch Theorem 
   (added by T. B. Prayitno and supervised by Prof. F. Ishii)
 */
-double Band_DFT_NonCol_GB(OpenMXChemicalPotentials *chemical, OpenMXBandEnergies *energies, int SCF_iter,
+double Band_DFT_NonCol_GB(OpenMXMemoryLog *memory_log, OpenMXChemicalPotentials *chemical, OpenMXBandEnergies *energies, int SCF_iter,
                        OpenMXSpinSpiralOverlap *overlap,
 			  int SpinP_switch,
 			  double *****nh,
@@ -3301,7 +3301,7 @@ void k_inversion(int i,  int j,  int k,
 /* exact_exchange adds K(k) of a hybrid functional to H(k)
    (openmx_exact_exchange.h); NULL without one */
 struct OpenMXExactExchangeState;
-void Band_DFT_kpath(const OpenMXChemicalPotentials *chemical,  int nkpath, int *n_perk,
+void Band_DFT_kpath(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical,  int nkpath, int *n_perk,
                      double ***kpath, char ***kname,
                      int SpinP_switch,
                      double *****nh,
@@ -3309,7 +3309,7 @@ void Band_DFT_kpath(const OpenMXChemicalPotentials *chemical,  int nkpath, int *
                      double ****CntOLP,
                      struct OpenMXExactExchangeState *exact_exchange);
 
-void Band_DFT_kpath_LNO(const OpenMXChemicalPotentials *chemical,  int nkpath, int *n_perk,
+void Band_DFT_kpath_LNO(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical,  int nkpath, int *n_perk,
                          double ***kpath, char ***kname, 
                          int  SpinP_switch, 
                          double *****nh,
@@ -3358,7 +3358,7 @@ void SetPara_DFT(OpenMXCoreContext *core);
 int Output_CompTime(const OpenMXTimings *timings, OpenMXTimeReport *report, int rank, MPI_Comm comm);
 void Output_Energy_Decomposition();
 void Make_FracCoord(char *file);
-int Merge_LogFile(const char *file, const OpenMXTimings *timings);
+int Merge_LogFile(const char *file, const OpenMXTimings *timings, OpenMXMemoryLog *memory_log);
 void Make_InputFile_with_FinalCoord(const OpenMXDynamicsState *dynamics, char *file, int MD_iter);
 void Eigen_lapack(double **a, double *ko, int n, int EVmax);
 void Eigen_lapack_cpu(double **a, double *ko, int n, int EVmax);
@@ -3561,7 +3561,7 @@ void Allocate_Arrays(int wherefrom);
 void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core);
 void Free_Arrays(int dokokara);
 void Free_Arrays_with_context(int wherefrom, OpenMXCoreContext *core);
-double OutData(const OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, char *inputfile, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis);
+double OutData(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, char *inputfile, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis);
 void init_alloc_first();
 int File_CntCoes(char *mode, const OpenMXLocalBasisViews *local_basis);
 void SCF2File(const OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, char *mode, char *inputfile, const OpenMXElectronicViews *electronic);
@@ -3654,8 +3654,10 @@ void Set_BLACS_variables ( MPI_Comm MPI_Curret_Comm_WD, int numprocs, int myid,
                            int *bhandle2, int *ictxt2, int *na_rows_max, int *na_cols_max,
                            int desc[9]);
 
-void PrintMemory_Fix();
-void PrintMemory(char *name, long int size0, char *mode);
+void PrintMemory_Fix(OpenMXMemoryLog *memory_log);
+OpenMXMemoryLog *PrintMemory_Begin(OpenMXCoreContext *core, int enabled,
+                                  const char *directory, const char *name, int rank);
+int PrintMemory_Finish(OpenMXMemoryLog *log);
 void dtime(double *);
 
 /* DFT-D2 (okuno) and DFT-D3 (Ellner): coefficients and periodic images of

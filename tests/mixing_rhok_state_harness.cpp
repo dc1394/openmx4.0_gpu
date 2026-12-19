@@ -13,8 +13,10 @@
 constexpr int GPUSOLVER=3;
 int scf_eigen_lib_flag=GPUSOLVER,log_kind=0,prints[4]={};
 void check(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
-void PrintMemory(const char*,double,const char*){prints[log_kind]++;}
+static void record_bytes(OpenMXMemoryLog* log,const char*,size_t){if (!log) throw std::runtime_error("missing memory log");prints[log_kind]++;}
+#define openmx_memory_record record_bytes
 #include "mixing_rhok_state.inc"
+#undef openmx_memory_record
 
 namespace {
 using Context=std::unique_ptr<OpenMXCoreContext,decltype(&openmx_core_destroy)>;

@@ -7,6 +7,7 @@
 #include <string.h>
 #include "mpi.h"
 #include "openmx_complex.h"
+#include "openmx_band_packing.h"
 #include "openmx_core_cwf.h"
 #include "openmx_core_chemical.h"
 
@@ -19,7 +20,7 @@
 #define F77_NAME(lower,upper) lower
 static MPI_Comm mpi_comm_level1=1;
 static int atomnum,Matomnum,SpeciesNum,*M2G,*WhatSpecies,*Spe_Total_CNO,*FNAN,**natn,**ncn,**atv_ijk;
-static int nblk,np_rows,np_cols,my_prow,my_pcol,na_rows,memoryusage_fileout;
+static int nblk,np_rows,np_cols,my_prow,my_pcol,na_rows;
 #include "openmx_cwf_workspace.h"
 
 static int Host_ID=0,level_stdout=0,SpinP_switch,scf_eigen_lib_flag,GPU_CPU_SWITCH_NUM=0;
@@ -32,7 +33,7 @@ static const double packed[2][9]={{2.75,.3,-.4,1.5,.2,.3,.2,-.5,-.4},
 static const double points_x[8]={0,.25,.5,.17,-.25,-1.0/12,1.0/12,.25};
 static void near(double complex a,double complex b) {CHECK(cabs(a-b)<3e-13);}
 static void dtime(double *time) {*time=0;}
-static void PrintMemory(const char *name,double bytes,const char *label) {(void)name;(void)bytes;(void)label;}
+
 static void fnjoint(const char *path,const char *name,char *suffix) {
   char copy[YOUSO10];strcpy(copy,suffix);CHECK(strlen(path)+strlen(name)+strlen(copy)<YOUSO10);
   strcpy(suffix,path);strcat(suffix,name);strcat(suffix,copy);
@@ -146,7 +147,7 @@ static void matrix(OpenMXSolverInvocation *owner) {
           data[0][1][0]=component?-.1:.2;data[0][1][1]=component?0:-.5;
           data[1][0][0]=component?-.2:.3;data[1][1][0]=component?.15:-.4;
         }
-        broadcasts=0;Construct_Band_Ms(owner,component,atoms,packed_values,local,mp,k1,k2,k3);
+        broadcasts=0;Construct_Band_Ms(NULL,owner,component,atoms,packed_values,local,mp,k1,k2,k3);
         CHECK(broadcasts==9 && mp[1]==1 && mp[2]==3);
       }
       for(int j=0;j<3;j++)near(local[j].r+I*local[j].i,expected[3*j+fake_rank]);

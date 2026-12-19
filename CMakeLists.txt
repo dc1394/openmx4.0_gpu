@@ -498,11 +498,19 @@ if(BUILD_TESTING)
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_BINARY_DIR}/native/tests/run_setpro_hvna_cpu.py" --sanitize)
     set_tests_properties(hip-vna-archive PROPERTIES
       ENVIRONMENT "OPENMX_CORE_LIBRARY=$<TARGET_FILE:openmx_core>" TIMEOUT 120)
-    add_test(NAME hip-krylov-gpu-fallback
-      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_BINARY_DIR}/native/tests/run_krylov_gpu_fallback.py" --sanitize)
-    set_tests_properties(hip-krylov-gpu-fallback PROPERTIES LABELS "unit;solver" TIMEOUT 120)
+    # Exercise the HIP solver state and failure paths even on a build host
+    # without a device. The harnesses link the same LP64 LAPACK as the tests above.
+    set(_hip_solver_tests)
+    foreach(_script IN ITEMS krylov_gpu_fallback dc_gpu_solver_check dclno_solver_retry dclno_noncol_retry)
+      string(REPLACE "_" "-" _name "hip-${_script}")
+      add_test(NAME "${_name}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_BINARY_DIR}/native/tests/run_${_script}.py" --sanitize)
+      list(APPEND _hip_solver_tests "${_name}")
+    endforeach()
+    set_tests_properties(${_hip_solver_tests} PROPERTIES LABELS "unit;solver" TIMEOUT 120
+      ENVIRONMENT "OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1;BLIS_NUM_THREADS=1;OMP_NUM_THREADS=1")
     if(_hip_lapack_link)
-      set_tests_properties(hip-krylov-gpu-fallback PROPERTIES
+      set_property(TEST ${_hip_solver_tests} APPEND PROPERTY
         ENVIRONMENT "LAPACK_LIBS=${_hip_rpaths} ${_hip_lapack_link}")
     endif()
     # The driver scripts need the projected source overlay next to them.
@@ -511,7 +519,7 @@ if(BUILD_TESTING)
     set_tests_properties(hip-refresh-test-projection PROPERTIES
       FIXTURES_SETUP hip_projection RUN_SERIAL TRUE TIMEOUT 120)
     set(_overlay_tests dense-kernel-indexing gpu-worker-admission integral-threading
-      hip-vna-archive hip-krylov-gpu-fallback)
+      hip-vna-archive ${_hip_solver_tests})
     foreach(_test IN ITEMS mi300a_k_waves_cpu mi300a_build_cache_cpu mi300a_dm_waves_cpu gemmul8_arch_policy nc_mi300a_policy_cpu band_noncol_refine_flow_cpu mi300a_rank_launcher runtest_paths_cpu rocm_runtime_paths_cpu elpa_cptr_interop_cpu deviceless_cleanup_cpu)
       add_test(NAME "hip-${_test}"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_BINARY_DIR}/native/tests/run_${_test}.py")

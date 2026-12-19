@@ -69,7 +69,7 @@ static void SetPro_DsvnaHost_Free(SetProDsvnaHost *host)
 
 /* Shared CPU projector assembly. Preparation outlives all workers; only
    Fourier values and output retain explicit borrowed views; geometry is owned. */
-static void SetPro_DSVNA_CPU(const OpenMXProjectorMatrix *DS_VNA, const OpenMXVnaPreparation *owner,
+static void SetPro_DSVNA_CPU(OpenMXMemoryLog *memory_log, const OpenMXProjectorMatrix *DS_VNA, const OpenMXVnaPreparation *owner,
     const OpenMXVnaPreparationBuffers *preparation, const double *GL_NormK,
     const OpenMXAtomPairBuffers *pairs,const SetProVnaTables *tables,
     double *time1, double *time2, double *time3)
@@ -154,12 +154,12 @@ static void SetPro_DSVNA_CPU(const OpenMXProjectorMatrix *DS_VNA, const OpenMXVn
     if (omp_get_thread_num() == 0) {
       const size_t radial_bytes = sizeof(double)*buffers.radial_capacity*buffers.projectors;
       const size_t angular_bytes = sizeof(dcomplex)*buffers.orbital_capacity*buffers.projector_capacity;
-      PrintMemory("Set_ProExpn_VNA: SumNL0",radial_bytes,NULL);
-      PrintMemory("Set_ProExpn_VNA: SumNLr0",radial_bytes,NULL);
-      PrintMemory("Set_ProExpn_VNA: TmpNL",angular_bytes,NULL);
-      PrintMemory("Set_ProExpn_VNA: TmpNLr",angular_bytes,NULL);
-      PrintMemory("Set_ProExpn_VNA: TmpNLt",angular_bytes,NULL);
-      PrintMemory("Set_ProExpn_VNA: TmpNLp",angular_bytes,NULL);
+      openmx_memory_record(memory_log, "Set_ProExpn_VNA: SumNL0",radial_bytes);
+      openmx_memory_record(memory_log, "Set_ProExpn_VNA: SumNLr0",radial_bytes);
+      openmx_memory_record(memory_log, "Set_ProExpn_VNA: TmpNL",angular_bytes);
+      openmx_memory_record(memory_log, "Set_ProExpn_VNA: TmpNLr",angular_bytes);
+      openmx_memory_record(memory_log, "Set_ProExpn_VNA: TmpNLt",angular_bytes);
+      openmx_memory_record(memory_log, "Set_ProExpn_VNA: TmpNLp",angular_bytes);
     }
 
     /* get info. on OpenMP */

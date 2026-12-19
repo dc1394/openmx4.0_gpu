@@ -1066,7 +1066,6 @@ void OpenMX_NonlocalEvaluate(SetNonlocalArguments *args, OpenMXSolverInvocation 
    Evaluate matrix elements of nonlocal potentials
    in the KB or Blochl separable form in momentum space.
   ****************************************************/
-  static int firsttime=1;
   int i,j,kl,n,m;
   int Mc_AN,Gc_AN,h_AN,k,Cwan,Gh_AN,Hwan,so;
   int tno0,tno1,tno2,i1,j1,p,ct_AN,spin;
@@ -1165,38 +1164,37 @@ void OpenMX_NonlocalEvaluate(SetNonlocalArguments *args, OpenMXSolverInvocation 
     size_SumNL0 = SetNonlocal_CheckedMulCount(size_SumNL0,projector_slots,"SumNL0 elements");
 
     /* PrintMemory */
-    if (firsttime) {
-      PrintMemory("Set_Nonlocal: SumNL0",
+    if (openmx_memory_first(args->memory_log, __func__)) {
+      openmx_memory_record(args->memory_log, "Set_Nonlocal: SumNL0",
                   SetNonlocal_SizeTToLongInt(
                     SetNonlocal_CheckedMulCount(size_SumNL0,sizeof(double),
                                                 "PrintMemory SumNL0 bytes"),
-                    "PrintMemory SumNL0 bytes"),NULL);
-      PrintMemory("Set_Nonlocal: SumNLr0",
+                    "PrintMemory SumNL0 bytes"));
+      openmx_memory_record(args->memory_log, "Set_Nonlocal: SumNLr0",
                   SetNonlocal_SizeTToLongInt(
                     SetNonlocal_CheckedMulCount(size_SumNL0,sizeof(double),
                                                 "PrintMemory SumNLr0 bytes"),
-                    "PrintMemory SumNLr0 bytes"),NULL);
-      PrintMemory("Set_Nonlocal: TmpNL",
+                    "PrintMemory SumNLr0 bytes"));
+      openmx_memory_record(args->memory_log, "Set_Nonlocal: TmpNL",
                   SetNonlocal_SizeTToLongInt(
                     SetNonlocal_CheckedMulCount(size_TmpNL,sizeof(dcomplex),
                                                 "PrintMemory TmpNL bytes"),
-                    "PrintMemory TmpNL bytes"),NULL);
-      PrintMemory("Set_Nonlocal: TmpNLr",
+                    "PrintMemory TmpNL bytes"));
+      openmx_memory_record(args->memory_log, "Set_Nonlocal: TmpNLr",
                   SetNonlocal_SizeTToLongInt(
                     SetNonlocal_CheckedMulCount(size_TmpNL,sizeof(dcomplex),
                                                 "PrintMemory TmpNLr bytes"),
-                    "PrintMemory TmpNLr bytes"),NULL);
-      PrintMemory("Set_Nonlocal: TmpNLt",
+                    "PrintMemory TmpNLr bytes"));
+      openmx_memory_record(args->memory_log, "Set_Nonlocal: TmpNLt",
                   SetNonlocal_SizeTToLongInt(
                     SetNonlocal_CheckedMulCount(size_TmpNL,sizeof(dcomplex),
                                                 "PrintMemory TmpNLt bytes"),
-                    "PrintMemory TmpNLt bytes"),NULL);
-      PrintMemory("Set_Nonlocal: TmpNLp",
+                    "PrintMemory TmpNLt bytes"));
+      openmx_memory_record(args->memory_log, "Set_Nonlocal: TmpNLp",
                   SetNonlocal_SizeTToLongInt(
                     SetNonlocal_CheckedMulCount(size_TmpNL,sizeof(dcomplex),
                                                 "PrintMemory TmpNLp bytes"),
-                    "PrintMemory TmpNLp bytes"),NULL);
-      firsttime=0;
+                    "PrintMemory TmpNLp bytes"));
     }
   }
 

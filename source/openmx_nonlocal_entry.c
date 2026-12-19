@@ -14,10 +14,10 @@ static int SetNonlocal_Operation(OpenMXSolverInvocation *scratch, void *opaque, 
   return 1;
 }
 
-double OpenMX_SetNonlocalWithStatus(const OpenMXAtomicViews *atomic,const OpenMXReciprocalViews *reciprocal,
+double OpenMX_SetNonlocalWithStatus(OpenMXMemoryLog *memory_log, const OpenMXAtomicViews *atomic,const OpenMXReciprocalViews *reciprocal,
     double *****HNL,double ******DS_NL,const OpenMXElectronicViews *electronic, int *used_gpu)
 {
-  SetNonlocalArguments args = {atomic, reciprocal, HNL, DS_NL, electronic, 0};
+  SetNonlocalArguments args = {memory_log, atomic, reciprocal, HNL, DS_NL, electronic, 0};
   double elapsed;
   char error[256];
   if (!openmx_core_solver_run(omp_get_max_threads(), SetNonlocal_Operation, &args,
@@ -27,8 +27,8 @@ double OpenMX_SetNonlocalWithStatus(const OpenMXAtomicViews *atomic,const OpenMX
   return elapsed;
 }
 
-double Set_Nonlocal(const OpenMXAtomicViews *atomic,const OpenMXReciprocalViews *reciprocal,
+double Set_Nonlocal(OpenMXMemoryLog *memory_log, const OpenMXAtomicViews *atomic,const OpenMXReciprocalViews *reciprocal,
     double *****HNL,double ******DS_NL,const OpenMXElectronicViews *electronic)
 {
-  return OpenMX_SetNonlocalWithStatus(atomic, reciprocal, HNL, DS_NL, electronic, NULL);
+  return OpenMX_SetNonlocalWithStatus(memory_log, atomic, reciprocal, HNL, DS_NL, electronic, NULL);
 }

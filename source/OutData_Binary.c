@@ -37,15 +37,15 @@ static void out_Cluster_MO(const OpenMXChemicalPotentials *chemical);
 static void out_Cluster_NC_MO(const OpenMXChemicalPotentials *chemical);
 static void out_Bulk_MO(const OpenMXChemicalPotentials *chemical);
 static void out_OrbOpt(const OpenMXAtomicViews *atomic, char *inputfile, const OpenMXLocalBasisViews *local_basis);
-static void out_Partial_Charge_Density(const OpenMXChemicalPotentials *chemical, const OpenMXElectronicViews *electronic);
-static void Set_Partial_Density_Grid(double *****CDM);
+static void out_Partial_Charge_Density(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical, const OpenMXElectronicViews *electronic);
+static void Set_Partial_Density_Grid(OpenMXMemoryLog *memory_log, double *****CDM);
 static void Print_CubeTitle(const OpenMXChemicalPotentials *chemical, FILE *fp, int EigenValue_flag, double EigenValue);
 static void Print_CubeData(FILE *fp, char fext[], double *data, double *data1,char *op);
 static void Print_VectorData(FILE *fp, char fext[],
                              double *data0, double *data1,
                              double *data2, double *data3);
 
-double OutData_Binary(const OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, char *inputfile, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis)
+double OutData_Binary(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, char *inputfile, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis)
 {
   char operate[YOUSO10];
   int i,c;
@@ -107,7 +107,7 @@ double OutData_Binary(const OpenMXChemicalPotentials *chemical, const OpenMXAtom
   *************************************************/
 
   if ( cal_partial_charge ){
-    out_Partial_Charge_Density(chemical, electronic);
+    out_Partial_Charge_Density(memory_log, chemical, electronic);
   }
 
   /* divide-conquer, gdc, or Krylov */
@@ -2405,7 +2405,7 @@ static void Print_CubeData_MO(FILE *fp, double *data, double *data1,char *op)
 
 
 
-void out_Partial_Charge_Density(const OpenMXChemicalPotentials *chemical, const OpenMXElectronicViews *electronic)
+void out_Partial_Charge_Density(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotentials *chemical, const OpenMXElectronicViews *electronic)
 {
   double *****Partial_DM=electronic->Partial_DM;
 
@@ -2435,7 +2435,7 @@ void out_Partial_Charge_Density(const OpenMXChemicalPotentials *chemical, const 
          calculation of partial charge density 
   ****************************************************/
 
-  Set_Partial_Density_Grid(Partial_DM);
+  Set_Partial_Density_Grid(memory_log, Partial_DM);
 
   /****************************************************
        partial electron density including both up 
@@ -2508,7 +2508,7 @@ void out_Partial_Charge_Density(const OpenMXChemicalPotentials *chemical, const 
 
 
 
-void Set_Partial_Density_Grid(double *****CDM)
+void Set_Partial_Density_Grid(OpenMXMemoryLog *memory_log, double *****CDM)
 {
   int al,L0,Mul0,M0,p,size1,size2;
   int Gc_AN,Mc_AN,Mh_AN,MN;
@@ -2906,7 +2906,7 @@ void Set_Partial_Density_Grid(double *****CDM)
              MPI: from the partitions B to C
   ******************************************************/
 
-  Data_Grid_Copy_B2C_2( Density_Grid_B, Density_Grid );  
+  Data_Grid_Copy_B2C_2(memory_log, Density_Grid_B, Density_Grid );
 
   /******************************************************
               diagonalize spinor density 

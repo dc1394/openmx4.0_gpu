@@ -64,6 +64,7 @@ static void orbital_failure(const char *message)
 }
 void Begin_Orbital_Optimization(OpenMXCoreContext *core,const OpenMXAtomicViews *atomic)
 {
+  OpenMXMemoryLog *memory_log = openmx_core_memory_log(core);
   int rank,ranks;
   OpenMXOrbOptViews views;
   char error[256];
@@ -82,7 +83,7 @@ void Begin_Orbital_Optimization(OpenMXCoreContext *core,const OpenMXAtomicViews 
     .send_local_atoms=Snd_MAN,.send_global_atoms=Snd_GAN,.receive_global_atoms=Rcv_GAN
   };
   if(!openmx_core_orbopt_begin(core,&input,&views,error,sizeof(error))) orbital_failure(error);
-  if(memoryusage_fileout) {
+  if(openmx_memory_enabled(memory_log)) {
     const OpenMXOrbOptHistory history[4]={views.atomic_coefficients,views.atomic_gradients,
       views.species_coefficients,views.species_gradients};
     const char *names[4]={"OrbOpt: atomic coefficients","OrbOpt: atomic gradients",
@@ -90,9 +91,9 @@ void Begin_Orbital_Optimization(OpenMXCoreContext *core,const OpenMXAtomicViews 
     for(int i=0;i<4;i++) {
       size_t n=1;
       for(int d=0;d<4;d++) n*=history[i].extent[d];
-      if(n) PrintMemory((char*)names[i],sizeof(double)*n,NULL);
+      if(n) openmx_memory_record(memory_log, (char*)names[i],sizeof(double)*n);
     }
-    PrintMemory("OrbOpt: Hessian",sizeof(double)*views.hessian.rows*views.hessian.columns,NULL);
+    openmx_memory_record(memory_log, "OrbOpt: Hessian",sizeof(double)*views.hessian.rows*views.hessian.columns);
   }
 }
 double Opt_Contraction(OpenMXCoreContext *core,int iteration,double energy,

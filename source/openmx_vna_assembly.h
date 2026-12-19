@@ -42,7 +42,7 @@ static inline void SetPro_RingTick(int on,double *clock,double *phase)
   *phase+=now-*clock;
   *clock=now;
 }
-static double SetPro_Separable(const OpenMXVnaMatrixViews *matrices,const OpenMXReciprocalViews *reciprocal,
+static double SetPro_Separable(OpenMXMemoryLog *memory_log, const OpenMXVnaMatrixViews *matrices,const OpenMXReciprocalViews *reciprocal,
     const OpenMXVnaInvocationBuffers *invocation,const SetProVnaTables *tables,int *used_gpu)
 {
   double ****HVNA=matrices->HVNA;
@@ -77,11 +77,11 @@ static double SetPro_Separable(const OpenMXVnaMatrixViews *matrices,const OpenMX
     if (host_route && host_first<pairs->count) {
       OpenMXAtomPairBuffers rest;
       SetPro_PairTail(pairs,host_first,&rest);
-      SetPro_DSVNA_CPU(&projectors_matrix,preparation_owner,&preparation,wavevectors,&rest,tables,&time1,&time2,&time3);
+      SetPro_DSVNA_CPU(memory_log, &projectors_matrix,preparation_owner,&preparation,wavevectors,&rest,tables,&time1,&time2,&time3);
     }
   }
   else
-    SetPro_DSVNA_CPU(&projectors_matrix,preparation_owner,&preparation,wavevectors,pairs,tables,&time1,&time2,&time3);
+    SetPro_DSVNA_CPU(memory_log, &projectors_matrix,preparation_owner,&preparation,wavevectors,pairs,tables,&time1,&time2,&time3);
 
   SetPro_RingTick(phases_timed,&phase_clock,&phase_dsvna);
   MPI_Barrier(mpi_comm_level1);
@@ -189,7 +189,7 @@ static double SetPro_Separable(const OpenMXVnaMatrixViews *matrices,const OpenMX
   return end-begin;
 }
 
-static double SetPro_OneCenter(const OpenMXVnaMatrixViews *matrices,int mirror,
+static double SetPro_OneCenter(OpenMXMemoryLog *memory_log, const OpenMXVnaMatrixViews *matrices,int mirror,
     const OpenMXVnaInvocationBuffers *invocation,const SetProVnaTables *tables,SetProGpu3Context *gpu)
 {
   double *****matrix=mirror ? matrices->HVNA3 : matrices->HVNA2;
@@ -205,11 +205,11 @@ static double SetPro_OneCenter(const OpenMXVnaMatrixViews *matrices,int mirror,
     if (gpu->host_route && gpu->host_first<pairs->count) {
       OpenMXAtomPairBuffers rest;
       SetPro_PairTail(pairs,gpu->host_first,&rest);
-      SetPro_VNA23_CPU(flat,mirror,invocation->wavevectors,invocation->preparation_owner,basis,&rest,tables);
+      SetPro_VNA23_CPU(memory_log, flat,mirror,invocation->wavevectors,invocation->preparation_owner,basis,&rest,tables);
     }
   }
   else
-    SetPro_VNA23_CPU(flat,mirror,invocation->wavevectors,invocation->preparation_owner,basis,pairs,tables);
+    SetPro_VNA23_CPU(memory_log, flat,mirror,invocation->wavevectors,invocation->preparation_owner,basis,pairs,tables);
   if (!mirror) {
     /* Preserve h/i/j accumulation order for the on-site contribution. */
     for (int mc=1;mc<=pairs->local_atoms;++mc) {
@@ -228,7 +228,7 @@ static double SetPro_OneCenter(const OpenMXVnaMatrixViews *matrices,int mirror,
 
 /* This boundary borrows the legacy application state explicitly. Everything
    exported by invocation (basis, task maps, geometry, wavevectors) is owned. */
-double Set_ProExpn_VNA_WithStatus(const OpenMXRealHarmonicData *conversion,const OpenMXGaussRuleData *radial,const OpenMXVnaMatrixViews *vna,const OpenMXReciprocalViews *reciprocal,int *used_gpu)
+double Set_ProExpn_VNA_WithStatus(OpenMXMemoryLog *memory_log, const OpenMXRealHarmonicData *conversion,const OpenMXGaussRuleData *radial,const OpenMXVnaMatrixViews *vna,const OpenMXReciprocalViews *reciprocal,int *used_gpu)
 {
   const int conversion_max=List_YOUSO[25]>List_YOUSO[35]?List_YOUSO[25]:List_YOUSO[35];
   if (!conversion || !conversion->coefficients || conversion_max<0 ||
@@ -254,11 +254,11 @@ double Set_ProExpn_VNA_WithStatus(const OpenMXRealHarmonicData *conversion,const
   int hvna_gpu_used=0;
   if (used_gpu) *used_gpu=0;
   SetPro_note("entry","");
-  const double time1=SetPro_Separable(vna,reciprocal,&invocation,&tables,&hvna_gpu_used);
+  const double time1=SetPro_Separable(memory_log, vna,reciprocal,&invocation,&tables,&hvna_gpu_used);
   SetProGpu3Context gpu3={0};
   const int vna23_gpu=SetPro_VNA23_GpuBegin(reciprocal, conversion->coefficients,conversion->width, &gpu3);
-  const double time2=SetPro_OneCenter(vna,0,&invocation,&tables,&gpu3);
-  const double time3=SetPro_OneCenter(vna,1,&invocation,&tables,&gpu3);
+  const double time2=SetPro_OneCenter(memory_log, vna,0,&invocation,&tables,&gpu3);
+  const double time3=SetPro_OneCenter(memory_log, vna,1,&invocation,&tables,&gpu3);
   const int vna23_gpu_used=gpu3.used_gpu;
   if (vna23_gpu) SetPro_VNA23_GpuEnd(&gpu3);
   openmx_core_vna_invocation_destroy(owner);
@@ -269,8 +269,8 @@ double Set_ProExpn_VNA_WithStatus(const OpenMXRealHarmonicData *conversion,const
   return time1+time2+time3;
 }
 
-double Set_ProExpn_VNA(const OpenMXRealHarmonicData *conversion,const OpenMXGaussRuleData *radial,const OpenMXVnaMatrixViews *vna,const OpenMXReciprocalViews *reciprocal)
+double Set_ProExpn_VNA(OpenMXMemoryLog *memory_log, const OpenMXRealHarmonicData *conversion,const OpenMXGaussRuleData *radial,const OpenMXVnaMatrixViews *vna,const OpenMXReciprocalViews *reciprocal)
 {
-  return Set_ProExpn_VNA_WithStatus(conversion,radial,vna,reciprocal,NULL);
+  return Set_ProExpn_VNA_WithStatus(memory_log, conversion,radial,vna,reciprocal,NULL);
 }
 #endif

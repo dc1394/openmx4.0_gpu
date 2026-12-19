@@ -576,6 +576,13 @@ Each electronic SCF iteration reports the completed EXX builds, the build limit,
 
 Other GPU diagnostics follow OpenMX's `level.of.stdout` keyword. At the default (1), they report errors, unavailable GPUs and eigensolver fallbacks due to insufficient device memory. `level.of.stdout 2` adds device plans, precision switches and CPU fallbacks for individual stages. Level 3 adds per-step, per-k-point and per-rank details of the refined FP32 eigensolver. OpenMX itself prints per-atom debugging output from level 2 on.
 
+`memory.usage.fileout on` writes a separate `<System.Name>.memory<rank>` report
+for each MPI rank. The total sums the reported allocation sizes in MiB.
+Repeated workspaces are generally counted on first use in each calculation.
+Use a system profiler to measure peak resident memory or GPU memory use.
+If a rank cannot write its report, the calculation still produces its normal
+`.out` log and returns a failure status.
+
 ### Geometry optimization
 
 The structure optimizer batches MPI exchanges of atomic coordinates and forces and gathers model Hessian rows from their owning ranks. OpenMP parallelizes the larger Hessian updates and matrix-vector products. On AVX2 and AVX-512 hosts, `OPENMX_HOST_SIMD` selects the FP64 host kernels.

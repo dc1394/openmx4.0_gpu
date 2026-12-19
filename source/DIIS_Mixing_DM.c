@@ -126,13 +126,13 @@ static void DIIS_Mixing_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_S
   if (SCF_iter==1){
     /* memory calc. done, only 1st iteration */
     if (state->diis_first) {
-      PrintMemory("DIIS_Mixing_DM: OptRDM",sizeof(double)*size_OptRDM,NULL);
+      openmx_memory_record(state->memory_log, "DIIS_Mixing_DM: OptRDM",sizeof(double)*size_OptRDM);
       if (SpinP_switch==3 && ( SO_switch==1 
                             || Hub_U_switch==1
                             || 1<=Constraint_NCS_switch
                             || Zeeman_NCS_switch==1
                             || Zeeman_NCO_switch==1 )){ 
-        PrintMemory("DIIS_Mixing_DM: iOptRDM",sizeof(double)*size_iOptRDM,NULL);
+        openmx_memory_record(state->memory_log, "DIIS_Mixing_DM: iOptRDM",sizeof(double)*size_iOptRDM);
       }
       state->diis_first=0;
     }
@@ -842,6 +842,7 @@ OpenMXMixingDMState *Mixing_DM_Bind_Resources(OpenMXCoreContext *core)
     abort();
   }
   OpenMXMixingDMState *state=(OpenMXMixingDMState*)metadata;
+  state->memory_log=openmx_core_memory_log(core);
   if(!state->initialized) {
     if(!openmx_core_mixing_history(core,&state->history,error,sizeof(error))) {
       fprintf(stderr,"OpenMX mixing history: %s\n",error);

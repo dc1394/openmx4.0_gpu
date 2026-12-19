@@ -19,9 +19,8 @@
 #include "mpi.h"
 
 
-void Hamiltonian_Cluster_SO(double ****RH, double ****IH, dcomplex **H, int *MP)
+void Hamiltonian_Cluster_SO(OpenMXMemoryLog *memory_log, double ****RH, double ****IH, dcomplex **H, int *MP)
 {
-  static int firsttime=1;
   int i,j,n2;
   int MA_AN,GA_AN,LB_AN,GB_AN;
   int wanA,wanB,tnoA,tnoB,Anum,Bnum,NUM;
@@ -70,11 +69,10 @@ void Hamiltonian_Cluster_SO(double ****RH, double ****IH, dcomplex **H, int *MP)
   }
 
   /* for PrintMemory */
-  if (firsttime) {
-    PrintMemory("Hamiltonian_Cluster_SO: H1",sizeof(double)*n2*n2,NULL);
-    PrintMemory("Hamiltonian_Cluster_SO: H2",sizeof(double)*n2*n2,NULL);
+  if (openmx_memory_first(memory_log, __func__)) {
+    openmx_memory_record(memory_log, "Hamiltonian_Cluster_SO: H1",sizeof(double)*n2*n2);
+    openmx_memory_record(memory_log, "Hamiltonian_Cluster_SO: H2",sizeof(double)*n2*n2);
   }
-  firsttime=0;
 
 
   /* set full H */

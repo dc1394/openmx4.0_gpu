@@ -19,14 +19,13 @@
 #include <omp.h>
 
 
-double Set_Aden_Grid(const OpenMXAtomicViews *atomic)
+double Set_Aden_Grid(OpenMXMemoryLog *memory_log, const OpenMXAtomicViews *atomic)
 {
   /****************************************************
           Densities by the atomic superposition
                    densities on grids
   ****************************************************/
 
-  static int firsttime=1;
   int i,j,k,Gc_AN,Mc_AN,NN_S,NN_R;
   int Cwan,Nc,GNc,GRc,mul,gp,spe;
   int N3[4],AN,BN,CN,DN,LN;
@@ -127,23 +126,22 @@ double Set_Aden_Grid(const OpenMXAtomicViews *atomic)
 
   /* PrintMemory */
 
-  if (firsttime==1){
-    PrintMemory("Set_Aden_Grid: AtomDen_Grid", sizeof(double)*size_AtomDen_Grid, NULL);
+  if (openmx_memory_first(memory_log, __func__)){
+    openmx_memory_record(memory_log, "Set_Aden_Grid: AtomDen_Grid", sizeof(double)*size_AtomDen_Grid);
     if (PCC_switch==1){
-    PrintMemory("Set_Aden_Grid: PCCDen_Grid",  sizeof(double)*size_AtomDen_Grid, NULL);
+    openmx_memory_record(memory_log, "Set_Aden_Grid: PCCDen_Grid",  sizeof(double)*size_AtomDen_Grid);
     }
-    PrintMemory("Set_Aden_Grid: AtomDen_Snd_Grid_A2B", sizeof(double)*size_AtomDen_Snd_Grid_A2B, NULL);
-    PrintMemory("Set_Aden_Grid: AtomDen_Rcv_Grid_A2B", sizeof(double)*size_AtomDen_Rcv_Grid_A2B, NULL);
+    openmx_memory_record(memory_log, "Set_Aden_Grid: AtomDen_Snd_Grid_A2B", sizeof(double)*size_AtomDen_Snd_Grid_A2B);
+    openmx_memory_record(memory_log, "Set_Aden_Grid: AtomDen_Rcv_Grid_A2B", sizeof(double)*size_AtomDen_Rcv_Grid_A2B);
     if (PCC_switch==1){
-    PrintMemory("Set_Aden_Grid: PCCDen_Snd_Grid_A2B", sizeof(double)*size_AtomDen_Snd_Grid_A2B, NULL);
-    PrintMemory("Set_Aden_Grid: PCCDen_Rcv_Grid_A2B", sizeof(double)*size_AtomDen_Rcv_Grid_A2B, NULL);
+    openmx_memory_record(memory_log, "Set_Aden_Grid: PCCDen_Snd_Grid_A2B", sizeof(double)*size_AtomDen_Snd_Grid_A2B);
+    openmx_memory_record(memory_log, "Set_Aden_Grid: PCCDen_Rcv_Grid_A2B", sizeof(double)*size_AtomDen_Rcv_Grid_A2B);
     }
 
-    PrintMemory("Set_Aden_Grid: Work_Array_Snd_Grid_B2C",   sizeof(double)*GP_B2C_S[NN_B2C_S]*mul, NULL);
-    PrintMemory("Set_Aden_Grid: Work_Array_Rcv_Grid_B2C",   sizeof(double)*GP_B2C_R[NN_B2C_R]*mul, NULL);
-    PrintMemory("Set_Aden_Grid: Work_Array_Snd_Grid_B2D",   sizeof(double)*GP_B2D_S[NN_B2D_S]*(mul+2), NULL);
-    PrintMemory("Set_Aden_Grid: Work_Array_Rcv_Grid_B2D",   sizeof(double)*GP_B2D_R[NN_B2D_R]*(mul+2), NULL);
-    firsttime = 0;
+    openmx_memory_record(memory_log, "Set_Aden_Grid: Work_Array_Snd_Grid_B2C",   sizeof(double)*GP_B2C_S[NN_B2C_S]*mul);
+    openmx_memory_record(memory_log, "Set_Aden_Grid: Work_Array_Rcv_Grid_B2C",   sizeof(double)*GP_B2C_R[NN_B2C_R]*mul);
+    openmx_memory_record(memory_log, "Set_Aden_Grid: Work_Array_Snd_Grid_B2D",   sizeof(double)*GP_B2D_S[NN_B2D_S]*(mul+2));
+    openmx_memory_record(memory_log, "Set_Aden_Grid: Work_Array_Rcv_Grid_B2D",   sizeof(double)*GP_B2D_R[NN_B2D_R]*(mul+2));
   }
 
   /******************************************************

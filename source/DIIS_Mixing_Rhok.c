@@ -207,9 +207,9 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
   if (SCF_iter==1){
     /* memory calc. done, only 1st iteration */
     if (state->diis_first_normal) {
-      PrintMemory("DIIS_Mixing_Rhok: Re_OptRhok",sizeof(double)*size_Re_OptRhok,NULL);
-      PrintMemory("DIIS_Mixing_Rhok: Im_OptRhok",sizeof(double)*size_Re_OptRhok,NULL);
-      PrintMemory("DIIS_Mixing_Rhok: Kerker_weight",sizeof(double)*size_Kerker_weight,NULL);
+      openmx_memory_record(state->memory_log, "DIIS_Mixing_Rhok: Re_OptRhok",sizeof(double)*size_Re_OptRhok);
+      openmx_memory_record(state->memory_log, "DIIS_Mixing_Rhok: Im_OptRhok",sizeof(double)*size_Re_OptRhok);
+      openmx_memory_record(state->memory_log, "DIIS_Mixing_Rhok: Kerker_weight",sizeof(double)*size_Kerker_weight);
       state->diis_first_normal=0;
     }
 
@@ -514,7 +514,7 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
              MPI: from the partitions B to D
   ******************************************************/
 
-  Density_Grid_Copy_B2D(Density_Grid_B);
+  Density_Grid_Copy_B2D(state->memory_log, Density_Grid_B);
 
   /****************************************************
       set ReV2 and ImV2 which are used in Poisson.c
@@ -723,9 +723,9 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
   if (SCF_iter==1){
     /* memory calc. done, only 1st iteration */
     if (state->diis_first_negf) {
-      PrintMemory("DIIS_Mixing_Rhok: Re_OptRhok",sizeof(double)*size_Re_OptRhok,NULL);
-      PrintMemory("DIIS_Mixing_Rhok: Im_OptRhok",sizeof(double)*size_Re_OptRhok,NULL);
-      PrintMemory("DIIS_Mixing_Rhok: Kerker_weight",sizeof(double)*size_Kerker_weight,NULL);
+      openmx_memory_record(state->memory_log, "DIIS_Mixing_Rhok: Re_OptRhok",sizeof(double)*size_Re_OptRhok);
+      openmx_memory_record(state->memory_log, "DIIS_Mixing_Rhok: Im_OptRhok",sizeof(double)*size_Re_OptRhok);
+      openmx_memory_record(state->memory_log, "DIIS_Mixing_Rhok: Kerker_weight",sizeof(double)*size_Kerker_weight);
       state->diis_first_negf=0;
     }
 
@@ -1011,7 +1011,7 @@ void DIIS_Mixing_Rhok_NEGF(OpenMXSolverInvocation *scratch, MixingRhokState *sta
              MPI: from the partitions B to D
   ******************************************************/
 
-  Density_Grid_Copy_B2D(Density_Grid_B);
+  Density_Grid_Copy_B2D(state->memory_log, Density_Grid_B);
 
   if (measure_time==1){ 
     printf("time1=%12.6f time2=%12.6f time3=%12.6f time4=%12.6f time5=%12.6f\n",
@@ -1559,6 +1559,7 @@ OpenMXMixingRhokState *Mixing_Rhok_Bind_Resources(OpenMXCoreContext *core)
     abort();
   }
   MixingRhokState *state=(MixingRhokState*)metadata;
+  state->memory_log=openmx_core_memory_log(core);
   if (!state->initialized) {
     if(!openmx_core_mixing_history(core,&state->history,error,sizeof(error))) {
       fprintf(stderr,"OpenMX mixing history: %s\n",error);

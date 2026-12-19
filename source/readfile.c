@@ -19,7 +19,7 @@
 #include "openmx_restart_layout.h"
 
 
-double readfile(char *argv[], OpenMXCoreContext *core)
+double readfile(char *argv[], OpenMXCoreContext *core, int *memory_fileout)
 { 
   double time0;
   double TStime,TEtime;
@@ -27,7 +27,7 @@ double readfile(char *argv[], OpenMXCoreContext *core)
 
   /* Input_std opens the file through the keyword reader. Do not open a
      second unused stream or reserve a full I/O buffer on the stack. */
-  if (!Input_std(argv[1],core)) return -1.0;
+  if (!Input_std(argv[1],core,memory_fileout)) return -1.0;
 
   if (Scf_RestartFromFile==1) {
     int rank,ranks,state[2]={0,0};

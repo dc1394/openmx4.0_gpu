@@ -19,6 +19,7 @@
 #include <complex.h>
 #include "mpi.h"
 #include "openmx_common.h"
+#include "openmx_band_packing.h"
 #include "openmx_gpusolver_dense_utils.h"
 #include "lapack_prototypes.h"
 #include "tran_variables.h"
@@ -39,7 +40,7 @@ static int desc12[9];
 extern double ******OLPpo;
 
 void Calc_OLPpo( double ******OLPpo );
-void Allocate_Free_Electric_Polarization(int todo_flag);
+void Allocate_Free_Electric_Polarization(OpenMXMemoryLog *memory_log, int todo_flag);
 static double EP1( double ****OLP0, double ******OLPpo, double *****CDM, 
    	           double EPol[3], double CPol[3], double EPol_BG[3] );
 
@@ -51,14 +52,14 @@ void elpa_solve_evp_complex_2stage_double_impl_( int *n2, int *MaxN, dcomplex *H
                                                  int *mpi_comm_rows_int, int *mpi_comm_cols_int, int *mpiworld );
 
 
-static void Construct_Band_Ms( int cpx_flag, double ****Mat, double *M1, dcomplex *Ms, 
+static void Construct_Band_Ms(OpenMXMemoryLog *memory_log, int cpx_flag, double ****Mat, double *M1, dcomplex *Ms,
                                int *MP, double k1, double k2, double k3 );
-static void Construct_Band_Mps( int cpx_flag, int p, 
+static void Construct_Band_Mps(OpenMXMemoryLog *memory_log, int cpx_flag, int p,
 				double ****Mat, double *M1, dcomplex *Ms, 
 				int *MP, double k1, double k2, double k3 );
-static void Construct_Band_DMs( int im_flag, double ****Mat, double *M1, dcomplex *DMs, int *MP );
+static void Construct_Band_DMs(OpenMXMemoryLog *memory_log, int im_flag, double ****Mat, double *M1, dcomplex *DMs, int *MP );
 
-static void Analytic_Berry_Connection( int Nocc, int add_flag,
+static void Analytic_Berry_Connection(OpenMXMemoryLog *memory_log, int Nocc, int add_flag,
 				       int kloop, int n2, int MaxN, 
 				       int *MP, int *T_k_op,
 				       double k1, double k2, double k3,
@@ -80,7 +81,7 @@ static void Analytic_Berry_Connection( int Nocc, int add_flag,
 
 
 #pragma GCC optimize("O2")
-double Electric_Polarization_BandNonCol(
+double Electric_Polarization_BandNonCol(OpenMXMemoryLog *memory_log,
                     int SCF_iter,
                     int knum_i, int knum_j, int knum_k,
 		    int SpinP_switch,
@@ -126,7 +127,6 @@ double Electric_Polarization_BandNonCol(
 {
   double ******iDM=electronic->iDM;
 
-  static int firsttime=1;
   int i,j,k,l,m,n,n2,p,wan,MaxN,i0,ks;
   int i1,i1s,j1,ia,jb,lmax,po,po1,spin,s1,e1;
   int num2,RnB,l1,l2,l3,loop_num,ns,ne;
@@ -524,10 +524,10 @@ double Electric_Polarization_BandNonCol(
                       PrintMemory
   ****************************************************/
 
-  if (firsttime && memoryusage_fileout) {
-    PrintMemory("Electric_Polarization_BandNonCol: My_NZeros", sizeof(int)*numprocs0,NULL);
-    PrintMemory("Electric_Polarization_BandNonCol: SP_NZeros", sizeof(int)*numprocs0,NULL);
-    PrintMemory("Electric_Polarization_BandNonCol: SP_Atoms", sizeof(int)*numprocs0,NULL);
+  if (openmx_memory_first(memory_log, __func__)) {
+    openmx_memory_record(memory_log, "Electric_Polarization_BandNonCol: My_NZeros", sizeof(int)*numprocs0);
+    openmx_memory_record(memory_log, "Electric_Polarization_BandNonCol: SP_NZeros", sizeof(int)*numprocs0);
+    openmx_memory_record(memory_log, "Electric_Polarization_BandNonCol: SP_Atoms", sizeof(int)*numprocs0);
   }
 
   /****************************************************
@@ -546,12 +546,12 @@ double Electric_Polarization_BandNonCol(
     DMs12[i] = Complex(0.0,0.0);
   }
 
-  Construct_Band_DMs(0,CDM[0],   H1,DMs11,MP);
-  Construct_Band_DMs(0,CDM[1],   H1,DMs22,MP);
-  Construct_Band_DMs(0,CDM[2],   H1,DMs12,MP);
-  Construct_Band_DMs(1,CDM[3],   H1,DMs12,MP);
-  Construct_Band_DMs(1,iDM[0][0],H1,DMs11,MP);
-  Construct_Band_DMs(1,iDM[0][1],H1,DMs22,MP);
+  Construct_Band_DMs(memory_log, 0,CDM[0],   H1,DMs11,MP);
+  Construct_Band_DMs(memory_log, 0,CDM[1],   H1,DMs22,MP);
+  Construct_Band_DMs(memory_log, 0,CDM[2],   H1,DMs12,MP);
+  Construct_Band_DMs(memory_log, 1,CDM[3],   H1,DMs12,MP);
+  Construct_Band_DMs(memory_log, 1,iDM[0][0],H1,DMs11,MP);
+  Construct_Band_DMs(memory_log, 1,iDM[0][1],H1,DMs22,MP);
 
   Hamiltonian_Band_NC_Hs2( DMs11, DMs22, DMs12, Hs2, MPI_CommWD2[myworld2] );
 
@@ -644,7 +644,7 @@ double Electric_Polarization_BandNonCol(
 	/* make Cs */
 
         for(i=0; i<na_rows*na_cols; i++){ Cs[i] = Complex(0.0,0.0);}
-	Construct_Band_Ms(0,CntOLP,H1,Cs,MP,k1,k2,k3);
+	Construct_Band_Ms(memory_log, 0,CntOLP,H1,Cs,MP,k1,k2,k3);
 
 	/* diagonalize Cs */
 
@@ -756,13 +756,13 @@ double Electric_Polarization_BandNonCol(
 	Hs12[i] = Complex(0.0,0.0);
       }
 
-      Construct_Band_Ms(0,nh[0],  H1, Hs11,MP,k1,k2,k3);
-      Construct_Band_Ms(0,nh[1],  H1, Hs22,MP,k1,k2,k3);
-      Construct_Band_Ms(0,nh[2],  H1, Hs12,MP,k1,k2,k3);
-      Construct_Band_Ms(1,nh[3],  H1, Hs12,MP,k1,k2,k3);
-      Construct_Band_Ms(1,ImNL[0],H1, Hs11,MP,k1,k2,k3);
-      Construct_Band_Ms(1,ImNL[1],H1, Hs22,MP,k1,k2,k3);
-      Construct_Band_Ms(1,ImNL[2],H1, Hs12,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 0,nh[0],  H1, Hs11,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 0,nh[1],  H1, Hs22,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 0,nh[2],  H1, Hs12,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 1,nh[3],  H1, Hs12,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 1,ImNL[0],H1, Hs11,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 1,ImNL[1],H1, Hs22,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 1,ImNL[2],H1, Hs12,MP,k1,k2,k3);
 
       if (measure_time){
 	dtime(&Etime);
@@ -944,7 +944,7 @@ double Electric_Polarization_BandNonCol(
     k2 = T_KGrids2[kloop];
     k3 = T_KGrids3[kloop];
 
-    Analytic_Berry_Connection( HOMO, 1,
+    Analytic_Berry_Connection(memory_log, HOMO, 1,
 			       kloop,n2,MaxN,MP,T_k_op,k1,k2,k3,
 			       H1,Ss2,Cs2,Hs2,Vs2,Qs2,Hs11,Hs22,Hs12,EIGEN,
                                nh,ImNL,CntOLP,  
@@ -987,7 +987,7 @@ double Electric_Polarization_BandNonCol(
       /* make Cs */
 
       for(i=0; i<na_rows*na_cols; i++){ Cs[i] = Complex(0.0,0.0);}
-      Construct_Band_Ms(0,CntOLP,H1,Cs,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 0,CntOLP,H1,Cs,MP,k1,k2,k3);
 
       /* diagonalize Cs */
 
@@ -1099,13 +1099,13 @@ double Electric_Polarization_BandNonCol(
 	Hs12[i] = Complex(0.0,0.0);
       }
 
-      Construct_Band_Ms(0,nh[0],  H1, Hs11,MP,k1,k2,k3);
-      Construct_Band_Ms(0,nh[1],  H1, Hs22,MP,k1,k2,k3);
-      Construct_Band_Ms(0,nh[2],  H1, Hs12,MP,k1,k2,k3);
-      Construct_Band_Ms(1,nh[3],  H1, Hs12,MP,k1,k2,k3);
-      Construct_Band_Ms(1,ImNL[0],H1, Hs11,MP,k1,k2,k3);
-      Construct_Band_Ms(1,ImNL[1],H1, Hs22,MP,k1,k2,k3);
-      Construct_Band_Ms(1,ImNL[2],H1, Hs12,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 0,nh[0],  H1, Hs11,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 0,nh[1],  H1, Hs22,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 0,nh[2],  H1, Hs12,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 1,nh[3],  H1, Hs12,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 1,ImNL[0],H1, Hs11,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 1,ImNL[1],H1, Hs22,MP,k1,k2,k3);
+      Construct_Band_Ms(memory_log, 1,ImNL[2],H1, Hs12,MP,k1,k2,k3);
 
       if (kloop0<num_kloop0){
 
@@ -1238,7 +1238,7 @@ double Electric_Polarization_BandNonCol(
            calculate the Berry connection
       *****************************************/ 
 
-      Analytic_Berry_Connection( HOMO, (kloop0<num_kloop0),
+      Analytic_Berry_Connection(memory_log, HOMO, (kloop0<num_kloop0),
 				 kloop,n2,MaxN,MP,T_k_op,k1,k2,k3,
 				 H1,Ss2,Cs2,Hs2,Vs2,Qs2,Hs11,Hs22,Hs12,EIGEN,
 				 nh,ImNL,CntOLP,  
@@ -1285,9 +1285,9 @@ double Electric_Polarization_BandNonCol(
           calculation of the other contribution
   ****************************************************/
 
-  Allocate_Free_Electric_Polarization(1);
+  Allocate_Free_Electric_Polarization(memory_log, 1);
   time11 += EP1(CntOLP,OLPpo,CDM, EPol, CPol, EPol_BG);
-  Allocate_Free_Electric_Polarization(2);
+  Allocate_Free_Electric_Polarization(memory_log, 2);
 
   /****************************************************
                 show and save the results
@@ -1401,7 +1401,6 @@ double Electric_Polarization_BandNonCol(
   free(Qs2);
 
   /* for PrintMemory and allocation */
-  firsttime=0;
 
   /* for elapsed time */
 
@@ -1431,10 +1430,9 @@ double Electric_Polarization_BandNonCol(
 
 
 
-void Construct_Band_Ms( int cpx_flag, double ****Mat, double *M1, dcomplex *Ms, 
+void Construct_Band_Ms(OpenMXMemoryLog *memory_log, int cpx_flag, double ****Mat, double *M1, dcomplex *Ms,
                         int *MP, double k1, double k2, double k3)
 {
-  static int firsttime=1;
   int i,j,k;
   int MA_AN,GA_AN,LB_AN,GB_AN,AN,Rn,l1,l2,l3;
   int wanA,wanB,tnoA,tnoB,Anum,Bnum,NUM;
@@ -1470,16 +1468,7 @@ void Construct_Band_Ms( int cpx_flag, double ****Mat, double *M1, dcomplex *Ms,
   is2 = (int*)malloc(sizeof(int)*numprocs);
   order_GA = (int*)malloc(sizeof(int)*(atomnum+2));
 
-  if (firsttime && memoryusage_fileout) {
-  PrintMemory("Electric_Polarization_BandNonCol: My_NZeros", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: SP_NZeros", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: SP_Atoms", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: is1", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: ie1", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: is2", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: order_GA", sizeof(int)*(atomnum+2),NULL);
-  }
-  firsttime = 1;
+  OpenMX_RecordBandPacking(memory_log, "Polarization: Construct_Band_Ms", numprocs, atomnum, 1);
 
   /* find my total number of non-zero elements in myid */
 
@@ -1685,9 +1674,8 @@ void Construct_Band_Ms( int cpx_flag, double ****Mat, double *M1, dcomplex *Ms,
 
 
 
-void Construct_Band_DMs( int im_flag, double ****Mat, double *M1, dcomplex *DMs, int *MP )
+void Construct_Band_DMs(OpenMXMemoryLog *memory_log, int im_flag, double ****Mat, double *M1, dcomplex *DMs, int *MP )
 {
-  static int firsttime=1;
   int i,j,k;
   int MA_AN,GA_AN,LB_AN,GB_AN,AN,Rn,l1,l2,l3;
   int wanA,wanB,tnoA,tnoB,Anum,Bnum,NUM;
@@ -1723,16 +1711,7 @@ void Construct_Band_DMs( int im_flag, double ****Mat, double *M1, dcomplex *DMs,
   is2 = (int*)malloc(sizeof(int)*numprocs);
   order_GA = (int*)malloc(sizeof(int)*(atomnum+2));
 
-  if (firsttime && memoryusage_fileout) {
-  PrintMemory("Electric_Polarization_BandNonCol: My_NZeros", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: SP_NZeros", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: SP_Atoms", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: is1", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: ie1", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: is2", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: order_GA", sizeof(int)*(atomnum+2),NULL);
-  }
-  firsttime = 1;
+  OpenMX_RecordBandPacking(memory_log, "Polarization: Construct_Band_DMs", numprocs, atomnum, 1);
 
   /* find my total number of non-zero elements in myid */
 
@@ -1929,11 +1908,10 @@ void Construct_Band_DMs( int im_flag, double ****Mat, double *M1, dcomplex *DMs,
 
 
 
-void Construct_Band_Mps( int cpx_flag, int p, 
+void Construct_Band_Mps(OpenMXMemoryLog *memory_log, int cpx_flag, int p,
                          double ****Mat, double *M1, dcomplex *Ms, 
                          int *MP, double k1, double k2, double k3)
 {
-  static int firsttime=1;
   int i,j,k;
   int MA_AN,GA_AN,LB_AN,GB_AN,AN,Rn,l1,l2,l3;
   int wanA,wanB,tnoA,tnoB,Anum,Bnum,NUM;
@@ -1969,16 +1947,7 @@ void Construct_Band_Mps( int cpx_flag, int p,
   is2 = (int*)malloc(sizeof(int)*numprocs);
   order_GA = (int*)malloc(sizeof(int)*(atomnum+2));
 
-  if (firsttime && memoryusage_fileout) {
-  PrintMemory("Electric_Polarization_BandNonCol: My_NZeros", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: SP_NZeros", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: SP_Atoms", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: is1", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: ie1", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: is2", sizeof(int)*numprocs,NULL);
-  PrintMemory("Electric_Polarization_BandNonCol: order_GA", sizeof(int)*(atomnum+2),NULL);
-  }
-  firsttime = 1;
+  OpenMX_RecordBandPacking(memory_log, "Polarization: Construct_Band_Mps", numprocs, atomnum, 1);
 
   /* find my total number of non-zero elements in myid */
 
@@ -2183,7 +2152,7 @@ void Construct_Band_Mps( int cpx_flag, int p,
 
 
 
-void Analytic_Berry_Connection( int Nocc, int add_flag,
+void Analytic_Berry_Connection(OpenMXMemoryLog *memory_log, int Nocc, int add_flag,
 				int kloop, int n2, int MaxN, 
 				int *MP, int *T_k_op,
 				double k1, double k2, double k3,
@@ -2335,13 +2304,13 @@ void Analytic_Berry_Connection( int Nocc, int add_flag,
       Hs12[i] = Complex(0.0,0.0);
     }
     
-    Construct_Band_Mps(0,p,nh[0],  H1, Hs11,MP,k1,k2,k3);
-    Construct_Band_Mps(0,p,nh[1],  H1, Hs22,MP,k1,k2,k3);
-    Construct_Band_Mps(0,p,nh[2],  H1, Hs12,MP,k1,k2,k3);
-    Construct_Band_Mps(1,p,nh[3],  H1, Hs12,MP,k1,k2,k3);
-    Construct_Band_Mps(1,p,ImNL[0],H1, Hs11,MP,k1,k2,k3);
-    Construct_Band_Mps(1,p,ImNL[1],H1, Hs22,MP,k1,k2,k3);
-    Construct_Band_Mps(1,p,ImNL[2],H1, Hs12,MP,k1,k2,k3);
+    Construct_Band_Mps(memory_log, 0,p,nh[0],  H1, Hs11,MP,k1,k2,k3);
+    Construct_Band_Mps(memory_log, 0,p,nh[1],  H1, Hs22,MP,k1,k2,k3);
+    Construct_Band_Mps(memory_log, 0,p,nh[2],  H1, Hs12,MP,k1,k2,k3);
+    Construct_Band_Mps(memory_log, 1,p,nh[3],  H1, Hs12,MP,k1,k2,k3);
+    Construct_Band_Mps(memory_log, 1,p,ImNL[0],H1, Hs11,MP,k1,k2,k3);
+    Construct_Band_Mps(memory_log, 1,p,ImNL[1],H1, Hs22,MP,k1,k2,k3);
+    Construct_Band_Mps(memory_log, 1,p,ImNL[2],H1, Hs12,MP,k1,k2,k3);
     Hamiltonian_Band_NC_Hs2( Hs11, Hs22, Hs12, Vs2, MPI_CommWD2[myworld2] );
 
     for (i=0; i<na_rows*na_cols; i++){
@@ -2350,8 +2319,8 @@ void Analytic_Berry_Connection( int Nocc, int add_flag,
       Hs12[i] = Complex(0.0,0.0);
     }
 
-    Construct_Band_Mps(0,p,CntOLP, H1, Hs11,MP,k1,k2,k3);
-    Construct_Band_Mps(0,p,CntOLP, H1, Hs22,MP,k1,k2,k3);
+    Construct_Band_Mps(memory_log, 0,p,CntOLP, H1, Hs11,MP,k1,k2,k3);
+    Construct_Band_Mps(memory_log, 0,p,CntOLP, H1, Hs22,MP,k1,k2,k3);
     Hamiltonian_Band_NC_Hs2( Hs11, Hs22, Hs12, Qs2, MPI_CommWD2[myworld2] );
 
     /* calculate <c_i|S'|c_j> */

@@ -38,7 +38,7 @@ static void Stress4(const OpenMXAtomicViews *atomic);
 static void Stress4B(OpenMXSolverInvocation *scratch,const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double *****CDM0, const OpenMXLocalBasisViews *local_basis);
 static void Stress_core(OpenMXSolverInvocation *scratch);
 static void Stress_H0(OpenMXSolverInvocation *scratch,OpenMXCoreContext *core,const OpenMXAtomicViews *atomic);
-static void Stress_H1(OpenMXSolverInvocation *scratch);
+static void Stress_H1(OpenMXMemoryLog *memory_log, OpenMXSolverInvocation *scratch);
 static void Stress_HNL(OpenMXSolverInvocation *scratch,const OpenMXAtomicViews *atomic, double *****CDM0, double *****iDM0, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis);
 static void Stress_plus_U_dual(OpenMXSolverInvocation *scratch,double *****CDM0, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis);
 static void EH0_TwoCenter(const OpenMXNeutralGridTables *tables,const OpenMXNeutralGridMetadataView *metadata,const OpenMXAtomicViews *atomic, int Gc_AN, int h_AN, double VH0ij[4]); /*from Total_Energy.c*/
@@ -142,6 +142,7 @@ static double Stress_owned(const OpenMXForceWorkspace *halo,OpenMXCoreContext *c
 	      double *****EDM, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis,
               double exx_alpha, double exx_omega)
 {
+  OpenMXMemoryLog *memory_log = openmx_core_memory_log(core);
   OpenMXSolverInvocation *scratch=halo->scratch;
   const OpenMXGaussRuleData radial=OpenMX_NeutralQuadrature(core,CoarseGL_Mesh,mpi_comm_level1);
 
@@ -677,10 +678,10 @@ static double Stress_owned(const OpenMXForceWorkspace *halo,OpenMXCoreContext *c
       RefVxc_Grid_B[BN_AB] = openmx_xc_ceperley_alder(tot_den,XC_P_switch);
     }
   
-    Data_Grid_Copy_B2C_1( RefVxc_Grid_B,  RefVxc_Grid  );
-    Data_Grid_Copy_B2C_1( dVHart_Grid_B,  dVHart_Grid  );
-    Data_Grid_Copy_B2C_2( Vxc_Grid_B,     Vxc_Grid     );
-    Data_Grid_Copy_B2C_2( Density_Grid_B, Density_Grid );
+    Data_Grid_Copy_B2C_1(memory_log, RefVxc_Grid_B,  RefVxc_Grid  );
+    Data_Grid_Copy_B2C_1(memory_log, dVHart_Grid_B,  dVHart_Grid  );
+    Data_Grid_Copy_B2C_2(memory_log, Vxc_Grid_B,     Vxc_Grid     );
+    Data_Grid_Copy_B2C_2(memory_log, Density_Grid_B, Density_Grid );
 
     My_EXC = 0.0;
     XC_P_switch = 0;
@@ -1912,7 +1913,7 @@ static double Stress_owned(const OpenMXForceWorkspace *halo,OpenMXCoreContext *c
 
   dtime(&stime);
   
-  Stress_H1(scratch);
+  Stress_H1(memory_log, scratch);
 
   dtime(&etime);
   if(myid==0 && measure_time){
@@ -3993,7 +3994,7 @@ void Stress_H0(OpenMXSolverInvocation *scratch,OpenMXCoreContext *core,const Ope
 
 }
 
-void Stress_H1(OpenMXSolverInvocation *scratch)
+void Stress_H1(OpenMXMemoryLog *memory_log, OpenMXSolverInvocation *scratch)
 { 
   int k1,k2,k3;
   int N2D,GNs,GN,BN_CB;
@@ -4047,7 +4048,7 @@ void Stress_H1(OpenMXSolverInvocation *scratch)
             FFT of difference charge density 
   ****************************************************/
 
-  etime = FFT_Density(0,ReRhok,ImRhok);
+  etime = FFT_Density(memory_log, 0,ReRhok,ImRhok);
 
   /****************************************************
                        4*PI/G2/N^3

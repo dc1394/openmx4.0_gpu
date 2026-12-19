@@ -104,6 +104,7 @@ typedef struct {
 } DCLNO_GpuSolverZCtx;
 
 struct OpenMXDCLNOState {
+  OpenMXMemoryLog *memory_log;
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
   int initialized;
@@ -2367,13 +2368,13 @@ static double DC_Col_owned(DCLNOState *state, char * mode, int MD_iter, int SCF_
     }
 
     if (state->DC_Col_owned_firsttime) {
-        PrintMemory("Divide_Conquer_LNO(col): EVal", sizeof(double) * m_size, NULL);
-        PrintMemory("Divide_Conquer_LNO(col): BLAS_OLP",
-                    sizeof(double) * Max_Msize * Max_Msize * (SpinP_switch + 1), NULL);
-        PrintMemory("Divide_Conquer_LNO(col): BLAS_H",
-                    sizeof(double) * Max_Msize * Max_Msize * (SpinP_switch + 1), NULL);
-        PrintMemory("Divide_Conquer_LNO(col): BLAS_C",
-                    sizeof(double) * (Max_Msize + 1), NULL);
+        openmx_memory_record(state->memory_log, "Divide_Conquer_LNO(col): EVal", sizeof(double) * m_size);
+        openmx_memory_record(state->memory_log, "Divide_Conquer_LNO(col): BLAS_OLP",
+                    sizeof(double) * Max_Msize * Max_Msize * (SpinP_switch + 1));
+        openmx_memory_record(state->memory_log, "Divide_Conquer_LNO(col): BLAS_H",
+                    sizeof(double) * Max_Msize * Max_Msize * (SpinP_switch + 1));
+        openmx_memory_record(state->memory_log, "Divide_Conquer_LNO(col): BLAS_C",
+                    sizeof(double) * (Max_Msize + 1));
     }
 
     /****************************************************
@@ -3401,7 +3402,7 @@ static double DC_Col_owned(DCLNOState *state, char * mode, int MD_iter, int SCF_
     }
 
     if (state->DC_Col_owned_firsttime) {
-        PrintMemory("Divide_Conquer_LNO(col): Residues", sizeof(double) * size_Residues, NULL);
+        openmx_memory_record(state->memory_log, "Divide_Conquer_LNO(col): Residues", sizeof(double) * size_Residues);
     }
 
     /* Host workspaces are released by the C++ invocation. */
@@ -3797,12 +3798,12 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   }
 
   if (state->DC_NonCol_owned_firsttime){
-  PrintMemory("Divide_Conquer_LNO: EVal",sizeof(double)*m_size,NULL);
-  PrintMemory("Divide_Conquer_LNO: ko",  sizeof(double)*(Max_Msize+2),NULL);
-  PrintMemory("Divide_Conquer_LNO: C",   sizeof(double)*(Max_Msize+2)*(Max_Msize+2),NULL);
-  PrintMemory("Divide_Conquer_LNO: BLAS_OLP", sizeof(double)*Max_Msize*Max_Msize,NULL);
-  PrintMemory("Divide_Conquer_LNO: BLAS_H",   sizeof(double)*Max_Msize*Max_Msize,NULL);
-  PrintMemory("Divide_Conquer_LNO: BLAS_C",   sizeof(double)*Max_Msize*Max_Msize,NULL);
+  openmx_memory_record(state->memory_log, "Divide_Conquer_LNO: EVal",sizeof(double)*m_size);
+  openmx_memory_record(state->memory_log, "Divide_Conquer_LNO: ko",  sizeof(double)*(Max_Msize+2));
+  openmx_memory_record(state->memory_log, "Divide_Conquer_LNO: C",   sizeof(double)*(Max_Msize+2)*(Max_Msize+2));
+  openmx_memory_record(state->memory_log, "Divide_Conquer_LNO: BLAS_OLP", sizeof(double)*Max_Msize*Max_Msize);
+  openmx_memory_record(state->memory_log, "Divide_Conquer_LNO: BLAS_H",   sizeof(double)*Max_Msize*Max_Msize);
+  openmx_memory_record(state->memory_log, "Divide_Conquer_LNO: BLAS_C",   sizeof(double)*Max_Msize*Max_Msize);
   }
 
   if (2<=level_stdout){
@@ -3846,7 +3847,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   }
 
   if (state->DC_NonCol_owned_firsttime){
-  PrintMemory("Divide_Conquer_LNO: PDOS_DC",sizeof(double)*m_size,NULL);
+  openmx_memory_record(state->memory_log, "Divide_Conquer_LNO: PDOS_DC",sizeof(double)*m_size);
   }
 
   /****************************************************
@@ -3937,7 +3938,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
         tmp_array=OpenMX_Solver_Real(solver_owner,"tmp_array",((size_t)1)*size1);
 
 	if (state->DC_NonCol_owned_firsttime){
-	  PrintMemory("Divide_Conquer_LNO: tmp_array",sizeof(double)*size1,NULL);
+	  openmx_memory_record(state->memory_log, "Divide_Conquer_LNO: tmp_array",sizeof(double)*size1);
 	}
 
         /* multidimentional array to vector array */
@@ -3979,7 +3980,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
         tmp_array2=OpenMX_Solver_Real(solver_owner,"tmp_array2",((size_t)1)*size2);
 
 	if (state->DC_NonCol_owned_firsttime){
-	  PrintMemory("Divide_Conquer_LNO: tmp_array2",sizeof(double)*size2,NULL);
+	  openmx_memory_record(state->memory_log, "Divide_Conquer_LNO: tmp_array2",sizeof(double)*size2);
 	}
 
         MPI_Recv(&tmp_array2[0], size2, MPI_DOUBLE, IDR, tag, mpi_comm_level1, &stat);
@@ -5970,7 +5971,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   ****************************************************/
 
   if (state->DC_NonCol_owned_firsttime){
-    PrintMemory("Divide_Conquer_LNO: Residues",sizeof(double)*size_Residues,NULL);
+    openmx_memory_record(state->memory_log, "Divide_Conquer_LNO: Residues",sizeof(double)*size_Residues);
   }
 
   /* for PrintMemory */
@@ -6340,6 +6341,7 @@ OpenMXDCLNOState *Divide_Conquer_LNO_Bind_Resources(OpenMXCoreContext *core)
   DCLNOState *state = (DCLNOState *)metadata;
   if (!state->initialized) {
     state->resources = owner;
+    state->memory_log = openmx_core_memory_log(core);
     state->gpu_group_size = 1;
     state->node_size = 1;
     state->gpu_group_comm = MPI_COMM_NULL;

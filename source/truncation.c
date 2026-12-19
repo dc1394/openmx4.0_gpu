@@ -59,11 +59,11 @@ static void free_arrays_truncation0(OpenMXCoreContext *core);
 static void Trn_System(int MD_iter, int CpyCell, int TCpyCell);
 static void Estimate_Trn_System(int CpyCell, int TCpyCell);
 static void Check_System();
-static void Set_RMI();
+static void Set_RMI(OpenMXMemoryLog *memory_log);
 static void Output_Connectivity(FILE *fp);
 static void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int CpyCell);
 static void Set_Inf_SndRcv();
-static void Construct_MPI_Data_Structure_Grid(int Min_Grid_Index[4], int Max_Grid_Index[4]);
+static void Construct_MPI_Data_Structure_Grid(OpenMXMemoryLog *memory_log, int Min_Grid_Index[4], int Max_Grid_Index[4]);
 static void Construct_ONAN(OpenMXEgacLayout egac);
 
 int TFNAN,TFNAN2,TSNAN,TSNAN2;
@@ -72,8 +72,9 @@ int TFNAN,TFNAN2,TSNAN,TSNAN2;
 
 
 double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
-{ 
-  static int firsttime=1;
+{
+  OpenMXMemoryLog *memory_log = openmx_core_memory_log(core);
+  const int report_memory = openmx_memory_first(memory_log, __func__);
   int i,j,k,m,ct_AN,h_AN,Gh_AN,Mc_AN,Gc_AN,s1,s2;
   int tno0,tno1,tno2,Cwan,Hwan,N,so,spin;
   int num,n2,wanA,wanB,Gi,NO1;
@@ -365,7 +366,7 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
 
     if (measure_time) dtime(&stime); 
 
-    Set_RMI();
+    Set_RMI(memory_log);
 
     if (measure_time){
       dtime(&etime); 
@@ -381,7 +382,7 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
     Allocate_Arrays(3);
     Trn_System(MD_iter,CpyCell,TCpyCell);
     Set_Inf_SndRcv();
-    Set_RMI();
+    Set_RMI(memory_log);
   }
 
   if (2<=level_stdout){
@@ -414,8 +415,8 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
   
   /* PrintMemory */
 
-  if (firsttime)
-  PrintMemory("truncation: NumOLG", sizeof(int)*size_NumOLG, NULL);
+  if (report_memory)
+  openmx_memory_record(memory_log, "truncation: NumOLG", sizeof(int)*size_NumOLG);
 
   if (measure_time){
     dtime(&etime); 
@@ -929,82 +930,82 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
 
   /* PrintMemory */
 
-  if (firsttime){
-  PrintMemory("truncation: H0", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_KINETIC].elements, NULL);
-  PrintMemory("truncation: CntH0", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CONTRACTED_KINETIC].elements, NULL);
-  PrintMemory("truncation: HNL", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_NONLOCAL].elements, NULL);
-  PrintMemory("truncation: OLP", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_OVERLAP].elements, NULL);
+  if (report_memory){
+  openmx_memory_record(memory_log, "truncation: H0", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_KINETIC].elements);
+  openmx_memory_record(memory_log, "truncation: CntH0", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CONTRACTED_KINETIC].elements);
+  openmx_memory_record(memory_log, "truncation: HNL", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_NONLOCAL].elements);
+  openmx_memory_record(memory_log, "truncation: OLP", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_OVERLAP].elements);
   if (core_hole_state_flag==1){
-  PrintMemory("truncation: OLP_CH", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CORE_HOLE_OVERLAP].elements, NULL);
+  openmx_memory_record(memory_log, "truncation: OLP_CH", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CORE_HOLE_OVERLAP].elements);
   }
-  PrintMemory("truncation: CntOLP", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CONTRACTED_OVERLAP].elements, NULL);
-  PrintMemory("truncation: OLP_L", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_ANGULAR_OVERLAP].elements, NULL);
-  PrintMemory("truncation: H", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_HAMILTONIAN].elements, NULL);
-  PrintMemory("truncation: CntH", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CONTRACTED_HAMILTONIAN].elements, NULL);
-  PrintMemory("truncation: DS_NL", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_PROJECTORS].elements, NULL);
-  PrintMemory("truncation: CntDS_NL", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CONTRACTED_PROJECTORS].elements, NULL);
-  PrintMemory("truncation: HisH1", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_HAMILTONIAN_HISTORY].elements, NULL);
-  PrintMemory("truncation: HisH2", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_HAMILTONIAN_HISTORY].elements, NULL);
-  PrintMemory("truncation: ResidualH1", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_HAMILTONIAN_RESIDUAL].elements, NULL);
-  PrintMemory("truncation: ResidualH2", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_HAMILTONIAN_RESIDUAL].elements, NULL);
-  PrintMemory("truncation: DM", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_DENSITY].elements, NULL);
-  PrintMemory("truncation: iDM", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_DENSITY].elements, NULL);
-  PrintMemory("truncation: ResidualDM", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_DENSITY_RESIDUAL].elements, NULL);
-  PrintMemory("truncation: EDM", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_ENERGY_DENSITY].elements, NULL);
-  PrintMemory("truncation: PDM", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_PREVIOUS_DENSITY].elements, NULL);
+  openmx_memory_record(memory_log, "truncation: CntOLP", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CONTRACTED_OVERLAP].elements);
+  openmx_memory_record(memory_log, "truncation: OLP_L", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_ANGULAR_OVERLAP].elements);
+  openmx_memory_record(memory_log, "truncation: H", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_HAMILTONIAN].elements);
+  openmx_memory_record(memory_log, "truncation: CntH", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CONTRACTED_HAMILTONIAN].elements);
+  openmx_memory_record(memory_log, "truncation: DS_NL", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_PROJECTORS].elements);
+  openmx_memory_record(memory_log, "truncation: CntDS_NL", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CONTRACTED_PROJECTORS].elements);
+  openmx_memory_record(memory_log, "truncation: HisH1", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_HAMILTONIAN_HISTORY].elements);
+  openmx_memory_record(memory_log, "truncation: HisH2", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_HAMILTONIAN_HISTORY].elements);
+  openmx_memory_record(memory_log, "truncation: ResidualH1", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_HAMILTONIAN_RESIDUAL].elements);
+  openmx_memory_record(memory_log, "truncation: ResidualH2", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_HAMILTONIAN_RESIDUAL].elements);
+  openmx_memory_record(memory_log, "truncation: DM", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_DENSITY].elements);
+  openmx_memory_record(memory_log, "truncation: iDM", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_DENSITY].elements);
+  openmx_memory_record(memory_log, "truncation: ResidualDM", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_DENSITY_RESIDUAL].elements);
+  openmx_memory_record(memory_log, "truncation: EDM", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_ENERGY_DENSITY].elements);
+  openmx_memory_record(memory_log, "truncation: PDM", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_PREVIOUS_DENSITY].elements);
   if (SO_switch==1 || SpinP_switch==3){
-  PrintMemory("truncation: iResidualDM", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_DENSITY_RESIDUAL].elements, NULL);
-  PrintMemory("truncation: iHNL", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_NONLOCAL].elements, NULL);
-  PrintMemory("truncation: iHNL0", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_NONLOCAL_REFERENCE].elements, NULL);
+  openmx_memory_record(memory_log, "truncation: iResidualDM", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_DENSITY_RESIDUAL].elements);
+  openmx_memory_record(memory_log, "truncation: iHNL", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_NONLOCAL].elements);
+  openmx_memory_record(memory_log, "truncation: iHNL0", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_NONLOCAL_REFERENCE].elements);
   }
   if (SO_switch==1 && Cnt_switch==1){
-  PrintMemory("truncation: iCntHNL", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CONTRACTED_IMAGINARY_NONLOCAL].elements, NULL);
+  openmx_memory_record(memory_log, "truncation: iCntHNL", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CONTRACTED_IMAGINARY_NONLOCAL].elements);
   }
   if (ProExpn_VNA==1){
-  PrintMemory("truncation: DS_VNA",  sizeof(Type_DS_VNA)*size_DS_VNA,      NULL);
-  PrintMemory("truncation: HVNA",    sizeof(double)*size_HVNA,        NULL);
-  PrintMemory("truncation: HVNA2",   sizeof(double)*size_HVNA2,       NULL);
-  PrintMemory("truncation: HVNA3",   sizeof(double)*size_HVNA3,       NULL);
+  openmx_memory_record(memory_log, "truncation: DS_VNA",  sizeof(Type_DS_VNA)*size_DS_VNA);
+  openmx_memory_record(memory_log, "truncation: HVNA",    sizeof(double)*size_HVNA);
+  openmx_memory_record(memory_log, "truncation: HVNA2",   sizeof(double)*size_HVNA2);
+  openmx_memory_record(memory_log, "truncation: HVNA3",   sizeof(double)*size_HVNA3);
   }
   if (Cnt_switch==1){
-  PrintMemory("truncation: CntDS_VNA",sizeof(Type_DS_VNA)*size_CntDS_VNA,  NULL);
-  PrintMemory("truncation: CntHVNA2", sizeof(double)*size_CntHVNA2,   NULL);
-  PrintMemory("truncation: CntHVNA3", sizeof(double)*size_CntHVNA3,   NULL);
+  openmx_memory_record(memory_log, "truncation: CntDS_VNA",sizeof(Type_DS_VNA)*size_CntDS_VNA);
+  openmx_memory_record(memory_log, "truncation: CntHVNA2", sizeof(double)*size_CntHVNA2);
+  openmx_memory_record(memory_log, "truncation: CntHVNA3", sizeof(double)*size_CntHVNA3);
   }
   if (Hub_U_switch==1 || 1<=Constraint_NCS_switch || Zeeman_NCS_switch==1 || Zeeman_NCO_switch==1){
-  PrintMemory("truncation: H_Hub", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_HUBBARD].elements, NULL);
-  PrintMemory("truncation: DM_onsite", sizeof(double)*local_basis_storage.real[OPENMX_LOCAL_DENSITY].layout.elements, NULL);
-  PrintMemory("truncation: v_eff",     sizeof(double)*local_basis_storage.real[OPENMX_LOCAL_POTENTIAL].layout.elements,     NULL);
+  openmx_memory_record(memory_log, "truncation: H_Hub", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_HUBBARD].elements);
+  openmx_memory_record(memory_log, "truncation: DM_onsite", sizeof(double)*local_basis_storage.real[OPENMX_LOCAL_DENSITY].layout.elements);
+  openmx_memory_record(memory_log, "truncation: v_eff",     sizeof(double)*local_basis_storage.real[OPENMX_LOCAL_POTENTIAL].layout.elements);
   }
   if (LNO_flag==1){
-  PrintMemory("truncation: DM0", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_LNO_DENSITY].elements, NULL);
+  openmx_memory_record(memory_log, "truncation: DM0", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_LNO_DENSITY].elements);
   }
   if ( (Hub_U_switch==1 || 1<=Constraint_NCS_switch || Zeeman_NCS_switch==1 || Zeeman_NCO_switch==1)
         && SpinP_switch==3 ){
-  PrintMemory("truncation: NC_OcpN",   sizeof(dcomplex)*local_basis_storage.complex_values[OPENMX_LOCAL_OCCUPATION].layout.elements,     NULL);
-  PrintMemory("truncation: NC_v_eff",  sizeof(dcomplex)*local_basis_storage.complex_values[OPENMX_LOCAL_COMPLEX_POTENTIAL].layout.elements,    NULL);
+  openmx_memory_record(memory_log, "truncation: NC_OcpN",   sizeof(dcomplex)*local_basis_storage.complex_values[OPENMX_LOCAL_OCCUPATION].layout.elements);
+  openmx_memory_record(memory_log, "truncation: NC_v_eff",  sizeof(dcomplex)*local_basis_storage.complex_values[OPENMX_LOCAL_COMPLEX_POTENTIAL].layout.elements);
   }
   if (Solver==1 || Solver==5 || Solver==6){
-  PrintMemory("truncation: S12",       sizeof(double)*local_basis_storage.real[OPENMX_LOCAL_INVERSE_OVERLAP].layout.elements,       NULL);
+  openmx_memory_record(memory_log, "truncation: S12",       sizeof(double)*local_basis_storage.real[OPENMX_LOCAL_INVERSE_OVERLAP].layout.elements);
   }
   if (Solver==8){
-  PrintMemory("truncation: Krylov_U",      sizeof(double)*size_Krylov_U,      NULL);
-  PrintMemory("truncation: EC_matrix",     sizeof(double)*size_EC_matrix,     NULL);
+  openmx_memory_record(memory_log, "truncation: Krylov_U",      sizeof(double)*size_Krylov_U);
+  openmx_memory_record(memory_log, "truncation: EC_matrix",     sizeof(double)*size_EC_matrix);
   }
   if (Solver==4){
-  PrintMemory("truncation: TRAN_DecMulP",  sizeof(double)*size_TRAN_DecMulP, NULL);
+  openmx_memory_record(memory_log, "truncation: TRAN_DecMulP",  sizeof(double)*size_TRAN_DecMulP);
   }
   if (Energy_Decomposition_flag==1){
-  PrintMemory("truncation: DecEkin",      sizeof(double)*size_DecEkin,        NULL);
-  PrintMemory("truncation: DecEv",        sizeof(double)*size_DecEkin,        NULL);
-  PrintMemory("truncation: DecEcon",      sizeof(double)*size_DecEkin,        NULL);
-  PrintMemory("truncation: DecEscc",      sizeof(double)*size_DecEkin,        NULL);
-  PrintMemory("truncation: DecEvdw",      sizeof(double)*size_DecEkin,        NULL);
+  openmx_memory_record(memory_log, "truncation: DecEkin",      sizeof(double)*size_DecEkin);
+  openmx_memory_record(memory_log, "truncation: DecEv",        sizeof(double)*size_DecEkin);
+  openmx_memory_record(memory_log, "truncation: DecEcon",      sizeof(double)*size_DecEkin);
+  openmx_memory_record(memory_log, "truncation: DecEscc",      sizeof(double)*size_DecEkin);
+  openmx_memory_record(memory_log, "truncation: DecEvdw",      sizeof(double)*size_DecEkin);
   }
   if (core_hole_state_flag==1){
-  PrintMemory("truncation: HCH", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CORE_HOLE].elements, NULL);
+  openmx_memory_record(memory_log, "truncation: HCH", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_CORE_HOLE].elements);
   if ( SpinP_switch==3 ){
-  PrintMemory("truncation: iHCH", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_CORE_HOLE].elements, NULL);
+  openmx_memory_record(memory_log, "truncation: iHCH", sizeof(double)*electronic_storage.fields[OPENMX_ELECTRONIC_IMAGINARY_CORE_HOLE].elements);
   }
   }
 
@@ -1287,38 +1288,38 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
 
     /* PrintMemory */
 
-    if (firsttime){
+    if (report_memory){
 
       int mul;
       if (SpinP_switch==3) mul = 4;
       else                 mul = 2;
 
-      PrintMemory("truncation: Density_Grid",     sizeof(double)*N*mul,              NULL);
-      PrintMemory("truncation: Vxc_Grid",         sizeof(double)*N*mul,              NULL);
-      PrintMemory("truncation: RefVxc_Grid",      sizeof(double)*N,                  NULL);
-      PrintMemory("truncation: Vpot_Grid",        sizeof(double)*N*mul,              NULL);
-      PrintMemory("truncation: dVHart_Grid",      sizeof(double)*N,                  NULL);
-      PrintMemory("truncation: Vpot_Grid_B",      sizeof(double)*My_NumGridB_AB*mul, NULL);
-      PrintMemory("truncation: Density_Grid_B",   sizeof(double)*My_NumGridB_AB*mul, NULL);
-      PrintMemory("truncation: ADensity_Grid_B",  sizeof(double)*My_NumGridB_AB,     NULL);
-      PrintMemory("truncation: PCCDensity_Grid_B",sizeof(double)*My_NumGridB_AB*2,   NULL);
-      PrintMemory("truncation: dVHart_Grid_B",    sizeof(double)*My_Max_NumGridB,    NULL);
-      PrintMemory("truncation: RefVxc_Grid_B",    sizeof(double)*My_NumGridB_AB,     NULL);
-      PrintMemory("truncation: Vxc_Grid_B",       sizeof(double)*My_NumGridB_AB*mul, NULL);
-      PrintMemory("truncation: Density_Grid_D",   sizeof(double)*My_NumGridD*mul,    NULL);
-      PrintMemory("truncation: Vxc_Grid_D",       sizeof(double)*My_NumGridD*mul,    NULL);
-      PrintMemory("truncation: PCCDensity_Grid_D",sizeof(double)*My_NumGridD*2,      NULL);
-      PrintMemory("truncation: Orbs_Grid",        sizeof(Type_Orbs_Grid)*size_Orbs_Grid,   NULL);
-      PrintMemory("truncation: COrbs_Grid",       sizeof(Type_Orbs_Grid)*size_COrbs_Grid,  NULL);
-      PrintMemory("truncation: Orbs_Grid_FNAN",   sizeof(Type_Orbs_Grid)*size_Orbs_Grid_FNAN,  NULL);
+      openmx_memory_record(memory_log, "truncation: Density_Grid",     sizeof(double)*N*mul);
+      openmx_memory_record(memory_log, "truncation: Vxc_Grid",         sizeof(double)*N*mul);
+      openmx_memory_record(memory_log, "truncation: RefVxc_Grid",      sizeof(double)*N);
+      openmx_memory_record(memory_log, "truncation: Vpot_Grid",        sizeof(double)*N*mul);
+      openmx_memory_record(memory_log, "truncation: dVHart_Grid",      sizeof(double)*N);
+      openmx_memory_record(memory_log, "truncation: Vpot_Grid_B",      sizeof(double)*My_NumGridB_AB*mul);
+      openmx_memory_record(memory_log, "truncation: Density_Grid_B",   sizeof(double)*My_NumGridB_AB*mul);
+      openmx_memory_record(memory_log, "truncation: ADensity_Grid_B",  sizeof(double)*My_NumGridB_AB);
+      openmx_memory_record(memory_log, "truncation: PCCDensity_Grid_B",sizeof(double)*My_NumGridB_AB*2);
+      openmx_memory_record(memory_log, "truncation: dVHart_Grid_B",    sizeof(double)*My_Max_NumGridB);
+      openmx_memory_record(memory_log, "truncation: RefVxc_Grid_B",    sizeof(double)*My_NumGridB_AB);
+      openmx_memory_record(memory_log, "truncation: Vxc_Grid_B",       sizeof(double)*My_NumGridB_AB*mul);
+      openmx_memory_record(memory_log, "truncation: Density_Grid_D",   sizeof(double)*My_NumGridD*mul);
+      openmx_memory_record(memory_log, "truncation: Vxc_Grid_D",       sizeof(double)*My_NumGridD*mul);
+      openmx_memory_record(memory_log, "truncation: PCCDensity_Grid_D",sizeof(double)*My_NumGridD*2);
+      openmx_memory_record(memory_log, "truncation: Orbs_Grid",        sizeof(Type_Orbs_Grid)*size_Orbs_Grid);
+      openmx_memory_record(memory_log, "truncation: COrbs_Grid",       sizeof(Type_Orbs_Grid)*size_COrbs_Grid);
+      openmx_memory_record(memory_log, "truncation: Orbs_Grid_FNAN",   sizeof(Type_Orbs_Grid)*size_Orbs_Grid_FNAN);
 
       if (ProExpn_VNA==0){
-        PrintMemory("truncation: VNA_Grid",         sizeof(double)*N,                  NULL);
-	PrintMemory("truncation: VNA_Grid_B",       sizeof(double)*My_NumGridB_AB,   NULL);
+        openmx_memory_record(memory_log, "truncation: VNA_Grid",         sizeof(double)*N);
+	openmx_memory_record(memory_log, "truncation: VNA_Grid_B",       sizeof(double)*My_NumGridB_AB);
       }
       if (E_Field_switch==1){
-	PrintMemory("truncation: VEF_Grid",         sizeof(double)*N,                NULL);
-	PrintMemory("truncation: VEF_Grid_B",       sizeof(double)*My_NumGridB_AB,   NULL);
+	openmx_memory_record(memory_log, "truncation: VEF_Grid",         sizeof(double)*N);
+	openmx_memory_record(memory_log, "truncation: VEF_Grid_B",       sizeof(double)*My_NumGridB_AB);
       }
     }
 
@@ -1356,7 +1357,6 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
   }
 
   /* for PrintMemory */
-  firsttime = 0;
 
   /* for time */
   dtime(&TEtime);
@@ -1830,7 +1830,7 @@ void Check_System()
 
 
 
-void Set_RMI()
+void Set_RMI(OpenMXMemoryLog *memory_log)
 {
   /****************************************************
 
@@ -1849,7 +1849,6 @@ void Set_RMI()
     respectively.
   ****************************************************/
 
-  static int firsttime=1;
   int i,j,k,Mc_AN,Gc_AN,size_RMI1;
   int fan,san,can,wan,ig,Rni,jg,Rnj;
   int l1,l2,l3,m1,m2,m3,Rn;
@@ -1902,10 +1901,9 @@ void Set_RMI()
 
   alloc_first[6] = 0;
 
-  if (firsttime){
-  PrintMemory("truncation: RMI1", sizeof(int)*size_RMI1, NULL);
-  PrintMemory("truncation: RMI2", sizeof(int)*size_RMI1, NULL);
-  firsttime = 0;
+  if (openmx_memory_first(memory_log, __func__)){
+  openmx_memory_record(memory_log, "truncation: RMI1", sizeof(int)*size_RMI1);
+  openmx_memory_record(memory_log, "truncation: RMI2", sizeof(int)*size_RMI1);
   }
 
   /****************************************************
@@ -2767,7 +2765,8 @@ static int UCellBox_OLG_GPU(OpenMXCoreContext *core,int MD_iter,int estimate_swi
 
 void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int CpyCell)
 {
-  static int firsttime=1;
+  OpenMXMemoryLog *memory_log = openmx_core_memory_log(core);
+  const int report_memory = openmx_memory_first(memory_log, __func__);
   int size_GListTAtoms1;
   int po,N3[4],i,j,k;
   int size_GridListAtom, size_MGridListAtom;
@@ -3543,9 +3542,9 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
   }
 
   /* PrintMemory */
-  if (firsttime){
-  PrintMemory("truncation: Tmp_GridListAtom", sizeof(int)*size_MGridListAtom, NULL);
-  PrintMemory("truncation: Tmp_CellListAtom", sizeof(int)*size_MGridListAtom, NULL);
+  if (report_memory){
+  openmx_memory_record(memory_log, "truncation: Tmp_GridListAtom", sizeof(int)*size_MGridListAtom);
+  openmx_memory_record(memory_log, "truncation: Tmp_CellListAtom", sizeof(int)*size_MGridListAtom);
   }
 
   if (measure_time){
@@ -3878,9 +3877,9 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
 
     if (estimate_switch==0){
 
-      if (firsttime){
-      PrintMemory("truncation: GListTAtoms1", sizeof(int)*size_GListTAtoms1, NULL);
-      PrintMemory("truncation: GListTAtoms2", sizeof(int)*size_GListTAtoms1, NULL);
+      if (report_memory){
+      openmx_memory_record(memory_log, "truncation: GListTAtoms1", sizeof(int)*size_GListTAtoms1);
+      openmx_memory_record(memory_log, "truncation: GListTAtoms2", sizeof(int)*size_GListTAtoms1);
       }
     }
 
@@ -3938,10 +3937,10 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
   }
 
   /* PrintMemory */
-  if (firsttime){
-  PrintMemory("truncation: GridListAtom", sizeof(int)*size_GridListAtom, NULL);
-  PrintMemory("truncation: CellListAtom", sizeof(int)*size_GridListAtom, NULL);
-  PrintMemory("truncation: MGridListAtom", sizeof(int)*size_GridListAtom, NULL);
+  if (report_memory){
+  openmx_memory_record(memory_log, "truncation: GridListAtom", sizeof(int)*size_GridListAtom);
+  openmx_memory_record(memory_log, "truncation: CellListAtom", sizeof(int)*size_GridListAtom);
+  openmx_memory_record(memory_log, "truncation: MGridListAtom", sizeof(int)*size_GridListAtom);
   }
 
   /****************************************************
@@ -3952,7 +3951,7 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
   if (estimate_switch==0){
 
     int Min_Grid_Index[4], Max_Grid_Index[4];
-    Construct_MPI_Data_Structure_Grid(Min_Grid_Index,Max_Grid_Index);
+    Construct_MPI_Data_Structure_Grid(memory_log, Min_Grid_Index,Max_Grid_Index);
 
     Ng1 = Max_Grid_Index[1] - Min_Grid_Index[1] + 1;
     Ng2 = Max_Grid_Index[2] - Min_Grid_Index[2] + 1;
@@ -4001,7 +4000,6 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
   }
 
   /* for PrintMemory */
-  firsttime = 0;
 
   /****************************************************
                           Free
@@ -5381,9 +5379,8 @@ void Set_Inf_SndRcv()
 
 
 #pragma optimization_level 1
-static void Construct_MPI_Data_Structure_Grid(int Min_Grid_Index[4], int Max_Grid_Index[4])
+static void Construct_MPI_Data_Structure_Grid(OpenMXMemoryLog *memory_log, int Min_Grid_Index[4], int Max_Grid_Index[4])
 {
-  static int firsttime=1;
   int i,j,k,Mc_AN,Gc_AN,wan,n1,n2,n3;
   int min_n1,max_n1,min_n2,max_n2,N3[4];
   unsigned long long int AN,BN,CN,DN;
@@ -6647,26 +6644,25 @@ static void Construct_MPI_Data_Structure_Grid(int Min_Grid_Index[4], int Max_Gri
   if (My_Max_NumGridB<My_NumGridB_CB) My_Max_NumGridB = My_NumGridB_CB;
 
   /* PrintMemory */
-  if (firsttime){
-  PrintMemory("truncation: Index_Snd_Grid_A2B",     sizeof(int)*size_Index_Snd_Grid_A2B,  NULL);
-  PrintMemory("truncation: Index_Rcv_Grid_A2B",     sizeof(int)*size_Index_Rcv_Grid_A2B,  NULL);
-  PrintMemory("truncation: Index_Snd_Grid_B2C",     sizeof(int)*size_Index_Snd_Grid_B2C,  NULL);
-  PrintMemory("truncation: Index_Rcv_Grid_B2C",     sizeof(int)*size_Index_Rcv_Grid_B2C,  NULL);
-  PrintMemory("truncation: Index_Snd_Grid_B2D",     sizeof(int)*size_Index_Snd_Grid_B2D,  NULL);
-  PrintMemory("truncation: Index_Rcv_Grid_B2D",     sizeof(int)*size_Index_Rcv_Grid_B2D,  NULL);
-  PrintMemory("truncation: Index_Snd_Grid_B_AB2CA", sizeof(int)*size_Index_Snd_Grid_B_AB2CA, NULL);
-  PrintMemory("truncation: Index_Rcv_Grid_B_AB2CA", sizeof(int)*size_Index_Rcv_Grid_B_AB2CA, NULL);
-  PrintMemory("truncation: Index_Snd_Grid_B_CA2CB", sizeof(int)*size_Index_Snd_Grid_B_CA2CB, NULL);
-  PrintMemory("truncation: Index_Rcv_Grid_B_CA2CB", sizeof(int)*size_Index_Rcv_Grid_B_CA2CB, NULL);
-  PrintMemory("truncation: ID_NN_B_AB2CA_S", sizeof(int)*NN_B_AB2CA_S, NULL);
-  PrintMemory("truncation: ID_NN_B_AB2CA_R", sizeof(int)*NN_B_AB2CA_R, NULL);
-  PrintMemory("truncation: ID_NN_B_CA2CB_S", sizeof(int)*NN_B_CA2CB_S, NULL);
-  PrintMemory("truncation: ID_NN_B_CA2CB_R", sizeof(int)*NN_B_CA2CB_R, NULL);
-  PrintMemory("truncation: GP_B_AB2CA_S", sizeof(int)*(NN_B_AB2CA_S+1), NULL);
-  PrintMemory("truncation: GP_B_AB2CA_R", sizeof(int)*(NN_B_AB2CA_R+1), NULL);
-  PrintMemory("truncation: GP_B_CA2CB_S", sizeof(int)*(NN_B_CA2CB_S+1), NULL);
-  PrintMemory("truncation: GP_B_CA2CB_R", sizeof(int)*(NN_B_CA2CB_R+1), NULL);
-  firsttime = 0;
+  if (openmx_memory_first(memory_log, __func__)){
+  openmx_memory_record(memory_log, "truncation: Index_Snd_Grid_A2B",     sizeof(int)*size_Index_Snd_Grid_A2B);
+  openmx_memory_record(memory_log, "truncation: Index_Rcv_Grid_A2B",     sizeof(int)*size_Index_Rcv_Grid_A2B);
+  openmx_memory_record(memory_log, "truncation: Index_Snd_Grid_B2C",     sizeof(int)*size_Index_Snd_Grid_B2C);
+  openmx_memory_record(memory_log, "truncation: Index_Rcv_Grid_B2C",     sizeof(int)*size_Index_Rcv_Grid_B2C);
+  openmx_memory_record(memory_log, "truncation: Index_Snd_Grid_B2D",     sizeof(int)*size_Index_Snd_Grid_B2D);
+  openmx_memory_record(memory_log, "truncation: Index_Rcv_Grid_B2D",     sizeof(int)*size_Index_Rcv_Grid_B2D);
+  openmx_memory_record(memory_log, "truncation: Index_Snd_Grid_B_AB2CA", sizeof(int)*size_Index_Snd_Grid_B_AB2CA);
+  openmx_memory_record(memory_log, "truncation: Index_Rcv_Grid_B_AB2CA", sizeof(int)*size_Index_Rcv_Grid_B_AB2CA);
+  openmx_memory_record(memory_log, "truncation: Index_Snd_Grid_B_CA2CB", sizeof(int)*size_Index_Snd_Grid_B_CA2CB);
+  openmx_memory_record(memory_log, "truncation: Index_Rcv_Grid_B_CA2CB", sizeof(int)*size_Index_Rcv_Grid_B_CA2CB);
+  openmx_memory_record(memory_log, "truncation: ID_NN_B_AB2CA_S", sizeof(int)*NN_B_AB2CA_S);
+  openmx_memory_record(memory_log, "truncation: ID_NN_B_AB2CA_R", sizeof(int)*NN_B_AB2CA_R);
+  openmx_memory_record(memory_log, "truncation: ID_NN_B_CA2CB_S", sizeof(int)*NN_B_CA2CB_S);
+  openmx_memory_record(memory_log, "truncation: ID_NN_B_CA2CB_R", sizeof(int)*NN_B_CA2CB_R);
+  openmx_memory_record(memory_log, "truncation: GP_B_AB2CA_S", sizeof(int)*(NN_B_AB2CA_S+1));
+  openmx_memory_record(memory_log, "truncation: GP_B_AB2CA_R", sizeof(int)*(NN_B_AB2CA_R+1));
+  openmx_memory_record(memory_log, "truncation: GP_B_CA2CB_S", sizeof(int)*(NN_B_CA2CB_S+1));
+  openmx_memory_record(memory_log, "truncation: GP_B_CA2CB_R", sizeof(int)*(NN_B_CA2CB_R+1));
   }
 }
 

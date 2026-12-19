@@ -6,6 +6,7 @@
 #include "openmx_core_energy.h"
 
 struct OpenMXMixingRhokState {
+  OpenMXMemoryLog *memory_log;
   OpenMXMixingHistory *history; /* borrowed from this calculation */
   OpenMXBandEnergies *energies; /* borrowed from this calculation */
   int initialized;

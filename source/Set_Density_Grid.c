@@ -71,10 +71,9 @@ int Set_Density_Grid_GPU_Local_StageOnHost(OpenMXDensityGpuState *density_state)
 int openmx_grid_precision_df(void);
 #endif
 
-double Set_Density_Grid(OpenMXDensityGpuState *density_state, OpenMXGridWorkspace *grid, const OpenMXDensityCacheHooks *cache_hooks, const OpenMXAtomicViews *atomic, int Cnt_kind, int Calc_CntOrbital_ON, double *****CDM, double **Density_Grid_B0, const OpenMXLocalBasisViews *local_basis)
+double Set_Density_Grid(OpenMXMemoryLog *memory_log, OpenMXDensityGpuState *density_state, OpenMXGridWorkspace *grid, const OpenMXDensityCacheHooks *cache_hooks, const OpenMXAtomicViews *atomic, int Cnt_kind, int Calc_CntOrbital_ON, double *****CDM, double **Density_Grid_B0, const OpenMXLocalBasisViews *local_basis)
 {
 
-  static int firsttime=1;
   int al,L0,Mul0,M0,p,size1,size2;
   int Gc_AN,Mc_AN,LN,AN,BN;
   int N3[4];
@@ -223,7 +222,7 @@ double Set_Density_Grid(OpenMXDensityGpuState *density_state, OpenMXGridWorkspac
 
   if (!use_local_gpu && !use_otf_gpu && !stage_on_host &&
       !(openmx_gpu_capacity_test_recovery() || openmx_gpu_workers_requested())){
-    if (Set_Density_Grid_GPU_Service(density_state, cache_hooks, Cnt_kind,Calc_CntOrbital_ON,CDM,Density_Grid_B0,&time0)){
+    if (Set_Density_Grid_GPU_Service(memory_log, density_state, cache_hooks, Cnt_kind,Calc_CntOrbital_ON,CDM,Density_Grid_B0,&time0)){
       if (local_any) Set_Density_Grid_GPU_Local_Report(density_state, 1,0);
       return time0;
     }
@@ -245,7 +244,7 @@ double Set_Density_Grid(OpenMXDensityGpuState *density_state, OpenMXGridWorkspac
      zero keeps the original CPU/OpenMP implementation as the fallback. */
   if (!use_local_gpu && !stage_on_host){
     if (!Set_Density_Grid_GPU_Local_KeepDistributed(density_state) &&
-        Set_Density_Grid_GPU_Service(density_state, cache_hooks, Cnt_kind,Calc_CntOrbital_ON,CDM,Density_Grid_B0,&time0)){
+        Set_Density_Grid_GPU_Service(memory_log, density_state, cache_hooks, Cnt_kind,Calc_CntOrbital_ON,CDM,Density_Grid_B0,&time0)){
       Set_Density_Grid_GPU_Local_Report(density_state, 1,0);
       return time0;
     }
@@ -268,23 +267,22 @@ double Set_Density_Grid(OpenMXDensityGpuState *density_state, OpenMXGridWorkspac
 
   /* PrintMemory */
 
-  if (firsttime==1){
+  if (openmx_memory_first(memory_log, __func__)){
 #if OPENMX_GPU_HIP
-    PrintMemory("Set_Density_Grid: AtomDen_Grid",
+    openmx_memory_record(memory_log, "Set_Density_Grid: AtomDen_Grid",
                 (long int)SDG_checked_mul(sizeof(double),size_Tmp_Den_Grid,
-                                          "Tmp_Den_Grid bytes",myid), NULL);
-    PrintMemory("Set_Density_Grid: Den_Snd_Grid_A2B",
+                                          "Tmp_Den_Grid bytes",myid));
+    openmx_memory_record(memory_log, "Set_Density_Grid: Den_Snd_Grid_A2B",
                 (long int)SDG_checked_mul(sizeof(double),size_Den_Snd_Grid_A2B,
-                                          "Den_Snd_Grid_A2B bytes",myid), NULL);
-    PrintMemory("Set_Density_Grid: Den_Rcv_Grid_A2B",
+                                          "Den_Snd_Grid_A2B bytes",myid));
+    openmx_memory_record(memory_log, "Set_Density_Grid: Den_Rcv_Grid_A2B",
                 (long int)SDG_checked_mul(sizeof(double),size_Den_Rcv_Grid_A2B,
-                                          "Den_Rcv_Grid_A2B bytes",myid), NULL);
+                                          "Den_Rcv_Grid_A2B bytes",myid));
 #else
-    PrintMemory("Set_Density_Grid: AtomDen_Grid",    sizeof(double)*size_Tmp_Den_Grid, NULL);
-    PrintMemory("Set_Density_Grid: Den_Snd_Grid_A2B",sizeof(double)*size_Den_Snd_Grid_A2B, NULL);
-    PrintMemory("Set_Density_Grid: Den_Rcv_Grid_A2B",sizeof(double)*size_Den_Rcv_Grid_A2B, NULL);
+    openmx_memory_record(memory_log, "Set_Density_Grid: AtomDen_Grid",    sizeof(double)*size_Tmp_Den_Grid);
+    openmx_memory_record(memory_log, "Set_Density_Grid: Den_Snd_Grid_A2B",sizeof(double)*size_Den_Snd_Grid_A2B);
+    openmx_memory_record(memory_log, "Set_Density_Grid: Den_Rcv_Grid_A2B",sizeof(double)*size_Den_Rcv_Grid_A2B);
 #endif
-    firsttime = 0;
   }
 
   /****************************************************
@@ -686,7 +684,7 @@ double Set_Density_Grid(OpenMXDensityGpuState *density_state, OpenMXGridWorkspac
              MPI: from the partitions B to D
   ******************************************************/
 
-  Density_Grid_Copy_B2D(Density_Grid_B0);
+  Density_Grid_Copy_B2D(memory_log, Density_Grid_B0);
 
 #if OPENMX_GPU_HIP
   if (local_any){
@@ -755,7 +753,7 @@ static double *SDG_reserve(double **data, size_t *capacity, size_t count, const 
   return *data;
 }
 
-void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
+void Data_Grid_Copy_B2C_2(OpenMXMemoryLog *memory_log, double **data_B, double **data_C)
 {
   SDGExchange *store=SDG_exchange();
   int firsttime=!store->send;
@@ -780,10 +778,10 @@ void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
   Work_Array_Snd_Grid_B2C=SDG_reserve(&store->send,&store->send_cap,snd_need,"B2C send",myid);
   Work_Array_Rcv_Grid_B2C=SDG_reserve(&store->recv,&store->recv_cap,rcv_need,"B2C receive",myid);
   if (firsttime==1){
-    PrintMemory("Data_Grid_Copy_B2C_2: Work_Array_Snd_Grid_B2C",
-		sizeof(double)*GP_B2C_S[NN_B2C_S]*(SpinP_switch+1), NULL);
-    PrintMemory("Data_Grid_Copy_B2C_2: Work_Array_Rcv_Grid_B2C",
-		sizeof(double)*GP_B2C_R[NN_B2C_R]*(SpinP_switch+1), NULL);
+    openmx_memory_record(memory_log, "Data_Grid_Copy_B2C_2: Work_Array_Snd_Grid_B2C",
+		sizeof(double)*GP_B2C_S[NN_B2C_S]*(SpinP_switch+1));
+    openmx_memory_record(memory_log, "Data_Grid_Copy_B2C_2: Work_Array_Rcv_Grid_B2C",
+		sizeof(double)*GP_B2C_R[NN_B2C_R]*(SpinP_switch+1));
     firsttime = 0;
   }
 
@@ -935,9 +933,8 @@ void Data_Grid_Copy_B2C_2(double **data_B, double **data_C)
   }
 }
 
-void Data_Grid_Copy_B2C_1(double *data_B, double *data_C)
+void Data_Grid_Copy_B2C_1(OpenMXMemoryLog *memory_log, double *data_B, double *data_C)
 {
-  static int firsttime=1;
   int CN,BN,LN,spin,i,gp,NN_S,NN_R;
   double *Work_Array_Snd_Grid_B2C;
   double *Work_Array_Rcv_Grid_B2C;
@@ -957,12 +954,11 @@ void Data_Grid_Copy_B2C_1(double *data_B, double *data_C)
   Work_Array_Snd_Grid_B2C = (double*)malloc(sizeof(double)*GP_B2C_S[NN_B2C_S]);
   Work_Array_Rcv_Grid_B2C = (double*)malloc(sizeof(double)*GP_B2C_R[NN_B2C_R]);
 
-  if (firsttime==1){
-    PrintMemory("Data_Grid_Copy_B2C_1: Work_Array_Snd_Grid_B2C",
-		sizeof(double)*GP_B2C_S[NN_B2C_S], NULL);
-    PrintMemory("Data_Grid_Copy_B2C_1: Work_Array_Rcv_Grid_B2C",
-		sizeof(double)*GP_B2C_R[NN_B2C_R], NULL);
-    firsttime = 0;
+  if (openmx_memory_first(memory_log, __func__)){
+    openmx_memory_record(memory_log, "Data_Grid_Copy_B2C_1: Work_Array_Snd_Grid_B2C",
+		sizeof(double)*GP_B2C_S[NN_B2C_S]);
+    openmx_memory_record(memory_log, "Data_Grid_Copy_B2C_1: Work_Array_Rcv_Grid_B2C",
+		sizeof(double)*GP_B2C_R[NN_B2C_R]);
   }
 
   /******************************************************
@@ -1050,9 +1046,8 @@ void Data_Grid_Copy_B2C_1(double *data_B, double *data_C)
   free(Work_Array_Rcv_Grid_B2C);
 }
 
-void Density_Grid_Copy_B2D(double **Density_Grid_B0)
+void Density_Grid_Copy_B2D(OpenMXMemoryLog *memory_log, double **Density_Grid_B0)
 {
-  static int firsttime=1;
   int DN,BN,LN,spin,i,gp,NN_S,NN_R;
   double *Work_Array_Snd_Grid_B2D;
   double *Work_Array_Rcv_Grid_B2D;
@@ -1072,12 +1067,11 @@ void Density_Grid_Copy_B2D(double **Density_Grid_B0)
   Work_Array_Snd_Grid_B2D = (double*)malloc(sizeof(double)*GP_B2D_S[NN_B2D_S]*(SpinP_switch+1));
   Work_Array_Rcv_Grid_B2D = (double*)malloc(sizeof(double)*GP_B2D_R[NN_B2D_R]*(SpinP_switch+1));
 
-  if (firsttime==1){
-    PrintMemory("Set_Density_Grid: Work_Array_Snd_Grid_B2D",
-		sizeof(double)*GP_B2D_S[NN_B2D_S]*(SpinP_switch+1), NULL);
-    PrintMemory("Set_Density_Grid: Work_Array_Rcv_Grid_B2D",
-		sizeof(double)*GP_B2D_R[NN_B2D_R]*(SpinP_switch+1), NULL);
-    firsttime = 0;
+  if (openmx_memory_first(memory_log, __func__)){
+    openmx_memory_record(memory_log, "Set_Density_Grid: Work_Array_Snd_Grid_B2D",
+		sizeof(double)*GP_B2D_S[NN_B2D_S]*(SpinP_switch+1));
+    openmx_memory_record(memory_log, "Set_Density_Grid: Work_Array_Rcv_Grid_B2D",
+		sizeof(double)*GP_B2D_R[NN_B2D_R]*(SpinP_switch+1));
   }
 
   /******************************************************

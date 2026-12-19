@@ -11,7 +11,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-double Set_ProExpn_VNA_WithStatus(const OpenMXRealHarmonicData *conversion,const OpenMXGaussRuleData *radial,const OpenMXVnaMatrixViews *vna,const OpenMXReciprocalViews *reciprocal, int *used_gpu);
+double Set_ProExpn_VNA_WithStatus(OpenMXMemoryLog *memory_log, const OpenMXRealHarmonicData *conversion,const OpenMXGaussRuleData *radial,const OpenMXVnaMatrixViews *vna,const OpenMXReciprocalViews *reciprocal, int *used_gpu);
 #ifdef __cplusplus
 }
 #endif

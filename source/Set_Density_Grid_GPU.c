@@ -1449,7 +1449,7 @@ static int SDG_solver_supported(int local_mode)
   return local_mode && (Solver == 5 || Solver == 8 || Solver == 11);
 }
 
-int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const OpenMXDensityCacheHooks *cache_hooks, int Cnt_kind, int Calc_CntOrbital_ON, double *****CDM,
+int Set_Density_Grid_GPU_Service(OpenMXMemoryLog *memory_log, OpenMXDensityGpuState *density_state, const OpenMXDensityCacheHooks *cache_hooks, int Cnt_kind, int Calc_CntOrbital_ON, double *****CDM,
                                  double **Density_Grid_B0, double *elapsed)
 {
   SetDensityGpuCache *cache = &density_state->cache;
@@ -1640,7 +1640,7 @@ int Set_Density_Grid_GPU_Service(OpenMXDensityGpuState *density_state, const Ope
                  Density_Grid_B0[spin], My_NumGridB_AB, MPI_DOUBLE, owner, mpi_comm_level1);
   }
 
-  Density_Grid_Copy_B2D(Density_Grid_B0);
+  Density_Grid_Copy_B2D(memory_log, Density_Grid_B0);
   dtime(&end);
   *elapsed = end - start;
   return 1;

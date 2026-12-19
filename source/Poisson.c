@@ -24,10 +24,10 @@
 void Inverse_FFT_Poisson(double *ReRhor, double *ImRhor, 
                          double *ReRhok, double *ImRhok);
 
-void FFT_Poisson(double *ReRhor, double *ImRhor, 
+void FFT_Poisson(OpenMXMemoryLog *memory_log, double *ReRhor, double *ImRhor,
                  double *ReRhok, double *ImRhok);  
 
-double Poisson(int fft_charge_flag,
+double Poisson(OpenMXMemoryLog *memory_log, int fft_charge_flag,
                double *ReRhok, double *ImRhok)
 { 
   int k1,k2,k3;
@@ -57,10 +57,10 @@ double Poisson(int fft_charge_flag,
   ****************************************************/
 
   if (fft_charge_flag<=1 && scf_coulomb_cutoff_CoreHole==1){
-    etime = FFT_Density(5,ReRhok,ImRhok);
+    etime = FFT_Density(memory_log, 5,ReRhok,ImRhok);
   }
   else if (fft_charge_flag==1 || fft_charge_flag==2){
-    etime = FFT_Density(0,ReRhok,ImRhok);
+    etime = FFT_Density(memory_log, 0,ReRhok,ImRhok);
   }
 
   /****************************************************
@@ -199,10 +199,9 @@ double Poisson(int fft_charge_flag,
 
 
 
-void FFT_Poisson(double *ReRhor, double *ImRhor, 
+void FFT_Poisson(OpenMXMemoryLog *memory_log, double *ReRhor, double *ImRhor,
                  double *ReRhok, double *ImRhok) 
 {
-  static int firsttime=1;
   int i,BN_AB,BN_CB,BN_CA,gp,NN_S,NN_R;
   double *array0,*array1;
   double *ReTmp,*ImTmp; 
@@ -537,42 +536,41 @@ void FFT_Poisson(double *ReRhor, double *ImRhor,
 
   /* PrintMemory */
 
-  if (firsttime) {
+  if (openmx_memory_first(memory_log, __func__)) {
 
     if (GP_B_CA2CB_S[NN_B_CA2CB_S]<GP_B_AB2CA_S[NN_B_AB2CA_S]){
-      PrintMemory("Poisson: array0",sizeof(double)*2*GP_B_AB2CA_S[NN_B_AB2CA_S],NULL);
+      openmx_memory_record(memory_log, "Poisson: array0",sizeof(double)*2*GP_B_AB2CA_S[NN_B_AB2CA_S]);
     } 
     else{
-      PrintMemory("Poisson: array0",sizeof(double)*2*GP_B_CA2CB_S[NN_B_CA2CB_S],NULL);
+      openmx_memory_record(memory_log, "Poisson: array0",sizeof(double)*2*GP_B_CA2CB_S[NN_B_CA2CB_S]);
     }
 
     if (GP_B_CA2CB_R[NN_B_CA2CB_R]<GP_B_AB2CA_R[NN_B_AB2CA_R]){
-      PrintMemory("Poisson: array1",sizeof(double)*2*GP_B_AB2CA_R[NN_B_AB2CA_R],NULL);
+      openmx_memory_record(memory_log, "Poisson: array1",sizeof(double)*2*GP_B_AB2CA_R[NN_B_AB2CA_R]);
     } 
     else{
-      PrintMemory("Poisson: array1",sizeof(double)*2*GP_B_CA2CB_R[NN_B_CA2CB_R],NULL);
+      openmx_memory_record(memory_log, "Poisson: array1",sizeof(double)*2*GP_B_CA2CB_R[NN_B_CA2CB_R]);
     }
  
     if (NN_B_CA2CB_S<NN_B_AB2CA_S){
-      PrintMemory("Poisson: request_send",sizeof(MPI_Request)*NN_B_AB2CA_S,NULL);
-      PrintMemory("Poisson: stat_send   ",sizeof(MPI_Status)*NN_B_AB2CA_S,NULL);
+      openmx_memory_record(memory_log, "Poisson: request_send",sizeof(MPI_Request)*NN_B_AB2CA_S);
+      openmx_memory_record(memory_log, "Poisson: stat_send   ",sizeof(MPI_Status)*NN_B_AB2CA_S);
     }
     else{
-      PrintMemory("Poisson: request_send",sizeof(MPI_Request)*NN_B_CA2CB_S,NULL);
-      PrintMemory("Poisson: stat_send   ",sizeof(MPI_Status)*NN_B_CA2CB_S,NULL);
+      openmx_memory_record(memory_log, "Poisson: request_send",sizeof(MPI_Request)*NN_B_CA2CB_S);
+      openmx_memory_record(memory_log, "Poisson: stat_send   ",sizeof(MPI_Status)*NN_B_CA2CB_S);
     } 
 
     if (NN_B_CA2CB_R<NN_B_AB2CA_R){
-      PrintMemory("Poisson: request_recv",sizeof(MPI_Request)*NN_B_AB2CA_R,NULL);
-      PrintMemory("Poisson: stat_recv   ",sizeof(MPI_Status)*NN_B_AB2CA_R,NULL);
+      openmx_memory_record(memory_log, "Poisson: request_recv",sizeof(MPI_Request)*NN_B_AB2CA_R);
+      openmx_memory_record(memory_log, "Poisson: stat_recv   ",sizeof(MPI_Status)*NN_B_AB2CA_R);
     }
     else{
-      PrintMemory("Poisson: request_recv",sizeof(MPI_Request)*NN_B_CA2CB_R,NULL);
-      PrintMemory("Poisson: stat_recv   ",sizeof(MPI_Status)*NN_B_CA2CB_R,NULL);
+      openmx_memory_record(memory_log, "Poisson: request_recv",sizeof(MPI_Request)*NN_B_CA2CB_R);
+      openmx_memory_record(memory_log, "Poisson: stat_recv   ",sizeof(MPI_Status)*NN_B_CA2CB_R);
     } 
 
-    /* turn off firsttime flag */
-    firsttime=0;
+
   }
 
 }
@@ -925,7 +923,7 @@ void Inverse_FFT_Poisson(double *ReRhor, double *ImRhor,
 
 
 
-double FFT_Density(int den_flag,
+double FFT_Density(OpenMXMemoryLog *memory_log, int den_flag,
                    double *ReRhok, double *ImRhok)
 {
   int BN_AB;
@@ -1065,7 +1063,7 @@ double FFT_Density(int den_flag,
 
   /* FFT of Density */
 
-  FFT_Poisson(ReRhor, ImRhor, ReRhok, ImRhok);
+  FFT_Poisson(memory_log, ReRhor, ImRhor, ReRhok, ImRhok);
 
   /* freeing of arrays */
 

@@ -590,31 +590,32 @@ static int Calc_optical_conductivities_dielectric_functions(
 static void Output_Energies_Forces(const OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, FILE *fp);
 static void Read_SCF_keywords(OpenMXScfControl *control,OpenMXMixingSettings *mix);
 
-static void Allocate_Free_Cluster_Col(DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic);
-static void Allocate_Free_Cluster_NonCol(DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic);
-static void Allocate_Free_Cluster_Col_LNO(DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic);
-static void Allocate_Free_Band_Col(DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic);
+static void Allocate_Free_Cluster_Col(OpenMXMemoryLog *memory_log, DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic);
+static void Allocate_Free_Cluster_NonCol(OpenMXMemoryLog *memory_log, DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic);
+static void Allocate_Free_Cluster_Col_LNO(OpenMXMemoryLog *memory_log, DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic);
+static void Allocate_Free_Band_Col(OpenMXMemoryLog *memory_log, DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic);
 static OpenMXSpinSpiralOverlap *Allocate_Free_Band_NonCol(DFTSolverWorkspace *ws, int todo_flag, OpenMXCoreContext *core,
                                                        const OpenMXElectronicViews *electronic);
-static void Allocate_Free_NEGF_NonCol(DFTSolverWorkspace *ws, int todo_flag);
+static void Allocate_Free_NEGF_NonCol(OpenMXMemoryLog *memory_log, DFTSolverWorkspace *ws, int todo_flag);
 static OpenMXDFTGrid *Prepare_GridData(OpenMXCoreContext *core,const OpenMXMixingHistory *history);
 
 /* FFT selector 3 is reserved for the atomic density. The third spin
    channel is the complex off-diagonal density (selector 4). */
-static double Transform_Mixing_Density(const OpenMXReciprocalHistory *density,int slot,int use_2d)
+static double Transform_Mixing_Density(OpenMXMemoryLog *memory_log, const OpenMXReciprocalHistory *density,int slot,int use_2d)
 {
   double elapsed=0.0;
   for (size_t spin=0;spin<density->real.spins;++spin) {
     int component=spin==2 ? 4 : 1+(int)spin;
     double *real=openmx_mix_row(&density->real,slot,spin);
     double *imag=openmx_mix_row(&density->imag,slot,spin);
-    elapsed+=use_2d ? FFT2D_Density(component,real,imag) : FFT_Density(component,real,imag);
+    elapsed+=use_2d ? FFT2D_Density(component,real,imag) : FFT_Density(memory_log, component,real,imag);
   }
   return elapsed;
 }
 
 double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *timings)
 {
+  OpenMXMemoryLog *memory_log = openmx_core_memory_log(core);
   DFTSolverWorkspace storage = {0};
   DFTSolverWorkspace *const ws = &storage;
   OpenMXCWFObservables *cwf_values=NULL;
@@ -752,12 +753,12 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   *************************************************************/
 
   OpenMXSpinSpiralOverlap *spiral=NULL;
-  if      (Solver==2 && SpinP_switch<=1)  Allocate_Free_Cluster_Col(ws, 1, electronic);
-  else if (Solver==2 && SpinP_switch==3)  Allocate_Free_Cluster_NonCol(ws, 1, electronic);
-  else if (Solver==3 && SpinP_switch<=1)  Allocate_Free_Band_Col(ws, 1, electronic);
+  if      (Solver==2 && SpinP_switch<=1)  Allocate_Free_Cluster_Col(memory_log, ws, 1, electronic);
+  else if (Solver==2 && SpinP_switch==3)  Allocate_Free_Cluster_NonCol(memory_log, ws, 1, electronic);
+  else if (Solver==3 && SpinP_switch<=1)  Allocate_Free_Band_Col(memory_log, ws, 1, electronic);
   else if (Solver==3 && SpinP_switch==3)  spiral=Allocate_Free_Band_NonCol(ws, 1, core, electronic);
-  else if (Solver==4 && SpinP_switch==3)  Allocate_Free_NEGF_NonCol(ws, 1);
-  else if (Solver==12 && SpinP_switch<=1) Allocate_Free_Cluster_Col_LNO(ws, 1, electronic);
+  else if (Solver==4 && SpinP_switch==3)  Allocate_Free_NEGF_NonCol(memory_log, ws, 1);
+  else if (Solver==12 && SpinP_switch<=1) Allocate_Free_Cluster_Col_LNO(memory_log, ws, 1, electronic);
 
   DFT_GPU_DeviceInit(DFT_GPU_BasisCount());
 #if OPENMX_GPU_HIP
@@ -807,10 +808,10 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     fflush(stdout);
   }
 
-  step[OPENMX_TIME_OLP_KIN] = Set_OLP_Kin(&atomic->real_harmonics,reciprocal, OLP,H0, electronic);
+  step[OPENMX_TIME_OLP_KIN] = Set_OLP_Kin(memory_log, &atomic->real_harmonics,reciprocal, OLP,H0, electronic);
 
   int nonlocal_used_gpu = 0;
-  step[OPENMX_TIME_NONLOCAL] = OpenMX_SetNonlocalWithStatus(atomic, reciprocal, HNL,DS_NL, electronic, &nonlocal_used_gpu);
+  step[OPENMX_TIME_NONLOCAL] = OpenMX_SetNonlocalWithStatus(memory_log, atomic, reciprocal, HNL,DS_NL, electronic, &nonlocal_used_gpu);
   {
     const char *gpu_label = DFT_GPU_StageLabel(nonlocal_used_gpu);
     if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
@@ -824,7 +825,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     fflush(stdout);
   }
 
-  step[OPENMX_TIME_OLP_KIN] = Set_OLP_Kin(&atomic->real_harmonics,reciprocal, OLP,H0, electronic);
+  step[OPENMX_TIME_OLP_KIN] = Set_OLP_Kin(memory_log, &atomic->real_harmonics,reciprocal, OLP,H0, electronic);
 
   if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
     printf("<MD=%2d>  Calculation of the nonlocal matrix%s\n",MD_iter,
@@ -832,7 +833,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     fflush(stdout);
   }
 
-  step[OPENMX_TIME_NONLOCAL] = Set_Nonlocal(atomic, reciprocal, HNL,DS_NL, electronic);
+  step[OPENMX_TIME_NONLOCAL] = Set_Nonlocal(memory_log, atomic, reciprocal, HNL,DS_NL, electronic);
 #endif /* OPENMX_GPU_HIP */
 
   if (core_hole_state_flag==1){
@@ -846,7 +847,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     const OpenMXGaussRuleData radial=OpenMX_RadialQuadrature(core,GL_Mesh,mpi_comm_level1);
 #if OPENMX_GPU_HIP
     int vna_gpu_used = 0;
-    step[OPENMX_TIME_VNA] = Set_ProExpn_VNA_WithStatus(&atomic->real_harmonics,&radial,vna,reciprocal, &vna_gpu_used);
+    step[OPENMX_TIME_VNA] = Set_ProExpn_VNA_WithStatus(memory_log, &atomic->real_harmonics,&radial,vna,reciprocal, &vna_gpu_used);
     {
       const char *gpu_label = DFT_GPU_StageLabel(vna_gpu_used);
       if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
@@ -867,7 +868,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
              DFT_SetProExpnVNAUseGPU() ? " (GPU-accelerated)" : "");
       fflush(stdout);
     }
-    step[OPENMX_TIME_VNA] = Set_ProExpn_VNA(&atomic->real_harmonics,&radial,vna,reciprocal);
+    step[OPENMX_TIME_VNA] = Set_ProExpn_VNA(memory_log, &atomic->real_harmonics,&radial,vna,reciprocal);
 #endif
   }
 
@@ -990,7 +991,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       else if (Cnt_switch==1)                             Cnt_kind = 1;
       else                                                Cnt_kind = 0;
 
-      step[OPENMX_TIME_ADEN] = Set_Aden_Grid(atomic);
+      step[OPENMX_TIME_ADEN] = Set_Aden_Grid(memory_log, atomic);
 
       if (Solver==4) {
 
@@ -1017,7 +1018,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
                          add density from Leads
         *****************************************************/
 
-	TRAN_Add_Density_Lead(mpi_comm_level1,
+	TRAN_Add_Density_Lead(memory_log, mpi_comm_level1,
 			      SpinP_switch, Ngrid1, Ngrid2, Ngrid3,
 			      My_NumGridB_AB, Density_Grid_B);
 
@@ -1056,7 +1057,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
         /* Calling RestartFileDFT overwrites HNL.
         Thus, we call Set_Nonlocal again, since HNL depends on basis functions. */
-        if (core_hole_state_flag==1) step[OPENMX_TIME_NONLOCAL] = Set_Nonlocal(atomic, reciprocal, HNL,DS_NL, electronic);
+        if (core_hole_state_flag==1) step[OPENMX_TIME_NONLOCAL] = Set_Nonlocal(memory_log, atomic, reciprocal, HNL,DS_NL, electronic);
         if (xmcd_calc==1) step[OPENMX_TIME_NONLOCAL] += Set_XMCD_penalty(0,pre_spin_moment,SCF_iter, electronic); // S. An
 
         step[OPENMX_TIME_RESTART] += etime;
@@ -1080,7 +1081,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
         if (SucceedReadingDMfile==0){
 
-          step[OPENMX_TIME_ADEN] += Set_Aden_Grid(atomic);
+          step[OPENMX_TIME_ADEN] += Set_Aden_Grid(memory_log, atomic);
 
           if (Solver==4) {
 	    TRAN_Add_ADensity_Lead(mpi_comm_level1,
@@ -1098,7 +1099,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
       if ( openmx_scf_mixes_density_grid(mix->method) && SCF_iter==1) {
 
-        step[OPENMX_TIME_FFT] += Transform_Mixing_Density(&grid->density,1,Solver==4 && TRAN_Poisson_flag2!=2);
+        step[OPENMX_TIME_FFT] += Transform_Mixing_Density(memory_log, &grid->density,1,Solver==4 && TRAN_Poisson_flag2!=2);
 
       }
 
@@ -1109,19 +1110,19 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       if (SucceedReadingDMfile && Cnt_switch==0) {
 
         if (core_hole_state_flag && Solver!=4 && ESM_switch==0){
-	  step[OPENMX_TIME_POISSON] += Poisson(2,grid->potential_real,grid->potential_imag);
+	  step[OPENMX_TIME_POISSON] += Poisson(memory_log, 2,grid->potential_real,grid->potential_imag);
 	}
         else if (core_hole_state_flag && Solver!=4 && ESM_switch!=0){
-	  step[OPENMX_TIME_POISSON] += Poisson_ESM(2,grid->potential_real,grid->potential_imag); ESM_switch = 0;
+	  step[OPENMX_TIME_POISSON] += Poisson_ESM(memory_log, 2,grid->potential_real,grid->potential_imag); ESM_switch = 0;
 	}
 	else if (Solver!=4 && ESM_switch==0){
-	  step[OPENMX_TIME_POISSON] += Poisson(1,grid->potential_real,grid->potential_imag);
+	  step[OPENMX_TIME_POISSON] += Poisson(memory_log, 1,grid->potential_real,grid->potential_imag);
 	}
         else if (Solver!=4 && ESM_switch!=0){
-	  step[OPENMX_TIME_POISSON] += Poisson_ESM(1,grid->potential_real,grid->potential_imag); /* added by Ohwaki */
+	  step[OPENMX_TIME_POISSON] += Poisson_ESM(memory_log, 1,grid->potential_real,grid->potential_imag); /* added by Ohwaki */
 	}
         else{
-	  step[OPENMX_TIME_POISSON] += TRAN_Poisson(grid->potential_real,grid->potential_imag,SCF_iter,TRAN_SCF_Iter_Band,SucceedReadingDMfile);
+	  step[OPENMX_TIME_POISSON] += TRAN_Poisson(memory_log, grid->potential_real,grid->potential_imag,SCF_iter,TRAN_SCF_Iter_Band,SucceedReadingDMfile);
 	}
 
 	/*
@@ -1137,7 +1138,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
                && Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0) /* non-spin-orbit coupling and non-LDA+U */
 	    ){
 
-          step[OPENMX_TIME_HAMILTONIAN] += Set_Hamiltonian(hamiltonian_state, OpenMX_Grid_Workspace(core), mixing_v, atomic, vna, "nostdout",
+          step[OPENMX_TIME_HAMILTONIAN] += Set_Hamiltonian(memory_log, hamiltonian_state, OpenMX_Grid_Workspace(core), mixing_v, atomic, vna, "nostdout",
                                     MD_iter,
                                     LSCF_iter-SCF_iter_shift,
                                     SCF_iter-SCF_iter_shift,
@@ -1154,13 +1155,13 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       else{
 
 	if (Solver!=4 && ESM_switch==0){
-	  step[OPENMX_TIME_POISSON] += Poisson(1,grid->potential_real,grid->potential_imag);
+	  step[OPENMX_TIME_POISSON] += Poisson(memory_log, 1,grid->potential_real,grid->potential_imag);
 	}
         else if (Solver!=4 && ESM_switch!=0){
-	  step[OPENMX_TIME_POISSON] += Poisson_ESM(1,grid->potential_real,grid->potential_imag); /* added by Ohwaki */
+	  step[OPENMX_TIME_POISSON] += Poisson_ESM(memory_log, 1,grid->potential_real,grid->potential_imag); /* added by Ohwaki */
 	}
 	else if (Solver==4){
-	  step[OPENMX_TIME_POISSON] += TRAN_Poisson(grid->potential_real,grid->potential_imag,SCF_iter,TRAN_SCF_Iter_Band,SucceedReadingDMfile);
+	  step[OPENMX_TIME_POISSON] += TRAN_Poisson(memory_log, grid->potential_real,grid->potential_imag,SCF_iter,TRAN_SCF_Iter_Band,SucceedReadingDMfile);
 	}
 
 #if OPENMX_GPU_HIP
@@ -1173,7 +1174,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 	  }
 	}
 #endif
-	step[OPENMX_TIME_HAMILTONIAN] += Set_Hamiltonian(hamiltonian_state, OpenMX_Grid_Workspace(core), mixing_v, atomic, vna, "nostdout",
+	step[OPENMX_TIME_HAMILTONIAN] += Set_Hamiltonian(memory_log, hamiltonian_state, OpenMX_Grid_Workspace(core), mixing_v, atomic, vna, "nostdout",
                                   MD_iter,
                                   LSCF_iter-SCF_iter_shift,
                                   SCF_iter-SCF_iter_shift,
@@ -1194,7 +1195,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       }
 
       if (Cnt_switch==1 && Cnt_Now==1){
-        if (MD_iter==1) Initial_CntCoes2(H,OLP, local_basis);
+        if (MD_iter==1) Initial_CntCoes2(memory_log, H,OLP, local_basis);
 
 	Contract_Hamiltonian(H,CntH,OLP,CntOLP, local_basis);
         if (SO_switch==1) Contract_iHNL(iHNL,iCntHNL, local_basis);
@@ -1230,13 +1231,13 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       else                                                Cnt_kind = 0;
 
       if (Solver!=4 && ESM_switch==0){
-	step[OPENMX_TIME_POISSON] += Poisson(fft_charge_flag,grid->potential_real,grid->potential_imag);
+	step[OPENMX_TIME_POISSON] += Poisson(memory_log, fft_charge_flag,grid->potential_real,grid->potential_imag);
       }
       else if (Solver!=4 && ESM_switch!=0){
-        step[OPENMX_TIME_POISSON] += Poisson_ESM(fft_charge_flag,grid->potential_real,grid->potential_imag); /* added by Ohwaki */
+        step[OPENMX_TIME_POISSON] += Poisson_ESM(memory_log, fft_charge_flag,grid->potential_real,grid->potential_imag); /* added by Ohwaki */
       }
       else{
-	step[OPENMX_TIME_POISSON] += TRAN_Poisson(grid->potential_real,grid->potential_imag,SCF_iter,TRAN_SCF_Iter_Band,SucceedReadingDMfile);
+	step[OPENMX_TIME_POISSON] += TRAN_Poisson(memory_log, grid->potential_real,grid->potential_imag,SCF_iter,TRAN_SCF_Iter_Band,SucceedReadingDMfile);
       }
 
       /* construct matrix elements for LDA+U or Zeeman term, added by MJ */
@@ -1244,7 +1245,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
       if (xmcd_calc == 1) step[OPENMX_TIME_POISSON] += Set_XMCD_penalty(1,pre_spin_moment,SCF_iter, electronic); // S. An
 
-      step[OPENMX_TIME_HAMILTONIAN] += Set_Hamiltonian(hamiltonian_state, OpenMX_Grid_Workspace(core), mixing_v, atomic, vna, "stdout",
+      step[OPENMX_TIME_HAMILTONIAN] += Set_Hamiltonian(memory_log, hamiltonian_state, OpenMX_Grid_Workspace(core), mixing_v, atomic, vna, "stdout",
                                 MD_iter,
                                 LSCF_iter-SCF_iter_shift,
                                 SCF_iter-SCF_iter_shift,
@@ -1461,7 +1462,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 	  }
           else if (GB_switch==1){
             /* added by T. B. Prayitno and supervised by Prof. F. Ishii*/
-	    step[OPENMX_TIME_DIAGONALIZATION] += Band_DFT_NonCol_GB(chemical, energies, LSCF_iter,
+	    step[OPENMX_TIME_DIAGONALIZATION] += Band_DFT_NonCol_GB(memory_log, chemical, energies, LSCF_iter,
 					spiral,
 					SpinP_switch,H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1, electronic);
 	  }
@@ -1520,7 +1521,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       case 12:
 	if (SpinP_switch<=1){
 
-	  step[OPENMX_TIME_DIAGONALIZATION] += Cluster_DFT_Col_LNO(chemical,  "scf",LSCF_iter,SpinP_switch,
+	  step[OPENMX_TIME_DIAGONALIZATION] += Cluster_DFT_Col_LNO(memory_log, chemical,  "scf",LSCF_iter,SpinP_switch,
 					ws->n, ws->TNum_LNOs,
 					ws->ko_col,H,OLP[0],DM[0],EDM,
 					Eele0,Eele1,
@@ -1630,7 +1631,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 	  }
           else if (GB_switch==1){
             /* added by T. B. Prayitno and supervised by Prof. F. Ishii*/
-	    step[OPENMX_TIME_DIAGONALIZATION] += Band_DFT_NonCol_GB(chemical, energies, LSCF_iter,
+	    step[OPENMX_TIME_DIAGONALIZATION] += Band_DFT_NonCol_GB(memory_log, chemical, energies, LSCF_iter,
 					spiral,
 					SpinP_switch,CntH,iCntHNL,CntOLP[0],DM[0],EDM,Eele0,Eele1, electronic);
 	  }
@@ -2201,10 +2202,10 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 			  SCF_iter-SCF_iter_shift,
 			  SucceedReadingDMfile,grid,electronic);
 
-      step[OPENMX_TIME_DENSITY] += Set_Density_Grid(density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic, Cnt_kind,Calc_CntOrbital_ON,DM[0],Density_Grid_B, local_basis);
+      step[OPENMX_TIME_DENSITY] += Set_Density_Grid(memory_log, density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic, Cnt_kind,Calc_CntOrbital_ON,DM[0],Density_Grid_B, local_basis);
 
       if (Solver==4) {
-	TRAN_Add_Density_Lead(mpi_comm_level1,
+	TRAN_Add_Density_Lead(memory_log, mpi_comm_level1,
 			      SpinP_switch, Ngrid1, Ngrid2, Ngrid3,
 			      My_NumGridB_AB, Density_Grid_B);
       }
@@ -2220,18 +2221,18 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     else if (openmx_scf_mixes_density_grid(mix->method)) {
 
-      step[OPENMX_TIME_DENSITY] += Set_Density_Grid(density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic, Cnt_kind,Calc_CntOrbital_ON,DM[0],Density_Grid_B, local_basis);
+      step[OPENMX_TIME_DENSITY] += Set_Density_Grid(memory_log, density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic, Cnt_kind,Calc_CntOrbital_ON,DM[0],Density_Grid_B, local_basis);
 
       if (Solver==4) {
-	TRAN_Add_Density_Lead(mpi_comm_level1,
+	TRAN_Add_Density_Lead(memory_log, mpi_comm_level1,
 			      SpinP_switch, Ngrid1, Ngrid2, Ngrid3,
 			      My_NumGridB_AB, Density_Grid_B);
       }
 
-      step[OPENMX_TIME_FFT] += Transform_Mixing_Density(&grid->density,0,Solver==4 && TRAN_Poisson_flag2!=2);
+      step[OPENMX_TIME_FFT] += Transform_Mixing_Density(memory_log, &grid->density,0,Solver==4 && TRAN_Poisson_flag2!=2);
 
       if (SCF_iter==1){
-	if (Solver!=4 || TRAN_Poisson_flag2==2)  step[OPENMX_TIME_FFT] += FFT_Density(3,grid->atomic_real,grid->atomic_imag);
+	if (Solver!=4 || TRAN_Poisson_flag2==2)  step[OPENMX_TIME_FFT] += FFT_Density(memory_log, 3,grid->atomic_real,grid->atomic_imag);
 	else                                     step[OPENMX_TIME_FFT] += FFT2D_Density(3,grid->atomic_real,grid->atomic_imag);
       }
 
@@ -2253,10 +2254,10 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     else if (mix->method==OPENMX_SCF_MIX_DIIS_H || mix->method==OPENMX_SCF_MIX_DIIS_V){
 
-      step[OPENMX_TIME_DENSITY] += Set_Density_Grid(density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic,  Cnt_kind,Calc_CntOrbital_ON,DM[0],Density_Grid_B , local_basis);
+      step[OPENMX_TIME_DENSITY] += Set_Density_Grid(memory_log, density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic,  Cnt_kind,Calc_CntOrbital_ON,DM[0],Density_Grid_B , local_basis);
 
       if (Solver==4) {
-	TRAN_Add_Density_Lead(mpi_comm_level1,
+	TRAN_Add_Density_Lead(memory_log, mpi_comm_level1,
 			      SpinP_switch, Ngrid1, Ngrid2, Ngrid3,
 			      My_NumGridB_AB, Density_Grid_B);
       }
@@ -2611,8 +2612,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     if (SpinP_switch<=1){
 
-      Allocate_Free_Cluster_Col_LNO(ws, 2, electronic);
-      Allocate_Free_Cluster_Col(ws, 1, electronic);
+      Allocate_Free_Cluster_Col_LNO(memory_log, ws, 2, electronic);
+      Allocate_Free_Cluster_Col(memory_log, ws, 1, electronic);
 
       step[OPENMX_TIME_DIAGONALIZATION] += Cluster_DFT_Col(solver_states.cluster_col, atomic, "scf",1,SpinP_switch,
 			       ws->ko_col,H,OLP[0],DM[0],EDM,
@@ -2679,7 +2680,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     if ( (Solver==2 || Solver==3) && SpinP_switch<=1){
 
-      step[OPENMX_TIME_DIAGONALIZATION] += Electric_Polarization_BandCol(LSCF_iter,
+      step[OPENMX_TIME_DIAGONALIZATION] += Electric_Polarization_BandCol(memory_log, LSCF_iter,
 					     Kspace_grid1,Kspace_grid2,Kspace_grid3,
 					     SpinP_switch,H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1,
 					     ws->MP,ws->order_GA,ws->ko,ws->koS,ws->EIGEN_Band,
@@ -2707,7 +2708,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     else if ( (Solver==2 || Solver==3) && SpinP_switch==3){
 
-      step[OPENMX_TIME_DIAGONALIZATION] += Electric_Polarization_BandNonCol(LSCF_iter,
+      step[OPENMX_TIME_DIAGONALIZATION] += Electric_Polarization_BandNonCol(memory_log, LSCF_iter,
 						Kspace_grid1,Kspace_grid2,Kspace_grid3,
 						SpinP_switch,H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1,
 						ws->MP,ws->order_GA,ws->ko_noncol,ws->koS,ws->EIGEN_Band,
@@ -2807,7 +2808,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
       /* calculation of CWFs */
 
-      step[OPENMX_TIME_DIAGONALIZATION] += Cluster_DFT_Col_CWF(grids, cwf_values, chemical,  LSCF_iter,SpinP_switch,
+      step[OPENMX_TIME_DIAGONALIZATION] += Cluster_DFT_Col_CWF(memory_log, grids, cwf_values, chemical,  LSCF_iter,SpinP_switch,
 				    ws->ko_col,H,OLP[0],DM[0],EDM,
 				    Eele0,Eele1,
 				    ws->myworld1,ws->NPROCS_ID1,ws->Comm_World1,ws->NPROCS_WD1,
@@ -2858,7 +2859,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
       /* calculation of CWFs */
 
-      step[OPENMX_TIME_DIAGONALIZATION] += Band_DFT_Col_CWF(grids, cwf_values, chemical,  LSCF_iter,
+      step[OPENMX_TIME_DIAGONALIZATION] += Band_DFT_Col_CWF(memory_log, grids, cwf_values, chemical,  LSCF_iter,
                                  CWF_Kgrid1,CWF_Kgrid2,CWF_Kgrid3,
 				 SpinP_switch,H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1,
 				 ws->MP,ws->order_GA,ws->ko,ws->koS,ws->EIGEN_Band,
@@ -2910,7 +2911,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
       /* calculation of CWFs */
 
-      step[OPENMX_TIME_DIAGONALIZATION] += Cluster_DFT_NonCol_CWF(grids, cwf_values, chemical,  LSCF_iter,SpinP_switch,
+      step[OPENMX_TIME_DIAGONALIZATION] += Cluster_DFT_NonCol_CWF(memory_log, grids, cwf_values, chemical,  LSCF_iter,SpinP_switch,
 				       ws->ko_noncol,H,iHNL,OLP[0],DM[0],EDM,
 				       Eele0,Eele1,
 				       ws->MP,ws->is2,ws->ie2,
@@ -2961,7 +2962,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
       /* calculation of CWFs */
 
-      step[OPENMX_TIME_DIAGONALIZATION] += Band_DFT_NonCol_CWF(grids, cwf_values, chemical,  LSCF_iter,
+      step[OPENMX_TIME_DIAGONALIZATION] += Band_DFT_NonCol_CWF(memory_log, grids, cwf_values, chemical,  LSCF_iter,
 				    Kspace_grid1,Kspace_grid2,Kspace_grid3,
 				    SpinP_switch,H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1,
 				    ws->MP,ws->order_GA,ws->ko_noncol,ws->koS,ws->EIGEN_Band,
@@ -3138,7 +3139,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   if ( Band_disp_switch==1 && Band_Nkpath>0 && LNO_flag==1 ){
 
       LNO("scf",SCF_iter,OLP[0],H,DM[0], local_basis);
-      Band_DFT_kpath_LNO(chemical,  Band_Nkpath, Band_N_perpath,
+      Band_DFT_kpath_LNO(memory_log, chemical,  Band_Nkpath, Band_N_perpath,
                           Band_kpath, Band_kname,
                           SpinP_switch,H,iHNL,OLP[0], local_basis);
   }
@@ -3148,13 +3149,13 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   if ( Band_disp_switch==1 && Band_Nkpath>0 ){
     if (Cnt_switch==0){
 
-      Band_DFT_kpath(chemical,  Band_Nkpath, Band_N_perpath,
+      Band_DFT_kpath(memory_log, chemical,  Band_Nkpath, Band_N_perpath,
                       Band_kpath, Band_kname,
                       SpinP_switch,H,iHNL,OLP[0],exact_exchange);
     }
     else {
 
-      Band_DFT_kpath(chemical,  Band_Nkpath, Band_N_perpath,
+      Band_DFT_kpath(memory_log, chemical,  Band_Nkpath, Band_N_perpath,
                       Band_kpath, Band_kname,
                       SpinP_switch,CntH,iCntHNL,CntOLP[0],NULL);
     }
@@ -3290,7 +3291,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   }
 
   if (Cnt_switch==1 && Cnt_Now==1) step[OPENMX_TIME_ORBITALS] += Set_Orbitals_Grid(hamiltonian_state, orbital_state, density_state, atomic, 1, local_basis);
-  if (Solver!=12) step[OPENMX_TIME_DENSITY] += Set_Density_Grid(density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic, 1, 0, DM[0], Density_Grid_B, local_basis);
+  if (Solver!=12) step[OPENMX_TIME_DENSITY] += Set_Density_Grid(memory_log, density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic, 1, 0, DM[0], Density_Grid_B, local_basis);
 
 #if !OPENMX_GPU_HIP
   /* the final density may have rebuilt the on-the-fly tables and the
@@ -3300,7 +3301,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   Set_Density_Grid_GPU_EndCycle(density_state);
 #endif
   if (Solver==4) {
-    TRAN_Add_Density_Lead(mpi_comm_level1,
+    TRAN_Add_Density_Lead(memory_log, mpi_comm_level1,
 			  SpinP_switch, Ngrid1, Ngrid2, Ngrid3,
                           My_NumGridB_AB, Density_Grid_B);
   }
@@ -3310,7 +3311,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
   if (openmx_scf_mixes_density_grid(mix->method)) {
 
-    step[OPENMX_TIME_FFT] += Transform_Mixing_Density(&grid->density,0,Solver==4 && TRAN_Poisson_flag2!=2);
+    step[OPENMX_TIME_FFT] += Transform_Mixing_Density(memory_log, &grid->density,0,Solver==4 && TRAN_Poisson_flag2!=2);
 
     step[OPENMX_TIME_MIXING] += Mixing_DM(mixing_history, energies, mixing_dm, mixing_rhok, 1,
                        LSCF_iter-SCF_iter_shift,
@@ -3398,7 +3399,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
                                            scf_stress_flag ? exx_strain : NULL);
     dtime(&exx_end);
     step[OPENMX_TIME_FORCE] += exx_end - exx_begin;
-    step[OPENMX_TIME_FORCE] += Force(hamiltonian_state, density_state, atomic, vna,reciprocal, H0,DS_NL,OLP,DM[0],EDM, electronic, local_basis,
+    step[OPENMX_TIME_FORCE] += Force(memory_log, hamiltonian_state, density_state, atomic, vna,reciprocal, H0,DS_NL,OLP,DM[0],EDM, electronic, local_basis,
                    exx_gradient);
   }
 
@@ -3644,7 +3645,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
             if (SpinP_switch<=1){
 
-              Cluster_DFT_Col_DMmu(chemical, "scf",LSCF_iter,SpinP_switch,
+              Cluster_DFT_Col_DMmu(memory_log, chemical, "scf",LSCF_iter,SpinP_switch,
                            ws->ko_col,H,OLP[0],DMmu,
                            ws->myworld1,ws->NPROCS_ID1,ws->Comm_World1,ws->NPROCS_WD1,
                            ws->Comm_World_StartID1,ws->MPI_CommWD1,ws->MP,ws->is2,ws->ie2,
@@ -3655,7 +3656,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
             else if (SpinP_switch==3){
 
-              Cluster_DFT_NonCol_DMmu(chemical, "scf",LSCF_iter,SpinP_switch,
+              Cluster_DFT_NonCol_DMmu(memory_log, chemical, "scf",LSCF_iter,SpinP_switch,
                               ws->ko_noncol,H,iHNL,OLP[0],DMmu,iDMmu,
                               ws->MP,ws->is2,ws->ie2,
                               ws->Ss_Re,ws->Cs_Re,
@@ -3672,7 +3673,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
               //Band_DFT_Col_DM( Dos_Kgrid[0], Dos_Kgrid[1], Dos_Kgrid[2],
               //         SpinP_switch, H, iHNL, OLP[0] );
               //
-              Band_DFT_Col_DMmu(chemical, LSCF_iter,
+              Band_DFT_Col_DMmu(memory_log, chemical, LSCF_iter,
 				Kspace_grid1,Kspace_grid2,Kspace_grid3,
 				SpinP_switch,H,iHNL,OLP[0],DMmu,
 				ws->MP,ws->order_GA,ws->ko,ws->koS,ws->EIGEN_Band,
@@ -3698,7 +3699,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 				ws->MPI_CommWD2);
             }
             else{
-	      Band_DFT_NonCol_DMmu(chemical, LSCF_iter,
+	      Band_DFT_NonCol_DMmu(memory_log, chemical, LSCF_iter,
 				   Kspace_grid1,Kspace_grid2,Kspace_grid3,
 				   SpinP_switch,H,iHNL,OLP[0],DMmu,iDMmu,
 				   ws->MP,ws->order_GA,ws->ko_noncol,ws->koS,ws->EIGEN_Band,
@@ -3747,7 +3748,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
           case 2:
             if (SpinP_switch<=1){
-              Cluster_DFT_Col_DMmu(chemical, "scf",LSCF_iter,SpinP_switch,
+              Cluster_DFT_Col_DMmu(memory_log, chemical, "scf",LSCF_iter,SpinP_switch,
                            ws->ko_col,CntH,CntOLP[0],DMmu,
                            ws->myworld1,ws->NPROCS_ID1,ws->Comm_World1,ws->NPROCS_WD1,
                            ws->Comm_World_StartID1,ws->MPI_CommWD1,ws->MP,ws->is2,ws->ie2,
@@ -3761,7 +3762,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
           case 3:
             if (SpinP_switch<=1){
-              Band_DFT_Col_DMmu(chemical, LSCF_iter,
+              Band_DFT_Col_DMmu(memory_log, chemical, LSCF_iter,
                               Kspace_grid1,Kspace_grid2,Kspace_grid3,
                               SpinP_switch,CntH,iCntHNL,CntOLP[0],DMmu,
                               ws->MP,ws->order_GA,ws->ko,ws->koS,ws->EIGEN_Band,
@@ -3787,7 +3788,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
                               ws->MPI_CommWD2);
             }
             else{
-	      Band_DFT_NonCol_DMmu(chemical, LSCF_iter,
+	      Band_DFT_NonCol_DMmu(memory_log, chemical, LSCF_iter,
 				   Kspace_grid1,Kspace_grid2,Kspace_grid3,
 				   SpinP_switch,CntH,iCntHNL,CntOLP[0],DMmu,iDMmu,
 				   ws->MP,ws->order_GA,ws->ko_noncol,ws->koS,ws->EIGEN_Band,
@@ -3891,17 +3892,17 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
   Last1:
 
-  if      (Solver==2 && SpinP_switch<=1)  Allocate_Free_Cluster_Col(ws, 2, electronic);
-  else if (Solver==2 && SpinP_switch==3)  Allocate_Free_Cluster_NonCol(ws, 2, electronic);
-  else if (Solver==3 && SpinP_switch<=1)  Allocate_Free_Band_Col(ws, 2, electronic);
+  if      (Solver==2 && SpinP_switch<=1)  Allocate_Free_Cluster_Col(memory_log, ws, 2, electronic);
+  else if (Solver==2 && SpinP_switch==3)  Allocate_Free_Cluster_NonCol(memory_log, ws, 2, electronic);
+  else if (Solver==3 && SpinP_switch<=1)  Allocate_Free_Band_Col(memory_log, ws, 2, electronic);
   else if (Solver==3 && SpinP_switch==3)  Allocate_Free_Band_NonCol(ws, 2, core, electronic);
-  else if (Solver==4 && SpinP_switch==3)  Allocate_Free_NEGF_NonCol(ws, 2);
+  else if (Solver==4 && SpinP_switch==3)  Allocate_Free_NEGF_NonCol(memory_log, ws, 2);
   else if (Solver==11){
     Divide_Conquer_LNO(solver_states.dclno,  "free",MD_iter,LSCF_iter,SucceedReadingDMfile,
 		         H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1 , electronic, local_basis);
   }
-  else if (Solver==12 && SpinP_switch<=1) Allocate_Free_Cluster_Col(ws, 2, electronic);
-  else if (Solver==12 && SpinP_switch==3) Allocate_Free_Cluster_NonCol(ws, 2, electronic);
+  else if (Solver==12 && SpinP_switch<=1) Allocate_Free_Cluster_Col(memory_log, ws, 2, electronic);
+  else if (Solver==12 && SpinP_switch==3) Allocate_Free_Cluster_NonCol(memory_log, ws, 2, electronic);
 
   /*********************************************************
                      XANES calculation
@@ -3916,7 +3917,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     /* allocation of arrays */
 
-    Allocate_Free_Cluster_Col(ws, 1, electronic);
+    Allocate_Free_Cluster_Col(memory_log, ws, 1, electronic);
 
     /* call Cluster_DFT_Col */
 
@@ -3930,7 +3931,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     /* freeing of arrays */
 
-    Allocate_Free_Cluster_Col(ws, 2, electronic);
+    Allocate_Free_Cluster_Col(memory_log, ws, 2, electronic);
   }
 
   else if ( (xanes_gs_fileout==1 || xanes_calc==1) && SpinP_switch==3 ){
@@ -3942,7 +3943,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     /* allocation of arrays */
 
-    Allocate_Free_Cluster_NonCol(ws, 1, electronic);
+    Allocate_Free_Cluster_NonCol(memory_log, ws, 1, electronic);
 
     /* call Cluster_DFT_NonCol */
 
@@ -3957,7 +3958,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     /* freeing of arrays */
 
-    Allocate_Free_Cluster_NonCol(ws, 2, electronic);
+    Allocate_Free_Cluster_NonCol(memory_log, ws, 2, electronic);
   }
 
   /*********************************************************
@@ -4228,11 +4229,10 @@ static int Calc_optical_conductivities_dielectric_functions(
   return 1;
 }
 
-static void Allocate_Free_Band_Col(DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic)
+static void Allocate_Free_Band_Col(OpenMXMemoryLog *memory_log, DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic)
 {
   double *****H=electronic->H;
 
-  static int firsttime=1;
   int ZERO=0, ONE=1,info,myid0,numprocs0,myid1,numprocs1,myid2,numprocs2;;
   int spinmax,i,j,k,ii,ij,ik,nblk_m,nblk_m2,wanA,spin,size_EVec1_Cx=0;
   int size_EVec1_guiding=0;
@@ -4459,42 +4459,41 @@ static void Allocate_Free_Band_Col(DFTSolverWorkspace *ws, int todo_flag, const 
 
     /* PrintMemory */
 
-    if (firsttime && memoryusage_fileout) {
-      PrintMemory("Allocate_Free_Band_Col: is2",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_Col: ie2",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_Col: MP",sizeof(int)*List_YOUSO[1],NULL);
-      PrintMemory("Allocate_Free_Band_Col: order_GA",sizeof(int)*(List_YOUSO[1]+1),NULL);
-      PrintMemory("Allocate_Free_Band_Col: My_NZeros",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_Col: SP_NZeros",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_Col: SP_Atoms",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_Col: ko",sizeof(double)*(ws->n+1),NULL);
-      PrintMemory("Allocate_Free_Band_Col: koS",sizeof(double)*(ws->n+1),NULL);
-      PrintMemory("Allocate_Free_Band_Col: H1",sizeof(double)*ws->size_H1,NULL);
-      PrintMemory("Allocate_Free_Band_Col: S1",sizeof(double)*ws->size_H1,NULL);
-      PrintMemory("Allocate_Free_Band_Col: CDM1",sizeof(double)*ws->size_H1,NULL);
-      PrintMemory("Allocate_Free_Band_Col: EDM1",sizeof(double)*ws->size_H1,NULL);
-      PrintMemory("Allocate_Free_Band_Col: ko_op",sizeof(double)*Kspace_grid1*Kspace_grid2*Kspace_grid3,NULL);
-      PrintMemory("Allocate_Free_Band_Col: T_KGrids1",sizeof(double)*ws->band_capacity,NULL);
-      PrintMemory("Allocate_Free_Band_Col: T_KGrids2",sizeof(double)*ws->band_capacity,NULL);
-      PrintMemory("Allocate_Free_Band_Col: T_KGrids3",sizeof(double)*ws->band_capacity,NULL);
-      PrintMemory("Allocate_Free_Band_Col: T_k_ID",sizeof(int)*2*ws->band_capacity,NULL);
-      PrintMemory("Allocate_Free_Band_Col: EIGEN_Band",sizeof(double)*spinmax*ws->band_capacity*(ws->n+1),NULL);
-      PrintMemory("Allocate_Free_Band_Col: NPROCS_ID1",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_Col: Comm_World1",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_Col: NPROCS_WD1",sizeof(int)*ws->Num_Comm_World1,NULL);
-      PrintMemory("Allocate_Free_Band_Col: Comm_World_StartID1",sizeof(int)*ws->Num_Comm_World1,NULL);
-      PrintMemory("Allocate_Free_Band_Col: MPI_CommWD1",sizeof(MPI_Comm)*ws->Num_Comm_World1,NULL);
-      PrintMemory("Allocate_Free_Band_Col: NPROCS_ID2",sizeof(int)*numprocs1,NULL);
-      PrintMemory("Allocate_Free_Band_Col: Comm_World2",sizeof(int)*numprocs1,NULL);
-      PrintMemory("Allocate_Free_Band_Col: NPROCS_WD2",sizeof(int)*ws->Num_Comm_World2,NULL);
-      PrintMemory("Allocate_Free_Band_Col: Comm_World_StartID2",sizeof(int)*ws->Num_Comm_World2,NULL);
-      PrintMemory("Allocate_Free_Band_Col: MPI_CommWD2",sizeof(MPI_Comm)*ws->Num_Comm_World2,NULL);
-      PrintMemory("Allocate_Free_Band_Col: EVec1_Cx",sizeof(dcomplex)*size_EVec1_Cx,NULL);
-      PrintMemory("Allocate_Free_Band_Col: Ss_Cx",sizeof(dcomplex)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Band_Col: Hs_Cx",sizeof(dcomplex)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Band_Col: Cs_Cx",sizeof(dcomplex)*na_rows_max*na_cols_max,NULL);
+    if (openmx_memory_first(memory_log, __func__)) {
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: is2",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: ie2",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: MP",sizeof(int)*List_YOUSO[1]);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: order_GA",sizeof(int)*(List_YOUSO[1]+1));
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: My_NZeros",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: SP_NZeros",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: SP_Atoms",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: ko",sizeof(double)*(ws->n+1));
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: koS",sizeof(double)*(ws->n+1));
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: H1",sizeof(double)*ws->size_H1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: S1",sizeof(double)*ws->size_H1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: CDM1",sizeof(double)*ws->size_H1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: EDM1",sizeof(double)*ws->size_H1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: ko_op",sizeof(double)*Kspace_grid1*Kspace_grid2*Kspace_grid3);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: T_KGrids1",sizeof(double)*ws->band_capacity);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: T_KGrids2",sizeof(double)*ws->band_capacity);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: T_KGrids3",sizeof(double)*ws->band_capacity);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: T_k_ID",sizeof(int)*2*ws->band_capacity);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: EIGEN_Band",sizeof(double)*spinmax*ws->band_capacity*(ws->n+1));
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: NPROCS_ID1",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: Comm_World1",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: NPROCS_WD1",sizeof(int)*ws->Num_Comm_World1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: Comm_World_StartID1",sizeof(int)*ws->Num_Comm_World1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: MPI_CommWD1",sizeof(MPI_Comm)*ws->Num_Comm_World1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: NPROCS_ID2",sizeof(int)*numprocs1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: Comm_World2",sizeof(int)*numprocs1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: NPROCS_WD2",sizeof(int)*ws->Num_Comm_World2);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: Comm_World_StartID2",sizeof(int)*ws->Num_Comm_World2);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: MPI_CommWD2",sizeof(MPI_Comm)*ws->Num_Comm_World2);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: EVec1_Cx",sizeof(dcomplex)*size_EVec1_Cx);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: Ss_Cx",sizeof(dcomplex)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: Hs_Cx",sizeof(dcomplex)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_Col: Cs_Cx",sizeof(dcomplex)*na_rows_max*na_cols_max);
     }
-    firsttime = 0;
 
   } /* end of if (todo_flag==1) */
 
@@ -4604,10 +4603,10 @@ static void Allocate_Free_Band_Col(DFTSolverWorkspace *ws, int todo_flag, const 
 static OpenMXSpinSpiralOverlap *Allocate_Free_Band_NonCol(DFTSolverWorkspace *ws, int todo_flag, OpenMXCoreContext *core,
                                                        const OpenMXElectronicViews *electronic)
 {
+  OpenMXMemoryLog *memory_log = openmx_core_memory_log(core);
   double *****H=electronic->H;
   OpenMXSpinSpiralOverlap *spiral=NULL;
 
-  static int firsttime=1;
   int ZERO=0, ONE=1,info,myid0,numprocs0,myid1,numprocs1,myid2,numprocs2;;
   int spinmax,i,j,k,nblk_m,nblk_m2,wanA,spin,size_EVec1_Cx=0;
   double tmp,tmp1;
@@ -4859,47 +4858,46 @@ static OpenMXSpinSpiralOverlap *Allocate_Free_Band_NonCol(DFTSolverWorkspace *ws
 
     /* PrintMemory */
 
-    if (firsttime && memoryusage_fileout) {
-      PrintMemory("Allocate_Free_Band_NonCol: is2",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: ie2",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: MP",sizeof(int)*List_YOUSO[1],NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: order_GA",sizeof(int)*(List_YOUSO[1]+1),NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: My_NZeros",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: SP_NZeros",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: SP_Atoms",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: ko",sizeof(double)*(ws->n+1),NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: koS",sizeof(double)*(ws->n+1),NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: ko_noncol",sizeof(double)*(ws->n2+1),NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: H1",sizeof(double)*ws->size_H1,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: S1",sizeof(double)*ws->size_H1,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: ko_op",sizeof(double)*Kspace_grid1*Kspace_grid2*Kspace_grid3,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: T_KGrids1",sizeof(double)*ws->band_capacity,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: T_KGrids2",sizeof(double)*ws->band_capacity,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: T_KGrids3",sizeof(double)*ws->band_capacity,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: T_k_ID",sizeof(int)*2*ws->band_capacity,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: EIGEN_Band",sizeof(double)*spinmax*ws->band_capacity*(ws->n2+1),NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: NPROCS_ID1",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Comm_World1",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: NPROCS_WD1",sizeof(int)*ws->Num_Comm_World1,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Comm_World_StartID1",sizeof(int)*ws->Num_Comm_World1,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: MPI_CommWD1",sizeof(MPI_Comm)*ws->Num_Comm_World1,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: NPROCS_ID2",sizeof(int)*numprocs1,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Comm_World2",sizeof(int)*numprocs1,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: NPROCS_WD2",sizeof(int)*ws->Num_Comm_World2,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Comm_World_StartID2",sizeof(int)*ws->Num_Comm_World2,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: MPI_CommWD2",sizeof(MPI_Comm)*ws->Num_Comm_World2,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: EVec1_Cx",sizeof(dcomplex)*size_EVec1_Cx,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Ss_Cx",sizeof(dcomplex)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Hs_Cx",sizeof(dcomplex)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Cs_Cx",sizeof(dcomplex)*na_rows_max*na_cols_max,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Hs11_Cx",sizeof(dcomplex)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Hs12_Cx",sizeof(dcomplex)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Hs22_Cx",sizeof(dcomplex)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Hs2_Cx",sizeof(dcomplex)*na_rows2*na_cols2,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Ss2_Cx",sizeof(dcomplex)*na_rows2*na_cols2,NULL);
-      PrintMemory("Allocate_Free_Band_NonCol: Cs2_Cx",sizeof(dcomplex)*na_rows_max2*na_cols_max2,NULL);
+    if (openmx_memory_first(memory_log, __func__)) {
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: is2",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: ie2",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: MP",sizeof(int)*List_YOUSO[1]);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: order_GA",sizeof(int)*(List_YOUSO[1]+1));
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: My_NZeros",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: SP_NZeros",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: SP_Atoms",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: ko",sizeof(double)*(ws->n+1));
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: koS",sizeof(double)*(ws->n+1));
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: ko_noncol",sizeof(double)*(ws->n2+1));
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: H1",sizeof(double)*ws->size_H1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: S1",sizeof(double)*ws->size_H1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: ko_op",sizeof(double)*Kspace_grid1*Kspace_grid2*Kspace_grid3);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: T_KGrids1",sizeof(double)*ws->band_capacity);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: T_KGrids2",sizeof(double)*ws->band_capacity);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: T_KGrids3",sizeof(double)*ws->band_capacity);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: T_k_ID",sizeof(int)*2*ws->band_capacity);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: EIGEN_Band",sizeof(double)*spinmax*ws->band_capacity*(ws->n2+1));
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: NPROCS_ID1",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Comm_World1",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: NPROCS_WD1",sizeof(int)*ws->Num_Comm_World1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Comm_World_StartID1",sizeof(int)*ws->Num_Comm_World1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: MPI_CommWD1",sizeof(MPI_Comm)*ws->Num_Comm_World1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: NPROCS_ID2",sizeof(int)*numprocs1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Comm_World2",sizeof(int)*numprocs1);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: NPROCS_WD2",sizeof(int)*ws->Num_Comm_World2);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Comm_World_StartID2",sizeof(int)*ws->Num_Comm_World2);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: MPI_CommWD2",sizeof(MPI_Comm)*ws->Num_Comm_World2);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: EVec1_Cx",sizeof(dcomplex)*size_EVec1_Cx);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Ss_Cx",sizeof(dcomplex)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Hs_Cx",sizeof(dcomplex)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Cs_Cx",sizeof(dcomplex)*na_rows_max*na_cols_max);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Hs11_Cx",sizeof(dcomplex)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Hs12_Cx",sizeof(dcomplex)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Hs22_Cx",sizeof(dcomplex)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Hs2_Cx",sizeof(dcomplex)*na_rows2*na_cols2);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Ss2_Cx",sizeof(dcomplex)*na_rows2*na_cols2);
+      openmx_memory_record(memory_log, "Allocate_Free_Band_NonCol: Cs2_Cx",sizeof(dcomplex)*na_rows_max2*na_cols_max2);
     }
-    firsttime = 0;
 
   } /* if (todo_flag==1) */
 
@@ -5015,11 +5013,10 @@ static OpenMXSpinSpiralOverlap *Allocate_Free_Band_NonCol(DFTSolverWorkspace *ws
   return spiral;
 }
 
-static void Allocate_Free_Cluster_Col(DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic)
+static void Allocate_Free_Cluster_Col(OpenMXMemoryLog *memory_log, DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic)
 {
   double *****H=electronic->H;
 
-  static int firsttime=1;
   int ZERO=0, ONE=1,info,myid0,numprocs0,myid1,numprocs1;
   int i,j,k,nblk_m,nblk_m2,wanA,spin,size_EVec1=0;
   double tmp,tmp1;
@@ -5150,34 +5147,33 @@ static void Allocate_Free_Cluster_Col(DFTSolverWorkspace *ws, int todo_flag, con
 
     /* PrintMemory */
 
-    if (firsttime && memoryusage_fileout) {
-      PrintMemory("Allocate_Free_Cluster_Col: MP",sizeof(int)*List_YOUSO[1],NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: order_GA",sizeof(int)*(List_YOUSO[1]+1),NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: My_NZeros",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: SP_NZeros",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: SP_Atoms",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: CDM1",sizeof(double)*ws->size_H1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: Work1",sizeof(double)*ws->size_H1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: EDM1",sizeof(double)*ws->size_H1,NULL);
+    if (openmx_memory_first(memory_log, __func__)) {
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: MP",sizeof(int)*List_YOUSO[1]);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: order_GA",sizeof(int)*(List_YOUSO[1]+1));
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: My_NZeros",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: SP_NZeros",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: SP_Atoms",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: CDM1",sizeof(double)*ws->size_H1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: Work1",sizeof(double)*ws->size_H1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: EDM1",sizeof(double)*ws->size_H1);
       if (cal_partial_charge){
-      PrintMemory("Allocate_Free_Cluster_Col: PDM1",sizeof(double)*ws->size_H1,NULL);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: PDM1",sizeof(double)*ws->size_H1);
       }
 
-      PrintMemory("Allocate_Free_Cluster_Col: ko_col",sizeof(double)*List_YOUSO[23]*(ws->n+2),NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: NPROCS_ID1",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: Comm_World1",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: NPROCS_WD1",sizeof(int)*ws->Num_Comm_World1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: Comm_World_StartID1",sizeof(int)*ws->Num_Comm_World1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: MPI_CommWD1",sizeof(MPI_Comm)*ws->Num_Comm_World1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: EVec1_Re",sizeof(dcomplex)*size_EVec1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: is2",sizeof(int)*numprocs1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: ie2",sizeof(int)*numprocs1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: Ss_Re",sizeof(double)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: Hs_Re",sizeof(double)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: Cs_Re",sizeof(double)*na_rows_max*na_cols_max,NULL);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: ko_col",sizeof(double)*List_YOUSO[23]*(ws->n+2));
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: NPROCS_ID1",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: Comm_World1",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: NPROCS_WD1",sizeof(int)*ws->Num_Comm_World1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: Comm_World_StartID1",sizeof(int)*ws->Num_Comm_World1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: MPI_CommWD1",sizeof(MPI_Comm)*ws->Num_Comm_World1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: EVec1_Re",sizeof(dcomplex)*size_EVec1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: is2",sizeof(int)*numprocs1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: ie2",sizeof(int)*numprocs1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: Ss_Re",sizeof(double)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: Hs_Re",sizeof(double)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: Cs_Re",sizeof(double)*na_rows_max*na_cols_max);
     }
 
-    firsttime = 0;
 
   } /* end of if (todo_flag==1) */
 
@@ -5242,11 +5238,10 @@ static void Allocate_Free_Cluster_Col(DFTSolverWorkspace *ws, int todo_flag, con
   }
 }
 
-static void Allocate_Free_Cluster_NonCol(DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic)
+static void Allocate_Free_Cluster_NonCol(OpenMXMemoryLog *memory_log, DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic)
 {
   double *****H=electronic->H;
 
-  static int firsttime=1;
   int ZERO=0, ONE=1,info,size_EVec1=0;
   int i,j,k,nblk_m,nblk_m2,wanA,myid0,numprocs0,numprocs1;
   double tmp,tmp1;
@@ -5384,31 +5379,30 @@ static void Allocate_Free_Cluster_NonCol(DFTSolverWorkspace *ws, int todo_flag, 
 
     /* PrintMemory */
 
-    if (firsttime && memoryusage_fileout) {
-      PrintMemory("Allocate_Free_Cluster_Col: is2",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: ie2",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: MP",sizeof(int)*List_YOUSO[1],NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: order_GA",sizeof(int)*(List_YOUSO[1]+1),NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: My_NZeros",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: SP_NZeros",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: SP_Atoms",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: ko_col",sizeof(double)*(ws->n+1)*2,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: CDM1",sizeof(double)*ws->size_H1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: Work1",sizeof(double)*ws->size_H1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: EVec1_NonCol",sizeof(dcomplex)*size_EVec1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: Ss_Re",sizeof(double)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: rHs11_Re",sizeof(double)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: rHs12_Re",sizeof(double)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: rHs22_Re",sizeof(double)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: iHs11_Re",sizeof(double)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: iHs12_Re",sizeof(double)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: iHs22_Re",sizeof(double)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: Cs_Re",sizeof(double)*na_rows_max*na_cols_max,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: Hs2_Cx",sizeof(double)*na_rows2*na_cols2,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: Ss2_Cx",sizeof(double)*na_rows2*na_cols2,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col: Cs2_Cx",sizeof(double)*na_rows_max2*na_cols_max2,NULL);
+    if (openmx_memory_first(memory_log, __func__)) {
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: is2",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: ie2",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: MP",sizeof(int)*List_YOUSO[1]);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: order_GA",sizeof(int)*(List_YOUSO[1]+1));
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: My_NZeros",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: SP_NZeros",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: SP_Atoms",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: ko_col",sizeof(double)*(ws->n+1)*2);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: CDM1",sizeof(double)*ws->size_H1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: Work1",sizeof(double)*ws->size_H1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: EVec1_NonCol",sizeof(dcomplex)*size_EVec1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: Ss_Re",sizeof(double)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: rHs11_Re",sizeof(double)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: rHs12_Re",sizeof(double)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: rHs22_Re",sizeof(double)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: iHs11_Re",sizeof(double)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: iHs12_Re",sizeof(double)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: iHs22_Re",sizeof(double)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: Cs_Re",sizeof(double)*na_rows_max*na_cols_max);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: Hs2_Cx",sizeof(double)*na_rows2*na_cols2);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: Ss2_Cx",sizeof(double)*na_rows2*na_cols2);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col: Cs2_Cx",sizeof(double)*na_rows_max2*na_cols_max2);
     }
-    firsttime = 0;
 
   } /* if (todo_flag==1) */
 
@@ -5461,11 +5455,10 @@ static void Allocate_Free_Cluster_NonCol(DFTSolverWorkspace *ws, int todo_flag, 
   }
 }
 
-static void Allocate_Free_Cluster_Col_LNO(DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic)
+static void Allocate_Free_Cluster_Col_LNO(OpenMXMemoryLog *memory_log, DFTSolverWorkspace *ws, int todo_flag, const OpenMXElectronicViews *electronic)
 {
   double *****H=electronic->H;
 
-  static int firsttime=1;
   int ZERO=0, ONE=1,info,myid0,numprocs0,myid1,numprocs1;
   int i,k,nblk_m,nblk_m2,wanA,spin,size_EVec1=0;
   double tmp,tmp1;
@@ -5610,34 +5603,33 @@ static void Allocate_Free_Cluster_Col_LNO(DFTSolverWorkspace *ws, int todo_flag,
 
     /* PrintMemory */
 
-    if (firsttime && memoryusage_fileout) {
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: MP",sizeof(int)*List_YOUSO[1],NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: order_GA",sizeof(int)*(List_YOUSO[1]+1),NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: My_NZeros",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: SP_NZeros",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: SP_Atoms",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: CDM1",sizeof(double)*ws->size_H1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: Work1",sizeof(double)*ws->size_H1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: EDM1",sizeof(double)*ws->size_H1,NULL);
+    if (openmx_memory_first(memory_log, __func__)) {
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: MP",sizeof(int)*List_YOUSO[1]);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: order_GA",sizeof(int)*(List_YOUSO[1]+1));
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: My_NZeros",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: SP_NZeros",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: SP_Atoms",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: CDM1",sizeof(double)*ws->size_H1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: Work1",sizeof(double)*ws->size_H1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: EDM1",sizeof(double)*ws->size_H1);
       if (cal_partial_charge){
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: PDM1",sizeof(double)*ws->size_H1,NULL);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: PDM1",sizeof(double)*ws->size_H1);
       }
 
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: ko_col",sizeof(double)*List_YOUSO[23]*(ws->n+2),NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: NPROCS_ID1",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: Comm_World1",sizeof(int)*numprocs0,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: NPROCS_WD1",sizeof(int)*ws->Num_Comm_World1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: Comm_World_StartID1",sizeof(int)*ws->Num_Comm_World1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: MPI_CommWD1",sizeof(MPI_Comm)*ws->Num_Comm_World1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: EVec1_Re",sizeof(dcomplex)*size_EVec1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: is2",sizeof(int)*numprocs1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: ie2",sizeof(int)*numprocs1,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: Ss_Re",sizeof(double)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: Hs_Re",sizeof(double)*na_rows*na_cols,NULL);
-      PrintMemory("Allocate_Free_Cluster_Col_LNO: Cs_Re",sizeof(double)*na_rows_max*na_cols_max,NULL);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: ko_col",sizeof(double)*List_YOUSO[23]*(ws->n+2));
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: NPROCS_ID1",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: Comm_World1",sizeof(int)*numprocs0);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: NPROCS_WD1",sizeof(int)*ws->Num_Comm_World1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: Comm_World_StartID1",sizeof(int)*ws->Num_Comm_World1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: MPI_CommWD1",sizeof(MPI_Comm)*ws->Num_Comm_World1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: EVec1_Re",sizeof(dcomplex)*size_EVec1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: is2",sizeof(int)*numprocs1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: ie2",sizeof(int)*numprocs1);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: Ss_Re",sizeof(double)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: Hs_Re",sizeof(double)*na_rows*na_cols);
+      openmx_memory_record(memory_log, "Allocate_Free_Cluster_Col_LNO: Cs_Re",sizeof(double)*na_rows_max*na_cols_max);
     }
 
-    firsttime = 0;
 
   } /* end of if (todo_flag==1) */
 
@@ -5705,9 +5697,8 @@ static void Allocate_Free_Cluster_Col_LNO(DFTSolverWorkspace *ws, int todo_flag,
   }
 }
 
-static void Allocate_Free_NEGF_NonCol(DFTSolverWorkspace *ws, int todo_flag)
+static void Allocate_Free_NEGF_NonCol(OpenMXMemoryLog *memory_log, DFTSolverWorkspace *ws, int todo_flag)
 {
-  static int firsttime=1;
   int i,wanA;
 
   MPI_Barrier(mpi_comm_level1);
@@ -5733,11 +5724,10 @@ static void Allocate_Free_NEGF_NonCol(DFTSolverWorkspace *ws, int todo_flag)
 
     /* PrintMemory */
 
-    if (firsttime && memoryusage_fileout) {
-      PrintMemory("Allocate_Free_NEGF_NonCol: koS",sizeof(double)*(ws->n+1),NULL);
-      PrintMemory("Allocate_Free_NEGF_NonCol: S_Band",sizeof(dcomplex)*(ws->n+1)*(ws->n+1),NULL);
+    if (openmx_memory_first(memory_log, __func__)) {
+      openmx_memory_record(memory_log, "Allocate_Free_NEGF_NonCol: koS",sizeof(double)*(ws->n+1));
+      openmx_memory_record(memory_log, "Allocate_Free_NEGF_NonCol: S_Band",sizeof(dcomplex)*(ws->n+1)*(ws->n+1));
     }
-    firsttime = 0;
 
   } /* end of if (todo_flag==1) */
 
@@ -5758,6 +5748,7 @@ static void Allocate_Free_NEGF_NonCol(DFTSolverWorkspace *ws, int todo_flag)
 
 static OpenMXDFTGrid *Prepare_GridData(OpenMXCoreContext *core,const OpenMXMixingHistory *history)
 {
+  OpenMXMemoryLog *memory_log = openmx_core_memory_log(core);
   char error[256];
   const int density=openmx_scf_mixes_density_grid(history->settings.method);
   MPI_Barrier(mpi_comm_level1);
@@ -5769,20 +5760,20 @@ static OpenMXDFTGrid *Prepare_GridData(OpenMXCoreContext *core,const OpenMXMixin
     abort();
   }
 
-  if (grid->first_use && memoryusage_fileout) {
+  if (grid->first_use && openmx_memory_enabled(memory_log)) {
     const size_t row=sizeof(double)*(size_t)My_Max_NumGridB;
-    PrintMemory("Allocate_Free_GridData: ReVk",row,NULL);
-    PrintMemory("Allocate_Free_GridData: ImVk",row,NULL);
+    openmx_memory_record(memory_log, "Allocate_Free_GridData: ReVk",row);
+    openmx_memory_record(memory_log, "Allocate_Free_GridData: ImVk",row);
     if (density) {
       const OpenMXReciprocalPlane *plane=&grid->density.real;
       const size_t rows=plane->slots*plane->spins;
       const size_t residual=sizeof(double)*rows*plane->points;
-      PrintMemory("Allocate_Free_GridData: ReRhoAtomk",row,NULL);
-      PrintMemory("Allocate_Free_GridData: ImRhoAtomk",row,NULL);
-      PrintMemory("Allocate_Free_GridData: ReRhok",row*rows,NULL);
-      PrintMemory("Allocate_Free_GridData: ImRhok",row*rows,NULL);
-      PrintMemory("Allocate_Free_GridData: Residual_ReRhok",residual,NULL);
-      PrintMemory("Allocate_Free_GridData: Residual_ImRhok",residual,NULL);
+      openmx_memory_record(memory_log, "Allocate_Free_GridData: ReRhoAtomk",row);
+      openmx_memory_record(memory_log, "Allocate_Free_GridData: ImRhoAtomk",row);
+      openmx_memory_record(memory_log, "Allocate_Free_GridData: ReRhok",row*rows);
+      openmx_memory_record(memory_log, "Allocate_Free_GridData: ImRhok",row*rows);
+      openmx_memory_record(memory_log, "Allocate_Free_GridData: Residual_ReRhok",residual);
+      openmx_memory_record(memory_log, "Allocate_Free_GridData: Residual_ImRhok",residual);
     }
   }
   return grid;

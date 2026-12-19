@@ -460,7 +460,7 @@ void  TRAN_Output_Trans_HS(
 void TRAN_Output_Transmission(int SpinP_switch);
 
 /* TRAN_Add_Density_Lead.c  */
-void TRAN_Add_Density_Lead(
+void TRAN_Add_Density_Lead(OpenMXMemoryLog *memory_log,
             MPI_Comm comm1,
             int SpinP_switch,
             int Ngrid1,
@@ -480,7 +480,7 @@ void TRAN_Add_ADensity_Lead(
             double *ADensity_Grid_B);
 
 /* TRAN_Poisson.c  */
-double TRAN_Poisson(double *ReRhok, double *ImRhok,int SCF_iter,int TRAN_SCF_Iter_Band,int SucceedReadingDMfile);
+double TRAN_Poisson(OpenMXMemoryLog *memory_log, double *ReRhok, double *ImRhok,int SCF_iter,int TRAN_SCF_Iter_Band,int SucceedReadingDMfile);
 
 /* FFT2D_Density.c  */
 double FFT2D_Density(int den_flag, 

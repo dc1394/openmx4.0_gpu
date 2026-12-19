@@ -67,7 +67,7 @@ static dcomplex Cmul(dcomplex a,dcomplex b){return Complex(a.r*b.r-a.i*b.i,a.r*b
 static dcomplex CRmul(dcomplex a,double b){return Complex(a.r*b,a.i*b);}
 static dcomplex Conjg(dcomplex a){return Complex(a.r,-a.i);}
 static void dtime(double *t){static _Thread_local double tick;*t=tick++;}
-static void PrintMemory(const char *name,size_t bytes,const char *mode){(void)name;(void)bytes;(void)mode;}
+
 static void SetPro_gpu_abort(const char *message){fprintf(stderr,"%s\n",message);exit(1);}
 static void xyz2spherical(double x,double y,double z,double a,double b,double c,double *s){
   (void)a;(void)b;(void)c;s[0]=sqrt(x*x+y*y+z*z);s[1]=atan2(hypot(x,y),z);s[2]=atan2(y,x);
@@ -169,7 +169,7 @@ int main(void)
     const SetProVnaTables tables={{0},{&Spe_ProductRF_Bessel[0][0][0][0][0][0][0],NS,NS*4,NP,layouts},
         {&Spe_CrudeVNA_Bessel[0][0],{NS,NP}},&Comp2Real[0][0][0],1,
         GL_Weight,Radial_kmin,PAO_Nkmax,time_per_atom};
-    SetPro_VNA23_CPU(&matrix,mirror,wavevectors,basis_owner,&prepared_basis,&pairs,&tables);
+    SetPro_VNA23_CPU(NULL,&matrix,mirror,wavevectors,basis_owner,&prepared_basis,&pairs,&tables);
     openmx_core_atom_pairs_destroy(plan);openmx_core_vna_preparation_destroy(basis_owner);
     for(int a=1;a<=NA;a++){
       assert(time_per_atom[a]==NH);

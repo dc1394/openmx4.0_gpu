@@ -13,3 +13,4 @@ source/SCF2File.c whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eo
 source/Voronoi_Orbital_Moment.c whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 source/Set_Orbitals_Grid.c whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 source/Set_dOrbitals_Grid.c whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+source/Poisson_ESM.c whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

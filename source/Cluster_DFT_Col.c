@@ -191,6 +191,7 @@ typedef struct {
 #endif
 
 struct OpenMXClusterColState {
+  OpenMXMemoryLog *memory_log;
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
   OpenMXThermodynamicEnergies *thermo; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
@@ -279,6 +280,7 @@ OpenMXClusterColState *Cluster_DFT_Col_Bind_Resources(OpenMXCoreContext *core)
   ClusterColState *state = (ClusterColState *)metadata;
   if (!state->initialized) {
     state->resources = owner;
+    state->memory_log = openmx_core_memory_log(core);
     state->scf_control = openmx_core_scf_control(core);
     state->hamiltonian_state = Set_Hamiltonian_GPU_Bind_Resources(core);
     state->hamiltonian_cache = Set_Hamiltonian_Cache_Bind_Resources(core);
@@ -4030,17 +4032,17 @@ static double Cluster_DFT_Col_owned(ClusterColState *state, const OpenMXAtomicVi
 
   /* for PrintMemory */
 
-  if (state->firsttime && memoryusage_fileout){
-    PrintMemory("Cluster_DFT_Col: is1",sizeof(int)*numprocs1,NULL);
-    PrintMemory("Cluster_DFT_Col: ie1",sizeof(int)*numprocs1,NULL);
-    PrintMemory("Cluster_DFT_Col: Num_Snd_EV",sizeof(int)*numprocs1,NULL);
-    PrintMemory("Cluster_DFT_Col: Num_Snd_EV",sizeof(int)*numprocs1,NULL);
-    PrintMemory("Cluster_DFT_Col: index_Snd_i",sizeof(int)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: index_Snd_j",sizeof(int)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: index_Rcv_i",sizeof(int)*Max_Num_Rcv_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: index_Rcv_j",sizeof(int)*Max_Num_Rcv_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: EVec_Snd",sizeof(double)*Max_Num_Snd_EV,NULL);
-    PrintMemory("Cluster_DFT_Col: EVec_Rcv",sizeof(double)*Max_Num_Rcv_EV,NULL);
+  if (state->firsttime && openmx_memory_enabled(state->memory_log)){
+    openmx_memory_record(state->memory_log, "Cluster_DFT_Col: is1",sizeof(int)*numprocs1);
+    openmx_memory_record(state->memory_log, "Cluster_DFT_Col: ie1",sizeof(int)*numprocs1);
+    openmx_memory_record(state->memory_log, "Cluster_DFT_Col: Num_Snd_EV",sizeof(int)*numprocs1);
+    openmx_memory_record(state->memory_log, "Cluster_DFT_Col: Num_Rcv_EV",sizeof(int)*numprocs1);
+    openmx_memory_record(state->memory_log, "Cluster_DFT_Col: index_Snd_i",sizeof(int)*Max_Num_Snd_EV);
+    openmx_memory_record(state->memory_log, "Cluster_DFT_Col: index_Snd_j",sizeof(int)*Max_Num_Snd_EV);
+    openmx_memory_record(state->memory_log, "Cluster_DFT_Col: index_Rcv_i",sizeof(int)*Max_Num_Rcv_EV);
+    openmx_memory_record(state->memory_log, "Cluster_DFT_Col: index_Rcv_j",sizeof(int)*Max_Num_Rcv_EV);
+    openmx_memory_record(state->memory_log, "Cluster_DFT_Col: EVec_Snd",sizeof(double)*Max_Num_Snd_EV);
+    openmx_memory_record(state->memory_log, "Cluster_DFT_Col: EVec_Rcv",sizeof(double)*Max_Num_Rcv_EV);
   }
   state->firsttime=0;
 
