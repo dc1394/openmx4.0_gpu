@@ -458,8 +458,11 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
 	    
 	    sprintf(fname1,"%s_%i",fname_original,p);
 	    argv[1] = fname1;
+	    dtime(&flatstime);
 	    if (neb_failed(neb_run(core,argv,MPI_COMM_WORLD1,p,neb_atom_coordinates,
 		     WhatSpecies_NEB,Spe_WhatAtom_NEB,SpeName_NEB ))) return EXIT_FAILURE;
+	    dtime(&flatetime);
+	    sumtime += flatetime - flatstime;
 	    
 	    /* store Grid_Origin */
 	    All_Grid_Origin[p][1] = Grid_Origin[1];
@@ -534,8 +537,9 @@ int neb(int argc, char *argv[], OpenMXCoreContext *core)
     
       dtime(&TEtime);
   
+      /* The iteration counter advances only when another step will run. */
       printf("\nThe calculation was normally finished. (proc=%3d) TIME=%lf (s) flat time=%lf \n",
-               myid,(TEtime-TStime),sumtime/(iter-1));
+               myid,(TEtime-TStime),sumtime/iter);
 
 #ifdef LEAK_DETECT
      leak_detect_check();

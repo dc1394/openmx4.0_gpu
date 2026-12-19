@@ -41,6 +41,14 @@ static inline double OpenMX_CWF_PathCoordinate(double start,double end,int point
   if(point<1 || point>count)OpenMX_Solver_Failure("invalid CWF band path point");
   return count==1 ? start : start+(end-start)*(point-1)/(count-1);
 }
+/* Both the dense hopping indices and the MPI reduction count use int. */
+static inline int OpenMX_CWF_HoppingCount(int orbitals)
+{
+  if (orbitals <= 0 || orbitals > INT_MAX / orbitals)
+    OpenMX_Solver_Failure("CWF hopping matrix dimensions outside the MPI count range");
+  return orbitals * orbitals;
+}
+
 static inline void OpenMX_CWF_SVDStatus(const char *stage,int info)
 {
   if(info!=0){

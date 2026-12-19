@@ -39,6 +39,41 @@ void check_groups() {
           openmx_rank_group_root(3, 2, -1) == -1, "invalid group accepted");
 }
 
+void check_layouts() {
+  std::array<int, 131> sizes{}, ids{}, counts{}, roots{};
+  for (int ranks = 1; ranks <= 128; ++ranks) {
+    for (int groups = 1; groups <= ranks + 2; ++groups) {
+      sizes[ranks] = ids[ranks] = counts[groups] = roots[groups] = -1;
+      require(openmx_contiguous_rank_layout(ranks, groups, sizes.data(), ids.data(),
+                                            counts.data(), roots.data()), "contiguous layout");
+      const bool shared = groups > ranks;
+      for (int g = 0; g < groups; ++g) {
+        const int start = shared ? 0 : ranks * g / groups;
+        const int end = shared ? ranks : ranks * (g + 1) / groups;
+        require(roots[g] == start && counts[g] == end - start, "contiguous group metadata");
+        for (int r = start; r < end; ++r)
+          require(ids[r] == (shared ? 0 : g) && sizes[r] == end - start, "contiguous rank metadata");
+      }
+      if (!shared) {
+        require(openmx_cyclic_rank_layout(ranks, groups, ids.data(), counts.data()), "cyclic layout");
+        for (int r = 0; r < ranks; ++r) require(ids[r] == r % groups, "cyclic rank index");
+        for (int g = 0; g < groups; ++g)
+          require(counts[g] == ranks / groups + (g < ranks % groups), "cyclic group size");
+      }
+      require(sizes[ranks] == -1 && ids[ranks] == -1 && counts[groups] == -1 && roots[groups] == -1,
+              "layout wrote past the requested extent");
+    }
+  }
+  const auto a = sizes, b = ids, c = counts, d = roots;
+  require(!openmx_contiguous_rank_layout(0, 2, sizes.data(), ids.data(), counts.data(), roots.data()) &&
+          !openmx_contiguous_rank_layout(3, 0, sizes.data(), ids.data(), counts.data(), roots.data()) &&
+          !openmx_contiguous_rank_layout(3, 1, sizes.data(), ids.data(), counts.data(), nullptr) &&
+          !openmx_cyclic_rank_layout(2, 3, ids.data(), counts.data()) &&
+          !openmx_cyclic_rank_layout(2, 0, ids.data(), counts.data()) &&
+          !openmx_cyclic_rank_layout(2, 1, nullptr, counts.data()) &&
+          sizes == a && ids == b && counts == c && roots == d, "invalid rank layout");
+}
+
 void check_ranges() {
   std::array<int, 65> first{}, last{};
   for (int ranks = 1; ranks <= 64; ++ranks) {
@@ -72,6 +107,7 @@ void check_ranges() {
 
 int main() try {
   check_groups();
+  check_layouts();
   check_ranges();
   return 0;
 } catch (const std::exception& e) {

@@ -1477,8 +1477,7 @@ static double Calc_CWF_Band_NonCol(OpenMXCWFGrids *grids, OpenMXCWFObservables *
   int mpi_comm_rows_int,mpi_comm_cols_int;
   double complex *SumHop;
   OpenMXCWFBlocks TB_Hopping={0};
-  int nblk_m,numprocs5,myid5;
-  MPI_Comm mpi_comm_level5;
+  int nblk_m;
   FILE *fp_Hop,*fp_Dis_vs_H;
   char fname[YOUSO10];
   char fDis_vs_H[YOUSO10];
@@ -1778,26 +1777,13 @@ static double Calc_CWF_Band_NonCol(OpenMXCWFGrids *grids, OpenMXCWFObservables *
           summation of Hop and store them into TB_Hopping
     **************************************************************/
 
-    /****************************************************************************************
-      if ( (TNum_CWFs*TNum_CWFs)<numprocs0 ), make a new MPI world, called mpi_comm_level5, 
-      which includes MPI processes of TNum_CWFs*TNum_CWFs (=numprocs5), and perform 
-      the band structure calculation in the world of mpi_comm_level5.
-    ****************************************************************************************/
-
-    if ( (TNum_CWFs*TNum_CWFs)<numprocs0 ){
-
-      numprocs5 = TNum_CWFs*TNum_CWFs;
-      Make_Comm_Worlds3(mpi_comm_level1,myid0,numprocs0,numprocs5,&mpi_comm_level5);
-      if (myid0<numprocs5) MPI_Comm_rank(mpi_comm_level5,&myid5);
-    }
-
-    else{
-      numprocs5 = numprocs0;
-      myid5 = myid0;
-      mpi_comm_level5 = mpi_comm_level1;
-    }
-
-    /* if (myid0<numprocs5), set up variables related to CWF5  */
+    /* A prefix preserves parent ranks. Only a strict subset needs a new
+       communicator, which must outlive the BLACS grid and band calculation. */
+    const int hop_count = OpenMX_CWF_HoppingCount(TNum_CWFs);
+    const int numprocs5 = hop_count < numprocs0 ? hop_count : numprocs0;
+    MPI_Comm mpi_comm_level5 = mpi_comm_level1;
+    if (numprocs5 < numprocs0)
+      Make_Comm_Worlds3(mpi_comm_level1, myid0, numprocs0, numprocs5, &mpi_comm_level5);
 
     if (myid0<numprocs5){ 
 
@@ -1818,8 +1804,8 @@ static double Calc_CWF_Band_NonCol(OpenMXCWFGrids *grids, OpenMXCWFObservables *
 
       MPI_Allreduce(&nblk_m,&cwf_band->block_size,1,MPI_INT,MPI_MIN,mpi_comm_level5);
 
-      cwf_band->process_row = myid5/cwf_band->process_columns;
-      cwf_band->process_column = myid5%cwf_band->process_columns;
+      cwf_band->process_row = myid0/cwf_band->process_columns;
+      cwf_band->process_column = myid0%cwf_band->process_columns;
 
       cwf_band->local_rows = numroc_(&TNum_CWFs, &cwf_band->block_size, &cwf_band->process_row, &ZERO, &cwf_band->process_rows );
       cwf_band->local_columns = numroc_(&TNum_CWFs, &cwf_band->block_size, &cwf_band->process_column, &ZERO, &cwf_band->process_columns );
@@ -1846,7 +1832,7 @@ static double Calc_CWF_Band_NonCol(OpenMXCWFGrids *grids, OpenMXCWFObservables *
 
     /* allocation of SumHop */
 
-    SumHop = (double complex*)OpenMX_Solver_Bytes(scratch,"band-cwf:calc:SumHop",(size_t)TNum_CWFs*TNum_CWFs,sizeof(double complex));
+    SumHop = (double complex*)OpenMX_Solver_Bytes(scratch,"band-cwf:calc:SumHop",hop_count,sizeof(double complex));
 
     /* fopen fp_Hop and save information into filename.CWF.Hop */
 
@@ -1916,7 +1902,7 @@ static double Calc_CWF_Band_NonCol(OpenMXCWFGrids *grids, OpenMXCWFObservables *
       for ( ll2=0; ll2<knum_j; ll2++ ){
 	for ( ll3=0; ll3<knum_k; ll3++ ){
                         
-	  for (p=0; p<(TNum_CWFs*TNum_CWFs); p++){
+	  for (p=0; p<hop_count; p++){
             SumHop[p] = 0.0;
 	  }
 
@@ -1939,12 +1925,12 @@ static double Calc_CWF_Band_NonCol(OpenMXCWFGrids *grids, OpenMXCWFObservables *
 	    }
 	  }
 
-	  MPI_Allreduce( MPI_IN_PLACE, SumHop, TNum_CWFs*TNum_CWFs, MPI_C_DOUBLE_COMPLEX, MPI_SUM, mpi_comm_level1 );
+	  MPI_Allreduce( MPI_IN_PLACE, SumHop, hop_count, MPI_C_DOUBLE_COMPLEX, MPI_SUM, mpi_comm_level1 );
 
 	  /* save SumHop into a file of *.CWF.Hop */
 
 	  if (myid0==Host_ID && fp_Hop_ok==1){
-	    fwrite(SumHop,sizeof(double complex),(TNum_CWFs*TNum_CWFs),fp_Hop);
+	    fwrite(SumHop,sizeof(double complex),hop_count,fp_Hop);
 	  }
 
           /* save Hop with the distance between two sites. */
@@ -2109,6 +2095,7 @@ static double Calc_CWF_Band_NonCol(OpenMXCWFGrids *grids, OpenMXCWFObservables *
     if (myid0<numprocs5){ 
       Cfree_blacs_system_handle(cwf_band->system_handle);
       Cblacs_gridexit(cwf_band->context);
+      if (numprocs5 < numprocs0) MPI_Comm_free(&mpi_comm_level5);
     }
 
 

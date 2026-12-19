@@ -168,6 +168,8 @@ typedef struct MPIRequest{int i;} MPI_Request;
 #include "mpi.h"
 #endif
 
+#include "openmx_comm_worlds.h"
+
 extern MPI_Comm  mpi_comm_level1;
 extern MPI_Comm  MPI_COMM_WORLD1;
 
@@ -3595,40 +3597,6 @@ void Generating_MP_Special_Kpt(/* input */
                                NE_KGrids1, NE_KGrids2, NE_KGrids3,
                                NE_T_k_op */ );
 
-void Make_Comm_Worlds(
-   MPI_Comm MPI_Current_Comm_WD,   
-   int myid0,
-   int numprocs0,
-   int Num_Comm_World, 
-   int *myworld1, 
-   MPI_Comm *MPI_CommWD,     /* size: Num_Comm_World */
-   int *NPROCS1_ID,          /* size: numprocs0 */
-   int *Comm_World1,         /* size: numprocs0 */
-   int *NPROCS1_WD,          /* size: Num_Comm_World */
-   int *Comm_World_StartID   /* size: Num_Comm_World */
-		      );
-
-void Make_Comm_Worlds2(
-   MPI_Comm MPI_Curret_Comm_WD,   
-   int myid0,
-   int numprocs0,
-   int Num_Comm_World, 
-   int *myworld1, 
-   MPI_Comm *MPI_CommWD,     /* size: Num_Comm_World */
-   int *Comm_World1,         /* size: numprocs0 */
-   int *NPROCS1_WD           /* size: Num_Comm_World */
-		       );
-
-
-void Make_Comm_Worlds3(
-   MPI_Comm MPI_Curret_Comm_WD,   
-   int myid0,
-   int numprocs0,
-   int new_numprocs0,
-   MPI_Comm *MPI_New_Comm_WD );
-
-
- 
 /***********************  openmx_common.c  **************************/
   
 void Cross_Product(double a[4], double b[4], double c[4]);

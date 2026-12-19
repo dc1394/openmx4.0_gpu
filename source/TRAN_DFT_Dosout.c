@@ -19,6 +19,7 @@
 #include <math.h>
 #include <time.h>
 #include <mpi.h>
+#include "openmx_comm_worlds.h"
 #include "tran_prototypes.h"
 #include "tran_variables.h"
 
@@ -27,22 +28,6 @@ void dtime(double *);
 
 int Get_OneD_HS_Col(int set_flag, double ****RH, double *H1, int *MP, 
                     int *order_GA, int *My_NZeros, int *is1, int *is2);
-
-void Make_Comm_Worlds(
-   MPI_Comm MPI_Curret_Comm_WD,   
-   int myid0,
-   int numprocs0,
-   int Num_Comm_World, 
-   int *myworld1, 
-   MPI_Comm *MPI_CommWD,     /* size: Num_Comm_World */
-   int *NPROCS1_ID,          /* size: numprocs0 */
-   int *Comm_World1,         /* size: numprocs0 */
-   int *NPROCS1_WD,          /* size: Num_Comm_World */
-   int *Comm_World_StartID   /* size: Num_Comm_World */
-   );
-
-
-
 
 static void TRAN_DFT_Kdependent_NC(
 			  /* input */

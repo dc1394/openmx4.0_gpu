@@ -1,5 +1,6 @@
 #include "openmx_core_partition.h"
 #include "partition.hpp"
+#include <algorithm>
 
 using openmx::core::partition::boundary;
 using openmx::core::partition::owner;
@@ -14,6 +15,40 @@ extern "C" OpenMXRankGroup openmx_rank_group(int ranks, int groups, int rank) {
 extern "C" int openmx_rank_group_root(int ranks, int groups, int group) {
   if (groups > ranks || group < 0 || group >= groups) return -1;
   return boundary(group, ranks, groups);
+}
+
+extern "C" int openmx_contiguous_rank_layout(int ranks, int groups, int *rank_sizes,
+                                             int *rank_groups, int *group_sizes, int *group_roots) {
+  if (ranks <= 0 || groups <= 0 || !rank_sizes || !rank_groups || !group_sizes || !group_roots)
+    return 0;
+  if (groups > ranks) {
+    std::fill_n(rank_sizes, ranks, ranks);
+    std::fill_n(rank_groups, ranks, 0);
+    std::fill_n(group_sizes, groups, ranks);
+    std::fill_n(group_roots, groups, 0);
+    return 1;
+  }
+  int start = 0;
+  for (int g = 0; g < groups; ++g) {
+    const int end = boundary(g + 1, ranks, groups);
+    group_roots[g] = start;
+    group_sizes[g] = end - start;
+    std::fill(rank_sizes + start, rank_sizes + end, end - start);
+    std::fill(rank_groups + start, rank_groups + end, g);
+    start = end;
+  }
+  return 1;
+}
+
+extern "C" int openmx_cyclic_rank_layout(int ranks, int groups, int *rank_groups, int *group_sizes) {
+  if (groups <= 0 || groups > ranks || !rank_groups || !group_sizes) return 0;
+  std::fill_n(group_sizes, groups, 0);
+  for (int r = 0; r < ranks; ++r) {
+    const int g = r % groups;
+    rank_groups[r] = g;
+    ++group_sizes[g];
+  }
+  return 1;
 }
 
 extern "C" int openmx_eigenvector_ranges(int rows, int ranks, int *first, int *last,

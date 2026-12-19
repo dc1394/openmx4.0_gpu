@@ -21,6 +21,7 @@
 #include <string.h>
 #include "Inputtools.h"
 #include "mpi.h"
+#include "openmx_comm_worlds.h"
 #include "tran_prototypes.h"
 
 #define eV2Hartree    27.2113845                
@@ -141,20 +142,6 @@ static double ****JLocSym, ***JLocASym, ***RhoNL, ****Jmat;
 
 #define BUFSIZE 200
 /* E MitsuakiKAWAMURA */
-void Make_Comm_Worlds(
-   MPI_Comm MPI_Curret_Comm_WD,   
-   int myid0,
-   int numprocs0,
-   int Num_Comm_World, 
-   int *myworld1, 
-   MPI_Comm *MPI_CommWD,     /* size: Num_Comm_World */
-   int *NPROCS1_ID,          /* size: numprocs0 */
-   int *Comm_World1,         /* size: numprocs0 */
-   int *NPROCS1_WD,          /* size: Num_Comm_World */
-   int *Comm_World_StartID   /* size: Num_Comm_World */
-   );
-
-
 static void MTRAN_Read_Tran_HS(MPI_Comm comm1, char *filepath, char *filename, char *ext );
 
 static void MTRAN_Transmission(

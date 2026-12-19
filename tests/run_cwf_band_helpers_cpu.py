@@ -121,7 +121,8 @@ def main():
                 for solver in [1, 2, 7]:
                     subprocess.run([str(executable), mode, str(solver)], cwd=folder, check=True, preexec_fn=bounded_stack)
                     output(folder / (mode + '-' + str(solver) + '.CWF.Band'), spins, mode == 'nc')
-            for mode in ['info', 'convergence', 'point', 'path', 'zero', 'nan', 'infinite', 'range', 'fraction']:
+            for mode in ['info', 'convergence', 'point', 'path', 'zero', 'nan', 'infinite',
+                         'range', 'fraction', 'empty-hop', 'large-hop']:
                 failure = subprocess.run([str(executable), 'bad-' + mode, '1'], cwd=folder,
                     capture_output=True, text=True, preexec_fn=bounded_stack)
                 assert failure.returncode == 77 and 'OpenMX solver workspace:' in failure.stderr, (mode, failure)

@@ -100,6 +100,7 @@ static void OpenMX_GpuSolver_DenseZheevx_0based(dcomplex *h,dcomplex *z,double *
 #include "cwf_native.inc"
 
 static void layout(OpenMXSolverInvocation *owner) {
+  CHECK(OpenMX_CWF_HoppingCount(1)==1 && OpenMX_CWF_HoppingCount(46340)==2147395600);
   int counts_by_path[4]={0,3,1,4};
   OpenMXCWFBlocks *values=OpenMX_CWF_PathValues(owner,3,counts_by_path,2,3);
   for(int path=0;path<4;path++)for(int spin=0;spin<2;spin++)for(int point=0;point<=counts_by_path[path];point++){
@@ -193,6 +194,8 @@ static int execute(OpenMXSolverInvocation *owner,void *opaque,double *result) {
   else if(!strcmp(mode,"bad-infinite"))OpenMX_CWF_SVDWorkSize(INFINITY);
   else if(!strcmp(mode,"bad-range"))OpenMX_CWF_SVDWorkSize((double)INT_MAX+1);
   else if(!strcmp(mode,"bad-fraction"))OpenMX_CWF_SVDWorkSize(1.5);
+  else if(!strcmp(mode,"bad-empty-hop"))OpenMX_CWF_HoppingCount(0);
+  else if(!strcmp(mode,"bad-large-hop"))OpenMX_CWF_HoppingCount(46341);
   else CHECK(0);
   *result=1;return 1;
 }
