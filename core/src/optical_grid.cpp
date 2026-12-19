@@ -1,6 +1,7 @@
 #include "openmx_core_optical.h"
 #include <openmx/core/tensor.hpp>
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cmath>
 #include <span>
@@ -52,7 +53,11 @@ extern "C" int openmx_optical_block_offsets(int ranks, int atoms, int blocks,
   return total;
 }
 
-extern "C" int openmx_optical_gradient_block(const OpenMXOpticalGradientBlock *block)
+namespace {
+// Preserve grid summation order. The two operators differ only in the
+// three left-hand factors, and share the same right-hand and halo layout.
+template<bool position>
+int integrate(const OpenMXOpticalGridBlock *block, const OpenMXOpticalPositionGrid *grid)
 {
   using openmx::core::Tensor;
   using openmx::core::element;
@@ -70,16 +75,38 @@ extern "C" int openmx_optical_gradient_block(const OpenMXOpticalGradientBlock *b
   }
 
   if (b.left_points <= 0 || b.right_points <= 0 || b.stride < b.columns ||
-      std::size_t(b.left_points) > SIZE_MAX/sizeof(float)/3/b.rows ||
       std::size_t(b.right_points) > SIZE_MAX/sizeof(float)/b.stride ||
-      !b.left_index || !b.gradient || !b.orbitals ||
+      !b.left_index || !b.orbitals ||
       (!b.right_index && b.samples > b.right_points)) return 0;
+  if constexpr (position) {
+    if (!grid || !grid->displacements || !grid->orbitals || b.gradient ||
+        grid->stride < b.rows || std::size_t(b.left_points) > SIZE_MAX/sizeof(float)/grid->stride ||
+        std::size_t(b.left_points) > SIZE_MAX/sizeof(double)/3 ||
+        grid->displacement_size < std::size_t(b.left_points)*3) return 0;
+  } else if (!b.gradient || std::size_t(b.left_points) > SIZE_MAX/sizeof(float)/3/b.rows) {
+    return 0;
+  }
   for (int p=0; p<b.samples; ++p) {
     if (b.left_index[p] < 0 || b.left_index[p] >= b.left_points ||
         (b.right_index && (b.right_index[p] < 0 || b.right_index[p] >= b.right_points)))
       return 0;
   }
-  const Tensor<float,3>::const_view_type gradient(b.gradient,b.left_points,3,b.rows);
+  const auto left_values = [&] {
+    if constexpr (position) {
+      const Tensor<float,2>::const_view_type orbitals(grid->orbitals,b.left_points,grid->stride);
+      const Tensor<double,2>::const_view_type r(grid->displacements,b.left_points,3);
+      return [=](int p, int i) {
+        const double value = element(orbitals,p,i);
+        return std::array{element(r,p,0)*value,element(r,p,1)*value,element(r,p,2)*value};
+      };
+    } else {
+      const Tensor<float,3>::const_view_type gradient(b.gradient,b.left_points,3,b.rows);
+      return [=](int p, int i) {
+        return std::array<double,3>{element(gradient,p,0,i),element(gradient,p,1,i),
+                                    element(gradient,p,2,i)};
+      };
+    }
+  }();
   const Tensor<float,2>::const_view_type orbitals(b.orbitals,b.right_points,b.stride);
   const Tensor<double,3>::view_type sum(output.data(),b.rows,3,b.columns);
   std::fill(output.begin(),output.end(),0.0);
@@ -87,9 +114,7 @@ extern "C" int openmx_optical_gradient_block(const OpenMXOpticalGradientBlock *b
     const int left = b.left_index[p];
     const float *right = &element(orbitals,b.right_index ? b.right_index[p] : p,0);
     for (int i=0; i<b.rows; ++i) {
-      const double x = element(gradient,left,0,i);
-      const double y = element(gradient,left,1,i);
-      const double z = element(gradient,left,2,i);
+      const auto [x,y,z] = left_values(left,i);
       double *sx = &element(sum,i,0,0);
       double *sy = &element(sum,i,1,0);
       double *sz = &element(sum,i,2,0);
@@ -103,4 +128,17 @@ extern "C" int openmx_optical_gradient_block(const OpenMXOpticalGradientBlock *b
   }
   for (double &v : output) v *= b.volume;
   return 1;
+}
+
+} // namespace
+
+extern "C" int openmx_optical_gradient_block(const OpenMXOpticalGradientBlock *block)
+{
+  return integrate<false>(block,nullptr);
+}
+
+extern "C" int openmx_optical_position_block(const OpenMXOpticalGridBlock *block,
+                                             const OpenMXOpticalPositionGrid *position)
+{
+  return integrate<true>(block,position);
 }

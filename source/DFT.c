@@ -4231,8 +4231,7 @@ static int Calc_optical_conductivities_dielectric_functions(
   dtime(&start);
   if (myid0 == Host_ID) printf("\n<Optical calculations start>\n");
   if (Solver == 2 || Solver == 3) {
-    Initialize_optical(owner,SpinP_switch,atomic,input->local_basis,input->contracted,&calc);
-    if (calc.approach) Calc_OLP_r(1,myid0,electronic);
+    Initialize_optical(owner,SpinP_switch,atomic,input->local_basis,input->contracted,electronic,&calc);
 
     if (Solver == 2) {
       Cluster_DFT_Optical_ScaLAPACK(&calc,atomic,"scf",1,ws->ko_col,H,iHNL,overlap,
@@ -4250,7 +4249,6 @@ static int Calc_optical_conductivities_dielectric_functions(
   dtime(&finish);
   *elapsed = finish-start;
   if (myid0 == Host_ID) printf("<Optical calculations end, time=%7.5f (s)>\n",*elapsed);
-  if (calc.approach) free_OLP_r();
   return 1;
 }
 

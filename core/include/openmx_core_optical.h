@@ -78,11 +78,25 @@ typedef struct {
   double *result;
   size_t result_size;
   double volume;
-} OpenMXOpticalGradientBlock;
+} OpenMXOpticalGridBlock;
+typedef OpenMXOpticalGridBlock OpenMXOpticalGradientBlock;
 
 /* Independent blocks may run concurrently. Return 0 before modifying the
    result on invalid input, 1 on success (including an empty overlap). */
 int openmx_optical_gradient_block(const OpenMXOpticalGradientBlock *block);
+
+/* For a position integral, leave block.gradient null. Displacements
+   relative to the central atom are [left_point][x,y,z] in Bohr. The
+   product of each displacement and the left orbital is formed in double,
+   without materializing a three-component grid for every orbital. */
+typedef struct {
+  const double *displacements;
+  size_t displacement_size;
+  const float *orbitals;
+  int stride;
+} OpenMXOpticalPositionGrid;
+int openmx_optical_position_block(const OpenMXOpticalGridBlock *block,
+                                  const OpenMXOpticalPositionGrid *position);
 
 /* Contiguous row-major views with one unused leading row and column.
    The real transform X is (n+1)^2. The two disjoint complex arrays are

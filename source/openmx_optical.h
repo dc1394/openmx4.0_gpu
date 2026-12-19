@@ -37,7 +37,8 @@ static inline OpenMXOpticalPairs OpenMX_OpticalRange(MPI_Comm comm, int local, i
    own run of orbital pairs. Indices into the flat matrix count pairs. */
 typedef struct {
   const int *atom_start, *pair_start;
-  int pairs;
+  int pairs, fields;
+  const double *data;
 } OpenMXOpticalBlocks;
 
 static inline size_t OpenMX_OpticalBlockOffset(const OpenMXOpticalBlocks *layout,
@@ -52,16 +53,38 @@ typedef struct {
   OpenMXSolverInvocation *owner;
   OpenMXOpticalResponse response;
   OpenMXOpticalBlocks blocks;
-  const double *gradient;
   const int *offset;
   int spin_mode, approach;
   double beta, hartree_ev, window, shift;
 } OpenMXOpticalCalculation;
 
+/* Each block starts with [row][axis][column] for the gradient or
+   position. In the position path this is followed by the overlap, the
+   real Hamiltonians and (spinors only) the imaginary Hamiltonians, each
+   a row-major matrix. Only the spin-diagonal channels enter the response. */
+typedef struct {
+  const double *vectors, *overlap, *hamiltonian, *imaginary;
+} OpenMXOpticalOperator;
+
+static inline OpenMXOpticalOperator OpenMX_OpticalOperator(const OpenMXOpticalCalculation *calc,
+    int atom, int neighbor, int spin, size_t elements)
+{
+  const OpenMXOpticalBlocks *blocks = &calc->blocks;
+  const double *values = blocks->data+blocks->fields*OpenMX_OpticalBlockOffset(blocks,atom,neighbor);
+  OpenMXOpticalOperator op = {.vectors=values};
+  if (calc->approach) {
+    op.overlap = values+3*elements;
+    op.hamiltonian = op.overlap+(1+spin)*elements;
+    if (calc->spin_mode == 3) op.imaginary = op.hamiltonian+calc->response.channels*elements;
+  }
+  return op;
+}
+
 void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, const OpenMXAtomicViews *atomic,
-    const OpenMXLocalBasisViews *local_basis, int contracted, OpenMXOpticalCalculation *calc);
-void Calc_NabraMatrixElements(OpenMXOpticalCalculation *calc, const OpenMXAtomicViews *atomic,
-                              const OpenMXLocalBasisViews *local_basis, int contracted);
+    const OpenMXLocalBasisViews *local_basis, int contracted, const OpenMXElectronicViews *electronic,
+    OpenMXOpticalCalculation *calc);
+void OpenMX_AssembleOpticalBlocks(OpenMXOpticalCalculation *calc, const OpenMXAtomicViews *atomic,
+    const OpenMXLocalBasisViews *local_basis, int contracted, const OpenMXElectronicViews *electronic);
 void OpenMX_OpticalGradient(OpenMXSolverInvocation *owner, const OpenMXAtomicViews *atomic,
     const OpenMXLocalBasisViews *local_basis, int contracted, int local, int columns,
     float *gradient);

@@ -1,8 +1,11 @@
 #include "calculation_context.hpp"
 #include "openmx_core_electronic.h"
+#include <algorithm>
 #include <climits>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <span>
 
 namespace openmx::core::compat {
 namespace {
@@ -230,5 +233,38 @@ extern "C" int openmx_core_collinear_band_trace(const OpenMXElectronicViews* vie
   }
   out[0] = sum[0];
   out[1] = d.channels == 1 ? sum[0] : sum[1];
+  return 1;
+}
+
+extern "C" int openmx_core_electronic_copy_block(const OpenMXElectronicMatrixView *view,
+    size_t component, size_t atom, size_t neighbor, int rows, int columns,
+    double *output, size_t capacity)
+{
+  if (!view || !output || rows <= 0 || columns <= 0 ||
+      std::size_t(rows) > capacity/columns) return 0;
+  const auto &v = *view;
+  if (component >= v.components || !v.values || !v.component_offsets || !v.atom_offsets ||
+      !v.block_offsets || !v.shapes || v.elements > SIZE_MAX/sizeof(double)) return 0;
+  const auto first = v.component_offsets[component], last = v.component_offsets[component+1];
+  if (last > v.atoms || first > last || atom >= last-first) return 0;
+  const auto a = first+atom, begin = v.atom_offsets[a], end = v.atom_offsets[a+1];
+  if (end > v.blocks || begin > end || neighbor >= end-begin) return 0;
+  const auto b = begin+neighbor;
+  if (b > (SIZE_MAX-1)/2 || v.shapes[2*b] < rows || v.shapes[2*b+1] < columns) return 0;
+  const auto start = v.block_offsets[b], finish = v.block_offsets[b+1];
+  const auto stride = std::size_t(v.shapes[2*b+1]);
+  if (finish > v.elements || start > finish || std::size_t(v.shapes[2*b]) > (finish-start)/stride)
+    return 0;
+
+  const std::span<const double> source(v.values+start,finish-start);
+  std::span<double> dest(output,std::size_t(rows)*columns);
+  if (stride == std::size_t(columns)) {
+    std::copy_n(source.data(),dest.size(),dest.data());
+  } else {
+    for (int i=0; i<rows; ++i) {
+      std::copy_n(source.data()+std::size_t(i)*stride,columns,dest.data());
+      dest = dest.subspan(columns);
+    }
+  }
   return 1;
 }

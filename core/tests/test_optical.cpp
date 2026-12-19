@@ -351,6 +351,43 @@ void gradient_block()
   b.right_points=samples;
   b.orbitals=&halo[0][0];
   check();
+  double delta[points][3]{};
+  for (int p=0; p<points; ++p)
+    for (int d=0; d<3; ++d) delta[p][d] = (3*p-5*d)*0.7623921393;
+  OpenMXOpticalPositionGrid positions{&delta[0][0],3*points,&right[0][0],stride};
+  auto position = b;
+  require(!openmx_optical_position_block(&position,&positions),"mixed optical grid inputs");
+  position.gradient=nullptr;
+  output.fill(-17.);
+  for (bool local : {false,true}) {
+    if (local) {
+      position.right_index=right_index;
+      position.right_points=points;
+      position.orbitals=&right[0][0];
+    }
+    require(openmx_optical_position_block(&position,&positions),"position integral");
+    for (int i=0; i<rows; ++i) {
+      for (int d=0; d<3; ++d) {
+        for (int j=0; j<columns; ++j) {
+          double sum=0.;
+          for (int p=0; p<samples; ++p) {
+            const int q=left_index[p];
+            sum += delta[q][d]*right[q][i]*right[right_index[p]][j];
+          }
+          require(std::abs(output[(i*3+d)*columns+j]-sum*volume)<1.e-13,
+                  "position integration lost precision");
+        }
+      }
+    }
+    require(output.back()==-17.,"position overrun");
+  }
+  --positions.displacement_size;
+  output.fill(-17.);
+  require(!openmx_optical_position_block(&position,&positions) && output.front()==-17.,
+          "truncated displacements");
+  ++positions.displacement_size;
+  positions.stride=rows-1;
+  require(!openmx_optical_position_block(&position,&positions),"short position stride");
   b.left_points=points-1;
   require(!openmx_optical_gradient_block(&b),"invalid left grid index");
   b.left_points=points;
@@ -363,6 +400,9 @@ void gradient_block()
   require(openmx_optical_gradient_block(&b) &&
           std::all_of(output.begin(),output.end()-1,[](double x){return x==0.0;}) &&
           output.back()==-17.0,"empty gradient overlap");
+  output.fill(-12.);
+  require(openmx_optical_position_block(&b,nullptr) && output.front()==0. && output[count-1]==0. &&
+          output.back()==-12.,"empty position overlap");
 }
 
 void errors()

@@ -105,11 +105,13 @@ def check_dos(path, name, log):
 
 
 def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC", points=40, dos=False,
-        threads=1):
+        threads=1, position=False):
     with tempfile.TemporaryDirectory(prefix="openmx-cddf-") as folder:
         path = Path(folder)
         name = "H2O" if cluster else "Si2"
         text = input_text(cluster, spin, points)
+        if position:
+            text += "CDDF.approach 1\n"
         if dos:
             text += ("CDDF.shift_ChemP 1.25\nDos.fileout on\n"
                      "Dos.Erange -20 20\nDos.Kgrid 2 2 2\n")
@@ -144,13 +146,13 @@ def main():
     args = parser.parse_args()
     # Three SCF iterations exercise the optical path without testing convergence.
     binary = args.binary.resolve(strict=True)
-    # In the collinear gradient path, 1 rank reads local orbitals while
-    # 4 ranks also exercise halos, an empty rank and per-thread scratch.
+    # For H2O, 1 rank reads local orbitals while 4 ranks exercise halos,
+    # an empty rank and per-thread scratch. Spinors always use position.
     for cluster, name, spin in ((False, "Si2", "NC"), (True, "H2O", "NC"),
-                                (True, "H2O", "off")):
-        serial = run(binary, args.launcher, 1, cluster=cluster, spin=spin)
+                                (True, "H2O", "off"), (True, "H2O", "on")):
+        serial = run(binary, args.launcher, 1, cluster=cluster, spin=spin, position=spin == "on")
         shared = run(binary, args.launcher, 4, cluster=cluster, spin=spin,
-                     threads=2 if spin == "off" else 1)
+                     threads=2 if cluster else 1, position=spin == "on")
         for key in FILES:
             scale = max(map(abs, serial[key]))
             delta = max(abs(a - b) for a, b in zip(serial[key], shared[key]))
@@ -167,7 +169,7 @@ def main():
     run(binary, args.launcher, 2, "none")
     # The dc row still needs two samples when only one frequency is requested.
     # Exercise both band paths with DOS output after the optical calculation.
-    run(binary, args.launcher, 2, "none", spin="off", points=1, dos=True)
+    run(binary, args.launcher, 2, "none", spin="off", points=1, dos=True, position=True)
     run(binary, args.launcher, 2, points=1, dos=True)
 
 

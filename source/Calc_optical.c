@@ -29,7 +29,8 @@
 #include "mpi.h"
 
 void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, const OpenMXAtomicViews *atomic,
-    const OpenMXLocalBasisViews *local_basis, int contracted, OpenMXOpticalCalculation *calc)
+    const OpenMXLocalBasisViews *local_basis, int contracted, const OpenMXElectronicViews *electronic,
+    OpenMXOpticalCalculation *calc)
 {
   char error[256];
   *calc = (OpenMXOpticalCalculation){.owner=owner};
@@ -56,7 +57,7 @@ void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, const Open
     offset[a+1] = offset[a]+count;
   }
   calc->offset = offset;
-  if (!calc->approach) Calc_NabraMatrixElements(calc,atomic,local_basis,contracted);
+  OpenMX_AssembleOpticalBlocks(calc,atomic,local_basis,contracted,electronic);
 }
 
 static void Print_optical(const OpenMXOpticalCalculation *calc)
@@ -74,8 +75,10 @@ void Calc_band_optical_col_1(const OpenMXOpticalCalculation *calc, OpenMXOptical
   const int *offset = calc->offset;
   if (n != offset[atomnum+1]) OpenMX_Solver_Failure("inconsistent collinear optical basis");
 
-  int numm=3;
-  if (calc->approach==1) numm=9;
+  /* These bounds are fixed. NVHPC can retain loop-local VLA allocations
+     until return, exhausting the stack on long lists of transitions. */
+  dcomplex MME_x_cui_x_cuj_x_pf[9], MME_x_cuj_x_pf[9];
+  const int numm = calc->approach ? 9 : 3;
 
   for (uint64_t ul=pairs.first; ul<pairs.end; ++ul){
 
@@ -99,8 +102,8 @@ void Calc_band_optical_col_1(const OpenMXOpticalCalculation *calc, OpenMXOptical
         Gh_AN = natn[Gc_AN][h_AN];
         tno1  = (offset[Gh_AN+1]-offset[Gh_AN]);
         int o2=offset[Gh_AN]+1;
-        const double *gradient = calc->approach ? NULL :
-            calc->gradient+3*OpenMX_OpticalBlockOffset(&calc->blocks,Gc_AN,h_AN);
+        const OpenMXOpticalOperator op = OpenMX_OpticalOperator(calc,Gc_AN,h_AN,spin_index,
+                                                               (size_t)tno0*tno1);
 
         Rn=ncn[Gc_AN][h_AN]; l1 = atv_ijk[Rn][1]; l2 = atv_ijk[Rn][2]; l3 = atv_ijk[Rn][3];
 
@@ -118,13 +121,11 @@ void Calc_band_optical_col_1(const OpenMXOpticalCalculation *calc, OpenMXOptical
           phase_factorR[2] = RCmul( l1*tv[1][3] + l2*tv[2][3] + l3*tv[3][3] , phase_factor );
         }
 
-        dcomplex MME_x_cui_x_cuj_x_pf[numm];
-        for (k=0; k<numm; k++) MME_x_cui_x_cuj_x_pf[k]=Complex(0.0,0.0);
+        for (k=0; k<numm; k++) MME_x_cui_x_cuj_x_pf[k]=(dcomplex){0};
 
         for (k=0; k< tno0 ; k++){ /* the fifth loop  - orbital index k within atom i */
 
-          dcomplex MME_x_cuj_x_pf[numm];
-          for (o=0; o<numm; o++) MME_x_cuj_x_pf[o]=Complex(0.0,0.0); 
+          for (o=0; o<numm; o++) MME_x_cuj_x_pf[o]=(dcomplex){0};
 
           dcomplex cuj_x_pf = Complex(0.0,0.0),cuj_x_pfR[3];
           if (calc->approach==1){
@@ -144,22 +145,17 @@ void Calc_band_optical_col_1(const OpenMXOpticalCalculation *calc, OpenMXOptical
             }
 
             /* step (2) */
-            if (calc->approach==0){
-              const double *row = gradient+3*(size_t)k*tno1+o;
+            const size_t index = (size_t)k*tno1+o;
+            const double *xyz = op.vectors+3*(size_t)k*tno1+o;
+            if (!calc->approach) {
               for (int d=0; d<3; ++d)
-                MME_x_cuj_x_pf[d] = Cadd(MME_x_cuj_x_pf[d],RCmul(row[(size_t)d*tno1],cuj_x_pf));
-            }else if (calc->approach==1){
-              double H_matrix_element =   H_all[spin_index][Gc_AN][h_AN][k][o];
-              double S_matrix_element = OLP_all[Gc_AN][h_AN][k][o];
-              MME_x_cuj_x_pf[0] = Cadd( MME_x_cuj_x_pf[0], RCmul( H_matrix_element, cuj_x_pfR[0]) ) ;
-              MME_x_cuj_x_pf[1] = Cadd( MME_x_cuj_x_pf[1], RCmul( H_matrix_element, cuj_x_pfR[1]) ) ;
-              MME_x_cuj_x_pf[2] = Cadd( MME_x_cuj_x_pf[2], RCmul( H_matrix_element, cuj_x_pfR[2]) ) ;
-              MME_x_cuj_x_pf[3] = Cadd( MME_x_cuj_x_pf[3], RCmul( S_matrix_element, cuj_x_pfR[0]) ) ;
-              MME_x_cuj_x_pf[4] = Cadd( MME_x_cuj_x_pf[4], RCmul( S_matrix_element, cuj_x_pfR[1]) ) ;
-              MME_x_cuj_x_pf[5] = Cadd( MME_x_cuj_x_pf[5], RCmul( S_matrix_element, cuj_x_pfR[2]) ) ;
-              MME_x_cuj_x_pf[6] = Cadd( MME_x_cuj_x_pf[6], RCmul( OLPpox_all[Gc_AN][h_AN][k][o]+Gxyz[Gc_AN][1]*S_matrix_element, cuj_x_pf ) ) ;
-              MME_x_cuj_x_pf[7] = Cadd( MME_x_cuj_x_pf[7], RCmul( OLPpoy_all[Gc_AN][h_AN][k][o]+Gxyz[Gc_AN][2]*S_matrix_element, cuj_x_pf ) ) ;
-              MME_x_cuj_x_pf[8] = Cadd( MME_x_cuj_x_pf[8], RCmul( OLPpoz_all[Gc_AN][h_AN][k][o]+Gxyz[Gc_AN][3]*S_matrix_element, cuj_x_pf ) ) ;
+                MME_x_cuj_x_pf[d] = Cadd(MME_x_cuj_x_pf[d],RCmul(xyz[(size_t)d*tno1],cuj_x_pf));
+            } else {
+              for (int d=0; d<3; ++d) {
+                MME_x_cuj_x_pf[d] = Cadd(MME_x_cuj_x_pf[d],RCmul(op.hamiltonian[index],cuj_x_pfR[d]));
+                MME_x_cuj_x_pf[3+d] = Cadd(MME_x_cuj_x_pf[3+d],RCmul(op.overlap[index],cuj_x_pfR[d]));
+                MME_x_cuj_x_pf[6+d] = Cadd(MME_x_cuj_x_pf[6+d],RCmul(xyz[(size_t)d*tno1],cuj_x_pf));
+              }
             }
           } /* 8th loop for orbital index o of atom j */
 
@@ -263,6 +259,9 @@ void Calc_band_optical_noncol_1(const OpenMXOpticalCalculation *calc, OpenMXOpti
         for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){ /* the fourth loop - index of the second atoms within primtive cell */
           Gh_AN = natn[Gc_AN][h_AN];
           int o2=first+offset[Gh_AN];
+          const int rows = offset[Gc_AN+1]-offset[Gc_AN], columns = offset[Gh_AN+1]-offset[Gh_AN];
+          const OpenMXOpticalOperator op = OpenMX_OpticalOperator(calc,Gc_AN,h_AN,sp,
+                                                                 (size_t)rows*columns);
 
           Rn=ncn[Gc_AN][h_AN]; l1 = atv_ijk[Rn][1]; l2 = atv_ijk[Rn][2]; l3 = atv_ijk[Rn][3];
           kRn = kx*(double)l1 + ky*(double)l2 + kz*(double)l3;
@@ -276,7 +275,7 @@ void Calc_band_optical_noncol_1(const OpenMXOpticalCalculation *calc, OpenMXOpti
 
           for (k=0; k<9; k++) MME_x_cui_x_cuj_x_pf[k] = Complex(0.0,0.0);
 
-          for (k=0; k< (offset[Gc_AN+1]-offset[Gc_AN]) ; k++){ /* the fifth loop  - orbital index k within atom i */
+          for (k=0; k<rows; k++){ /* the fifth loop  - orbital index k within atom i */
 
             for (o=0; o<9; o++) MME_x_cuj_x_pf[o] = Complex(0.0,0.0);
 
@@ -286,7 +285,7 @@ void Calc_band_optical_noncol_1(const OpenMXOpticalCalculation *calc, OpenMXOpti
             /* step (3) */
             conjg_lcao_coef = Conjg( LCAO[state_m][o1+k] ); /* LCAO[ states ][ atomic orbitals ] */
 
-            for (o=0; o< (offset[Gh_AN+1]-offset[Gh_AN]) ; o++){ /* the fixth loop  - orbital index o within atom j */
+            for (o=0; o<columns; o++){ /* the fixth loop  - orbital index o within atom j */
               /* step (1) */
               dcomplex coeff=LCAO[state_n][o2+o];
               cuj_x_pf = Cmul( coeff, phase_factor ) ; /* LCAO[ states ][ atomic orbitals ] */
@@ -295,19 +294,14 @@ void Calc_band_optical_noncol_1(const OpenMXOpticalCalculation *calc, OpenMXOpti
               cuj_x_pfR[2] = Cmul( coeff, phase_factorR[2] ) ;
 
               /* step (2) */
-              /* for n cpus after broadcasting H/S/position matrix elements */
-              const dcomplex H_matrix_element = Complex(H_all[sp][Gc_AN][h_AN][k][o],
-                                                         iH_all[sp][Gc_AN][h_AN][k][o]);
-              double S_matrix_element = OLP_all[Gc_AN][h_AN][k][o];
-              MME_x_cuj_x_pf[0] = Cadd( MME_x_cuj_x_pf[0],  Cmul( H_matrix_element, cuj_x_pfR[0]) ) ;
-              MME_x_cuj_x_pf[1] = Cadd( MME_x_cuj_x_pf[1],  Cmul( H_matrix_element, cuj_x_pfR[1]) ) ;
-              MME_x_cuj_x_pf[2] = Cadd( MME_x_cuj_x_pf[2],  Cmul( H_matrix_element, cuj_x_pfR[2]) ) ;
-              MME_x_cuj_x_pf[3] = Cadd( MME_x_cuj_x_pf[3], RCmul( S_matrix_element, cuj_x_pfR[0]) ) ;
-              MME_x_cuj_x_pf[4] = Cadd( MME_x_cuj_x_pf[4], RCmul( S_matrix_element, cuj_x_pfR[1]) ) ;
-              MME_x_cuj_x_pf[5] = Cadd( MME_x_cuj_x_pf[5], RCmul( S_matrix_element, cuj_x_pfR[2]) ) ;
-              MME_x_cuj_x_pf[6] = Cadd( MME_x_cuj_x_pf[6], RCmul( OLPpox_all[Gc_AN][h_AN][k][o]+Gxyz[Gc_AN][1]*S_matrix_element, cuj_x_pf ) ) ;
-              MME_x_cuj_x_pf[7] = Cadd( MME_x_cuj_x_pf[7], RCmul( OLPpoy_all[Gc_AN][h_AN][k][o]+Gxyz[Gc_AN][2]*S_matrix_element, cuj_x_pf ) ) ;
-              MME_x_cuj_x_pf[8] = Cadd( MME_x_cuj_x_pf[8], RCmul( OLPpoz_all[Gc_AN][h_AN][k][o]+Gxyz[Gc_AN][3]*S_matrix_element, cuj_x_pf ) ) ;
+              const size_t index = (size_t)k*columns+o;
+              const double *xyz = op.vectors+3*(size_t)k*columns+o;
+              const dcomplex h = Complex(op.hamiltonian[index],op.imaginary[index]);
+              for (int d=0; d<3; ++d) {
+                MME_x_cuj_x_pf[d] = Cadd(MME_x_cuj_x_pf[d],Cmul(h,cuj_x_pfR[d]));
+                MME_x_cuj_x_pf[3+d] = Cadd(MME_x_cuj_x_pf[3+d],RCmul(op.overlap[index],cuj_x_pfR[d]));
+                MME_x_cuj_x_pf[6+d] = Cadd(MME_x_cuj_x_pf[6+d],RCmul(xyz[(size_t)d*columns],cuj_x_pf));
+              }
             } /* 8th loop for orbital index o of atom j */
 
             MME_x_cui_x_cuj_x_pf[0] = Cadd( MME_x_cui_x_cuj_x_pf[0], Cmul( conjg_lcao_coef, MME_x_cuj_x_pf[0] ) );

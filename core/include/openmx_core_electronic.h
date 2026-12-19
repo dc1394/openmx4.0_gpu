@@ -80,6 +80,13 @@ int openmx_core_electronic_get(OpenMXCoreContext *context,
    Returns 0 on invalid channels/layout and leaves out[2] unchanged. */
 int openmx_core_collinear_band_trace(const OpenMXElectronicViews *views, int contracted, double out[2]);
 
+/* Copy a positive, leading rows-by-columns rectangle of one orbital block
+   into a disjoint row-major buffer. The source may have a wider stride.
+   Capacity counts doubles. Return 0 without writing on an invalid request. */
+int openmx_core_electronic_copy_block(const OpenMXElectronicMatrixView *view,
+    size_t component, size_t atom, size_t neighbor, int rows, int columns,
+    double *output, size_t capacity);
+
 void openmx_core_electronic_release(OpenMXCoreContext *context);
 
 #ifdef __cplusplus

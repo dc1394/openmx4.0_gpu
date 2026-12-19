@@ -39,7 +39,13 @@ static int cluster_optical_run(OpenMXSolverInvocation *owner, void *data, double
 {
   const ClusterOpticalInput *input = data;
   OpenMXOpticalCalculation calc;
-  Initialize_optical(owner,input->spin_mode,input->atomic,input->local_basis,Cnt_switch,&calc);
+  /* This entry receives native matrices directly, without the DFT driver. */
+  double ****overlap = input->overlap;
+  const OpenMXElectronicViews electronic = {
+    .H=input->hamiltonian, .iHNL=input->imaginary, .OLP=&overlap
+  };
+  Initialize_optical(owner,input->spin_mode,input->atomic,input->local_basis,Cnt_switch,
+                     &electronic,&calc);
   if (input->spin_mode == 3)
     *elapsed = OpenMX_ClusterOpticalSpinor(&calc,input->atomic,input->mode,
         input->iteration,input->hamiltonian,input->imaginary,input->overlap);

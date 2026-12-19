@@ -8,6 +8,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <vector>
 
 namespace {
 using namespace openmx::core;
@@ -58,6 +59,22 @@ void check_adapter(const OpenMXElectronicMatrixView& f,double***** p,std::size_t
           require(openmx_electronic_row(&f,offset+c,a-begin,b-first,i)==p[c][a-begin][b-first][i],"CSR and legacy row differ");
           for (int j=0;j<columns;++j) p[c][a-begin][b-first][i][j]=static_cast<double>(1+index+j);
         }
+        if (rows > 0 && columns > 0) {
+          for (const int width : {columns, columns>1 ? columns-1 : 1}) {
+            const auto count=std::size_t(rows)*width;
+            std::vector<double> packed(count+1,-1.);
+            require(!openmx_core_electronic_copy_block(&f,offset+c,a-begin,b-first,rows,width,
+                                                       packed.data(),count-1) && packed.front()==-1.,
+                    "short packed electronic buffer");
+            require(openmx_core_electronic_copy_block(&f,offset+c,a-begin,b-first,rows,width,
+                                                      packed.data(),count) && packed.back()==-1.,
+                    "electronic block copy failed or overran output");
+            for (int i=0;i<rows;++i)
+              for (int j=0;j<width;++j)
+                require(packed[std::size_t(i)*width+j]==p[c][a-begin][b-first][i][j],
+                        "packed block ignored source stride");
+          }
+        }
       }
     }
   }
@@ -66,6 +83,15 @@ void layout_test()
 {
   auto core=context();Fixture f;require(f.allocate(core.get()),f.error);
   const auto& v=f.views;
+  auto matrix=v.fields[OPENMX_ELECTRONIC_HAMILTONIAN];
+  double result=-1.;
+  const auto accepts=[&](std::size_t spin,std::size_t atom,std::size_t neighbor,int width){
+    return openmx_core_electronic_copy_block(&matrix,spin,atom,neighbor,1,width,&result,1);
+  };
+  require(!accepts(matrix.components,0,0,1) && !accepts(0,matrix.atoms,0,1) &&
+          !accepts(0,0,matrix.blocks,1) && !accepts(0,0,0,0),"bad matrix index accepted");
+  matrix.elements=0;
+  require(!accepts(0,0,0,1) && result==-1.,"truncated matrix accepted");
   for (std::size_t i=0;i<std::size(legacy_elements);++i) {
     const auto& field=v.fields[i];require(field.elements==legacy_elements[i],"legacy element count changed");
     for (std::size_t j=0;j<field.elements;++j) require(field.values[j]==0,"numeric storage is not initialized");

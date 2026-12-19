@@ -4357,24 +4357,6 @@ extern double CDDF_max_eV,CDDF_min_eV;
 extern double CDDF_Shift_ChemP; /* Shifted Chemical Potential */
 extern int CDDF_approach;
 
-/* for calcuating matrix elements of position = <a|r|b> */
-extern double ****OLPpox;
-extern double ****OLPpoy;
-extern double ****OLPpoz;
-void Calc_OLP_r(int option_OLPpo,int myid0, const OpenMXElectronicViews *electronic);
-void Calc_OLPpo2();
-void free_OLP_r();
-
-/* broadcast H, S, and position matrix elements */
-extern double *****H_all,*****iH_all;
-extern double ****OLP_all;
-extern double ****OLPpox_all;
-extern double ****OLPpoy_all;
-extern double ****OLPpoz_all;
-void broadcast_H_matrix_elements_to_all_processes(int myid0, const OpenMXElectronicViews *electronic); /* H matrix elements */
-void broadcast_Hnoncol_matrix_elements_to_all_processes(int myid0, const OpenMXElectronicViews *electronic); /* H matrix elements */
-void broadcast_S_matrix_elements_to_all_processes(int myid0, const OpenMXElectronicViews *electronic); /* S overlap matrix elements */
-void broadcast_Position_matrix_elements_to_all_processes(int myid0); /* position x/y/z matrix elements */
 /* YTL-New-end */
 
 double Cluster_DFT_Optical(OpenMXChemicalPotentials *chemical, const OpenMXAtomicViews *atomic, char *mode,
