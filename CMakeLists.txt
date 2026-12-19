@@ -512,6 +512,13 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_BINARY_DIR}/native/tests/run_${_script}.py" --sanitize)
       list(APPEND _hip_solver_tests "${_name}")
     endforeach()
+    if(OPENMX_TEST_MPICC)
+      add_test(NAME hip-eigen-gpu-failure
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_BINARY_DIR}/native/tests/run_eigen_gpu_failure.py"
+                --cc "${OPENMX_TEST_MPICC}" --rocm "${CMAKE_HIP_COMPILER_ROCM_ROOT}"
+                --core-library "$<TARGET_FILE:openmx_core>")
+      list(APPEND _hip_solver_tests hip-eigen-gpu-failure)
+    endif()
     set_tests_properties(${_hip_solver_tests} PROPERTIES LABELS "unit;solver" TIMEOUT 120
       ENVIRONMENT "OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1;BLIS_NUM_THREADS=1;OMP_NUM_THREADS=1")
     if(_hip_lapack_link)

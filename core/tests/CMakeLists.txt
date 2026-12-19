@@ -299,6 +299,11 @@ target_link_libraries(openmx_dc_spinor_tests PRIVATE OpenMX::core)
 add_test(NAME core-dc-spinor COMMAND openmx_dc_spinor_tests)
 set_tests_properties(core-dc-spinor PROPERTIES LABELS "unit;core;solver" TIMEOUT 60)
 
+openmx_add_fault_test(openmx_hermitian_tests test_hermitian.cpp)
+target_link_libraries(openmx_hermitian_tests PRIVATE OpenMX::core)
+add_test(NAME core-hermitian COMMAND openmx_hermitian_tests)
+set_tests_properties(core-hermitian PROPERTIES LABELS "unit;core;solver" TIMEOUT 60)
+
 add_executable(openmx_memory_log_tests test_memory_log.cpp)
 target_link_libraries(openmx_memory_log_tests PRIVATE OpenMX::core Threads::Threads)
 add_test(NAME core-memory-log COMMAND openmx_memory_log_tests)

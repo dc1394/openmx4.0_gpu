@@ -20,6 +20,9 @@ extern int openmx_test_cpu_cxx(void);
 #ifdef OPENMX_TEST_CPU_KPATH
 extern int openmx_test_cpu_kpath(void);
 #endif
+#ifdef OPENMX_TEST_CPU_HERMITIAN
+extern int openmx_test_cpu_hermitian(void);
+#endif
 
 /* The eigenvectors are gathered to every rank (two ranks, 16 rows) and
    checked by the residual ||A q - lambda q|| and by Q^T Q = I. ELPA's
@@ -98,6 +101,9 @@ int main(int argc, char **argv)
 #endif
 #ifdef OPENMX_TEST_CPU_KPATH
     if (!openmx_test_cpu_kpath()) failed = 1;
+#endif
+#ifdef OPENMX_TEST_CPU_HERMITIAN
+    if (!openmx_test_cpu_hermitian()) failed = 1;
 #endif
     if (size != 2) MPI_Abort(MPI_COMM_WORLD, 2);
     int local_rows = n / size;

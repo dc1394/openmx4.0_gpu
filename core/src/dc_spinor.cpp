@@ -1,4 +1,5 @@
 #include "dc_spinor.hpp"
+#include "eigensystem.hpp"
 #include <openmx/core/tensor.hpp>
 
 #include <algorithm>
@@ -6,7 +7,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -163,19 +163,8 @@ void diagonalize(std::unique_ptr<Workspace>& owner, const OpenMXDCSpinor& p,
     solve(&vectors,&lower,&n,a,&ld,w,owner->complex_work.data(),&lwork,
           owner->real_work.data(),&lrwork,owner->int_work.data(),&liwork,&info);
     if (info) throw std::runtime_error("ZHEEVD failed with INFO="+std::to_string(info));
-    for (int col=0; col<n; ++col) {
-        if (!std::isfinite(w[col]) || (col && w[col]<w[col-1]))
-            throw std::runtime_error("invalid DC eigenvalues");
-        double norm = 0;
-        for (int row=0; row<n; ++row) {
-            const auto q = element(spinor.c,col+1,row+1);
-            norm += q.r*q.r + q.i*q.i;
-        }
-        // The columns of a Hermitian eigensystem must have unit norm.
-        // Allow for the roundoff of the reduction over n complex entries.
-        if (!std::isfinite(norm) || std::abs(norm-1) > 64*n*std::numeric_limits<double>::epsilon())
-            throw std::runtime_error("invalid DC eigenvector");
-    }
+    if (!eigen::valid_spectrum(w,a,ld,n,n))
+        throw std::runtime_error("invalid DC eigenpairs");
     transpose(spinor.h,spinor.c,n);
     std::copy_n(w,n,values+1);
 }

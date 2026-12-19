@@ -1,5 +1,5 @@
 /* Host harness of the GPU eigensolver failure handling in source/Eigen_lapack.c
-   and source/EigenBand_lapack.c (no GPU, no MPI library): the production files
+   and source/EigenBand_lapack.c (no GPU or MPI launcher): the production files
    are linked against stubs of the gpusolver wrappers and of MPI_Abort, built
    by tests/run_eigen_gpu_failure.py.
 
@@ -9,12 +9,12 @@
    wrapper that overwrote its input before failing, as the old ones did), and
    leaves W alone.  Checked:
      EigenBand_lapack (N >= GPU_CPU_SWITCH_NUM, scf.eigen.lib gpusolver): a
-       failure falls back to Eigen_HH on the original matrix, with the
+       failure retries Householder reduction on the original matrix, with the
        eigenpairs of the CPU path; a success matches the CPU path.
      Eigen_lapack (Eigen_gpusolver_x), Eigen_gpusolver_d,
      Eigen_gpusolver_x_openmp2, Eigen_gpusolver_x_complex_openmp,
      EigenBand_lapack_openmp: every failure (a positive info included, which
-       the old code ignored) ends in MPI_Abort(mpi_comm_level1, 1) before
+       the old code ignored) hits the fatal error boundary before
        anything is stored: the caller's matrix and eigenvalues are unchanged.
 */
 #include <math.h>
@@ -23,6 +23,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include "openmx_common.h"
+
+int dste_flag, scf_eigen_lib_flag;
+MPI_Comm mpi_comm_level1;
+
+_Noreturn void openmx_gpu_fatal(const char *message, const char *file, int line)
+{
+    if (strstr(message,"Complex GPU eigensolver failed")) MPI_Abort(mpi_comm_level1,1);
+    fprintf(stderr, "FAIL: unexpected solver failure at %s:%d: %s\n", file, line, message);
+    exit(2);
+}
 
 void Eigen_lapack(double **a, double *ko, int n, int EVmax);
 void EigenBand_lapack(dcomplex **A, double *W, int N0, int MaxN, int ev_flag);
@@ -188,38 +198,78 @@ static int complex_equal(dcomplex **a, dcomplex **b, int n)
     return 1;
 }
 
-static void test_eigenband(int n, int maxn)
+static void check_selection(dcomplex **h, dcomplex **a, const double *w, int n, int maxn, int vectors)
 {
-    const int  codes[4] = {0, 3, -2, -1007};
-    dcomplex **h = complex_matrix(n), **a = complex_matrix(n);
-    double    *wref = calloc(n + 2, sizeof(double)), *w = calloc(n + 2, sizeof(double));
-
-    /* the CPU path as the reference */
-    scf_eigen_lib_flag = ELPA1;
-    copy_complex(a, h, n);
-    EigenBand_lapack(a, wref, n, maxn, 1);
-    printf("EigenBand_lapack CPU n=%d maxn=%d residual=%.3e\n", n, maxn, complex_residual(h, a, wref, n, maxn));
-
-    scf_eigen_lib_flag = GPUSOLVER;
-    for (int c = 0; c < 4; ++c) {
-        double diff = 0.0;
-
-        stub_result = codes[c];
-        stub_calls = 0;
-        copy_complex(a, h, n);
-        for (int k = 0; k <= n + 1; ++k) w[k] = -99.0;
-        EigenBand_lapack(a, w, n, maxn, 1);
-        CHECK(stub_calls == 1);
-        for (int k = 1; k <= maxn; ++k)
-            if (fabs(w[k] - wref[k]) > diff) diff = fabs(w[k] - wref[k]);
-        CHECK(diff < 1e-9);
-        printf("EigenBand_lapack GPU %s (code %d): max |dW| vs CPU %.3e, residual %.3e\n",
-               codes[c] ? "failure -> Eigen_HH" : "success", codes[c], diff, complex_residual(h, a, w, n, maxn));
+    CHECK(w[0] == -99.0);
+    for (int k = maxn + 1; k <= n + 1; ++k) CHECK(w[k] == -99.0);
+    for (int i = 1; i <= n; ++i) {
+        const int first = vectors ? maxn + 1 : 1;
+        CHECK(memcmp(a[i] + first, h[i] + first, (n + 1 - first) * sizeof(dcomplex)) == 0);
     }
-    stub_result = 0;
+    if (vectors) CHECK(complex_residual(h, a, w, n, maxn) < 1e-9);
 }
 
-/* the aborting entry points: the call must end in MPI_Abort with the
+static void test_eigenband(int n, int maxn)
+{
+    const int codes[] = {0, 3, -2, -1007, 3};
+    dcomplex **h = complex_matrix(n), **a = complex_matrix(n);
+    double *wref = malloc((n + 2) * sizeof(double)), *w = malloc((n + 2) * sizeof(double));
+
+    scf_eigen_lib_flag = ELPA1;
+    copy_complex(a, h, n);
+    for (int k = 0; k <= n + 1; ++k) wref[k] = -99.0;
+    EigenBand_lapack(a, wref, n, maxn, 1);
+    check_selection(h, a, wref, n, maxn, 1);
+
+    /* A values-only solve must not replace the original matrix. */
+    copy_complex(a, h, n);
+    for (int k = 0; k <= n + 1; ++k) w[k] = -99.0;
+    EigenBand_lapack(a, w, n, maxn, 0);
+    check_selection(h, a, w, n, maxn, 0);
+    for (int k = 1; k <= maxn; ++k) CHECK(fabs(w[k] - wref[k]) < 1e-9);
+
+    scf_eigen_lib_flag = GPUSOLVER;
+    copy_complex(a, h, n);
+    for (int k = 0; k <= n + 1; ++k) w[k] = -99.0;
+    Eigen_gpusolver_x_complex_openmp(a, w, n, maxn);
+    const double residual = complex_residual(h, a, w, n, maxn);
+    printf("Complex row adapter residual %.3e\n", residual);
+    check_selection(h, a, w, n, maxn, 1);
+    dcomplex *flat = malloc((size_t)n * n * sizeof(*flat));
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) flat[(size_t)j*n+i] = h[i+1][j+1];
+    for (int k = 0; k <= n + 1; ++k) w[k] = -99.0;
+    EigenBand_lapack_openmp(flat, w, n, maxn);
+    CHECK(w[0] == -99.0 && w[maxn+1] == -99.0);
+    for (int k = 1; k <= maxn; ++k) CHECK(fabs(w[k] - wref[k]) < 1e-9);
+    free(flat);
+
+    for (int c = 0; c < 5; ++c) {
+        dste_flag = c ? c - 1 : 0;
+        stub_result = codes[c];
+        for (int vectors = 1; vectors >= 0; --vectors) {
+            double diff = 0.0;
+            stub_calls = 0;
+            copy_complex(a, h, n);
+            for (int k = 0; k <= n + 1; ++k) w[k] = -99.0;
+            EigenBand_lapack(a, w, n, maxn, vectors);
+            CHECK(stub_calls == 1);
+            check_selection(h, a, w, n, maxn, vectors);
+            for (int k = 1; k <= maxn; ++k) {
+                CHECK(isfinite(w[k]) && isfinite(wref[k]));
+                diff = fmax(diff, fabs(w[k] - wref[k]));
+            }
+            CHECK(diff < 1e-9);
+            printf("EigenBand_lapack code %d method %d vectors %d: max |dW| %.3e\n",
+                   codes[c], dste_flag, vectors, diff);
+        }
+    }
+    stub_result = 0;
+    for (int i = 0; i <= n; ++i) { free(a[i]); free(h[i]); }
+    free(a); free(h); free(wref); free(w);
+}
+
+/* The aborting entry points must reach the failure handler with the
    caller's arrays unchanged */
 #define EXPECT_ABORT(call, unchanged) do {                                        \
     abort_expected = 1; abort_seen = 0;                                           \
