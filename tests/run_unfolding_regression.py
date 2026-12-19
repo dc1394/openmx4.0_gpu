@@ -95,7 +95,7 @@ def main():
                     'scf.Kgrid': '3 3 3' if iron else '3 3 1',
                     'Unfolding.desired_totalnkpt': 0 if iron else 12}
         (folder / 'input.dat').write_text(input_text(source, settings))
-        env = dict(os.environ, OPENMX_GPU=str(int(gpu)), OPENMX_GPU_VERBOSE='1',
+        env = dict(os.environ, OPENMX_GPU=str(int(gpu)), OPENMX_GPU_EIGENSOLVER_PROFILE='1',
                    OPENMX_BAND_GPU_SWITCH_NUM='1', OMP_NUM_THREADS=threads, OMP_DYNAMIC='FALSE',
                    OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', BLIS_NUM_THREADS='1')
         with (folder / 'run.log').open('w') as log:

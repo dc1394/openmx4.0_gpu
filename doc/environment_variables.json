@@ -2466,12 +2466,12 @@
    "ja": "自動選択時、この次数未満はrocSOLVERを使用。明示したソルバー指定を優先。"
   },
   {
-   "group": "hip",
+   "group": "band",
    "names": [
     "OPENMX_GPU_EIGENSOLVER_PROFILE"
    ],
-   "en": "Print dense HIP eigensolver backend/stage timings.",
-   "ja": "密HIP固有値ソルバーのバックエンド・段階別時間を表示。"
+   "en": "Report the solver, time, status and number of eigenpairs for dense HIP solves and collinear CUDA Band cuSOLVER calls. HIP also reports stage timings.",
+   "ja": "HIP の密行列固有値計算と CUDA の共線 Band 計算の cuSOLVER 呼び出しで、ソルバー名、時間、戻り値、固有対の数を表示。HIP では段階別の時間も表示。"
   },
   {
    "group": "hip",

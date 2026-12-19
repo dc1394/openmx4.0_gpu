@@ -2639,6 +2639,8 @@ static void BandCol_GpuSolver_Eigen_Cuda(BandColState *state, dcomplex * d_A, in
     BandCol_GpuSolver_EnsureWorkspace(state, m, maxn, d_A, want_vectors);
     range = CUSOLVER_EIG_RANGE_I;
 
+    const int profile = openmx_env_flag_at(OPENMX_ENV_GPU_EIGENSOLVER_PROFILE, 0);
+    const double started = profile ? MPI_Wtime() : 0.0;
     OpenMXSolverWait(cusolverDnXsyevdx(ctx->gpusolver, NULL, jobz, range, uplo, m, CUDA_C_64F, (cuDoubleComplex *)d_A, m,
                                     &vl, &vu, 1L, maxn, &h_meig, CUDA_R_64F, ctx->d_W, CUDA_C_64F, ctx->d_work,
                                     ctx->d_work_bytes, ctx->h_work, ctx->h_work_bytes, ctx->d_info));
@@ -2646,6 +2648,16 @@ static void BandCol_GpuSolver_Eigen_Cuda(BandColState *state, dcomplex * d_A, in
     wait_cudafunc(cudaMemcpy(W_host, ctx->d_W, sizeof(double) * (size_t)maxn, cudaMemcpyDeviceToHost));
     wait_cudafunc(cudaMemcpy(&info, ctx->d_info, sizeof(int32_t), cudaMemcpyDeviceToHost));
 
+    /* Match the HIP solve record after the existing blocking status copy.
+       A dispatch decision alone does not prove that a device solve ran. */
+    if (profile) {
+        const double elapsed = MPI_Wtime() - started;
+        int rank;
+        MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+        fprintf(stderr, "GPUEIGENPROF rank=%d n=%d maxn=%d type=complex backend=cusolver attempt=1 "
+                        "seconds=%.6f info=%d mout=%lld\n",
+                rank, m, maxn, elapsed, (int)info, (long long)h_meig);
+    }
     if (info != 0) {
         snprintf(msg, sizeof(msg), "cusolverDnXsyevdx failed in Band_DFT_Col.c: info=%d", (int)info);
         BandCol_AbortWithMessage(msg);

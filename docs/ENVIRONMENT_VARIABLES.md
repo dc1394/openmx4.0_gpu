@@ -56,6 +56,7 @@ and `off`/`no`/`false`; `auto`, an empty value and an unset variable select the 
 | `OPENMX_BAND_REFINE_BASIS_MB` | 1024 | Host budget (MiB per rank) of the refined eigensolver's warm-start basis kept per k-point slot (collinear and noncollinear band); 0 disables the warm-start cache. |
 | `OPENMX_BAND_CACHE_TRACE` / `OPENMX_BAND_NONCOL_CACHE_TRACE` | 0 / 0 | One line per rank and SCF step with the hit counts and sizes of the k-point caches (`BAND_NONCOL_CACHE` lines on the noncollinear path). |
 | `OPENMX_BAND_NONCOL_INTERLEAVE_K` | auto | Noncollinear band: interleave the order in which the dense k-points are solved across the owner ranks; 0 keeps the natural k order. |
+| `OPENMX_GPU_EIGENSOLVER_PROFILE` | 0 | Report the solver, time, status and number of eigenpairs for dense HIP solves and collinear CUDA Band cuSOLVER calls. HIP also reports stage timings. |
 | `OPENMX_MI300A_BAND_SCHEDULE` | 1 | MI300A only, ordinary gpusolver noncollinear SCF two-pass dense-k path: schedule owner waves separately for each physical GPU, using its memory-based owner limit. Preserves MPI k ownership, GPU assignment and CPU/NUMA binding. The existing OPENMX_BAND_GPU_MAX_CONCURRENT_K becomes a per-GPU upper bound; 0 here restores the legacy global turns. Radeon keeps its existing scheduling policy. |
 | `OPENMX_MI300A_BAND_BUILD_CACHE` | 1 | With MI300A owner-wave scheduling enabled, retain dense-construction indices across SCF steps, packed values within an SCF call, and phases within a k point. Queues uploads and scatter kernels on the default stream; falls back to the streaming builder if the cache budget or allocation is insufficient. 0 disables. |
 | `OPENMX_MI300A_BAND_BUILD_CACHE_MB` | 64 | MI300A dense-construction cache budget in MiB per owner rank (maximum 1024). The complete budget is included in the per-GPU concurrency memory guard. 0 uses the streaming builder. |
@@ -337,7 +338,6 @@ and `off`/`no`/`false`; `auto`, an empty value and an unset variable select the 
 | `OPENMX_GPU_ASSUME_APU` | auto | Override APU detection; auto queries HIP device properties. |
 | `OPENMX_GPU_EIGENSOLVER` | — | HIP dense solver: hipsolver, magma, or automatic device policy. |
 | `OPENMX_GPU_EIGENSOLVER_MAGMA_MIN_N` | 0 | In automatic mode, use rocSOLVER below this matrix order; explicit solver selection wins. |
-| `OPENMX_GPU_EIGENSOLVER_PROFILE` | 0 | Print dense HIP eigensolver backend/stage timings. |
 | `OPENMX_GPU_FP32_FP64_RATIO` | 0 | Override FP32/FP64 throughput ratio; nonpositive or auto keeps hardware detection. |
 | `OPENMX_KRYLOV_GEMMUL8` | — | Enable Krylov GEMMul8 products, subject to the input-file GEMMul8 veto. |
 | `OPENMX_KRYLOV_GPU` | — | Enable Krylov GPU dense operations; automatic disables them on oversubscribed devices. |

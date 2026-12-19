@@ -2179,6 +2179,7 @@ input_int("scf.Gpu.Num", &amp;SCF_Gpu_Num, 30);</code></pre>
 <tr><td><code>OPENMX_BAND_REFINE_BASIS_MB</code></td><td>1024</td><td>精密化固有値ソルバーのウォームスタート基底を k 点スロットごとに保持するホスト予算（ランクあたり MiB。共線・非共線バンド）。0 でウォームスタートのキャッシュ無効。</td></tr>
 <tr><td><code>OPENMX_BAND_CACHE_TRACE</code> / <code>OPENMX_BAND_NONCOL_CACHE_TRACE</code></td><td>0 / 0</td><td>k 点キャッシュのヒット数と大きさをランクと SCF ステップごとに 1 行出力する（非共線では <code>BAND_NONCOL_CACHE</code> 行）。</td></tr>
 <tr><td><code>OPENMX_BAND_NONCOL_INTERLEAVE_K</code></td><td>auto</td><td>非共線バンド: 稠密 k 点を解く順序を所有ランク間で交互に並べる。0 で k の自然順。</td></tr>
+<tr><td><code>OPENMX_GPU_EIGENSOLVER_PROFILE</code></td><td>0</td><td>HIP の密行列固有値計算と CUDA の共線 Band 計算の cuSOLVER 呼び出しで、ソルバー名、時間、戻り値、固有対の数を表示。HIP では段階別の時間も表示。</td></tr>
 <tr><td><code>OPENMX_MI300A_BAND_SCHEDULE</code></td><td>1</td><td>MI300A の通常 gpusolver・非共線 SCF の二段階稠密 k 点経路のみ。物理 GPU ごとにメモリに応じた所有ランク数で処理を区切る。MPI の k 点所有、GPU 割り当て、CPU/NUMA 配置を維持する。既存の OPENMX_BAND_GPU_MAX_CONCURRENT_K は GPU ごとの上限になる。本変数を 0 にすると従来の全体ターン方式に戻る。Radeon は従来の方針を維持。</td></tr>
 <tr><td><code>OPENMX_MI300A_BAND_BUILD_CACHE</code></td><td>1</td><td>MI300A の所有ランク単位スケジュールが有効な場合、稠密行列構築の添字を SCF 間、パック済み値を 1 SCF 呼び出し内、位相を 1 k 点内で保持する。転送と scatter カーネルを既定ストリームに投入し、予算不足・確保失敗時は従来のストリーミング構築に戻る。0 で無効。</td></tr>
 <tr><td><code>OPENMX_MI300A_BAND_BUILD_CACHE_MB</code></td><td>64</td><td>MI300A の稠密行列構築キャッシュ予算（所有ランクあたり MiB、最大 1024）。予算全体を GPU ごとの同時実行メモリ判定に含める。0 は従来のストリーミング構築。</td></tr>
@@ -2384,7 +2385,6 @@ input_int("scf.Gpu.Num", &amp;SCF_Gpu_Num, 30);</code></pre>
 <tr><td><code>OPENMX_GPU_ASSUME_APU</code></td><td>auto</td><td>APU判定を上書き。autoはHIPデバイス情報から判定。</td></tr>
 <tr><td><code>OPENMX_GPU_EIGENSOLVER</code></td><td>—</td><td>HIP密固有値ソルバー。hipsolver、magma、またはデバイスに応じた自動選択。</td></tr>
 <tr><td><code>OPENMX_GPU_EIGENSOLVER_MAGMA_MIN_N</code></td><td>0</td><td>自動選択時、この次数未満はrocSOLVERを使用。明示したソルバー指定を優先。</td></tr>
-<tr><td><code>OPENMX_GPU_EIGENSOLVER_PROFILE</code></td><td>0</td><td>密HIP固有値ソルバーのバックエンド・段階別時間を表示。</td></tr>
 <tr><td><code>OPENMX_GPU_FP32_FP64_RATIO</code></td><td>0</td><td>FP32/FP64性能比を上書き。非正値またはautoはハードウェア判定。</td></tr>
 <tr><td><code>OPENMX_KRYLOV_GEMMUL8</code></td><td>—</td><td>KrylovのGEMMul8積を有効化。入力ファイルでのGEMMul8無効指定を優先。</td></tr>
 <tr><td><code>OPENMX_KRYLOV_GPU</code></td><td>—</td><td>KrylovのGPU密行列演算を有効化。自動時は過剰共有デバイスで無効。</td></tr>

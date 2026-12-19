@@ -221,7 +221,7 @@
     X(GPU_CAPACITY_TEST_RECOVERY, "OPENMX_GPU_CAPACITY_TEST_RECOVERY", "flag", "global", "0", "openmx_gpu_workers.h", "") \
     X(GPU_EIGENSOLVER, "OPENMX_GPU_EIGENSOLVER", "string", "global", "", "backends/hip/src/magma_openmx.cu", "HIP dense solver: hipsolver, magma, or automatic device policy.") \
     X(GPU_EIGENSOLVER_MAGMA_MIN_N, "OPENMX_GPU_EIGENSOLVER_MAGMA_MIN_N", "int", "global", "0", "backends/hip/src/magma_openmx.cu", "In automatic mode, use rocSOLVER below this matrix order; explicit solver selection wins.") \
-    X(GPU_EIGENSOLVER_PROFILE, "OPENMX_GPU_EIGENSOLVER_PROFILE", "flag", "global", "0", "backends/hip/src/magma_openmx.cu", "Print dense HIP eigensolver backend/stage timings.") \
+    X(GPU_EIGENSOLVER_PROFILE, "OPENMX_GPU_EIGENSOLVER_PROFILE", "flag", "global", "0", "Band_DFT_Col.c,backends/hip/src/magma_openmx.cu", "Report dense HIP and collinear CUDA Band eigensolver timings and results.") \
     X(GPU_FP32_FP64_RATIO, "OPENMX_GPU_FP32_FP64_RATIO", "int", "global", "0", "backends/hip/src/eigen_refine_gpu.cu", "Override FP32/FP64 throughput ratio; nonpositive or auto keeps hardware detection.") \
     X(GPU_HEAP_REEXEC, "OPENMX_GPU_HEAP_REEXEC", "string", "local", "", "openmx.c", "") \
     X(GPU_LOCK_DIR, "OPENMX_GPU_LOCK_DIR", "string", "global", "/tmp", "openmx_gpu_probe_lock.h,openmx_mgpu_runtime.cu", "") \
