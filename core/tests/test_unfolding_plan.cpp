@@ -321,6 +321,105 @@ void projection_allocation(OpenMXSolverInvocation* owner)
   }
 }
 
+void bloch(OpenMXSolverInvocation* owner)
+{
+  ProjectorFixture f;
+  // The same neighbor occurs twice in row zero, in opposite supercells.
+  f.neighbors[2] = 2;
+  constexpr std::size_t width = 25;
+  f.cells[1].index[1] = 3;
+  f.check(owner);
+  require(f.bind(owner, width), f.error);
+  f.cells[1].index[1] = 0; // the selected point must use the saved geometry
+  double v[7*width];
+  for (std::size_t i = 0; i < 7*width; ++i) v[i] = (int(i%13)-5)*0.125;
+  const int start[] = {1,2,4}, orbitals[] = {1,2,3};
+  for (int count : {4,7}) {
+    for (int point : {0,1,6,2}) {
+      require(openmx_core_unfolding_select_point(owner, point), "Bloch point");
+      std::array<dcomplex,49> scalar, overlap;
+      std::array<dcomplex,169> h;
+      constexpr dcomplex sentinel{123.,-456.};
+      scalar.fill(sentinel);
+      overlap.fill(sentinel);
+      h.fill(sentinel);
+      const OpenMXUnfoldingSpinor matrices{v,count*width,overlap.data(),49,h.data(),169};
+      auto assemble = [&](int row) {
+        return openmx_core_unfolding_scalar_row(owner,row,v,width,scalar.data(),scalar.size()) &&
+               openmx_core_unfolding_spinor_row(owner,row,&matrices);
+      };
+      bool peer = false;
+      std::thread worker([&] { peer = assemble(1); });
+      const bool ok = assemble(2) && assemble(0);
+      worker.join();
+      require(ok && peer, "parallel Bloch assembly");
+
+      using Complex = std::complex<double>;
+      std::array<Complex,49> a{}, s{};
+      std::array<Complex,169> b{};
+      const auto& q = f.plan.points[point].supercell;
+      const double shifts[] = {0., q[0]+3*q[1], -q[0]};
+      std::size_t k = 0;
+      for (const auto& row : f.rows) {
+        const int x = row.atom-1;
+        for (int block = 0; block < row.count; ++block) {
+          const int y = row.neighbors[block]-1;
+          const Complex phase = std::polar(1., 2*pi*shifts[row.cells[block]]);
+          for (int i = start[x]; i < start[x]+orbitals[x]; ++i)
+            for (int j = start[y]; j < start[y]+orbitals[y]; ++j, ++k) {
+              a[7*i+j] += phase * v[k];
+              s[7*i+j] += phase * f.overlap[k];
+              auto correction = [&](int c) { return count == 7 ? v[(4+c)*width+k] : 0.; };
+              b[13*i+j] += phase * Complex(v[k], correction(0));
+              b[13*(i+6)+j+6] += phase * Complex(v[width+k], correction(1));
+              b[13*i+j+6] += phase * Complex(v[2*width+k], v[3*width+k]+correction(2));
+            }
+        }
+      }
+      require(k == width, "Bloch reference size");
+      for (int i = 1; i <= 6; ++i)
+        for (int j = 1; j <= 6; ++j) b[13*(j+6)+i] = std::conj(b[13*i+j+6]);
+      auto check = [sentinel](const auto& matrix, const auto& reference, int stride) {
+        for (std::size_t i = 0; i < matrix.size(); ++i) {
+          const bool padding = i < std::size_t(stride) || i%stride == 0;
+          const auto z = padding ? Complex(sentinel.r,sentinel.i) : reference[i];
+          require(close(matrix[i].r,z.real()) && close(matrix[i].i,z.imag()), "Bloch element or padding");
+        }
+      };
+      check(scalar,a,7);
+      check(overlap,s,7);
+      check(h,b,13);
+    }
+  }
+}
+
+void bloch_errors(OpenMXSolverInvocation* owner)
+{
+  ProjectorFixture f;
+  f.check(owner);
+  require(f.bind(owner), f.error);
+  double v[7*28]{};
+  dcomplex h[169]{};
+  OpenMXUnfoldingSpinor matrices{v,7*28,f.vectors,49,h,169};
+  auto spinor = [&] { return openmx_core_unfolding_spinor_row(owner,1,&matrices); };
+  require(!spinor(), "unselected matrix point");
+  require(openmx_core_unfolding_select_point(owner,1), "select matrix point");
+  require(!openmx_core_unfolding_scalar_row(owner,1,v,28,f.vectors,48) &&
+          !openmx_core_unfolding_scalar_row(owner,1,v,27,f.vectors,49) &&
+          !openmx_core_unfolding_scalar_row(owner,-1,v,28,f.vectors,49), "invalid scalar assembly");
+  matrices.hamiltonian_size = 168;
+  require(!spinor(), "short spinor Hamiltonian");
+  matrices.hamiltonian_size = 169;
+  matrices.overlap_size = 48;
+  require(!spinor(), "short spinor overlap");
+  matrices.overlap_size = 49;
+  for (auto count : {3*28,4*28+1,5*28,7*28-1}) {
+    matrices.count = count;
+    require(!spinor(), "invalid channel count");
+  }
+  for (auto z : h) require(z.r == 0 && z.i == 0, "partial spinor assembly");
+}
+
 using Case = void(*)(OpenMXSolverInvocation*);
 int run(OpenMXSolverInvocation* owner, void* operation, double* result)
 {
@@ -348,6 +447,8 @@ int main(int argc, char** argv)
   if (!std::strcmp(argv[1], "projection")) return !invoke(projection);
   if (!std::strcmp(argv[1], "projection-errors")) return !invoke(projection_errors);
   if (!std::strcmp(argv[1], "projection-allocation")) return !invoke(projection_allocation);
+  if (!std::strcmp(argv[1], "bloch")) return !invoke(bloch);
+  if (!std::strcmp(argv[1], "bloch-errors")) return !invoke(bloch_errors);
   if (!std::strcmp(argv[1], "concurrent")) {
     bool ok = false;
     std::thread worker([&] { ok = invoke(geometry); });

@@ -1,6 +1,7 @@
 #pragma once
 #include "openmx_core_unfolding_plan.h"
 #include <openmx/core/overwrite_tensor.hpp>
+#include <span>
 #include <vector>
 
 namespace openmx::core {
@@ -8,6 +9,7 @@ class UnfoldingPlan {
  public:
   UnfoldingPlan(const OpenMXUnfoldingInput&, const OpenMXUnfoldingCrystal&);
   OpenMXUnfoldingPlanView view() const noexcept;
+  std::span<const OpenMXUnfoldingCell> cells() const noexcept { return cells_; }
 
  private:
   void group_sites(const OpenMXUnfoldingInput&, const OpenMXUnfoldingCrystal&);
@@ -16,6 +18,7 @@ class UnfoldingPlan {
 
   OverwriteTensor<std::size_t,2> translation_ids_;
   std::vector<OpenMXUnfoldingVector> translations_;
+  std::vector<OpenMXUnfoldingCell> cells_;
   std::vector<int> orbitals_, groups_, offsets_, images_;
   std::vector<OpenMXUnfoldingPoint> points_;
   std::vector<OpenMXUnfoldingSegment> segments_;

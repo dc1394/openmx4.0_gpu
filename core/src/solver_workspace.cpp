@@ -222,11 +222,20 @@ extern "C" int openmx_core_unfolding_projector_prepare(OpenMXSolverInvocation* s
     const auto plan=scope->unfolding->view();
     require(count==plan.atom_count && elements>0 && elements<=INT_MAX,"invalid packed unfolding dimensions");
     scope->unfolding_projector=std::make_unique<openmx::core::UnfoldingProjector>(
-        plan,std::span(rows,static_cast<size_t>(count)),std::span(overlap,elements));
+        plan,scope->unfolding->cells(),std::span(rows,static_cast<size_t>(count)),std::span(overlap,elements));
   });
 }
 extern "C" int openmx_core_unfolding_select_point(OpenMXSolverInvocation* scope,int point) {
   return scope && scope->unfolding_projector && scope->unfolding_projector->select_point(point);
+}
+extern "C" int openmx_core_unfolding_scalar_row(const OpenMXSolverInvocation* scope,int row,
+    const double* packed,size_t count,dcomplex* result,size_t capacity) {
+  return scope && scope->unfolding_projector &&
+         scope->unfolding_projector->scalar_row(row,packed,count,result,capacity);
+}
+extern "C" int openmx_core_unfolding_spinor_row(const OpenMXSolverInvocation* scope,int row,
+    const OpenMXUnfoldingSpinor* matrices) {
+  return scope && scope->unfolding_projector && matrices && scope->unfolding_projector->spinor_row(row,*matrices);
 }
 extern "C" int openmx_core_unfolding_project_atom(const OpenMXSolverInvocation* scope,int row,
     const OpenMXUnfoldingGroup* group,double* weights,size_t capacity) {

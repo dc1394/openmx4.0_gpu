@@ -68,7 +68,8 @@ void change_of_basis(const double r[3][3], const double ref[3][3], Matrix& chang
 } // namespace
 
 UnfoldingPlan::UnfoldingPlan(const OpenMXUnfoldingInput& input, const OpenMXUnfoldingCrystal& cell)
-    : translation_ids_(dimensions(input, cell))
+    : translation_ids_(dimensions(input, cell)),
+      cells_(cell.cells, cell.cells+cell.cell_count)
 {
   const auto& ref = input.settings.reference_vectors;
   Matrix reciprocal;

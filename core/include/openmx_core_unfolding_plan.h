@@ -71,6 +71,26 @@ int openmx_core_unfolding_select_point(OpenMXSolverInvocation *scope, int point)
 int openmx_core_unfolding_project_atom(const OpenMXSolverInvocation *scope, int row,
     const OpenMXUnfoldingGroup *group, double *weights, size_t capacity);
 
+/* Form one atom's rows after selecting a k point. Distinct row indices
+   can be processed in parallel. Matrices include index zero on both axes.
+   All sizes and counts are numbers of elements, not bytes. */
+int openmx_core_unfolding_scalar_row(const OpenMXSolverInvocation *scope, int row,
+    const double *packed, size_t count, dcomplex *result, size_t capacity);
+
+/* Four consecutive blocks hold up, down, and the real and imaginary parts
+   of the off-diagonal Hamiltonian. Three optionally appended blocks hold
+   imaginary corrections to up, down and the off-diagonal channel. */
+typedef struct {
+  const double *channels;
+  size_t count;
+  dcomplex *overlap;
+  size_t overlap_size;
+  dcomplex *hamiltonian;
+  size_t hamiltonian_size;
+} OpenMXUnfoldingSpinor;
+int openmx_core_unfolding_spinor_row(const OpenMXSolverInvocation *scope, int row,
+    const OpenMXUnfoldingSpinor *matrices);
+
 /* Begin after prepare. Output fragments belong to the invocation. All ranks
    close their files before the host publishes, and remain in the solver until
    publication has finished. Rows consume one group of eigenvalues in Hartree.

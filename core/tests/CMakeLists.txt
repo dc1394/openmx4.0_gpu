@@ -241,7 +241,7 @@ endif()
 
 openmx_add_fault_test(openmx_unfolding_plan_tests test_unfolding_plan.cpp)
 target_link_libraries(openmx_unfolding_plan_tests PRIVATE OpenMX::core Threads::Threads)
-foreach(_case geometry path invalid allocation concurrent projection projection-errors projection-allocation)
+foreach(_case geometry path invalid allocation concurrent projection projection-errors projection-allocation bloch bloch-errors)
   add_test(NAME "core-unfolding-plan-${_case}" COMMAND openmx_unfolding_plan_tests "${_case}")
   set_tests_properties("core-unfolding-plan-${_case}" PROPERTIES LABELS "unit;core" TIMEOUT 120)
 endforeach()
