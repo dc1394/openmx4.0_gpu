@@ -31,7 +31,7 @@ void solve_evp_complex_( int *n2, int *MaxN, dcomplex *Hs2, int *na_rows2_1, dou
 double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
     const OpenMXAtomicViews *atomic, int SCF_iter, int knum_i, int knum_j, int knum_k,
     double *****nh, double ****CntOLP, int *MP, int *order_GA, double *ko, double *koS,
-    double *H1, double *S1, double *CDM1, dcomplex **H)
+    double *H1, double *S1, double *CDM1)
 {
   double optical_mu = 0.0;
   const int SpinP_switch = calc->spin_mode;
@@ -178,7 +178,9 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
     n += atomic->species.contracted_orbitals[wanA];
   }
 
-  fd_dist = (double*)malloc(sizeof(double)*n);
+  fd_dist = OpenMX_Solver_Real(calc->owner,"opt:occupations",n);
+  dcomplex **H = OpenMX_Solver_ComplexMatrix(calc->owner,"opt:band-H",n+1,n+1);
+  const OpenMXOpticalCoefficients coefficients = {H[1]+1,(size_t)n*(n+1)-1,(size_t)n+1,1};
 
   /****************************************************
    find TZ
@@ -1286,8 +1288,8 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
     }
 
     /* YTL-start */
-    Calc_band_optical_col_1(calc,pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],
-                             spin,n,EIGEN[spin][kloop],H,fd_dist,optical_mu );
+    OpenMX_OpticalTransitions(calc,pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],
+                             spin,n,EIGEN[spin][kloop],coefficients,fd_dist,MaxN,optical_mu);
     /* YTL-end */
 
     dtime(&Etime0);
@@ -1773,8 +1775,8 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
       }
 
       /* YTL-start */
-      Calc_band_optical_col_1(calc,pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],
-                               spin,n,EIGEN[spin][kloop],H,fd_dist,optical_mu );
+      OpenMX_OpticalTransitions(calc,pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],
+                               spin,n,EIGEN[spin][kloop],coefficients,fd_dist,MaxN,optical_mu);
       /* YTL-end */
 
       dtime(&Etime);
@@ -1832,7 +1834,6 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
   free(MPI_CommWD_CDM1);
   free(MPI_CDM1_flag);
 
-  free(fd_dist);
 
   for (i=0;i<knum_i; i++) {
     for (j=0;j<knum_j; j++) {

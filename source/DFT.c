@@ -415,7 +415,7 @@ typedef struct {
   dcomplex *Hs_Cx, *Ss_Cx, *Cs_Cx;
 
   /* Optical calculations and noncollinear transport */
-  dcomplex **H_Band_Col, **S_Band;
+  dcomplex **S_Band;
 } DFTSolverWorkspace;
 
 static int DFT_SetHamiltonianSelectedRank(const DFTSolverWorkspace *ws, int myid0)
@@ -4240,7 +4240,7 @@ static int Calc_optical_conductivities_dielectric_functions(
     } else if (calc.spin_mode <= 1) {
       Band_DFT_Col_Optical_ScaLAPACK(&calc,atomic,1,
           CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3,H,overlap,
-          ws->MP,ws->order_GA,ws->ko,ws->koS,ws->H1,ws->S1,ws->CDM1,ws->H_Band_Col);
+          ws->MP,ws->order_GA,ws->ko,ws->koS,ws->H1,ws->S1,ws->CDM1);
     } else {
       Band_DFT_NonCol_Optical(&calc,atomic,1,ws->koS,ws->S_Band,
           CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3,H,iHNL,overlap);
@@ -4414,13 +4414,6 @@ static void Allocate_Free_Band_Col(DFTSolverWorkspace *ws, int todo_flag, const 
       }
     }
 
-    if (CDDF_on==1){
-      ws->H_Band_Col = (dcomplex**)malloc(sizeof(dcomplex*)*(ws->n+1));
-      for (j=0; j<ws->n+1; j++){
-	ws->H_Band_Col[j] = (dcomplex*)malloc(sizeof(dcomplex)*(ws->n+1));
-      }
-    }
-
     /***********************************************
       allocation of arrays for the first world
       and
@@ -4524,9 +4517,6 @@ static void Allocate_Free_Band_Col(DFTSolverWorkspace *ws, int todo_flag, const 
       PrintMemory("Allocate_Free_Band_Col: Ss_Cx",sizeof(dcomplex)*na_rows*na_cols,NULL);
       PrintMemory("Allocate_Free_Band_Col: Hs_Cx",sizeof(dcomplex)*na_rows*na_cols,NULL);
       PrintMemory("Allocate_Free_Band_Col: Cs_Cx",sizeof(dcomplex)*na_rows_max*na_cols_max,NULL);
-      if (CDDF_on==1){
-        PrintMemory("Allocate_Free_Band_Col: H_Band_Col",sizeof(dcomplex)*(ws->n+1)*(ws->n+1),NULL);
-      }
     }
     firsttime = 0;
 
@@ -4584,13 +4574,6 @@ static void Allocate_Free_Band_Col(DFTSolverWorkspace *ws, int todo_flag, const 
       free(ws->EIGEN_Band[i]);
     }
     free(ws->EIGEN_Band);
-
-    if (CDDF_on==1){
-      for (j=0; j<(ws->n+1); j++){
-	free(ws->H_Band_Col[j]);
-      }
-      free(ws->H_Band_Col);
-    }
 
     /***********************************************
         allocation of arrays for the second world

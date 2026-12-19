@@ -1,4 +1,4 @@
-#include "openmx_core_optical.h"
+#include "optical_detail.hpp"
 #include "openmx_core_solver_workspace.h"
 #include <openmx/io/optical_output.hpp>
 #include <array>
@@ -147,18 +147,8 @@ using Spectrum = Tensor<dcomplex,4>::view_type;
 // MPI reduces the real and imaginary parts as contiguous pairs of doubles.
 static_assert(sizeof(dcomplex) == 2*sizeof(double) && offsetof(dcomplex,i) == sizeof(double));
 
-bool positive(double value) noexcept
-{
-  return std::isfinite(value) && value > 0.0;
-}
-
-bool valid(const OpenMXOpticalResponse *r) noexcept
-{
-  return r && r->values && (r->channels == 1 || r->channels == 2) &&
-         r->points > 0 && r->stride == std::size_t(std::max(2,r->points))+1 &&
-         r->stride <= SIZE_MAX/(18*r->channels*sizeof(dcomplex)) &&
-         r->size == 18*r->channels*r->stride && positive(r->step) && positive(r->width);
-}
+using openmx::core::optical::positive;
+using openmx::core::optical::valid;
 
 Spectrum spectrum(const OpenMXOpticalResponse &r) noexcept
 {
@@ -202,7 +192,7 @@ extern "C" int openmx_optical_add(const OpenMXOpticalResponse *r, int channel,
 {
   if (!valid(r) || !momentum || channel < 0 || channel >= r->channels) return 0;
   const auto data = spectrum(*r);
-  const bool derivative = same_state || std::abs(gap) < 1.e-6;
+  const bool derivative = openmx::core::optical::derivative(gap,same_state);
   if (!derivative && occupation_difference == 0.0) return 1;
   double numerator = occupation_difference;
   if (derivative) {

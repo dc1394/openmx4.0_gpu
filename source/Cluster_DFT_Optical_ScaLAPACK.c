@@ -63,7 +63,7 @@ static double Cluster_collinear_Optical(const OpenMXOpticalCalculation *calc,
 {
   const int SpinP_switch = calc->spin_mode;
   double optical_mu = 0.0;
-  int i,j,l,n,n2,n1,i1,i1s,j1,k1,l1;
+  int i,j,l,n,n1,i1,i1s,j1,k1,l1;
   int wan,HOMO0,HOMO1;
   int *MP;
   int step,wstep,nstep,istart,iend;
@@ -117,8 +117,6 @@ static double Cluster_collinear_Optical(const OpenMXOpticalCalculation *calc,
   MPI_Request request;
 
 /* YTL-start */
-  double* fd_dist;
-  dcomplex** LCAO;
 /* YTL-end */
 
   /* for time */
@@ -141,14 +139,6 @@ static double Cluster_collinear_Optical(const OpenMXOpticalCalculation *calc,
     wanA  = WhatSpecies[i];
     n = n + atomic->species.contracted_orbitals[wanA];
   }
-  n2 = n + 2;
-
-  /****************************************************
-   Allocation
-
-   int     MP[List_YOUSO[1]]
-   double  H[List_YOUSO[23]][n2][n2]  
-  ****************************************************/
 
   MP = (int*)malloc(sizeof(int)*List_YOUSO[1]);
 
@@ -157,15 +147,6 @@ static double Cluster_collinear_Optical(const OpenMXOpticalCalculation *calc,
 
   Num_Snd_EV = (int*)malloc(sizeof(int)*numprocs1);
   Num_Rcv_EV = (int*)malloc(sizeof(int)*numprocs1);
-
-  /* YTL-start */
-
-  fd_dist = (double*)malloc(sizeof(double)*n);
-
-  LCAO = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
-  for (i1=0;i1<n2;i1++) LCAO[i1] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-
-  /* YTL-end */
 
   if (measure_time){
     time1 = 0.0;
@@ -632,6 +613,9 @@ static double Cluster_collinear_Optical(const OpenMXOpticalCalculation *calc,
     for (spin=0; spin<=SpinP_switch; ++spin)
       local_states = OpenMX_OpticalExtend(local_states,ko[spin],MaxN,optical_mu,calc->beta,window);
     const OpenMXOpticalPairs pairs = OpenMX_OpticalRange(mpi_comm_level1,local_states,MaxN,myid0,numprocs0);
+    double *fd_dist = OpenMX_Solver_Real(calc->owner,"opt:occupations",MaxN);
+    dcomplex *LCAO = OpenMX_Solver_OverwriteComplexView(calc->owner,"opt:cluster-coeff",MaxN,n).values;
+    const OpenMXOpticalCoefficients coefficients = {LCAO,(size_t)MaxN*n,1,(size_t)n};
 
 
     /* YTL-end */
@@ -728,7 +712,7 @@ static double Cluster_collinear_Optical(const OpenMXOpticalCalculation *calc,
 	  k = 0;
 	  for (i1=is3[ID]; i1<=ie3[ID]; i1++){
 	    for (j1=1; j1<=n; j1++){
-	      LCAO[j1][i1] = Complex(array0[k],0.0); 
+	      LCAO[(size_t)(i1-1)*n+j1-1] = Complex(array0[k],0.0);
 	      k++;
 	    }
 	  }
@@ -744,7 +728,8 @@ static double Cluster_collinear_Optical(const OpenMXOpticalCalculation *calc,
       }
       */
 
-      Calc_band_optical_col_1(calc,pairs,0.0,0.0,0.0,spin,n,ko[spin],LCAO,fd_dist,optical_mu);
+      OpenMX_OpticalTransitions(calc,pairs,0.0,0.0,0.0,spin,n,ko[spin],
+                                coefficients,fd_dist,MaxN,optical_mu);
 
       free(is3);
       free(ie3);
@@ -795,11 +780,6 @@ static double Cluster_collinear_Optical(const OpenMXOpticalCalculation *calc,
   free(index_Rcv_i);
   free(index_Rcv_j);
   free(EVec_Rcv);
-
-  free(fd_dist);
-
-  for (i1=0;i1<n2;i1++) free(LCAO[i1]);
-  free(LCAO);
 
   /* for elapsed time */
 
@@ -982,13 +962,13 @@ double OpenMX_ClusterOpticalSpinor(const OpenMXOpticalCalculation *calc,
 
     /* The transition kernel uses zero-based states and orbitals. Borrow the
        interior of C instead of copying the full spinor eigenvector matrix. */
-    dcomplex **coefficients = OpenMX_Solver_Bytes(owner,"opt:rows",states,sizeof(*coefficients));
+    const OpenMXOpticalCoefficients coefficients = {c[1]+1,(size_t)states*stride-1,1,stride};
     for (int i=0; i<states; ++i) {
-      coefficients[i] = c[i+1]+1;
       const double arg = (energy[i+1]-optical_mu)*calc->beta;
       occupations[i] = 1.0/(1.0+exp(fmin(60.0,fmax(-60.0,arg))));
     }
-    Calc_band_optical_noncol_1(calc,pairs,0.0,0.0,0.0,m,energy,coefficients,occupations,optical_mu);
+    OpenMX_OpticalTransitions(calc,pairs,0.0,0.0,0.0,0,m,energy,
+                              coefficients,occupations,states,optical_mu);
   }
 
   Calc_optical_2(calc,1.0);

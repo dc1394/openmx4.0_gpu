@@ -14,6 +14,14 @@
 #include "openmx_mpi_rows.h"
 #include <string.h>
 
+/* Each atom has a contiguous run of neighbor blocks, each block its
+   own run of orbital pairs. Indices into the flat matrix count pairs. */
+typedef struct {
+  const int *atom_start;
+  const OpenMXOpticalNeighbor *neighbors;
+  int pairs, fields;
+} OpenMXOpticalBlocks;
+
 /* All ranks have the same global neighbor list. Build offsets in that
    order, with each rank's orbital pairs in a single contiguous segment. */
 static OpenMXOpticalBlocks plan_blocks(const OpenMXOpticalCalculation *calc, int ranks,
@@ -30,6 +38,7 @@ static OpenMXOpticalBlocks plan_blocks(const OpenMXOpticalCalculation *calc, int
   }
   const int blocks = atoms[atomnum+1];
   int *pairs = OpenMX_Solver_Int(owner,"opt:pair-start",blocks);
+  OpenMXOpticalNeighbor *neighbors = OpenMX_Solver_Bytes(owner,"opt:neighbors",blocks,sizeof(*neighbors));
   for (int a=1; a<=atomnum; ++a) {
     const int rows = offset[a+1]-offset[a];
     for (int h=0; h<=FNAN[a]; ++h) {
@@ -38,14 +47,25 @@ static OpenMXOpticalBlocks plan_blocks(const OpenMXOpticalCalculation *calc, int
       const int columns = offset[b+1]-offset[b];
       if (rows <= 0 || columns <= 0 || rows > INT_MAX/columns)
         OpenMX_Solver_Failure("invalid optical block dimensions");
-      pairs[atoms[a]+h] = rows*columns;
+      const int index = atoms[a]+h, cell = ncn[a][h];
+      pairs[index] = rows*columns;
+      OpenMXOpticalNeighbor *block = neighbors+index;
+      *block = (OpenMXOpticalNeighbor){
+        offset[a],offset[b],rows,columns,{atv_ijk[cell][1],atv_ijk[cell][2],atv_ijk[cell][3]},
+        {0.0,0.0,0.0},0
+      };
+      if (calc->approach)
+        for (int d=0; d<3; ++d)
+          block->translation[d] = block->cell[0]*tv[1][d+1]+block->cell[1]*tv[2][d+1]+
+                                  block->cell[2]*tv[3][d+1];
     }
   }
   const int total = openmx_optical_block_offsets(ranks,atomnum,blocks,G2ID+1,atoms+1,
                                                  pairs,first,last);
   if (total <= 0) OpenMX_Solver_Failure("invalid optical pair count or atom ownership");
   const int fields = !calc->approach ? 3 : 4+calc->response.channels*(calc->spin_mode == 3 ? 2 : 1);
-  return (OpenMXOpticalBlocks){atoms,pairs,total,fields,NULL};
+  for (int i=0; i<blocks; ++i) neighbors[i].pair_offset = (size_t)pairs[i];
+  return (OpenMXOpticalBlocks){atoms,neighbors,total,fields};
 }
 
 /* SCF storage may have a wider primitive stride than the optical basis.
@@ -159,7 +179,8 @@ void OpenMX_AssembleOpticalBlocks(OpenMXOpticalCalculation *calc, const OpenMXAt
     int failed = 0;
 #pragma omp parallel for schedule(dynamic,1) reduction(|:failed)
     for (int h=0; h<=FNAN[a]; ++h) {
-      const int b = natn[a][h], columns = offset[b+1]-offset[b];
+      const OpenMXOpticalNeighbor *neighbor = blocks.neighbors+blocks.atom_start[a]+h;
+      const int b = natn[a][h], columns = neighbor->columns;
       const int owned = G2ID[b] == rank;
       const int points = NumOLG[m][h];
       /* truncation allocates one flat grid per local atom or halo block.
@@ -169,7 +190,7 @@ void OpenMX_AssembleOpticalBlocks(OpenMXOpticalCalculation *calc, const OpenMXAt
         atomic->species.orbitals[WhatSpecies[b]],GListTAtoms1[m][h],
         owned ? GListTAtoms2[m][h] : NULL,gradient,
         owned ? Orbs_Grid[F_G2M[b]][0] : Orbs_Grid_FNAN[m][h][0],
-        matrix+blocks.fields*OpenMX_OpticalBlockOffset(&blocks,a,h),
+        matrix+blocks.fields*neighbor->pair_offset,
         (size_t)blocks.fields*rows*columns,GridVol
       };
       if (position) failed |= !pack_position(calc,electronic,m,h,center,&block,&left);
@@ -185,6 +206,9 @@ void OpenMX_AssembleOpticalBlocks(OpenMXOpticalCalculation *calc, const OpenMXAt
   if (OpenMX_AllgatherRows(matrix,blocks.pairs,blocks.fields*sizeof(double),first,last,ranks,
           ranges+2*(size_t)ranks,ranges+3*(size_t)ranks,INT_MAX,comm) != MPI_SUCCESS)
     OpenMX_Solver_Failure("cannot gather optical operator blocks");
-  blocks.data = matrix;
-  calc->blocks = blocks;
+  calc->operators = (OpenMXOpticalOperators){
+    offset[atomnum+1],calc->spin_mode,calc->approach,blocks.neighbors,
+    (size_t)blocks.atom_start[atomnum+1],
+    matrix,(size_t)blocks.pairs*blocks.fields
+  };
 }

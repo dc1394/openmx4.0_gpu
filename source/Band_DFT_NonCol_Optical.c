@@ -23,7 +23,7 @@
 
 #define  measure_time   0
 
-static void get_LCAO_Coef(dcomplex **C, dcomplex **LCAO, dcomplex **S, int n, int states);
+static void get_LCAO_Coef(dcomplex **C, dcomplex *LCAO, dcomplex **S, int n, int states);
 
 
 
@@ -125,7 +125,6 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
   /* YTL-start */
   double* fd_dist;
-  dcomplex** LCAO;
   /* YTL-end */
 
   dtime(&TStime);
@@ -182,18 +181,8 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
     abort();
   }
   n1 = 2*n;
-  LCAO = (dcomplex**)malloc(sizeof(dcomplex*)*MaxN);
-  for (j=0;j<MaxN;j++) LCAO[j] = (dcomplex*)malloc(sizeof(dcomplex)*n1);
-
-  H = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
-  for (j=0; j<n2; j++){
-    H[j] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  }
-
-  C = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
-  for (j=0; j<n2; j++){
-    C[j] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-  }
+  H = OpenMX_Solver_ComplexMatrix(calc->owner,"opt:band-H",n2,n2);
+  C = OpenMX_Solver_ComplexMatrix(calc->owner,"opt:band-C",n2,n2);
 
   MP = (int*)malloc(sizeof(int)*List_YOUSO[1]);
   order_GA = (int*)malloc(sizeof(int)*(List_YOUSO[1]+1));
@@ -972,25 +961,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
       BroadCast_ComplexMatrix(point_comm,C,2*n,is2,ie2,myid1,numprocs1,
             stat_send,request_send,request_recv);
 
-      /* C to H (transposition)
-         H consists of column vectors
-      */ 
-
-      for (i1=1; i1<=MaxN; i1++){
-        for (j1=1; j1<=2*n; j1++){
-	  H[j1][i1] = C[i1][j1];
-	}
-      }
-
-      /* YTL-start */
-      for (j=0;j<MaxN;j++){
-	for (k=0;k<n1;k++){
-	  LCAO[j][k].r = C[j+1][k+1].r;
-	  LCAO[j][k].i = C[j+1][k+1].i;
-	}
-      }
-      /* YTL-end */
-
+      /* C already contains the spin-blocked coefficients in state order. */
       dtime(&Etime);
       time9 += Etime - Stime; 
     } /* if (parallel_mode==1) */
@@ -1062,7 +1033,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
   *************************************************/
 
   /* YTL-start */
-  fd_dist = (double*)malloc(sizeof(double)*MaxN);
+  fd_dist = OpenMX_Solver_Real(calc->owner,"opt:occupations",MaxN);
   /* YTL-end */
 
   /* determine the maximum unoccupied state */
@@ -1118,7 +1089,9 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
     } while(l<=MaxN);
 
     /* YTL-start */
-    Calc_band_optical_noncol_1(calc,pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],2*n,EIGEN[kloop],LCAO,fd_dist,optical_mu);
+    const OpenMXOpticalCoefficients coefficients = {C[1]+1,(size_t)MaxN*n2-1,1,(size_t)n2};
+    OpenMX_OpticalTransitions(calc,pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],
+                              0,n1,EIGEN[kloop],coefficients,fd_dist,MaxN,optical_mu);
     /* YTL-end */
 
     dtime(&Etime);
@@ -1438,7 +1411,9 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
       dtime(&Stime);
 
       EigenBand_lapack(C, ko, 2*n, MaxN, 1);
-      get_LCAO_Coef(C,LCAO,S,n,MaxN);
+      /* H is dead after the solve. Reuse its contiguous allocation for
+         the compact state-by-orbital transform until the next k point. */
+      get_LCAO_Coef(C,H[0],S,n,MaxN);
 
       dtime(&Etime);
       time5 += Etime - Stime; 
@@ -1454,7 +1429,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
       }
 */
       /****************************************************************
-        calculate Fermi function, and call Calc_band_optical_noncol_1
+        calculate Fermi function and the optical transitions
       ****************************************************************/
 
       /* weight of k-point */
@@ -1481,7 +1456,9 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
       } while(po==0 && l<=MaxN);
 
       /* YTL-start */
-      Calc_band_optical_noncol_1(calc,pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],n1,EIGEN[kloop],LCAO,fd_dist,optical_mu);
+      const OpenMXOpticalCoefficients coefficients = {H[0],(size_t)MaxN*n1,1,(size_t)n1};
+      OpenMX_OpticalTransitions(calc,pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],
+                                0,n1,EIGEN[kloop],coefficients,fd_dist,MaxN,optical_mu);
       /* YTL-end */
 
     } /* kloop0 */
@@ -1506,16 +1483,6 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
   /****************************************************
                        free arrays
   ****************************************************/
-
-  for (j=0; j<n2; j++){
-    free(H[j]);
-  }
-  free(H);
-
-  for (j=0; j<n2; j++){
-    free(C[j]);
-  }
-  free(C);
 
   openmx_noncollinear_mesh_destroy(owner);
   free(T_k_ID);
@@ -1558,9 +1525,6 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
     free(ie2);
   }
 
-  for (i=0; i<MaxN; i++) free(LCAO[i]);
-  free(LCAO);
-  free(fd_dist);
 
   /* for timing */
 
@@ -1592,7 +1556,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
 /* YTL-start */
 /* calculation of wave functions */
-static void get_LCAO_Coef(dcomplex **C, dcomplex **LCAO, dcomplex **S, int n, int states){
+static void get_LCAO_Coef(dcomplex **C, dcomplex *LCAO, dcomplex **S, int n, int states){
   int i1,j1,l1,l,i2,j2;
   double sum_r0,sum_i0,sum_r1,sum_i1;
 
@@ -1615,10 +1579,9 @@ static void get_LCAO_Coef(dcomplex **C, dcomplex **LCAO, dcomplex **S, int n, in
         sum_r1 +=  S[l][i2].r*C[l1][j2].r - S[l][i2].i*C[l1][j2].i;
         sum_i1 +=  S[l][i2].r*C[l1][j2].i + S[l][i2].i*C[l1][j2].r;
       } 
-      LCAO[j1][i1  ].r = sum_r0;
-      LCAO[j1][i1  ].i = sum_i0;
-      LCAO[j1][i1+n].r = sum_r1;
-      LCAO[j1][i1+n].i = sum_i1;
+      const size_t index = (size_t)j1*(2*n)+i1;
+      LCAO[index] = Complex(sum_r0,sum_i0);
+      LCAO[index+n] = Complex(sum_r1,sum_i1);
     }
   }
 }

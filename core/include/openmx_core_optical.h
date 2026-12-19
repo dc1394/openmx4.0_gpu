@@ -48,6 +48,52 @@ int openmx_optical_add(const OpenMXOpticalResponse *response, int channel,
     const double momentum[6], double gap, double occupation_difference,
     double energy_minus_mu, double beta, int same_state);
 
+/* Neighbors follow atom order. Offsets are zero-based and count orbital
+   pairs, independent of their order in the MPI gather. The first three
+   fields are [row][axis][column]. For position operators append S, each
+   spin-diagonal real H, then (spinors only) each imaginary H, row-major. */
+typedef struct {
+  int left, right, rows, columns;
+  int cell[3];
+  double translation[3];
+  size_t pair_offset;
+} OpenMXOpticalNeighbor;
+
+typedef struct {
+  int orbitals, spin_mode, approach;
+  const OpenMXOpticalNeighbor *neighbors;
+  size_t blocks;
+  const double *data;
+  size_t elements;
+} OpenMXOpticalOperators;
+
+/* Point at the first physical entry, excluding any leading padding.
+   One of the two strides must be one. All lengths count elements. */
+typedef struct {
+  const dcomplex *values;
+  size_t size, orbital_stride, state_stride;
+} OpenMXOpticalCoefficients;
+
+typedef struct {
+  OpenMXOpticalPairs pairs;
+  int spin;
+  double k[3], beta, mu;
+  const double *energy, *occupation;
+  size_t levels;
+  OpenMXOpticalCoefficients coeff;
+} OpenMXOpticalTransitions;
+
+/* Synchronously process each task in [0,tasks) once, in any order. NULL
+   selects serial execution. The caller owns the threading runtime. */
+typedef void (*OpenMXOpticalDispatch)(int tasks, void (*work)(void *,int), void *context);
+
+/* Accumulate one rank's pair interval at one k point. For spinors pass
+   spin=0 and both diagonal channels are evaluated. Scratch belongs to
+   owner and is reused across points. No concurrent calls on one owner. */
+int openmx_optical_accumulate(struct OpenMXSolverInvocation *owner, const OpenMXOpticalOperators *ops,
+    const OpenMXOpticalTransitions *transitions, const OpenMXOpticalResponse *response,
+    OpenMXOpticalDispatch dispatch, char *error, size_t capacity);
+
 /* Scale each rank's contribution before reduction. Extrapolate only on
    the rank holding the summed spectrum, before adding the dielectric I. */
 int openmx_optical_scale(const OpenMXOpticalResponse *response, double volume,

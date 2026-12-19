@@ -130,8 +130,6 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
   MPI_Request *request_recv;
 
 /* YTL-start */
-  double* fd_dist;
-  dcomplex** LCAO;
 /* YTL-end */
 
   /* for time */
@@ -208,11 +206,6 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
   double **S = OpenMX_Solver_RealMatrix(calc->owner,"opt:overlap",n2,n2);
   double *EV_S = OpenMX_Solver_Real(calc->owner,"opt:overlap-eigen",n2);
   double *IEV_S = OpenMX_Solver_Real(calc->owner,"opt:inverse",n2);
-  fd_dist = (double*)malloc(sizeof(double)*n);
-
-  LCAO = (dcomplex**)malloc(sizeof(dcomplex*)*n2);
-  for (i1=0;i1<n2;i1++) LCAO[i1] = (dcomplex*)malloc(sizeof(dcomplex)*n2);
-
   if (measure_time){
     time1 = 0.0;
     time2 = 0.0;
@@ -821,6 +814,9 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
     for (spin=0; spin<=SpinP_switch; ++spin)
       local_states = OpenMX_OpticalExtend(local_states,ko[spin],MaxN,optical_mu,calc->beta,window);
     const OpenMXOpticalPairs pairs = OpenMX_OpticalRange(mpi_comm_level1,local_states,MaxN,myid0,numprocs0);
+    double *fd_dist = OpenMX_Solver_Real(calc->owner,"opt:occupations",MaxN);
+    dcomplex *LCAO = OpenMX_Solver_OverwriteComplexView(calc->owner,"opt:cluster-coeff",MaxN,n).values;
+    const OpenMXOpticalCoefficients coefficients = {LCAO,(size_t)MaxN*n,1,(size_t)n};
 
 
     /* YTL-end */
@@ -849,12 +845,12 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
 
       /* YTL-start */
 
-      /* spin-polarization (on) -> spin = 0, (off) -> spin = 0,1 */
-      for (i1=1;i1<n2-1;i1++)
-      	for (j1=1;j1<n2-1;j1++)
-      	  LCAO[j1][i1] = Complex(C[spin][i1][j1],0.0);
+      for (i1=1; i1<=MaxN; ++i1)
+        for (j1=1; j1<=n; ++j1)
+          LCAO[(size_t)(i1-1)*n+j1-1] = Complex(C[spin][i1][j1],0.0);
 
-      Calc_band_optical_col_1(calc,pairs,0.0,0.0,0.0,spin,n,ko[spin],LCAO,fd_dist,optical_mu);
+      OpenMX_OpticalTransitions(calc,pairs,0.0,0.0,0.0,spin,n,ko[spin],
+                                coefficients,fd_dist,MaxN,optical_mu);
       /* YTL-end */
 
     } /* spin */
@@ -905,11 +901,6 @@ static double Cluster_collinear_Optical(OpenMXOpticalCalculation *calc, const Cl
     free(H[i]);
   }
   free(H);  
-
-  for (i1=0;i1<n2;i1++) free(LCAO[i1]);
-  free(LCAO);
-
-  free(fd_dist);
 
   /* freeing of arrays for the first world */
 
