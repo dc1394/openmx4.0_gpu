@@ -15,6 +15,7 @@
 #include <math.h>
 #include <time.h>
 #include "openmx_common.h"
+#include "openmx_core_partition.h"
 #include "mpi.h"
 
 static void Output_Atom2CPU();
@@ -56,7 +57,7 @@ void Allocation_Atoms_3D(int MD_iter, int weight_flag)
   int **Num_Procs_in_Child;
   int **Num_Atoms_in_Child;
   int ***List_AN_in_Child;
-  int *MatomN,*ID2ID;
+  int *MatomN;
   double t,ax,ay,az,sum;
   double w0,sumw,min_diff;
   double WMatomnum,longest_time;
@@ -326,23 +327,8 @@ void Allocation_Atoms_3D(int MD_iter, int weight_flag)
   n = 1; 
   for (depth=0; depth<max_depth; depth++) n *= 2;
 
-  /* set ID2ID */
-
-  ID2ID = (int*)malloc(sizeof(int)*numprocs);
-
-  if ( (Solver==8 || Solver==11) && atomnum<=numprocs){
-
-    for (ID=0; ID<numprocs; ID++){
-      ID2ID[ID] = (int)( (long int)((long int)numprocs*(long int)ID)/(long int)atomnum);
-    }
-  }
-
-  else{
-    for (ID=0; ID<numprocs; ID++){
-      ID2ID[ID] = ID;
-    }
-  } 
-
+  /* Atom owners are the roots of the contiguous eigensolver groups. */
+  const int group_atoms = (Solver==8 || Solver==11) && atomnum<=numprocs;
 
   /* set G2ID, M2G, Matomnum, and WMatomnum */
 
@@ -354,14 +340,14 @@ void Allocation_Atoms_3D(int MD_iter, int weight_flag)
 
     Na = Num_Atoms_in_Child[max_depth][child];
 
-    if (Na!=0){ 
-
+    if (Na!=0){
+      const int owner = group_atoms ? openmx_rank_group_root(numprocs,atomnum,ID) : ID;
       for (k=0; k<Na; k++){
 	m = List_AN_in_Child[max_depth][child][k];
-	G2ID[m] = ID2ID[ID]; 
+	G2ID[m] = owner;
       }
 
-      if (myid==ID2ID[ID]){
+      if (myid==owner){
 
 	Matomnum = Na; 
 	if (alloc_first[10]==0) free(M2G);
@@ -445,8 +431,6 @@ void Allocation_Atoms_3D(int MD_iter, int weight_flag)
   /****************************************
             freeing of arrays
   ****************************************/
-
-  free(ID2ID);
 
   free(WMatomN);
   free(MatomN);

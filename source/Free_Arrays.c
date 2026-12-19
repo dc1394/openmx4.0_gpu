@@ -1485,49 +1485,6 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
   free(S_G2M);
   free(time_per_atom);
 
-  /* DCLNO or Krylov */
-
-  if (alloc_first[35]==0 && atomnum<=numprocs && Solver==11){
-
-    int numprocs0,numprocs1;
-
-    MPI_Comm_size(mpi_comm_level1,&numprocs0);
-    MPI_Comm_size(MPI_CommWD1_DCLNO[myworld1_DCLNO], &numprocs1);
-
-    if (Num_Comm_World2_DCLNO<=numprocs1)  MPI_Comm_free(&MPI_CommWD2_DCLNO[myworld2_DCLNO]);
-    if (Num_Comm_World1_DCLNO<=numprocs0)  MPI_Comm_free(&MPI_CommWD1_DCLNO[myworld1_DCLNO]);
-
-    free(NPROCS_ID1_DCLNO);
-    free(Comm_World1_DCLNO);
-    free(NPROCS_WD1_DCLNO);
-    free(Comm_World_StartID1_DCLNO);
-    free(MPI_CommWD1_DCLNO);
-
-    free(NPROCS_ID2_DCLNO);
-    free(Comm_World2_DCLNO);
-    free(NPROCS_WD2_DCLNO);
-    free(Comm_World_StartID2_DCLNO);
-    free(MPI_CommWD2_DCLNO);
-
-    alloc_first[35] = 1;
-  }
-
-  else if (alloc_first[35]==0 && Solver==11){
-    int numprocs1;
-
-    // MPI_Comm_size( MPI_CommWD1_DCLNO[myworld1_DCLNO], &numprocs1);
-    // if (Num_Comm_World2_DCLNO<=numprocs1) MPI_Comm_free(&MPI_CommWD2_DCLNO[myworld2_DCLNO]);
-
-    MPI_Comm_free(&MPI_CommWD2_DCLNO[myworld2_DCLNO]);
-    free(NPROCS_ID2_DCLNO);
-    free(Comm_World2_DCLNO);
-    free(NPROCS_WD2_DCLNO);
-    free(Comm_World_StartID2_DCLNO);
-    free(MPI_CommWD2_DCLNO);
-
-    alloc_first[35] = 1;
-  }
-
   /* COHP */
 
   if (COHP_calc_flag==1){

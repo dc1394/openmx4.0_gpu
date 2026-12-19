@@ -231,6 +231,10 @@ jobs:
             --output build/cpu/spin-spiral --launcher "mpirun --oversubscribe --bind-to none"
       - name: Compare noncollinear optical spectra with one and four ranks
         run: python3 tests/run_noncollinear_optics.py build/cpu/openmx --launcher "mpirun --oversubscribe --bind-to none"
+      - name: Compare noncollinear DC-LNO on one, two and three ranks
+        run: |
+          python3 tests/run_dclno_noncol_scf.py --cpu build/cpu/openmx \
+            --output build/cpu/dclno-ranks --launcher "mpirun --oversubscribe --bind-to none"
       - name: Restart a variable-cell NPT calculation across two MPI launches
         run: python3 tests/run_npt_restart.py build/cpu/openmx
       - name: Check calculation-local contours, band energies and converged Cluster2 and EGAC calculations

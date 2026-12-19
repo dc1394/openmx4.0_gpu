@@ -65,7 +65,6 @@ static void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch,
 static void Set_Inf_SndRcv();
 static void Construct_MPI_Data_Structure_Grid(int Min_Grid_Index[4], int Max_Grid_Index[4]);
 static void Construct_ONAN(OpenMXEgacLayout egac);
-static void Set_up_for_DCLNO();
 
 int TFNAN,TFNAN2,TSNAN,TSNAN2;
 
@@ -392,11 +391,6 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
   /* for the EGAC method */
   if (Solver==10){
     Construct_ONAN(openmx_core_poles_view(core).egac);
-  }
-
-  /* for the DCLNO */
-  if (Solver==11){
-    Set_up_for_DCLNO(); 
   }
 
   /****************************************************
@@ -8035,77 +8029,5 @@ void Construct_ONAN(OpenMXEgacLayout egac)
     free(Indx_h_AN[i]);
   }
   free(Indx_h_AN);
-
-}
-
-
-
-void Set_up_for_DCLNO()
-{
-  int numprocs0,myid0;
-  int numprocs1,myid1;
-
-  /* MPI */
-
-  MPI_Comm_size(mpi_comm_level1,&numprocs0);
-  MPI_Comm_rank(mpi_comm_level1,&myid0);
-
-  /* making new comm worlds. */
-
-  if (atomnum<=numprocs0 && alloc_first[35]==1){
-
-    Num_Comm_World1_DCLNO = atomnum;
-
-    NPROCS_ID1_DCLNO = (int*)malloc(sizeof(int)*numprocs0); 
-    Comm_World1_DCLNO = (int*)malloc(sizeof(int)*numprocs0); 
-    NPROCS_WD1_DCLNO = (int*)malloc(sizeof(int)*Num_Comm_World1_DCLNO); 
-    Comm_World_StartID1_DCLNO = (int*)malloc(sizeof(int)*Num_Comm_World1_DCLNO); 
-    MPI_CommWD1_DCLNO = (MPI_Comm*)malloc(sizeof(MPI_Comm)*Num_Comm_World1_DCLNO);
-
-    Make_Comm_Worlds( mpi_comm_level1, myid0, numprocs0, Num_Comm_World1_DCLNO, &myworld1_DCLNO, MPI_CommWD1_DCLNO, 
-                      NPROCS_ID1_DCLNO, Comm_World1_DCLNO, NPROCS_WD1_DCLNO, Comm_World_StartID1_DCLNO); 
-
-    /* MPI_CommWD1_DCLNO[myworld1_DCLNO] is further divided depending on spin polarization. */
-
-    MPI_Comm_size( MPI_CommWD1_DCLNO[myworld1_DCLNO], &numprocs1);
-    MPI_Comm_rank( MPI_CommWD1_DCLNO[myworld1_DCLNO], &myid1);
-
-    /* MPI_CommWD2_DCLNO */
-
-    if      (SpinP_switch==0) Num_Comm_World2_DCLNO = 1;
-    else if (SpinP_switch==1) Num_Comm_World2_DCLNO = 2;
-    else if (SpinP_switch==3) Num_Comm_World2_DCLNO = 1;
-
-    NPROCS_ID2_DCLNO = (int*)malloc(sizeof(int)*numprocs1); 
-    Comm_World2_DCLNO = (int*)malloc(sizeof(int)*numprocs1); 
-    NPROCS_WD2_DCLNO = (int*)malloc(sizeof(int)*Num_Comm_World2_DCLNO); 
-    Comm_World_StartID2_DCLNO = (int*)malloc(sizeof(int)*Num_Comm_World2_DCLNO); 
-    MPI_CommWD2_DCLNO = (MPI_Comm*)malloc(sizeof(MPI_Comm)*Num_Comm_World2_DCLNO);
-     
-    Make_Comm_Worlds( MPI_CommWD1_DCLNO[myworld1_DCLNO], myid1, numprocs1, Num_Comm_World2_DCLNO, 
-                      &myworld2_DCLNO, MPI_CommWD2_DCLNO, NPROCS_ID2_DCLNO, Comm_World2_DCLNO, 
-                      NPROCS_WD2_DCLNO, Comm_World_StartID2_DCLNO);
-
-    /* alloc_first[35] = 0 */
-    alloc_first[35] = 0;
-  }
-
-  else if (alloc_first[35]==1){
-
-    Num_Comm_World2_DCLNO = numprocs0;
-
-    NPROCS_ID2_DCLNO = (int*)malloc(sizeof(int)*numprocs0); 
-    Comm_World2_DCLNO = (int*)malloc(sizeof(int)*numprocs0); 
-    NPROCS_WD2_DCLNO = (int*)malloc(sizeof(int)*Num_Comm_World2_DCLNO); 
-    Comm_World_StartID2_DCLNO = (int*)malloc(sizeof(int)*Num_Comm_World2_DCLNO); 
-    MPI_CommWD2_DCLNO = (MPI_Comm*)malloc(sizeof(MPI_Comm)*Num_Comm_World2_DCLNO);
-
-    Make_Comm_Worlds( mpi_comm_level1, myid0, numprocs0, Num_Comm_World2_DCLNO, 
-                      &myworld2_DCLNO, MPI_CommWD2_DCLNO, NPROCS_ID2_DCLNO, Comm_World2_DCLNO, 
-                      NPROCS_WD2_DCLNO, Comm_World_StartID2_DCLNO);
-
-    /* alloc_first[35] = 0 */
-    alloc_first[35] = 0;
-  }
 
 }

@@ -80,17 +80,17 @@ python3 tools/check_backend_drift.py
 `source/` と `source/backends/hip/src/` に同名の C ファイルがあれば失敗します。
 `tests/test_unified_build.py` で両ビルドが共有元を参照していることも確認します。
 
-## 現状（2026-12-14、`b8fa72e3` の後、最局在ワニエ関数の入力と作業配列、分散力補正の設定と係数表、バンドアンフォールディングの入力を計算ごとの所有に移し、誰も読まない大域を除いた時点）
+## 現状（2026-12-19、`00288341` を基にした第136段階）
 
 共通ソースをビルドごとに集計しているため、両列の数値は合算しません。
 
 | 項目 | CUDA | HIP |
 | --- | ---: | ---: |
-| 解析した C 翻訳単位 / 関数 | 296 / 3,944 | 295 / 4,190 |
-| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 686 | 686 |
-| うち、どこかの関数が参照するもの | 677 | 677 |
-| うち、どこかの関数が書くもの（直接または中身） | 541 | 541 |
-| (関数, オブジェクト) の組 | 11,632 | 11,689 |
+| 解析した C 翻訳単位 / 関数 | 296 / 3,943 | 295 / 4,189 |
+| 共通ヘッダーのオブジェクト（`openmx_globals.c` の定義） | 672 | 672 |
+| うち、どこかの関数が参照するもの | 663 | 663 |
+| うち、どこかの関数が書くもの（直接または中身） | 529 | 529 |
+| (関数, オブジェクト) の組 | 11,596 | 11,653 |
 | 共通ヘッダー外で外部リンケージを持つ定義 | 202 | 202 |
 | ファイルスコープ `static` | 342 | 328 |
 | 関数内 `static` | 140 | 139 |
@@ -98,6 +98,14 @@ python3 tools/check_backend_drift.py
 | `getenv` を直接呼ぶ関数（`openmx_env.c` 以外） | 0 | 0 |
 | レジストリに無い環境変数名 | 0 | 0 |
 | 非 C ファイル / 一致した識別子の組 | 20 / 0 | 27 / 2 |
+
+### 第136段階　DC-LNO の原子ごとの MPI 分割
+
+`truncation.c` の分割準備と `Free_Arrays.c` の対応する解放を除き、14 個の共通大域と
+両ビルドで各 36 組の参照を削減しました。`DC_NonCol_owned` が担当外の原子を
+処理する間も `Matomnum` と `M2G` は変えません。`Matomnum` はこれで分配時にだけ
+書かれるため、分類が `shared-mutable` から `allocated-array/contents-fixed` に変わります。
+`tools/audit_common_globals.py` が数える宣言は 690 個から 676 個になりました。
 
 ### 第135段階　DFT の作業領域と非共線光学計算
 
@@ -519,24 +527,24 @@ hopping要素20/44組の不一致と以前のDIIS反復数差は保持してい�
 128組の収束比較と18 MPIの計時を確認してから一覧とベースラインを更新しました。
 CWF分解値・hoppingの再現性と以前のDIIS反復数差は解決済みとは扱いません。
 
-CUDA の C 翻訳単位で最も多くの関数が参照するのは `mpi_comm_level1`（613 関数、156 翻訳単位）、
-`WhatSpecies`（536）、`natn`（395）です。関数側では `Free_Arrays.c` の `array0`（319 オブジェクト）、
+CUDA の C 翻訳単位で最も多くの関数が参照するのは `mpi_comm_level1`（612 関数、156 翻訳単位）、
+`WhatSpecies`（536）、`natn`（395）です。関数側では `Free_Arrays.c` の `array0`（305 オブジェクト）、
 `Input_std`（260）、`Allocate_Arrays_with_context`（140）、
-`DFT`（106）、`truncation`（102）が上位にあります。
+`DFT`（103）、`truncation`（102）が上位にあります。
 
 ## 書き手による分類
 
 | 分類 | 個数 | 意味と、所有権の行き先 |
 | --- | ---: | --- |
 | input-configuration | 167 | 入力解析（`Input_std.c` / `Inputtools.c`）だけが書く。読み取り専用の設定オブジェクトにできる |
-| allocated-array/contents-fixed | 229 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
+| allocated-array/contents-fixed | 216 | 確保側（`Allocate_Arrays.c`、`truncation.c` など）だけが書き、中身も確保側と入力解析しか書かない。構造表（原子・近接・分配）の不変オブジェクト |
 | allocated-array/contents-mutable | 68 | 確保は確保側だが、中身を他のモジュールが書く（`Gxyz`、`FNAN`、`time_per_atom` など）。計算状態オブジェクト |
-| shared-mutable | 133 | 複数の翻訳単位が書く。個別に判断が要る。`filename` / `filepath`（60 翻訳単位から `sprintf` される作業バッファ）、`List_YOUSO`、`Matomnum` など |
+| shared-mutable | 132 | 複数の翻訳単位が書く。個別に判断が要る。`filename` / `filepath`（60 翻訳単位から `sprintf` される作業バッファ）、`List_YOUSO` など |
 | single-writer:*.c | 73 | 1 翻訳単位だけが書く。その翻訳単位の所有物にできる（`Coulomb_Interaction.c` 13、`SCF2File.c` 9 …） |
 | read-only | 7 | 解析対象の C からは書かれない。C++/CUDA 側か定数 |
 | unused | 9 | 解析した C の関数から参照されない。[利用一覧](GLOBAL_STATE_INVENTORY.md) で他のソースの参照も確認する |
 
-上位 2 分類（396 個、58%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
+上位 2 分類（383 個、57%）は書き手が限定されており、消費側を「const なビューを受け取る」形に
 変えるだけで共通ヘッダーから外せます。移行作業の順序としては、この 2 分類を
 設定オブジェクトと構造表オブジェクトへ一括で移すのが、関数ごとの改修より少ない手数で
 最大の削減になります。

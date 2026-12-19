@@ -277,20 +277,6 @@ void init_alloc_first()
   alloc_first[34] = 1;
 
   /***********************************************
-   truncation.c;
-   NPROCS_ID1_DCLNO;
-   Comm_World1_DCLNO;
-   NPROCS_WD1_DCLNO;
-   MPI_CommWD1_DCLNO;
-
-   NPROCS_ID2_DCLNO;
-   Comm_World2_DCLNO;
-   NPROCS_WD2_DCLNO;
-   MPI_CommWD2_DCLNO;
-  ***********************************************/
-  alloc_first[35] = 1;
-
-  /***********************************************
    Calc_LNAO.c
    LNAO_coes;
    LNAO_pops;

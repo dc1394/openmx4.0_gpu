@@ -1,7 +1,8 @@
 /**********************************************************************
   Divide_Conquer_LNO.c
 
-  Each local cluster stays on one rank. Small matrices use the CPU.
+  The noncollinear solver can share one atom across several MPI ranks.
+  Other clusters stay on one rank. Small matrices use the CPU.
   CUDA ranks submit solves directly to their assigned GPU. HIP checks
   the combined memory demand of a GPU group and can serialize large
   solves through its owner. Neither path changes the MPI decomposition.
@@ -12,6 +13,7 @@
 #include "openmx_gpu_topology.h"
 #include "openmx_env.h"
 #include "openmx_mpi_bytes.h"
+#include "openmx_core_partition.h"
 #include "openmx_solver_workspace.h"
 #include "openmx_native_resources.h"
 #include "lapack_prototypes.h"
@@ -116,6 +118,7 @@ struct OpenMXDCLNOState {
   int node_rank;
   MPI_Comm gpu_group_comm;
   MPI_Comm node_comm;
+  MPI_Comm atom_comm; /* owned only for a distributed spinor eigensolve */
   int gpu_proxy_initialized;
   int DC_NonCol_owned_firsttime;
   int DC_Col_owned_firsttime;
@@ -3533,13 +3536,12 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   int *Snd_iHNL_Size,*Rcv_iHNL_Size;
   int *Snd_S_Size,*Rcv_S_Size;
   int numprocs0,myid0,ID1,ID,IDS,IDR,tag=999;
-  int numprocs1,myid1,numprocs2,myid2;
   double Stime_atom, Etime_atom;
   double OLP_eigen_cut=Threshold_OLP_Eigen;
   double stime,etime;
   double time0,time1,time2,time3,time4;
   double time5,time6,time7,time8;
-  int Eigen_MPI_flag,bcast_flag;
+  int bcast_flag;
   int use_gpu_accel_nc,use_gpu_task_nc;
   int gpu_retry_info_nc = 0;
 #if OPENMX_GPU_HIP
@@ -3650,31 +3652,31 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     fflush(stdout);
   }
 
-  if ( atomnum<=numprocs0 ){
-
-    MPI_Comm_size(MPI_CommWD1_DCLNO[myworld1_DCLNO],&numprocs1);
-    MPI_Comm_rank(MPI_CommWD1_DCLNO[myworld1_DCLNO],&myid1);
-
-    MPI_Comm_size(MPI_CommWD2_DCLNO[myworld2_DCLNO],&numprocs2);
-    MPI_Comm_rank(MPI_CommWD2_DCLNO[myworld2_DCLNO],&myid2);
-
-    Eigen_MPI_flag = 1;
-  }
-  else {
-
-    numprocs1 = 1;
-    myid1 = 0;
-
-    numprocs2 = 1;
-    myid2 = 0;
-
-    Eigen_MPI_flag = 0;
-  }
-
-  if (Eigen_MPI_flag==1){
-
-    Matomnum = 1;
-    MPI_Bcast(&M2G[0], Matomnum+1, MPI_INT, 0, MPI_CommWD1_DCLNO[myworld1_DCLNO]);
+  /* Atom assignment and the eigensolver use the same contiguous groups.
+     Spinors have just one spin group per atom. Keep the single-rank GPU
+     admission rule unchanged, even for one rank per atom. */
+  const int Eigen_MPI_flag = atomnum<=numprocs0;
+  MPI_Comm eigen_comm = MPI_COMM_SELF;
+  int eigen_rank = 0, eigen_size = 1;
+  int shared_atom = 0;
+  const int work_count = Eigen_MPI_flag ? 1 : Matomnum;
+  if (Eigen_MPI_flag) {
+    const OpenMXRankGroup group = openmx_rank_group(numprocs0,atomnum,myid0);
+    if (!group.size || Matomnum!=(myid0==group.root))
+      OpenMX_Solver_Failure("inconsistent DC-LNO atom partition");
+    if (atomnum<numprocs0) {
+      if (state->atom_comm==MPI_COMM_NULL &&
+          MPI_Comm_split(mpi_comm_level1,group.index,myid0,&state->atom_comm)!=MPI_SUCCESS)
+        OpenMX_Solver_Failure("cannot split DC-LNO atom communicator");
+      eigen_comm = state->atom_comm;
+      eigen_rank = myid0 - group.root;
+      eigen_size = group.size;
+    }
+    /* Workers need the atom index for matrix dimensions, but never acquire
+       the owner's density, basis rows or global atom mapping. */
+    if (eigen_rank==0) shared_atom = M2G[1];
+    if (eigen_size>1 && MPI_Bcast(&shared_atom,1,MPI_INT,0,eigen_comm)!=MPI_SUCCESS)
+      OpenMX_Solver_Failure("cannot broadcast DC-LNO atom index");
   }
 
   if (history->LO_HO_allocate_flag==1 && SCF_iter==1){
@@ -3684,8 +3686,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   }
 
   if (history->LO_HO_allocate_flag==0){
-    history->LO_TC = (int*)openmx_core_native_malloc(state->resources,1,sizeof(int)*(Matomnum+1),0);
-    history->HO_TC = (int*)openmx_core_native_malloc(state->resources,1,sizeof(int)*(Matomnum+1),0);
+    history->LO_TC = (int*)openmx_core_native_malloc(state->resources,1,sizeof(int)*(work_count+1),0);
+    history->HO_TC = (int*)openmx_core_native_malloc(state->resources,1,sizeof(int)*(work_count+1),0);
     history->LO_HO_allocate_flag = 1;
   }
 
@@ -3693,8 +3695,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     allocation of arrays:
 
     int MP[List_YOUSO[2]];
-    int Msize[Matomnum+1];
-    double EVal[Matomnum+1][n2];
+    int Msize[work_count+1];
+    double EVal[work_count+1][n2];
   ****************************************************/
 
   Sc=OpenMX_Solver_Real(solver_owner,"Sc",((size_t)1)*List_YOUSO[7]*List_YOUSO[7]);
@@ -3723,11 +3725,11 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   Rcv_S_Size=OpenMX_Solver_Int(solver_owner,"Rcv_S_Size",((size_t)1)*numprocs0);
 
   m_size = 0;
-  Msize=OpenMX_Solver_Int(solver_owner,"Msize",((size_t)1)*(Matomnum+1));
+  Msize=OpenMX_Solver_Int(solver_owner,"Msize",((size_t)1)*(work_count+1));
   Max_Msize = 0;
 
-  EVal=OpenMX_Solver_Field(solver_owner,1,((size_t)1)*(Matomnum+1));
-  for (Mc_AN=0; Mc_AN<=Matomnum; Mc_AN++){
+  EVal=OpenMX_Solver_Field(solver_owner,1,((size_t)1)*(work_count+1));
+  for (Mc_AN=0; Mc_AN<=work_count; Mc_AN++){
 
     if (Mc_AN==0){
       Gc_AN = 0;
@@ -3738,7 +3740,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     }
     else{
 
-      Gc_AN = M2G[Mc_AN];
+      Gc_AN = Eigen_MPI_flag ? shared_atom : M2G[Mc_AN];
       Anum = 1;
 
       for (i=0; i<=FNAN_DCLNO[Gc_AN]; i++){
@@ -3763,9 +3765,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     OpenMX_Solver_FieldResize(EVal,0,Mc_AN,((size_t)1)*n2);
   }
 
-  if (Eigen_MPI_flag==1){
-    MPI_Bcast(&Max_Msize, 1, MPI_INT, 0, MPI_CommWD1_DCLNO[myworld1_DCLNO]);
-  }
+  if (eigen_size>1 && MPI_Bcast(&Max_Msize,1,MPI_INT,0,eigen_comm)!=MPI_SUCCESS)
+    OpenMX_Solver_Failure("cannot broadcast DC-LNO matrix size");
 
   if (use_gpu_accel_nc &&
 #if OPENMX_GPU_HIP
@@ -3805,9 +3806,9 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   }
 
   if (2<=level_stdout){
-    for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
+    for (Mc_AN=1; Mc_AN<=work_count; Mc_AN++){
         printf("<DC> myid0=%i Mc_AN=%2d Gc_AN=%2d Msize=%3d\n",
-        myid0,Mc_AN,M2G[Mc_AN],Msize[Mc_AN]);
+        myid0,Mc_AN,Eigen_MPI_flag ? shared_atom : M2G[Mc_AN],Msize[Mc_AN]);
     }
   }
 
@@ -3815,14 +3816,14 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     allocation of arrays:
 
     dcomplex Residues[3]
-                     [Matomnum]
+                     [work_count]
                      [FNAN[Gc_AN]+1]
                      [Spe_Total_CNO[Gc_AN]]
                      [Spe_Total_CNO[Gh_AN]]
                      [HO_TC-LO_TC+3]
   ****************************************************/
 
-  if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid2==0) ){
+  if ( eigen_rank==0 ){
 
     Residues=OpenMX_Solver_Residues(solver_owner,((size_t)1)*3,0,1);
   }
@@ -3832,12 +3833,12 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   /****************************************************
     allocation of arrays:
 
-    double PDOS_DC[2][Matomnum+1][NUM]
+    double PDOS_DC[2][work_count+1][NUM]
   ****************************************************/
 
   m_size = 0;
-  PDOS_DC=OpenMX_Solver_Field(solver_owner,1,((size_t)1)*Matomnum);
-  for (Mc_AN=0; Mc_AN<Matomnum; Mc_AN++){
+  PDOS_DC=OpenMX_Solver_Field(solver_owner,1,((size_t)1)*work_count);
+  for (Mc_AN=0; Mc_AN<work_count; Mc_AN++){
 
     n2 = Msize[Mc_AN+1] + 3;
     m_size += n2;
@@ -4354,17 +4355,17 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
               atom i in arraies H and S
   ****************************************************/
 
-  is1=OpenMX_Solver_Int(solver_owner,"is1",((size_t)1)*numprocs2);
-  ie1=OpenMX_Solver_Int(solver_owner,"ie1",((size_t)1)*numprocs2);
+  is1=OpenMX_Solver_Int(solver_owner,"is1",((size_t)1)*eigen_size);
+  ie1=OpenMX_Solver_Int(solver_owner,"ie1",((size_t)1)*eigen_size);
 
-  is2=OpenMX_Solver_Int(solver_owner,"is2",((size_t)1)*numprocs2);
-  ie2=OpenMX_Solver_Int(solver_owner,"ie2",((size_t)1)*numprocs2);
+  is2=OpenMX_Solver_Int(solver_owner,"is2",((size_t)1)*eigen_size);
+  ie2=OpenMX_Solver_Int(solver_owner,"ie2",((size_t)1)*eigen_size);
 
-  stat_send=OpenMX_Solver_Bytes(solver_owner,"stat_send",((size_t)1)*numprocs2,sizeof(MPI_Status));
-  request_send=OpenMX_Solver_Bytes(solver_owner,"request_send",((size_t)1)*numprocs2,sizeof(MPI_Request));
-  request_recv=OpenMX_Solver_Bytes(solver_owner,"request_recv",((size_t)1)*numprocs2,sizeof(MPI_Request));
+  stat_send=OpenMX_Solver_Bytes(solver_owner,"stat_send",((size_t)1)*eigen_size,sizeof(MPI_Status));
+  request_send=OpenMX_Solver_Bytes(solver_owner,"request_send",((size_t)1)*eigen_size,sizeof(MPI_Request));
+  request_recv=OpenMX_Solver_Bytes(solver_owner,"request_recv",((size_t)1)*eigen_size,sizeof(MPI_Request));
 
-  for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
+  for (Mc_AN=1; Mc_AN<=work_count; Mc_AN++){
 
     dtime(&Stime_atom);
     if (measure_time) dtime(&stime);
@@ -4378,7 +4379,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
               atom i in arraies H and S
     ***********************************************/
 
-    Gc_AN = M2G[Mc_AN];
+    Gc_AN = Eigen_MPI_flag ? shared_atom : M2G[Mc_AN];
     wan = WhatSpecies[Gc_AN];
 
     Anum = 1;
@@ -4414,34 +4415,15 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 #define SNC2_ref(i,j) history->BLAS_OLP[(j-1)*NUM+(i-1)]
 #define HNC_ref(i,j)  BLAS_H[(j-1)*NUM+(i-1)]
 
-    /* making is1 and ie1 */
-
-    if ( numprocs2<=NUM ){
-
-      for (ID=0; ID<numprocs2; ID++){
-	is1[ID] = (int)((NUM*ID)/numprocs2) + 1;
-	ie1[ID] = (int)((NUM*(ID+1))/numprocs2);
-      }
-    }
-
-    else{
-
-      for (ID=0; ID<NUM; ID++){
-	is1[ID] = ID + 1;
-	ie1[ID] = ID + 1;
-      }
-      for (ID=NUM; ID<numprocs2; ID++){
-	is1[ID] =  1;
-	ie1[ID] = -2;
-      }
-    }
+    if (!openmx_eigenvector_ranges(NUM,eigen_size,is1,ie1,eigen_size))
+      OpenMX_Solver_Failure("invalid DC-LNO eigenvector range");
 
     /*****************************************************
         construct cluster full matrices of Hamiltonian
               and overlap for the atom Mc_AN
     *****************************************************/
 
-    if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid1==0) ){
+    if ( eigen_rank==0 ){
 
       for (i=0; i<=(FNAN_DCLNO[Gc_AN]+SNAN_DCLNO[Gc_AN]); i++){
 
@@ -4922,23 +4904,15 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 	}
       }
 
-    } /* if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid1==0) ) */
+    } /* if ( eigen_rank==0 ) */
 
-    /* MPI: BLAS_OLP and BLAS_H */
-
-    if ( Eigen_MPI_flag==1 ){
-
-      if (myworld2_DCLNO==0){
-        const size_t count = DCLNO_CheckedMulCount((size_t)NUM, (size_t)NUM, "matrix broadcast");
-        const size_t bytes = DCLNO_CheckedArrayBytes(count, sizeof(dcomplex), "matrix broadcast");
-        const MPI_Comm comm = MPI_CommWD2_DCLNO[myworld2_DCLNO];
-        if (OpenMX_BcastBytes(BLAS_H, bytes, 0, comm) != MPI_SUCCESS ||
-            (LNO_recalc_flag == 1 && OpenMX_BcastBytes(history->BLAS_OLP, bytes, 0, comm) != MPI_SUCCESS)) {
-          MPI_Abort(comm, EXIT_FAILURE);
-        }
-      }
-
-    } /* if ( Eigen_MPI_flag==1 ) */
+    if (eigen_size>1) {
+      const size_t count = DCLNO_CheckedMulCount((size_t)NUM, (size_t)NUM, "matrix broadcast");
+      const size_t bytes = DCLNO_CheckedArrayBytes(count, sizeof(dcomplex), "matrix broadcast");
+      if (OpenMX_BcastBytes(BLAS_H, bytes, 0, eigen_comm) != MPI_SUCCESS ||
+          (LNO_recalc_flag == 1 && OpenMX_BcastBytes(history->BLAS_OLP, bytes, 0, eigen_comm) != MPI_SUCCESS))
+        OpenMX_Solver_Failure("cannot broadcast DC-LNO matrices");
+    }
 
     if (measure_time){
       dtime(&etime);
@@ -5072,7 +5046,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
       }
 
       bcast_flag = 1;
-      Eigen_PHH(MPI_CommWD2_DCLNO[myworld2_DCLNO],OpenMX_Solver_ComplexMatrix(solver_owner,"C",C.extent[0],C.extent[1]),ko,NUMH,NUMH,bcast_flag);
+      Eigen_PHH(eigen_comm,OpenMX_Solver_ComplexMatrix(solver_owner,"C",C.extent[0],C.extent[1]),ko,NUMH,NUMH,bcast_flag);
 
       /***********************************************
                 calculation of S^{-1/2}
@@ -5134,8 +5108,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
     /* note for BLAS, A[M*K] * B[K*N] = C[M*N] */
 
-    ns = is1[myid2];
-    ne = ie1[myid2];
+    ns = is1[eigen_rank];
+    ne = ie1[eigen_rank];
 
     BM = NUM;
     BN = ne - ns + 1;
@@ -5157,8 +5131,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     /* ko^{-1/2} * U^+ H * U * ko^{-1/2} */
     /* H is distributed by row in each processor */
 
-    ns = is1[myid2];
-    ne = ie1[myid2];
+    ns = is1[eigen_rank];
+    ne = ie1[eigen_rank];
 
     BM = NUM;
     BN = ne - ns + 1;
@@ -5209,10 +5183,10 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
     /* broadcast C */
 
-    if (Eigen_MPI_flag==1){
+    if (eigen_size>1){
 
-      BroadCast_ComplexMatrix( MPI_CommWD2_DCLNO[myworld2_DCLNO], OpenMX_Solver_ComplexMatrix(solver_owner,"C",C.extent[0],C.extent[1]),
-                               NUM, is1, ie1, myid2, numprocs2,
+      BroadCast_ComplexMatrix( eigen_comm, OpenMX_Solver_ComplexMatrix(solver_owner,"C",C.extent[0],C.extent[1]),
+                               NUM, is1, ie1, eigen_rank, eigen_size,
 			       stat_send, request_send, request_recv );
     }
 
@@ -5261,9 +5235,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
       estimate the number of orbitals to be calculated
     ***************************************************/
 
-    if (Eigen_MPI_flag==1){
-      MPI_Bcast(&history->HO_TC[Mc_AN], 1, MPI_INT, 0, MPI_CommWD2_DCLNO[myworld2_DCLNO]);
-    }
+    if (eigen_size>1 && MPI_Bcast(&history->HO_TC[Mc_AN],1,MPI_INT,0,eigen_comm)!=MPI_SUCCESS)
+      OpenMX_Solver_Failure("cannot broadcast DC-LNO state count");
 
     if (SCF_iter<=2){
       NUM2 = NUM;
@@ -5282,34 +5255,15 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
     /* printf("ABC0 myid0=%2d NUM=%2d NUM2=%2d\n",myid0,NUM,NUM2); */
 
-    /* making is2 and ie2 */
-
-    if ( numprocs2<=NUM2 ){
-
-      for (ID=0; ID<numprocs2; ID++){
-	is2[ID] = (int)((NUM2*ID)/numprocs2) + 1;
-	ie2[ID] = (int)((NUM2*(ID+1))/numprocs2);
-      }
-    }
-
-    else{
-
-      for (ID=0; ID<NUM2; ID++){
-	is2[ID] = ID + 1;
-	ie2[ID] = ID + 1;
-      }
-      for (ID=NUM2; ID<numprocs2; ID++){
-	is2[ID] =  1;
-	ie2[ID] = -2;
-      }
-    }
+    if (!openmx_eigenvector_ranges(NUM2,eigen_size,is2,ie2,eigen_size))
+      OpenMX_Solver_Failure("invalid DC-LNO eigenvector range");
 
     /***********************************************
      diagonalize the transformed Hamiltonian matrix
     ************************************************/
 
     bcast_flag = 0;
-    Eigen_PHH(MPI_CommWD2_DCLNO[myworld2_DCLNO],OpenMX_Solver_ComplexMatrix(solver_owner,"C",C.extent[0],C.extent[1]),ko,NUM,NUM2,bcast_flag);
+    Eigen_PHH(eigen_comm,OpenMX_Solver_ComplexMatrix(solver_owner,"C",C.extent[0],C.extent[1]),ko,NUM,NUM2,bcast_flag);
 
     /* The H matrix is distributed by column */
     /* C to H */
@@ -5317,7 +5271,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     for (i1=1; i1<=NUM; i1++){
       {
         dcomplex *c_row_30=openmx_solver_complex_matrix_row(&C,i1);
-        for (j1=is2[myid2]; j1<=ie2[myid2]; j1++){
+        for (j1=is2[eigen_rank]; j1<=ie2[eigen_rank]; j1++){
 	BLAS_H[(j1-1)*NUM+i1-1] = c_row_30[j1];
       }
       }
@@ -5330,8 +5284,8 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
     /* note for BLAS, A[M*K] * B[K*N] = C[M*N] */
 
-    ns = is2[myid2];
-    ne = ie2[myid2];
+    ns = is2[eigen_rank];
+    ne = ie2[eigen_rank];
 
     BM = NUM;
     BN = ne - ns + 1;
@@ -5362,10 +5316,10 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
        C is distributed by row in each processor
     */
 
-    if (Eigen_MPI_flag==1){
+    if (eigen_size>1){
 
-      BroadCast_ComplexMatrix( MPI_CommWD2_DCLNO[myworld2_DCLNO], OpenMX_Solver_ComplexMatrix(solver_owner,"C",C.extent[0],C.extent[1]),
-                               NUM, is2, ie2, myid2, numprocs2,
+      BroadCast_ComplexMatrix( eigen_comm, OpenMX_Solver_ComplexMatrix(solver_owner,"C",C.extent[0],C.extent[1]),
+                               NUM, is2, ie2, eigen_rank, eigen_size,
 			       stat_send, request_send, request_recv );
     }
 
@@ -5399,7 +5353,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
     if (measure_time) dtime(&stime);
 
-    if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid2==0) ){
+    if ( eigen_rank==0 ){
 
       {
         double *eval_row_27=openmx_solver_field_row(&EVal,0,Mc_AN);
@@ -5568,24 +5522,19 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
       }
       }
 
-    } /* end of if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid2==0) ) */
+    } /* end of if ( eigen_rank==0 ) */
 
     if (measure_time){
       dtime(&etime);
       time4 += etime - stime;
     }
 
-    if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid1==0) ){
+    if ( eigen_rank==0 ){
       dtime(&Etime_atom);
       time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
     }
 
   } /* end of Mc_AN */
-
-  /* reset Matomnum */
-
-  if (Eigen_MPI_flag==1 && myid1!=0) Matomnum = 0;
-  if (Eigen_MPI_flag==1 && myid2==0) Matomnum = 1;
 
   /* projected DOS, find chemical potential, eigenenergy, density and energy density matrices */
 
@@ -5935,12 +5884,6 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
     */
 
     /****************************************************
-                       reset Matomnum
-    ****************************************************/
-
-    if (Eigen_MPI_flag==1 && myid1!=0) Matomnum = 0;
-
-    /****************************************************
                         bond energies
     ****************************************************/
 
@@ -6012,7 +5955,7 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
 
   else if ( strcasecmp(mode,"dos")==0 ){
 
-    if ( Eigen_MPI_flag==0 || (Eigen_MPI_flag==1 && myid2==0) ){
+    if ( eigen_rank==0 ){
       Save_DOS_NonCol(state->chemical, Residues,OLP0,EVal,history->LO_TC,history->HO_TC);
     }
   }
@@ -6029,12 +5972,6 @@ static double DC_NonCol_owned(DCLNOState *state, char *mode,
   if (state->DC_NonCol_owned_firsttime){
     PrintMemory("Divide_Conquer_LNO: Residues",sizeof(double)*size_Residues,NULL);
   }
-
-  /* Host workspace destruction does not depend on Matomnum. */
-
-  /* reset Matomnum */
-
-  if (Eigen_MPI_flag==1 && myid1!=0) Matomnum = 0;
 
   /* for PrintMemory */
   if (SCF_iter==2) state->DC_NonCol_owned_firsttime=0;
@@ -6384,7 +6321,10 @@ static void DCLNO_Reset(OpenMXNativeResources *owner, void *metadata)
 {
   DCLNOState *state = (DCLNOState *)metadata;
   (void)owner;
-  if (state->initialized) Divide_Conquer_LNO_Release_GPU_Caches(state);
+  if (state->initialized) {
+    Divide_Conquer_LNO_Release_GPU_Caches(state);
+    if (state->atom_comm!=MPI_COMM_NULL) MPI_Comm_free(&state->atom_comm);
+  }
 }
 
 OpenMXDCLNOState *Divide_Conquer_LNO_Bind_Resources(OpenMXCoreContext *core)
@@ -6404,6 +6344,7 @@ OpenMXDCLNOState *Divide_Conquer_LNO_Bind_Resources(OpenMXCoreContext *core)
     state->node_size = 1;
     state->gpu_group_comm = MPI_COMM_NULL;
     state->node_comm = MPI_COMM_NULL;
+    state->atom_comm = MPI_COMM_NULL;
     state->DC_NonCol_owned_firsttime = 1;
     state->DC_Col_owned_firsttime = 1;
 #if OPENMX_GPU_HIP

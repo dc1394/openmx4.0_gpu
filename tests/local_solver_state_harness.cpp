@@ -75,7 +75,8 @@ void sentinel(LocalState* s){
 #endif
 #elif LOCAL_DCLNO
     check(s->DC_Col_owned_firsttime==1 && s->DC_NonCol_owned_firsttime==1,"DC-LNO first-use state lost");
-    check(s->node_comm==MPI_COMM_NULL && s->gpu_group_comm==MPI_COMM_NULL && s->node_size==1 && s->gpu_group_size==1,"DC-LNO communicator sentinels lost");
+    check(s->node_comm==MPI_COMM_NULL && s->gpu_group_comm==MPI_COMM_NULL && s->atom_comm==MPI_COMM_NULL &&
+          s->node_size==1 && s->gpu_group_size==1,"DC-LNO communicator sentinels lost");
 #if OPENMX_GPU_HIP
     check(s->ProfileEnabled_enabled==-1 && s->GpuEigenThreshold_threshold==-1 && s->GpuOwnerThreshold_threshold==-1 && s->NonColGpuEigenThreshold_threshold==-1 && s->RetryTest_enabled==-1,"HIP DC-LNO policy sentinels lost");
 #endif
@@ -106,7 +107,7 @@ void populate(LocalState* s,int device){
 #endif
     auto& c=s->scache;c.state=1;c.dim=host_buffer<int>(s);c.valid=host_buffer<int>(s);c.off=host_buffer<size_t>(s);device_buffer(s,&c.d_arena);
 #elif LOCAL_DCLNO
-    s->gpu_proxy_initialized=1;s->node_comm=new_comm();s->gpu_group_comm=new_comm();
+    s->gpu_proxy_initialized=1;s->node_comm=new_comm();s->gpu_group_comm=new_comm();s->atom_comm=new_comm();
     auto& g=s->gpusolver_ctx;g.initialized=1;g.max_num=4;
     auto& z=s->gpusolverz_ctx;z.initialized=1;z.max_num=4;
     device_buffer(s,&g.d_S);device_buffer(s,&g.d_H);device_buffer(s,&g.d_tmp);device_buffer(s,&g.d_W);
@@ -165,8 +166,14 @@ try{
         current_device=7;local_release(a);local_release(a);
         check(!openmx_core_native_resource_count(a->resources),"direct cleanup retained resources");
         check(openmx_core_native_resource_count(b->resources)==count_b && current_device==7,"cleanup affected another owner/device");
+#if LOCAL_DCLNO
+        check(live_comms.size()==comms/2+1 && live_comms.count(a->atom_comm),
+              "GPU cleanup must preserve the calculation's atom communicator");
+#else
         check(live_comms.size()==comms/2,"cleanup retained/freed another owner's communicator");
+#endif
         event_count=0;openmx::test::fail_allocation_after(0);openmx_core_native_resources_clear(first.get());
+        check(live_comms.size()==comms/2,"clear retained/freed another owner's communicator");
     check(owned_chemical(first.get())->chemical_potential==0 && owned_chemical(first.get())->xanes[0]==0 &&
           b->chemical->chemical_potential==-.25 && b->chemical->xanes[1]==2.5,
           "clearing a calculation retained chemical potentials or reset another calculation");openmx::test::fail_allocation_after(-1);

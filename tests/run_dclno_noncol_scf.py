@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Compare three noncollinear Si8 DC-LNO iterations on the CPU and a GPU.
+"""Compare three noncollinear DC-LNO iterations across ranks or devices.
 
-This checks the complex back-transformation at a fixed iteration count.
-It does not test SCF convergence. Requires a GPU and both PAO and VPS data.
+The CPU-only test uses displaced Si2 to exercise unequal atom groups.
+The CPU/GPU comparison uses Si8 to check the complex back-transformation.
+Both need PAO and VPS data and use a fixed iteration count.
 """
 import argparse
 import math
@@ -21,18 +22,34 @@ from exx_force_checks import forces_of
 from run_gpu_suites import stop_job
 
 
-def prepare_input(solver):
+def prepare_input(solver, atoms=8):
     template = (ROOT / "work/Si8-LNO.dat").read_text()
     if template.count("Si7.0-s2p2d1") != 1:
         raise ValueError("expected the Si8-LNO basis")
     template = template.replace("Si7.0-s2p2d1", "Si7.0-s1p1")
+    if atoms == 2:
+        # Shift one site away from equilibrium to give a nonzero force.
+        start = template.index("Atoms.Number")
+        end = template.index("Atoms.UnitVectors>") + len("Atoms.UnitVectors>")
+        template = template[:start] + """Atoms.Number 2
+Atoms.SpeciesAndCoordinates.Unit Ang
+<Atoms.SpeciesAndCoordinates
+  1 Si 0.0000 0.0000 0.0000 2.0 2.0
+  2 Si 1.4175 1.3575 1.3575 2.0 2.0
+Atoms.SpeciesAndCoordinates>
+Atoms.UnitVectors.Unit Ang
+<Atoms.UnitVectors
+  0.000 2.715 2.715
+  2.715 0.000 2.715
+  2.715 2.715 0.000
+Atoms.UnitVectors>""" + template[end:]
     # Tilt each spin away from the z axis and vary its azimuth. Collinear
     # or purely real test data could mask a missing complex conjugation.
     template, count = re.subn(
         r"(?m)^([ \t]*([1-8])\s+Si\s+[^\n]+?)\s+2\.0\s+2\.0[ \t]*$",
         lambda m: f"{m[1]} 2.1 1.9 50.0 {40 * int(m[2])}.0 0.0 0.0 0 off", template)
-    if count != 8:
-        raise ValueError("expected eight Si sites")
+    if count != atoms:
+        raise ValueError(f"expected {atoms} Si sites")
     return input_text(template, {
         "System.Name": "lno", "DATA.PATH": ROOT / "DFT_DATA19",
         "level.of.stdout": 2, "level.of.fileout": 1, "MD.maxIter": 1,
@@ -42,15 +59,15 @@ def prepare_input(solver):
     })
 
 
-def run(binary, folder, gpu, launcher):
+def run(binary, folder, gpu, launcher, ranks=2, atoms=8):
     folder.mkdir(parents=True)
-    (folder / "input.dat").write_text(prepare_input("gpusolver" if gpu else "elpa2"))
+    (folder / "input.dat").write_text(prepare_input("gpusolver" if gpu else "elpa2", atoms))
     env = {key: val for key, val in os.environ.items() if not key.startswith("OPENMX_")}
     env.update(OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
                OPENMX_GPU=str(int(gpu)), OPENMX_DCLNO_NONCOL_GPU_THRESHOLD="1")
     path = folder / "run.log"
     with path.open("w") as log:
-        job = subprocess.Popen(launcher + ["-n", "2", str(binary), "input.dat", "-nt", "1"],
+        job = subprocess.Popen(launcher + ["-n", str(ranks), str(binary), "input.dat", "-nt", "1"],
                                env=env, cwd=folder, stdout=log, stderr=subprocess.STDOUT,
                                start_new_session=True)
         try:
@@ -69,7 +86,7 @@ def run(binary, folder, gpu, launcher):
     report = (folder / "lno.out").read_text(errors="replace")
     energies = re.findall(r"^\s*Utot\.\s+(\S+)", report, re.MULTILINE)
     forces = forces_of(folder, "lno")
-    if (len(norms) != 3 or len(energies) != 1 or not forces or len(forces) != 8 or
+    if (len(norms) != 3 or len(energies) != 1 or not forces or len(forces) != atoms or
             any(len(row) != 3 for row in forces)):
         raise ValueError(f"incomplete result, see {path}")
     values = list(map(float, energies + norms)) + [v for row in forces for v in row]
@@ -80,12 +97,27 @@ def run(binary, folder, gpu, launcher):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gpu", type=Path, required=True)
-    parser.add_argument("--cpu", type=Path, help="default to the CPU route of --gpu")
+    parser.add_argument("--gpu", type=Path, help="compare Si8 against the CPU route")
+    parser.add_argument("--cpu", type=Path, help="without --gpu, compare Si2 with 1, 2 and 3 ranks")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--launcher", default="mpiexec")
     args = parser.parse_args()
     launcher = shlex.split(args.launcher)
+    if not args.gpu:
+        if not args.cpu:
+            parser.error("specify --cpu or --gpu")
+        binary = args.cpu.resolve(strict=True)
+        reference = run(binary, args.output / "rank1", False, launcher, 1, 2)
+        if max(map(abs, reference[4:])) < 1.e-5:
+            raise ValueError("displaced Si2 produced no measurable force")
+        for ranks in (2, 3):
+            other = run(binary, args.output / f"rank{ranks}", False, launcher, ranks, 2)
+            diff = [abs(a - b) for a, b in zip(reference, other)]
+            print(f"Si2 DC-LNO 1 vs {ranks} ranks |dE|={diff[0]:.3e} Ha, "
+                  f"max |dF|={max(diff[4:]):.3e} Ha/bohr, max |dNormRD|={max(diff[1:4]):.3e}")
+            if max(diff) > 1.e-7:
+                raise SystemExit("DC-LNO rank disagreement")
+        return
     cpu = run((args.cpu or args.gpu).resolve(strict=True), args.output / "cpu", False, launcher)
     gpu = run(args.gpu.resolve(strict=True), args.output / "gpu", True, launcher)
     diff = [abs(a - b) for a, b in zip(cpu, gpu)]

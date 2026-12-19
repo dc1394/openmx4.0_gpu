@@ -2733,22 +2733,6 @@ int neb_run(OpenMXCoreContext *core, char *argv[], MPI_Comm mpi_commWD, int inde
 int neb_check(char *argv[]); 
 
  
-/** DCLNO **/
-
-extern int *NPROCS_ID1_DCLNO;
-extern int *Comm_World1_DCLNO;
-extern int *NPROCS_WD1_DCLNO;
-extern int *Comm_World_StartID1_DCLNO;
-extern MPI_Comm *MPI_CommWD1_DCLNO;
-extern int myworld1_DCLNO,Num_Comm_World1_DCLNO;
-
-extern int *NPROCS_ID2_DCLNO;
-extern int *Comm_World2_DCLNO;
-extern int *NPROCS_WD2_DCLNO;
-extern int *Comm_World_StartID2_DCLNO;
-extern MPI_Comm *MPI_CommWD2_DCLNO;
-extern int myworld2_DCLNO,Num_Comm_World2_DCLNO;
-
 /** Natural Bond Orbital (NBO) Analysis (added by T.Ohwaki) **/
 extern int NBO_switch;
 extern int NAO_only;

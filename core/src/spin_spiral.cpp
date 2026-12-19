@@ -1,25 +1,17 @@
 #include "spin_spiral.hpp"
+#include "partition.hpp"
 #include "calculation_context.hpp"
 #include <algorithm>
 #include <climits>
 #include <cmath>
 #include <stdexcept>
-#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <memory>
 #include <utility>
 
-namespace {
-// Equal contiguous intervals [floor(i*N/P), floor((i+1)*N/P)).
-// Use their exact inverse for both kinds of rank-to-point assignment.
-int boundary(int i,int n,int p) noexcept {
-  return int(std::int64_t(i)*n/p);
-}
-int owner(int index,int n,int p) noexcept {
-  return int(((std::int64_t(index)+1)*p-1)/n);
-}
-}
+using openmx::core::partition::boundary;
+using openmx::core::partition::owner;
 
 extern "C" OpenMXSpinSpiralPlan openmx_spin_spiral_plan(int points,int ranks,int rank,
     int iteration,int force_refresh,int* roots,size_t capacity)
