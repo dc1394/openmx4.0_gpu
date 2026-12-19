@@ -53,7 +53,10 @@ extern "C" int openmx_spin_spiral_states(int n,double electrons)
 }
 
 namespace {
-size_t mesh_size(const OpenMXSpinSpiralMeshInput& mesh) {
+size_t mesh_size(const OpenMXSpinSpiralMeshInput& mesh, openmx::core::KPointMesh::Reduction reduction) {
+  const bool reduced = reduction == openmx::core::KPointMesh::Reduction::inversion;
+  if (reduced && mesh.mode != 1)
+    throw std::invalid_argument("inversion reduction requires the shifted regular mesh");
   if(mesh.mode==2) {
     if(mesh.special_count<=0 || !mesh.weights || !mesh.special[0] ||
        !mesh.special[1] || !mesh.special[2])
@@ -68,12 +71,12 @@ size_t mesh_size(const OpenMXSpinSpiralMeshInput& mesh) {
       throw std::length_error("invalid noncollinear mesh extent");
     count*=length;
   }
-  return size_t(count);
+  return reduced ? (size_t(count)+1)/2 : size_t(count);
 }
 }
 
-OpenMXNoncollinearMesh::OpenMXNoncollinearMesh(const OpenMXSpinSpiralMeshInput& mesh)
-    : points_({3,mesh_size(mesh)}),weights_(points_.extent(1))
+openmx::core::KPointMesh::KPointMesh(const OpenMXSpinSpiralMeshInput& mesh, Reduction reduction)
+    : points_({3,mesh_size(mesh,reduction)}),weights_(points_.extent(1))
 {
   auto& grid=view_;
   const size_t count=points_.extent(1);
@@ -94,8 +97,7 @@ OpenMXNoncollinearMesh::OpenMXNoncollinearMesh(const OpenMXSpinSpiralMeshInput& 
     return;
   }
 
-  // Noncollinear wave functions have no inversion reduction. Expand in
-  // the same order used by the MPI k loop, with the last axis fastest.
+  // The last axis varies fastest in both band solvers.
   const double shift[3]={mesh.shift,-mesh.shift,2*mesh.shift};
   for(int axis=0;axis<3;++axis) {
     const int length=mesh.dimensions[axis];
@@ -108,16 +110,25 @@ OpenMXNoncollinearMesh::OpenMXNoncollinearMesh(const OpenMXSpinSpiralMeshInput& 
     }
     grid.axes[axis]=coordinates.data();
   }
-  size_t point=0;
-  for(double x:axes_[0])for(double y:axes_[1])for(double z:axes_[2]) {
-    points_.data()[point]=x;
-    points_.data()[count+point]=y;
-    points_.data()[2*count+point]=z;
-    ++point;
+  // The old inversion map (i,j,k) -> (nx-1-i,ny-1-j,nz-1-k)
+  // pairs flat index p with total-1-p. Each representative lies in the
+  // first half, with a single central point for odd total size.
+  const size_t total = size_t(grid.dimensions[0])*grid.dimensions[1]*grid.dimensions[2];
+  const bool reduced = reduction == Reduction::inversion;
+  for (size_t point=0; point<count; ++point) {
+    const size_t ij = point/grid.dimensions[2];
+    points_.data()[point] = axes_[0][ij/grid.dimensions[1]];
+    points_.data()[count+point] = axes_[1][ij%grid.dimensions[1]];
+    points_.data()[2*count+point] = axes_[2][point%grid.dimensions[2]];
+    weights_[point] = reduced && point != total-1-point ? 2 : 1;
   }
-  std::fill(weights_.begin(),weights_.end(),1);
-  grid.total_weight=double(count);
+  grid.total_weight=double(total);
 }
+
+struct OpenMXNoncollinearMesh {
+  explicit OpenMXNoncollinearMesh(const OpenMXSpinSpiralMeshInput& input) : mesh(input) {}
+  openmx::core::KPointMesh mesh;
+};
 
 extern "C" OpenMXNoncollinearMesh* openmx_noncollinear_mesh_create(
     const OpenMXSpinSpiralMeshInput* input,OpenMXSpinSpiralMesh* view,char* error,size_t capacity)
@@ -125,7 +136,7 @@ extern "C" OpenMXNoncollinearMesh* openmx_noncollinear_mesh_create(
   try {
     if(!input || !view)throw std::invalid_argument("missing mesh input or view");
     auto owner=std::make_unique<OpenMXNoncollinearMesh>(*input);
-    *view=owner->view();
+    *view=owner->mesh.view();
     if(error && capacity)*error='\0';
     return owner.release();
   } catch(const std::exception& e) {

@@ -63,7 +63,8 @@ static OpenMXOpticalBlocks plan_blocks(const OpenMXOpticalCalculation *calc, int
   const int total = openmx_optical_block_offsets(ranks,atomnum,blocks,G2ID+1,atoms+1,
                                                  pairs,first,last);
   if (total <= 0) OpenMX_Solver_Failure("invalid optical pair count or atom ownership");
-  const int fields = !calc->approach ? 3 : 4+calc->response.channels*(calc->spin_mode == 3 ? 2 : 1);
+  const int fields = openmx_optical_fields(calc->spin_mode,calc->approach,calc->operators.packing);
+  if (!fields) OpenMX_Solver_Failure("invalid optical block layout");
   for (int i=0; i<blocks; ++i) neighbors[i].pair_offset = (size_t)pairs[i];
   return (OpenMXOpticalBlocks){atoms,neighbors,total,fields};
 }
@@ -83,11 +84,11 @@ static int copy_plane(const OpenMXElectronicMatrixView *view, size_t channel,
   return 1;
 }
 
-static int pack_position(const OpenMXOpticalCalculation *calc, const OpenMXElectronicViews *input,
-                         int m, int h, const double *center, const OpenMXOpticalGridBlock *block,
-                         const OpenMXOpticalPositionGrid *position)
+/* Pack H and S beside the three optical components. Band calculations
+   reuse these exact blocks in both diagonalization passes. */
+static int pack_electronic(const OpenMXOpticalCalculation *calc, const OpenMXElectronicViews *input,
+                           int m, int h, const double *center, const OpenMXOpticalGridBlock *block)
 {
-  if (!openmx_optical_position_block(block,position)) return 0;
   const int rows = block->rows, columns = block->columns;
   const size_t size = (size_t)rows*columns;
   double *overlap = block->result+3*size;
@@ -95,9 +96,8 @@ static int pack_position(const OpenMXOpticalCalculation *calc, const OpenMXElect
   if (!copy_plane(&input->fields[OPENMX_ELECTRONIC_OVERLAP],0,m,h,rows,columns,
                   legacy ? input->OLP[0][m][h] : NULL,overlap)) return 0;
 
-  /* Translate the relative moment once, before the loops over transitions.
-     As in the response, only the two spin-diagonal blocks contribute. */
-  for (int i=0; i<rows; ++i) {
+  /* Translate position moments once. Gradient components need no shift. */
+  if (calc->approach) for (int i=0; i<rows; ++i) {
     for (int d=0; d<3; ++d) {
       double *row = block->result+((size_t)i*3+d)*columns;
       for (int j=0; j<columns; ++j) row[j] += center[d]*overlap[(size_t)i*columns+j];
@@ -110,6 +110,16 @@ static int pack_position(const OpenMXOpticalCalculation *calc, const OpenMXElect
     if (calc->spin_mode == 3 &&
         !copy_plane(&input->fields[OPENMX_ELECTRONIC_IMAGINARY_NONLOCAL],s,m,h,rows,columns,
                     legacy ? input->iHNL[s][m][h] : NULL,real+calc->response.channels*size)) return 0;
+  }
+  if (calc->spin_mode == 3 && calc->operators.packing != OPENMX_OPTICAL_CLUSTER) {
+    /* The response consumes diagonal spin blocks. The band Hamiltonian
+       also needs H_ud and, for SOC and related terms, its correction. */
+    for (int s=2; s<4; ++s)
+      if (!copy_plane(&input->fields[OPENMX_ELECTRONIC_HAMILTONIAN],s,m,h,rows,columns,
+                      NULL,block->result+(6+s)*size)) return 0;
+    if (calc->operators.packing == OPENMX_OPTICAL_BAND_COMPLEX &&
+        !copy_plane(&input->fields[OPENMX_ELECTRONIC_IMAGINARY_NONLOCAL],2,m,h,rows,columns,
+                    NULL,block->result+10*size)) return 0;
   }
   return 1;
 }
@@ -138,7 +148,8 @@ void OpenMX_AssembleOpticalBlocks(OpenMXOpticalCalculation *calc, const OpenMXAt
   OpenMXOpticalBlocks blocks = plan_blocks(calc,ranks,first,last);
   const int *offset = calc->offset;
   const int position = calc->approach == 1;
-  if (position && (!electronic || (!electronic->fields[OPENMX_ELECTRONIC_OVERLAP].values &&
+  const int need_matrices = position || calc->operators.packing != OPENMX_OPTICAL_CLUSTER;
+  if (need_matrices && (!electronic || (!electronic->fields[OPENMX_ELECTRONIC_OVERLAP].values &&
       (!electronic->OLP || !electronic->OLP[0] || !electronic->H ||
        (calc->spin_mode == 3 && !electronic->iHNL)))))
     OpenMX_Solver_Failure("missing optical matrix input");
@@ -193,8 +204,9 @@ void OpenMX_AssembleOpticalBlocks(OpenMXOpticalCalculation *calc, const OpenMXAt
         matrix+blocks.fields*neighbor->pair_offset,
         (size_t)blocks.fields*rows*columns,GridVol
       };
-      if (position) failed |= !pack_position(calc,electronic,m,h,center,&block,&left);
-      else failed |= !openmx_optical_gradient_block(&block);
+      const int valid = position ? openmx_optical_position_block(&block,&left)
+                                 : openmx_optical_gradient_block(&block);
+      failed |= !valid || (need_matrices && !pack_electronic(calc,electronic,m,h,center,&block));
     }
     if (failed) OpenMX_Solver_Failure("invalid optical matrix or grid overlap");
     dtime(&finish);
@@ -206,9 +218,10 @@ void OpenMX_AssembleOpticalBlocks(OpenMXOpticalCalculation *calc, const OpenMXAt
   if (OpenMX_AllgatherRows(matrix,blocks.pairs,blocks.fields*sizeof(double),first,last,ranks,
           ranges+2*(size_t)ranks,ranges+3*(size_t)ranks,INT_MAX,comm) != MPI_SUCCESS)
     OpenMX_Solver_Failure("cannot gather optical operator blocks");
+  calc->block_start = blocks.atom_start+1;
   calc->operators = (OpenMXOpticalOperators){
     offset[atomnum+1],calc->spin_mode,calc->approach,blocks.neighbors,
     (size_t)blocks.atom_start[atomnum+1],
-    matrix,(size_t)blocks.pairs*blocks.fields
+    matrix,(size_t)blocks.pairs*blocks.fields,calc->operators.packing
   };
 }

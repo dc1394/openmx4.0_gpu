@@ -29,20 +29,6 @@ bool fits(const OpenMXOpticalCoefficients &c, size_t orbitals, size_t states) no
          (c.orbital_stride == 1 && matrix(states,orbitals,c.state_stride));
 }
 
-bool valid_blocks(const OpenMXOpticalOperators &ops, size_t fields) noexcept
-{
-  if (!ops.neighbors || !ops.blocks || !ops.data || ops.elements > SIZE_MAX/sizeof(double) ||
-      ops.blocks > SIZE_MAX/sizeof(OpenMXOpticalNeighbor)) return false;
-  const size_t pairs = ops.elements/fields;
-  for (size_t b=0; b<ops.blocks; ++b) {
-    const auto &a = ops.neighbors[b];
-    if (a.rows <= 0 || a.columns <= 0 || a.left < 0 || a.right < 0 ||
-        a.left > ops.orbitals-a.rows || a.right > ops.orbitals-a.columns ||
-        a.pair_offset > pairs || size_t(a.rows) > (pairs-a.pair_offset)/a.columns) return false;
-  }
-  return true;
-}
-
 inline dcomplex multiply(dcomplex a, dcomplex b) noexcept
 {
   return {a.r*b.r-a.i*b.i,a.i*b.r+a.r*b.i};
@@ -218,8 +204,8 @@ extern "C" int openmx_optical_accumulate(OpenMXSolverInvocation *owner, const Op
       states > size_t(ops->orbitals)*(spinor ? 2 : 1) ||
       !fits(in->coeff,size_t(ops->orbitals)*(spinor ? 2 : 1),states))
     return fail("invalid optical eigenvectors or energy levels");
-  const size_t fields = ops->approach ? 4+channels*(spinor ? 2 : 1) : 3;
-  if (!valid_blocks(*ops,fields)) return fail("invalid optical operator extent");
+  const int fields = openmx_optical_fields(ops->spin_mode,ops->approach,ops->packing);
+  if (!openmx::core::optical::valid_blocks(*ops,fields)) return fail("invalid optical operator extent");
 
   const size_t phase_count = ops->approach ? 4 : 1;
   const size_t slots = std::min({range.end-range.first,max_pairs,uint64_t(batch)*states});
@@ -230,13 +216,11 @@ extern "C" int openmx_optical_accumulate(OpenMXSolverInvocation *owner, const Op
       !openmx_core_solver_real_overwrite(owner,0,"opt:momentum",scratch,&momentum,error,capacity))
     return 0;
   Tile tile{*ops,*in,Phases(phase.values,ops->blocks,phase_count),Moments(momentum.values,slots,6),
-            fields,in->spin,0,0};
-  constexpr double two_pi = 6.2831853071795864769252;
+            size_t(fields),in->spin,0,0};
   for (size_t b=0; b<ops->blocks; ++b) {
     const auto &a = ops->neighbors[b];
-    const double angle = (in->k[0]*a.cell[0]+in->k[1]*a.cell[1]+in->k[2]*a.cell[2])*two_pi;
-    const double co = std::cos(angle), si = std::sin(angle);
-    const auto z = spinor ? dcomplex{co,si} : dcomplex{-si,co};
+    const auto phase_factor = openmx::core::optical::phase(in->k,a.cell);
+    const auto z = spinor ? phase_factor : dcomplex{-phase_factor.i,phase_factor.r};
     element(tile.phases,b,0) = z;
     if (ops->approach)
       for (int d=0; d<3; ++d) element(tile.phases,b,1+d) = scale(a.translation[d],z);

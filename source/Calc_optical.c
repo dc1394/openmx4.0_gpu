@@ -26,15 +26,18 @@
 #include <math.h>
 #include "openmx_common.h"
 #include "openmx_optical.h"
+#include "openmx_mgpu_band_plan.h"
 #include "mpi.h"
 
-void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, const OpenMXAtomicViews *atomic,
+void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, OpenMXOpticalPacking packing,
+    const OpenMXAtomicViews *atomic,
     const OpenMXLocalBasisViews *local_basis, int contracted, const OpenMXElectronicViews *electronic,
     OpenMXOpticalCalculation *calc)
 {
   char error[256];
   *calc = (OpenMXOpticalCalculation){.owner=owner};
   calc->spin_mode = spin_mode;
+  calc->operators.packing = packing;
   calc->approach = spin_mode == 3 ? 1 : CDDF_approach;
   calc->beta = Beta;
   calc->hartree_ev = eV2Hartree;
@@ -50,9 +53,12 @@ void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, const Open
   if (atomnum < 1 || atomnum > INT_MAX-2) OpenMX_Solver_Failure("invalid optical atom count");
   int *offset = OpenMX_Solver_Int(owner,"opt:offset",(size_t)atomnum+2);
   offset[1] = 0;
+  calc->atoms = atomnum;
   const int limit = (INT_MAX-2)/(spin_mode == 3 ? 2 : 1);
   for (int a=1; a<=atomnum; ++a) {
-    const int count = atomic->species.contracted_orbitals[WhatSpecies[a]];
+    const int species = WhatSpecies[a];
+    const int count = atomic->species.contracted_orbitals[species];
+    calc->core_charge += atomic->species.core_charge[species];
     if (count < 0 || count > limit-offset[a]) OpenMX_Solver_Failure("invalid optical basis size");
     offset[a+1] = offset[a]+count;
   }
@@ -67,10 +73,47 @@ static void Print_optical(const OpenMXOpticalCalculation *calc)
     OpenMX_Solver_Failure(error);
 }
 
-static void dispatch_columns(int tasks, void (*work)(void *,int), void *context)
+static void dispatch_optical(int tasks, void (*work)(void *,int), void *context)
 {
 #pragma omp parallel for schedule(static) if(tasks > 1)
   for (int j=0; j<tasks; ++j) work(context,j);
+}
+
+OpenMXSpinSpiralMesh OpenMX_OpticalMesh(const OpenMXOpticalCalculation *calc, int rank,
+    int knum_i, int knum_j, int knum_k)
+{
+  /* The optical mesh is independent of the SCF dimensions. Only the
+     collinear solver identifies inversion partners. */
+  const OpenMXSpinSpiralMeshInput input = {
+    .mode=calc->spin_mode == 3 ? openmx_noncollinear_mesh_mode(way_of_kpoint) : 1,
+    .dimensions={knum_i,knum_j,knum_k},.shift=Shift_K_Point
+  };
+  OpenMXSpinSpiralMesh mesh;
+  char error[256];
+  if (!openmx_optical_mesh(calc->owner,calc->spin_mode,&input,&mesh,error,sizeof(error)))
+    OpenMX_Solver_Failure(error);
+  if (rank == Host_ID && level_stdout > 0 && mesh.axes[0]) {
+    for (int d=0; d<3; ++d) {
+      printf(" CDDF.KGrids%d: ",d+1);
+      for (int i=0; i<mesh.dimensions[d]; ++i) printf("%9.5f ",mesh.axes[d][i]);
+      printf("\n");
+    }
+  }
+  return mesh;
+}
+
+void OpenMX_OpticalBandMatrices(const OpenMXOpticalCalculation *calc, double k1, double k2, double k3,
+    int spin, dcomplex *s, dcomplex *h, const OpenMXOpticalDistribution *distribution)
+{
+  char error[256];
+  const size_t stride = (size_t)calc->operators.orbitals+1;
+  const size_t local = distribution ? (size_t)distribution->local_rows*distribution->local_columns : 0;
+  const OpenMXOpticalBandPoint point = {
+    calc->atoms,calc->block_start,{k1,k2,k3},spin,s,h,
+    distribution ? local : stride*stride,distribution ? local : 4*stride*stride
+  };
+  if (!openmx_optical_bloch(calc->owner,&calc->operators,&point,distribution,dispatch_optical,
+                            error,sizeof(error))) OpenMX_Solver_Failure(error);
 }
 
 void OpenMX_OpticalTransitions(const OpenMXOpticalCalculation *calc, OpenMXOpticalPairs pairs,
@@ -84,7 +127,7 @@ void OpenMX_OpticalTransitions(const OpenMXOpticalCalculation *calc, OpenMXOptic
     pairs,spin,{kx,ky,kz},calc->beta,mu,energy+1,occupation,(size_t)levels,coefficients
   };
   if (!openmx_optical_accumulate(calc->owner,&calc->operators,&input,&calc->response,
-                                  dispatch_columns,error,sizeof(error)))
+                                  dispatch_optical,error,sizeof(error)))
     OpenMX_Solver_Failure(error);
 }
 

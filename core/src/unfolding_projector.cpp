@@ -1,4 +1,5 @@
 #include "unfolding_projector.hpp"
+#include "bloch_spinor.hpp"
 #include <openmx/core/tensor.hpp>
 #include <algorithm>
 #include <cmath>
@@ -161,34 +162,16 @@ void UnfoldingProjector::fill_spinor(const Row& source, const OpenMXUnfoldingSpi
     const auto& block = blocks_[p];
     const int nb = plan_.orbitals[block.neighbor], column = first_[block.neighbor];
     const auto phase = bloch_[block.cell];
-    const double c = phase.r, t = phase.i;
     for (int m = 0; m < na; ++m) {
       auto* overlap = &element(s,start+m,column);
       auto* up = &element(h,start+m,column);
       auto* down = &element(h,start+m+n,column+n);
       auto* cross = up+n;
-      for (int l = 0; l < nb; ++l, ++offset) {
-        const auto a = element(v,0,offset), b = element(v,1,offset);
-        const auto x = element(v,2,offset);
-        double y = element(v,3,offset);
-        if constexpr (Imaginary) {
-          const auto ai = element(v,4,offset), bi = element(v,5,offset);
-          up[l].r += c*a - t*ai;
-          up[l].i += t*a + c*ai;
-          down[l].r += c*b - t*bi;
-          down[l].i += t*b + c*bi;
-          y += element(v,6,offset);
-        } else {
-          up[l].r += c*a;
-          up[l].i += t*a;
-          down[l].r += c*b;
-          down[l].i += t*b;
-        }
-        cross[l].r += c*x - t*y;
-        cross[l].i += t*x + c*y;
-        overlap[l].r += c*overlap_[offset];
-        overlap[l].i += t*overlap_[offset];
-      }
+      const auto plane = [&](int index) { return &element(v,index,offset); };
+      bloch::add_spinor_row<Imaginary>(nb,phase,overlap,up,down,cross,
+          overlap_.data()+offset,plane(0),plane(1),plane(2),plane(3),
+          Imaginary ? plane(4) : nullptr,Imaginary ? plane(5) : nullptr,Imaginary ? plane(6) : nullptr);
+      offset += nb;
     }
   }
   for (int i = start; i < start + na; ++i)

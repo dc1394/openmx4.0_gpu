@@ -11,6 +11,8 @@
 #include <openmx/basis/lebedev.hpp>
 #include "openmx_core_angular_grid.h"
 #include "native_resources.hpp"
+#include "openmx_core_optical.h"
+#include "spin_spiral.hpp"
 #include "unfolding_plan.hpp"
 #include "unfolding_projector.hpp"
 #include <openmx/io/unfolding_output.hpp>
@@ -185,6 +187,7 @@ struct OpenMXSolverInvocation {
   std::vector<std::unique_ptr<openmx::core::ProjectorForce>> projector_forces;
   std::unique_ptr<openmx::core::DispersionWorkspace> dispersion;
   std::unique_ptr<openmx::basis::LebedevRule> angular_grid;
+  std::unique_ptr<openmx::core::KPointMesh> optical_mesh;
   std::unique_ptr<openmx::core::UnfoldingPlan> unfolding;
   std::unique_ptr<openmx::core::UnfoldingProjector> unfolding_projector;
   std::unique_ptr<openmx::io::UnfoldingOutput> unfolding_output;
@@ -200,6 +203,17 @@ extern "C" int openmx_core_solver_run(int workers,OpenMXSolverOperation operatio
     OpenMXSolverInvocation invocation(workers);double output;
     require(operation(&invocation,arguments,&output)==1,"solver callback failed");
     *result=output;
+  });
+}
+extern "C" int openmx_optical_mesh(OpenMXSolverInvocation* scope, int spin_mode,
+    const OpenMXSpinSpiralMeshInput* input, OpenMXSpinSpiralMesh* out, char* error, size_t capacity) {
+  return checked(error,capacity,[&] {
+    require(scope && input && out && (spin_mode==0 || spin_mode==1 || spin_mode==3),
+            "invalid optical mesh input");
+    using Mesh = openmx::core::KPointMesh;
+    scope->optical_mesh = std::make_unique<Mesh>(*input,spin_mode==3 ?
+        Mesh::Reduction::none : Mesh::Reduction::inversion);
+    *out = scope->optical_mesh->view();
   });
 }
 extern "C" int openmx_core_unfolding_prepare(OpenMXSolverInvocation* scope,

@@ -24,73 +24,34 @@
 void solve_evp_complex_( int *n2, int *MaxN, dcomplex *Hs2, int *na_rows2_1, double *a, dcomplex *Cs2, int *na_rows2_2, 
                          int *nblk2, int *mpi_comm_rows_int, int *mpi_comm_cols_int );
 
-
-
 #define  measure_time  0
 
 double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
-    const OpenMXAtomicViews *atomic, int SCF_iter, int knum_i, int knum_j, int knum_k,
-    double *****nh, double ****CntOLP, int *MP, int *order_GA, double *ko, double *koS,
-    double *H1, double *S1, double *CDM1)
+    int knum_i, int knum_j, int knum_k)
 {
+  OpenMXSolverInvocation *owner = calc->owner;
   double optical_mu = 0.0;
   const int SpinP_switch = calc->spin_mode;
-  int i,j,k,l,m,n,wan,MaxN,i0,ks;
-  int i1,i1s,j1,ia,jb,po,po1,spin,s1,e1;
-  int num2,RnB,l1,l2,l3,loop_num,ns,ne;
-  int ct_AN,h_AN,wanA,tnoA,wanB,tnoB;
-  int MA_AN,GA_AN,Anum,num_kloop0;
-  int T_knum,S_knum,E_knum,kloop,kloop0;
-  double av_num,lumos;
+  int i,j,l,n,MaxN;
+  int i1,j1,po,spin;
+  int loop_num;
+  int num_kloop0;
+  int T_knum,S_knum,kloop,kloop0;
+  double lumos;
   double time0;
-  int LB_AN,GB_AN,Bnum;
-  double k1,k2,k3,Fkw;
-  double sum,sumi,sum_weights;
+  double k1,k2,k3;
+  double sum_weights;
   double Num_State;
-  double My_Num_State;
   double FermiF;
-  double tmp,eig,kw,EV_cut0;
-  double x,Dnum,Dnum2,AcP,ChemP_MAX,ChemP_MIN;
-  int *is1,*ie1;
-  int *is2,*ie2;
-  MPI_Status *stat_send;
-  MPI_Request *request_send;
-  MPI_Request *request_recv;
-  int *My_NZeros;
-  int *SP_NZeros;
-  int *SP_Atoms;
-  MPI_Comm *MPI_CommWD_CDM1; 
-  int *MPI_CDM1_flag;  
-
-  int all_knum; 
-  dcomplex Ctmp1,Ctmp2;
-  int ii,ij,ik;
-  int BM,BN,BK;
-  double u2,v2,uv,vu;
-  double d1,d2;
-  double My_Eele1[2]; 
-  double TZ,dum,sumE,kRn,si,co;
-  double Resum,ResumE,Redum,Redum2;
-  double Imsum,ImsumE,Imdum,Imdum2;
+  double kw,EV_cut0;
+  double x,Dnum,ChemP_MAX,ChemP_MIN;
+  double TZ;
   double TStime,TEtime,SiloopTime,EiloopTime;
   double Stime,Etime,Stime0,Etime0;
   double x_cut=30.0;
 
-#ifdef xt3
-  char buf[fp_bsize];          /* setvbuf */
-#endif
-  int AN,Rn,size_H1;
-  int parallel_mode;
-  int numprocs0,myid0;
-  int ID,ID0,ID1;
-  int numprocs1,myid1;
-  int numprocs2,myid2;
-  int Num_Comm_World1;
-  int Num_Comm_World2;
-
-  int tag=999,IDS,IDR;
-  MPI_Status stat;
-  MPI_Request request;
+  int numprocs0,myid0,numprocs2,myid2,ID;
+  MPI_Comm point_comm;
 
   double time1,time2,time3;
   double time4,time5,time6;
@@ -99,53 +60,17 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
   double time81;
   double time51;
 
-  int ***k_op;
-  int *T_k_op;
-  int **T_k_ID;
-  double *T_KGrids1;
-  double *T_KGrids2;
-  double *T_KGrids3;
-  double ***EIGEN;
-
-  dcomplex *Ss;
-  dcomplex *Cs;
-  dcomplex *Hs;
-
-  int nblk_m;
-
-  int myworld1;
-  int myworld2;
-
-  int *NPROCS_ID1;
-  int *Comm_World1;
-  int *NPROCS_WD1;
-  int *Comm_World_StartID1;
-  MPI_Comm *MPI_CommWD1;
-
-  int *NPROCS_ID2;
-  int *NPROCS_WD2;
-  int *Comm_World2;
-  int *Comm_World_StartID2;
-  MPI_Comm *MPI_CommWD2;
-
-  /* for OpenMP */
-  int OMPID,Nthrds,Nprocs;
-
-  FILE* file;
-  char* BUF[1000];
-
+  int np_rows,np_cols,nblk,my_prow,my_pcol,na_rows,na_cols,na_rows_max,na_cols_max;
+  int handle,context,descriptor[9];
   MPI_Comm mpi_comm_rows, mpi_comm_cols;
   int mpi_comm_rows_int,mpi_comm_cols_int;
-  int info,ig,jg,il,jl,prow,pcol,brow,bcol;
-  int ZERO=0, ONE=1;
+  int ig,jg,il,jl,prow,pcol,brow,bcol;
+  int ONE=1;
   dcomplex alpha = {1.0,0.0}; dcomplex beta = {0.0,0.0};
   int LOCr, LOCc, node, irow, icol;
-  MPI_Status *stat_send2;
   double mC_spin_i1,C_spin_i1;
 
-  /* YTL-start */
-  double* fd_dist;
-  /* YTL-end */
+  double *fd_dist;
 
   /* for time */
   dtime(&TStime);
@@ -168,29 +93,13 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
   MPI_Comm_rank(mpi_comm_level1,&myid0);
   MPI_Barrier(mpi_comm_level1);
 
-  /****************************************************
-   find the number of basis functions, n
-  ****************************************************/
-
-  n = 0;
-  for (i=1; i<=atomnum; i++){
-    wanA  = WhatSpecies[i];
-    n += atomic->species.contracted_orbitals[wanA];
-  }
-
-  fd_dist = OpenMX_Solver_Real(calc->owner,"opt:occupations",n);
-  dcomplex **H = OpenMX_Solver_ComplexMatrix(calc->owner,"opt:band-H",n+1,n+1);
+  n = calc->operators.orbitals;
+  TZ = calc->core_charge;
+  fd_dist = OpenMX_Solver_Real(owner,"opt:occupations",n);
+  double *ko = OpenMX_Solver_Real(owner,"opt:band-energy",n+1);
+  double *koS = OpenMX_Solver_Real(owner,"opt:band-overlap",n+1);
+  dcomplex **H = OpenMX_Solver_ComplexMatrix(owner,"opt:band-H",n+1,n+1);
   const OpenMXOpticalCoefficients coefficients = {H[1]+1,(size_t)n*(n+1)-1,(size_t)n+1,1};
-
-  /****************************************************
-   find TZ
-  ****************************************************/
-
-  TZ = 0.0;
-  for (i=1; i<=atomnum; i++){
-    wan = WhatSpecies[i];
-    TZ += atomic->species.core_charge[wan];
-  }
 
   /***********************************************
      find the number of states to be solved 
@@ -201,504 +110,40 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
   MaxN = (TZ-system_charge)/2 + (int)lumos;
   if (n<MaxN) MaxN = n;
 
-  /***********************************************
-     allocation of arrays
-  ***********************************************/
-
-  My_NZeros = (int*)malloc(sizeof(int)*numprocs0);
-  SP_NZeros = (int*)malloc(sizeof(int)*numprocs0);
-  SP_Atoms = (int*)malloc(sizeof(int)*numprocs0);
-
-  MPI_CommWD_CDM1 = (MPI_Comm*)malloc(sizeof(MPI_Comm)*numprocs0);
-  MPI_CDM1_flag = (int*)malloc(sizeof(int)*numprocs0);
-  for (i=0; i<numprocs0; i++) MPI_CDM1_flag[i] = 0;
-
-  k_op = (int***)malloc(sizeof(int**)*knum_i);
-  for (i=0;i<knum_i; i++) {
-    k_op[i] = (int**)malloc(sizeof(int*)*knum_j);
-    for (j=0;j<knum_j; j++) {
-      k_op[i][j] = (int*)malloc(sizeof(int)*knum_k);
-    }
-  }
-
-  /***********************************************
-              k-points by regular mesh 
-  ***********************************************/
-
-  /**************************************************************
-     k_op[i][j][k]: weight of DOS 
-                 =0   no calc.
-                 =1   G-point
-                 =2   which has k<->-k point
-        Now , only the relation, E(k)=E(-k), is used. 
-
-    Future release: k_op will be used for symmetry operation 
-  *************************************************************/
-
-  for (i=0;i<=knum_i-1;i++) {
-    for (j=0;j<=knum_j-1;j++) {
-      for (k=0;k<=knum_k-1;k++) {
-	k_op[i][j][k]=-999;
-      }
-    }
-  }
-
-  for (i=0;i<=knum_i-1;i++) {
-    for (j=0;j<=knum_j-1;j++) {
-      for (k=0;k<=knum_k-1;k++) {
-	if ( k_op[i][j][k]==-999 ) {
-	  k_inversion(i,j,k,knum_i,knum_j,knum_k,&ii,&ij,&ik);
-	  if ( i==ii && j==ij && k==ik ) {
-	    k_op[i][j][k]    = 1;
-	  }
-
-	  else {
-	    k_op[i][j][k]    = 2;
-	    k_op[ii][ij][ik] = 0;
-	  }
-	}
-      } /* k */
-    } /* j */
-  } /* i */
-
-  /* find T_knum */
-
-  T_knum = 0;
-  for (i=0; i<knum_i; i++) {
-    for (j=0; j<knum_j; j++) {
-      for (k=0; k<knum_k; k++) {
-	if (0<k_op[i][j][k]){
-	  T_knum++;
-	}
-      }
-    }
-  }
-
-  T_KGrids1 = (double*)malloc(sizeof(double)*T_knum);
-  T_KGrids2 = (double*)malloc(sizeof(double)*T_knum);
-  T_KGrids3 = (double*)malloc(sizeof(double)*T_knum);
-  T_k_op    = (int*)malloc(sizeof(int)*T_knum);
-
-  T_k_ID    = (int**)malloc(sizeof(int*)*2);
-  for (i=0; i<2; i++){
-    T_k_ID[i] = (int*)malloc(sizeof(int)*T_knum);
-  }
-
-  EIGEN  = (double***)malloc(sizeof(double**)*List_YOUSO[23]);
-  for (i=0; i<List_YOUSO[23]; i++){
-    EIGEN[i] = (double**)malloc(sizeof(double*)*T_knum);
-    for (j=0; j<T_knum; j++){
-      EIGEN[i][j] = (double*)malloc(sizeof(double)*(n+1));
-      for (k=0; k<(n+1); k++) EIGEN[i][j][k] = 1.0e+5;
-    }
-  }
-
-  Num_Comm_World1 = SpinP_switch + 1; 
-
-  NPROCS_ID1 = (int*)malloc(sizeof(int)*numprocs0); 
-  Comm_World1 = (int*)malloc(sizeof(int)*numprocs0); 
-  NPROCS_WD1 = (int*)malloc(sizeof(int)*Num_Comm_World1);
-  Comm_World_StartID1 = (int*)malloc(sizeof(int)*Num_Comm_World1); 
-  MPI_CommWD1 = (MPI_Comm*)malloc(sizeof(MPI_Comm)*Num_Comm_World1);
-
-  Make_Comm_Worlds(mpi_comm_level1, myid0, numprocs0, Num_Comm_World1, &myworld1, MPI_CommWD1, 
-		   NPROCS_ID1, Comm_World1, NPROCS_WD1, Comm_World_StartID1);
-
-  MPI_Comm_size(MPI_CommWD1[myworld1],&numprocs1);
-  MPI_Comm_rank(MPI_CommWD1[myworld1],&myid1);
-
-  stat_send2 = malloc(sizeof(MPI_Status)*numprocs1);
-
-  if (T_knum<=numprocs1){
-
-    Num_Comm_World2 = T_knum;
-
-    NPROCS_ID2 = (int*)malloc(sizeof(int)*numprocs1);
-    Comm_World2 = (int*)malloc(sizeof(int)*numprocs1);
-    NPROCS_WD2 = (int*)malloc(sizeof(int)*Num_Comm_World2);
-    Comm_World_StartID2 = (int*)malloc(sizeof(int)*Num_Comm_World2);
-    MPI_CommWD2 = (MPI_Comm*)malloc(sizeof(MPI_Comm)*Num_Comm_World2);
-
-    Make_Comm_Worlds(MPI_CommWD1[myworld1], myid1, numprocs1, Num_Comm_World2, 
-		     &myworld2, MPI_CommWD2, NPROCS_ID2, Comm_World2, 
-		     NPROCS_WD2, Comm_World_StartID2);
-
-    MPI_Comm_size(MPI_CommWD2[myworld2],&numprocs2);
-    MPI_Comm_rank(MPI_CommWD2[myworld2],&myid2);
-
-    np_cols = (int)(sqrt((float)numprocs2));
-    do{
-      if((numprocs2%np_cols)==0) break;
-      np_cols--;
-    } while (np_cols>=2);
-    np_rows = numprocs2/np_cols;
-
-    nblk_m = NBLK;
-    while((nblk_m*np_rows>n || nblk_m*np_cols>n) && (nblk_m > 1)){
-      nblk_m /= 2;
-    }
-    if(nblk_m<1) nblk_m = 1;
-
-    MPI_Allreduce(&nblk_m,&nblk,1,MPI_INT,MPI_MIN,mpi_comm_level1);
-
-    my_prow = myid2/np_cols;
-    my_pcol = myid2%np_cols;
-
-    na_rows = numroc_(&n, &nblk, &my_prow, &ZERO, &np_rows);
-    na_cols = numroc_(&n, &nblk, &my_pcol, &ZERO, &np_cols );
-
-    bhandle2 = Csys2blacs_handle(MPI_CommWD2[myworld2]);
-    ictxt2 = bhandle2;
-    Cblacs_gridinit(&ictxt2, "Row", np_rows, np_cols);
-	
-    Ss = (dcomplex*)malloc(sizeof(dcomplex)*na_rows*na_cols);
-    Hs = (dcomplex*)malloc(sizeof(dcomplex)*na_rows*na_cols);
-
-    MPI_Allreduce(&na_rows,&na_rows_max,1,MPI_INT,MPI_MAX,MPI_CommWD2[myworld2]);
-    MPI_Allreduce(&na_cols,&na_cols_max,1,MPI_INT,MPI_MAX,MPI_CommWD2[myworld2]);
-    Cs = (dcomplex*)malloc(sizeof(dcomplex)*na_rows_max*na_cols_max);
-
-    descinit_(descS, &n,   &n,   &nblk,  &nblk,  &ZERO, &ZERO, &ictxt2, &na_rows,  &info);
-    descinit_(descH, &n,   &n,   &nblk,  &nblk,  &ZERO, &ZERO, &ictxt2, &na_rows,  &info);
-    descinit_(descC, &n,   &n,   &nblk,  &nblk,  &ZERO, &ZERO, &ictxt2, &na_rows,  &info);
-  }
-
-  else {
-
-    Num_Comm_World2 = numprocs1;
-
-    NPROCS_ID2 = (int*)malloc(sizeof(int)*numprocs1);
-    Comm_World2 = (int*)malloc(sizeof(int)*numprocs1);
-    NPROCS_WD2 = (int*)malloc(sizeof(int)*Num_Comm_World2);
-    Comm_World_StartID2 = (int*)malloc(sizeof(int)*Num_Comm_World2);
-    MPI_CommWD2 = (MPI_Comm*)malloc(sizeof(MPI_Comm)*Num_Comm_World2);
-
-    Make_Comm_Worlds(MPI_CommWD1[myworld1], myid1, numprocs1, Num_Comm_World2,
-		     &myworld2, MPI_CommWD2, 
-		     NPROCS_ID2, Comm_World2, NPROCS_WD2, Comm_World_StartID2);
-
-    MPI_Comm_size(MPI_CommWD2[myworld2],&numprocs2);
-    MPI_Comm_rank(MPI_CommWD2[myworld2],&myid2);
-
-    np_cols = (int)(sqrt((float)numprocs2));
-    do{
-      if((numprocs2%np_cols)==0) break;
-      np_cols--;
-    } while (np_cols>=2);
-    np_rows = numprocs2/np_cols;
-
-    nblk_m = NBLK;
-    while((nblk_m*np_rows>n || nblk_m*np_cols>n) && (nblk_m > 1)){
-      nblk_m /= 2;
-    }
-    if(nblk_m<1) nblk_m = 1;
-
-    MPI_Allreduce(&nblk_m,&nblk,1,MPI_INT,MPI_MIN,mpi_comm_level1);
-
-    my_prow = myid2/np_cols;
-    my_pcol = myid2%np_cols;
-
-    na_rows = numroc_(&n, &nblk, &my_prow, &ZERO, &np_rows);
-    na_cols = numroc_(&n, &nblk, &my_pcol, &ZERO, &np_cols );
-
-    bhandle2 = Csys2blacs_handle(MPI_CommWD2[myworld2]);
-    ictxt2 = bhandle2;
-    Cblacs_gridinit(&ictxt2, "Row", np_rows, np_cols);
-
-    Ss = (dcomplex*)malloc(sizeof(dcomplex)*na_rows*na_cols);
-    Hs = (dcomplex*)malloc(sizeof(dcomplex)*na_rows*na_cols);
-
-    MPI_Allreduce(&na_rows,&na_rows_max,1,MPI_INT,MPI_MAX,MPI_CommWD2[myworld2]);
-    MPI_Allreduce(&na_cols,&na_cols_max,1,MPI_INT,MPI_MAX,MPI_CommWD2[myworld2]);
-    Cs = (dcomplex*)malloc(sizeof(dcomplex)*na_rows_max*na_cols_max);
-
-    descinit_(descS, &n,   &n,   &nblk,  &nblk,  &ZERO, &ZERO, &ictxt2, &na_rows,  &info);
-    descinit_(descH, &n,   &n,   &nblk,  &nblk,  &ZERO, &ZERO, &ictxt2, &na_rows,  &info);
-    descinit_(descC, &n,   &n,   &nblk,  &nblk,  &ZERO, &ZERO, &ictxt2, &na_rows,  &info);
-
-    /*
-      printf("myid0=%d myid2=%d np2=%d my_pr=%d my_pc=%d na_r=%d na_c=%d np_r=%d np_c=%d nblk=%d T_k=%d ictxt2=%d n=%d\n",
-      myid0,myid2,numprocs2,my_prow,my_pcol,na_rows,na_cols,np_rows,np_cols,nblk,T_knum,ictxt2,n);
-    */
-  }
-
-  /***********************************
-     one-dimentionalize for MPI
-  ************************************/
-
-
-  /* set T_KGrids1,2,3 and T_k_op */
-
-  T_knum = 0;
-  for (i=0; i<knum_i; i++){
-
-    if (knum_i==1)  k1 = 0.0;
-    else            k1 = -0.5 + (2.0*(double)i+1.0)/(2.0*(double)knum_i) + Shift_K_Point;
-
-    for (j=0; j<knum_j; j++){
-
-      if (knum_j==1)  k2 = 0.0;
-      else            k2 = -0.5 + (2.0*(double)j+1.0)/(2.0*(double)knum_j) - Shift_K_Point;
-
-      for (k=0; k<knum_k; k++){
-
-	if (knum_k==1)  k3 = 0.0;
-	else            k3 = -0.5 + (2.0*(double)k+1.0)/(2.0*(double)knum_k) + 2.0*Shift_K_Point;
-
-	if (0<k_op[i][j][k]){
-
-	  T_KGrids1[T_knum] = k1;
-	  T_KGrids2[T_knum] = k2;
-	  T_KGrids3[T_knum] = k3;
-	  T_k_op[T_knum]    = k_op[i][j][k];
-
-	  T_knum++;
-	}
-      }
-    }
-  }
-
-  if (myid0==Host_ID && 0<level_stdout){
-    printf(" CDDF.KGrids1: ");fflush(stdout);
-    for (i=0;i<=knum_i-1;i++){
-      if (knum_i==1)  k1 = 0.0;
-      else            k1 = -0.5 + (2.0*(double)i+1.0)/(2.0*(double)knum_i) + Shift_K_Point;
-      printf("%9.5f ",k1);fflush(stdout);
-    }
-    printf("\n");fflush(stdout);
-
-    printf(" CDDF.KGrids2: ");fflush(stdout);
-
-    for (i=0;i<=knum_j-1;i++){
-      if (knum_j==1)  k2 = 0.0;
-      else            k2 = -0.5 + (2.0*(double)i+1.0)/(2.0*(double)knum_j) - Shift_K_Point;
-      printf("%9.5f ",k2);fflush(stdout);
-    }
-    printf("\n");fflush(stdout);
-
-    printf(" CDDF.KGrids3: ");fflush(stdout);
-    for (i=0;i<=knum_k-1;i++){
-      if (knum_k==1)  k3 = 0.0;
-      else            k3 = -0.5 + (2.0*(double)i+1.0)/(2.0*(double)knum_k) + 2.0*Shift_K_Point;
-      printf("%9.5f ",k3);fflush(stdout);
-    }
-    printf("\n");fflush(stdout);
-  }
-
-  /***********************************************
-            calculate the sum of weights
-  ***********************************************/
-
-  sum_weights = 0.0;
-  for (k=0; k<T_knum; k++){
-    sum_weights += (double)T_k_op[k];
-  }
-
-  /***********************************************
-           allocate k-points into processors 
-  ***********************************************/
-
-  if (numprocs1<T_knum){
-
-    /* set parallel_mode */
-    parallel_mode = 0;
-
-    /* allocation of kloop to ID */     
-
-    for (ID=0; ID<numprocs1; ID++){
-      tmp = (double)T_knum/(double)numprocs1;
-      S_knum = (int)((double)ID*(tmp+1.0e-12)); 
-      E_knum = (int)((double)(ID+1)*(tmp+1.0e-12)) - 1;
-      if (ID==(numprocs1-1)) E_knum = T_knum - 1;
-      if (E_knum<0)          E_knum = 0;
-
-      for (k=S_knum; k<=E_knum; k++){
-        /* ID in the first level world */
-        T_k_ID[myworld1][k] = ID;
-      }
-    }
-
-    /* find own informations */
-
-    tmp = (double)T_knum/(double)numprocs1; 
-    S_knum = (int)((double)myid1*(tmp+1.0e-12)); 
-    E_knum = (int)((double)(myid1+1)*(tmp+1.0e-12)) - 1;
-    if (myid1==(numprocs1-1)) E_knum = T_knum - 1;
-    if (E_knum<0)             E_knum = 0;
-
-    num_kloop0 = E_knum - S_knum + 1;
-
-    MPI_Comm_size(MPI_CommWD2[myworld2],&numprocs2);
-    MPI_Comm_rank(MPI_CommWD2[myworld2],&myid2);
-
-  }
-
-  else {
-
-    /* set parallel_mode */
-    parallel_mode = 1;
-    num_kloop0 = 1;
-
-    Num_Comm_World2 = T_knum;
-    MPI_Comm_size(MPI_CommWD2[myworld2],&numprocs2);
-    MPI_Comm_rank(MPI_CommWD2[myworld2],&myid2);
-
-    S_knum = myworld2;
-
-    /* allocate k-points into processors */
-    
-    for (k=0; k<T_knum; k++){
-      /* ID in the first level world */
-      T_k_ID[myworld1][k] = Comm_World_StartID2[k];
-    }
-
-  }
-
-  /****************************************************
-   find all_knum
-   if (all_knum==1), all the calculation will be made 
-   by the first diagonalization loop, and the second 
-   diagonalization will be skipped. 
-  ****************************************************/
-
-  MPI_Allreduce(&num_kloop0, &all_knum, 1, MPI_INT, MPI_PROD, mpi_comm_level1);
-
-  if (SpinP_switch==1 && numprocs0==1 && all_knum==1){
-    all_knum = 0;
-  }
-
-  /****************************************************
-    if (parallel_mode==1 && all_knum==1)
-     make is1, ie1, is2, ie2
-  ****************************************************/
-
-  if (all_knum==1){
-
-    /* allocation */ 
-
-    stat_send = malloc(sizeof(MPI_Status)*numprocs2);
-    request_send = malloc(sizeof(MPI_Request)*numprocs2);
-    request_recv = malloc(sizeof(MPI_Request)*numprocs2);
-
-    is1 = (int*)malloc(sizeof(int)*numprocs2);
-    ie1 = (int*)malloc(sizeof(int)*numprocs2);
-
-    is2 = (int*)malloc(sizeof(int)*numprocs2);
-    ie2 = (int*)malloc(sizeof(int)*numprocs2);
-
-    /* make is1 and ie1 */ 
-
-    if ( numprocs2<=n ){
-
-      av_num = (double)n/(double)numprocs2;
-
-      for (ID=0; ID<numprocs2; ID++){
-      	is1[ID] = (int)(av_num*(double)ID) + 1; 
-      	ie1[ID] = (int)(av_num*(double)(ID+1)); 
-      }
-
-      is1[0] = 1;
-      ie1[numprocs2-1] = n; 
-
-    }
-
-    else{
-
-      for (ID=0; ID<n; ID++){
-	is1[ID] = ID + 1; 
-	ie1[ID] = ID + 1;
-      }
-      for (ID=n; ID<numprocs2; ID++){
-	is1[ID] =  1;
-	ie1[ID] = -2;
-      }
-    }
-
-    /* make is2 and ie2 */ 
-
-    if ( numprocs2<=MaxN ){
-
-      av_num = (double)MaxN/(double)numprocs2;
-
-      for (ID=0; ID<numprocs2; ID++){
-	is2[ID] = (int)(av_num*(double)ID) + 1; 
-	ie2[ID] = (int)(av_num*(double)(ID+1)); 
-      }
-
-      is2[0] = 1;
-      ie2[numprocs2-1] = MaxN; 
-    }
-
-    else{
-      for (ID=0; ID<MaxN; ID++){
-	is2[ID] = ID + 1; 
-	ie2[ID] = ID + 1;
-      }
-      for (ID=MaxN; ID<numprocs2; ID++){
-	is2[ID] =  1;
-	ie2[ID] = -2;
-      }
-    }
-
-  } /* if (all_knum==1) */
-
-  /****************************************************
-     communicate T_k_ID
-  ****************************************************/
-
-  if (numprocs0==1 && SpinP_switch==1){
-    for (k=0; k<T_knum; k++){
-      T_k_ID[1][k] = T_k_ID[0][k];
-    }
-  }
-  else{
-    for (spin=0; spin<=SpinP_switch; spin++){
-      ID = Comm_World_StartID1[spin];
-      MPI_Bcast(&T_k_ID[spin][0], T_knum, MPI_INT, ID, mpi_comm_level1);
-    }
-  }
-
-  /****************************************************
-     store in each processor all the matrix elements
-        for overlap and Hamiltonian matrices
-  ****************************************************/
-
   dtime(&Stime);
+  const OpenMXSpinSpiralMesh mesh = OpenMX_OpticalMesh(calc,myid0,knum_i,knum_j,knum_k);
+  T_knum = mesh.count;
+  const int *T_k_op = mesh.weights;
+  const double *T_KGrids1 = mesh.coordinates[0], *T_KGrids2 = mesh.coordinates[1], *T_KGrids3 = mesh.coordinates[2];
+  sum_weights = mesh.total_weight;
+  double **EIGEN = OpenMX_Solver_RealMatrix(owner,"opt:band-eigen",(size_t)(SpinP_switch+1)*T_knum,MaxN+1);
 
-  /* spin=myworld1 */
-
-  spin = myworld1;
-
-  /* set S1 */
-
-  if (SCF_iter==1 || all_knum!=1){
-    size_H1 = Get_OneD_HS_Col(1, CntOLP,   S1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  }
-
- diagonalize1:
-
-  /* set H1 */
-
-  if (SpinP_switch==0){ 
-    size_H1 = Get_OneD_HS_Col(1, nh[0], H1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  }
-  else if (1<numprocs0){
-    size_H1 = Get_OneD_HS_Col(1, nh[0], H1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-    size_H1 = Get_OneD_HS_Col(1, nh[1], CDM1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-
-    if (myworld1){
-      for (i=0; i<size_H1; i++){
-        H1[i] = CDM1[i];
-      }
-    }
-  }
-  else{
-    size_H1 = Get_OneD_HS_Col(1, nh[spin], H1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  }
-
+  /* Use a private grid. The SCF descriptors and BLACS handles must
+     survive a CDDF mesh with a different rank distribution. */
+  const OpenMXOpticalBandPlan plan = openmx_optical_band_plan(T_knum,SpinP_switch,numprocs0,myid0);
+  if (!plan.count) OpenMX_Solver_Failure("invalid collinear optical MPI partition");
+  const int all_knum = plan.single_pass;
+  S_knum = plan.first;
+  num_kloop0 = plan.count;
+  MPI_Comm_split(mpi_comm_level1,plan.group,myid0,&point_comm);
+  MPI_Comm_size(point_comm,&numprocs2);
+  MPI_Comm_rank(point_comm,&myid2);
+  Set_BLACS_variables(point_comm,numprocs2,myid2,n,n,&np_rows,&np_cols,&nblk,
+      &my_prow,&my_pcol,&na_rows,&na_cols,&handle,&context,&na_rows_max,&na_cols_max,descriptor);
+  const OpenMXOpticalDistribution distribution = {
+    nblk,np_rows,np_cols,my_prow,my_pcol,na_rows,na_cols
+  };
+  /* A short axis can leave a process with no blocks. ScaLAPACK still
+     needs valid argument addresses and a positive leading dimension. */
+  const int storage_columns = na_cols > 0 ? na_cols : 1;
+  dcomplex *Ss = OpenMX_Solver_OverwriteComplexView(owner,"opt:band-Ss",descriptor[8],storage_columns).values;
+  dcomplex *Hs = OpenMX_Solver_OverwriteComplexView(owner,"opt:band-Hs",descriptor[8],storage_columns).values;
+  dcomplex *Cs = OpenMX_Solver_OverwriteComplexView(owner,"opt:band-Cs",na_rows_max,na_cols_max).values;
   dtime(&Etime);
   time1 += Etime - Stime;
 
+  spin = plan.spin;
+ diagonalize1:
   /****************************************************
                       start kloop
   ****************************************************/
@@ -713,124 +158,15 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
     k2 = T_KGrids2[kloop];
     k3 = T_KGrids3[kloop];
 
-    /* make S and H */
-
-    for (i1=1; i1<=n; i1++){
-      for (j1=1; j1<=n; j1++){
-	H[i1][j1] = Complex(0.0,0.0);
-      } 
-    } 
-
-    if (SCF_iter==1 || all_knum!=1){
-      k = 0;
-      for (AN=1; AN<=atomnum; AN++){
-	GA_AN = order_GA[AN];
-	wanA = WhatSpecies[GA_AN];
-	tnoA = atomic->species.contracted_orbitals[wanA];
-	Anum = MP[GA_AN];
-
-	for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-	  GB_AN = natn[GA_AN][LB_AN];
-	  Rn = ncn[GA_AN][LB_AN];
-	  wanB = WhatSpecies[GB_AN];
-	  tnoB = atomic->species.contracted_orbitals[wanB];
-	  Bnum = MP[GB_AN];
-
-	  l1 = atv_ijk[Rn][1];
-	  l2 = atv_ijk[Rn][2];
-	  l3 = atv_ijk[Rn][3];
-	  kRn = k1*(double)l1 + k2*(double)l2 + k3*(double)l3;
-
-	  si = sin(2.0*PI*kRn);
-	  co = cos(2.0*PI*kRn);
-
-	  for (i=0; i<tnoA; i++){
-
-	    for (j=0; j<tnoB; j++){
-
-	      H[Anum+i][Bnum+j].r += S1[k]*co;
-	      H[Anum+i][Bnum+j].i += S1[k]*si;
-
-	      k++;
-
-	    }
-	  }
-	}
-      }
-
-      for(i=0;i<na_rows;i++){
-	for(j=0;j<na_cols;j++){
-	  ig = np_rows*nblk*((i)/nblk) + (i)%nblk + ((np_rows+my_prow)%np_rows)*nblk + 1;
-	  jg = np_cols*nblk*((j)/nblk) + (j)%nblk + ((np_cols+my_pcol)%np_cols)*nblk + 1;
-	  Cs[j*na_rows+i].r = H[ig][jg].r;
-	  Cs[j*na_rows+i].i = H[ig][jg].i;
-	}
-      }
-      
-    }
-
-
-    for (i1=1; i1<=n; i1++){
-      for (j1=1; j1<=n; j1++){
-	H[i1][j1] = Complex(0.0,0.0);
-      } 
-    } 
-
-    k = 0;
-    for (AN=1; AN<=atomnum; AN++){
-      GA_AN = order_GA[AN];
-      wanA = WhatSpecies[GA_AN];
-      tnoA = atomic->species.contracted_orbitals[wanA];
-      Anum = MP[GA_AN];
-
-      for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-	GB_AN = natn[GA_AN][LB_AN];
-	Rn = ncn[GA_AN][LB_AN];
-	wanB = WhatSpecies[GB_AN];
-	tnoB = atomic->species.contracted_orbitals[wanB];
-	Bnum = MP[GB_AN];
-
-	l1 = atv_ijk[Rn][1];
-	l2 = atv_ijk[Rn][2];
-	l3 = atv_ijk[Rn][3];
-	kRn = k1*(double)l1 + k2*(double)l2 + k3*(double)l3;
-
-	si = sin(2.0*PI*kRn);
-	co = cos(2.0*PI*kRn);
-
-	for (i=0; i<tnoA; i++){
-
-	  for (j=0; j<tnoB; j++){
-
-	    H[Anum+i][Bnum+j].r += H1[k]*co;
-	    H[Anum+i][Bnum+j].i += H1[k]*si;
-
-	    k++;
-
-	  }
-
-	}
-      }
-    }
-    
-
-    for(i=0;i<na_rows;i++){
-      for(j=0;j<na_cols;j++){
-	ig = np_rows*nblk*((i)/nblk) + (i)%nblk + ((np_rows+my_prow)%np_rows)*nblk + 1;
-	jg = np_cols*nblk*((j)/nblk) + (j)%nblk + ((np_cols+my_pcol)%np_cols)*nblk + 1;
-	Hs[j*na_rows+i].r = H[ig][jg].r;
-	Hs[j*na_rows+i].i = H[ig][jg].i;
-      }
-    }
-
+    OpenMX_OpticalBandMatrices(calc,k1,k2,k3,spin,Cs,Hs,&distribution);
 
     /* diagonalize S */
 
     dtime(&Stime);
 
-    if (parallel_mode==0 || (SCF_iter==1 || all_knum!=1)){
-      MPI_Comm_split(MPI_CommWD2[myworld2],my_pcol,my_prow,&mpi_comm_rows);
-      MPI_Comm_split(MPI_CommWD2[myworld2],my_prow,my_pcol,&mpi_comm_cols);
+    {
+      MPI_Comm_split(point_comm,my_pcol,my_prow,&mpi_comm_rows);
+      MPI_Comm_split(point_comm,my_prow,my_pcol,&mpi_comm_cols);
 
       mpi_comm_rows_int = MPI_Comm_c2f(mpi_comm_rows);
       mpi_comm_cols_int = MPI_Comm_c2f(mpi_comm_cols);
@@ -844,7 +180,7 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
     dtime(&Etime);
     time2 += Etime - Stime;
 
-    if (SCF_iter==1 || all_knum!=1){
+    {
       /*
 	if (3<=level_stdout){
 	printf(" myid0=%2d spin=%2d kloop %2d  k1 k2 k3 %10.6f %10.6f %10.6f\n",
@@ -892,9 +228,9 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
       Cs[i].r = 0.0;
       Cs[i].i = 0.0;
     }
-    Cblacs_barrier(ictxt2,"A");
+    Cblacs_barrier(context,"A");
 
-    F77_NAME(pzgemm,PZGEMM)("N","N",&n,&n,&n,&alpha,Hs,&ONE,&ONE,descH,Ss,&ONE,&ONE,descS,&beta,Cs,&ONE,&ONE,descC);
+    F77_NAME(pzgemm,PZGEMM)("N","N",&n,&n,&n,&alpha,Hs,&ONE,&ONE,descriptor,Ss,&ONE,&ONE,descriptor,&beta,Cs,&ONE,&ONE,descriptor);
 
     /* 1.0/sqrt(ko[l]) * U^+ H * U * 1.0/sqrt(ko[l]) */
 
@@ -902,10 +238,9 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
       Hs[i].r = 0.0;
       Hs[i].i = 0.0;
     }
-    Cblacs_barrier(ictxt2,"C");
+    Cblacs_barrier(context,"C");
 
-    F77_NAME(pzgemm,PZGEMM)("C","N",&n,&n,&n,&alpha,Ss,&ONE,&ONE,descS,Cs,&ONE,&ONE,descC,&beta,Hs,&ONE,&ONE,descH);
-
+    F77_NAME(pzgemm,PZGEMM)("C","N",&n,&n,&n,&alpha,Ss,&ONE,&ONE,descriptor,Cs,&ONE,&ONE,descriptor,&beta,Hs,&ONE,&ONE,descriptor);
 
     /* penalty for ill-conditioning states */
 
@@ -946,7 +281,7 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 	mC_spin_i1 = 0.0;
       }
 
-      MPI_Allreduce(&mC_spin_i1, &C_spin_i1, 1, MPI_DOUBLE, MPI_SUM, MPI_CommWD2[myworld2]);
+      MPI_Allreduce(&mC_spin_i1, &C_spin_i1, 1, MPI_DOUBLE, MPI_SUM, point_comm);
  
       /* cutoff the interaction between the ill-conditioned state */
 
@@ -1038,8 +373,6 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
       
     }
 
-
-
     dtime(&Etime);
     time3 += Etime - Stime;
 
@@ -1047,8 +380,8 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 
     dtime(&Stime);
 
-    MPI_Comm_split(MPI_CommWD2[myworld2],my_pcol,my_prow,&mpi_comm_rows);
-    MPI_Comm_split(MPI_CommWD2[myworld2],my_prow,my_pcol,&mpi_comm_cols);
+    MPI_Comm_split(point_comm,my_pcol,my_prow,&mpi_comm_rows);
+    MPI_Comm_split(point_comm,my_prow,my_pcol,&mpi_comm_cols);
 
     mpi_comm_rows_int = MPI_Comm_c2f(mpi_comm_rows);
     mpi_comm_cols_int = MPI_Comm_c2f(mpi_comm_cols);
@@ -1058,12 +391,11 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
     MPI_Comm_free(&mpi_comm_rows);
     MPI_Comm_free(&mpi_comm_cols);
 
-
     dtime(&Etime);
     time4 += Etime - Stime;
 
     for (l=1; l<=MaxN; l++){
-      EIGEN[spin][kloop][l] = ko[l];
+      EIGEN[(size_t)spin*T_knum+kloop][l] = ko[l];
     }
     /*
       if (3<=level_stdout && 0<=kloop){
@@ -1072,10 +404,10 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
       for (i1=1; i1<=n; i1++){
       if (SpinP_switch==0)
       printf("  Eigenvalues of Kohn-Sham %2d %15.12f %15.12f\n",
-      i1,EIGEN[0][kloop][i1],EIGEN[0][kloop][i1]);
+      i1,EIGEN[kloop][i1],EIGEN[kloop][i1]);
       else 
       printf("  Eigenvalues of Kohn-Sham %2d %15.12f %15.12f\n",
-      i1,EIGEN[0][kloop][i1],EIGEN[1][kloop][i1]);
+      i1,EIGEN[kloop][i1],EIGEN[T_knum+kloop][i1]);
       }
       }
     */
@@ -1090,8 +422,8 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 	Hs[i].i = 0.0;
       }
 
-      F77_NAME(pzgemm,PZGEMM)("N","N",&n,&n,&n,&alpha,Ss,&ONE,&ONE,descS,Cs,&ONE,&ONE,descC,&beta,Hs,&ONE,&ONE,descH);
-      Cblacs_barrier(ictxt2,"A");
+      F77_NAME(pzgemm,PZGEMM)("N","N",&n,&n,&n,&alpha,Ss,&ONE,&ONE,descriptor,Cs,&ONE,&ONE,descriptor,&beta,Hs,&ONE,&ONE,descriptor);
+      Cblacs_barrier(context,"A");
 
       if (myid2==0){
 
@@ -1111,12 +443,12 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 
 	  else{
          
-	    MPI_Recv(&irow, 1, MPI_INT, node, 10, MPI_CommWD2[myworld2], stat_send2);
-	    MPI_Recv(&icol, 1, MPI_INT, node, 20, MPI_CommWD2[myworld2], stat_send2);
-	    MPI_Recv(&LOCr, 1, MPI_INT, node, 40, MPI_CommWD2[myworld2], stat_send2);
-	    MPI_Recv(&LOCc, 1, MPI_INT, node, 50, MPI_CommWD2[myworld2], stat_send2);
+	    MPI_Recv(&irow, 1, MPI_INT, node, 10, point_comm, MPI_STATUS_IGNORE);
+	    MPI_Recv(&icol, 1, MPI_INT, node, 20, point_comm, MPI_STATUS_IGNORE);
+	    MPI_Recv(&LOCr, 1, MPI_INT, node, 40, point_comm, MPI_STATUS_IGNORE);
+	    MPI_Recv(&LOCc, 1, MPI_INT, node, 50, point_comm, MPI_STATUS_IGNORE);
 	    
-	    MPI_Recv(Cs, LOCr*LOCc*2, MPI_DOUBLE, node, 30, MPI_CommWD2[myworld2], stat_send2);
+	    MPI_Recv(Cs, LOCr*LOCc*2, MPI_DOUBLE, node, 30, point_comm, MPI_STATUS_IGNORE);
 
 	    for(i=0;i<LOCr;i++){
 	      for(j=0;j<LOCc;j++){
@@ -1130,11 +462,11 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 	}
       }
       else{
-	MPI_Send(&my_prow, 1, MPI_INT, 0, 10, MPI_CommWD2[myworld2]);
-	MPI_Send(&my_pcol, 1, MPI_INT, 0, 20, MPI_CommWD2[myworld2]);
-	MPI_Send(&na_rows, 1, MPI_INT, 0, 40, MPI_CommWD2[myworld2]);
-	MPI_Send(&na_cols, 1, MPI_INT, 0, 50, MPI_CommWD2[myworld2]);
-	MPI_Send(Hs, na_rows*na_cols*2, MPI_DOUBLE, 0, 30, MPI_CommWD2[myworld2]);
+	MPI_Send(&my_prow, 1, MPI_INT, 0, 10, point_comm);
+	MPI_Send(&my_pcol, 1, MPI_INT, 0, 20, point_comm);
+	MPI_Send(&na_rows, 1, MPI_INT, 0, 40, point_comm);
+	MPI_Send(&na_cols, 1, MPI_INT, 0, 50, point_comm);
+	MPI_Send(Hs, na_rows*na_cols*2, MPI_DOUBLE, 0, 30, point_comm);
       } 
 
       /*
@@ -1142,7 +474,7 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
       */
 
       for(i=1;i<=n;i++){
-	MPI_Bcast(H[i],(n+1)*2,MPI_DOUBLE,0,MPI_CommWD2[myworld2]);
+	MPI_Bcast(H[i],(n+1)*2,MPI_DOUBLE,0,point_comm);
       }
 
       dtime(&Etime0);
@@ -1175,8 +507,8 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
     for (kloop=0; kloop<T_knum; kloop++){
 
       /* get ID in the zeroth world */
-      ID = Comm_World_StartID1[spin] + T_k_ID[spin][kloop];
-      MPI_Bcast(&EIGEN[spin][kloop][0], MaxN+1, MPI_DOUBLE, ID, mpi_comm_level1);
+      ID = openmx_optical_band_root(T_knum,SpinP_switch,numprocs0,spin,kloop);
+      MPI_Bcast(&EIGEN[(size_t)spin*T_knum+kloop][0], MaxN+1, MPI_DOUBLE, ID, mpi_comm_level1);
     } 
   }
 
@@ -1205,7 +537,7 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
       for (spin=0; spin<=SpinP_switch; spin++){
 	for (l=1; l<=MaxN; l++){
 
-	  x = (EIGEN[spin][kloop][l] - optical_mu)*calc->beta;
+	  x = (EIGEN[(size_t)spin*T_knum+kloop][l] - optical_mu)*calc->beta;
 
 	  if (x<=-x_cut)      FermiF = 1.0;
 	  else if (x>=x_cut)  FermiF = 0.0;
@@ -1250,10 +582,9 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
   for (spin=0; spin<=SpinP_switch; ++spin)
     for (kloop=0; kloop<T_knum; ++kloop)
       if (T_k_op[kloop] > 0)
-        local_states = OpenMX_OpticalExtend(local_states,EIGEN[spin][kloop],MaxN,
+        local_states = OpenMX_OpticalExtend(local_states,EIGEN[(size_t)spin*T_knum+kloop],MaxN,
                                             optical_mu,calc->beta,window);
   const OpenMXOpticalPairs pairs = OpenMX_OpticalRange(mpi_comm_level1,local_states,MaxN,myid2,numprocs2);
-
 
   /* YTL-end */
 
@@ -1269,7 +600,7 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 
     /* calculate CDM and EDM */
 
-    spin = myworld1;
+    spin = plan.spin;
     kloop = S_knum;
 
     k1 = T_KGrids1[kloop];
@@ -1282,14 +613,14 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 
     /* Refresh even the empty levels if the Fermi edge moved since the previous k point. */
     for (l=1; l<=pairs.states; ++l) {
-      const double arg = (EIGEN[spin][kloop][l]-optical_mu)*calc->beta;
+      const double arg = (EIGEN[(size_t)spin*T_knum+kloop][l]-optical_mu)*calc->beta;
       const double occupation = arg < -x_cut ? 1.0 : arg > x_cut ? 0.0 : 1.0/(1.0+exp(arg));
       fd_dist[l-1] = (SpinP_switch==0 ? 2.0 : 1.0)*occupation*kw;
     }
 
     /* YTL-start */
     OpenMX_OpticalTransitions(calc,pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],
-                             spin,n,EIGEN[spin][kloop],coefficients,fd_dist,MaxN,optical_mu);
+                             spin,n,EIGEN[(size_t)spin*T_knum+kloop],coefficients,fd_dist,MaxN,optical_mu);
     /* YTL-end */
 
     dtime(&Etime0);
@@ -1310,34 +641,9 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 
   if (all_knum!=1){
 
-    /* spin=myworld1 */
-
-    spin = myworld1;
+    spin = plan.spin;
 
   diagonalize2:
-
-    /* set S1 */
-
-    size_H1 = Get_OneD_HS_Col(1, CntOLP,   S1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-
-    /* set H1 */
-
-    if (SpinP_switch==0){ 
-      size_H1 = Get_OneD_HS_Col(1, nh[0], H1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-    }
-    else if (1<numprocs0){
-      size_H1 = Get_OneD_HS_Col(1, nh[0], H1,   MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-      size_H1 = Get_OneD_HS_Col(1, nh[1], CDM1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-
-      if (myworld1){
-	for (i=0; i<size_H1; i++){
-	  H1[i] = CDM1[i];
-	}
-      }
-    }
-    else{
-      size_H1 = Get_OneD_HS_Col(1, nh[spin], H1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-    }
 
     /* for kloop */
 
@@ -1349,116 +655,14 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
       k2 = T_KGrids2[kloop];
       k3 = T_KGrids3[kloop];
 
-      /* make S and H */
-
-      for (i1=1; i1<=n; i1++){
-	for (j1=1; j1<=n; j1++){
-	  H[i1][j1] = Complex(0.0,0.0);
-	} 
-      } 
-
-      k = 0;
-      for (AN=1; AN<=atomnum; AN++){
-	GA_AN = order_GA[AN];
-	wanA = WhatSpecies[GA_AN];
-	tnoA = atomic->species.contracted_orbitals[wanA];
-	Anum = MP[GA_AN];
-
-	for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-	  GB_AN = natn[GA_AN][LB_AN];
-	  Rn = ncn[GA_AN][LB_AN];
-	  wanB = WhatSpecies[GB_AN];
-	  tnoB = atomic->species.contracted_orbitals[wanB];
-	  Bnum = MP[GB_AN];
-
-	  l1 = atv_ijk[Rn][1];
-	  l2 = atv_ijk[Rn][2];
-	  l3 = atv_ijk[Rn][3];
-	  kRn = k1*(double)l1 + k2*(double)l2 + k3*(double)l3;
-
-	  si = sin(2.0*PI*kRn);
-	  co = cos(2.0*PI*kRn);
-
-	  for (i=0; i<tnoA; i++){
-	    for (j=0; j<tnoB; j++){
-
-	      H[Anum+i][Bnum+j].r += S1[k]*co;
-	      H[Anum+i][Bnum+j].i += S1[k]*si;
-
-	      k++;
-
-	    }
-	  }
-	}
-      }
-
-      for(i=0;i<na_rows;i++){
-	for(j=0;j<na_cols;j++){
-	  ig = np_rows*nblk*((i)/nblk) + (i)%nblk + ((np_rows+my_prow)%np_rows)*nblk + 1;
-	  jg = np_cols*nblk*((j)/nblk) + (j)%nblk + ((np_cols+my_pcol)%np_cols)*nblk + 1;
-	  Cs[j*na_rows+i].r = H[ig][jg].r;
-	  Cs[j*na_rows+i].i = H[ig][jg].i;
-	}
-      }
-
-
-      for (i1=1; i1<=n; i1++){
-	for (j1=1; j1<=n; j1++){
-	  H[i1][j1] = Complex(0.0,0.0);
-	} 
-      } 
-
-      k = 0;
-      for (AN=1; AN<=atomnum; AN++){
-	GA_AN = order_GA[AN];
-	wanA = WhatSpecies[GA_AN];
-	tnoA = atomic->species.contracted_orbitals[wanA];
-	Anum = MP[GA_AN];
-
-	for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-	  GB_AN = natn[GA_AN][LB_AN];
-	  Rn = ncn[GA_AN][LB_AN];
-	  wanB = WhatSpecies[GB_AN];
-	  tnoB = atomic->species.contracted_orbitals[wanB];
-	  Bnum = MP[GB_AN];
-
-	  l1 = atv_ijk[Rn][1];
-	  l2 = atv_ijk[Rn][2];
-	  l3 = atv_ijk[Rn][3];
-	  kRn = k1*(double)l1 + k2*(double)l2 + k3*(double)l3;
-
-	  si = sin(2.0*PI*kRn);
-	  co = cos(2.0*PI*kRn);
-
-	  for (i=0; i<tnoA; i++){
-	    for (j=0; j<tnoB; j++){
-
-	      H[Anum+i][Bnum+j].r += H1[k]*co;
-	      H[Anum+i][Bnum+j].i += H1[k]*si;
-
-	      k++;
-
-	    }
-	  }
-	}
-      }
-
-      for(i=0;i<na_rows;i++){
-	for(j=0;j<na_cols;j++){
-	  ig = np_rows*nblk*((i)/nblk) + (i)%nblk + ((np_rows+my_prow)%np_rows)*nblk + 1;
-	  jg = np_cols*nblk*((j)/nblk) + (j)%nblk + ((np_cols+my_pcol)%np_cols)*nblk + 1;
-	  Hs[j*na_rows+i].r = H[ig][jg].r;
-	  Hs[j*na_rows+i].i = H[ig][jg].i;
-	}
-      }
+      OpenMX_OpticalBandMatrices(calc,k1,k2,k3,spin,Cs,Hs,&distribution);
 
       /* diagonalize S */
 
       dtime(&Stime);
 
-
-      MPI_Comm_split(MPI_CommWD2[myworld2],my_pcol,my_prow,&mpi_comm_rows);
-      MPI_Comm_split(MPI_CommWD2[myworld2],my_prow,my_pcol,&mpi_comm_cols);
+      MPI_Comm_split(point_comm,my_pcol,my_prow,&mpi_comm_rows);
+      MPI_Comm_split(point_comm,my_prow,my_pcol,&mpi_comm_cols);
 
       mpi_comm_rows_int = MPI_Comm_c2f(mpi_comm_rows);
       mpi_comm_cols_int = MPI_Comm_c2f(mpi_comm_cols);
@@ -1492,7 +696,6 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 
       /* S * 1.0/sqrt(ko[l])  */
 
-
       for(i=0;i<na_rows;i++){
 	for(j=0;j<na_cols;j++){
 	  jg = np_cols*nblk*((j)/nblk) + (j)%nblk + ((np_cols+my_pcol)%np_cols)*nblk + 1;
@@ -1514,9 +717,9 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 	Cs[i].i = 0.0;
       }
 
-      Cblacs_barrier(ictxt2,"A");
+      Cblacs_barrier(context,"A");
 
-      F77_NAME(pzgemm,PZGEMM)("N","N",&n,&n,&n,&alpha,Hs,&ONE,&ONE,descH,Ss,&ONE,&ONE,descS,&beta,Cs,&ONE,&ONE,descC);
+      F77_NAME(pzgemm,PZGEMM)("N","N",&n,&n,&n,&alpha,Hs,&ONE,&ONE,descriptor,Ss,&ONE,&ONE,descriptor,&beta,Cs,&ONE,&ONE,descriptor);
 
       /* 1/sqrt(ko) * U^+ H * U * 1/sqrt(ko) */
 
@@ -1525,9 +728,9 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 	Hs[i].i = 0.0;
       }
 
-      Cblacs_barrier(ictxt2,"C");
+      Cblacs_barrier(context,"C");
 
-      F77_NAME(pzgemm,PZGEMM)("C","N",&n,&n,&n,&alpha,Ss,&ONE,&ONE,descS,Cs,&ONE,&ONE,descC,&beta,Hs,&ONE,&ONE,descH);
+      F77_NAME(pzgemm,PZGEMM)("C","N",&n,&n,&n,&alpha,Ss,&ONE,&ONE,descriptor,Cs,&ONE,&ONE,descriptor,&beta,Hs,&ONE,&ONE,descriptor);
 
       /* penalty for ill-conditioning states */
 
@@ -1568,7 +771,7 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 	  mC_spin_i1 = 0.0;
 	}
 
-	MPI_Allreduce(&mC_spin_i1, &C_spin_i1, 1, MPI_DOUBLE, MPI_SUM, MPI_CommWD2[myworld2]);
+	MPI_Allreduce(&mC_spin_i1, &C_spin_i1, 1, MPI_DOUBLE, MPI_SUM, point_comm);
  
 	/* cutoff the interaction between the ill-conditioned state */
 
@@ -1664,8 +867,8 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 
       dtime(&Stime);
 
-      MPI_Comm_split(MPI_CommWD2[myworld2],my_pcol,my_prow,&mpi_comm_rows);
-      MPI_Comm_split(MPI_CommWD2[myworld2],my_prow,my_pcol,&mpi_comm_cols);
+      MPI_Comm_split(point_comm,my_pcol,my_prow,&mpi_comm_rows);
+      MPI_Comm_split(point_comm,my_prow,my_pcol,&mpi_comm_cols);
 
       mpi_comm_rows_int = MPI_Comm_c2f(mpi_comm_rows);
       mpi_comm_cols_int = MPI_Comm_c2f(mpi_comm_cols);
@@ -1674,7 +877,6 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 
       MPI_Comm_free(&mpi_comm_rows);
       MPI_Comm_free(&mpi_comm_cols);
-
 
       dtime(&Etime);
       time10 += Etime - Stime;
@@ -1698,8 +900,8 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 	Hs[i].i = 0.0;
       }
 
-      F77_NAME(pzgemm,PZGEMM)("N","N",&n,&n,&n,&alpha,Ss,&ONE,&ONE,descS,Cs,&ONE,&ONE,descC,&beta,Hs,&ONE,&ONE,descH);
-      Cblacs_barrier(ictxt2,"A");
+      F77_NAME(pzgemm,PZGEMM)("N","N",&n,&n,&n,&alpha,Ss,&ONE,&ONE,descriptor,Cs,&ONE,&ONE,descriptor,&beta,Hs,&ONE,&ONE,descriptor);
+      Cblacs_barrier(context,"A");
 
       if (myid2==0){
 
@@ -1719,12 +921,12 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 
 	  else{
          
-	    MPI_Recv(&irow, 1, MPI_INT, node, 10, MPI_CommWD2[myworld2], stat_send2);
-	    MPI_Recv(&icol, 1, MPI_INT, node, 20, MPI_CommWD2[myworld2], stat_send2);
-	    MPI_Recv(&LOCr, 1, MPI_INT, node, 40, MPI_CommWD2[myworld2], stat_send2);
-	    MPI_Recv(&LOCc, 1, MPI_INT, node, 50, MPI_CommWD2[myworld2], stat_send2);
+	    MPI_Recv(&irow, 1, MPI_INT, node, 10, point_comm, MPI_STATUS_IGNORE);
+	    MPI_Recv(&icol, 1, MPI_INT, node, 20, point_comm, MPI_STATUS_IGNORE);
+	    MPI_Recv(&LOCr, 1, MPI_INT, node, 40, point_comm, MPI_STATUS_IGNORE);
+	    MPI_Recv(&LOCc, 1, MPI_INT, node, 50, point_comm, MPI_STATUS_IGNORE);
          
-	    MPI_Recv(Cs, LOCr*LOCc*2, MPI_DOUBLE, node, 30, MPI_CommWD2[myworld2], stat_send2);
+	    MPI_Recv(Cs, LOCr*LOCc*2, MPI_DOUBLE, node, 30, point_comm, MPI_STATUS_IGNORE);
 
 	    for(i=0;i<LOCr;i++){
 	      for(j=0;j<LOCc;j++){
@@ -1738,11 +940,11 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 	}
       }
       else{
-	MPI_Send(&my_prow, 1, MPI_INT, 0, 10, MPI_CommWD2[myworld2]);
-	MPI_Send(&my_pcol, 1, MPI_INT, 0, 20, MPI_CommWD2[myworld2]);
-	MPI_Send(&na_rows, 1, MPI_INT, 0, 40, MPI_CommWD2[myworld2]);
-	MPI_Send(&na_cols, 1, MPI_INT, 0, 50, MPI_CommWD2[myworld2]);
-	MPI_Send(Hs, na_rows*na_cols*2, MPI_DOUBLE, 0, 30, MPI_CommWD2[myworld2]);
+	MPI_Send(&my_prow, 1, MPI_INT, 0, 10, point_comm);
+	MPI_Send(&my_pcol, 1, MPI_INT, 0, 20, point_comm);
+	MPI_Send(&na_rows, 1, MPI_INT, 0, 40, point_comm);
+	MPI_Send(&na_cols, 1, MPI_INT, 0, 50, point_comm);
+	MPI_Send(Hs, na_rows*na_cols*2, MPI_DOUBLE, 0, 30, point_comm);
       } 
 
       /*
@@ -1750,7 +952,7 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
       */
 
       for(i=1;i<=n;i++){
-	MPI_Bcast(H[i],(n+1)*2,MPI_DOUBLE,0,MPI_CommWD2[myworld2]);
+	MPI_Bcast(H[i],(n+1)*2,MPI_DOUBLE,0,point_comm);
       }
 
       /* YTL-start */
@@ -1769,14 +971,14 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 
       /* Refresh even the empty levels if the Fermi edge moved since the previous k point. */
       for (l=1; l<=pairs.states; ++l) {
-        const double arg = (EIGEN[spin][kloop][l]-optical_mu)*calc->beta;
+        const double arg = (EIGEN[(size_t)spin*T_knum+kloop][l]-optical_mu)*calc->beta;
         const double occupation = arg < -x_cut ? 1.0 : arg > x_cut ? 0.0 : 1.0/(1.0+exp(arg));
         fd_dist[l-1] = (SpinP_switch==0 ? 2.0 : 1.0)*occupation*kw;
       }
 
       /* YTL-start */
       OpenMX_OpticalTransitions(calc,pairs,T_KGrids1[kloop],T_KGrids2[kloop],T_KGrids3[kloop],
-                               spin,n,EIGEN[spin][kloop],coefficients,fd_dist,MaxN,optical_mu);
+                               spin,n,EIGEN[(size_t)spin*T_knum+kloop],coefficients,fd_dist,MaxN,optical_mu);
       /* YTL-end */
 
       dtime(&Etime);
@@ -1802,88 +1004,9 @@ double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
 
   /* YTL-end */
 
-  /****************************************************
-                       free arrays
-  ****************************************************/
-
-  if (all_knum==1){
-
-    free(stat_send);
-    free(request_send);
-    free(request_recv);
-
-    free(is1);
-    free(ie1);
-
-    free(is2);
-    free(ie2);
-
-    for (ID=0; ID<numprocs0; ID++){
-      if (MPI_CDM1_flag[ID]){
-        MPI_Comm_free(&MPI_CommWD_CDM1[ID]);
-      }
-    }
-  }
-
-  free(stat_send2);
-
-  free(My_NZeros);
-  free(SP_NZeros);
-  free(SP_Atoms);
-
-  free(MPI_CommWD_CDM1);
-  free(MPI_CDM1_flag);
-
-
-  for (i=0;i<knum_i; i++) {
-    for (j=0;j<knum_j; j++) {
-      free(k_op[i][j]);
-    }
-    free(k_op[i]);
-  }
-  free(k_op);
-
-  free(T_KGrids1);
-  free(T_KGrids2);
-  free(T_KGrids3);
-  free(T_k_op);
-
-  for (i=0; i<2; i++){
-    free(T_k_ID[i]);
-  }
-  free(T_k_ID);
-
-  for (i=0; i<List_YOUSO[23]; i++){
-    for (j=0; j<T_knum; j++){
-      free(EIGEN[i][j]);
-    }
-    free(EIGEN[i]);
-  }
-  free(EIGEN);
-
-  if (Num_Comm_World1<=numprocs0){
-    MPI_Comm_free(&MPI_CommWD1[myworld1]);
-  }
-
-  free(MPI_CommWD1);
-  free(Comm_World_StartID1);
-  free(NPROCS_WD1);
-  free(Comm_World1);
-  free(NPROCS_ID1);
-
-  if (Num_Comm_World2<=numprocs1){
-    MPI_Comm_free(&MPI_CommWD2[myworld2]);
-  }
-
-  free(MPI_CommWD2);
-  free(Comm_World_StartID2);
-  free(NPROCS_WD2);
-  free(Comm_World2);
-  free(NPROCS_ID2);
-
-  free(Ss);
-  free(Hs);
-  free(Cs);
+  Cblacs_gridexit(context);
+  Cfree_blacs_system_handle(handle);
+  MPI_Comm_free(&point_comm);
 
   /* for elapsed time */
 

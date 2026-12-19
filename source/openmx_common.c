@@ -900,7 +900,7 @@ void Set_BLACS_variables ( MPI_Comm MPI_Curret_Comm_WD, int numprocs, int myid,
                            int desc[9])
 {
   int nblk_m;
-  int ZERO=0, ONE=1,info;
+  int ZERO=0,info;
 
   (*np_cols) = (int)(sqrt((float)numprocs));
   do{
@@ -910,7 +910,7 @@ void Set_BLACS_variables ( MPI_Comm MPI_Curret_Comm_WD, int numprocs, int myid,
   (*np_rows) = numprocs/(*np_cols);
 
   nblk_m = NBLK;
-  while((nblk_m*(*np_rows)>nrows || nblk_m*(*np_cols)>ncols) && (nblk_m > 1)){
+  while(nblk_m > 1 && (nblk_m > nrows/(*np_rows) || nblk_m > ncols/(*np_cols))){
     nblk_m /= 2;
   }
   if(nblk_m<1) nblk_m = 1;
@@ -930,7 +930,10 @@ void Set_BLACS_variables ( MPI_Comm MPI_Curret_Comm_WD, int numprocs, int myid,
   MPI_Allreduce(na_rows,na_rows_max,1,MPI_INT,MPI_MAX,MPI_Curret_Comm_WD);
   MPI_Allreduce(na_cols,na_cols_max,1,MPI_INT,MPI_MAX,MPI_Curret_Comm_WD);
 
-  descinit_(desc, &nrows, &ncols, nblk, nblk, &ZERO, &ZERO, ictxt, na_rows, &info);
+  /* LLD >= 1 even on an empty process row. Keep the logical NUMROC
+     result unchanged for ownership tests and the ELPA communicator. */
+  int leading = *na_rows > 0 ? *na_rows : 1;
+  descinit_(desc, &nrows, &ncols, nblk, nblk, &ZERO, &ZERO, ictxt, &leading, &info);
 }
 
 

@@ -4,10 +4,12 @@
 #include <array>
 #include <vector>
 
-struct OpenMXNoncollinearMesh {
-  explicit OpenMXNoncollinearMesh(const OpenMXSpinSpiralMeshInput& mesh);
-  OpenMXNoncollinearMesh(const OpenMXNoncollinearMesh&)=delete;
-  OpenMXNoncollinearMesh& operator=(const OpenMXNoncollinearMesh&)=delete;
+namespace openmx::core {
+struct KPointMesh {
+  enum class Reduction { none, inversion };
+  explicit KPointMesh(const OpenMXSpinSpiralMeshInput& mesh, Reduction reduction = Reduction::none);
+  KPointMesh(const KPointMesh&)=delete;
+  KPointMesh& operator=(const KPointMesh&)=delete;
   OpenMXSpinSpiralMesh view() const noexcept { return view_; }
 
  private:
@@ -17,7 +19,6 @@ struct OpenMXNoncollinearMesh {
   OpenMXSpinSpiralMesh view_{};
 };
 
-namespace openmx::core {
 class SpinSpiralOverlap {
  public:
   SpinSpiralOverlap(int orbitals, bool report_memory, const OpenMXSpinSpiralMeshInput& mesh);
@@ -26,7 +27,7 @@ class SpinSpiralOverlap {
   OpenMXSpinSpiralOverlap* view() noexcept { return &view_; }
 
  private:
-  OpenMXNoncollinearMesh mesh_;
+  KPointMesh mesh_;
   OverwriteTensor<dcomplex,3> matrices_;
   OverwriteTensor<double,2> eigenvalues_;
   std::vector<dcomplex*> rows_;

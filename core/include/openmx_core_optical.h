@@ -1,6 +1,7 @@
 #ifndef OPENMX_CORE_OPTICAL_H
 #define OPENMX_CORE_OPTICAL_H
 #include "openmx_complex.h"
+#include "openmx_core_spin_spiral.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -34,6 +35,22 @@ typedef struct {
   double step, width;
 } OpenMXOpticalResponse;
 
+/* Collinear optics uses the inversion-reduced shifted mesh. Spinors
+   retain the full input mesh. The view remains valid until replacement
+   or the end of this solver invocation. A failure preserves the view. */
+int openmx_optical_mesh(struct OpenMXSolverInvocation *owner, int spin_mode,
+    const OpenMXSpinSpiralMeshInput *input, OpenMXSpinSpiralMesh *out, char *error, size_t capacity);
+
+/* Split ranks by spin then by point. group is the color for one
+   MPI_Comm_split. A single rank solves both collinear spins in turn.
+   single_pass means every rank can retain its eigenvectors. Invalid
+   layout returns count=0 or root=-1. */
+typedef struct {
+  int spin, first, count, group, single_pass;
+} OpenMXOpticalBandPlan;
+OpenMXOpticalBandPlan openmx_optical_band_plan(int points, int spin_mode, int ranks, int rank);
+int openmx_optical_band_root(int points, int spin_mode, int ranks, int spin, int point);
+
 /* Set up one zeroed response per invocation. Reinitializing replaces the
    previous view. All functions return 1 on success and 0 on invalid input. */
 int openmx_optical_response_init(struct OpenMXSolverInvocation *owner, int spin_mode,
@@ -59,12 +76,25 @@ typedef struct {
   size_t pair_offset;
 } OpenMXOpticalNeighbor;
 
+/* Band solvers share S and H with the response. Gradient calculations
+   also append S and H when a band solve is requested. Spinor band blocks
+   append the two real-space spin-mixing fields and, if enabled, the
+   imaginary nonlocal correction to the second field. */
+typedef enum {
+  OPENMX_OPTICAL_CLUSTER,
+  OPENMX_OPTICAL_BAND,
+  OPENMX_OPTICAL_BAND_COMPLEX
+} OpenMXOpticalPacking;
+
+int openmx_optical_fields(int spin_mode, int approach, OpenMXOpticalPacking packing);
+
 typedef struct {
   int orbitals, spin_mode, approach;
   const OpenMXOpticalNeighbor *neighbors;
   size_t blocks;
   const double *data;
   size_t elements;
+  OpenMXOpticalPacking packing;
 } OpenMXOpticalOperators;
 
 /* Point at the first physical entry, excluding any leading padding.
@@ -86,6 +116,31 @@ typedef struct {
 /* Synchronously process each task in [0,tasks) once, in any order. NULL
    selects serial execution. The caller owns the threading runtime. */
 typedef void (*OpenMXOpticalDispatch)(int tasks, void (*work)(void *,int), void *context);
+
+/* Blocks in [start[a],start[a+1]) must cover the same orbital rows.
+   Starts have atoms+1 entries, beginning at 0. Output lengths count
+   complex elements. A separate dispatcher call owns each atom's rows. */
+typedef struct {
+  int atoms;
+  const int *start;
+  double k[3];
+  int spin;
+  dcomplex *overlap, *hamiltonian;
+  size_t overlap_size, hamiltonian_size;
+} OpenMXOpticalBandPoint;
+
+/* Equal square ScaLAPACK blocks distributed from process (0,0). */
+typedef struct {
+  int block, process_rows, process_columns, row, column, local_rows, local_columns;
+} OpenMXOpticalDistribution;
+
+/* Collinear matrices use zero-based, column-major local ScaLAPACK
+   storage. Spinors use a NULL distribution and one-based row-major
+   matrices with strides n+1 for S and 2*n+2 for H. Both destinations
+   are overwritten. All validation precedes writing either matrix. */
+int openmx_optical_bloch(struct OpenMXSolverInvocation *owner, const OpenMXOpticalOperators *ops,
+    const OpenMXOpticalBandPoint *point, const OpenMXOpticalDistribution *distribution,
+    OpenMXOpticalDispatch dispatch, char *error, size_t capacity);
 
 /* Accumulate one rank's pair interval at one k point. For spinors pass
    spin=0 and both diagonal channels are evaluated. Scratch belongs to

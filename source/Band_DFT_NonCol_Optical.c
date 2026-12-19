@@ -17,7 +17,8 @@
 #include <time.h>
 #include "openmx_common.h"
 #include "openmx_optical.h"
-#include "openmx_mgpu_band_plan.h"
+#include "openmx_core_partition.h"
+#include "openmx_mpi_rows.h"
 #include "mpi.h"
 #include <omp.h>
 
@@ -25,111 +26,60 @@
 
 static void get_LCAO_Coef(dcomplex **C, dcomplex *LCAO, dcomplex **S, int n, int states);
 
-
-
 double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
-    const OpenMXAtomicViews *atomic, int SCF_iter, double *koS, dcomplex **S,
-    int knum_i, int knum_j, int knum_k, double *****nh, double *****ImNL, double ****CntOLP)
+    int knum_i, int knum_j, int knum_k)
 {
+  OpenMXSolverInvocation *scope = calc->owner;
   double optical_mu = 0.0;
-  int i,j,k,l,n,n2,wan;
-  int ii1,m,mn,lmn,lmax;
-  int i1,j1,jj1,jj2,po,spin,n1;
-  int ia,ib,ja,jb;
-  int num2,RnB,l1,l2,l3,loop_num;
-  int ct_AN,h_AN,wanA,tnoA,wanB,tnoB;
-  int MA_AN,GA_AN,Anum;
+  int l,n,n2;
+  int i1,j1,jj1,jj2,po,n1;
+  int l1,loop_num;
   double time0,sum_weights;
-  double Imdum2,Imsum,ImsumE;
-  int LB_AN,GB_AN,Bnum;
   double EV_cut0;
-  double k1,k2,k3,sum,sumi,Num_State,FermiF;
+  double k1,k2,k3,Num_State,FermiF;
   double sum_r0,sum_i0;
   double sum_r1,sum_i1;
   double sum_r00,sum_i00;
   double sum_r01,sum_i01;
   double sum_r10,sum_i10;
   double sum_r11,sum_i11;
-  double av_num;
-  double x,Dnum,Dnum2,AcP,ChemP_MAX,ChemP_MIN;
+  double x,Dnum,ChemP_MAX,ChemP_MIN;
   double **EIGEN;
-  double d1,d2,d3,d4,d5,d6,d7,d8,d9,d10,d11,d12;
   dcomplex **H,**C;
   dcomplex Ctmp1,Ctmp2;
   int kloop,kloop0;
-  double u2,v2,uv,vu,tmp,tmp1;
-  double My_Eele1[2]; 
-  double kw,eig,Fkw;
-  double TZ,dum,sumE,kRn,si,co;
-  double Resum,ResumE,Redum,Redum2,Imdum;
-
-  double ResumA,ResumEA,RedumA,Redum2A,ImdumA;
-  double ResumB,RedumB,Redum2B,ImdumB;
-  double ResumC,RedumC,Redum2C,ImdumC;
-  double Imdum2D,ImsumED;
-  double u2A,v2A,uvA,vuA;
-  double u2B,v2B,uvB,vuB;
-  double u2C,v2C,uvC,vuC;
+  double kw,eig;
+  double TZ;
 
   double TStime,TEtime,SiloopTime,EiloopTime;
   double Stime,Etime;
-  double FermiEps=1.0e-14;
   double x_cut=30.0;
-  char file_EV[YOUSO10];
-  FILE *fp_EV;
-  char buf[fp_bsize];          /* setvbuf */
 
-  int *MP;
-  int *order_GA;
-  double *ko;
-  double *S1;
-  double *RH0;
-  double *RH1;
-  double *RH2;
-  double *RH3;
-  double *IH0;
-  double *IH1;
-  double *IH2;
-
-  int *is1,*ie1;
-  int *is12,*ie12;
-  int *is2,*ie2;
-  MPI_Status *stat_send;
-  MPI_Request *request_send;
-  MPI_Request *request_recv;
-
-  int *My_NZeros;
-  int *SP_NZeros;
-  int *SP_Atoms;
-  int Rn,AN;
-  int size_H1;
-  int ks,i0;
-  int ID,ID0,ID1;
+  int *is1 = NULL, *ie1 = NULL, *is2 = NULL, *ie2 = NULL;
+  int *counts = NULL, *displacements = NULL;
+  int ID;
   int numprocs0,myid0;
   int numprocs1,myid1;
   MPI_Comm point_comm=MPI_COMM_NULL;
 
-  double time1,time2,time3;
+  double time2,time3;
   double time4,time5,time6;
   double time7,time8,time9;
   double time10,time11,time12;
   double time13,time14,time15;
-  double time16,time17,time18;
+  double time16,time17;
 
   /* for OpenMP */
-  int OMPID,Nthrds,Nprocs;
+  int OMPID,Nthrds;
 
   /* MPI */
   MPI_Comm_size(mpi_comm_level1,&numprocs0);
   MPI_Comm_rank(mpi_comm_level1,&myid0);
 
-  /* YTL-start */
-  double* fd_dist;
-  /* YTL-end */
+  double *fd_dist;
 
   dtime(&TStime);
 
-  time1 = 0.0;
   time2 = 0.0;
   time3 = 0.0;
   time4 = 0.0;
@@ -146,32 +96,10 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
   time15 = 0.0;
   time16 = 0.0;
   time17 = 0.0;
-  time18 = 0.0;
 
-  /****************************************************
-             calculation of the array size
-  ****************************************************/
-
-  n = 0;
-  for (i=1; i<=atomnum; i++){
-    wanA  = WhatSpecies[i];
-    n += atomic->species.contracted_orbitals[wanA];
-  }
-  n2 = 2*n + 2;
-
-  /****************************************************
-                        find TZ
-  ****************************************************/
-
-  TZ = 0.0;
-  for (i=1; i<=atomnum; i++){
-    wan = WhatSpecies[i];
-    TZ += atomic->species.core_charge[wan];
-  }
-
-  /***********************************************
-     find the number of states to be solved 
-  ***********************************************/
+  n = calc->operators.orbitals;
+  n2 = 2*n+2;
+  TZ = calc->core_charge;
 
   /* The two spare one-based entries in n2 are not eigenstates. */
   const int MaxN=openmx_spin_spiral_states(n,TZ-system_charge);
@@ -184,184 +112,38 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
   H = OpenMX_Solver_ComplexMatrix(calc->owner,"opt:band-H",n2,n2);
   C = OpenMX_Solver_ComplexMatrix(calc->owner,"opt:band-C",n2,n2);
 
-  MP = (int*)malloc(sizeof(int)*List_YOUSO[1]);
-  order_GA = (int*)malloc(sizeof(int)*(List_YOUSO[1]+1));
+  dcomplex **S = OpenMX_Solver_ComplexMatrix(scope,"opt:band-S",n+1,n+1);
+  double *ko = OpenMX_Solver_Real(scope,"opt:band-energy",n2);
+  double *koS = OpenMX_Solver_Real(scope,"opt:band-overlap",n+1);
 
-  My_NZeros = (int*)malloc(sizeof(int)*numprocs0);
-  SP_NZeros = (int*)malloc(sizeof(int)*numprocs0);
-  SP_Atoms = (int*)malloc(sizeof(int)*numprocs0);
-
-  ko = (double*)malloc(sizeof(double)*n2);
-
-  /* CDDF may request different dimensions from the SCF mesh. Build the
-     noncollinear grid independently of the spin-spiral overlap matrices. */
-  OpenMXSpinSpiralMeshInput input={
-    .mode=openmx_noncollinear_mesh_mode(way_of_kpoint),
-    .dimensions={knum_i,knum_j,knum_k}, .shift=Shift_K_Point
-  };
-  char error[256];
-  OpenMXSpinSpiralMesh mesh;
-  OpenMXNoncollinearMesh *owner=openmx_noncollinear_mesh_create(&input,&mesh,error,sizeof(error));
-  if (!owner) {
-    if (myid0==Host_ID) fprintf(stderr,"CDDF: %s\n",error);
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
-  }
-  const int T_knum=mesh.count;
-  const int *T_k_op=mesh.weights;
-  const double *T_KGrids1=mesh.coordinates[0], *T_KGrids2=mesh.coordinates[1], *T_KGrids3=mesh.coordinates[2];
-  sum_weights=mesh.total_weight;
-  if (myid0==Host_ID && 0<level_stdout && mesh.axes[0]) {
-    for (int axis=0;axis<3;++axis) {
-      printf(" CDDF.KGrids%d: ",axis+1);
-      for (i=0;i<mesh.dimensions[axis];++i) printf("%9.5f ",mesh.axes[axis][i]);
-      printf("\n");
-    }
-  }
-
-  EIGEN = (double**)malloc(sizeof(double*)*T_knum);
-  for (j=0; j<T_knum; j++){
-    EIGEN[j] = (double*)malloc(sizeof(double)*(MaxN+1));
-    EIGEN[j][0] = 0.0;
-  }
+  const OpenMXSpinSpiralMesh mesh = OpenMX_OpticalMesh(calc,myid0,knum_i,knum_j,knum_k);
+  const int T_knum = mesh.count;
+  const int *T_k_op = mesh.weights;
+  const double *T_KGrids1 = mesh.coordinates[0], *T_KGrids2 = mesh.coordinates[1], *T_KGrids3 = mesh.coordinates[2];
+  sum_weights = mesh.total_weight;
+  EIGEN = OpenMX_Solver_RealMatrix(scope,"opt:band-eigen",T_knum,MaxN+1);
 
   /* A point shared by multiple ranks needs only one diagonalization.
      With more points than ranks each rank repeats its assigned range. */
-  int *T_k_ID=(int*)malloc(sizeof(int)*T_knum);
-  const OpenMXSpinSpiralPlan plan=openmx_spin_spiral_plan(T_knum,numprocs0,myid0,
-      SCF_iter,rediagonalize_flag_overlap_matrix,T_k_ID,T_knum);
-  if (!plan.count) {
-    if (myid0==Host_ID) fprintf(stderr,"Invalid noncollinear optical MPI partition\n");
-    MPI_Abort(mpi_comm_level1,1);
-    abort();
-  }
+  const OpenMXOpticalBandPlan plan = openmx_optical_band_plan(T_knum,3,numprocs0,myid0);
+  if (!plan.count) OpenMX_Solver_Failure("invalid noncollinear optical MPI partition");
   const int S_knum=plan.first, num_kloop0=plan.count;
-  const int parallel_mode=plan.distributed;
+  const int parallel_mode=plan.single_pass;
   if (parallel_mode) {
-    MPI_Comm_split(mpi_comm_level1,S_knum,myid0,&point_comm);
+    MPI_Comm_split(mpi_comm_level1,plan.group,myid0,&point_comm);
     MPI_Comm_size(point_comm,&numprocs1);
     MPI_Comm_rank(point_comm,&myid1);
+    int *ranges = OpenMX_Solver_IntView(scope,"opt:band-ranges",6,numprocs1).values;
+    is1 = ranges;
+    ie1 = is1+numprocs1;
+    is2 = ie1+numprocs1;
+    ie2 = is2+numprocs1;
+    counts = ie2+numprocs1;
+    displacements = counts+numprocs1;
+    if (!openmx_eigenvector_ranges(n,numprocs1,is1,ie1,numprocs1) ||
+        !openmx_eigenvector_ranges(MaxN,numprocs1,is2,ie2,numprocs1))
+      OpenMX_Solver_Failure("invalid optical spinor partition");
   }
-
-  if (parallel_mode==1){
-
-    /* allocation */ 
-
-    stat_send = malloc(sizeof(MPI_Status)*numprocs1);
-    request_send = malloc(sizeof(MPI_Request)*numprocs1);
-    request_recv = malloc(sizeof(MPI_Request)*numprocs1);
-
-    is1 = (int*)malloc(sizeof(int)*numprocs1);
-    ie1 = (int*)malloc(sizeof(int)*numprocs1);
-
-    is12 = (int*)malloc(sizeof(int)*numprocs1);
-    ie12 = (int*)malloc(sizeof(int)*numprocs1);
-
-    is2 = (int*)malloc(sizeof(int)*numprocs1);
-    ie2 = (int*)malloc(sizeof(int)*numprocs1);
-
-    /* make is1 and ie1, is12 and ie12 */ 
-
-    if ( numprocs1<=n ){
-
-      av_num = (double)n/(double)numprocs1;
-
-      for (ID=0; ID<numprocs1; ID++){
-	is1[ID] = (int)(av_num*(double)ID) + 1; 
-	ie1[ID] = (int)(av_num*(double)(ID+1)); 
-      }
-
-      is1[0] = 1;
-      ie1[numprocs1-1] = n; 
-
-    }
-
-    else{
-
-      for (ID=0; ID<n; ID++){
-	is1[ID] = ID + 1; 
-	ie1[ID] = ID + 1;
-      }
-      for (ID=n; ID<numprocs1; ID++){
-	is1[ID] =  1;
-	ie1[ID] = -2;
-      }
-    }
-
-    for (ID=0; ID<numprocs1; ID++){
-      is12[ID] = 2*is1[ID] - 1;
-      ie12[ID] = 2*ie1[ID];
-    }
-
-    /* make is2 and ie2 */ 
-
-    if ( numprocs1<=MaxN ){
-
-      av_num = (double)MaxN/(double)numprocs1;
-
-      for (ID=0; ID<numprocs1; ID++){
-	is2[ID] = (int)(av_num*(double)ID) + 1; 
-	ie2[ID] = (int)(av_num*(double)(ID+1)); 
-      }
-
-      is2[0] = 1;
-      ie2[numprocs1-1] = MaxN; 
-    }
-
-    else{
-      for (ID=0; ID<MaxN; ID++){
-	is2[ID] = ID + 1; 
-	ie2[ID] = ID + 1;
-      }
-      for (ID=MaxN; ID<numprocs1; ID++){
-	is2[ID] =  1;
-	ie2[ID] = -2;
-      }
-    }
-
-  } /* if (parallel_mode==1) */
-
-  /****************************************************
-     store in each processor all the matrix elements
-        for overlap and Hamiltonian matrices
-  ****************************************************/
-
-  dtime(&Stime);
-
-  /* get size_H1 */
-
-  size_H1 = Get_OneD_HS_Col(0, CntOLP, &tmp, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-
-  S1 = (double*)malloc(sizeof(double)*size_H1);
-  RH0 = (double*)malloc(sizeof(double)*size_H1);
-  RH1 = (double*)malloc(sizeof(double)*size_H1);
-  RH2 = (double*)malloc(sizeof(double)*size_H1);
-  RH3 = (double*)malloc(sizeof(double)*size_H1);
-  IH0 = (double*)malloc(sizeof(double)*size_H1);
-  IH1 = (double*)malloc(sizeof(double)*size_H1);
-  IH2 = (double*)malloc(sizeof(double)*size_H1);
-
-  /* set S1, RH0, RH1, RH2, RH3, IH0, IH1, IH2 */
-
-  size_H1 = Get_OneD_HS_Col(1, CntOLP, S1,  MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  size_H1 = Get_OneD_HS_Col(1, nh[0],  RH0, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  size_H1 = Get_OneD_HS_Col(1, nh[1],  RH1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  size_H1 = Get_OneD_HS_Col(1, nh[2],  RH2, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  size_H1 = Get_OneD_HS_Col(1, nh[3],  RH3, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-
-  if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0 
-       && Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0){  
-    
-    /* nothing is done. */
-  }
-  else {
-    size_H1 = Get_OneD_HS_Col(1, ImNL[0], IH0, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-    size_H1 = Get_OneD_HS_Col(1, ImNL[1], IH1, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-    size_H1 = Get_OneD_HS_Col(1, ImNL[2], IH2, MP, order_GA, My_NZeros, SP_NZeros, SP_Atoms);
-  }
-
-  dtime(&Etime);
-  time1 += Etime - Stime; 
 
   /****************************************************
                       start kloop
@@ -379,153 +161,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
     k2 = T_KGrids2[kloop];
     k3 = T_KGrids3[kloop];
 
-    /* make S and H */
-
-    if (plan.refresh_overlap){
-
-      for (i=1; i<=n; i++){
-        for (j=1; j<=n; j++){
-	  S[i][j] = Complex(0.0,0.0);
-        } 
-      } 
-    }
-
-    for (i=1; i<=2*n; i++){
-      for (j=1; j<=2*n; j++){
-	H[i][j] = Complex(0.0,0.0);
-      } 
-    } 
-
-    /* non-spin-orbit coupling and non-LDA+U */
-    if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0 
-	&& Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0){  
-
-      k = 0;
-      for (AN=1; AN<=atomnum; AN++){
-	GA_AN = order_GA[AN];
-	wanA = WhatSpecies[GA_AN];
-	tnoA = atomic->species.contracted_orbitals[wanA];
-	Anum = MP[GA_AN];
-
-	for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-	  GB_AN = natn[GA_AN][LB_AN];
-	  Rn = ncn[GA_AN][LB_AN];
-	  wanB = WhatSpecies[GB_AN];
-	  tnoB = atomic->species.contracted_orbitals[wanB];
-	  Bnum = MP[GB_AN];
-
-	  l1 = atv_ijk[Rn][1];
-	  l2 = atv_ijk[Rn][2];
-	  l3 = atv_ijk[Rn][3];
-	  kRn = k1*(double)l1 + k2*(double)l2 + k3*(double)l3;
-
-	  si = sin(2.0*PI*kRn);
-	  co = cos(2.0*PI*kRn);
-
-	  for (i=0; i<tnoA; i++){
-	    for (j=0; j<tnoB; j++){
-
-	      H[Anum+i  ][Bnum+j  ].r += co*RH0[k];
-	      H[Anum+i  ][Bnum+j  ].i += si*RH0[k];
-
-	      H[Anum+i+n][Bnum+j+n].r += co*RH1[k];
-	      H[Anum+i+n][Bnum+j+n].i += si*RH1[k];
-            
-	      H[Anum+i  ][Bnum+j+n].r += co*RH2[k] - si*RH3[k];
-	      H[Anum+i  ][Bnum+j+n].i += si*RH2[k] + co*RH3[k];
-
-	      k++;
-
-	    }
-
-            if (plan.refresh_overlap){
-              
-              k -= tnoB; 
-
-	      for (j=0; j<tnoB; j++){
-
-	        S[Anum+i  ][Bnum+j  ].r += co*S1[k];
-	        S[Anum+i  ][Bnum+j  ].i += si*S1[k];
-
-		k++;
-	      }
-	    }
-
-	  }
-	}
-      }
-    }
-
-    /* spin-orbit coupling or LDA+U */
-    else {  
-
-      k = 0;
-      for (AN=1; AN<=atomnum; AN++){
-	GA_AN = order_GA[AN];
-	wanA = WhatSpecies[GA_AN];
-	tnoA = atomic->species.contracted_orbitals[wanA];
-	Anum = MP[GA_AN];
-
-	for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-	  GB_AN = natn[GA_AN][LB_AN];
-	  Rn = ncn[GA_AN][LB_AN];
-	  wanB = WhatSpecies[GB_AN];
-	  tnoB = atomic->species.contracted_orbitals[wanB];
-	  Bnum = MP[GB_AN];
-
-	  l1 = atv_ijk[Rn][1];
-	  l2 = atv_ijk[Rn][2];
-	  l3 = atv_ijk[Rn][3];
-	  kRn = k1*(double)l1 + k2*(double)l2 + k3*(double)l3;
-
-	  si = sin(2.0*PI*kRn);
-	  co = cos(2.0*PI*kRn);
-
-	  for (i=0; i<tnoA; i++){
-	    for (j=0; j<tnoB; j++){
-
-	      H[Anum+i  ][Bnum+j  ].r += co*RH0[k] - si*IH0[k];
-	      H[Anum+i  ][Bnum+j  ].i += si*RH0[k] + co*IH0[k];
-
-	      H[Anum+i+n][Bnum+j+n].r += co*RH1[k] - si*IH1[k];
-	      H[Anum+i+n][Bnum+j+n].i += si*RH1[k] + co*IH1[k];
-            
-	      H[Anum+i  ][Bnum+j+n].r += co*RH2[k] - si*(RH3[k]+IH2[k]);
-	      H[Anum+i  ][Bnum+j+n].i += si*RH2[k] + co*(RH3[k]+IH2[k]);
-
-	      k++;
-
-	    }
-
-            if (plan.refresh_overlap){
-
-	      k -= tnoB; 
-
-	      for (j=0; j<tnoB; j++){
-
-		S[Anum+i  ][Bnum+j  ].r += co*S1[k];
-		S[Anum+i  ][Bnum+j  ].i += si*S1[k];
-
-		k++;
-	      }
-	    }
-
-	  }
-	}
-      }
-    }
-
-    /* set off-diagonal part */
-
-    for (i=1; i<=n; i++){
-      for (j=1; j<=n; j++){
-	H[j+n][i].r = H[i][j+n].r;
-	H[j+n][i].i =-H[i][j+n].i;
-      } 
-    } 
-
-    dtime(&Etime);
-    time2 += Etime - Stime; 
+    OpenMX_OpticalBandMatrices(calc,k1,k2,k3,0,S[0],H[0],NULL);
 
     /* diagonalize S */
 
@@ -534,14 +170,14 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
     if (parallel_mode==0){
       EigenBand_lapack(S,ko,n,n,1);
     }
-    else if (plan.refresh_overlap){
+    else {
       Eigen_PHH(point_comm,S,ko,n,n,1);
     }
 
     dtime(&Etime);
     time3 += Etime - Stime; 
 
-    if (plan.refresh_overlap){
+    {
 /*
       if (3<=level_stdout){
 	printf(" myid0=%2d kloop %2d  k1 k2 k3 %10.6f %10.6f %10.6f\n",
@@ -598,14 +234,13 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
       dtime(&Stime);
 
-#pragma omp parallel shared(C,S,H,n,is1,ie1,myid1) private(OMPID,Nthrds,Nprocs,i1,j1,sum_r0,sum_i0,sum_r1,sum_i1,l)
+#pragma omp parallel shared(C,S,H,n,is1,ie1,myid1) private(OMPID,Nthrds,i1,j1,sum_r0,sum_i0,sum_r1,sum_i1,l)
       { 
 
 	/* get info. on OpenMP */ 
 
 	OMPID = omp_get_thread_num();
 	Nthrds = omp_get_num_threads();
-	Nprocs = omp_get_num_procs();
 
         for (i1=1+OMPID; i1<=2*n; i1+=Nthrds){
           for (j1=is1[myid1]; j1<=ie1[myid1]; j1++){
@@ -643,14 +278,13 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
       dtime(&Stime);
 
-#pragma omp parallel shared(C,S,H,n,is1,ie1,myid1) private(OMPID,Nthrds,Nprocs,i1,j1,sum_r00,sum_i00,sum_r01,sum_i01,sum_r10,sum_i10,sum_r11,sum_i11,l,jj1,jj2)
+#pragma omp parallel shared(C,S,H,n,is1,ie1,myid1) private(OMPID,Nthrds,i1,j1,sum_r00,sum_i00,sum_r01,sum_i01,sum_r10,sum_i10,sum_r11,sum_i11,l,jj1,jj2)
       { 
 
 	/* get info. on OpenMP */ 
 
 	OMPID = omp_get_thread_num();
 	Nthrds = omp_get_num_threads();
-	Nprocs = omp_get_num_procs();
 
         for (j1=is1[myid1]+OMPID; j1<=ie1[myid1]; j1+=Nthrds){
           for (i1=1; i1<=n; i1++){
@@ -702,10 +336,10 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
       } /* #pragma omp parallel */
 
-      /* broadcast H */
-
-      BroadCast_ComplexMatrix(point_comm,H,2*n,is12,ie12,myid1,numprocs1,
-			      stat_send,request_send,request_recv);
+      /* Each spatial row owns its interleaved pair of spinor rows. */
+      if (OpenMX_AllgatherRows(H[1],n,2*(size_t)n2*sizeof(dcomplex),is1,ie1,numprocs1,
+            counts,displacements,INT_MAX,point_comm) != MPI_SUCCESS)
+        OpenMX_Solver_Failure("cannot gather optical spinor Hamiltonian");
 
       dtime(&Etime);
       time5 += Etime - Stime; 
@@ -718,14 +352,13 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
       dtime(&Stime);
 
-#pragma omp parallel shared(C,S,H,n) private(OMPID,Nthrds,Nprocs,i1,j1,sum_r0,sum_i0,sum_r1,sum_i1,l)
+#pragma omp parallel shared(C,S,H,n) private(OMPID,Nthrds,i1,j1,sum_r0,sum_i0,sum_r1,sum_i1,l)
       { 
 
 	/* get info. on OpenMP */ 
 
 	OMPID = omp_get_thread_num();
 	Nthrds = omp_get_num_threads();
-	Nprocs = omp_get_num_procs();
 
         for (i1=1+OMPID; i1<=2*n; i1+=Nthrds){
 	  for (j1=1; j1<=n; j1++){
@@ -761,14 +394,13 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
       dtime(&Stime);
 
-#pragma omp parallel shared(C,S,H,n) private(OMPID,Nthrds,Nprocs,i1,j1,sum_r00,sum_i00,sum_r01,sum_i01,sum_r10,sum_i10,sum_r11,sum_i11,l,jj1,jj2)
+#pragma omp parallel shared(C,S,H,n) private(OMPID,Nthrds,i1,j1,sum_r00,sum_i00,sum_r01,sum_i01,sum_r10,sum_i10,sum_r11,sum_i11,l,jj1,jj2)
       { 
 
 	/* get info. on OpenMP */ 
 
 	OMPID = omp_get_thread_num();
 	Nthrds = omp_get_num_threads();
-	Nprocs = omp_get_num_procs();
 
 	for (j1=1+OMPID; j1<=n; j1+=Nthrds){
 	  for (i1=1; i1<=n; i1++){
@@ -911,14 +543,13 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
       /* C is distributed by row in each processor */
 
-#pragma omp parallel shared(C,S,H,n,is2,ie2,myid1) private(OMPID,Nthrds,Nprocs,i1,j1,sum_r0,sum_i0,sum_r1,sum_i1,l,l1)
+#pragma omp parallel shared(C,S,H,n,is2,ie2,myid1) private(OMPID,Nthrds,i1,j1,sum_r0,sum_i0,sum_r1,sum_i1,l,l1)
       { 
 
 	/* get info. on OpenMP */ 
 
 	OMPID = omp_get_thread_num();
 	Nthrds = omp_get_num_threads();
-	Nprocs = omp_get_num_procs();
 
 	for (j1=is2[myid1]+OMPID; j1<=ie2[myid1]; j1+=Nthrds){
 	  for (i1=1; i1<=n; i1++){
@@ -954,12 +585,9 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 	}
       } /* #pragma omp parallel */
 
-      /* broadcast C:
-       C is distributed by row in each processor
-      */
-
-      BroadCast_ComplexMatrix(point_comm,C,2*n,is2,ie2,myid1,numprocs1,
-            stat_send,request_send,request_recv);
+      if (OpenMX_AllgatherRows(C[1],MaxN,(size_t)n2*sizeof(dcomplex),is2,ie2,numprocs1,
+            counts,displacements,INT_MAX,point_comm) != MPI_SUCCESS)
+        OpenMX_Solver_Failure("cannot gather optical spinor coefficients");
 
       /* C already contains the spin-blocked coefficients in state order. */
       dtime(&Etime);
@@ -977,7 +605,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
   dtime(&Stime);
 
   for (kloop=0; kloop<T_knum; kloop++){
-    ID = T_k_ID[kloop];
+    ID = openmx_optical_band_root(T_knum,3,numprocs0,0,kloop);
     MPI_Bcast(&EIGEN[kloop][0], MaxN+1, MPI_DOUBLE, ID, mpi_comm_level1);
   } 
 
@@ -1056,7 +684,6 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
   const OpenMXOpticalPairs pairs = OpenMX_OpticalRange(mpi_comm_level1,local_states,MaxN,
       parallel_mode ? myid1 : 0, parallel_mode ? numprocs1 : 1);
 
-
   /********************************************************
   if parallel_mode==1, calculate Fermi function and
   momentum matrix elements and optical conductivity and 
@@ -1124,127 +751,7 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
       k2 = T_KGrids2[kloop];
       k3 = T_KGrids3[kloop];
 
-      /* make S and H */
-
-      for (i=1; i<=n; i++){
-	for (j=1; j<=n; j++){
-	  S[i][j] = Complex(0.0,0.0);
-	} 
-      } 
-
-      for (i=1; i<=2*n; i++){
-	for (j=1; j<=2*n; j++){
-	  H[i][j] = Complex(0.0,0.0);
-	} 
-      } 
-
-      /* non-spin-orbit coupling and non-LDA+U */
-
-      if (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0 
-	  && Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0){  
-
-	k = 0;
-	for (AN=1; AN<=atomnum; AN++){
-	  GA_AN = order_GA[AN];
-	  wanA = WhatSpecies[GA_AN];
-	  tnoA = atomic->species.contracted_orbitals[wanA];
-	  Anum = MP[GA_AN];
-
-	  for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-	    GB_AN = natn[GA_AN][LB_AN];
-	    Rn = ncn[GA_AN][LB_AN];
-	    wanB = WhatSpecies[GB_AN];
-	    tnoB = atomic->species.contracted_orbitals[wanB];
-	    Bnum = MP[GB_AN];
-
-	    l1 = atv_ijk[Rn][1];
-	    l2 = atv_ijk[Rn][2];
-	    l3 = atv_ijk[Rn][3];
-	    kRn = k1*(double)l1 + k2*(double)l2 + k3*(double)l3;
-
-	    si = sin(2.0*PI*kRn);
-	    co = cos(2.0*PI*kRn);
-
-	    for (i=0; i<tnoA; i++){
-	      for (j=0; j<tnoB; j++){
-
-		S[Anum+i  ][Bnum+j  ].r += co*S1[k];
-		S[Anum+i  ][Bnum+j  ].i += si*S1[k];
-
-		H[Anum+i  ][Bnum+j  ].r += co*RH0[k];
-		H[Anum+i  ][Bnum+j  ].i += si*RH0[k];
-
-		H[Anum+i+n][Bnum+j+n].r += co*RH1[k];
-		H[Anum+i+n][Bnum+j+n].i += si*RH1[k];
-            
-		H[Anum+i  ][Bnum+j+n].r += co*RH2[k] - si*RH3[k];
-		H[Anum+i  ][Bnum+j+n].i += si*RH2[k] + co*RH3[k];
-
-		k++;
-
-	      }
-	    }
-	  }
-	}
-      }
-
-      /* spin-orbit coupling or LDA+U */
-
-      else {  
-
-	k = 0;
-	for (AN=1; AN<=atomnum; AN++){
-	  GA_AN = order_GA[AN];
-	  wanA = WhatSpecies[GA_AN];
-	  tnoA = atomic->species.contracted_orbitals[wanA];
-	  Anum = MP[GA_AN];
-
-	  for (LB_AN=0; LB_AN<=FNAN[GA_AN]; LB_AN++){
-	    GB_AN = natn[GA_AN][LB_AN];
-	    Rn = ncn[GA_AN][LB_AN];
-	    wanB = WhatSpecies[GB_AN];
-	    tnoB = atomic->species.contracted_orbitals[wanB];
-	    Bnum = MP[GB_AN];
-
-	    l1 = atv_ijk[Rn][1];
-	    l2 = atv_ijk[Rn][2];
-	    l3 = atv_ijk[Rn][3];
-	    kRn = k1*(double)l1 + k2*(double)l2 + k3*(double)l3;
-
-	    si = sin(2.0*PI*kRn);
-	    co = cos(2.0*PI*kRn);
-
-	    for (i=0; i<tnoA; i++){
-	      for (j=0; j<tnoB; j++){
-
-		S[Anum+i  ][Bnum+j  ].r += co*S1[k];
-		S[Anum+i  ][Bnum+j  ].i += si*S1[k];
-
-		H[Anum+i  ][Bnum+j  ].r += co*RH0[k] - si*IH0[k];
-		H[Anum+i  ][Bnum+j  ].i += si*RH0[k] + co*IH0[k];
-
-		H[Anum+i+n][Bnum+j+n].r += co*RH1[k] - si*IH1[k];
-		H[Anum+i+n][Bnum+j+n].i += si*RH1[k] + co*IH1[k];
-            
-		H[Anum+i  ][Bnum+j+n].r += co*RH2[k] - si*(RH3[k]+IH2[k]);
-		H[Anum+i  ][Bnum+j+n].i += si*RH2[k] + co*(RH3[k]+IH2[k]);
-
-		k++;
-
-	      }
-	    }
-	  }
-	}
-      }
-
-      /* set off-diagonal part */
-
-      for (i=1; i<=n; i++){
-	for (j=1; j<=n; j++){
-	  H[j+n][i].r = H[i][j+n].r;
-	  H[j+n][i].i =-H[i][j+n].i;
-	} 
-      } 
+      OpenMX_OpticalBandMatrices(calc,k1,k2,k3,0,S[0],H[0],NULL);
 
       /* diagonalize S */
 
@@ -1297,14 +804,13 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
       /* H * U' */
 
-#pragma omp parallel shared(C,S,H,n) private(OMPID,Nthrds,Nprocs,i1,j1,sum_r0,sum_i0,sum_r1,sum_i1,l)
+#pragma omp parallel shared(C,S,H,n) private(OMPID,Nthrds,i1,j1,sum_r0,sum_i0,sum_r1,sum_i1,l)
       { 
 
 	/* get info. on OpenMP */ 
 
 	OMPID = omp_get_thread_num();
 	Nthrds = omp_get_num_threads();
-	Nprocs = omp_get_num_procs();
 
         for (i1=1+OMPID; i1<=2*n; i1+=Nthrds){
 	  for (j1=1; j1<=n; j1++){
@@ -1335,14 +841,13 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
 
       /* U'^+ H * U' */
 
-#pragma omp parallel shared(C,S,H,n) private(OMPID,Nthrds,Nprocs,i1,j1,sum_r0,sum_i0,sum_r1,sum_i1,l)
+#pragma omp parallel shared(C,S,H,n) private(OMPID,Nthrds,i1,j1,sum_r0,sum_i0,sum_r1,sum_i1,l)
       { 
 
 	/* get info. on OpenMP */ 
 
 	OMPID = omp_get_thread_num();
 	Nthrds = omp_get_num_threads();
-	Nprocs = omp_get_num_procs();
 
 	for (i1=1+OMPID; i1<=n; i1+=Nthrds){
 	  for (j1=1; j1<=2*n; j1++){
@@ -1484,52 +989,11 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
                        free arrays
   ****************************************************/
 
-  openmx_noncollinear_mesh_destroy(owner);
-  free(T_k_ID);
-
-  for (j=0; j<T_knum; j++){
-    free(EIGEN[j]);
-  }
-  free(EIGEN);
-
-  free(MP);
-  free(order_GA);
-
-  free(My_NZeros);
-  free(SP_NZeros);
-  free(SP_Atoms);
-
-  free(ko);
-
-  free(S1);
-  free(RH0);
-  free(RH1);
-  free(RH2);
-  free(RH3);
-
-  free(IH0);
-  free(IH1);
-  free(IH2);
-
-  if (parallel_mode){
-    MPI_Comm_free(&point_comm);
-    free(stat_send);
-    free(request_send);
-    free(request_recv);
-
-    free(is1);
-    free(ie1);
-    free(is12);
-    free(ie12);
-    free(is2);
-    free(ie2);
-  }
-
+  if (parallel_mode) MPI_Comm_free(&point_comm);
 
   /* for timing */
 
   if (measure_time){
-    printf("myid0=%2d  time1 =%10.5f\n",myid0,time1);fflush(stdout);
     printf("myid0=%2d  time2 =%10.5f\n",myid0,time2);fflush(stdout);
     printf("myid0=%2d  time3 =%10.5f\n",myid0,time3);fflush(stdout);
     printf("myid0=%2d  time4 =%10.5f\n",myid0,time4);fflush(stdout);
@@ -1552,7 +1016,6 @@ double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
   time0 = TEtime - TStime;
   return time0;
 }
-
 
 /* YTL-start */
 /* calculation of wave functions */

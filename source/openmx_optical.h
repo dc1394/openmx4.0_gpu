@@ -39,12 +39,14 @@ typedef struct {
   OpenMXSolverInvocation *owner;
   OpenMXOpticalResponse response;
   OpenMXOpticalOperators operators;
-  const int *offset;
-  int spin_mode, approach;
+  const int *offset, *block_start;
+  int atoms, spin_mode, approach;
+  double core_charge;
   double beta, hartree_ev, window, shift;
 } OpenMXOpticalCalculation;
 
-void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, const OpenMXAtomicViews *atomic,
+void Initialize_optical(OpenMXSolverInvocation *owner, int spin_mode, OpenMXOpticalPacking packing,
+    const OpenMXAtomicViews *atomic,
     const OpenMXLocalBasisViews *local_basis, int contracted, const OpenMXElectronicViews *electronic,
     OpenMXOpticalCalculation *calc);
 void OpenMX_AssembleOpticalBlocks(OpenMXOpticalCalculation *calc, const OpenMXAtomicViews *atomic,
@@ -57,14 +59,14 @@ void OpenMX_OpticalTransitions(const OpenMXOpticalCalculation *calc, OpenMXOptic
     OpenMXOpticalCoefficients coefficients, const double *occupation, int levels, double mu);
 void Calc_optical_2(const OpenMXOpticalCalculation *calc, double sum_weights);
 
+OpenMXSpinSpiralMesh OpenMX_OpticalMesh(const OpenMXOpticalCalculation *calc, int rank,
+    int knum_i, int knum_j, int knum_k);
+void OpenMX_OpticalBandMatrices(const OpenMXOpticalCalculation *calc, double k1, double k2, double k3,
+    int spin, dcomplex *s, dcomplex *h, const OpenMXOpticalDistribution *distribution);
 double Band_DFT_Col_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
-    const OpenMXAtomicViews *atomic, int SCF_iter, int knum_i, int knum_j, int knum_k,
-    double *****nh, double ****CntOLP, int *MP, int *order_GA, double *ko, double *koS,
-    double *H1, double *S1, double *CDM1);
-
+    int knum_i, int knum_j, int knum_k);
 double Band_DFT_NonCol_Optical(const OpenMXOpticalCalculation *calc,
-    const OpenMXAtomicViews *atomic, int SCF_iter, double *koS, dcomplex **S,
-    int knum_i, int knum_j, int knum_k, double *****nh, double *****ImNL, double ****CntOLP);
+    int knum_i, int knum_j, int knum_k);
 
 double Cluster_DFT_Optical_ScaLAPACK(const OpenMXOpticalCalculation *calc,
     const OpenMXAtomicViews *atomic, const char *mode, int SCF_iter, double **Cluster_ko,

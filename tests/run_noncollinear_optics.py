@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare noncollinear band and cluster optical spectra across MPI layouts."""
+"""Compare collinear and spinor band and cluster optical spectra across MPI layouts."""
 import argparse
 import math
 import os
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = ("df_re", "df_im", "cd_re", "cd_im")
 
 
-def input_text(cluster=False, spin="NC", points=40):
+def input_text(cluster=False, spin="NC", points=40, optical_grid=None):
     # Leave scf.Generation.Kpoint unspecified to exercise the GCenter default.
     if cluster:
         source = (ROOT / "work/H2O.dat").read_text()
@@ -30,7 +30,7 @@ def input_text(cluster=False, spin="NC", points=40):
     settings = {"System.Name": "H2O" if cluster else "Si2", "DATA.PATH": ROOT / "DFT_DATA19",
                 "scf.SpinPolarization": spin, "scf.eigen.lib": "elpa2",
                 "scf.energycutoff": 100, "scf.maxIter": 3, "scf.Kgrid": grid,
-                "CDDF.Kgrid": grid, "CDDF.frequency.grid.total_number": points}
+                "CDDF.Kgrid": optical_grid or grid, "CDDF.frequency.grid.total_number": points}
     if cluster:
         settings.update({"MD.Type": "Nomd", "CDDF.start": "on", "CDDF.maximum_energy": 10})
     keys = {key.lower() for key in settings}
@@ -105,11 +105,11 @@ def check_dos(path, name, log):
 
 
 def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC", points=40, dos=False,
-        threads=1, position=False):
+        threads=1, position=False, optical_grid=None):
     with tempfile.TemporaryDirectory(prefix="openmx-cddf-") as folder:
         path = Path(folder)
         name = "H2O" if cluster else "Si2"
-        text = input_text(cluster, spin, points)
+        text = input_text(cluster, spin, points, optical_grid)
         if position:
             text += "CDDF.approach 1\n"
         if dos:
@@ -118,6 +118,7 @@ def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC", points=40,
         grid = r"0\.00000\s+0\.50000"
         if mode:
             text += f"scf.Generation.Kpoint {mode}\n"
+        if mode or spin != "NC":
             grid = r"-0\.25000\s+0\.25000"
         (path / f"{name}.dat").write_text(text)
         cmd = [*shlex.split(launcher), "-np", str(ranks), str(binary), f"{name}.dat", "-nt", str(threads)]
@@ -127,8 +128,10 @@ def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC", points=40,
                                        MKL_NUM_THREADS="1", OPENMX_GPU="0"))
         charges = re.findall(r"\btotal=\s*(\S+)\s+ideal\(neutral\)", proc.stdout)
         if (proc.returncode or "The calculation was normally finished." not in proc.stdout or
+                "on entry to descinit" in proc.stdout.lower() or
                 "<Optical calculations end" not in proc.stdout or
                 (not cluster and not re.search(r"CDDF\.KGrids1:\s+" + grid, proc.stdout)) or
+                (optical_grid and not re.search(r"CDDF\.KGrids2:\s+" + grid, proc.stdout)) or
                 len(charges) != 3 or not all(math.isclose(float(x), 8.0, abs_tol=1.e-5) for x in charges)):
             raise RuntimeError(f"{ranks} ranks x {threads} threads failed {name} {mode or ''} optics, "
                                f"electron counts {charges}\n{proc.stdout[-2400:]}")
@@ -137,6 +140,15 @@ def run(binary, launcher, ranks, mode=None, cluster=False, spin="NC", points=40,
         spectra = {key: spectrum(path / f"{name}.{key}", cluster, spin, points) for key in FILES}
         check_properties(path, name, points, spectra)
         return spectra
+
+
+def compare(serial, shared, name, spin):
+    for key in FILES:
+        scale = max(map(abs, serial[key]))
+        delta = max(abs(a - b) for a, b in zip(serial[key], shared[key]))
+        if not scale or delta > scale * 1.e-5:
+            raise ValueError(f"{name} {spin} {key} peak {scale}, maximum difference {delta}")
+        print(f"{name} {spin} {key} max difference / peak {delta / scale:.3g}")
 
 
 def main():
@@ -148,17 +160,22 @@ def main():
     binary = args.binary.resolve(strict=True)
     # For H2O, 1 rank reads local orbitals while 4 ranks exercise halos,
     # an empty rank and per-thread scratch. Spinors always use position.
-    for cluster, name, spin in ((False, "Si2", "NC"), (True, "H2O", "NC"),
+    # The collinear band uses an independent optical mesh. One rank must
+    # visit both spins serially, four ranks split the spin and k groups.
+    for cluster, name, spin in ((False, "Si2", "NC"), (False, "Si2", "on"),
+                                (True, "H2O", "NC"),
                                 (True, "H2O", "off"), (True, "H2O", "on")):
-        serial = run(binary, args.launcher, 1, cluster=cluster, spin=spin, position=spin == "on")
-        shared = run(binary, args.launcher, 4, cluster=cluster, spin=spin,
-                     threads=2 if cluster else 1, position=spin == "on")
-        for key in FILES:
-            scale = max(map(abs, serial[key]))
-            delta = max(abs(a - b) for a, b in zip(serial[key], shared[key]))
-            if not scale or delta > scale * 1.e-5:
-                raise ValueError(f"{name} {spin} {key} peak {scale}, maximum difference {delta}")
-            print(f"{name} {spin} {key} max difference / peak {delta / scale:.3g}")
+        options = dict(cluster=cluster, spin=spin, position=cluster and spin == "on",
+                       optical_grid="2 2 1" if not cluster and spin == "on" else None)
+        serial = run(binary, args.launcher, 1, **options)
+        shared = run(binary, args.launcher, 4, threads=1 if spin == "NC" and not cluster else 2,
+                     **options)
+        compare(serial, shared, name, spin)
+    # On the shifted optical mesh this becomes one k point. The 11 x 1
+    # process grid for eight orbitals leaves three empty ScaLAPACK rows.
+    reference = run(binary, args.launcher, 1, spin="off")
+    sparse = run(binary, args.launcher, 11, spin="off")
+    compare(reference, sparse, "Si2", "off")
     # The only allowed empty orbital in this window is the final one.
     # A zero-based index used as a count produces no absorption at all.
     water = run(binary, args.launcher, 2, cluster=True, spin="off")

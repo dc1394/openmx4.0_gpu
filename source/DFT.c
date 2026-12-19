@@ -414,7 +414,7 @@ typedef struct {
   dcomplex *Hs2_Cx, *Ss2_Cx, *Cs2_Cx;
   dcomplex *Hs_Cx, *Ss_Cx, *Cs_Cx;
 
-  /* Optical calculations and noncollinear transport */
+  /* Noncollinear transport */
   dcomplex **S_Band;
 } DFTSolverWorkspace;
 
@@ -576,7 +576,8 @@ static void DFT_PrepareGpuSolverHSPackedCache_Cuda(OpenMXHamiltonianCache *cache
 
 typedef struct {
   const OpenMXAtomicViews *atomic;
-  int rank, contracted;
+  int rank, contracted, spin_mode;
+  OpenMXOpticalPacking packing;
   const DFTSolverWorkspace *workspace;
   const OpenMXElectronicViews *electronic;
   const OpenMXLocalBasisViews *local_basis;
@@ -2751,7 +2752,15 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core)
 
   if (CDDF_on==1){
 
-    DFTOpticalInput input = {atomic,myid0,optical_contracted,ws,electronic,local_basis};
+    OpenMXOpticalPacking packing = OPENMX_OPTICAL_CLUSTER;
+    if (Solver == 3) {
+      const int complex_terms = SpinP_switch == 3 && (SO_switch || Hub_U_switch ||
+          Constraint_NCS_switch || Zeeman_NCS_switch || Zeeman_NCO_switch);
+      packing = complex_terms ? OPENMX_OPTICAL_BAND_COMPLEX : OPENMX_OPTICAL_BAND;
+    }
+    DFTOpticalInput input = {
+      atomic,myid0,optical_contracted,SpinP_switch,packing,ws,electronic,local_basis
+    };
     time5 += OpenMX_Solver_Run(Calc_optical_conductivities_dielectric_functions,&input);
 
   }
@@ -4231,19 +4240,17 @@ static int Calc_optical_conductivities_dielectric_functions(
   dtime(&start);
   if (myid0 == Host_ID) printf("\n<Optical calculations start>\n");
   if (Solver == 2 || Solver == 3) {
-    Initialize_optical(owner,SpinP_switch,atomic,input->local_basis,input->contracted,electronic,&calc);
+    Initialize_optical(owner,input->spin_mode,input->packing,atomic,input->local_basis,
+                       input->contracted,electronic,&calc);
 
     if (Solver == 2) {
       Cluster_DFT_Optical_ScaLAPACK(&calc,atomic,"scf",1,ws->ko_col,H,iHNL,overlap,
           ws->myworld1,ws->NPROCS_WD1,ws->Comm_World_StartID1,ws->MPI_CommWD1,
           ws->is2,ws->ie2,ws->Ss_Re,ws->Cs_Re,ws->Hs_Re,ws->EVec1_Re);
     } else if (calc.spin_mode <= 1) {
-      Band_DFT_Col_Optical_ScaLAPACK(&calc,atomic,1,
-          CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3,H,overlap,
-          ws->MP,ws->order_GA,ws->ko,ws->koS,ws->H1,ws->S1,ws->CDM1);
+      Band_DFT_Col_Optical_ScaLAPACK(&calc,CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3);
     } else {
-      Band_DFT_NonCol_Optical(&calc,atomic,1,ws->koS,ws->S_Band,
-          CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3,H,iHNL,overlap);
+      Band_DFT_NonCol_Optical(&calc,CDDF_Kspace_grid1,CDDF_Kspace_grid2,CDDF_Kspace_grid3);
     }
   }
   dtime(&finish);
@@ -4737,13 +4744,6 @@ static OpenMXSpinSpiralOverlap *Allocate_Free_Band_NonCol(DFTSolverWorkspace *ws
       }
     }
 
-    if (CDDF_on==1){
-      ws->S_Band = (dcomplex**)malloc(sizeof(dcomplex*)*(ws->n+1));
-      for (i=0; i<ws->n+1; i++){
-	ws->S_Band[i] = (dcomplex*)malloc(sizeof(dcomplex)*(ws->n+1));
-      }
-    }
-
     /***********************************************
       allocation of arrays for the first world
       and
@@ -4982,13 +4982,6 @@ static OpenMXSpinSpiralOverlap *Allocate_Free_Band_NonCol(DFTSolverWorkspace *ws
       free(ws->EIGEN_Band[i]);
     }
     free(ws->EIGEN_Band);
-
-    if (CDDF_on==1){
-      for (i=0; i<ws->n+1; i++){
-	free(ws->S_Band[i]);
-      }
-      free(ws->S_Band);
-    }
 
     /* ***************************************************
           setting for BLACS in the matrix size of n

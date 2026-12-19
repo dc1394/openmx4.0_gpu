@@ -231,7 +231,7 @@ jobs:
         run: |
           python3 tests/run_spin_spiral_regression.py --binary build/cpu/openmx \
             --output build/cpu/spin-spiral --launcher "mpirun --oversubscribe --bind-to none"
-      - name: Compare noncollinear band and cluster spectra with one and four ranks
+      - name: Compare optical spectra across spin modes and MPI layouts, including empty process rows
         run: python3 tests/run_noncollinear_optics.py build/cpu/openmx --launcher "mpirun --oversubscribe --bind-to none"
       - name: Compare noncollinear DC-LNO on one, two and three ranks
         run: |

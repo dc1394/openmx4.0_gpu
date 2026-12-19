@@ -44,8 +44,8 @@ static int cluster_optical_run(OpenMXSolverInvocation *owner, void *data, double
   const OpenMXElectronicViews electronic = {
     .H=input->hamiltonian, .iHNL=input->imaginary, .OLP=&overlap
   };
-  Initialize_optical(owner,input->spin_mode,input->atomic,input->local_basis,Cnt_switch,
-                     &electronic,&calc);
+  Initialize_optical(owner,input->spin_mode,OPENMX_OPTICAL_CLUSTER,input->atomic,
+                     input->local_basis,Cnt_switch,&electronic,&calc);
   if (input->spin_mode == 3)
     *elapsed = OpenMX_ClusterOpticalSpinor(&calc,input->atomic,input->mode,
         input->iteration,input->hamiltonian,input->imaginary,input->overlap);

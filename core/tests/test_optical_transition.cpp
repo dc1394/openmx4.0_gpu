@@ -102,7 +102,7 @@ void run_case(OpenMXSolverInvocation *owner, int mode, int position, bool transp
   const int fields = !position ? 3 : mode == 3 ? 8 : mode+5;
   std::vector<double> data(12*fields);
   for (size_t i=0; i<data.size(); ++i) data[i] = std::cos(double(i)*0.33);
-  OpenMXOpticalOperators ops{orbitals,mode,position,neighbors,2,data.data(),data.size()};
+  OpenMXOpticalOperators ops{orbitals,mode,position,neighbors,2,data.data(),data.size(),OPENMX_OPTICAL_CLUSTER};
   OpenMXOpticalTransitions input{{0,states*states,states},mode == 1 ? 1 : 0,{0.13,0.05,-0.1},
       16.,-0.015,energy.data(),occupation.data(),states,{c.data(),c.size(),row_stride,col_stride}};
   char error[256]{};
