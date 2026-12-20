@@ -12,6 +12,8 @@ typedef struct {
   double criterion;
 } OpenMXScfControl;
 OpenMXScfControl *openmx_core_scf_control(OpenMXCoreContext*);
+struct OpenMXAdaptiveScf;
+struct OpenMXAdaptiveScf *openmx_core_adaptive_scf(OpenMXCoreContext*);
 
 /* Settings shared across the C, GPU and SCF mixing implementations.
    Only the active start is changed by restart acceleration and live

@@ -10,6 +10,11 @@
 #include <stdexcept>
 #include <utility>
 
+extern "C" OpenMXAdaptiveScf* openmx_core_adaptive_scf(OpenMXCoreContext* context)
+{
+  return context ? &context->adaptive_scf : nullptr;
+}
+
 extern "C" OpenMXScfControl* openmx_core_scf_control(OpenMXCoreContext* context)
 {
   return context ? &context->scf_control : nullptr;

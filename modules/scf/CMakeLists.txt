@@ -10,7 +10,7 @@ if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYP
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-add_library(openmx_scf STATIC src/poles.cpp src/chemical.cpp src/charge.cpp)
+add_library(openmx_scf STATIC src/poles.cpp src/chemical.cpp src/charge.cpp src/adaptive.cpp src/accuracy.cpp src/orbital_response.cpp)
 add_library(OpenMX::scf ALIAS openmx_scf)
 set_target_properties(openmx_scf PROPERTIES
   EXPORT_NAME scf POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF)

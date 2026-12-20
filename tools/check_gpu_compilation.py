@@ -65,8 +65,10 @@ def main():
             jobs.append((cc, name))
     jobs.append((cxx + (["-fopenmp"] if args.backend == "HIP" else ["-Xcompiler", "-fopenmp"]), "openmx_mgpu_gemm.cu"))
     jobs += [(cxx, n) for n in (
-        "openmx_gpu_dm.cu", "openmx_gpu_transform.cu",
+        "openmx_gpu_dm.cu", "openmx_gpu_transform.cu", "openmx_scf_accuracy_gpu.cu",
         "openmx_mgpu_runtime.cu", "openmx_band_kpath_gpu.cu", "openmx_mo_device.cu")]
+    probe = root / "tests/test_scf_accuracy_gpu.cu"
+    jobs.append((cxx, str(probe), probe.name))
     if args.backend == "HIP":
         host_cxx = shlex.split(args.cxx) + ["-ffp-contract=off", "-D__HIP_PLATFORM_AMD__"]
     else:

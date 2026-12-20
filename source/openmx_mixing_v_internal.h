@@ -7,6 +7,7 @@
 
 struct OpenMXMixingVState {
   OpenMXMemoryLog *memory_log;
+  struct OpenMXAdaptiveScf *adaptive;
   OpenMXReciprocalHistory *potential; /* grid storage belongs to the calculation */
   OpenMXMixingHistory *history; /* borrowed from this calculation */
   OpenMXBandEnergies *energies; /* borrowed from this calculation */

@@ -14,6 +14,7 @@
 #include "mpi.h"
 #include "lapack_prototypes.h"
 #include "openmx_common.h"
+#include "openmx_adaptive_scf.h"
 #include "openmx_gpu_topology.h"
 #include "openmx_env.h"
 #include "openmx_solver_workspace.h"
@@ -276,6 +277,7 @@ struct OpenMXBandColState {
   OpenMXBandEnergies *energies; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
   const OpenMXScfControl *scf_control;
+  struct OpenMXAdaptiveScf *adaptive;
 #if OPENMX_GPU_HIP
   OpenMXHamiltonianGpuState *hamiltonian_state; /* borrowed from this calculation */
   OpenMXHamiltonianCache *hamiltonian_cache; /* borrowed from this calculation */
@@ -394,6 +396,7 @@ OpenMXBandColState *Band_DFT_Col_Bind_Resources(OpenMXCoreContext *core)
     state->resources = owner;
     state->memory_log = openmx_core_memory_log(core);
     state->scf_control = openmx_core_scf_control(core);
+    state->adaptive = openmx_core_adaptive_scf(core);
 #if OPENMX_GPU_HIP
     state->hamiltonian_state = Set_Hamiltonian_GPU_Bind_Resources(core);
     state->hamiltonian_cache = Set_Hamiltonian_Cache_Bind_Resources(core);
@@ -583,50 +586,6 @@ static int BandCol_RefineIterations(BandColState *state)
 static size_t BandCol_RefineBasisBytes(BandColState *state, int n)
 {
     return (0 < BandCol_RefineIterations(state)) ? sizeof(dcomplex) * (size_t)n * (size_t)n : 0;
-}
-
-/* every rank, before the k-point loop of a call: possible says whether the
-   call takes the one-k-point-per-rank path with resident buffers,
-   possible_staged the same path with serialized turns (the bases staged on
-   the host between the passes), possible_kdense the k-dense path */
-static void BandCol_RefineBeginStep(BandColState *state, int SCF_iter, int possible, int possible_kdense, int possible_staged)
-{
-    if (state->mgpu_host_dense) possible=possible_kdense=possible_staged=0;
-    /* a hybrid functional keeps the FP64 eigensolver: the vectors that build
-       its exchange matrix come from an FP64 solve, and the passes of the
-       refined solves do not add the exchange matrix */
-    if (state->exact_exchange != NULL) possible=possible_kdense=possible_staged=0;
-    BandColRefineState *st = &state->refine;
-
-    BandCol_RefineConfigure(state);
-    if (SCF_iter == 1) {
-        st->final_stage = 0;
-        st->cycle_refined = 0;
-        state->refine_state.basis_valid = 0;   /* a new cycle may come with a new geometry */
-        BandCol_KRefReset(state);
-    }
-    st->transient = (SCF_iter == 1);
-    st->scf_iter = SCF_iter;
-    st->pending = 0;
-    st->solved = 0;
-    st->persistent = 0;
-    /* the occupations of the refinement are the plain Fermi function of
-       one chemical potential: XANES and emptied orbitals or states keep
-       the FP64 eigensolver */
-    st->last_refined = (possible && 0 < BandCol_RefineIterations(state) && !st->final_stage && !st->force_fp64 &&
-                        Cnt_switch == 0 && SCF_iter < state->scf_control->max_iterations && xanes_calc == 0 &&
-                        empty_occupation_flag == 0 && empty_states_flag == 0);
-    /* the k-dense path gates its first pass with the previous step's
-       chemical potential, so it starts at the second step */
-    st->kdense = (possible_kdense && 2 <= SCF_iter && 0 < BandCol_RefineIterations(state) && !st->final_stage &&
-                  !st->force_fp64 && Cnt_switch == 0 && SCF_iter < state->scf_control->max_iterations && xanes_calc == 0 &&
-                  empty_occupation_flag == 0 && empty_states_flag == 0);
-    st->staged = (possible_staged && 2 <= SCF_iter && 0 < BandCol_RefineIterations(state) && !st->final_stage &&
-                  !st->force_fp64 && Cnt_switch == 0 && SCF_iter < state->scf_control->max_iterations && xanes_calc == 0 &&
-                  empty_occupation_flag == 0 && empty_states_flag == 0);
-    if (state->kref != NULL) {
-        for (int slot = 0; slot < state->kref_slots; slot++) state->kref[slot].refined = 0;
-    }
 }
 
 /* every rank, after the second halves: the owners' solves decide the stage
@@ -2971,6 +2930,56 @@ static void BandCol_AfterStagedTurn(BandColState *state)
 }
 #endif /* OPENMX_GPU_HIP */
 
+int Band_DFT_Col_AdaptiveAvailable(BandColState *state, int n)
+{
+    BandCol_RefineConfigure(state);
+    return state->refine.defaulted && BandCol_RefineIterations(state)==2 && openmx_eigen_refine_size_ok(n);
+}
+
+/* every rank, before the k-point loops of a call: possible says whether the
+   call takes the one-k-point-per-rank path with every owner resident,
+   possible_staged the same path in serialized turn groups, possible_kdense
+   the k-dense path */
+static void BandCol_RefineBeginStep(BandColState *state, int SCF_iter, int possible, int possible_kdense, int possible_staged)
+{
+    if (state->mgpu_host_dense || state->exact_exchange != NULL)
+        possible=possible_kdense=possible_staged=0;
+    BandColRefineState *st = &state->refine;
+    int common;
+
+    BandCol_RefineConfigure(state);
+    if (SCF_iter == 1) {
+        st->final_stage = 0;
+        st->cycle_refined = 0;
+        state->refine_state.basis_valid = 0;   /* a new cycle may come with a new geometry */
+        BandCol_KRefReset(state);
+    }
+    st->transient = (SCF_iter == 1);
+    st->scf_iter = SCF_iter;
+    st->pending = 0;
+    st->solved = 0;
+    st->persistent = 0;
+    /* the occupations of the refinement are the plain Fermi function of one
+       chemical potential: XANES and emptied orbitals or states keep the
+       FP64 eigensolver */
+    /* An adaptive FP64 plan only applies to the automatic policy.
+       Explicit counts and final FP64 confirmation always take precedence. */
+    if (st->defaulted && state->adaptive && state->adaptive->force_fp64)
+        possible=possible_kdense=possible_staged=0;
+    /* Configure and reset a new cycle before consulting its stage flags. */
+    common = (0 < BandCol_RefineIterations(state) && !st->final_stage && !st->force_fp64 &&
+              Cnt_switch == 0 && SCF_iter < state->scf_control->max_iterations && xanes_calc == 0 &&
+              empty_occupation_flag == 0 && empty_states_flag == 0);
+    st->last_refined = (possible && common);
+    /* the two-pass solves gate their first pass with the previous step's
+       chemical potential, so they start at the second step */
+    st->kdense = (possible_kdense && 2 <= SCF_iter && common);
+    st->staged = (possible_staged && 2 <= SCF_iter && common);
+    if (state->kref != NULL) {
+        for (int slot = 0; slot < state->kref_slots; slot++) state->kref[slot].refined = 0;
+    }
+}
+
 /* The forward transform of a k-point's Hamiltonian into d_H: H (uploaded
    from H_in when given, else already on the device) to X^H H X */
 static void BandCol_GpuSolver_ForwardTransformDevice(BandColState *state, int n, const dcomplex *H_in)
@@ -3213,23 +3222,50 @@ static void BandCol_KRefSlotFree(BandColState *state, BandColKRefineSlot *slot, 
     slot->valid = 0;
 }
 
-#if OPENMX_GPU_HIP
-/* A refined solve of a two-pass path on the transformed Hamiltonian in d_H
-   (forward transform done by the caller): warm from the slot's basis when
-   allowed, with the occupations at mu, then ko[1..maxn] and the slot updated
-   (the basis kept on the host when keep is set and there is room).  Returns 1
-   when d_H's first maxn columns hold the refined vectors, 0 when the FP64
-   eigensolver has to take over (d_H still the Hermitian matrix). */
-#else
-/* A refined solve of the k-dense path on the transformed Hamiltonian in d_H
-   (forward transform done by the caller): warm from the slot's basis when
-   allowed, with the occupations at mu, then ko[1..maxn] and the slot updated
-   (the basis kept on the host when keep is set and there is room).  Returns 1
-   when d_H's first maxn columns hold the refined vectors, 0 when the FP64
-   eigensolver has to take over (d_H still the Hermitian matrix). */
-#endif
+/* A zero weight identifies the unchanged first pass. This routine runs
+   inside the local owner loops, so it must never call a collective. */
+static int BandCol_FinishRefinement(BandColState *state, EigenRefineState *ks,
+    EigenRefineDevice *dev, EigenRefineProblem *pb, const double *f0, EigenRefineReport *rep,
+    double weight, const double *density_levels)
+{
+    OpenMXScfTrial trial;
+    OpenMXAdaptiveScf *a=state->adaptive;
+    if (a && weight>0 && pb->defaulted && pb->iterations==2 && pb->maxn>=OPENMX_OA_MOMENTS &&
+        openmx_scf_trial_start(a,&trial,weight,pb->n,a->beta,state->refine_occ.mu,pb->warm,state->refine.kdense)) {
+        trial.density_levels=density_levels;
+        pb->trial=&trial;
+        pb->iterations=trial.requested;
+    }
+    int ok=openmx_eigen_refine_finish(ks,dev,pb,f0,rep);
+    if (pb->trial) {
+        openmx_scf_trial_record(a,&trial,ok==1);
+        pb->iterations=trial.completed;
+        pb->trial=NULL;
+    }
+    return ok;
+}
+
+static double BandCol_OccupationWeight(int spin_mode, int count, double sum)
+{
+    return (spin_mode==0 ? 2.0 : 1.0)*count/sum;
+}
+
+/* A missing workspace or a failed prepare can bypass FinishRefinement.
+   Pass 1 still supplied the occupations, so a local FP64 replacement of
+   just the vectors must also trigger the collective two-pass retry. */
+static void BandCol_MissingSecondPass(BandColState *state)
+{
+    if (openmx_scf_audits_oa(state->adaptive)) {
+        OpenMXScfTrial failed={0};
+        failed.two_pass=1;
+        openmx_scf_trial_record(state->adaptive,&failed,0);
+    }
+}
+
+/* Forward transform done by the caller. On failure d_H still holds
+   the Hermitian matrix. On success keep the basis for a possible restart. */
 static int BandCol_KDenseRefinedSolve(BandColState *state, int n, int maxn, double *ko, BandColKRefineSlot *slot, int warm_allowed,
-                                      double mu, int keep)
+                                      double mu, int keep, double weight, const double *density_levels)
 {
     BandColGpuSolverCtx *ctx = &state->gpusolver_ctx;
     BandColRefineState  *st = &state->refine;
@@ -3278,7 +3314,10 @@ static int BandCol_KDenseRefinedSolve(BandColState *state, int n, int maxn, doub
     if (rc == 1) {
         state->refine_occ.mu = mu;
         for (int i = 0; i < n; i++) f0[i] = BandCol_RefineFermi(e0[i], i + 1, &state->refine_occ);
-        rc = openmx_eigen_refine_finish(ks, dev, &pb, f0, &rep);
+        rc = BandCol_FinishRefinement(state, ks, dev, &pb, f0, &rep, weight, density_levels);
+    }
+    else if (density_levels != NULL) {
+        BandCol_MissingSecondPass(state);
     }
     if (rc != 1 && st->persistent < rep.persistent) st->persistent = rep.persistent;
     openmx_core_native_free(state->resources,e0);
@@ -3338,7 +3377,7 @@ static int BandCol_KDenseRefinedPass1(BandColState *state, int n, int maxn, cons
     if (!BandCol_RefineEnsureDeviceBasis(state, n)) return 0;
     BandCol_GpuSolver_ForwardTransformDevice(state, n, H_in);
     slot->refined = BandCol_KDenseRefinedSolve(state, n, maxn, ko, slot,
-                                               openmx_eigen_refine_warm_band_step(state->refine.scf_iter), state->chemical->chemical_potential, 1);
+                                               openmx_eigen_refine_warm_band_step(state->refine.scf_iter), state->chemical->chemical_potential, 1, 0.0, NULL);
     if (!slot->refined) {
         BandCol_GpuSolver_Eigen_Hip(state, ctx->d_H, n, maxn, ko + 1);
     }
@@ -3356,7 +3395,7 @@ static int BandCol_KDenseRefinedPass1(BandColState *state, int n, int maxn, cons
     BandCol_GpuSolver_ForwardTransformDevice(state, n, H_in);
     BANDCOL_PROF_T0(prof_t0);
     slot->refined = BandCol_KDenseRefinedSolve(state, n, maxn, ko, slot, openmx_eigen_refine_warm_band_step(state->refine.scf_iter),
-                                               state->chemical->chemical_potential, 1);
+                                               state->chemical->chemical_potential, 1, 0.0, NULL);
     if (!slot->refined) {
         BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_H, n, maxn, ko + 1, !BandCol_EigenvaluesOnlyNoVectors());
     }
@@ -3370,7 +3409,7 @@ static int BandCol_KDenseRefinedPass1(BandColState *state, int n, int maxn, cons
    stride n), of an FP64 solve when the refinement failed. */
 #endif /* OPENMX_GPU_HIP */
 static dcomplex *BandCol_KDenseRefinedPass2(BandColState *state, int n, int maxn, const dcomplex *H_in, double *ko, int slot_index,
-                                            double mu)
+                                            double mu, double weight, const double *density_levels)
 {
     BandColGpuSolverCtx *ctx = &state->gpusolver_ctx;
     BandColKRefineSlot  *slot = &state->kref[slot_index];
@@ -3386,7 +3425,10 @@ static dcomplex *BandCol_KDenseRefinedPass2(BandColState *state, int n, int maxn
     BANDCOL_PROF_T0(prof_t0);
 #endif
     if (BandCol_RefineEnsureDeviceBasis(state, n)) {
-        ok = BandCol_KDenseRefinedSolve(state, n, maxn, ko, slot, 1, mu, openmx_eigen_refine_warm_band_enabled());
+        ok = BandCol_KDenseRefinedSolve(state, n, maxn, ko, slot, 1, mu, openmx_eigen_refine_warm_band_enabled(), weight, density_levels);
+    }
+    else {
+        BandCol_MissingSecondPass(state);
     }
     if (!ok) {
 #if OPENMX_GPU_HIP
@@ -3546,7 +3588,7 @@ static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, 
    eigenvalues to ko[1..maxn] and the back transform.  Returns the device
    eigenvectors (d_tmp), of an FP64 solve when the refinement failed. */
 #endif
-static dcomplex *BandCol_RefinedSecondHalf(BandColState *state, int n, int maxn, double *ko, double mu)
+static dcomplex *BandCol_RefinedSecondHalf(BandColState *state, int n, int maxn, double *ko, double mu, double weight)
 {
     BandColGpuSolverCtx *ctx = &state->gpusolver_ctx;
     BandColRefineState  *st = &state->refine;
@@ -3564,7 +3606,7 @@ static dcomplex *BandCol_RefinedSecondHalf(BandColState *state, int n, int maxn,
 #if !OPENMX_GPU_HIP
     BANDCOL_PROF_T0(prof_t0);
 #endif
-    rc = openmx_eigen_refine_finish(&state->refine_state, &state->refine_dev, pb, f0, &rep);
+    rc = BandCol_FinishRefinement(state, &state->refine_state, &state->refine_dev, pb, f0, &rep, weight, NULL);
     openmx_core_native_free(state->resources,f0);
     st->pending = 0;
     if (rc != 1 && st->persistent < rep.persistent) st->persistent = rep.persistent;
@@ -6103,7 +6145,8 @@ diagonalize1:
                     }
                     if (state->kref != NULL && state->kref[my_gpu_turn].refined) {
                         evec_device = BandCol_KDenseRefinedPass2(state, n, MaxN, construct_on_device ? NULL : Hs, ko,
-                                                                 my_gpu_turn, refine_mu);
+                                                                 my_gpu_turn, refine_mu,
+                                      BandCol_OccupationWeight(SpinP_switch,T_k_op[my_kloop],sum_weights),NULL);
                     } else if (construct_on_device) {
                         evec_device = BandCol_GpuSolver_SolveHamiltonianDeviceInput(state, n, MaxN, ko);
                     } else {
@@ -6120,7 +6163,8 @@ diagonalize1:
         }
         else {
             if (owns_global_dense_rank && state->refine.pending) {
-                dcomplex *evec_device = BandCol_RefinedSecondHalf(state, n, MaxN, ko, refine_mu);
+                dcomplex *evec_device = BandCol_RefinedSecondHalf(state, n, MaxN, ko, refine_mu,
+                                        BandCol_OccupationWeight(SpinP_switch,T_k_op[my_kloop],sum_weights));
 
                 BandCol_AfterDenseSolve_Hip(state, evec_device, n);
                 /* the basis stays only for a warm start of the next step */
@@ -6176,7 +6220,8 @@ diagonalize1:
                     BandCol_GpuSolver_LoadTransformedS(state, n);
                 }
                 if (state->kref != NULL && state->kref[gpu_turn].refined) {
-                    evec_device = BandCol_KDenseRefinedPass2(state, n, MaxN, construct_on_device ? NULL : Hs, ko, gpu_turn, mu);
+                    evec_device = BandCol_KDenseRefinedPass2(state, n, MaxN, construct_on_device ? NULL : Hs, ko, gpu_turn, mu,
+                                  BandCol_OccupationWeight(SpinP_switch,T_k_op[kloop],sum_weights),NULL);
                 } else if (construct_on_device) {
                     evec_device = BandCol_GpuSolver_SolveHamiltonianDeviceInput(state, n, MaxN, ko);
                 } else {
@@ -6214,7 +6259,8 @@ diagonalize1:
 
             spin = myworld1;
             kloop = S_knum;
-            evec_device = BandCol_RefinedSecondHalf(state, n, MaxN, ko, mu);
+            evec_device = BandCol_RefinedSecondHalf(state, n, MaxN, ko, mu,
+                          BandCol_OccupationWeight(SpinP_switch,T_k_op[kloop],sum_weights));
             BandCol_AfterDenseSolve_Cuda(state, evec_device, n, MaxN);
             for (l = 1; l <= MaxN; l++) {
                 EIGEN[spin][kloop][l] = ko[l];
@@ -6444,6 +6490,7 @@ diagonalize1:
              band energy in a finite temperature
     ****************************************************/
 
+    double adaptive_dn=0.0, adaptive_count=0.0, adaptive_tail=0.0;
     Eele0[0] = 0.0;
     Eele0[1] = 0.0;
 
@@ -6462,6 +6509,11 @@ diagonalize1:
                     x = x_cut;
                 FermiF = FermiFunc(x, spin, l, &l, &x);
 
+                if (state->adaptive->mode) {
+                    adaptive_count += FermiF * T_k_op[kloop];
+                    adaptive_dn += FermiF * (1.0-FermiF) * T_k_op[kloop];
+                    if (l==MaxN && MaxN<n) adaptive_tail=fmax(adaptive_tail,FermiF);
+                }
                 Eele0[spin] += FermiF * EIGEN[spin][kloop][l] * (double)T_k_op[kloop];
             }
         }
@@ -6476,6 +6528,11 @@ diagonalize1:
     }
 
     state->energies->band = Eele0[0] + Eele0[1];
+    if (state->adaptive->mode) {
+        const double factor=(SpinP_switch == 0 ? 2.0 : 1.0) / sum_weights;
+        openmx_scf_adaptive_spectrum(state->adaptive,Beta*factor*adaptive_dn,
+            factor*adaptive_count-(TZ-system_charge),adaptive_tail,state->chemical->chemical_potential);
+    }
 
     if (2 <= level_stdout) {
         printf("myid0=%2d ChemP=%lf, Eele0[0]=%lf, Eele0[1]=%lf\n", myid0, state->chemical->chemical_potential, Eele0[0], Eele0[1]);
@@ -7309,7 +7366,9 @@ diagonalize1:
                                density matrix weights stay those of EIGEN, the
                                eigenvalues of pass 1) */
                             evec_device = BandCol_KDenseRefinedPass2(state, n, MaxN, construct_on_device ? NULL : Hs, ko,
-                                                                     (int)cache_slot, state->chemical->chemical_potential);
+                                                                     (int)cache_slot, state->chemical->chemical_potential,
+                                          BandCol_OccupationWeight(SpinP_switch,T_k_op[kloop],sum_weights),
+                                          EIGEN[spin][kloop]+1);
                         } else if (construct_on_device) {
                             evec_device = BandCol_GpuSolver_SolveHamiltonianDeviceInput(state, n, MaxN, ko);
                         } else {
@@ -7483,7 +7542,9 @@ diagonalize1:
 
                         if (state->kref != NULL && state->kref[cache_slot].refined) {
                             evec_device = BandCol_KDenseRefinedPass2(state, n, MaxN, construct_on_device ? NULL : Hs, ko,
-                                                                     (int)cache_slot, state->chemical->chemical_potential);
+                                                                     (int)cache_slot, state->chemical->chemical_potential,
+                                          BandCol_OccupationWeight(SpinP_switch,T_k_op[kloop],sum_weights),
+                                          EIGEN[spin][kloop]+1);
                         } else if (construct_on_device) {
                             evec_device = BandCol_GpuSolver_SolveHamiltonianDeviceInput(state, n, MaxN, ko);
                         } else {

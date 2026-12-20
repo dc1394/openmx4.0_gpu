@@ -24,7 +24,8 @@
 //   /opt/rocm-7.2.0/bin/hipcc -std=c++20 -O2 --offload-arch=gfx1200 -Isource $($MPI/bin/mpicc --showme:compile) \
 //       -c tools/check_eigen_refine_hip.cu -o check_eigen_refine_hip.o
 //   /opt/rocm-7.2.0/bin/hipcc --offload-arch=gfx1200 check_eigen_refine_hip.o source/eigen_refine_gpu.o \
-//       source/gemmul8_bridge.o source/magma_openmx.o source/third_party/magma/lib/libmagma.a \
+//       source/openmx_scf_accuracy_gpu.o source/gemmul8_bridge.o source/magma_openmx.o \
+//       source/third_party/magma/lib/libmagma.a \
 //       source/third_party/GEMMul8/lib/libgemmul8.a $($MPI/bin/mpicc --showme:link) \
 //       -L/opt/rocm-7.2.0/lib -lhipsolver -lhipblas -lhipblaslt -lrocblas \
 //       -L$AOCL/lib -lflame -lblis -o check_eigen_refine_hip

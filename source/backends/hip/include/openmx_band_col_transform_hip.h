@@ -250,46 +250,6 @@ static int BandCol_RefineFits(BandColState *state, int base, int n, int maxn, in
     return fit;
 }
 
-/* every rank, before the k-point loops of a call: possible says whether the
-   call takes the one-k-point-per-rank path with every owner resident,
-   possible_staged the same path in serialized turn groups, possible_kdense
-   the k-dense path */
-static void BandCol_RefineBeginStep(BandColState *state, int SCF_iter, int possible, int possible_kdense, int possible_staged)
-{
-    if (state->mgpu_host_dense || state->exact_exchange != NULL)
-        possible=possible_kdense=possible_staged=0;
-    BandColRefineState *st = &state->refine;
-    int common;
-
-    BandCol_RefineConfigure(state);
-    if (SCF_iter == 1) {
-        st->final_stage = 0;
-        st->cycle_refined = 0;
-        state->refine_state.basis_valid = 0;   /* a new cycle may come with a new geometry */
-        BandCol_KRefReset(state);
-    }
-    st->transient = (SCF_iter == 1);
-    st->scf_iter = SCF_iter;
-    st->pending = 0;
-    st->solved = 0;
-    st->persistent = 0;
-    /* the occupations of the refinement are the plain Fermi function of one
-       chemical potential: XANES and emptied orbitals or states keep the
-       FP64 eigensolver */
-    /* Configure and reset a new cycle before consulting its stage flags. */
-    common = (0 < BandCol_RefineIterations(state) && !st->final_stage && !st->force_fp64 &&
-              Cnt_switch == 0 && SCF_iter < state->scf_control->max_iterations && xanes_calc == 0 &&
-              empty_occupation_flag == 0 && empty_states_flag == 0);
-    st->last_refined = (possible && common);
-    /* the two-pass solves gate their first pass with the previous step's
-       chemical potential, so they start at the second step */
-    st->kdense = (possible_kdense && 2 <= SCF_iter && common);
-    st->staged = (possible_staged && 2 <= SCF_iter && common);
-    if (state->kref != NULL) {
-        for (int slot = 0; slot < state->kref_slots; slot++) state->kref[slot].refined = 0;
-    }
-}
-
 /* every rank, after the refined solves of a call: the owners' solves decide
    the stage for all ranks alike */
 static void BandCol_RefineEndStep(BandColState *state)

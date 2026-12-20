@@ -1,0 +1,39 @@
+System.Name probe
+level.of.stdout 2
+level.of.fileout 2
+Species.Number 1
+<Definition.of.Atomic.Species
+Al Al7.0-s2p2d1 Al_PBE19
+Definition.of.Atomic.Species>
+Atoms.Number 4
+Atoms.SpeciesAndCoordinates.Unit Ang
+<Atoms.SpeciesAndCoordinates
+1 Al 0.025000000000 0.000000000000 5.000000000000 1.5 1.5
+2 Al 2.025000000000 2.025000000000 5.000000000000 1.5 1.5
+3 Al 2.025000000000 0.000000000000 7.025000000000 1.5 1.5
+4 Al 0.000000000000 2.025000000000 7.025000000000 1.5 1.5
+Atoms.SpeciesAndCoordinates>
+Atoms.UnitVectors.Unit Ang
+<Atoms.UnitVectors
+4.050000000000 0 0
+0 4.050000000000 0
+0 0 14.050000000000
+Atoms.UnitVectors>
+scf.XcType GGA-PBE
+scf.SpinPolarization off
+scf.ElectronicTemperature 600
+scf.energycutoff 110
+scf.maxIter 90
+scf.EigenvalueSolver Band
+scf.Kgrid 3 3 1
+scf.Mixing.Type rmm-diisk
+scf.Init.Mixing.Weight 0.10
+scf.Min.Mixing.Weight 0.001
+scf.Max.Mixing.Weight 0.4
+scf.Mixing.History 7
+scf.Mixing.StartPulay 5
+scf.Mixing.EveryPulay 1
+scf.criterion 1.0e-10
+scf.stress.tensor on
+MD.Type Nomd
+MD.maxIter 1

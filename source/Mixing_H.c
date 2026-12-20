@@ -18,6 +18,7 @@
 #include "openmx_host_memory.h"
 #include "openmx_native_resources.h"
 #include "openmx_mixing_h_state.h"
+#include "../modules/scf/include/openmx/scf/orbital_response.h"
 #include "openmx_solver_workspace.h"
 #include <limits.h>
 
@@ -65,6 +66,7 @@ typedef struct {
 } MixH_IncState;
 
 struct OpenMXMixingHState {
+  struct OpenMXAdaptiveScf *adaptive;
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
   OpenMXMixingHistory *history; /* shared by this calculation's mixing methods */
@@ -2793,6 +2795,77 @@ static void MixH_IncComputeRow(OpenMXSolverInvocation *scratch, MixingHState *st
   }
 }
 
+/* Borrowed for a single Pulay invocation, including its CPU fallback. */
+typedef struct {
+  int local_atoms, total_atoms, spin;
+  const int *global, *species, *orbitals, *neighbours;
+  int *const *neighbour_id;
+  MPI_Comm comm;
+} MixHLayout;
+
+/* All three tiers maintain the same host history before publication.
+   Project the current AO metric and a few differences, never an AO-sized
+   dielectric matrix. The complex and transverse blocks have separate
+   safeguards against an apparently good step in the charge channel. */
+static double MixH_AdaptiveAlpha(MixingHState *state, int iteration, int dim, const double *coes,
+    double nominal, OpenMXSolverRealFieldView metric, const OpenMXElectronicViews *electronic,
+    const MixHLayout *layout)
+{
+  OpenMXAdaptiveScf *a=state->adaptive;
+  if (!a || !a->mode || a->last_mix==a->step || dim<2 || dim>OPENMX_RESPONSE_HISTORY) return nominal;
+  const int depth=openmx_scf_adaptive_depth(a,iteration,dim);
+  enum { chunks=16 };
+  double parts[chunks][OPENMX_ORBITAL_SUMS]={{0}}, sums[OPENMX_ORBITAL_SUMS]={0};
+#pragma omp parallel for schedule(static) if(layout->local_atoms>1)
+  for (int part=0; part<chunks; ++part) {
+    for (int atom=part+1; atom<=layout->local_atoms; atom+=chunks) {
+      const int center=layout->global[atom], ni=layout->orbitals[layout->species[center]];
+      for (int h=0; h<=layout->neighbours[center]; ++h) {
+        const int nj=layout->orbitals[layout->species[layout->neighbour_id[center][h]]];
+        for (int i=0; i<ni; ++i) {
+          const double weight=metric.blocks[atom].values[i]/layout->total_atoms;
+          for (int im=0; im<=(layout->spin==3); ++im) {
+            double ******x=im ? electronic->HisH2 : electronic->HisH1;
+            double ******r=im ? electronic->ResidualH2 : electronic->ResidualH1;
+            const int channels=im ? 3 : layout->spin+1;
+            for (int spin=0; spin<channels; spin+=(spin==0 ? 2 : 1)) {
+              const int pair=spin==0 && channels>1;
+              OpenMXScfOrbitalRow up,down;
+              for (int m=0; m<dim; ++m) {
+                up.x[m]=x[m][spin][atom][h][i];
+                up.r[m]=r[m][spin][atom][h][i];
+                if (pair) {
+                  down.x[m]=x[m][1][atom][h][i];
+                  down.r[m]=r[m][1][atom][h][i];
+                }
+              }
+              openmx_scf_orbital_row(&up,pair ? &down : NULL,nj,dim,depth,coes+1,weight,
+                                     h==0,spin>=2,im,parts[part]);
+            }
+          }
+        }
+      }
+    }
+  }
+  for (int p=0; p<chunks; ++p)
+    for (int j=0; j<OPENMX_ORBITAL_SUMS; ++j) sums[j]+=parts[p][j];
+  MPI_Allreduce(MPI_IN_PLACE,sums,OPENMX_ORBITAL_SUMS,MPI_DOUBLE,MPI_SUM,layout->comm);
+  const OpenMXScfOrbitalPrediction h=openmx_scf_orbital_predict(a,iteration,dim,coes+1,nominal,
+                                                              layout->spin==3,sums);
+  const OpenMXScfPrediction p=h.prediction;
+  if (a->verbose) {
+    printf("<adaptive_scf> mix=H step=%d response_of=%d solve=%d rows=%d alpha0=%.8g "
+           "candidate=%.8g alpha=%.8g r=%.8e prior_q=%.8e q0=%.8e q=%.8e pairs=%d "
+           "site=%.8e magnetic=%.8e imaginary=%.8e veto=%d release=%d fallback=%d\n",
+           a->step,a->step-1,a->step,p.depth,nominal,p.candidate,p.alpha,h.residual[OPENMX_ORBITAL_ALL],
+           p.previous_prediction,p.nominal_prediction,p.prediction,h.pairs,h.residual[OPENMX_ORBITAL_SITE],
+           h.residual[OPENMX_ORBITAL_MAGNETIC],h.residual[OPENMX_ORBITAL_IMAGINARY],
+           h.veto,p.released,p.fallback);
+    fflush(stdout);
+  }
+  return p.alpha;
+}
+
 /* fused optimum-residual + Hamiltonian mixing sweep:
    H = sum_m coes[m+1]*HisH1[m] + alpha * sum_m coes[m+1]*ResidualH1[m] */
 static void MixH_IncMixSweep(int dim, double alpha, const double *coes, const OpenMXElectronicViews *electronic)
@@ -2880,7 +2953,8 @@ static void MixH_IncMixSweep(int dim, double alpha, const double *coes, const Op
   }
 }
 
-static void Pulay_Mixing_H_Inc(OpenMXSolverInvocation *scratch, MixingHState *state, int MD_iter, int SCF_iter, int SCF_iter0, int dim, const OpenMXElectronicViews *electronic)
+static void Pulay_Mixing_H_Inc(OpenMXSolverInvocation *scratch, MixingHState *state, int MD_iter, int SCF_iter, int SCF_iter0, int dim, const OpenMXElectronicViews *electronic,
+                                const MixHLayout *layout)
 {
   double ******HisH1=electronic->HisH1;
   double ******HisH2=electronic->HisH2;
@@ -3043,6 +3117,8 @@ static void Pulay_Mixing_H_Inc(OpenMXSolverInvocation *scratch, MixingHState *st
   else
     alpha = 1.0;
 
+  alpha=MixH_AdaptiveAlpha(state,SCF_iter,dim,coes,alpha,metric,electronic,layout);
+
   MixH_IncMixSweep(dim, alpha, coes, electronic);
 
   /* Hamiltonian history shift (pointer rotation) and save of the mixed H */
@@ -3059,7 +3135,8 @@ static void Pulay_Mixing_H_Inc(OpenMXSolverInvocation *scratch, MixingHState *st
   (void)SCF_iter0;
 }
 
-static void Pulay_Mixing_H_GPU(OpenMXSolverInvocation *scratch, MixingHState *state, int MD_iter, int SCF_iter, int SCF_iter0, int dim, const OpenMXElectronicViews *electronic)
+static void Pulay_Mixing_H_GPU(OpenMXSolverInvocation *scratch, MixingHState *state, int MD_iter, int SCF_iter, int SCF_iter0, int dim, const OpenMXElectronicViews *electronic,
+                                const MixHLayout *layout)
 {
   double ******HisH1=electronic->HisH1;
   double ******HisH2=electronic->HisH2;
@@ -3239,6 +3316,8 @@ static void Pulay_Mixing_H_GPU(OpenMXSolverInvocation *scratch, MixingHState *st
   else
     alpha = 1.0;
 
+  alpha=MixH_AdaptiveAlpha(state,SCF_iter,dim,coes,alpha,metric,electronic,layout);
+
   MixH_MixFromHistory(state, dim, alpha, coes, state->gpu.h_r, electronic);
 
   /* shift the Hamiltonian history (pointer rotation) and save the mixed H */
@@ -3281,6 +3360,10 @@ void Pulay_Mixing_H(OpenMXSolverInvocation *scratch, MixingHState *state, int MD
   if (SCF_iter<=state->history->settings.history_length) dim = SCF_iter-1;
   else                          dim = state->history->settings.history_length;
 
+  const MixHLayout current={Matomnum,atomnum,SpinP_switch,M2G,WhatSpecies,Spe_Total_NO,
+                            FNAN,natn,mpi_comm_level1};
+  const MixHLayout *layout=&current;
+
   /* GPU fast path; MPI-collective on every rank.  On a negative device
      preflight the original CPU code below runs unchanged. */
 
@@ -3289,11 +3372,11 @@ void Pulay_Mixing_H(OpenMXSolverInvocation *scratch, MixingHState *state, int MD
     MPI_Comm_rank(mpi_comm_level1,&myid_mixh);
     tier = MixH_GpuPreflight(state, MD_iter, myid_mixh);
     if (tier == 1){
-      Pulay_Mixing_H_GPU(scratch, state, MD_iter, SCF_iter, SCF_iter0, dim, electronic);
+      Pulay_Mixing_H_GPU(scratch, state, MD_iter, SCF_iter, SCF_iter0, dim, electronic, layout);
       return;
     }
     if (tier == 2){
-      Pulay_Mixing_H_Inc(scratch, state, MD_iter, SCF_iter, SCF_iter0, dim, electronic);
+      Pulay_Mixing_H_Inc(scratch, state, MD_iter, SCF_iter, SCF_iter0, dim, electronic, layout);
       return;
     }
   }
@@ -3649,6 +3732,8 @@ void Pulay_Mixing_H(OpenMXSolverInvocation *scratch, MixingHState *state, int MD
     alpha = 0.8;
   else
     alpha = 1.0;
+
+  alpha=MixH_AdaptiveAlpha(state,SCF_iter,dim,coes,alpha,metric,electronic,layout);
 
   if (SpinP_switch==3){
 
@@ -4555,6 +4640,7 @@ OpenMXMixingHState *Mixing_H_Bind_Resources(OpenMXCoreContext *core)
   }
   MixingHState *state=(MixingHState*)metadata;
   if (!state->initialized) {
+    state->adaptive=openmx_core_adaptive_scf(core);
     state->resources=owner;
     if(!openmx_core_mixing_history(core,&state->history,error,sizeof(error))) {
       fprintf(stderr,"OpenMX mixing history: %s\n",error);

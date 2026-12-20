@@ -24,6 +24,7 @@
 #include "lapack_prototypes.h"
 #include "openmx_mixing_lapack.h"
 #include "openmx_mixing_gram.h"
+#include "openmx_adaptive_mixing.h"
 #include <omp.h>
 
 
@@ -154,6 +155,9 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
   size_Kerker_weight = My_NumGridB_CB;
   Kerker_weight = OpenMX_Solver_OverwriteReal(scratch,"rhok-DIIS_Mixing_Rhok_Normal-Kerker_weight",My_NumGridB_CB);
+  const int predict=state->adaptive->mode && SCF_iter>=3 && mix->pulay_interval>0 &&
+                    SCF_iter%mix->pulay_interval==0;
+  double *response_g2=predict ? OpenMX_Solver_OverwriteReal(scratch,"adaptive-g2",My_NumGridB_CB) : NULL;
 
   /***********************************
             set Kerker_weight 
@@ -191,6 +195,7 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
     if (k1==0 && k2==0 && k3==0)  weight = 0.5;
     else                          weight = (G2 + G02)/(G2 + G02p);
 
+    if (response_g2) response_g2[k]=G2;
     Kerker_weight[k] = sqrt(weight);
 
   } /* k */
@@ -358,7 +363,7 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
 #pragma omp parallel for collapse(2) schedule(static)
       for (spin=0; spin<spinmax; ++spin) {
-        for (k=0; k<My_NumGridB_CB; ++k) {
+        for (k=0; k<size_Kerker_weight; ++k) {
           openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k] += tmp0*openmx_mix_residual(re,pSCF_iter,spin)[k];
           openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k] += tmp0*openmx_mix_residual(im,pSCF_iter,spin)[k];
         }
@@ -404,12 +409,18 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
 #pragma omp parallel for collapse(2) schedule(static)
         for (spin=0; spin<spinmax; ++spin) {
-          for (k=0; k<My_NumGridB_CB; ++k) {
+          for (k=0; k<size_Kerker_weight; ++k) {
             openmx_mix_row(re,0,spin)[k] += tmp0*openmx_mix_row(re,pSCF_iter,spin)[k];
             openmx_mix_row(im,0,spin)[k] += tmp0*openmx_mix_row(im,pSCF_iter,spin)[k];
           }
         }
       } /* pSCF_iter */
+
+      if (predict)
+        coef_OptRho=OpenMX_AdaptivePulay(state->adaptive,SCF_iter,&grid->density,
+            &Re_OptRhok,&Im_OptRhok,response_g2,Kerker_weight,(double)Ngrid1*Ngrid2*Ngrid3,
+            G0*G0,rtv,1.0<state->history->norm[0],NumMix,alden+1,&IA,mix->kerker_factor,
+            coef_OptRho,mpi_comm_level1);
 
       /* Correction by optimized residual rho */
 
@@ -1560,6 +1571,7 @@ OpenMXMixingRhokState *Mixing_Rhok_Bind_Resources(OpenMXCoreContext *core)
   }
   MixingRhokState *state=(MixingRhokState*)metadata;
   state->memory_log=openmx_core_memory_log(core);
+  state->adaptive=openmx_core_adaptive_scf(core);
   if (!state->initialized) {
     if(!openmx_core_mixing_history(core,&state->history,error,sizeof(error))) {
       fprintf(stderr,"OpenMX mixing history: %s\n",error);

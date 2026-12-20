@@ -274,6 +274,7 @@
     "openmx_globals.c",
     "openmx_gpu_transform.cu",
     "openmx_gpu_dm.cu",
+    "openmx_scf_accuracy_gpu.cu",
     "openmx_gpu_dm_collective.c",
     "openmx_cluster_capacity.c",
     "openmx_host_memory.c",

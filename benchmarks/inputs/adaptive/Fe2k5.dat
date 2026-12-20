@@ -1,0 +1,37 @@
+System.Name probe
+level.of.stdout 2
+level.of.fileout 2
+Species.Number 1
+<Definition.of.Atomic.Species
+Fe Fe6.0S-s2p2d1 Fe_PBE19S
+Definition.of.Atomic.Species>
+Atoms.Number 2
+Atoms.SpeciesAndCoordinates.Unit Ang
+<Atoms.SpeciesAndCoordinates
+1 Fe 0.025000000000 0.000000000000 0.000000000000 8 6
+2 Fe 1.420000000000 1.420000000000 1.420000000000 8 6
+Atoms.SpeciesAndCoordinates>
+Atoms.UnitVectors.Unit Ang
+<Atoms.UnitVectors
+2.840000000000 0 0
+0 2.840000000000 0
+0 0 2.840000000000
+Atoms.UnitVectors>
+scf.XcType GGA-PBE
+scf.SpinPolarization on
+scf.ElectronicTemperature 600
+scf.energycutoff 110
+scf.maxIter 90
+scf.EigenvalueSolver Band
+scf.Kgrid 5 5 5
+scf.Mixing.Type rmm-diisk
+scf.Init.Mixing.Weight 0.10
+scf.Min.Mixing.Weight 0.001
+scf.Max.Mixing.Weight 0.4
+scf.Mixing.History 7
+scf.Mixing.StartPulay 5
+scf.Mixing.EveryPulay 1
+scf.criterion 1.0e-10
+scf.stress.tensor on
+MD.Type Nomd
+MD.maxIter 1

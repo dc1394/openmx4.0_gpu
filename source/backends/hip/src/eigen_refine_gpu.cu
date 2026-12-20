@@ -50,6 +50,7 @@
    and every loop is a kernel on the stream of the caller's hipBLAS handle.
 */
 #include "eigen_refine_gpu.h"
+#include "openmx_scf_accuracy_gpu.h"
 #include "openmx_env.h"
 #include "openmx_gpu_error.h"
 #include "openmx_native_resources.h"
@@ -1260,6 +1261,19 @@ extern "C" int openmx_eigen_refine_prepare(EigenRefineState *st, EigenRefineDevi
     return 1;
 }
 
+/* This projection is also the input of a possible additional Newton
+   correction. Keep Y for the complement update and leave A untouched. */
+static void refine_project(EigenRefineDevice *dev, int cplx, int n, int kc,
+                           double *a, double *x, double *yb, double *b1, double *b2)
+{
+    refine_check_blas(refine_gemm(dev, cplx, HIPBLAS_OP_N, HIPBLAS_OP_N, n, kc, n, a, n, x, n, 0.0, yb, n),
+                      "A X1");
+    refine_check_blas(refine_gemm(dev, cplx, HIPBLAS_OP_C, HIPBLAS_OP_N, n, kc, n, x, n, yb, n, 0.0, b2, n),
+                      "X^H Y");
+    refine_check_blas(refine_gemm(dev, cplx, HIPBLAS_OP_C, HIPBLAS_OP_N, n, kc, n, x, n, x, n, 0.0, b1, n),
+                      "X^H X1");
+}
+
 extern "C" int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, const EigenRefineProblem *pb,
                                           const double *f0, EigenRefineReport *report)
 {
@@ -1294,17 +1308,14 @@ extern "C" int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevic
     yb = (st->b3 != NULL) ? st->b3 : b1;
 
     native0 = openmx_gemmul8NativeCalls(cplx);
-    for (int it = 0; it < pb->iterations; it++) {
+    OpenMXScfTrial *trial = pb->trial;
+    int it = 0, target = pb->iterations, reusing = 0;
+additional_correction:
+    for (; it < target; it++) {
         /* Y = A X1 to b3 (b1 without a complement), S = X^H Y to b2,
            G = X^H X1 to b1 (a warm prepare left the first step's) */
-        if (!(it == 0 && st->products_ready)) {
-            refine_check_blas(refine_gemm(dev, cplx, HIPBLAS_OP_N, HIPBLAS_OP_N, n, kc, n, a, n, x, n, 0.0, yb, n),
-                              "A X1");
-            refine_check_blas(refine_gemm(dev, cplx, HIPBLAS_OP_C, HIPBLAS_OP_N, n, kc, n, x, n, yb, n, 0.0, b2, n),
-                              "X^H Y");
-            refine_check_blas(refine_gemm(dev, cplx, HIPBLAS_OP_C, HIPBLAS_OP_N, n, kc, n, x, n, x, n, 0.0, b1, n),
-                              "X^H X1");
-        }
+        if (!(it == 0 && st->products_ready) && !reusing)
+            refine_project(dev,cplx,n,kc,a,x,yb,b1,b2);
         if (pb->defaulted && openmx_gemmul8NativeCalls(cplx) != native0) {
             /* plain FP64 products cost more than the FP64 eigensolver on the
                GPUs this default is for */
@@ -1318,6 +1329,16 @@ extern "C" int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevic
             report->persistent = 2;
             return 0;
         }
+
+        /* Before a planned second step, calibrate j=1 with the existing
+           products. An actual one-step return is checked again after RR. */
+        if (trial && it == 1 && !reusing) {
+            const double check_start=MPI_Wtime();
+            refine_check((hipError_t)openmx_gpu_scf_moments(b1,b2,lam,width,n,maxn,pb->w,NULL,
+                         trial,trial->first,stream),"SCF error moments");
+            trial->seconds+=MPI_Wtime()-check_start;
+        }
+        reusing=0;
 
         hipLaunchKernelGGL(k_lambda, dim3(grid_for((size_t)kc)), dim3(kThreads), 0, stream, b1, b2, lam, n, kc, width);
         refine_check(hipGetLastError(), "eigenvalue estimates");
@@ -1509,6 +1530,44 @@ extern "C" int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevic
     }
 
     if (rr_clusters && !refine_result_finite(dev, stream, width, x, lam, n, kc)) return refine_nonfinite(st, pb, report);
+
+    if (trial) {
+        /* The pre-update maxima above are not a postcondition. Project
+           the actual final basis, including all Rayleigh-Ritz rotations,
+           while a is still available to this solve and to FP64 fallback. */
+        const double check_start=MPI_Wtime();
+        refine_project(dev,cplx,n,kc,a,x,yb,b1,b2);
+        refine_check((hipError_t)openmx_gpu_scf_moments(b1,b2,lam,width,n,maxn,pb->w,occ,
+                         trial,trial->final,stream),"SCF error moments");
+        trial->seconds+=MPI_Wtime()-check_start;
+        trial->completed=target;
+        trial->checked=1;
+        if (target==1)
+            for (int j=0;j<OPENMX_OA_MOMENTS;++j) trial->first[j]=trial->final[j];
+        if (trial->enforce && pb->defaulted && openmx_gemmul8NativeCalls(cplx)!=native0) {
+            refine_blocks_release(st);
+            st->basis_valid=0;
+            report->persistent=2;
+            return 0;
+        }
+        if (trial->enforce && !openmx_scf_local_accept(trial)) {
+            if (target==1) {
+                /* RR used occ as scratch. The matrix, products and the
+                   cold-start cluster threshold are all still valid. */
+                refine_check(hipMemcpyAsync(occ,f0,(size_t)n*sizeof(double),hipMemcpyHostToDevice,stream),
+                             "restore occupations");
+                trial->retry=1;
+                target=2;
+                reusing=1;
+                goto additional_correction;
+            }
+            trial->rejected=1;
+            refine_blocks_release(st);
+            st->basis_valid=0;
+            report->persistent=0;
+            return 0;
+        }
+    }
 
     refine_check(hipMemcpyAsync(a, x, (size_t)width * (size_t)n * (size_t)maxn * sizeof(double),
                                 hipMemcpyDeviceToDevice, stream),

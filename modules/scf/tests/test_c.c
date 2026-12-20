@@ -1,6 +1,7 @@
 #include <openmx/scf/poles.h>
 #include <openmx/scf/chemical.h>
 #include <openmx/scf/mixing.h>
+#include <openmx/scf/adaptive.h>
 #include <math.h>
 #include <string.h>
 
@@ -19,6 +20,10 @@ static int solve(int n, double *a, double *b, double *w, double *work, void *use
 
 int main(void)
 {
+  OpenMXAdaptiveScf adaptive={0};
+  adaptive.requested=OPENMX_ADAPTIVE_MIXING;
+  openmx_scf_adaptive_begin(&adaptive,OPENMX_SCF_MIX_DIIS_K,1,1.e-9);
+  if (adaptive.mode!=OPENMX_ADAPTIVE_MIXING || openmx_scf_controls_oa(&adaptive)) return 10;
   for (int m=0; m<8; ++m) {
     if (openmx_scf_mixes_density_matrix(m)!=(m==0 || m==1 || m==2 || m==6)) return 6;
     if (openmx_scf_mixes_density_grid(m)!=(m==3 || m==4)) return 7;

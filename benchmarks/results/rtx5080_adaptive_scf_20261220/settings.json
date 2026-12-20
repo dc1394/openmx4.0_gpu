@@ -1,0 +1,474 @@
+{
+  "Al108k2-8-auto": {
+    "input": "Al108k2.dat",
+    "sha256": "0054a19b51ebfbf922a7257fae84a60fe7e335f4f5439afefa2e28557d830404",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "mixing",
+      "oa",
+      "sequential"
+    ],
+    "ranks": 8,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {},
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  },
+  "Al32k2-4-yes": {
+    "input": "Al32k2.dat",
+    "sha256": "e243a51a50cc1c7d65418d3fb6a26bd2c9af63df6ac4f30d65d588215b0ce3ab",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "off",
+      "diagnostic",
+      "mixing",
+      "oa",
+      "sequential"
+    ],
+    "ranks": 4,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {
+      "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+      "OPENMX_BAND_NONCOL_GPU_SWITCH_NUM": "1"
+    },
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  },
+  "Al32k2-8-staged": {
+    "input": "Al32k2.dat",
+    "sha256": "e243a51a50cc1c7d65418d3fb6a26bd2c9af63df6ac4f30d65d588215b0ce3ab",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "mixing",
+      "oa",
+      "sequential"
+    ],
+    "ranks": 8,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {
+      "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+      "OPENMX_BAND_GPU_MAX_RANKS_PER_DEVICE": "2",
+      "OPENMX_BAND_GPU_CACHED_TURN_GROUP": "2"
+    },
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  },
+  "Al4v3slab-4-yes": {
+    "input": "Al4v3slab.dat",
+    "sha256": "2e14106f700dae7f34668995165516b04f6c21f28ba20c316d06ba3df995c7f7",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "mixing",
+      "sequential"
+    ],
+    "ranks": 4,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {
+      "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+      "OPENMX_BAND_NONCOL_GPU_SWITCH_NUM": "1"
+    },
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  },
+  "Cu4k4-4-yes": {
+    "input": "Cu4k4.dat",
+    "sha256": "5ac737165b0250d63334b5657cca10dd9e23b0fe7e469c02fdfb2d79b0d94b3c",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "mixing",
+      "sequential"
+    ],
+    "ranks": 4,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {
+      "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+      "OPENMX_BAND_NONCOL_GPU_SWITCH_NUM": "1"
+    },
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  },
+  "Fe2h5-4-yes": {
+    "input": "Fe2h5.dat",
+    "sha256": "788e418a72e3303670d0c2c294794bf628c96f2b983b1da2064e318aff32e95f",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "mixing"
+    ],
+    "ranks": 4,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {
+      "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+      "OPENMX_BAND_NONCOL_GPU_SWITCH_NUM": "1"
+    },
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  },
+  "Fe2h5U-4-yes": {
+    "input": "Fe2h5U.dat",
+    "sha256": "d5a212a811b075238a7f5eb32443b8267da53952222a5b3776a13d2735feb752",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "mixing"
+    ],
+    "ranks": 4,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {
+      "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+      "OPENMX_BAND_NONCOL_GPU_SWITCH_NUM": "1"
+    },
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  },
+  "Fe2k5-4-yes": {
+    "input": "Fe2k5.dat",
+    "sha256": "c5b64856a996318209719895f17ace484038ddad79a8a3da535cbc327032230b",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "mixing",
+      "oa",
+      "sequential"
+    ],
+    "ranks": 4,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {
+      "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+      "OPENMX_BAND_NONCOL_GPU_SWITCH_NUM": "1"
+    },
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  },
+  "Fe64h2-8-auto": {
+    "input": "Fe64h2.dat",
+    "sha256": "34e74323ad9d835df16bf066f0e850f37619068e3f57daa0ee266e80105f3a7f",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "mixing"
+    ],
+    "ranks": 8,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {},
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  },
+  "Ni4h4-4-yes": {
+    "input": "Ni4h4.dat",
+    "sha256": "a429e921fa09de0ae8912c3e4d3cd0c860ad695205ff9882e249c899a26e9fc4",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "mixing"
+    ],
+    "ranks": 4,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {
+      "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+      "OPENMX_BAND_NONCOL_GPU_SWITCH_NUM": "1"
+    },
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  },
+  "Si64k2-8-auto": {
+    "input": "Si64k2.dat",
+    "sha256": "0d96d684aa2af1cca3e5e1109a419cbfc00c221ed69bd06863c6a22c23a299fb",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "mixing",
+      "oa",
+      "sequential"
+    ],
+    "ranks": 8,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {},
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  },
+  "Si8k3-4-yes": {
+    "input": "Si8k3.dat",
+    "sha256": "ea87a60ca65144372d86ca7b4d56bb30b8ac7058c49a5844754f17971791c289",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "mixing",
+      "sequential"
+    ],
+    "ranks": 4,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {
+      "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+      "OPENMX_BAND_NONCOL_GPU_SWITCH_NUM": "1"
+    },
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  },
+  "Al108k2-8-auto-repeat": {
+    "input": "Al108k2.dat",
+    "sha256": "0054a19b51ebfbf922a7257fae84a60fe7e335f4f5439afefa2e28557d830404",
+    "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+    "candidate": "f64ed7800ade24234ed6a4c213389b5b6111108b3e73f9093cf850b740f8174f",
+    "limits": {
+      "energy_per_atom": 1e-06,
+      "force": 1e-05,
+      "potential": 1e-06,
+      "stress": 1e-06,
+      "electrons": 1e-05,
+      "local_spin": 0.0001,
+      "total_spin": 0.0001,
+      "site_occupation": 0.0001,
+      "occupation_eigenvalue": 0.0002
+    },
+    "modes": [
+      "fp64",
+      "baseline",
+      "sequential"
+    ],
+    "ranks": 8,
+    "threads": 2,
+    "cpu": false,
+    "warmup": 1,
+    "repeats": 5,
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "taskset per local MPI rank r on logical CPUs 2r,2r+1",
+    "gpu": 0,
+    "environment": {},
+    "baseline_core": "01a3c1c535144492857965db42e7e0ed028f056b854c787d609671de42cc9cc1",
+    "candidate_core": "19f6f7d222529e5509f557a28007f5ffefd02999367a4213db1b72122c6dc7e3"
+  }
+}

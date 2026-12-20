@@ -789,6 +789,27 @@ compare converged runs with the same geometry, initial density and MPI layout.
 Start with both precision switches off, change one at a time and compare
 every force component. See the [regression procedure](docs/PERFORMANCE_REGRESSION.md).
 
+### Experimental adaptive SCF for periodic systems
+
+The default is `scf.Adaptive off`. To inspect the predicted and measured
+residuals without changing the Pulay update or the refinement count, use
+
+```text
+scf.Adaptive     diagnostic
+level.of.stdout  2
+```
+
+`mixing` adjusts the Pulay step in RMM-DIISK, RMM-DIISV or RMM-DIISH.
+`oa` tests one or two Ogita–Aishima corrections with a post-solve check.
+`sequential` chooses the mixing step first and then the correction count.
+Correction control requires an eligible collinear GPU band solve using the
+automatic two-correction policy. On CPU, `sequential` keeps only mixing and
+`oa` stays off. Explicit precision settings and final FP64 confirmation
+keep priority. Check the reported `active` mode and compare converged
+observables and total run time for your system. The extra checks and retries
+can cost more than the corrections they save. See the
+[method, limitations and measurements](docs/ADAPTIVE_SCF.md).
+
 ### Corrected precision option: NVIDIA verification (RTX 5080, 2026-11-09)
 
 The corrected `scf.fp32.enable off` was verified with **18 MPI ranks × 2

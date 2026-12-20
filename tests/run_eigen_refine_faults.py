@@ -193,6 +193,17 @@ int main(void) {
 '''
 
 REFINE_PREFIX = PREFIX + r'''
+#include "openmx_scf_accuracy_gpu.h"
+static double MPI_Wtime(void) { return 0; }
+static int postcheck_count, postcheck_fail;
+int openmx_gpu_scf_moments(const double *g,const double *b,const double *lam,int width,
+    int n,int m,double *w,double *levels,const OpenMXScfTrial *trial,double *v,void *queue) {
+    /* Inspect the actual post-update products, not just the policy. */
+    CHECK(n==m && g[0]==1 && b[0]==lam[0] && (width==1 || width==2));
+    for(int i=0;i<OPENMX_OA_MOMENTS;++i) v[i]=0;
+    if(++postcheck_count<=postcheck_fail) v[OPENMX_OA_P2]=0.25;
+    return 0;
+}
 typedef struct {
     double *b1,*b2,*b3,*lam,*occ; void *own; int products_ready,basis_valid,basis_n;
     double delta_cold,anorm;
@@ -211,6 +222,7 @@ typedef struct {
     int cplx,n,maxn,iterations,transient,warm,defaulted;
     void *a,*x,*fp32; double *w; size_t region;
     double (*occupation)(double,int,void *); void *occupation_ctx;
+    OpenMXScfTrial *trial;
 } EigenRefineProblem;
 typedef struct {
     int persistent,columns,rr_clusters,rr_largest; double max_r,max_s,delta,chain;
@@ -311,7 +323,7 @@ static void one(int cplx,int fault) {
     EigenRefineState st={0}; EigenRefineReport rep={0};
     st.anorm=4.0;
     EigenRefineDevice dev={0,hmalloc,NULL,resources};
-    EigenRefineProblem pb={cplx,n,n,2,0,0,0,a,x,NULL,out,0,occupation,NULL};
+    EigenRefineProblem pb={cplx,n,n,2,0,0,0,a,x,NULL,out,0,occupation,NULL,NULL};
     gemm_calls=0; fault_call=0; rr_fault=0; fault_component=0; fault_value=NAN;
     for(int i=0;i<n;i++) { a[width*(i+i*n)]=lam[i]; x[width*(i+i*n)]=1; out[i]=-999; }
     if(fault==1) { fault_call=2; fault_component=width; }
@@ -322,6 +334,12 @@ static void one(int cplx,int fault) {
     if(fault==6) { fault_call=8; fault_value=INFINITY; }
     native_after=fault==8 ? 8 : 0;
     pb.defaulted=(fault==8);
+    OpenMXScfTrial trial={0};
+    if(fault>=9) {
+        pb.trial=&trial; pb.iterations=1;
+        trial.enforce=1; trial.requested=1; trial.tolerance=1e-5; trial.scale=1;
+        postcheck_count=0; postcheck_fail=fault-9;
+    }
     if(fault==7) {
         a[width*5]=lam[1]=1; x[0]=1.00000001; rr_fault=1;
     }
@@ -332,13 +350,20 @@ static void one(int cplx,int fault) {
     CHECK(openmx_core_native_adopt(resources,1,st.own,3,release_device,NULL,error,sizeof(error)));
 #endif
     int ok=openmx_eigen_refine_finish(&st,&dev,&pb,f,&rep);
-    CHECK(ok==(fault==0)); CHECK(!st.own && !st.b1 && !st.b2);
-    if(fault) {
+    CHECK(!st.own && !st.b1 && !st.b2);
+    if(fault>=9) {
+        CHECK(trial.checked && trial.completed==(fault==9?1:2) && postcheck_count==trial.completed);
+        CHECK(trial.retry==(fault>=10) && trial.rejected==(fault==11));
+        CHECK(gemm_calls==(fault==9?7:11));  /* failed check's products reused */
+        CHECK(ok==(fault!=11) && st.basis_valid==ok && !rep.persistent);
+        if(!ok) CHECK(!memcmp(a,saved,sizeof(a)));
+    } else if(fault) {
+        CHECK(!ok);
         CHECK(!st.basis_valid && rep.persistent==(fault==8?2:1));
         CHECK(!memcmp(a,saved,sizeof(a)));
         for(int i=0;i<n;i++) CHECK(out[i]==-999);
     } else {
-        CHECK(st.basis_valid);
+        CHECK(ok && st.basis_valid);
         for(int i=0;i<n;i++) CHECK(fabs(out[i]-(i+1))<1e-14);
     }
 #ifdef TEST_NATIVE_RESOURCES
@@ -365,7 +390,7 @@ int main(void) {
     }
 #endif
     for(int c=0;c<=1;c++) for(int w=0;w<=1;w++) prepare_disabled(c,w);
-    for(int c=0;c<=1;c++) for(int f=0;f<=8;f++) one(c,f);
+    for(int c=0;c<=1;c++) for(int f=0;f<=11;f++) one(c,f);
 #ifdef TEST_NATIVE_RESOURCES
     CHECK(!openmx_core_native_resource_count(resources));
     openmx_core_destroy(core);
@@ -393,7 +418,7 @@ def main():
              ("openmx_solver_emulated", "openmx_solver_retry", "openmx_solver_both_modes")) + RETRY_HARNESS,
         "refine": REFINE_PREFIX + allocation + "\n".join(function(refine, name) for name in
              ("refine_blocks_release", "openmx_eigen_refine_state_release", "refine_maxima", "refine_nonfinite", "refine_result_finite",
-              "openmx_eigen_refine_prepare", "openmx_eigen_refine_finish")) + REFINE_HARNESS,
+              "openmx_eigen_refine_prepare", "refine_project", "openmx_eigen_refine_finish")) + REFINE_HARNESS,
     }
     if args.core_library:
         hip = (root / "source/backends/hip/src/eigen_refine_gpu.cu").read_text()

@@ -91,6 +91,7 @@ typedef struct {
     int     defaulted;     /* the refinement is only on by default: a native fallback of its products ends it */
     EigenRefineOccupation occupation;
     void   *occupation_ctx;
+    struct OpenMXScfTrial *trial; /* optional, borrowed for one finish only */
 } EigenRefineProblem;
 
 typedef struct {

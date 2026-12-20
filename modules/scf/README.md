@@ -31,6 +31,24 @@ linker, as in [the example](examples/poles/CMakeLists.txt).
 
 ## Numerical contract
 
+- [adaptive.h](include/openmx/scf/adaptive.h) provides a caller-owned,
+  zero-initialized `OpenMXAdaptiveScf` per calculation. Set the request
+  and eligibility before `openmx_scf_adaptive_begin`. Start a step before
+  any mixer or solver call. Supply the normalized Fermi derivative, count
+  mismatch, thermal tail and chemical potential after the occupation search.
+  Sum the local response statistics across ranks before calling
+  `openmx_scf_predict` once per Pulay step. Its plan targets the next solve
+  for density mixing and the current solve for potential mixing.
+- [orbital_response.h](include/openmx/scf/orbital_response.h) projects
+  Hamiltonian secants into small Gram matrices. Reduce these before calling
+  `openmx_scf_orbital_predict`. This path only controls the update width.
+- [accuracy.h](include/openmx/scf/accuracy.h) shares the finite-temperature
+  divided differences and first-order density error with CUDA and HIP.
+  Record local trials while the original matrix can still be solved again.
+  After all owners finish, sum the moments and call `openmx_scf_inspect`.
+  The caller must finish any collective retry before publishing the density
+  to the mixer. None of these APIs owns or retains grid or device buffers.
+  See [the application notes](../../docs/ADAPTIVE_SCF.md).
 - [mixing.h](include/openmx/scf/mixing.h) defines the C and C++ method identifiers
   and the rules for selecting density matrix, reciprocal density and
   Hamiltonian storage. Input, allocation and the SCF loop use the same rules.
@@ -94,6 +112,12 @@ linker, as in [the example](examples/poles/CMakeLists.txt).
 
 Enable `-DOPENMX_SCF_TEST_LAPACK=ON` for real LAPACK comparisons and
 `-DOPENMX_SCF_SANITIZERS=ON` for ASan and UBSan with Clang or GCC.
+The LAPACK tests include a 64-site finite-temperature metal. Thirty external
+potentials are tested with both density and potential mixing. The test uses
+the production controller, a small all-column OA solver and a separate FP64
+diagonalization to compare projected errors and converged densities.
+The `scf-adaptive-methods` test holds the nominal width schedule or OA
+correction count fixed in turn to separate their effects at 0.060 Ha.
 The tests include analytic occupation values, reference poles, search
 history, singular charge fits, invalid input, callback failures, job coverage, the C ABI, and a
 consumer built from a relocated install. Native OpenMX regression tests

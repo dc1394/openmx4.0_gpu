@@ -17,7 +17,7 @@ UNAVAILABLE_STATUS = {
     'Set_Hamiltonian_Cuda_Density_Range', 'Set_Hamiltonian_Cuda_Density_FP64_Range',
     'Set_Hamiltonian_Cuda_Density', 'Set_Hamiltonian_Cuda_Density_FP64',
     'Set_Hamiltonian_Cuda_MatrixElements', 'Set_Hamiltonian_Cuda_StreamRun',
-    'openmx_mgpuRefineProject', 'openmx_mgpuRefineUpdate',
+    'openmx_mgpuRefineProject', 'openmx_mgpuRefineUpdate', 'openmx_gpu_scf_moments',
 }
 UNAVAILABLE_ZERO = {
     'openmx_gemmul8ZgemmEnabled', 'openmx_gemmul8DgemmEnabled', 'openmx_gpu_physical_uuid',
@@ -88,6 +88,7 @@ def prepare(paths):
               '#include "openmx_gpu_runtime.h"\n#include "openmx_gpu_blas.h"\n',
               '#include "openmx_gpu_solver.h"\n#include "openmx_mgpu_runtime.h"\n',
               '#include "openmx_mgpu_gemm.h"\n#include "openmx_gpu_transform.h"\n',
+              '#include "openmx_scf_accuracy_gpu.h"\n',
               '#include "openmx_gpu_dm.h"\n']
     seen = set()
     for path in paths:

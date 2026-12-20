@@ -7,6 +7,7 @@
 
 struct OpenMXMixingRhokState {
   OpenMXMemoryLog *memory_log;
+  struct OpenMXAdaptiveScf *adaptive;
   OpenMXMixingHistory *history; /* borrowed from this calculation */
   OpenMXBandEnergies *energies; /* borrowed from this calculation */
   int initialized;

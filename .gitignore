@@ -122,6 +122,7 @@ __pycache__/
 /work/share/
 !/docs/CGHELGEO_STRICT_SCF.md
 !/docs/CGHELGEO_COLDSTART.md
+!/docs/ADAPTIVE_SCF.md
 
 # Patch backups
 *.orig

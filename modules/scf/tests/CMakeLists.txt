@@ -21,6 +21,12 @@ if(OPENMX_SCF_TEST_LAPACK)
   add_test(NAME scf-lapack COMMAND openmx_scf_lapack_tests)
   set_tests_properties(scf-lapack PROPERTIES LABELS "integration;scf" TIMEOUT 60
     ENVIRONMENT "OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1")
+  add_executable(openmx_scf_metal_tests test_metal.cpp)
+  target_link_libraries(openmx_scf_metal_tests PRIVATE OpenMX::scf LAPACK::LAPACK)
+  add_test(NAME scf-adaptive-metal COMMAND openmx_scf_metal_tests)
+  add_test(NAME scf-adaptive-methods COMMAND openmx_scf_metal_tests --compare)
+  set_tests_properties(scf-adaptive-metal scf-adaptive-methods PROPERTIES LABELS "integration;scf" TIMEOUT 240
+    ENVIRONMENT "OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1;OMP_NUM_THREADS=1")
 endif()
 
 add_test(NAME scf-package-consumer COMMAND "${CMAKE_COMMAND}"
@@ -35,4 +41,11 @@ target_link_libraries(openmx_scf_charge_tests PRIVATE OpenMX::scf)
 foreach(_case fit safeguards errors)
   add_test(NAME scf-charge-${_case} COMMAND openmx_scf_charge_tests ${_case})
   set_tests_properties(scf-charge-${_case} PROPERTIES LABELS "unit;scf" TIMEOUT 30)
+endforeach()
+
+add_executable(openmx_scf_adaptive_tests test_adaptive.cpp)
+target_link_libraries(openmx_scf_adaptive_tests PRIVATE OpenMX::scf)
+foreach(_case response spin sensitivity orbital scheduling safeguards occupations density-oracle inspection)
+  add_test(NAME scf-adaptive-${_case} COMMAND openmx_scf_adaptive_tests ${_case})
+  set_tests_properties(scf-adaptive-${_case} PROPERTIES LABELS "unit;scf" TIMEOUT 30)
 endforeach()

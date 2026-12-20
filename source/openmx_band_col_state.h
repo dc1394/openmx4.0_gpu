@@ -8,6 +8,8 @@ extern "C" {
    users; clear/finish invalidates the view before MPI finalization. */
 typedef struct OpenMXBandColState OpenMXBandColState;
 OpenMXBandColState *Band_DFT_Col_Bind_Resources(OpenMXCoreContext *core);
+/* Collective on the SCF communicator, after GPU initialization. */
+int Band_DFT_Col_AdaptiveAvailable(OpenMXBandColState *state, int n);
 int Band_DFT_Col_RefineLastRefined(OpenMXBandColState *state);
 void Band_DFT_Col_RefineForceFP64(OpenMXBandColState *state, int on);
 void Band_DFT_Col_RefineAfterMixing(OpenMXBandColState *state, double normrd);

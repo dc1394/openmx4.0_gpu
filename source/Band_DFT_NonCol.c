@@ -19,6 +19,7 @@
 #endif
 #include "mpi.h"
 #include "openmx_common.h"
+#include "openmx_adaptive_scf.h"
 #include "openmx_band_packing.h"
 #include "openmx_gpu_topology.h"
 #include "openmx_env.h"
@@ -292,6 +293,7 @@ struct OpenMXBandNonColState {
   OpenMXBandEnergies *energies; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
   const OpenMXScfControl *scf_control;
+  struct OpenMXAdaptiveScf *adaptive;
   OpenMXHamiltonianCache *hamiltonian_cache; /* borrowed from this calculation */
   int initialized;
 #if !OPENMX_GPU_HIP
@@ -402,6 +404,7 @@ OpenMXBandNonColState *Band_DFT_NonCol_Bind_Resources(OpenMXCoreContext *core)
     state->resources = owner;
     state->memory_log = openmx_core_memory_log(core);
     state->scf_control = openmx_core_scf_control(core);
+    state->adaptive = openmx_core_adaptive_scf(core);
     state->hamiltonian_cache = Set_Hamiltonian_Cache_Bind_Resources(core);
 #if !OPENMX_GPU_HIP
     state->gpu_dense_verdict = 1;
@@ -8794,6 +8797,7 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
            band energy in a finite temperature
   ****************************************************/
 
+  double adaptive_dn=0.0, adaptive_count=0.0, adaptive_tail=0.0;
   Eele0[0] = 0.0;
   Eele0[1] = 0.0;
 
@@ -8806,12 +8810,22 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
       if (x_cut<=x)  x = x_cut;
       FermiF = FermiFunc_NC(x,l);
 
+      if (state->adaptive->mode) {
+          adaptive_count += FermiF * T_k_op[kloop];
+          adaptive_dn += FermiF * (1.0-FermiF) * T_k_op[kloop];
+          if (l==MaxN && MaxN<2*n) adaptive_tail=fmax(adaptive_tail,FermiF);
+      }
       Eele0[0] += FermiF*EIGEN[0][kloop][l]*(double)T_k_op[kloop];
     }
   }
 
   Eele0[0] = Eele0[0]/sum_weights;
   state->energies->band = Eele0[0];
+  if (state->adaptive->mode) {
+      const double factor=1.0 / sum_weights;
+      openmx_scf_adaptive_spectrum(state->adaptive,Beta*factor*adaptive_dn,
+          factor*adaptive_count-(TZ-system_charge),adaptive_tail,state->chemical->chemical_potential);
+  }
 
   if (2<=level_stdout){
     printf("myid0=%2d ChemP=%lf, Eele0[0]=%lf, Eele0[1]=%lf\n",myid0,state->chemical->chemical_potential,Eele0[0],Eele0[1]);

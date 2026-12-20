@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "openmx_common.h"
+#include "openmx_adaptive_scf.h"
 #include "openmx_core_poles.h"
 #include "openmx_gpu_topology.h"
 #include "openmx_mgpu_band_plan.h"
@@ -73,6 +74,42 @@ int  flag_energy_range_DM;
 double DM_energy_range[2];
 double DM_energy_broadening, DM_energy_broadening_upper, DM_energy_broadening_lower;
 double DM_tilde_Beta_upper, DM_tilde_Beta_lower;
+
+/* The eigensolver may change the number of collectives when a pass
+   switches to FP64. Agree before any rank enters its spin/k-point group. */
+static void OpenMX_AdaptiveAgree(OpenMXAdaptiveScf *a, int root, MPI_Comm comm)
+{
+    double choice[5]={a->force_fp64,a->plan.solve,a->plan.corrections,a->plan.tolerance,a->plan.warm};
+    MPI_Bcast(choice,5,MPI_DOUBLE,root,comm);
+    a->force_fp64=(int)choice[0];
+    a->plan.solve=(int)choice[1];
+    a->plan.corrections=(int)choice[2];
+    a->plan.tolerance=choice[3];
+    a->plan.warm=(int)choice[4];
+}
+
+static int OpenMX_AdaptiveInspect(OpenMXAdaptiveScf *a, MPI_Comm comm)
+{
+    double sums[OPENMX_OA_SUMS];
+    MPI_Allreduce(a->local,sums,OPENMX_OA_SUMS,MPI_DOUBLE,MPI_SUM,comm);
+    if (sums[OPENMX_OA_CALLS]==0) return 0;
+    OpenMXScfInspection post=openmx_scf_inspect(a,sums);
+    if (openmx_scf_controls_oa(a)) {
+        MPI_Allreduce(MPI_IN_PLACE,&post.retry,1,MPI_INT,MPI_MAX,comm);
+        if (post.retry) a->errors[a->step%OPENMX_RESPONSE_ERRORS]=0;
+    }
+    if (a->verbose) {
+        printf("<adaptive_scf> inspect=%d solves=%.0f warm=%.0f once=%.0f twice=%.0f added=%.0f "
+               "local_fp64=%.0f b1=%.6e error=%.6e dmu=%.6e trace=%.6e dN=%.6e shift_kBT=%.3e "
+               "tau=%.6e check_rank_s=%.6e global_fp64=%d\n",
+               a->step,sums[OPENMX_OA_CALLS],sums[OPENMX_OA_WARM],sums[OPENMX_OA_ONCE],
+               sums[OPENMX_OA_TWICE],sums[OPENMX_OA_ADDED],sums[OPENMX_OA_FAILED],
+               post.first_error,post.error,post.delta_mu,post.charge_error,a->electron_error,post.thermal_shift,
+               a->plan.solve==a->step ? a->plan.tolerance : 4.e-5,sums[OPENMX_OA_TIME],post.retry);
+        fflush(stdout);
+    }
+    return post.retry;
+}
 
 static int DFT_GPU_BasisCount(void);
 static int DFT_GPU_DenseSwitchNum(void);
@@ -675,6 +712,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     abort();
   }
   OpenMXScfControl *scf_control=openmx_core_scf_control(core);
+  OpenMXAdaptiveScf *adaptive=openmx_core_adaptive_scf(core);
   const OpenMXIoOptical *optical = openmx_core_optical_settings(core);
   OpenMXMixingSettings *mix=&mixing_history->settings;
   const OpenMXDensityCacheHooks density_cache_hooks=OpenMX_ClusterNonCol_DensityHooks(solver_states.cluster_noncol);
@@ -914,6 +952,29 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   if ( Cnt_switch==1 && MD_iter!=1 ) File_CntCoes("read", local_basis);
 
   openmx_fp32_begin_scf();
+  const int can_adapt=adaptive->requested && Solver==3 && !Cnt_switch && !GB_switch &&
+                      !xanes_calc && !Exact_Exchange_Enabled(exact_exchange);
+  adaptive->mixing_only=1;
+  if (can_adapt && adaptive->requested!=OPENMX_ADAPTIVE_MIXING &&
+      (mix->method==OPENMX_SCF_MIX_DIIS_K || mix->method==OPENMX_SCF_MIX_DIIS_V) &&
+      SpinP_switch<=1 && !Hub_U_switch && openmx_fp32_requested()) {
+    /* Device admission precedes the collective configuration of the band
+       solver. A fixed refinement count takes precedence over scf.Adaptive. */
+    adaptive->kernel=openmx_scf_cell_kernel(&tv[1][1],&tv[2][1],&tv[3][1]);
+    adaptive->mixing_only=!DFT_GPU_EigensolverActive() || !(adaptive->kernel>0);
+    MPI_Allreduce(MPI_IN_PLACE,&adaptive->mixing_only,1,MPI_INT,MPI_MAX,mpi_comm_level1);
+    if (!adaptive->mixing_only) {
+      adaptive->mixing_only=!Band_DFT_Col_AdaptiveAvailable(solver_states.band_col,DFT_GPU_BasisCount());
+      MPI_Allreduce(MPI_IN_PLACE,&adaptive->mixing_only,1,MPI_INT,MPI_MAX,mpi_comm_level1);
+    }
+  }
+  openmx_scf_adaptive_begin(adaptive,mix->method,can_adapt,scf_control->criterion);
+  if (adaptive->requested && myid0==Host_ID && 2<=level_stdout) {
+    const char *modes[]={"off","diagnostic","mixing","oa","sequential"};
+    printf("<adaptive_scf> requested=%s active=%s mixing_method=%d oa_eligible=%d\n",
+           modes[adaptive->requested],modes[adaptive->mode],mix->method,openmx_scf_audits_oa(adaptive));
+  }
+
 
   /****************************************************
             Start self consistent calculation
@@ -925,6 +986,10 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     LSCF_iter++;
 
     const int precision_usage = OpenMX_ScfPrecisionBeginStep(&scf_precision, SCF_iter, SCF_MAX, mpi_comm_level1);
+    if (adaptive->mode) {
+      openmx_scf_adaptive_step(adaptive,SCF_iter,mix->method,scf_control->criterion,Beta);
+      adaptive->verbose=myid0==Host_ID && 2<=level_stdout;
+    }
     if (precision_usage && myid0==Host_ID && 2<=level_stdout){
       printf("<DFT>  FP64 confirmation from SCF step %d\n", SCF_iter);
       fflush(stdout);
@@ -1404,7 +1469,10 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
 	if (SpinP_switch<=1){
 
-	  step[OPENMX_TIME_DIAGONALIZATION] += Band_DFT_Col(solver_states.band_col, LSCF_iter,
+          if (openmx_scf_controls_oa(adaptive))
+            OpenMX_AdaptiveAgree(adaptive,Host_ID,mpi_comm_level1);
+          for (int attempt=0; attempt<2; ++attempt) {
+            step[OPENMX_TIME_DIAGONALIZATION] += Band_DFT_Col(solver_states.band_col, LSCF_iter,
 				Kspace_grid1,Kspace_grid2,Kspace_grid3,
 				SpinP_switch,0,
                                 H,iHNL,OLP[0],DM[0],EDM,Eele0,Eele1,
@@ -1429,6 +1497,16 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 				ws->Comm_World2,
 				ws->Comm_World_StartID2,
 				ws->MPI_CommWD2, electronic);
+            if (attempt) {
+              Band_DFT_Col_RefineForceFP64(solver_states.band_col,0);
+              break;
+            }
+            if (!openmx_scf_audits_oa(adaptive)) break;
+            if (!OpenMX_AdaptiveInspect(adaptive,mpi_comm_level1)) break;
+            /* The trial density matrix has not reached the mixer. Reuse
+               this Hamiltonian and solve all spins/k-points again once. */
+            Band_DFT_Col_RefineForceFP64(solver_states.band_col,1);
+          }
 
 	}
 	else{
@@ -2409,6 +2487,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
   } while (po==0 && (SCF_iter<SCF_MAX || scf_precision.step==SCF_iter+1));
   scf_convergence_flag = po!=0;
+  /* Postprocessing may call a mixer again to prepare output grids. */
+  adaptive->mode=OPENMX_ADAPTIVE_OFF;
   openmx_fp32_enter_reference();
 
   if (Cnt_switch==0 && Exact_Exchange_Enabled(exact_exchange)){

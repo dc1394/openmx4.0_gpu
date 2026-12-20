@@ -11,6 +11,7 @@
 #include <ctype.h>
 #include <limits.h>
 #include "openmx_common.h"
+#include "openmx_adaptive_scf.h"
 #include "openmx_core_poles.h"
 #include "openmx_env.h"
 #include "openmx_electronic.h"
@@ -1308,6 +1309,19 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   input_double("scf.ElectronicTemperature",&E_Temp,(double)300.0);
   E_Temp = E_Temp/eV2Hartree;
   Original_E_Temp = E_Temp;
+
+  {
+    OpenMXAdaptiveScf *adaptive=openmx_core_adaptive_scf(core);
+    char *modes[]={"off","diagnostic","mixing","oa","sequential"};
+    int values[]={OPENMX_ADAPTIVE_OFF,OPENMX_ADAPTIVE_DIAGNOSTIC,OPENMX_ADAPTIVE_MIXING,
+                  OPENMX_ADAPTIVE_OA,OPENMX_ADAPTIVE_SEQUENTIAL};
+    input_string2int("scf.Adaptive",&adaptive->requested,5,modes,values);
+    input_double("scf.Adaptive.ReleaseRatio",&adaptive->release_ratio,0.005);
+    if (!(0.0<=adaptive->release_ratio && adaptive->release_ratio<=1.0)) {
+      if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.ReleaseRatio must be in [0,1].\n");
+      goto input_failed;
+    }
+  }
 
   s_vec[0]="Simple";     i_vec[0]=OPENMX_SCF_MIX_SIMPLE;
   s_vec[1]="RMM-DIIS";   i_vec[1]=OPENMX_SCF_MIX_DIIS;

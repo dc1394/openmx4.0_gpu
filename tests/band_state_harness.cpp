@@ -1,5 +1,6 @@
 #include "openmx_core_chemical.h"
 #include "openmx_core_mixing.h"
+#include "../modules/scf/include/openmx/scf/adaptive.h"
 #include "openmx_core_energy.h"
 #include "fixtures/native_resources/sdk_model.hpp"
 #include "hamiltonian_cache_binding_fixture.hpp"
@@ -128,6 +129,17 @@ void policy(BandState* a,BandState* b){
     openmx_set_fp32_enabled(0);band_configure(a);check(a->refine.iterations==-1,"FP32 veto was cached");
     openmx_set_fp32_enabled(1);policy_iterations=2;band_configure(a);policy_iterations=1;band_configure(b);
     check(band_iterations(a)==2 && band_iterations(b)==1,"contexts share refinement policy");
+    check(a->adaptive && b->adaptive && a->adaptive!=b->adaptive,"adaptive controller is not per calculation");
+#if !BAND_NONCOL
+    a->adaptive->force_fp64=1;
+    a->refine.defaulted=1;
+    band_begin(a,2,1,1,1);
+    check(!band_last(a) && !a->refine.kdense && !a->refine.staged,"adaptive FP64 gate bypassed");
+    a->refine.defaulted=0;
+    band_begin(a,2,1,0,0);
+    check(band_last(a),"adaptive gate replaced explicit policy");
+    a->adaptive->force_fp64=0;
+#endif
     band_begin(a,1,1,1,1);check(band_last(a) && !band_last(b),"step control leaked");
     a->refine.solved=1;band_end(a);band_mixing(a,1e-6);
     check(a->refine.final_stage && !b->refine.final_stage,"mixing changed another context");
