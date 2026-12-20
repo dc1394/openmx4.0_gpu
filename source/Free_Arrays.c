@@ -595,10 +595,6 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
     free(IEV_S);
   }
 
-  if (alloc_first[10]==0){
-    free(M2G);
-  }
-
   if (alloc_first[11]==0){
     for (ID=0; ID<numprocs; ID++){
       free(Snd_MAN[ID]); 
@@ -1478,10 +1474,12 @@ static void array0(OpenMXCoreContext *core, OpenMXEgacLayout egac)
   free(InitN_DSpin);
   free(WhatSpecies);
   free(GridN_Atom);
-  free(G2ID);
   free(F_G2M);
   free(S_G2M);
-  free(time_per_atom);
+  G2ID = M2G = NULL;
+  time_per_atom = NULL;
+  Matomnum = 0;
+  openmx_core_atom_partition_release(core);
 
   /* COHP */
 

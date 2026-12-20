@@ -90,7 +90,7 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
   int size_Krylov_U=0, size_EC_matrix=0;
   int size_TRAN_DecMulP=0, size_DecEkin=0, size_SubSpace_EC=0;
   int My_Max_GridN_Atom,My_Max_OneD_Grids,My_Max_NumOLG;
-  int numprocs,myid,ID;
+  int numprocs,myid;
   double r0,scale_rc0;
   int po,po0;
   double time0,time1,time2,time3,time4,time5,time6,time7;
@@ -150,12 +150,6 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
   if (MD_iter==1){
     for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++) time_per_atom[Gc_AN] = 1.0;
   }
-  else{
-    for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
-      ID = G2ID[Gc_AN];
-      MPI_Bcast(&time_per_atom[Gc_AN], 1, MPI_DOUBLE, ID, mpi_comm_level1);
-    }
-  } 
 
   free_arrays_truncation0(core);
 
@@ -171,17 +165,8 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
   if (measure_time) dtime(&stime); 
 
   if (2<=MD_iter){
-
-    /*****************************
-      last input
-      0: atomnum, 
-      1: elapsed time 
-    *****************************/    
-
-    if (Solver==5 || Solver==8 || Solver==11)  /* DC, Krylov, DC-LNO */
-      Set_Allocate_Atom2CPU(MD_iter,1);  /* 1: elapsed time */
-    else 
-      Set_Allocate_Atom2CPU(MD_iter,0);  /* 0: atomnum */
+    /* DC, Krylov and DC-LNO use timings from the previous owners. */
+    Set_Allocate_Atom2CPU(core,MD_iter,Solver==5 || Solver==8 || Solver==11);
   }
 
   if (measure_time){

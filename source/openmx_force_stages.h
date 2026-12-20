@@ -8,6 +8,7 @@ typedef enum {
 } OpenMXForceStageKind;
 typedef struct {
     OpenMXForceStageKind kind;
+    const OpenMXAtomPartition *partition;
     OpenMXHamiltonianGpuState *hamiltonian_state;
     const OpenMXAtomicViews *atomic;
     const OpenMXVnaMatrixViews *vna;
@@ -23,11 +24,11 @@ static int OpenMX_ForceStageOperation(OpenMXSolverInvocation *scratch,void *opaq
     case OPENMX_FORCE_GRID:
         Force3(a->hamiltonian_state,a->atomic,a->electronic,a->local_basis,scratch);break;
     case OPENMX_FORCE_VNA:
-        Force4B(a->vna,a->reciprocal,a->density,a->local_basis,scratch);break;
+        Force4B(a->partition,a->vna,a->reciprocal,a->density,a->local_basis,scratch);break;
     case OPENMX_FORCE_NONLOCAL:
-        Force_HNL(a->atomic,a->density,a->imaginary,a->electronic,a->local_basis,scratch);break;
+        Force_HNL(a->partition,a->atomic,a->density,a->imaginary,a->electronic,a->local_basis,scratch);break;
     case OPENMX_FORCE_CORE_HOLE:
-        Force_CoreHole(a->atomic,a->density,a->imaginary,a->electronic,scratch);break;
+        Force_CoreHole(a->partition,a->atomic,a->density,a->imaginary,a->electronic,scratch);break;
     default:
         return 0;
     }
@@ -40,25 +41,25 @@ static inline void OpenMX_ForceGrid(OpenMXHamiltonianGpuState *hamiltonian_state
         .electronic=electronic,.local_basis=local_basis};
     (void)OpenMX_Solver_Run(OpenMX_ForceStageOperation,&a);
 }
-static inline void OpenMX_ForceVna(const OpenMXVnaMatrixViews *vna,
+static inline void OpenMX_ForceVna(const OpenMXAtomPartition *partition, const OpenMXVnaMatrixViews *vna,
     const OpenMXReciprocalViews *reciprocal,double *****density,const OpenMXLocalBasisViews *local_basis)
 {
-    OpenMXForceStageArguments a={.kind=OPENMX_FORCE_VNA,.vna=vna,.reciprocal=reciprocal,
+    OpenMXForceStageArguments a={.kind=OPENMX_FORCE_VNA,.partition=partition,.vna=vna,.reciprocal=reciprocal,
         .density=density,.local_basis=local_basis};
     (void)OpenMX_Solver_Run(OpenMX_ForceStageOperation,&a);
 }
-static inline void OpenMX_ForceNonlocal(const OpenMXAtomicViews *atomic,
+static inline void OpenMX_ForceNonlocal(const OpenMXAtomPartition *partition, const OpenMXAtomicViews *atomic,
     double *****density,double *****imaginary,const OpenMXElectronicViews *electronic,
     const OpenMXLocalBasisViews *local_basis)
 {
-    OpenMXForceStageArguments a={.kind=OPENMX_FORCE_NONLOCAL,.atomic=atomic,
+    OpenMXForceStageArguments a={.kind=OPENMX_FORCE_NONLOCAL,.partition=partition,.atomic=atomic,
         .density=density,.imaginary=imaginary,.electronic=electronic,.local_basis=local_basis};
     (void)OpenMX_Solver_Run(OpenMX_ForceStageOperation,&a);
 }
-static inline void OpenMX_ForceCoreHole(const OpenMXAtomicViews *atomic,double *****density,double *****imaginary,
+static inline void OpenMX_ForceCoreHole(const OpenMXAtomPartition *partition, const OpenMXAtomicViews *atomic,double *****density,double *****imaginary,
     const OpenMXElectronicViews *electronic)
 {
-    OpenMXForceStageArguments a={.kind=OPENMX_FORCE_CORE_HOLE,.atomic=atomic,
+    OpenMXForceStageArguments a={.kind=OPENMX_FORCE_CORE_HOLE,.partition=partition,.atomic=atomic,
         .density=density,.imaginary=imaginary,.electronic=electronic};
     (void)OpenMX_Solver_Run(OpenMX_ForceStageOperation,&a);
 }

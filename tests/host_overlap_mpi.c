@@ -168,6 +168,64 @@ static int householder(int rank, int ranks, int wanted, int real, int dense, int
   return failed;
 }
 
+/* Exercise the actual native bisection callbacks, including timing reduction
+   with non-owner contributions and ranks with no atoms. */
+static int atom_partition(int rank, int ranks)
+{
+  enum { limit = 13 };
+  double x[limit+1][4] = {{0}}, *rows[limit+1] = {NULL};
+  int failed = 0, expected[limit+1];
+  char error[256];
+  OpenMXCoreContext *core = openmx_core_create_host(error,sizeof(error));
+  if (!core) {
+    fprintf(stderr,"rank %d, atom partition context: %s\n",rank,error);
+    MPI_Abort(mpi_comm_level1,1);
+    return 1;
+  }
+  Gxyz=rows;
+  for (int i=1; i<=limit; ++i) {
+    rows[i]=x[i];
+    x[i][1]=i%3; x[i][2]=i%5; x[i][3]=i/5;
+  }
+  for (int n=1; n<=limit; n+=2) {
+    atomnum=n;
+    Solver=n<=ranks ? 11 : 5;
+    for (int step=1; step<=3; ++step) {
+      Set_Allocate_Atom2CPU(core,step,step>1);
+      const OpenMXAtomPartition *p=openmx_core_atom_partition(core);
+      int local=0, largest=0, total=0;
+      for (int i=1; i<=n; ++i) {
+        if (step==1) expected[i]=G2ID[i];
+        if (step==2) failed |= G2ID[i]!=expected[i];
+        failed |= G2ID[i]<0 || G2ID[i]>=ranks || time_per_atom[i]!=0;
+        if (G2ID[i]==rank) {
+          ++local;
+          failed |= local>Matomnum || M2G[local]!=i;
+        }
+        /* Ignore halo contributions even when they dwarf all owner times. */
+        time_per_atom[i]=G2ID[i]!=rank ? 1.e6+rank : step==1 ? 0 : i*i;
+      }
+      if (n<=ranks) {
+        int root=0;
+        for (int i=0; i<n; ++i) root |= rank==(int)((long long)i*ranks/n);
+        failed |= local!=root;
+      }
+      MPI_Allreduce(&local,&total,1,MPI_INT,MPI_SUM,mpi_comm_level1);
+      MPI_Allreduce(&local,&largest,1,MPI_INT,MPI_MAX,mpi_comm_level1);
+      failed |= total!=n || local!=Matomnum || M2G[0]!=0 || M2G[Matomnum+1]!=0 ||
+                p->max_local!=largest || p->rank!=rank || p->ranks!=ranks;
+    }
+    openmx_core_atom_partition_release(core);
+    G2ID=M2G=NULL;
+    time_per_atom=NULL;
+  }
+  openmx_core_destroy(core);
+  Gxyz=NULL;
+  atomnum=Matomnum=Solver=0;
+  if (failed) fprintf(stderr,"rank %d, atom partition failed\n",rank);
+  return failed;
+}
+
 int main(int argc, char **argv)
 {
   int provided, rank, ranks, failed, any;
@@ -176,6 +234,7 @@ int main(int argc, char **argv)
   MPI_Comm_size(mpi_comm_level1,&ranks);
   MPI_Comm_rank(mpi_comm_level1,&rank);
   failed = ranks < 2;
+  failed |= atom_partition(rank,ranks);
   for (int layout=0; layout<3; ++layout) {
     if (symmetric(1,1,layout) || symmetric(5,1,layout) ||
         symmetric(48,12,layout) || symmetric(48,48,layout)) {

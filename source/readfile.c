@@ -67,7 +67,7 @@ double readfile(char *argv[], OpenMXCoreContext *core, int *memory_fileout)
     1: elapsed time 
   *****************************/    
 
-  Set_Allocate_Atom2CPU(1,0);
+  Set_Allocate_Atom2CPU(core,1,0);
 
   /***************************************************************
    NEGF:

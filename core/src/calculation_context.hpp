@@ -1,5 +1,6 @@
 #pragma once
 
+#include "atom_partition.hpp"
 #include "charge_prediction.hpp"
 #include "memory_log.hpp"
 #include "spin_spiral.hpp"
@@ -48,6 +49,7 @@ struct OpenMXCoreContext {
   OpenMXCoreContext& operator=(OpenMXCoreContext&&)=delete;
   openmx::core::Context implementation;
   OpenMXMemoryLog memory_log;
+  std::unique_ptr<openmx::core::AtomDistribution> atom_distribution;
   // Immutable after initialization; native resources may borrow it until
   // their synchronous drain completes, before this owner is destroyed.
   std::unique_ptr<openmx::basis::GaussLegendreRule> radial_quadrature;

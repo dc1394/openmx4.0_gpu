@@ -117,13 +117,6 @@ void init_alloc_first()
   alloc_first[9] = 1;
 
   /***********************************************
-   Set_Allocate_Atom2CPU.c
-
-      M2G
-  ***********************************************/
-  alloc_first[10] = 1;
-
-  /***********************************************
    in Set_Inf_SndRcv() of truncation.c
 
    Snd_MAN[numprocs][FS_Snd_Num[ID1]]

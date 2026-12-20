@@ -127,7 +127,7 @@ static void Force_profile_report(const char* label, double local_elapsed,
 
 #define malloc(size) Force_checked_malloc((size), __FILE__, __LINE__)
 
-static void Force_accumulate_atom_time_from_terms(const size_t* atom_terms, size_t total_terms, double elapsed)
+static void Force_accumulate_atom_time_from_terms(const OpenMXAtomPartition *partition, const size_t* atom_terms, size_t total_terms, double elapsed)
 {
     int Mc_AN, Gc_AN;
 
@@ -135,9 +135,9 @@ static void Force_accumulate_atom_time_from_terms(const size_t* atom_terms, size
         return;
     }
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-        Gc_AN = M2G[Mc_AN];
-        time_per_atom[Gc_AN] += elapsed * ((double)atom_terms[Mc_AN] / (double)total_terms);
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+        Gc_AN = partition->local_to_global[Mc_AN];
+        partition->elapsed[Gc_AN] += elapsed * ((double)atom_terms[Mc_AN] / (double)total_terms);
     }
 }
 
@@ -3241,9 +3241,9 @@ static void MPI_OLP(double***** OLP1, OpenMXSolverInvocation *scratch);
 static void Force3(OpenMXHamiltonianGpuState *hamiltonian_state, const OpenMXAtomicViews *atomic, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis, OpenMXSolverInvocation *scratch);
 static void Force4(const OpenMXAtomicViews *atomic);
 static size_t Force4_OpenACC(const OpenMXAtomicViews *atomic, double* Fx, double* Fy, double* Fz, size_t* atom_terms);
-static void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double***** CDM0, const OpenMXLocalBasisViews *local_basis, OpenMXSolverInvocation *scratch);
+static void Force4B(const OpenMXAtomPartition *partition, const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double***** CDM0, const OpenMXLocalBasisViews *local_basis, OpenMXSolverInvocation *scratch);
 
-static void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iDM0, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis, OpenMXSolverInvocation *scratch);
+static void Force_HNL(const OpenMXAtomPartition *partition, const OpenMXAtomicViews *atomic, double***** CDM0, double***** iDM0, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis, OpenMXSolverInvocation *scratch);
 typedef struct ForceHNLGpuContext ForceHNLGpuContext;
 static int Force_HNL_GpuBegin(const OpenMXAtomicViews *atomic, double****** DS_NL, OpenMXSolverInvocation *scratch,ForceHNLGpuContext **output);
 static void Force_HNL_GpuEnd(ForceHNLGpuContext *g);
@@ -3257,7 +3257,7 @@ static int Force_PhaseProfileEnabled(void)
     return openmx_env_flag_at(OPENMX_ENV_BAND_PROFILE, 0);
 }
 static void Force_HNL_GpuCase2Run(ForceHNLGpuContext *g,double***** CDM0, const OpenMXElectronicViews *electronic);
-static void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iDM0, const OpenMXElectronicViews *electronic, OpenMXSolverInvocation *scratch);
+static void Force_CoreHole(const OpenMXAtomPartition *partition, const OpenMXAtomicViews *atomic, double***** CDM0, double***** iDM0, const OpenMXElectronicViews *electronic, OpenMXSolverInvocation *scratch);
 #include "openmx_force_stages.h"
 
 typedef struct {
@@ -3271,18 +3271,19 @@ typedef struct {
     const OpenMXElectronicViews *electronic;
     const OpenMXLocalBasisViews *local_basis;
     const double *exact_exchange_gradient;
+    const OpenMXAtomPartition *partition;
 } ForceArguments;
 static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double***** H0,
     double****** DS_NL,
     double***** OLP,
     double***** CDM,
     double***** EDM, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis,
-    const double *exact_exchange_gradient, const OpenMXForceWorkspace *force_work);
+    const double *exact_exchange_gradient, const OpenMXAtomPartition *partition, const OpenMXForceWorkspace *force_work);
 static int Force_Operation(const OpenMXForceWorkspace *work,void *opaque,double *result)
 {
     const ForceArguments *a=opaque;
     *result=Force_Impl(a->memory_log, a->hamiltonian_state, a->density_state,a->atomic,a->vna,a->reciprocal,a->H0,a->DS_NL,a->OLP,a->CDM,a->EDM,
-        a->electronic,a->local_basis,a->exact_exchange_gradient,work);
+        a->electronic,a->local_basis,a->exact_exchange_gradient,a->partition,work);
     return 1;
 }
 double Force(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double***** H0,
@@ -3290,14 +3291,14 @@ double Force(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *hamiltonian
     double***** OLP,
     double***** CDM,
     double***** EDM, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis,
-    const double *exact_exchange_gradient)
+    const double *exact_exchange_gradient, const OpenMXAtomPartition *partition)
 {
     const int imaginary=(SO_switch==1 || (Hub_U_switch==1 && F_U_flag==1 && SpinP_switch==3)
         || Constraint_NCS_switch>=1 || Zeeman_NCS_switch==1 || Zeeman_NCO_switch==1);
-    const OpenMXForceInput input={atomnum,Matomnum,MatomnumF,SpeciesNum,SpinP_switch,imaginary,
+    const OpenMXForceInput input={partition->atoms,partition->local,MatomnumF,SpeciesNum,SpinP_switch,imaginary,
         F_M2G,WhatSpecies,atomic->species.contracted_orbitals,FNAN,natn};
     ForceArguments args={memory_log, hamiltonian_state,density_state,atomic,vna,reciprocal,H0,DS_NL,OLP,CDM,EDM,electronic,local_basis,
-        exact_exchange_gradient};
+        exact_exchange_gradient,partition};
     double begin,end;
     dtime(&begin);
     (void)OpenMX_ForceRun(&input,Force_Operation,&args);
@@ -3310,7 +3311,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
     double***** OLP,
     double***** CDM,
     double***** EDM, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis,
-    const double *exact_exchange_gradient, const OpenMXForceWorkspace *force_work)
+    const double *exact_exchange_gradient, const OpenMXAtomPartition *partition, const OpenMXForceWorkspace *force_work)
 {
     OpenMXSolverInvocation *scratch=force_work->scratch;
 
@@ -3443,9 +3444,9 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
       CDM to CDM0
     ****************************************************/
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
-        Gc_AN = M2G[Mc_AN];
+        Gc_AN = partition->local_to_global[Mc_AN];
         Cwan = WhatSpecies[Gc_AN];
         tno1 = atomic->species.contracted_orbitals[Cwan];
 
@@ -3471,9 +3472,9 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
 
     if (use_iDM0) {
 
-        for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+        for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
-            Gc_AN = M2G[Mc_AN];
+            Gc_AN = partition->local_to_global[Mc_AN];
             Cwan = WhatSpecies[Gc_AN];
             tno1 = atomic->species.contracted_orbitals[Cwan];
 
@@ -3865,7 +3866,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
     Data_Grid_Copy_B2C_2(memory_log, Vxc_Grid_B, Vxc_Grid);
     Data_Grid_Copy_B2C_2(memory_log, Density_Grid_B, Density_Grid);
 
-#pragma omp parallel shared(atomic,myid, time_per_atom, level_stdout, GridVol, Vxc_Grid, RefVxc_Grid, SpinP_switch, F_Vxc_flag, PCC_switch, dVHart_Grid, F_dVHart_flag, Gxyz, atv, MGridListAtom, CellListAtom, GridListAtom, GridN_Atom, WhatSpecies, M2G, Matomnum) private(OMPID, Nthrds, Nprocs, Mc_AN, Stime_atom, Etime_atom, Gc_AN, Cwan, sumx, sumy, sumz, Nc, GNc, GRc, MNc, Cxyz, x, y, z, dx, dy, dz, r, r2, tmp0, tmp1, tmp2, xx)
+#pragma omp parallel shared(partition,atomic,myid, level_stdout, GridVol, Vxc_Grid, RefVxc_Grid, SpinP_switch, F_Vxc_flag, PCC_switch, dVHart_Grid, F_dVHart_flag, Gxyz, atv, MGridListAtom, CellListAtom, GridListAtom, GridN_Atom, WhatSpecies) private(OMPID, Nthrds, Nprocs, Mc_AN, Stime_atom, Etime_atom, Gc_AN, Cwan, sumx, sumy, sumz, Nc, GNc, GRc, MNc, Cxyz, x, y, z, dx, dy, dz, r, r2, tmp0, tmp1, tmp2, xx)
     {
 
         /* get info. on OpenMP */
@@ -3874,11 +3875,11 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
         Nthrds = omp_get_num_threads();
         Nprocs = omp_get_num_procs();
 
-        for (Mc_AN = (OMPID * Matomnum / Nthrds + 1); Mc_AN < ((OMPID + 1) * Matomnum / Nthrds + 1); Mc_AN++) {
+        for (Mc_AN = (OMPID * partition->local / Nthrds + 1); Mc_AN < ((OMPID + 1) * partition->local / Nthrds + 1); Mc_AN++) {
 
             dtime(&Stime_atom);
 
-            Gc_AN = M2G[Mc_AN];
+            Gc_AN = partition->local_to_global[Mc_AN];
             Cwan = WhatSpecies[Gc_AN];
 
             sumx = 0.0;
@@ -3970,7 +3971,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
             }
 
             dtime(&Etime_atom);
-            time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
+            partition->elapsed[Gc_AN] += Etime_atom - Stime_atom;
         }
 
     } /* #pragma omp parallel */
@@ -4002,9 +4003,9 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
         xb = Grid_Origin[ESM_direction] + tv[1][ESM_direction];
         a = ESM_wall_height / pow(1.89, 3.0);
 
-        for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+        for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
-            Gc_AN = M2G[Mc_AN];
+            Gc_AN = partition->local_to_global[Mc_AN];
             x = Gxyz[Gc_AN][ESM_direction];
             x0 = xb - ESM_wall_position;
             dx = x - x0;
@@ -4078,15 +4079,15 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
     if (use_force2_openacc) {
 
         Force2_source = (Cnt_switch == 0) ? H0 : CntH0;
-        gpu_atom_terms = OpenMX_Solver_Bytes(scratch,"Force:atom-terms",(size_t)Matomnum+1,sizeof(size_t));
+        gpu_atom_terms = OpenMX_Solver_Bytes(scratch,"Force:atom-terms",(size_t)partition->local+1,sizeof(size_t));
 
         dtime(&Stime_atom);
         gpu_total_terms = Force2_Kinetic_OpenACC(Force2_source, CDM0, Fx, Fy, Fz, gpu_atom_terms);
         dtime(&Etime_atom);
-        Force_accumulate_atom_time_from_terms(gpu_atom_terms, gpu_total_terms, Etime_atom - Stime_atom);
+        Force_accumulate_atom_time_from_terms(partition,gpu_atom_terms, gpu_total_terms, Etime_atom - Stime_atom);
 
-        for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-            Gc_AN = M2G[Mc_AN];
+        for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+            Gc_AN = partition->local_to_global[Mc_AN];
 
             if (2 <= level_stdout) {
                 printf("<Force>  force(2) myid=%2d  Mc_AN=%2d Gc_AN=%2d  %15.12f %15.12f %15.12f\n",
@@ -4103,7 +4104,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
     }
 
     else {
-#pragma omp parallel shared(atomic,time_per_atom, Gxyz, myid, level_stdout, iDM0, CDM0, CntH0, H0, F_Kin_flag, local_basis, OLP, Hub_U_occupation, Cnt_switch, F_NL_flag, List_YOUSO, RMI1, Zeeman_NCO_switch, Zeeman_NCS_switch, Constraint_NCS_switch, F_U_flag, Hub_U_switch, SO_switch, SpinP_switch, F_G2M, natn, FNAN, WhatSpecies, M2G, Matomnum) private(OMPID, Nthrds, Nprocs, Mc_AN, Stime_atom, Etime_atom, Gc_AN, Cwan, dEx, dEy, dEz, h_AN, Gh_AN, Mh_AN, Hwan, ian, start_q_AN, q_AN, Gq_AN, Mq_AN, Qwan, jan, kl, so, i, j, k, Hx, Hy, Hz, HUx, HUy, HUz, NC_HUx, NC_HUy, NC_HUz, s1, s2, pref, spinmax, spin)
+#pragma omp parallel shared(partition,atomic, Gxyz, myid, level_stdout, iDM0, CDM0, CntH0, H0, F_Kin_flag, local_basis, OLP, Hub_U_occupation, Cnt_switch, F_NL_flag, List_YOUSO, RMI1, Zeeman_NCO_switch, Zeeman_NCS_switch, Constraint_NCS_switch, F_U_flag, Hub_U_switch, SO_switch, SpinP_switch, F_G2M, natn, FNAN, WhatSpecies) private(OMPID, Nthrds, Nprocs, Mc_AN, Stime_atom, Etime_atom, Gc_AN, Cwan, dEx, dEy, dEz, h_AN, Gh_AN, Mh_AN, Hwan, ian, start_q_AN, q_AN, Gq_AN, Mq_AN, Qwan, jan, kl, so, i, j, k, Hx, Hy, Hz, HUx, HUy, HUz, NC_HUx, NC_HUy, NC_HUz, s1, s2, pref, spinmax, spin)
         {
 
         /* allocation of arrays */
@@ -4145,11 +4146,11 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
         Nthrds = omp_get_num_threads();
         Nprocs = omp_get_num_procs();
 
-        for (Mc_AN = (OMPID * Matomnum / Nthrds + 1); Mc_AN < ((OMPID + 1) * Matomnum / Nthrds + 1); Mc_AN++) {
+        for (Mc_AN = (OMPID * partition->local / Nthrds + 1); Mc_AN < ((OMPID + 1) * partition->local / Nthrds + 1); Mc_AN++) {
 
             dtime(&Stime_atom);
 
-            Gc_AN = M2G[Mc_AN];
+            Gc_AN = partition->local_to_global[Mc_AN];
             Cwan = WhatSpecies[Gc_AN];
 
             dEx = 0.0;
@@ -4435,7 +4436,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
             Gxyz[Gc_AN][19] += dEz;
 
             dtime(&Etime_atom);
-            time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
+            partition->elapsed[Gc_AN] += Etime_atom - Stime_atom;
 
         } /* Mc_AN */
 
@@ -4544,15 +4545,15 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
 
     if (ProExpn_VNA == 0 && F_VNA_flag == 1) {
         if (use_force_openacc) {
-            gpu_atom_terms = OpenMX_Solver_Bytes(scratch,"Force:atom-terms",(size_t)Matomnum+1,sizeof(size_t));
+            gpu_atom_terms = OpenMX_Solver_Bytes(scratch,"Force:atom-terms",(size_t)partition->local+1,sizeof(size_t));
 
             dtime(&Stime_atom);
             gpu_total_terms = Force4_OpenACC(atomic, Fx, Fy, Fz, gpu_atom_terms);
             dtime(&Etime_atom);
-            Force_accumulate_atom_time_from_terms(gpu_atom_terms, gpu_total_terms, Etime_atom - Stime_atom);
+            Force_accumulate_atom_time_from_terms(partition,gpu_atom_terms, gpu_total_terms, Etime_atom - Stime_atom);
 
-            for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-                Gc_AN = M2G[Mc_AN];
+            for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+                Gc_AN = partition->local_to_global[Mc_AN];
                 Gxyz[Gc_AN][17] += Fx[Mc_AN];
                 Gxyz[Gc_AN][18] += Fy[Mc_AN];
                 Gxyz[Gc_AN][19] += Fz[Mc_AN];
@@ -4563,7 +4564,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
             Force4(atomic);
         }
     } else if (ProExpn_VNA == 1 && F_VNA_flag == 1) {
-        OpenMX_ForceVna(vna,reciprocal,CDM0,local_basis);
+        OpenMX_ForceVna(partition,vna,reciprocal,CDM0,local_basis);
     }
 
     dtime(&etime);
@@ -4589,19 +4590,19 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
         fflush(stdout);
     }
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
         Fx[Mc_AN] = 0.0;
         Fy[Mc_AN] = 0.0;
         Fz[Mc_AN] = 0.0;
     }
     if (use_force_openacc) {
         Force5_source = (Cnt_switch == 0) ? OLP : CntOLP;
-        gpu_atom_terms = OpenMX_Solver_Bytes(scratch,"Force:atom-terms",(size_t)Matomnum+1,sizeof(size_t));
+        gpu_atom_terms = OpenMX_Solver_Bytes(scratch,"Force:atom-terms",(size_t)partition->local+1,sizeof(size_t));
 
         dtime(&Stime_atom);
         gpu_total_terms = Force5_OpenACC(Force5_source, EDM, Fx, Fy, Fz, gpu_atom_terms);
         dtime(&Etime_atom);
-        Force_accumulate_atom_time_from_terms(gpu_atom_terms, gpu_total_terms, Etime_atom - Stime_atom);
+        Force_accumulate_atom_time_from_terms(partition,gpu_atom_terms, gpu_total_terms, Etime_atom - Stime_atom);
 
         gpu_atom_terms = NULL;
     }
@@ -4610,11 +4611,11 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
     // comment out June 2nd, 2023 H. Kawai
 #if OPENMX_GPU_HIP
 #if !defined(__NVCOMPILER) || NVHPC_VERSION >= 250000
-        #pragma omp parallel shared(atomic,Dis,time_per_atom,Fx,Fy,Fz,CntOLP,OLP,Cnt_switch,EDM,SpinP_switch,natn,FNAN,WhatSpecies,M2G,Matomnum) private(OMPID,Nthrds,Nprocs,Mc_AN,Stime_atom,Etime_atom,Gc_AN,Cwan,h_AN,Gh_AN,Hwan,i,j,dum,dx,dy,dz)
+        #pragma omp parallel shared(partition,atomic,Dis,Fx,Fy,Fz,CntOLP,OLP,Cnt_switch,EDM,SpinP_switch,natn,FNAN,WhatSpecies) private(OMPID,Nthrds,Nprocs,Mc_AN,Stime_atom,Etime_atom,Gc_AN,Cwan,h_AN,Gh_AN,Hwan,i,j,dum,dx,dy,dz)
 #endif
 #else
 #if NVHPC_VERSION >= 250000
-        #pragma omp parallel shared(atomic,Dis,time_per_atom,Fx,Fy,Fz,CntOLP,OLP,Cnt_switch,EDM,SpinP_switch,natn,FNAN,WhatSpecies,M2G,Matomnum) private(OMPID,Nthrds,Nprocs,Mc_AN,Stime_atom,Etime_atom,Gc_AN,Cwan,h_AN,Gh_AN,Hwan,i,j,dum,dx,dy,dz)
+        #pragma omp parallel shared(partition,atomic,Dis,Fx,Fy,Fz,CntOLP,OLP,Cnt_switch,EDM,SpinP_switch,natn,FNAN,WhatSpecies) private(OMPID,Nthrds,Nprocs,Mc_AN,Stime_atom,Etime_atom,Gc_AN,Cwan,h_AN,Gh_AN,Hwan,i,j,dum,dx,dy,dz)
 #endif
 #endif
         {
@@ -4625,11 +4626,11 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
         Nthrds = omp_get_num_threads();
         Nprocs = omp_get_num_procs();
 
-        for (Mc_AN = (OMPID * Matomnum / Nthrds + 1); Mc_AN < ((OMPID + 1) * Matomnum / Nthrds + 1); Mc_AN++) {
+        for (Mc_AN = (OMPID * partition->local / Nthrds + 1); Mc_AN < ((OMPID + 1) * partition->local / Nthrds + 1); Mc_AN++) {
 
             dtime(&Stime_atom);
 
-            Gc_AN = M2G[Mc_AN];
+            Gc_AN = partition->local_to_global[Mc_AN];
             Cwan = WhatSpecies[Gc_AN];
 
             /* Canonical matrices have flat typed views. Keep the public C
@@ -4661,7 +4662,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
             }
 
             dtime(&Etime_atom);
-            time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
+            partition->elapsed[Gc_AN] += Etime_atom - Stime_atom;
         }
 
         } /* #pragma omp parallel */
@@ -4681,9 +4682,9 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
                     add #5 of Force
     ****************************************************/
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
-        Gc_AN = M2G[Mc_AN];
+        Gc_AN = partition->local_to_global[Mc_AN];
 
         Gxyz[Gc_AN][17] += Fx[Mc_AN];
         Gxyz[Gc_AN][18] += Fy[Mc_AN];
@@ -4720,7 +4721,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
             printf("  Force calculation for LDA_U with dual\n");
         fflush(stdout);
 
-        for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+        for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
             Fx[Mc_AN] = 0.0;
             Fy[Mc_AN] = 0.0;
             Fz[Mc_AN] = 0.0;
@@ -4742,11 +4743,11 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
                 dege = 1.0;
             }
 
-            for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+            for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
                 dtime(&Stime_atom);
 
-                Gc_AN = M2G[Mc_AN];
+                Gc_AN = partition->local_to_global[Mc_AN];
                 Cwan = WhatSpecies[Gc_AN];
 
                 for (spin = 0; spin <= spinmax; spin++) {
@@ -4807,7 +4808,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
                 }
 
                 dtime(&Etime_atom);
-                time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
+                partition->elapsed[Gc_AN] += Etime_atom - Stime_atom;
             }
 
         }
@@ -4820,11 +4821,11 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
 
         else {
 
-            for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+            for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
                 dtime(&Stime_atom);
 
-                Gc_AN = M2G[Mc_AN];
+                Gc_AN = partition->local_to_global[Mc_AN];
                 Cwan = WhatSpecies[Gc_AN];
 
                 for (h_AN = 1; h_AN <= FNAN[Gc_AN]; h_AN++) {
@@ -4851,7 +4852,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
                 }
 
                 dtime(&Etime_atom);
-                time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
+                partition->elapsed[Gc_AN] += Etime_atom - Stime_atom;
             }
         }
 
@@ -4859,9 +4860,9 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
           add the contribution
         ****************************************************/
 
-        for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+        for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
-            Gc_AN = M2G[Mc_AN];
+            Gc_AN = partition->local_to_global[Mc_AN];
 
             Gxyz[Gc_AN][17] += Fx[Mc_AN];
             Gxyz[Gc_AN][18] += Fy[Mc_AN];
@@ -4882,7 +4883,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
     ****************************************************/
 
     dtime(&stime);
-    OpenMX_ForceNonlocal(atomic,CDM0,iDM0,electronic,local_basis);
+    OpenMX_ForceNonlocal(partition,atomic,CDM0,iDM0,electronic,local_basis);
     dtime(&etime);
     if (force_profile) {
         Force_profile_report("force-HNL", etime - stime,
@@ -4896,7 +4897,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
     ****************************************************/
 
     if (core_hole_state_flag == 1) {
-        OpenMX_ForceCoreHole(atomic,CDM0,iDM0,electronic);
+        OpenMX_ForceCoreHole(partition,atomic,CDM0,iDM0,electronic);
     }
 
     /****************************************************
@@ -4909,9 +4910,9 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
     ****************************************************/
 
     if (exact_exchange_gradient != NULL) {
-        for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+        for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
-            Gc_AN = M2G[Mc_AN];
+            Gc_AN = partition->local_to_global[Mc_AN];
 
             Gxyz[Gc_AN][17] += exact_exchange_gradient[3 * (Gc_AN - 1) + 0];
             Gxyz[Gc_AN][18] += exact_exchange_gradient[3 * (Gc_AN - 1) + 1];
@@ -6244,7 +6245,7 @@ void Force4(const OpenMXAtomicViews *atomic)
     }
 }
 
-void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iDM0, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis, OpenMXSolverInvocation *scratch)
+void Force_HNL(const OpenMXAtomPartition *partition, const OpenMXAtomicViews *atomic, double***** CDM0, double***** iDM0, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis, OpenMXSolverInvocation *scratch)
 {
     ForceHNLGpuContext *fhnl_context=NULL;
     OpenMXProjectorForceView projectors;
@@ -6318,7 +6319,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
 
     /* initialize the temporal array storing the force contribution */
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
         Gc_AN = F_M2G[Mc_AN];
         Gxyz[Gc_AN][41] = 0.0;
         Gxyz[Gc_AN][42] = 0.0;
@@ -6504,7 +6505,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
                     for (so = 0; so <= atomic->species.relativistic[Hwan]; so++) {
                         for (i = 0; i < tno1; i++) {
                             for (j = 0; j < tno2; j++) {
-                                DS_NL[so][0][Matomnum + 1][h_AN][i][j] = tmp_array2[num];
+                                DS_NL[so][0][partition->local + 1][h_AN][i][j] = tmp_array2[num];
                                 num++;
                             }
                         }
@@ -6523,7 +6524,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
 
                 if (!fhnl_gpu) {
 
-                for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+                for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
                     dtime(&Stime_atom);
 
@@ -6531,7 +6532,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
                     dEy = 0.0;
                     dEz = 0.0;
 
-                    Gc_AN = M2G[Mc_AN];
+                    Gc_AN = partition->local_to_global[Mc_AN];
                     Cwan = WhatSpecies[Gc_AN];
                     fan = FNAN[Gc_AN];
 
@@ -6631,7 +6632,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
 
                     /* timing */
                     dtime(&Etime_atom);
-                    time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
+                    partition->elapsed[Gc_AN] += Etime_atom - Stime_atom;
 
                 } /* Mc_AN */
 
@@ -6683,8 +6684,8 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
         fflush(stdout);
     }
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-        Gc_AN = M2G[Mc_AN];
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+        Gc_AN = partition->local_to_global[Mc_AN];
 
         if (2 <= level_stdout) {
             printf("<Force>  force(HNL1) myid=%2d  Mc_AN=%2d Gc_AN=%2d  %15.12f %15.12f %15.12f\n",
@@ -6705,7 +6706,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
 
     dtime(&stime);
 
-#pragma omp parallel shared(time_per_atom,Gxyz,CDM0,projectors,Hub_U_switch,F_U_flag,Constraint_NCS_switch,Zeeman_NCS_switch,Zeeman_NCO_switch,DS_NL,RMI1,FNAN,WhatSpecies,F_G2M,natn,M2G,Matomnum,List_YOUSO,F_NL_flag,atomic) private(Hx0, Hy0, Hz0, Hx1, Hy1, Hz1, OMPID, Nthrds, Nprocs, Mc_AN, Stime_atom, Etime_atom, dEx, dEy, dEz, Gc_AN, h_AN, Gh_AN, Mh_AN, Hwan, ian, q_AN, Gq_AN, Mq_AN, Qwan, jan, kl, kl1, i, j, kk, pref)
+#pragma omp parallel shared(partition,Gxyz,CDM0,projectors,Hub_U_switch,F_U_flag,Constraint_NCS_switch,Zeeman_NCS_switch,Zeeman_NCO_switch,DS_NL,RMI1,FNAN,WhatSpecies,F_G2M,natn,List_YOUSO,F_NL_flag,atomic) private(Hx0, Hy0, Hz0, Hx1, Hy1, Hz1, OMPID, Nthrds, Nprocs, Mc_AN, Stime_atom, Etime_atom, dEx, dEy, dEz, Gc_AN, h_AN, Gh_AN, Mh_AN, Hwan, ian, q_AN, Gq_AN, Mq_AN, Qwan, jan, kl, kl1, i, j, kk, pref)
     {
 
         /* allocation of array */
@@ -6728,7 +6729,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
         Nthrds = omp_get_num_threads();
         Nprocs = omp_get_num_procs();
 
-        for (Mc_AN = (OMPID * Matomnum / Nthrds + 1); Mc_AN < ((OMPID + 1) * Matomnum / Nthrds + 1); Mc_AN++) {
+        for (Mc_AN = (OMPID * partition->local / Nthrds + 1); Mc_AN < ((OMPID + 1) * partition->local / Nthrds + 1); Mc_AN++) {
 
             dtime(&Stime_atom);
 
@@ -6736,7 +6737,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
             dEy = 0.0;
             dEz = 0.0;
 
-            Gc_AN = M2G[Mc_AN];
+            Gc_AN = partition->local_to_global[Mc_AN];
             h_AN = 0;
             Gh_AN = natn[Gc_AN][h_AN];
             Mh_AN = F_G2M[Gh_AN];
@@ -6751,7 +6752,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
                 if (fhnl_gpu && q_AN != 0)
                     continue;
 
-                if (Mq_AN <= Matomnum) {
+                if (Mq_AN <= partition->local) {
 
                     Qwan = WhatSpecies[Gq_AN];
                     jan = atomic->species.contracted_orbitals[Qwan];
@@ -6823,7 +6824,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
 
             /* timing */
             dtime(&Etime_atom);
-            time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
+            partition->elapsed[Gc_AN] += Etime_atom - Stime_atom;
 
         } /* Mc_AN */
 
@@ -6841,8 +6842,8 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
         fflush(stdout);
     }
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-        Gc_AN = M2G[Mc_AN];
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+        Gc_AN = partition->local_to_global[Mc_AN];
 
         if (2 <= level_stdout) {
             printf("<Force>  force(HNL2) myid=%2d  Mc_AN=%2d Gc_AN=%2d  %15.12f %15.12f %15.12f\n",
@@ -6869,8 +6870,8 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
         Indicator[ID] = 0;
 
     max_ODNloop = 1;
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-        Gc_AN = M2G[Mc_AN];
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+        Gc_AN = partition->local_to_global[Mc_AN];
         i = (FNAN[Gc_AN] + 1) * (FNAN[Gc_AN] + 2);
         if (max_ODNloop < i) {
             max_ODNloop = i;
@@ -6880,10 +6881,10 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
     OneD2h_AN = OpenMX_Solver_Int(scratch,"Force_HNL:OneD2h_AN",max_ODNloop);
     OneD2q_AN = OpenMX_Solver_Int(scratch,"Force_HNL:OneD2q_AN",max_ODNloop);
 
-    for (Mc_AN = 1; Mc_AN <= Max_Matomnum; Mc_AN++) {
+    for (Mc_AN = 1; Mc_AN <= partition->max_local; Mc_AN++) {
 
-        if (Mc_AN <= Matomnum)
-            Gc_AN = M2G[Mc_AN];
+        if (Mc_AN <= partition->local)
+            Gc_AN = partition->local_to_global[Mc_AN];
         else
             Gc_AN = 0;
 
@@ -7066,7 +7067,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
                         for (kk = 0; kk <= 3; kk++) {
                             for (i = 0; i < tno1; i++) {
                                 for (j = 0; j < tno2; j++) {
-                                    DS_NL[so][kk][Matomnum + 1][Sh_AN2][i][j] = tmp_array2[num];
+                                    DS_NL[so][kk][partition->local + 1][Sh_AN2][i][j] = tmp_array2[num];
                                     num++;
                                 }
                             }
@@ -7086,7 +7087,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
 
         } /* ID */
 
-        if (Mc_AN <= Matomnum) {
+        if (Mc_AN <= partition->local) {
 
             if (fhnl_gpu) {
                 Force_HNL_GpuArchiveCase2(fhnl_context,DS_NL, Mc_AN, Gc_AN);
@@ -7285,7 +7286,7 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
 
             } /* if (!fhnl_gpu) */
 
-        } /* if (Mc_AN<=Matomnum) */
+        } /* if (Mc_AN<=partition->local) */
 
     } /* Mc_AN */
 
@@ -7305,8 +7306,8 @@ void Force_HNL(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iD
       adding Gxyz[Gc_AN][41,42,43] to Gxyz[Gc_AN][17,18,19]
     ********************************************************/
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-        Gc_AN = M2G[Mc_AN];
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+        Gc_AN = partition->local_to_global[Mc_AN];
 
         if (2 <= level_stdout) {
             printf("<Force>  force(HNL) myid=%2d  Mc_AN=%2d Gc_AN=%2d  %15.12f %15.12f %15.12f\n",
@@ -9951,7 +9952,7 @@ static void Force_HNL_GpuCase2Run(ForceHNLGpuContext *g,double *****CDM0, const 
     Force_HNL_GpuCase2Run_Part(1,Matomnum+1,g,NULL,rank,CDM0, electronic);
 }
 
-void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double***** CDM0, const OpenMXLocalBasisViews *local_basis, OpenMXSolverInvocation *scratch)
+void Force4B(const OpenMXAtomPartition *partition, const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *reciprocal, double***** CDM0, const OpenMXLocalBasisViews *local_basis, OpenMXSolverInvocation *scratch)
 {
   double *****HVNA2=vna->HVNA2;
   double *****HVNA3=vna->HVNA3;
@@ -10012,7 +10013,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
     /* initialize the temporal array storing the force contribution */
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
         Gc_AN = F_M2G[Mc_AN];
         Gxyz[Gc_AN][41] = 0.0;
         Gxyz[Gc_AN][42] = 0.0;
@@ -10123,7 +10124,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
     if (Cnt_switch == 1) {
 
-        for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+        for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
             Gc_AN = F_M2G[Mc_AN];
             Cwan = WhatSpecies[Gc_AN];
@@ -10157,7 +10158,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
     dtime(&stime);
 
-#pragma omp parallel shared(CntDS_VNA, DS_VNA, Cnt_switch, reciprocal, VNA_List2, VNA_List, Num_RVNA, natn, FNAN, Spe_Total_CNO, WhatSpecies, F_M2G, Matomnum) private(kk, OMPID, Nthrds, Nprocs, Gc_AN, Cwan, tno0, Mc_AN, h_AN, Gh_AN, Hwan, i, l, l1, LL, Mul1, ene, l2, l3)
+#pragma omp parallel shared(partition,CntDS_VNA, DS_VNA, Cnt_switch, reciprocal, VNA_List2, VNA_List, Num_RVNA, natn, FNAN, Spe_Total_CNO, WhatSpecies, F_M2G) private(kk, OMPID, Nthrds, Nprocs, Gc_AN, Cwan, tno0, Mc_AN, h_AN, Gh_AN, Hwan, i, l, l1, LL, Mul1, ene, l2, l3)
     {
 
         /* get info. on OpenMP */
@@ -10167,7 +10168,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
         Nprocs = omp_get_num_procs();
 
         for (kk = 1; kk <= 3; kk++) {
-            for (Mc_AN = (OMPID * Matomnum / Nthrds + 1); Mc_AN < ((OMPID + 1) * Matomnum / Nthrds + 1); Mc_AN++) {
+            for (Mc_AN = (OMPID * partition->local / Nthrds + 1); Mc_AN < ((OMPID + 1) * partition->local / Nthrds + 1); Mc_AN++) {
 
                 Gc_AN = F_M2G[Mc_AN];
                 Cwan = WhatSpecies[Gc_AN];
@@ -10308,7 +10309,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                 size2 = openmx_force_vna_halo_count(FNAN[Gc_AN], tno1, wire_projectors);
                 if (size2 < 0) Force4B_gpu_abort("Force4B: halo exceeds the MPI count range.");
                 tmp_array2 = NULL;
-                const int halo = Original_Mc_AN - Matomnum;
+                const int halo = Original_Mc_AN - partition->local;
                 if (size2 != 0 && halo >= 1 && halo <= MatomnumF && tno1 == Spe_Total_CNO[WhatSpecies[Gc_AN]]) {
                     if (f4b_turns_case1)
                         tmp_array2 = f4b_case1_turns->halo_host + f4b_case1_turns->halo_off[halo];
@@ -10330,7 +10331,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                     size_t offset = 0;
                     for (h_AN = 0; h_AN <= FNAN[Gc_AN]; h_AN++) {
                         for (i = 0; i < tno1; i++) {
-                            memcpy(DS_VNA[0][Matomnum + 1][h_AN][i], tmp_array2 + offset,
+                            memcpy(DS_VNA[0][partition->local + 1][h_AN][i], tmp_array2 + offset,
                                    (size_t)wire_projectors * sizeof(*tmp_array2));
                             offset += (size_t)wire_projectors;
                         }
@@ -10346,7 +10347,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                     Force4BHaloPlan f4b_plan;
                     Force4B_halo_plan_build(&f4b_plan, &f4b_halo_arena, Original_Mc_AN, Gc_AN, use_force4b_fused);
 #endif
-#pragma omp parallel shared(use_force4b_fused, List_YOUSO, time_per_atom, Gxyz, CDM0, SpinP_switch, DS_VNA, RMI1, Original_Mc_AN, IDR, Rcv_GAN, receive_progress, Spe_Total_CNO, F_G2M, natn, FNAN, WhatSpecies, M2G, Matomnum, ActiveHVNA2, ActiveHVNA3) private(Stime_atom, Etime_atom, dEx, dEy, dEz, Gc_AN, Mc_AN, Cwan, fan, h_AN, Gh_AN, Mh_AN, Hwan, ian, n, jg, j0, jg0, Mj_AN0, q_AN, Gq_AN, Mq_AN, Qwan, jan, kl, HVNAx, HVNAy, HVNAz, i, j, pref)
+#pragma omp parallel shared(partition,use_force4b_fused, List_YOUSO, Gxyz, CDM0, SpinP_switch, DS_VNA, RMI1, Original_Mc_AN, IDR, Rcv_GAN, receive_progress, Spe_Total_CNO, F_G2M, natn, FNAN, WhatSpecies, ActiveHVNA2, ActiveHVNA3) private(Stime_atom, Etime_atom, dEx, dEy, dEz, Gc_AN, Mc_AN, Cwan, fan, h_AN, Gh_AN, Mh_AN, Hwan, ian, n, jg, j0, jg0, Mj_AN0, q_AN, Gq_AN, Mq_AN, Qwan, jan, kl, HVNAx, HVNAy, HVNAz, i, j, pref)
                     {
 
                         /* allocation of array */
@@ -10369,7 +10370,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                         }
 #endif
 #pragma omp for schedule(static)
-                        for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+                        for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
                             dtime(&Stime_atom);
 
@@ -10377,7 +10378,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                             dEy = 0.0;
                             dEz = 0.0;
 
-                            Gc_AN = M2G[Mc_AN];
+                            Gc_AN = partition->local_to_global[Mc_AN];
                             Cwan = WhatSpecies[Gc_AN];
                             fan = FNAN[Gc_AN];
 
@@ -10473,7 +10474,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
                             /* timing */
                             dtime(&Etime_atom);
-                            time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
+                            partition->elapsed[Gc_AN] += Etime_atom - Stime_atom;
 
                         } /* Mc_AN */
 
@@ -10545,12 +10546,12 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
     dtime(&stime);
 
     if (f4b_stream_case1) {
-        for (int source = 1; source <= Matomnum; source++)
+        for (int source = 1; source <= partition->local; source++)
             Force4B_GpuCase1StreamSource(f4b_case1_stream, source, CDM0, DS_VNA);
     }
 
     {
-#pragma omp parallel shared(use_force4b_fused, time_per_atom, Gxyz, CDM0, SpinP_switch, DS_VNA, RMI1, FNAN, Spe_Total_CNO, WhatSpecies, F_G2M, natn, M2G, Matomnum, List_YOUSO, ActiveHVNA2, ActiveHVNA3) private(HVNAx, HVNAy, HVNAz, Mc_AN, Stime_atom, Etime_atom, dEx, dEy, dEz, Gc_AN, h_AN, Gh_AN, Mh_AN, Hwan, ian, q_AN, Gq_AN, Mq_AN, Qwan, jan, kl, i, j, pref)
+#pragma omp parallel shared(partition,use_force4b_fused, Gxyz, CDM0, SpinP_switch, DS_VNA, RMI1, FNAN, Spe_Total_CNO, WhatSpecies, F_G2M, natn, List_YOUSO, ActiveHVNA2, ActiveHVNA3) private(HVNAx, HVNAy, HVNAz, Mc_AN, Stime_atom, Etime_atom, dEx, dEy, dEz, Gc_AN, h_AN, Gh_AN, Mh_AN, Hwan, ian, q_AN, Gq_AN, Mq_AN, Qwan, jan, kl, i, j, pref)
         {
 
             /* allocation of array */
@@ -10562,7 +10563,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
             Force4B_simd_prepare(scratch, &f4b_simd);
 
 #pragma omp for schedule(static)
-            for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+            for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
                 dtime(&Stime_atom);
 
@@ -10570,7 +10571,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                 dEy = 0.0;
                 dEz = 0.0;
 
-                Gc_AN = M2G[Mc_AN];
+                Gc_AN = partition->local_to_global[Mc_AN];
                 h_AN = 0;
                 Gh_AN = natn[Gc_AN][h_AN];
                 Mh_AN = F_G2M[Gh_AN];
@@ -10588,7 +10589,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
                     Gq_AN = natn[Gc_AN][q_AN];
                     Mq_AN = F_G2M[Gq_AN];
 
-                    if (Mq_AN <= Matomnum) {
+                    if (Mq_AN <= partition->local) {
 
                         Qwan = WhatSpecies[Gq_AN];
                         jan = Spe_Total_CNO[Qwan];
@@ -10665,7 +10666,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
                 /* timing */
                 dtime(&Etime_atom);
-                time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
+                partition->elapsed[Gc_AN] += Etime_atom - Stime_atom;
 
             } /* Mc_AN */
 
@@ -10726,9 +10727,9 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
     OpenMXVnaCase2Exchange case2 = {
         .topology = {
-            .local_count = Matomnum,
+            .local_count = partition->local,
             .neighbour_capacity = List_YOUSO[8] + 1,
-            .local_atom = M2G,
+            .local_atom = partition->local_to_global,
             .force_index = F_G2M,
             .species = WhatSpecies,
             .orbitals = Spe_Total_CNO,
@@ -10758,8 +10759,8 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
     }
 
     max_ODNloop = 1;
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-        Gc_AN = M2G[Mc_AN];
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+        Gc_AN = partition->local_to_global[Mc_AN];
         i = (FNAN[Gc_AN] + 1) * (FNAN[Gc_AN] + 2);
         if (max_ODNloop < i) {
             max_ODNloop = i;
@@ -10774,14 +10775,14 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
     OneD2h_AN = OpenMX_Solver_Int(scratch,"Force4B:OneD2h_AN",max_ODNloop);
     OneD2q_AN = OpenMX_Solver_Int(scratch,"Force4B:OneD2q_AN",max_ODNloop);
 
-    for (Mc_AN = 1; Mc_AN <= Max_Matomnum; Mc_AN++) {
+    for (Mc_AN = 1; Mc_AN <= partition->max_local; Mc_AN++) {
 
         dtime(&Stime_atom);
 
         dtime(&stime1);
 
-        if (Mc_AN <= Matomnum)
-            Gc_AN = M2G[Mc_AN];
+        if (Mc_AN <= partition->local)
+            Gc_AN = partition->local_to_global[Mc_AN];
         else
             Gc_AN = 0;
 
@@ -10796,7 +10797,7 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
         dtime(&stime1);
 
-        if (Mc_AN <= Matomnum) {
+        if (Mc_AN <= partition->local) {
 
 #if OPENMX_GPU_HIP
             f4b_gpu_case2 = f4b_case2_resident;
@@ -11066,9 +11067,9 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
 
             /* timing */
             dtime(&Etime_atom);
-            time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
+            partition->elapsed[Gc_AN] += Etime_atom - Stime_atom;
 
-        } /* if (Mc_AN<=Matomnum) */
+        } /* if (Mc_AN<=partition->local) */
 
         dtime(&etime1);
         if (myid == 0 && measure_time) {
@@ -11090,8 +11091,8 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
     Force4B_GpuCase2StreamEnd(f4b_case2_stream);
 
     if (2 <= level_stdout) {
-        for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-            Gc_AN = M2G[Mc_AN];
+        for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+            Gc_AN = partition->local_to_global[Mc_AN];
             printf("<Force>  force(4B) myid=%2d  Mc_AN=%2d Gc_AN=%2d  %15.12f %15.12f %15.12f\n",
                 myid, Mc_AN, Gc_AN, Gxyz[Gc_AN][41], Gxyz[Gc_AN][42], Gxyz[Gc_AN][43]);
             fflush(stdout);
@@ -11110,8 +11111,8 @@ void Force4B(const OpenMXVnaMatrixViews *vna, const OpenMXReciprocalViews *recip
         fflush(stdout);
     }
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-        Gc_AN = M2G[Mc_AN];
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+        Gc_AN = partition->local_to_global[Mc_AN];
 
         if (2 <= level_stdout) {
             printf("<Force>  force(4B) myid=%2d  Mc_AN=%2d Gc_AN=%2d  %15.12f %15.12f %15.12f\n",
@@ -11747,7 +11748,7 @@ void MPI_OLP(double***** OLP1, OpenMXSolverInvocation *scratch)
 
 }
 
-void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***** iDM0, const OpenMXElectronicViews *electronic, OpenMXSolverInvocation *scratch)
+void Force_CoreHole(const OpenMXAtomPartition *partition, const OpenMXAtomicViews *atomic, double***** CDM0, double***** iDM0, const OpenMXElectronicViews *electronic, OpenMXSolverInvocation *scratch)
 {
     OpenMXCoreHoleView core_hole;
     OpenMX_ForcePrepareCoreHole(scratch,atomic,Core_Hole_Atom,WhatSpecies[Core_Hole_Atom],
@@ -11821,7 +11822,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
 
     /* initialize the temporal array storing the force contribution */
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
         Gc_AN = F_M2G[Mc_AN];
         Gxyz[Gc_AN][41] = 0.0;
         Gxyz[Gc_AN][42] = 0.0;
@@ -11986,7 +11987,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
 
                     for (i = 0; i < tno1; i++) {
                         for (j = 0; j < tno2; j++) {
-                            OLP_CH[0][Matomnum + 1][h_AN][i][j] = tmp_array2[num];
+                            OLP_CH[0][partition->local + 1][h_AN][i][j] = tmp_array2[num];
                             num++;
                         }
                     }
@@ -11998,7 +11999,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
                                    multiplying overlap integrals
                 *****************************************************************/
 
-                for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+                for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
 
                     dtime(&Stime_atom);
 
@@ -12006,7 +12007,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
                     dEy = 0.0;
                     dEz = 0.0;
 
-                    Gc_AN = M2G[Mc_AN];
+                    Gc_AN = partition->local_to_global[Mc_AN];
                     Cwan = WhatSpecies[Gc_AN];
                     fan = FNAN[Gc_AN];
 
@@ -12107,7 +12108,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
 
                     /* timing */
                     dtime(&Etime_atom);
-                    time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
+                    partition->elapsed[Gc_AN] += Etime_atom - Stime_atom;
 
                 } /* Mc_AN */
 
@@ -12157,8 +12158,8 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
         fflush(stdout);
     }
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-        Gc_AN = M2G[Mc_AN];
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+        Gc_AN = partition->local_to_global[Mc_AN];
 
         if (2 <= level_stdout) {
             printf("<Force>  force(HCH1) myid=%2d  Mc_AN=%2d Gc_AN=%2d  %15.12f %15.12f %15.12f\n",
@@ -12179,7 +12180,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
 
     dtime(&stime);
 
-#pragma omp parallel shared(time_per_atom, Gxyz, CDM0, SpinP_switch, SO_switch, Hub_U_switch, F_U_flag, Constraint_NCS_switch, Zeeman_NCS_switch, Zeeman_NCO_switch, OLP_CH, RMI1, FNAN, Spe_Total_CNO, WhatSpecies, F_G2M, natn, M2G, Matomnum, List_YOUSO, F_NL_flag) private(Hx0, Hy0, Hz0, Hx1, Hy1, Hz1, OMPID, Nthrds, Nprocs, Mc_AN, Stime_atom, Etime_atom, dEx, dEy, dEz, Gc_AN, h_AN, Gh_AN, Mh_AN, Hwan, ian, q_AN, Gq_AN, Mq_AN, Qwan, jan, kl, kl1, i, j, kk, pref)
+#pragma omp parallel shared(partition, Gxyz, CDM0, SpinP_switch, SO_switch, Hub_U_switch, F_U_flag, Constraint_NCS_switch, Zeeman_NCS_switch, Zeeman_NCO_switch, OLP_CH, RMI1, FNAN, Spe_Total_CNO, WhatSpecies, F_G2M, natn, List_YOUSO, F_NL_flag) private(Hx0, Hy0, Hz0, Hx1, Hy1, Hz1, OMPID, Nthrds, Nprocs, Mc_AN, Stime_atom, Etime_atom, dEx, dEy, dEz, Gc_AN, h_AN, Gh_AN, Mh_AN, Hwan, ian, q_AN, Gq_AN, Mq_AN, Qwan, jan, kl, kl1, i, j, kk, pref)
     {
 
         /* allocation of array */
@@ -12202,7 +12203,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
         Nthrds = omp_get_num_threads();
         Nprocs = omp_get_num_procs();
 
-        for (Mc_AN = (OMPID * Matomnum / Nthrds + 1); Mc_AN < ((OMPID + 1) * Matomnum / Nthrds + 1); Mc_AN++) {
+        for (Mc_AN = (OMPID * partition->local / Nthrds + 1); Mc_AN < ((OMPID + 1) * partition->local / Nthrds + 1); Mc_AN++) {
 
             dtime(&Stime_atom);
 
@@ -12210,7 +12211,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
             dEy = 0.0;
             dEz = 0.0;
 
-            Gc_AN = M2G[Mc_AN];
+            Gc_AN = partition->local_to_global[Mc_AN];
             h_AN = 0;
             Gh_AN = natn[Gc_AN][h_AN];
             Mh_AN = F_G2M[Gh_AN];
@@ -12222,7 +12223,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
                 Gq_AN = natn[Gc_AN][q_AN];
                 Mq_AN = F_G2M[Gq_AN];
 
-                if (Mq_AN <= Matomnum) {
+                if (Mq_AN <= partition->local) {
 
                     Qwan = WhatSpecies[Gq_AN];
                     jan = Spe_Total_CNO[Qwan];
@@ -12295,7 +12296,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
 
             /* timing */
             dtime(&Etime_atom);
-            time_per_atom[Gc_AN] += Etime_atom - Stime_atom;
+            partition->elapsed[Gc_AN] += Etime_atom - Stime_atom;
 
         } /* Mc_AN */
 
@@ -12309,8 +12310,8 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
         fflush(stdout);
     }
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-        Gc_AN = M2G[Mc_AN];
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+        Gc_AN = partition->local_to_global[Mc_AN];
 
         if (2 <= level_stdout) {
             printf("<Force>  force(HCH2) myid=%2d  Mc_AN=%2d Gc_AN=%2d  %15.12f %15.12f %15.12f\n",
@@ -12336,10 +12337,10 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
     for (ID = 0; ID < numprocs; ID++)
         Indicator[ID] = 0;
 
-    for (Mc_AN = 1; Mc_AN <= Max_Matomnum; Mc_AN++) {
+    for (Mc_AN = 1; Mc_AN <= partition->max_local; Mc_AN++) {
 
-        if (Mc_AN <= Matomnum)
-            Gc_AN = M2G[Mc_AN];
+        if (Mc_AN <= partition->local)
+            Gc_AN = partition->local_to_global[Mc_AN];
         else
             Gc_AN = 0;
 
@@ -12518,7 +12519,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
                     for (kk = 0; kk <= 3; kk++) {
                         for (i = 0; i < tno1; i++) {
                             for (j = 0; j < tno2; j++) {
-                                OLP_CH[kk][Matomnum + 1][Sh_AN2][i][j] = tmp_array2[num];
+                                OLP_CH[kk][partition->local + 1][Sh_AN2][i][j] = tmp_array2[num];
                                 num++;
                             }
                         }
@@ -12537,7 +12538,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
 
         } /* ID */
 
-        if (Mc_AN <= Matomnum) {
+        if (Mc_AN <= partition->local) {
 
             /* get Nthrds0 */
             Nthrds0 = omp_get_max_threads();
@@ -12708,7 +12709,7 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
 
             /* freeing of array */
 
-        } /* if (Mc_AN<=Matomnum) */
+        } /* if (Mc_AN<=partition->local) */
 
     } /* Mc_AN */
 
@@ -12722,8 +12723,8 @@ void Force_CoreHole(const OpenMXAtomicViews *atomic, double***** CDM0, double***
       adding Gxyz[Gc_AN][41,42,43] to Gxyz[Gc_AN][17,18,19]
     ********************************************************/
 
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
-        Gc_AN = M2G[Mc_AN];
+    for (Mc_AN = 1; Mc_AN <= partition->local; Mc_AN++) {
+        Gc_AN = partition->local_to_global[Mc_AN];
 
         if (2 <= level_stdout) {
             printf("<Force>  force(HCH) myid=%2d  Mc_AN=%2d Gc_AN=%2d  %15.12f %15.12f %15.12f\n",

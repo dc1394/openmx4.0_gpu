@@ -3400,7 +3400,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     dtime(&exx_end);
     step[OPENMX_TIME_FORCE] += exx_end - exx_begin;
     step[OPENMX_TIME_FORCE] += Force(memory_log, hamiltonian_state, density_state, atomic, vna,reciprocal, H0,DS_NL,OLP,DM[0],EDM, electronic, local_basis,
-                   exx_gradient);
+                   exx_gradient,openmx_core_atom_partition(core));
   }
 
   if (scf_stress_flag){

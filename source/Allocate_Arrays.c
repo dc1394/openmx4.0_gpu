@@ -120,16 +120,12 @@ void Allocate_Arrays_with_context(int wherefrom, OpenMXCoreContext *core)
       } 
       WhatSpecies = (int*)malloc(sizeof(int)*(atomnum+1));
       GridN_Atom = (int*)malloc(sizeof(int)*(atomnum+1));
-      G2ID = (int*)malloc(sizeof(int)*(atomnum+1));
       F_G2M = (int*)malloc(sizeof(int)*(atomnum+1));
       S_G2M = (int*)malloc(sizeof(int)*(atomnum+1));
       for (i=0; i<=atomnum; i++){
         F_G2M[i] = -1;
         S_G2M[i] = -1;
       } 
-
-      time_per_atom = (double*)malloc(sizeof(double)*(atomnum+1));
-      for (i=1; i<=atomnum; i++) time_per_atom[i] = 0.0;
 
       if (Solver==1 || Solver==5 || Solver==6 || Solver==8 || Solver==11){
         orderN_FNAN = (int*)malloc(sizeof(int)*(atomnum+1)); 

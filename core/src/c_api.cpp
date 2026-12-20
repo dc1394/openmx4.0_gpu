@@ -192,6 +192,27 @@ void transform_table(OpenMXCoreContext* context, int device,
 
 } // namespace
 
+extern "C" int openmx_core_atom_distribute(OpenMXCoreContext* context,
+    const OpenMXAtomPartitionInput* input, char* error, std::size_t capacity)
+{
+  return checked_call(error,capacity,[&] {
+    if (!context || !input || context->implementation.finished())
+      throw std::invalid_argument("missing or finished atom partition context");
+    context->atom_distribution = std::make_unique<openmx::core::AtomDistribution>(
+        *input,openmx_core_atom_partition(context));
+  });
+}
+
+extern "C" const OpenMXAtomPartition* openmx_core_atom_partition(const OpenMXCoreContext* context)
+{
+  return context && context->atom_distribution ? context->atom_distribution->view() : nullptr;
+}
+
+extern "C" void openmx_core_atom_partition_release(OpenMXCoreContext* context)
+{
+  if (context) context->atom_distribution.reset();
+}
+
 extern "C" int openmx_core_pao_allocate(OpenMXCoreContext* context, const OpenMXPaoShape* shape,
     OpenMXPaoViews* views, char* error, std::size_t capacity)
 {
@@ -1083,6 +1104,7 @@ extern "C" void openmx_core_finish(OpenMXCoreContext* context)
     context->radial_quadrature.reset();
     context->neutral_quadrature.reset();
     context->real_harmonics.reset();
+    openmx_core_atom_partition_release(context);
     context->implementation.finish();
   }
 }

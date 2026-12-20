@@ -25,6 +25,8 @@ def function(source, declaration):
 
 PREFIX = r'''
 #include "openmx_core_force.h"
+#include "openmx_core_atom_partition.h"
+static const OpenMXAtomPartition expected_partition={.atoms=3,.local=1,.max_local=2};
 #include <assert.h>
 #include <omp.h>
 #include <stdio.h>
@@ -69,23 +71,23 @@ static void Force3(OpenMXHamiltonianGpuState *h,const OpenMXAtomicViews *a,const
   const OpenMXLocalBasisViews *l,OpenMXSolverInvocation *s){
   assert(h==expected_hamiltonian_state && a==expected_atomic && !e && !l);stage_scratch(s);
 }
-static void Force4B(const OpenMXVnaMatrixViews *v,const OpenMXReciprocalViews *r,
+static void Force4B(const OpenMXAtomPartition *partition, const OpenMXVnaMatrixViews *v,const OpenMXReciprocalViews *r,
   double *****d,const OpenMXLocalBasisViews *l,OpenMXSolverInvocation *s){
-  assert(!v && !r && d==expected_cdm && !l);stage_scratch(s);
+  assert(partition==&expected_partition && !v && !r && d==expected_cdm && !l);stage_scratch(s);
 }
-static void Force_HNL(const OpenMXAtomicViews *a,double *****d,double *****im,
+static void Force_HNL(const OpenMXAtomPartition *partition, const OpenMXAtomicViews *a,double *****d,double *****im,
   const OpenMXElectronicViews *e,const OpenMXLocalBasisViews *l,OpenMXSolverInvocation *s){
-  assert(a==expected_atomic && d==expected_cdm && im==expected_edm && !e && !l);stage_scratch(s);
+  assert(partition==&expected_partition && a==expected_atomic && d==expected_cdm && im==expected_edm && !e && !l);stage_scratch(s);
 }
-static void Force_CoreHole(const OpenMXAtomicViews *a,double *****d,double *****im,const OpenMXElectronicViews *e,OpenMXSolverInvocation *s){
-  assert(a==expected_atomic && d==expected_cdm && im==expected_edm && !e);stage_scratch(s);
+static void Force_CoreHole(const OpenMXAtomPartition *partition, const OpenMXAtomicViews *a,double *****d,double *****im,const OpenMXElectronicViews *e,OpenMXSolverInvocation *s){
+  assert(partition==&expected_partition && a==expected_atomic && d==expected_cdm && im==expected_edm && !e);stage_scratch(s);
 }
 #include "openmx_force_stages.h"
 static OpenMXMemoryLog *expected_memory;
 '''
 BODY = r'''
 {
-  assert(memory_log==expected_memory);
+  assert(memory_log==expected_memory && partition==&expected_partition);
   assert(hamiltonian_state==expected_hamiltonian_state && density_state==expected_density_state);
   assert(atomic==expected_atomic && !vna && !reciprocal && !electronic && !local_basis);
   assert(H0==expected_h0 && DS_NL==expected_ds && OLP==expected_olp && CDM==expected_cdm && EDM==expected_edm);
@@ -136,15 +138,15 @@ int main(void){
         SO_switch=mode==1;Hub_U_switch=F_U_flag=mode==2;Constraint_NCS_switch=mode==3;
         Zeeman_NCS_switch=mode==4;Zeeman_NCO_switch=mode==5;
         expected_imaginary=(mode==1 || (mode==2 && spin==3) || (mode>=3 && mode<=5));
-        assert(Force(expected_memory,expected_hamiltonian_state,expected_density_state,&atomic,NULL,NULL,expected_h0,expected_ds,expected_olp,expected_cdm,expected_edm,NULL,NULL,expected_gradient)==1);
+        assert(Force(expected_memory,expected_hamiltonian_state,expected_density_state,&atomic,NULL,NULL,expected_h0,expected_ds,expected_olp,expected_cdm,expected_edm,NULL,NULL,expected_gradient,&expected_partition)==1);
       }
     }
   }
   for(int i=0;i<3;++i){
     OpenMX_ForceGrid(expected_hamiltonian_state,&atomic,NULL,NULL);
-    OpenMX_ForceVna(NULL,NULL,expected_cdm,NULL);
-    OpenMX_ForceNonlocal(&atomic,expected_cdm,expected_edm,NULL,NULL);
-    OpenMX_ForceCoreHole(&atomic,expected_cdm,expected_edm,NULL);
+    OpenMX_ForceVna(&expected_partition,NULL,NULL,expected_cdm,NULL);
+    OpenMX_ForceNonlocal(&expected_partition,&atomic,expected_cdm,expected_edm,NULL,NULL);
+    OpenMX_ForceCoreHole(&expected_partition,&atomic,expected_cdm,expected_edm,NULL);
   }
   assert(stage_calls==12);
   openmx_core_destroy(core);

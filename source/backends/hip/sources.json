@@ -815,6 +815,7 @@
     "openmx_core_optical.h",
     "openmx_core_optical_settings.h",
     "openmx_core_partition.h",
+    "openmx_core_atom_partition.h",
     "openmx_core_product.h",
     "openmx_core_projector_exchange.h",
     "openmx_core_projector_force.h",

@@ -34,6 +34,7 @@
 #include "openmx_core_vna_matrix.h"
 #include "openmx_core_reciprocal.h"
 #include "openmx_core_quadrature.h"
+#include "openmx_core_atom_partition.h"
 #include "openmx_core_atomic.h"
 #include "openmx_core_orbital_workspace.h"
 #include "openmx_periodic.h"
@@ -1886,13 +1887,8 @@ extern double *EV_S;
 extern double *IEV_S;
 
 /*******************************************************
- int *M2G
-  M2G gives a conversion from the medium
-  index to the global indicies of atoms.
-  size: M2G[Matomnum+1]
-  allocation: in Set_Allocate_Atom2CPU.c
-  free:       call as Free_Arrays(0) in openmx.c
-              and in Set_Allocate_Atom2CPU.c
+  M2G[1..Matomnum] maps local atoms to ascending global indices.
+  Borrowed from the calculation until redistribution or release.
 *******************************************************/
 extern int *M2G;
 
@@ -2685,7 +2681,7 @@ double Force(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *hamiltonian
 	     double *****OLP,
 	     double *****CDM, 
 	     double *****EDM, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis,
-	     const double *exact_exchange_gradient);
+	     const double *exact_exchange_gradient, const OpenMXAtomPartition *partition);
 double Stress(OpenMXCoreContext *core,OpenMXThermodynamicEnergies *thermo, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna,const OpenMXReciprocalViews *reciprocal, double *****H0,
 	      double ******DS_NL,
 	      double *****OLP,
@@ -3658,12 +3654,8 @@ void free_multidimarray(void **p,  int N, int *size);
 ****************************************************************/
 
 /*******************************************************
- int *G2ID;
-  G2ID gives a proccesor ID allocated to each atom
-  with a global atom index.
-  size: G2ID[atomnum+1];
-  allocation: Allocation_Arrays(1) in Input_std()
-  free:       call as Free_Arrays(0) in openmx.c
+  G2ID[1..atomnum] maps global atoms to their owner ranks.
+  Borrowed from the calculation until redistribution or release.
 *******************************************************/
 extern int *G2ID;
 
@@ -4201,11 +4193,7 @@ extern int *GP_B2D_S;
 extern int *GP_B2D_R;
 
 /*******************************************************
- double *time_per_atom; 
-  elapsed time which is required for each atom
-  size: time_per_atom[atomnum+1]
-  allocation: call as Allocate_Arrays(1) in Input_std.c
-  free:       call as Free_Arrays(0) in openmx.c
+  Per-atom timings borrowed from the current atom partition.
 *******************************************************/
 extern double *time_per_atom;
 
@@ -4219,7 +4207,7 @@ extern double *time_per_atom;
 *******************************************************/
 extern int *orderN_FNAN,*orderN_SNAN;
 
-extern int Matomnum,MatomnumF,MatomnumS,Max_Matomnum;
+extern int Matomnum,MatomnumF,MatomnumS;
 extern int Num_Procs;
 extern int Num_Cells0;
 extern int My_NumGridB_AB,My_NumGridB_CB,My_NumGridB_CA;
@@ -4244,7 +4232,7 @@ extern double ESM_wall_position,ESM_wall_height;
 
  /**  ESM end  **/
 
-void Set_Allocate_Atom2CPU(int MD_iter, int weight_flag);
+void Set_Allocate_Atom2CPU(OpenMXCoreContext *core, int MD_iter, int weight_flag);
 
  /* added by T.Ohwaki */
 extern int Arti_Force;

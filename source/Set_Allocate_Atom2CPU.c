@@ -1,448 +1,76 @@
-/**********************************************************************
-  Set_Allocate_Atom2CPU.c:
-
-    Set_Allocate_Atom2CPU.c is a subroutine to allocate atoms to processors
-    for the MPI parallel computation.
-
-  Log of Set_Allocate_Atom2CPU.c:
-
-     22/Nov/2001  Released by T.Ozaki
-
-***********************************************************************/
-
+/* MPI adapter to the modified recursive bisection in core/atom_partition.
+   Original OpenMX atom distribution by T. Ozaki (2001). */
 #include <stdio.h>
-#include <stdlib.h>
-#include <math.h>
 #include "openmx_common.h"
-#include "openmx_core_partition.h"
-#include "mpi.h"
+#include "openmx_gpu_error.h"
 
-#pragma optimization_level 1
-void Set_Allocate_Atom2CPU(int MD_iter, int weight_flag)
+typedef struct {
+  MPI_Comm comm;
+  int rank, iteration;
+  double **coordinates;
+} PartitionTeam;
+
+static const double *position(void *data, int atom)
 {
-  /***************************************
-        allocate atoms to processes
-      by Modified Recursive Bisection
-  ***************************************/
-  int m,i,j,k,k0,Na,np,ID,n0; 
-  int myid,numprocs,numprocs0;
-  int max_depth,n,depth,child;
-  int **Num_Procs_in_Child;
-  int **Num_Atoms_in_Child;
-  int ***List_AN_in_Child;
-  int *MatomN;
-  double t,ax,ay,az,sum;
-  double w0,sumw,min_diff;
-  double WMatomnum,longest_time;
-  double ***List_T_in_Child;
-  double **IMT,*weight;
-  double *ko,*WMatomN;
-  double xyz_c[4];
-
-  /* MPI */
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-
-  /* set numprocs0 */
-  if (numprocs<atomnum) numprocs0 = numprocs;
-  else                  numprocs0 = atomnum;
-
-  /* max_depth of level */
-
-  if (numprocs==1 || atomnum==1)
-    max_depth = 0;
-  else  
-    max_depth = (int)(log(((double)numprocs0-1.0+1.0e-7))/log(2.0)) + 1;
-
-  /****************************
-      allocation of arrays
-  ****************************/
-
-  Num_Procs_in_Child = (int**)malloc(sizeof(int*)*(max_depth+1));
-  n = 1; 
-  for (depth=0; depth<(max_depth+1); depth++){
-    Num_Procs_in_Child[depth] = (int*)malloc(sizeof(int)*n);
-    n *= 2;
-  }
-
-  Num_Atoms_in_Child = (int**)malloc(sizeof(int*)*(max_depth+1));
-  n = 1; 
-  for (depth=0; depth<(max_depth+1); depth++){
-    Num_Atoms_in_Child[depth] = (int*)malloc(sizeof(int)*n);
-    for (i=0; i<n; i++) Num_Atoms_in_Child[depth][i] = 0; 
-    n *= 2;
-  }
-
-  IMT = (double**)malloc(sizeof(double*)*4);
-  for (i=0; i<4; i++){
-    IMT[i] = (double*)malloc(sizeof(double)*4);
-  }
-
-  ko = (double*)malloc(sizeof(double)*4);
-
-  weight = (double*)malloc(sizeof(double)*(atomnum+1));
-
-  /* set weight */    
-
-  if (weight_flag==0){
-    for (i=1; i<=atomnum; i++){
-      weight[i] = 1.0 + 1.0e-6*cos((double)i);;
-    }
-  }
-  else if (weight_flag==1){
-
-    longest_time = 0.0;
-    for (i=1; i<=atomnum; i++){
-      if (longest_time<time_per_atom[i]) longest_time = time_per_atom[i];
-    }
-
-    for (i=1; i<=atomnum; i++){
-      weight[i] = time_per_atom[i]/longest_time;
-    }
-  }
-
-  /* set Num_Procs_in_Child */    
-
-  n = 2; 
-  Num_Procs_in_Child[0][0] = numprocs0;
-
-  for (depth=1; depth<(max_depth+1); depth++){
-    for (i=0; i<n; i++){
-
-      if (i%2==0){
-        Num_Procs_in_Child[depth][i] = (Num_Procs_in_Child[depth-1][i/2]-1)/2+1;
-      }  
-      else{
-        Num_Procs_in_Child[depth][i] = Num_Procs_in_Child[depth-1][i/2]-Num_Procs_in_Child[depth][i-1];  
-      } 
-    }
-    n *= 2;
-  }    
-
-  /* set Num_Atoms_in_Child at depth=0 */    
-
-  depth = 0; child = 0;
-  Num_Atoms_in_Child[depth][child] = atomnum;
-
-  /***************************************************************
-   modified recursive bisection to set AN_in_Child at each depth 
-  ***************************************************************/ 
-
-  /**************************************************************************
-   Since the size of the last index of List_AN_in_Child and List_T_in_Child
-   is determined by the modified recursive bisection, they are allocated 
-   on-the-fly. 
-  **************************************************************************/
-
-  /* allocation of List_AN_in_Child and List_T_in_Child */
-  List_AN_in_Child = (int***)malloc(sizeof(int**)*(max_depth+1)); 
-  List_T_in_Child = (double***)malloc(sizeof(double**)*(max_depth+1)); 
-  List_AN_in_Child[0] = (int**)malloc(sizeof(int*)*1);
-  List_T_in_Child[0] = (double**)malloc(sizeof(double*)*1);
-  List_AN_in_Child[0][0] = (int*)malloc(sizeof(int)*(atomnum+1));
-  List_T_in_Child[0][0]  = (double*)malloc(sizeof(double)*(atomnum+1));
-  for (k=0; k<atomnum; k++)  List_AN_in_Child[depth][0][k] = k+1;
-
-  n = 1; 
-  for (depth=0; depth<max_depth; depth++){
-
-    /* allocation of List_AN_in_Child and List_T_in_Child */
-    List_AN_in_Child[depth+1] = (int**)malloc(sizeof(int*)*n*2);
-    List_T_in_Child[depth+1] = (double**)malloc(sizeof(double*)*n*2);
-
-    /**********************************************************
-     reordering of atoms at depth using the inertia tensor
-    **********************************************************/
-
-    for (child=0; child<n; child++){
-
-      /* get the number of atoms in the child */
-
-      Na = Num_Atoms_in_Child[depth][child];
-
-      /* calculate the centroid of atoms in the child */
-
-      xyz_c[1] = 0.0; 
-      xyz_c[2] = 0.0; 
-      xyz_c[3] = 0.0; 
-
-      for (k=0; k<Na; k++){
-        m = List_AN_in_Child[depth][child][k];
-        xyz_c[1] += Gxyz[m][1]*weight[m];
-        xyz_c[2] += Gxyz[m][2]*weight[m];
-        xyz_c[3] += Gxyz[m][3]*weight[m];
-      }
-
-      xyz_c[1] /= (double)Na;
-      xyz_c[2] /= (double)Na;
-      xyz_c[3] /= (double)Na;
-
-      /* make inertia moment tensor */
-
-      for (i=1; i<=3; i++){
-        for (j=1; j<=3; j++){
-
-          sum = 0.0;
-          for (k=0; k<Na; k++){
-	    m = List_AN_in_Child[depth][child][k];
-	    sum += weight[m]*(Gxyz[m][i]-xyz_c[i])*(Gxyz[m][j]-xyz_c[j]);
-	  }
-
-          /* intentionally break dengeracay if there is */
-          IMT[i][j] = sum - (1.0e-7)*cos((double)(i*j)) + (1.0e-7)*sin((double)(i+j));
-        }
-      }
-
-      /* diagonalize the inertia moment tensor */
-
-      Eigen_lapack(IMT,ko,3,3);
-
-      /* find the principal axis */
-  
-      ax = IMT[1][3];
-      ay = IMT[2][3];
-      az = IMT[3][3];
-
-      /* calculate the intervening variable, t */
-
-      for (k=0; k<Na; k++){
-        m = List_AN_in_Child[depth][child][k];
-        t = ax*(Gxyz[m][1]-xyz_c[1]) + ay*(Gxyz[m][2]-xyz_c[2]) + az*(Gxyz[m][3]-xyz_c[3]);
-        List_T_in_Child[depth][child][k] = t;
-      }
-
-      /* sorting atoms in the child based on t */
-
-      qsort_double_int((long)Na,List_T_in_Child[depth][child],List_AN_in_Child[depth][child]);
-
-      /* calculate the sum of weight in the child */
-
-      sumw = 0.0;
-      for (k=0; k<Na; k++){
-        m = List_AN_in_Child[depth][child][k];
-        sumw += weight[m];
-      }
-
-      /* find atomic index at which the bisection is made. */
-
-      np = Num_Procs_in_Child[depth+1][2*child] + Num_Procs_in_Child[depth+1][2*child+1];
-      w0 = (sumw*(double)Num_Procs_in_Child[depth+1][2*child])/(double)np;
-
-      sumw = 0.0;
-      min_diff = 10000000; 
-      for (k=0; k<Na; k++){
-        m = List_AN_in_Child[depth][child][k];
-        sumw += weight[m];
-        if (fabs(w0-sumw)<min_diff){
-          min_diff = fabs(w0-sumw);
-          k0 = k;
-        }
-      }
-
-      /* adjust k0 to avoid the case that (# of atoms)<(# of processes) */
-
-      if ( (((k0+1)<Num_Procs_in_Child[depth+1][2*child])
-           ||
-           ((Na-(k0+1))<Num_Procs_in_Child[depth+1][2*child+1]))
-           && 
-           1<Na ){
-
-        k0 = Num_Procs_in_Child[depth+1][2*child] - 1; 
-      }
-
-      /* bisection of atoms in the child based on Num_Procs_in_Child */
-
-      Num_Atoms_in_Child[depth+1][2*child  ] = k0 + 1;
-      Num_Atoms_in_Child[depth+1][2*child+1] = Na - (k0+1);
-
-      /* allocation of List_AN_in_Child and List_T_in_Child */
-      List_AN_in_Child[depth+1][2*child]   = (int*)malloc(sizeof(int)*Num_Atoms_in_Child[depth+1][2*child]);
-      List_T_in_Child[depth+1][2*child]   = (double*)malloc(sizeof(double)*Num_Atoms_in_Child[depth+1][2*child]);
-      List_AN_in_Child[depth+1][2*child+1] = (int*)malloc(sizeof(int)*Num_Atoms_in_Child[depth+1][2*child+1]);
-      List_T_in_Child[depth+1][2*child+1] = (double*)malloc(sizeof(double)*Num_Atoms_in_Child[depth+1][2*child+1]);
-
-      /* copy depth -> depth+1 */
-
-      for (k=0; k<Num_Atoms_in_Child[depth+1][2*child]; k++){
-        List_AN_in_Child[depth+1][2*child][k] = List_AN_in_Child[depth][child][k];
-      }
-
-      for (k=0; k<Num_Atoms_in_Child[depth+1][2*child+1]; k++){
-        m = Num_Atoms_in_Child[depth+1][2*child]+k;
-        List_AN_in_Child[depth+1][2*child+1][k] = List_AN_in_Child[depth][child][m];
-      }
-
-    } /* child */     
-
-    /* doubling of n */
-    n *= 2;
-
-  } /* depth */
-
-  /***************************************************************
-                 allocation of atoms to processes
-  ***************************************************************/ 
-
-  /*
-  sorting of atoms in each child at max_depth. 
-  if the sorting is not performed, the force calculations
-  related to HNL3 and 4B will be failed.
-  */
-
-  n = 1; 
-  for (depth=0; depth<max_depth; depth++) n *= 2;
-
-  for (child=0; child<n; child++){
-    Na = Num_Atoms_in_Child[max_depth][child];
-    qsort_int1((long)Na,List_AN_in_Child[max_depth][child]); 
-  }  
-
-  n = 1; 
-  for (depth=0; depth<max_depth; depth++) n *= 2;
-
-  /* Atom owners are the roots of the contiguous eigensolver groups. */
-  const int group_atoms = (Solver==8 || Solver==11) && atomnum<=numprocs;
-
-  /* set G2ID, M2G, Matomnum, and WMatomnum */
-
-  Matomnum = 0;
-  WMatomnum = 0.0;
-  ID = 0;
-
-  for (child=0; child<n; child++){
-
-    Na = Num_Atoms_in_Child[max_depth][child];
-
-    if (Na!=0){
-      const int owner = group_atoms ? openmx_rank_group_root(numprocs,atomnum,ID) : ID;
-      for (k=0; k<Na; k++){
-	m = List_AN_in_Child[max_depth][child][k];
-	G2ID[m] = owner;
-      }
-
-      if (myid==owner){
-
-	Matomnum = Na; 
-	if (alloc_first[10]==0) free(M2G);
-
-	M2G = (int*)malloc(sizeof(int)*(Matomnum+2));
-	alloc_first[10] = 0;
-
-	for (k=0; k<Na; k++){
-	  m = List_AN_in_Child[max_depth][child][k];
-	  M2G[k+1] = m;
-	}
-
-	WMatomnum = 0.0;
-	for (k=0; k<Na; k++){
-	  m = List_AN_in_Child[max_depth][child][k];
-	  WMatomnum += weight[m];
-	}
-      }
-
-      ID++; 
-    }
-  }
-
-  /* allocate of M2G for Divide_Conquer_LNO */
-
-  if (Matomnum==0){
-    if (alloc_first[10]==0) free(M2G);
-    M2G = (int*)malloc(sizeof(int)*2);
-    alloc_first[10] = 0;
-  }
-
-  /****************************************
-    find Max_Matomnum, MatomN and WMatomN
-  ****************************************/
-
-  MatomN = (int*)malloc(sizeof(int)*numprocs);
-  WMatomN = (double*)malloc(sizeof(double)*numprocs);
-
-  MatomN[myid]  = Matomnum;
-  WMatomN[myid] = WMatomnum;
-
-  for (ID=0; ID<numprocs; ID++){
-    MPI_Bcast(&MatomN[ID],  1, MPI_INT, ID, mpi_comm_level1);
-    MPI_Bcast(&WMatomN[ID], 1, MPI_DOUBLE, ID, mpi_comm_level1);
-  } 
-
-  /* find Max_Matomnum */
-
-  Max_Matomnum = 0;
-  for (ID=0; ID<numprocs; ID++){
-    if (Max_Matomnum<MatomN[ID]) Max_Matomnum = MatomN[ID];
-  }     
-
-  /*********************************************
-              print the information 
-  *********************************************/
-
-  if (MYID_MPI_COMM_WORLD==Host_ID && 1<=MD_iter && 0<level_stdout){
-    printf("\n");
-    printf("*******************************************************\n"); 
-    printf("  Allocation of atoms to processors at MD_iter=%5d     \n", MD_iter );
-    printf("*******************************************************\n\n"); 
-  }
-
-  for (ID=0; ID<numprocs; ID++){
-
-    if (MYID_MPI_COMM_WORLD==Host_ID && 1<=MD_iter && 0<level_stdout){
-      printf(" proc = %3d  # of atoms=%4d  estimated weight=%16.5f\n",
-	     ID,MatomN[ID],WMatomN[ID]);
-    }
-  }     
-
-  if (MYID_MPI_COMM_WORLD==Host_ID && 1<=MD_iter && 0<level_stdout) printf("\n\n\n");
-
-  /****************************************
-         initialize time_per_atom
-  ****************************************/
-
-  for (k=1; k<=atomnum; k++) time_per_atom[k] = 0.0;
-
-  /****************************************
-            freeing of arrays
-  ****************************************/
-
-  free(WMatomN);
-  free(MatomN);
-
-  free(List_AN_in_Child[0][0]);
-  free(List_T_in_Child[0][0]);
-  free(List_AN_in_Child[0]);
-  free(List_T_in_Child[0]);
-
-  n = 1; 
-  for (depth=0; depth<max_depth; depth++){
-
-    for (i=0; i<n*2; i++){
-      free(List_T_in_Child[depth+1][i]);
-      free(List_AN_in_Child[depth+1][i]);
-    }
-    free(List_T_in_Child[depth+1]);
-    free(List_AN_in_Child[depth+1]);
-
-    n *= 2;
-  }
-  free(List_T_in_Child);
-  free(List_AN_in_Child);
-
-  free(weight);
-  free(ko);
-
-  for (i=0; i<4; i++){
-    free(IMT[i]);
-  }
-  free(IMT);
-
-  for (depth=0; depth<(max_depth+1); depth++){
-    free(Num_Atoms_in_Child[depth]);
-  }
-  free(Num_Atoms_in_Child);
-
-  for (depth=0; depth<(max_depth+1); depth++){
-    free(Num_Procs_in_Child[depth]);
-  }
-  free(Num_Procs_in_Child);
+  const PartitionTeam *team = data;
+  return team->coordinates[atom]+1;
+}
+
+static int principal_axis(void *data, double moment[9], double axis[3])
+{
+  double eigenvalues[3];
+  (void)data;
+  Eigen_lapack3(moment,eigenvalues,3,3);
+  /* Eigen_lapack3 replaces the row-major input with packed columns. */
+  for (int i=0; i<3; ++i) axis[i] = moment[6+i];
+  return 1;
+}
+
+static int reduce_times(void *data, double *seconds, int count)
+{
+  const PartitionTeam *team = data;
+  return MPI_Reduce(team->rank == 0 ? MPI_IN_PLACE : seconds,
+                    team->rank == 0 ? seconds : NULL,count,MPI_DOUBLE,MPI_SUM,
+                    0,team->comm) == MPI_SUCCESS;
+}
+
+static int broadcast_owners(void *data, int *owners, int count)
+{
+  const PartitionTeam *team = data;
+  return MPI_Bcast(owners,count,MPI_INT,0,team->comm) == MPI_SUCCESS;
+}
+
+static void report(void *data, int ranks, const int *counts, const double *weights)
+{
+  const PartitionTeam *team = data;
+  printf("\n*******************************************************\n");
+  printf("  Allocation of atoms to processors at MD_iter=%5d     \n",team->iteration);
+  printf("*******************************************************\n\n");
+  for (int i=0; i<ranks; ++i)
+    printf(" proc = %3d  # of atoms=%4d  estimated weight=%16.5f\n",i,counts[i],weights[i]);
+  printf("\n\n\n");
+}
+
+void Set_Allocate_Atom2CPU(OpenMXCoreContext *core, int MD_iter, int weight_flag)
+{
+  PartitionTeam team = {mpi_comm_level1,0,MD_iter,Gxyz};
+  int ranks;
+  if (MPI_Comm_size(team.comm,&ranks) != MPI_SUCCESS ||
+      MPI_Comm_rank(team.comm,&team.rank) != MPI_SUCCESS)
+    openmx_gpu_fatal("Cannot query atom partition communicator",__FILE__,__LINE__);
+  const OpenMXAtomPartitionInput input = {
+    atomnum,ranks,team.rank,Solver==8 || Solver==11,weight_flag,&team,
+    position,principal_axis,reduce_times,broadcast_owners,
+    MYID_MPI_COMM_WORLD==Host_ID && MD_iter>=1 && level_stdout>0 ? report : NULL
+  };
+  char error[256];
+  if (!openmx_core_atom_distribute(core,&input,error,sizeof(error)))
+    openmx_gpu_fatal(error,__FILE__,__LINE__);
+
+  /* Temporary native aliases. All storage belongs to this calculation. */
+  const OpenMXAtomPartition *partition = openmx_core_atom_partition(core);
+  Matomnum = partition->local;
+  G2ID = partition->owners;
+  M2G = partition->local_to_global;
+  time_per_atom = partition->elapsed;
 }

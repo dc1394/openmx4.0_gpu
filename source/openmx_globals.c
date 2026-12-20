@@ -380,7 +380,7 @@ int *GP_B2D_S = {0};
 int *GP_B2D_R = {0};
 double *time_per_atom = {0};
 int *orderN_FNAN = {0},*orderN_SNAN = {0};
-int Matomnum = {0},MatomnumF = {0},MatomnumS = {0},Max_Matomnum = {0};
+int Matomnum = {0},MatomnumF = {0},MatomnumS = {0};
 int Num_Procs = {0};
 int Num_Cells0 = {0};
 int My_NumGridB_AB = {0},My_NumGridB_CB = {0},My_NumGridB_CA = {0};
