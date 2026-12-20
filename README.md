@@ -779,6 +779,12 @@ Only an explicit `scf.gemmul8.enable on` makes them eligible for GEMMul8.
 Eligibility depends on the product, available workspace and runtime overrides.
 An FP64 confirmation step does not change that independent GEMM setting.
 
+During partial Ogita–Aishima refinement, the CUDA and HIP dense solvers
+reuse the projected matrices to rotate the remaining vectors. This reduces
+the main matrix products from seven to five per correction. If the column
+cutoff splits an occupied cluster of eigenvalues, the solver retries the
+preserved matrix in FP64. See [the algorithm and numerical checks](docs/EIGEN_REFINEMENT.md).
+
 An unconverged step prints a summary even at level 1. A normal process exit
 alone does not establish convergence. Check every MD step and, for PBE0/HSE06,
 the outer exchange iteration. The displayed residual is the square root of

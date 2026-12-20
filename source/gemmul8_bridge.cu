@@ -1,7 +1,7 @@
 #include "openmx_gpu_runtime.h"
 #include <cublas_v2.h>
 #include "openmx_env.h"
-#include "openmx_gpu_memory.hpp"
+#include "openmx_gemmul8_workspace.hpp"
 #include <cuda_runtime.h>
 
 /* cudaMemGetInfo capped at the physically free device memory (NVML); see
@@ -413,11 +413,11 @@ try {
             break;
         }
         if (workspace.size() < required) {
-            cuda_status = workspace.allocate_status(required);
+            cuda_status = openmx::gpu::allocate_gemmul8_workspace(workspace, required, stream);
             if (cuda_status != cudaSuccess) {
+                if (cuda_status != cudaErrorMemoryAllocation) return CUBLAS_STATUS_INTERNAL_ERROR;
                 if (report != nullptr) report->reason = "cudaMalloc failure";
                 if (!elevated) break;
-                if (cuda_status != cudaErrorMemoryAllocation) return CUBLAS_STATUS_INTERNAL_ERROR;
                 openmx_gpu_consume_oom();
                 continue;
             }
@@ -901,7 +901,9 @@ try {
         if ((automatic_forward && memory_status != cudaSuccess) ||
             (memory_status == cudaSuccess && (free_bytes < required || free_bytes - required < reserve)))
             return CUBLAS_STATUS_ALLOC_FAILED;
-        if (workspace.allocate_status(required) != cudaSuccess) {
+        const auto allocation = openmx::gpu::allocate_gemmul8_workspace(workspace, required, stream);
+        if (allocation != cudaSuccess) {
+            if (allocation != cudaErrorMemoryAllocation) return CUBLAS_STATUS_INTERNAL_ERROR;
             openmx_gpu_consume_oom();
             return CUBLAS_STATUS_ALLOC_FAILED;
         }

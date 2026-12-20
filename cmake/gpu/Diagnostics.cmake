@@ -12,8 +12,8 @@ endforeach()
 target_compile_definitions(openmx_check_elpa_workers PRIVATE OPENMX_TEST_ELPA_WORKERS)
 target_link_options(openmx_check_elpa_workers PRIVATE -Wl,--wrap=omp_get_thread_num)
 
-# Each probe includes the solver translation unit for its private entry
-# points. Link the other production objects on demand from a static archive.
+# Link production objects on demand. Probes that need private entry points
+# can include their solver translation unit without duplicate definitions.
 add_library(openmx_diagnostic_objects STATIC EXCLUDE_FROM_ALL ${_object_files})
 function(openmx_solver_probe name directory)
   add_executable(${name} EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/${directory}/${name}.c")
@@ -23,6 +23,7 @@ function(openmx_solver_probe name directory)
   set_target_properties(${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/diagnostics")
 endfunction()
 openmx_solver_probe(bench_dclno_solver tools)
+openmx_solver_probe(check_eigen_refine tests)
 if(_backend STREQUAL "HIP")
   openmx_solver_probe(check_dclno_noncol_gpu source/backends/hip/tools)
   openmx_solver_probe(check_krylov_gpu source/backends/hip/tools)

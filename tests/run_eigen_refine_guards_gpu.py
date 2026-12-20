@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run production refinement validity reductions on an actual NVIDIA GPU.
+"""Run production refinement guards and correction pairs on an NVIDIA GPU.
 
 Requires NVIDIA HPC SDK nvc with OpenACC and CUDA. NVHPC_ROOT, CUDA_HOME,
 NVHPC_CUDA_HOME, NVC and GPU_ARCH select the installation/device architecture.
@@ -35,6 +35,7 @@ PREFIX = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <cuda_runtime.h>
+#include "openmx_eigen_refine_math.h"
 #define CHECK(test) do { if (!(test)) { \
     fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#test); exit(2); } } while (0)
 #define CUDA(call) do { cudaError_t status=(call); if(status!=cudaSuccess) { \
@@ -66,6 +67,35 @@ static void result(int width,double *x,double *lam,double *dx,double *dl,int exp
     CUDA(cudaDeviceSynchronize());
     CHECK(finite==expected); checks++;
 }
+static void correction(int width) {
+    /* Cross the occupation threshold exactly, fall below it, then land
+       exactly on the gap threshold. Only the first pair must rotate. */
+    double lam[N]={1,2,3.5,4}, occ[N]={1.e-12,0.5e-12,1,0};
+    double g[MAX_COUNT]={0}, s[MAX_COUNT]={0}, erc[2*KC+1];
+    for(int j=0;j<KC;++j) {
+        int at=width*(N*j+KC);
+        g[width*(N*j+j)]=1;
+        g[at]=0.125; s[at]=0.75;
+        if(width==2) { g[at+1]=0.25; s[at+1]=0.5; }
+    }
+    for(int i=0;i<=2*KC;++i) erc[i]=-42;
+#pragma acc parallel loop collapse(2) copy(g,erc) copyin(s,lam,occ)
+    for(int j=0;j<KC;++j)
+        for(int i=0;i<N;++i)
+            openmx_eigen_refine_pair(g,s,erc,lam,occ,N,KC,width,0.5,i,j);
+    CUDA(cudaDeviceSynchronize());
+    for(int j=0;j<KC;++j) {
+        int at=width*(N*j+KC);
+        CHECK(fabs(g[at]-(j==0?-5./24:-1./16))<1.e-15);
+        CHECK(fabs(erc[width*j]-(j==0?1./12:-1./16))<1.e-15);
+        if(width==2) {
+            CHECK(fabs(g[at+1]-(j==0?-1./12:-1./8))<1.e-15);
+            CHECK(fabs(erc[width*j+1]-(j==0?1./6:1./8))<1.e-15);
+        }
+        checks++;
+    }
+    CHECK(erc[width*KC]==-42);
+}
 int main(void) {
     int device_count=acc_get_num_devices(acc_device_nvidia),device;
     struct cudaDeviceProp properties;
@@ -81,6 +111,7 @@ int main(void) {
     const double invalid[3]={NAN,INFINITY,-INFINITY};
     for(int complex_matrix=0;complex_matrix<=1;complex_matrix++) {
         int width=complex_matrix?2:1,count=width*N*KC;
+        correction(width);
         double g[MAX_COUNT]={0},s[MAX_COUNT]={0},lam[KC]={1,2,3};
         for(int j=0;j<KC;j++) { g[width*(j+j*N)]=1; s[width*(j+j*N)]=lam[j]; }
         maxima(complex_matrix,g,s,dg,ds,1,0,0);
@@ -128,7 +159,7 @@ int main(void) {
     }
     acc_free(dg); acc_free(ds); acc_free(dl);
     CUDA(cudaDeviceSynchronize());
-    printf("PASS: %d actual OpenACC real/complex refinement reduction checks\n",checks);
+    printf("PASS: %d actual OpenACC real/complex refinement checks\n",checks);
     return 0;
 }
 '''
@@ -159,7 +190,7 @@ def main():
         cfile, exe = Path(tmp) / "check.c", Path(tmp) / "check"
         cfile.write_text(code)
         subprocess.run(nvc + ["-std=c11", "-O3", "-acc", f"-gpu=cc{arch}",
-            "-I" + str(cuda / "include"), str(cfile), "-L" + str(cuda / "lib64"),
+            "-I" + str(cuda / "include"), "-I" + str(root / "source"), str(cfile), "-L" + str(cuda / "lib64"),
             "-Wl,-rpath," + str(cuda / "lib64"), "-lcudart", "-lm", "-o", str(exe)],
             env=env, check=True)
         subprocess.run([str(exe)], env=env, check=True)

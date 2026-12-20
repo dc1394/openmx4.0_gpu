@@ -62,9 +62,8 @@ typedef struct {
     double *occ;           /* their occupations, device (scratch) */
     int     basis_valid;   /* x holds the n vectors of the latest refined solve */
     int     basis_n;
-    double *b1, *b2, *b3;  /* the product blocks of the solve in progress (prepare to finish); b3 holds
-                              Y = A X1 while the unrefined columns are rotated against the refined ones
-                              (NULL when every column is refined) */
+    double *b1, *b2, *b3;  /* G then E, S, and Y then E_rc. b3 is NULL without
+                              complement rotation, in which case Y uses b1. */
     void   *own;           /* their allocation when the FP32 scratch has no room */
     int     products_ready; /* a warm prepare left the first step's products G in b1 and S in b2 */
     double  anorm;         /* spectral radius from this state's prepare */

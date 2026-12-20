@@ -46,6 +46,7 @@ inline int cudaMalloc(void **p,size_t size) {
     *p=mock_allocerror || size>mock_max_allocation ? nullptr : std::malloc(64);return *p?0:cudaErrorMemoryAllocation;
 }
 inline int cudaFree(void *p) {std::free(p);return 0;}
+inline int cudaMemsetAsync(void *,int,size_t,cudaStream_t) {return 0;}
 inline int cudaStreamSynchronize(void *) {return 0;}
 ''',
     "cuComplex.h": r'''

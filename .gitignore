@@ -41,6 +41,7 @@ libtool
 !docs/CODE_REVIEW_20261020.md
 !docs/CODE_REVIEW_20261213_RESPONSE.md
 !docs/GEMMUL8_3.5.4_VALIDATION.md
+!docs/EIGEN_REFINEMENT.md
 *.md2
 *.xyz
 *.cif
