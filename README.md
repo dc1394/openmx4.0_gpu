@@ -1724,13 +1724,19 @@ respectively. `_OC` denotes open-core treatment of the 4f states.
 | Yb | Updated CA26/PBE26 VPS and PAO | Updated CA26/PBE26_OC VPS and PAO |
 | Ho | CA26/PBE26 VPS and updated PAO | CA26/PBE26_OC VPS and PAO |
 | Dy | Existing 2019 data | Updated CA26/PBE26_OC VPS and replaced PAO |
-| Sm | Updated CA26/PBE26 VPS and PAO | Updated CA26/PBE26_OC VPS with the existing PAO |
+| Sm | Updated CA26/PBE26 VPS and PAO | Updated CA26/PBE26_OC VPS and PAO |
 
 For Sm with 4f in valence (16 valence electrons), pair `Sm_CA26.vps` or
 `Sm_PBE26.vps` with `Sm8.0.pao`, `Sm10.0.pao` or `Sm12.0.pao`. The updated
 PAOs replace the previous files at the same paths. `cif2omx` still selects
 `Sm_PBE19` by default. For a 33-orbital basis with the new PBE data, use
 `Sm8.0-s3p2d2f2` and `Sm_PBE26` in `Definition.of.Atomic.Species`.
+
+For open-core Sm (11 valence electrons, 4f⁵ in the core), pair
+`Sm_CA26_OC.vps` or `Sm_PBE26_OC.vps` with `Sm8.0_OC.pao`, `Sm10.0_OC.pao`
+or `Sm12.0_OC.pao`. These PAOs now cover s through f (`maxL.pao = 3`).
+Inputs that request g orbitals need a basis with `maxL.pao` of at least 4,
+such as the Sm open-core PAOs in commit `268312b5`.
 
 The Ho open-core data are
 `Ho_CA26_OC.vps` / `Ho_PBE26_OC.vps` and `Ho8.0_OC.pao`, `Ho10.0_OC.pao`,
