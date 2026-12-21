@@ -1442,11 +1442,12 @@ The comparator checks every force component, since the built-in scalar
 memory reserve or per-input timeout is reached; interrupted cases are
 reported as incomplete, never as passes.
 
-The bundled references predate a December 2026 correction to the atomic
-Hartree integral. On every backend, `UH0` and the total energy now differ from
-them by up to 2.1e-5 Ha in `S` and 1.0e-3 Ha in `L`, so `--reference` reports
-failures. Compare the CPU and GPU paths of the same binary instead. See
-[the cause and the expected differences](docs/CODE_REVIEW_20261213_RESPONSE.md#原子hartreeポテンシャルの積分範囲).
+The atomic Hartree integral uses the same limits as upstream OpenMX.
+With matching inputs and PAO/VPS data, compare total energies and forces
+directly with the bundled references. No `UH0` adjustment is needed.
+Builds from `06781607` through `3cfa082e` used
+[different integration limits](docs/CODE_REVIEW_20261213_RESPONSE.md#原子hartreeポテンシャルの積分範囲).
+Recompute those energies before combining them with current results.
 
 Standalone GPU accuracy checks are also included:
 

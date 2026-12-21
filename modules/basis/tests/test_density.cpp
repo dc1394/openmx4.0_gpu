@@ -59,9 +59,9 @@ void hartree()
   const DensityQuadratureFixture rule;const GaussLegendreView quadrature(rule.nodes,rule.weights);
   double sum=0;for(double w:rule.weights)sum+=w;near(sum,2);
   const double pi=std::acos(-1.),rmin=data.radii.front(),rmax=data.radii.back();
-  near(atomic_hartree_potential(density,rmin/2,quadrature),2*pi*(rmax*rmax-rmin*rmin));
-  near(atomic_hartree_potential(density,2*rmax,quadrature),4*pi*(rmax*rmax*rmax-rmin*rmin*rmin)/(6*rmax));
-  for(double R:{rmin,.3,.5,1.,2.,5.,rmax}){
+  // KumoF extends a uniform density as a constant on both sides. OpenMX
+  // splits the two signed integrals at R even outside the density mesh.
+  for(double R:{rmin/2,rmin,.3,.5,1.,2.,5.,rmax,2*rmax}){
     const double exact=4*pi*((R*R*R-rmin*rmin*rmin)/(3*R)+(rmax*rmax-R*R)/2);
     near(atomic_hartree_potential(density,R,quadrature),exact);
   }

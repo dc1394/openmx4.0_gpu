@@ -21,7 +21,8 @@ struct Fixture {
   Fixture(){
     for(int species=0;species<3;++species){
       for(int i=0;i<32;++i){const double x=-2+4.*i/31;logs[species*32+i]=x;radii[species*32+i]=std::exp(x);}
-      vps_radii[species*10]=.2;vps_radii[species*10+1]=.5;vps_radii[species*10+2]=1.;vps_radii[species*10+3]=3.;
+      // The VPS mesh can extend past both ends of the PAO density mesh.
+      vps_radii[species*10]=.1;vps_radii[species*10+1]=.5;vps_radii[species*10+2]=1.;vps_radii[species*10+3]=12.;
     }
   }
   OpenMXAtomicViews view(){
@@ -51,7 +52,7 @@ void contents()
 }
 void invalid()
 {
-  for(int mode=0;mode<12;++mode){
+  for(int mode=0;mode<13;++mode){
     Fixture fixture;auto view=fixture.view();std::size_t species=1;int count=32;
     const double* nodes=fixture.quadrature.nodes.data();char error[256];
     if(mode==0)species=3;
@@ -66,15 +67,10 @@ void invalid()
     if(mode==9)fixture.vps_radii[11]=0;
     if(mode==10)view.density.extent[0]=std::numeric_limits<std::size_t>::max();
     if(mode==11)fixture.vps_radii[11]=std::numeric_limits<double>::infinity();
+    // A finite radius can still overflow the quadrature. No partial output.
+    if(mode==12)fixture.vps_radii[11]=std::numeric_limits<double>::max();
     require(!openmx_core_atomic_hartree(&view,species,count,nodes,fixture.quadrature.weights.data(),error,sizeof error),"invalid Hartree call accepted");
     require(*error,"Hartree failure lost diagnostic");fixture.pristine();
-  }
-  {
-    Fixture fixture;auto view=fixture.view();char error[256];
-    fixture.vps_radii[11]=std::numeric_limits<double>::max();
-    require(openmx_core_atomic_hartree(&view,1,32,fixture.quadrature.nodes.data(),
-            fixture.quadrature.weights.data(),error,sizeof error),error);
-    require(std::isfinite(view.hartree_potential.values[11]),"far-field Hartree potential overflow");
   }
   char error[2]={'x','x'};
   require(!openmx_core_atomic_hartree(nullptr,0,0,nullptr,nullptr,error,2),"null Hartree request accepted");

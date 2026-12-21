@@ -54,10 +54,10 @@ class LogDensityTable {
 };
 
 // Spherical density in electrons/bohr^3, radius in bohr, result in Hartree.
-// Uses logarithmic inside/outside Gauss integrals with explicit mesh and
-// quadrature, interpolating like the C application's KumoF. radius must be
-// finite and >0. The charge is confined to the mesh: beyond the last point
-// radius*result is constant, and below the first point result is constant.
+// Like OpenMX V_Hart_atom, split the logarithmic Gauss integrals at the
+// requested radius, including outside the mesh where KumoF extends the
+// density. The radius must be finite and positive. A non-finite integral
+// raises std::overflow_error.
 // No allocations, global settings or runtime initialization.
 double atomic_hartree_potential(const LogDensityView& density, double radius,
                                 const GaussLegendreView& quadrature);

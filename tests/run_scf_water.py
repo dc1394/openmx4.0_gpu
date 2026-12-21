@@ -78,6 +78,19 @@ def compare(result, reference):
     return deltas
 
 
+def check_initial_hartree(stdout, reference):
+    # The initial geometry is fixed. Clipping the atomic Hartree integration
+    # limits shifts UH0 by 4.26e-8 Ha here, below the total-energy tolerance.
+    actual = re.search(r"^\s*UH0\s*=\s*(\S+)", stdout, re.M)
+    expected = re.search(r"^\s*UH0\.\s+(\S+)", reference, re.M)
+    if not actual or not expected:
+        raise ValueError("missing initial UH0 in water calculation or reference")
+    delta = abs(float(actual[1]) - float(expected[1]))
+    if not math.isfinite(delta) or delta > 1.0e-9:
+        raise ValueError(f"initial UH0 differs from the OpenMX reference by {delta:.3e} Ha")
+    return delta
+
+
 def execute_water(binary, source, ranks, path):
     if ranks < 1:
         raise ValueError("MPI rank count must be positive")
@@ -152,9 +165,12 @@ def main():
                         help="compare noncollinear forces with and without temperature control")
     args = parser.parse_args()
     source = water_source(args.solver)
-    result, _, _ = run_water(args.binary, source, args.ranks)
-    for label, delta in compare(result, read_result(EXAMPLE / "H2O.out")).items():
+    result, stdout, _ = run_water(args.binary, source, args.ranks)
+    reference = EXAMPLE / "H2O.out"
+    for label, delta in compare(result, read_result(reference)).items():
         print(f"H2O {label} max absolute difference {delta:.3e}")
+    hartree_delta = check_initial_hartree(stdout, reference.read_text())
+    print(f"H2O initial UH0 absolute difference {hartree_delta:.3e} Ha")
     if args.check_invalid:
         check_rejections(args.binary.resolve(), source)
         check_stop_diagnostic(args.binary, args.ranks)
