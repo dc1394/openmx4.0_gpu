@@ -2394,6 +2394,14 @@
    "ja": "FP32精密化を使う最小行列次数。"
   },
   {
+   "group": "refine",
+   "names": [
+    "OPENMX_EIGEN_REFINE_PRODUCTS"
+   ],
+   "en": "Partial OA correction products. 5 reuses adjoint blocks. 7 (default) computes both cross-products directly.",
+   "ja": "OA部分列補正の積数。5は随伴ブロックを再利用し、7（既定）は二つの積を直接計算。"
+  },
+  {
    "group": "hip",
    "names": [
     "OPENMX_FORCE4B_ORDERN_AUTO"

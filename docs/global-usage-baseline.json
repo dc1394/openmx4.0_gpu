@@ -12,7 +12,7 @@
 "objects with external linkage defined outside openmx_globals.c": 180,
 "file-scope statics": 312,
 "function-local statics": 75,
-"environment variables (names read, every unit)": 260,
+"environment variables (names read, every unit)": 261,
 "functions calling getenv directly (outside openmx_env.c)": 0,
 "environment names missing from the registry": 0,
 "non-C units (lexical)": 20,
@@ -13833,6 +13833,10 @@
 "source/eigen_refine_gpu.c"
 ],
 "OPENMX_EIGEN_REFINE_MIN_N": [
+"source/eigen_refine_gpu.c"
+],
+"OPENMX_EIGEN_REFINE_PRODUCTS": [
+"source/DFT.c",
 "source/eigen_refine_gpu.c"
 ],
 "OPENMX_EIGEN_REFINE_STOP_GUARD": [

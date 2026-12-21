@@ -372,6 +372,12 @@ struct OpenMXBandColState {
   int GpuPersistentDecide_decided;
 };
 typedef OpenMXBandColState BandColState;
+#ifdef OPENMX_TEST_SCF_OPERATOR
+#include "scf_operator.h"
+#endif
+#ifdef OPENMX_TEST_SCF_CHECKPOINT
+#include "scf_checkpoint_band.h"
+#endif
 
 static void BandCol_ReleaseCaches(BandColState *state);
 static void BandCol_Reset(OpenMXNativeResources *owner, void *metadata)
@@ -2726,6 +2732,9 @@ static void BandCol_GpuSolver_PrepareTransformedS(BandColState *state, int build
             ctx->d_S            = ctx->d_tmp;
             ctx->d_tmp          = swap_tmp;
         }
+#ifdef OPENMX_TEST_SCF_OPERATOR
+        scf_test_basis(ctx->d_S,n,koS+1);
+#endif
 
     } else {
         if (Ss != NULL) {
@@ -3222,6 +3231,44 @@ static void BandCol_KRefSlotFree(BandColState *state, BandColKRefineSlot *slot, 
     slot->valid = 0;
 }
 
+/* Calibration only. Replay a single correction from a private copy of
+   the actual transformed H, basis, energy estimates and cold-start floor.
+   Its post-RR result never feeds the SCF. Recompute the initial products
+   in dedicated scratch so the original warm projection remains intact. */
+static int BandCol_SampleOne(BandColState *state, const EigenRefineState *ks, EigenRefineDevice *dev,
+    const EigenRefineProblem *pb, const double *f0, OpenMXScfTrial *sample, EigenRefineReport *rep)
+{
+    const size_t n=pb->n, width=pb->cplx ? 2u : 1u;
+    if (!n || n>SIZE_MAX/sizeof(double)/width/8/n) return -1;
+    const size_t matrix=width*n*n;
+    const size_t length=2*matrix+3*n;
+    double *p=NULL;
+    if (BandCol_TryDeviceMalloc(state,(void **)&p,length*sizeof(double))!=OPENMX_GPU_SUCCESS)
+        return -1;
+    EigenRefineProblem clone=*pb;
+    EigenRefineState copy=*ks;
+    copy.b1=copy.b2=copy.b3=NULL;
+    copy.own=NULL;
+    copy.products_ready=0;
+    copy.lam=p+2*matrix;
+    copy.occ=copy.lam+n;
+    clone.a=p;
+    clone.x=p+matrix;
+    clone.w=copy.occ+n;
+    clone.fp32=NULL;
+    clone.region=0;
+    clone.trial=sample;
+    clone.iterations=sample->requested=1;
+    sample->selection=OPENMX_OA_LEGACY;
+    sample->enforce=0;
+    OpenMXGpuWait(OpenMXGpuMemcpy(clone.a,pb->a,matrix*sizeof(double),OPENMX_GPU_COPY_DEVICE_TO_DEVICE));
+    OpenMXGpuWait(OpenMXGpuMemcpy(clone.x,pb->x,matrix*sizeof(double),OPENMX_GPU_COPY_DEVICE_TO_DEVICE));
+    OpenMXGpuWait(OpenMXGpuMemcpy(copy.lam,ks->lam,n*sizeof(double),OPENMX_GPU_COPY_DEVICE_TO_DEVICE));
+    const int status=openmx_eigen_refine_finish(&copy,dev,&clone,f0,rep);
+    OpenMXGpuWait(OpenMX_Resource_GpuFree(state->resources,p));
+    return status;
+}
+
 /* A zero weight identifies the unchanged first pass. This routine runs
    inside the local owner loops, so it must never call a collective. */
 static int BandCol_FinishRefinement(BandColState *state, EigenRefineState *ks,
@@ -3233,10 +3280,42 @@ static int BandCol_FinishRefinement(BandColState *state, EigenRefineState *ks,
     if (a && weight>0 && pb->defaulted && pb->iterations==2 && pb->maxn>=OPENMX_OA_MOMENTS &&
         openmx_scf_trial_start(a,&trial,weight,pb->n,a->beta,state->refine_occ.mu,pb->warm,state->refine.kdense)) {
         trial.density_levels=density_levels;
+        trial.path=state->refine.kdense ? 2 : state->refine.staged ? 1 : 0;
         pb->trial=&trial;
         pb->iterations=trial.requested;
     }
+    OpenMXScfTrial sample;
+    EigenRefineReport sample_report={0};
+    const int trace=a && a->experiment.trace && a->step;
+    int sampled=0;
+    const double start=trace ? MPI_Wtime() : 0;
+    if (pb->trial && trial.selection==OPENMX_OA_SAMPLE) {
+        sample=trial;
+        sampled=BandCol_SampleOne(state,ks,dev,pb,f0,&sample,&sample_report);
+    }
+    const double actual=trace ? MPI_Wtime() : 0;
     int ok=openmx_eigen_refine_finish(ks,dev,pb,f0,rep);
+    if (trace && pb->trial) {
+        int owner;
+        MPI_Comm_rank(MPI_COMM_WORLD,&owner);
+        const double b1=sampled==1 && sample.checked ? trial.scale*openmx_scf_projection_norm(sample.final,0) : -1;
+        printf("<oa_trace> step=%d owner=%d index=%.0f path=%d warm=%d products=%d n=%d m=%d "
+               "beta=%.17g a=%.9e tau=%.9e anorm=%.9e l2=%.9e b0=%.9e centered=%.9e "
+               "pre1=%.9e post1=%.9e post=%.9e forecast=%.9e requested=%d completed=%d "
+               "retry=%d ok=%d persistent=%d rr=%d sr=%d sampled=%d sample_s=%.9g "
+               "projection_s=%.9g actual_s=%.9g\n",a->step,owner,a->local[OPENMX_OA_CALLS],
+               trial.path,trial.warm,trial.products,pb->n,pb->maxn,trial.beta,trial.scale,trial.tolerance,
+               ks->anorm,trial.initial[OPENMX_OA_L2],
+               trial.projected ? trial.scale*openmx_scf_projection_norm(trial.initial,0) : -1,
+               trial.projected ? trial.scale*openmx_scf_projection_norm(trial.initial,1) : -1,
+               trial.checked && !trial.attempted ? trial.scale*openmx_scf_projection_norm(trial.first,0) : -1,
+               trial.checked && trial.attempted ? trial.scale*openmx_scf_projection_norm(trial.first,0) : b1,
+               trial.checked ? trial.scale*openmx_scf_projection_norm(trial.final,0) : -1,
+               trial.forecast,trial.requested,trial.completed,trial.retry,ok,rep->persistent,
+               rep->rr_clusters,sample_report.rr_clusters,sampled,actual-start,
+               trial.projection_seconds,MPI_Wtime()-actual);
+        fflush(stdout);
+    }
     if (pb->trial) {
         openmx_scf_trial_record(a,&trial,ok==1);
         pb->iterations=trial.completed;
@@ -3493,6 +3572,9 @@ static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, 
     BANDCOL_PROF_ADD(gemm_fwd, prof_t0);
 #endif /* OPENMX_GPU_HIP */
     st->pending = 0;
+#ifdef OPENMX_TEST_SCF_OPERATOR
+    scf_test_operator(state,n,maxn,NULL);
+#endif
     if (state->refine_x != NULL && state->refine_x_n != n) BandCol_RefineDropBasis(state);
     if (state->refine_x == NULL) {
         if (BandCol_TryDeviceMalloc(state, (void **)&state->refine_x, sizeof(dcomplex) * nn) != OPENMX_GPU_SUCCESS) {
@@ -3673,6 +3755,9 @@ static void BandCol_AfterDenseSolve_Hip(BandColState *state, dcomplex *evec_devi
         BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_H, n, maxn, ko + 1, 1);
     }
     BANDCOL_PROF_ADD(syevdx, prof_t0);
+#ifdef OPENMX_TEST_SCF_OPERATOR
+    scf_test_operator(state,n,maxn,ko+1);
+#endif
     BandCol_GpuSolver_BackTransformDevice_Cuda(state, n);
     return ctx->d_tmp;
 #endif /* OPENMX_GPU_HIP */
@@ -3786,6 +3871,9 @@ static dcomplex *BandCol_GpuSolver_SolveHamiltonianImpl(BandColState *state, int
     BANDCOL_PROF_ADD(gemm_fwd, prof_t0);
     BANDCOL_PROF_T0(prof_t0);
 
+#ifdef OPENMX_TEST_SCF_OPERATOR
+    scf_test_operator(state,n,maxn,NULL);
+#endif
     BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_H, n, maxn, ko + 1, want_vectors);
 
     BANDCOL_PROF_ADD(syevdx, prof_t0);
@@ -3794,6 +3882,9 @@ static dcomplex *BandCol_GpuSolver_SolveHamiltonianImpl(BandColState *state, int
         return NULL;
     }
 
+#ifdef OPENMX_TEST_SCF_OPERATOR
+    scf_test_operator(state,n,maxn,ko+1);
+#endif
     BandCol_GpuSolver_BackTransformDevice_Cuda(state, n);
 
     if (C_out != NULL) {
@@ -4337,6 +4428,7 @@ static double Band_DFT_Col_owned(BandColState *state, int SCF_iter, int knum_i, 
     double        part3      = 0.0;
     double        part4      = 0.0;
     double        partmul    = 0.0;
+    double        projection_mu=NAN;
 
     double        starttime, endtime;
 
@@ -6104,6 +6196,7 @@ diagonalize1:
             }
         }
         refine_mu = BandCol_RefineChemP(EIGEN, T_knum, MaxN, SpinP_switch, T_k_op, sum_weights, TZ);
+        projection_mu=refine_mu;
 
         if (state->refine.staged) {
 
@@ -6190,6 +6283,7 @@ diagonalize1:
             }
         }
         mu = BandCol_RefineChemP(EIGEN, T_knum, MaxN, SpinP_switch, T_k_op, sum_weights, TZ);
+        projection_mu=mu;
         if (!state->Band_DFT_Col_owned_announced && myid0 == 0 && 2 <= level_stdout) {
             printf("<Band_DFT_Col> refined eigensolver in serialized GPU turns (%d owners in groups of %d): the "
                    "bases stay on the host between the passes\n", total_gpu_turns, gpu_turn_group);
@@ -6252,6 +6346,7 @@ diagonalize1:
             }
         }
         mu = BandCol_RefineChemP(EIGEN, T_knum, MaxN, SpinP_switch, T_k_op, sum_weights, TZ);
+        projection_mu=mu;
         if (owns_global_dense_rank && state->refine.pending) {
             openmx_mgpu_scope_state mgpu_scope =
                 openmx_mgpu_band_scope_enter(!gpusolver2_flag, T_knum, S_knum);
@@ -6491,6 +6586,11 @@ diagonalize1:
     ****************************************************/
 
     double adaptive_dn=0.0, adaptive_count=0.0, adaptive_tail=0.0;
+    const int projection=openmx_scf_audits_oa(state->adaptive);
+    double projection_dn=0.0, projection_l2=0.0;
+    /* Resident/staged owners used the common preliminary mu. The k-dense
+       second pass uses the final occupations. All ranks have EIGEN here. */
+    if (isnan(projection_mu)) projection_mu=state->chemical->chemical_potential;
     Eele0[0] = 0.0;
     Eele0[1] = 0.0;
 
@@ -6512,6 +6612,12 @@ diagonalize1:
                 if (state->adaptive->mode) {
                     adaptive_count += FermiF * T_k_op[kloop];
                     adaptive_dn += FermiF * (1.0-FermiF) * T_k_op[kloop];
+                    if (projection) {
+                        const double f=openmx_scf_fermi(EIGEN[spin][kloop][l],projection_mu,Beta);
+                        const double slope=Beta*f*(1.0-f);
+                        projection_dn += T_k_op[kloop]*slope;
+                        projection_l2 += T_k_op[kloop]*slope*slope;
+                    }
                     if (l==MaxN && MaxN<n) adaptive_tail=fmax(adaptive_tail,FermiF);
                 }
                 Eele0[spin] += FermiF * EIGEN[spin][kloop][l] * (double)T_k_op[kloop];
@@ -6532,6 +6638,12 @@ diagonalize1:
         const double factor=(SpinP_switch == 0 ? 2.0 : 1.0) / sum_weights;
         openmx_scf_adaptive_spectrum(state->adaptive,Beta*factor*adaptive_dn,
             factor*adaptive_count-(TZ-system_charge),adaptive_tail,state->chemical->chemical_potential);
+        if (projection) {
+            const double a=state->adaptive->kernel;
+            state->adaptive->projection_mu=projection_mu;
+            state->adaptive->projection_derivative=factor*projection_dn;
+            state->adaptive->projection_l2=factor*a*a*n*projection_l2;
+        }
     }
 
     if (2 <= level_stdout) {

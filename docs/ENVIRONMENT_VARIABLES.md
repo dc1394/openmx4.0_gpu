@@ -95,6 +95,7 @@ and `off`/`no`/`false`; `auto`, an empty value and an unset variable select the 
 | `OPENMX_EIGEN_REFINE_ALL` / `_COMPLEMENT` | 0 / 1 | Diagnostics of the refinement blocks: `_ALL=1` refines every eigenvector column instead of the occupied block, `_COMPLEMENT=0` drops the third product block that covers the complement of the refined columns. |
 | `OPENMX_EIGEN_REFINE_CHECK` | 0 | Diagnostic: after the Rayleigh-Ritz step compute and print the residuals \|A x − λ x\| / \|x\| and the orthogonality of the refined vectors. |
 | `OPENMX_EIGEN_REFINE_MIN_N` | CUDA 0 / HIP 1000 | Minimum matrix order for refined FP32 eigensolves. |
+| `OPENMX_EIGEN_REFINE_PRODUCTS` | 7 | Partial OA correction products. 5 reuses adjoint blocks. 7 (default) computes both cross-products directly. |
 
 ## cuSOLVER policy (openmx_cusolver_compat.c, gpusolver_Syevdx.c)
 

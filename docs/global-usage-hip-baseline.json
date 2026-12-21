@@ -12,7 +12,7 @@
 "objects with external linkage defined outside openmx_globals.c": 180,
 "file-scope statics": 298,
 "function-local statics": 74,
-"environment variables (names read, every unit)": 293,
+"environment variables (names read, every unit)": 294,
 "functions calling getenv directly (outside openmx_env.c)": 0,
 "environment names missing from the registry": 0,
 "non-C units (lexical)": 27,
@@ -13856,6 +13856,10 @@
 "source/backends/hip/include/openmx_cluster_nc_dense_hip.h"
 ],
 "OPENMX_EIGEN_REFINE_MIN_N": [
+"source/backends/hip/src/eigen_refine_gpu.cu"
+],
+"OPENMX_EIGEN_REFINE_PRODUCTS": [
+"source/DFT.c",
 "source/backends/hip/src/eigen_refine_gpu.cu"
 ],
 "OPENMX_EIGEN_REFINE_STOP_GUARD": [

@@ -36,6 +36,9 @@
 #include "openmx_vna_matrix.h"
 #include "openmx_exact_exchange.h"
 #include "openmx_scf_precision.h"
+#ifdef OPENMX_TEST_SCF_CHECKPOINT
+#include "scf_checkpoint.h"
+#endif
 #include "openmx_io.h"
 #include "openmx_core_unfolding.h"
 #include "openmx_optical.h"
@@ -101,11 +104,14 @@ static int OpenMX_AdaptiveInspect(OpenMXAdaptiveScf *a, MPI_Comm comm)
     if (a->verbose) {
         printf("<adaptive_scf> inspect=%d solves=%.0f warm=%.0f once=%.0f twice=%.0f added=%.0f "
                "local_fp64=%.0f b1=%.6e error=%.6e dmu=%.6e trace=%.6e dN=%.6e shift_kBT=%.3e "
-               "tau=%.6e check_rank_s=%.6e global_fp64=%d\n",
+               "tau=%.6e check_rank_s=%.6e global_fp64=%d projected=%.0f projection_s=%.6e "
+               "attempted=%.0f in_domain=%.0f weight=%.9g l2_all=%.9g\n",
                a->step,sums[OPENMX_OA_CALLS],sums[OPENMX_OA_WARM],sums[OPENMX_OA_ONCE],
                sums[OPENMX_OA_TWICE],sums[OPENMX_OA_ADDED],sums[OPENMX_OA_FAILED],
                post.first_error,post.error,post.delta_mu,post.charge_error,a->electron_error,post.thermal_shift,
-               a->plan.solve==a->step ? a->plan.tolerance : 4.e-5,sums[OPENMX_OA_TIME],post.retry);
+               a->plan.solve==a->step ? a->plan.tolerance : 4.e-5,sums[OPENMX_OA_TIME],post.retry,
+               sums[OPENMX_OA_PROJECTED_COUNT],sums[OPENMX_OA_PROJECTION_TIME],
+               sums[OPENMX_OA_ATTEMPTS],sums[OPENMX_OA_IN_DOMAIN],sums[OPENMX_OA_WEIGHT],a->projection_l2);
         fflush(stdout);
     }
     return post.retry;
@@ -952,10 +958,16 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   if ( Cnt_switch==1 && MD_iter!=1 ) File_CntCoes("read", local_basis);
 
   openmx_fp32_begin_scf();
-  const int can_adapt=adaptive->requested && Solver==3 && !Cnt_switch && !GB_switch &&
+  const OpenMXScfExperiment *experiment=&adaptive->experiment;
+  const int trace=experiment->trace;
+  OpenMXScfTrend trend={0};
+  int predicted_start=0;
+  const int horizon=experiment->horizon && (Solver==2 || Solver==3) && !Cnt_switch &&
+      !GB_switch && !xanes_calc && !Exact_Exchange_Enabled(exact_exchange) ? experiment->horizon : 0;
+  const int can_adapt=(adaptive->requested || trace) && Solver==3 && !Cnt_switch && !GB_switch &&
                       !xanes_calc && !Exact_Exchange_Enabled(exact_exchange);
   adaptive->mixing_only=1;
-  if (can_adapt && adaptive->requested!=OPENMX_ADAPTIVE_MIXING &&
+  if (can_adapt && adaptive->requested && adaptive->requested!=OPENMX_ADAPTIVE_MIXING &&
       (mix->method==OPENMX_SCF_MIX_DIIS_K || mix->method==OPENMX_SCF_MIX_DIIS_V) &&
       SpinP_switch<=1 && !Hub_U_switch && openmx_fp32_requested()) {
     /* Device admission precedes the collective configuration of the band
@@ -985,11 +997,32 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     SCF_iter++;
     LSCF_iter++;
 
+    const double decision_beta=Beta;
+    const double decision_criterion=scf_control->criterion;
+    double decision_norm=0;
+    const double trace_start=trace ? MPI_Wtime() : 0;
+    double trace_solve=0, trace_check=0;
+    const int original_shift=SCF_iter_shift;
+    int retried=0;
+    const int pending=scf_precision.step==SCF_iter;
+    const int advanced=experiment->confirm==SCF_iter && SCF_iter<SCF_MAX &&
+        OpenMX_ScfPrecisionReserve(&scf_precision,SCF_iter,mpi_comm_level1);
     const int precision_usage = OpenMX_ScfPrecisionBeginStep(&scf_precision, SCF_iter, SCF_MAX, mpi_comm_level1);
     if (adaptive->mode) {
       openmx_scf_adaptive_step(adaptive,SCF_iter,mix->method,scf_control->criterion,Beta);
-      adaptive->verbose=myid0==Host_ID && 2<=level_stdout;
+      adaptive->verbose=myid0==Host_ID && (trace || 2<=level_stdout);
     }
+    else if (experiment->keep || trace) adaptive->step=SCF_iter;
+    if (precision_usage) adaptive->reference_from=SCF_iter;
+    if (experiment->keep && (experiment->trim_at ? experiment->trim_at==SCF_iter : precision_usage!=0))
+      adaptive->trim_from=SCF_iter;
+    if (trace && myid0==Host_ID)
+      printf("<scf_trace> begin=%d limit=%d previous=%d usage=%d mixed=%d start=%d reason=%s "
+             "rebuild=%d trim=%d beta=%.17g products=%d\n",SCF_iter,SCF_MAX,scf_precision.previous_usage,
+             precision_usage,openmx_fp32_enabled(),scf_precision.step,
+             predicted_start==SCF_iter ? "forecast" : pending ? "stop" : advanced ? "fixed" : scf_precision.step==SCF_iter ? "limit" : "none",
+             !!(precision_usage&OPENMX_FP32_CACHED_ORBITALS),adaptive->trim_from,Beta,
+             openmx_env_long_at(OPENMX_ENV_EIGEN_REFINE_PRODUCTS,7)==5 ? 5 : 7);
     if (precision_usage && myid0==Host_ID && 2<=level_stdout){
       printf("<DFT>  FP64 confirmation from SCF step %d\n", SCF_iter);
       fflush(stdout);
@@ -1351,6 +1384,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
                 Solve the eigenvalue problem
     ****************************************************/
 
+    if (trace) trace_solve=MPI_Wtime();
     s_vec[0]="Recursion";     s_vec[1]="Cluster";  s_vec[2]="Band";
     s_vec[3]="NEGF";          s_vec[4]="DC";       s_vec[5]="GDC";
     s_vec[6]="Cluster-DIIS";  s_vec[7]="Krylov";   s_vec[8]="Cluster2";
@@ -1503,6 +1537,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
             }
             if (!openmx_scf_audits_oa(adaptive)) break;
             if (!OpenMX_AdaptiveInspect(adaptive,mpi_comm_level1)) break;
+            retried=1;
             /* The trial density matrix has not reached the mixer. Reuse
                this Hamiltonian and solve all spins/k-points again once. */
             Band_DFT_Col_RefineForceFP64(solver_states.band_col,1);
@@ -1800,7 +1835,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
                       Mulliken charge
     *****************************************************/
 
-    step[OPENMX_TIME_MULLIKEN] += Mulliken_Charge("stdout", electronic);
+    step[OPENMX_TIME_MULLIKEN] += Mulliken_Charge(trace ? "trace" : "stdout", electronic);
 
     /*****************************************************
                     check SCF-convergence
@@ -1817,6 +1852,20 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
         dUele = fabs(energies->band - pUele);
     }
 
+    if (horizon) decision_norm=mixing_history->norm[0];
+    if (trace) {
+      trace_check=MPI_Wtime();
+      if (myid0==Host_ID) {
+        const double signed_delta=energies->band-pUele;
+        const double ulp=fabs(nextafter(energies->band,pUele)-energies->band);
+        printf("<scf_trace> decision=%d band=%.17g prev=%.17g delta=%.17g ulp=%.17g z=%.17g "
+               "norm=%.17g norm_step=%d criterion=%.17g energy_ok=%d norm_ok=%d\n",
+               SCF_iter,energies->band,pUele,signed_delta,ulp,ulp ? fabs(signed_delta)/ulp : 0.0,
+               mixing_history->norm[0],mix->method==OPENMX_SCF_MIX_DIIS_K ? SCF_iter-1 : -1,
+               scf_control->criterion,SCF_iter>=2 && dUele<scf_control->criterion,
+               mixing_history->norm[0]<10*scf_control->criterion);
+      }
+    }
     if (
 	2<=SCF_iter &&
 	((dUele<scf_control->criterion && mixing_history->norm[0]<(10*scf_control->criterion) && Cnt_switch==0)   ||
@@ -1845,7 +1894,11 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
         && !Exact_Exchange_Inner_Stop_Allowed(exact_exchange, mix->method, SCF_iter-exx_inner_start,
                                               sqrt(fabs(mixing_history->norm[0])), scf_control->criterion)) po = 0;
 
-    if (po) po = OpenMX_ScfPrecisionStop(&scf_precision, SCF_iter, SCF_MAX, po, mpi_comm_level1);
+    if (po) {
+      po = OpenMX_ScfPrecisionStop(&scf_precision, SCF_iter, SCF_MAX, po, mpi_comm_level1);
+      if (trace && myid0==Host_ID)
+        printf("<scf_trace> stop=%d site=decision in=1 out=%d reservation=%d\n",SCF_iter,po,scf_precision.step);
+    }
 
 #if OPENMX_GPU_HIP
     /*****************************************************
@@ -2479,7 +2532,50 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     Read_SCF_keywords(scf_control,mix);
     if (Cnt_switch==0) SCF_MAX = scf_control->max_iterations + exx_inner_start;
+    const int stop_input=po;
     po = OpenMX_ScfPrecisionStop(&scf_precision, SCF_iter, SCF_MAX, po, mpi_comm_level1);
+    /* Never override native decisions. Predict from the pre-mix norm.
+       Any rank with an unreliable sample can veto the reservation. */
+    if (horizon && !po && !scf_precision.step && SCF_iter<SCF_MAX && openmx_fp32_enabled()) {
+      const int skip=retried || original_shift!=SCF_iter_shift || decision_beta!=Beta ||
+          decision_criterion!=scf_control->criterion ||
+          (adaptive->mode && (adaptive->local[OPENMX_OA_ADDED] || adaptive->local[OPENMX_OA_FAILED]));
+      int forecast=openmx_scf_confirm_forecast(&trend,horizon,SCF_iter,dUele,decision_norm,
+                                              decision_criterion,decision_beta,skip);
+      MPI_Allreduce(MPI_IN_PLACE,&forecast,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+      if (forecast && OpenMX_ScfPrecisionReserve(&scf_precision,SCF_iter+1,mpi_comm_level1))
+        predicted_start=SCF_iter+1;
+      if (trace && myid0==Host_ID)
+        printf("<scf_trace> forecast=%d horizon=%d possible=%d requested=%d\n",
+               SCF_iter,horizon,trend.previous,predicted_start);
+    }
+#ifdef OPENMX_TEST_SCF_CHECKPOINT
+    if (SCF_iter==OPENMX_TEST_SCF_CHECKPOINT && trace) {
+      if (po || Solver!=3 || SpinP_switch || MD_iter!=1 || Cnt_switch || Hub_U_switch || GB_switch ||
+          mix->method!=OPENMX_SCF_MIX_DIIS_K || scf_precision.step || !openmx_fp32_enabled() ||
+          Exact_Exchange_Enabled(exact_exchange)) scf_checkpoint_fail("unsupported SCF state");
+      double norms[]={Norm1,Norm2,Norm3,Norm4};
+      scf_checkpoint(myid0,grid,solver_states.band_col,adaptive,mixing_history,&scf_precision,
+                     &pUele,&SCF_iter_shift,&ETemp_controller,norms);
+      Norm1=norms[0]; Norm2=norms[1]; Norm3=norms[2]; Norm4=norms[3];
+      energies->band=pUele;
+      Density_Grid_Copy_B2D(memory_log,Density_Grid_B);
+    }
+#endif
+    if (trace) {
+      const double end=MPI_Wtime();
+      struct {double time; int rank;} local[4]={{end-trace_start,myid0},{trace_solve-trace_start,myid0},
+          {trace_check-trace_solve,myid0},{end-trace_check,myid0}}, peak[4];
+      MPI_Reduce(local,peak,4,MPI_DOUBLE_INT,MPI_MAXLOC,Host_ID,mpi_comm_level1);
+      if (myid0==Host_ID) {
+        printf("<scf_trace> stop=%d site=end in=%d out=%d reservation=%d norm_after=%.17g "
+               "reset=%d shift=%d retry=%d usage=%d total=%.9g rank=%d pre=%.9g solve=%.9g post=%.9g\n",
+               SCF_iter,stop_input,po,scf_precision.step,mixing_history->norm[0],SCF_iter_shift!=original_shift,
+               SCF_iter_shift,retried,openmx_fp32_usage(),peak[0].time,peak[0].rank,peak[1].time,
+               peak[2].time,peak[3].time);
+        fflush(stdout);
+      }
+    }
 
     /************************************************************************
                               end of SCF calculation
@@ -2489,6 +2585,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   scf_convergence_flag = po!=0;
   /* Postprocessing may call a mixer again to prepare output grids. */
   adaptive->mode=OPENMX_ADAPTIVE_OFF;
+  adaptive->trim_from=0;
+  adaptive->step=0;
   openmx_fp32_enter_reference();
 
   if (Cnt_switch==0 && Exact_Exchange_Enabled(exact_exchange)){

@@ -10,9 +10,23 @@
 enum { OPENMX_OA_P2, OPENMX_OA_PL, OPENMX_OA_L2, OPENMX_OA_LE, OPENMX_OA_L,
        OPENMX_OA_TRACE, OPENMX_OA_TAIL, OPENMX_OA_MOMENTS };
 
+/* A calibrated upper quantile of d1 given d0, d=b/scale. Settings
+   supplied by the test driver are specific to one temperature, dispatch
+   and matrix shape. Zero training count disables selection. */
+enum { OPENMX_OA_LEGACY, OPENMX_OA_CHECKED_TWO, OPENMX_OA_PROJECTED, OPENMX_OA_SAMPLE };
+enum {
+  OPENMX_MODEL_N, OPENMX_MODEL_M, OPENMX_MODEL_PRODUCTS, OPENMX_MODEL_PATH,
+  OPENMX_MODEL_BETA, OPENMX_MODEL_COUNT, OPENMX_MODEL_SHIFTED,
+  OPENMX_MODEL_LOW, OPENMX_MODEL_HIGH, OPENMX_MODEL_FACTOR, OPENMX_MODEL_POWER,
+  OPENMX_MODEL_SIZE
+};
+
 typedef struct OpenMXScfTrial {
   int requested, completed, enforce, checked, retry, rejected, warm, two_pass;
   double beta, mu, weight, tolerance, scale, seconds;
+  int selection, path, products, attempted, projected;
+  double model[OPENMX_MODEL_SIZE], forecast, projection_seconds;
+  double initial[OPENMX_OA_MOMENTS];
   double first[OPENMX_OA_MOMENTS], final[OPENMX_OA_MOMENTS];
   /* Borrowed, zero-based pass-1 levels used in the actual density matrix.
      Only valid during a k-dense pass-2 finish. */
@@ -64,13 +78,44 @@ OPENMX_SCF_SCALAR double openmx_scf_error_term(const double *g, const double *b,
 }
 #undef OPENMX_SCF_SCALAR
 
+/* Removing a local rigid shift is a feature of the *predictor only*.
+   Never use this shift in the local acceptance or the whole-system test. */
+static inline double openmx_scf_projection_norm(const double *v, int shifted)
+{
+  for (int k=0;k<OPENMX_OA_MOMENTS;++k) if (!isfinite(v[k])) return INFINITY;
+  if (!(v[OPENMX_OA_P2]>=0 && v[OPENMX_OA_L2]>=0)) return INFINITY;
+  const double mu=shifted && v[OPENMX_OA_L]<-1.e-10 ? v[OPENMX_OA_LE]/v[OPENMX_OA_L] : 0;
+  const double q=v[OPENMX_OA_P2]+mu*(mu*v[OPENMX_OA_L2]-2*v[OPENMX_OA_PL]);
+  return isfinite(q) ? sqrt(fmax(0.,q)) : INFINITY;
+}
+
+static inline int openmx_scf_projected_count(OpenMXScfTrial *t, int n, int m, int products)
+{
+  const double *v=t->model;
+  t->forecast=-1;
+  if (t->selection!=OPENMX_OA_PROJECTED || !t->enforce ||
+      !(v[OPENMX_MODEL_COUNT]>=100 && v[OPENMX_MODEL_N]==n && v[OPENMX_MODEL_M]==m &&
+        v[OPENMX_MODEL_PATH]==t->path && v[OPENMX_MODEL_PRODUCTS]==products &&
+        fabs(v[OPENMX_MODEL_BETA]-t->beta)<=1.e-10*t->beta &&
+        (v[OPENMX_MODEL_SHIFTED]==0 || v[OPENMX_MODEL_SHIFTED]==1) &&
+        v[OPENMX_MODEL_FACTOR]>0 && v[OPENMX_MODEL_POWER]>=0 && v[OPENMX_MODEL_POWER]<=4 &&
+        t->initial[OPENMX_OA_TAIL]<=1.e-9)) return 2;
+  const double x=openmx_scf_projection_norm(t->initial,v[OPENMX_MODEL_SHIFTED]!=0);
+  if (!(isfinite(x) && x>0 && x>=v[OPENMX_MODEL_LOW] && x<=v[OPENMX_MODEL_HIGH])) return 2;
+  const double estimate=t->scale*v[OPENMX_MODEL_FACTOR]*pow(x,v[OPENMX_MODEL_POWER]);
+  if (!(estimate>0 && isfinite(estimate))) return 2;
+  t->forecast=estimate;
+  return estimate<=0.25*t->tolerance ? 1 : 2;
+}
+
 /* No local adjustment of mu. Use the unshifted error for the opportunity
    to retry here, then the number-conserving error across all owners. */
 static inline int openmx_scf_local_accept(const OpenMXScfTrial *t)
 {
   const double *v=t->final;
   for (int i=0; i<OPENMX_OA_MOMENTS; ++i) if (!isfinite(v[i])) return 0;
+  const double guard=t->selection==OPENMX_OA_PROJECTED && t->completed==1 ? 4 : 2;
   return v[OPENMX_OA_P2]>=0 && v[OPENMX_OA_TAIL]<=1.e-9 &&
-         2*t->scale*sqrt(v[OPENMX_OA_P2])<=t->tolerance;
+         guard*t->scale*sqrt(v[OPENMX_OA_P2])<=t->tolerance;
 }
 #endif

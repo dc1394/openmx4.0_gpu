@@ -45,7 +45,7 @@ endforeach()
 
 add_executable(openmx_scf_adaptive_tests test_adaptive.cpp)
 target_link_libraries(openmx_scf_adaptive_tests PRIVATE OpenMX::scf)
-foreach(_case response spin sensitivity orbital scheduling safeguards occupations density-oracle inspection)
+foreach(_case response spin split sensitivity orbital interval scheduling safeguards occupations density-oracle inspection projection confirmation)
   add_test(NAME scf-adaptive-${_case} COMMAND openmx_scf_adaptive_tests ${_case})
   set_tests_properties(scf-adaptive-${_case} PROPERTIES LABELS "unit;scf" TIMEOUT 30)
 endforeach()

@@ -1316,6 +1316,46 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     int values[]={OPENMX_ADAPTIVE_OFF,OPENMX_ADAPTIVE_DIAGNOSTIC,OPENMX_ADAPTIVE_MIXING,
                   OPENMX_ADAPTIVE_OA,OPENMX_ADAPTIVE_SEQUENTIAL};
     input_string2int("scf.Adaptive",&adaptive->requested,5,modes,values);
+    OpenMXScfExperiment *exp=&adaptive->experiment;
+    int keep;
+    input_logical("scf.Adaptive.Trace",&exp->trace,0);
+    input_int("scf.Adaptive.ConfirmStart",&exp->confirm,0);
+    input_int("scf.Adaptive.ConfirmHorizon",&exp->horizon,0);
+    if (exp->horizon<0 || exp->horizon>3 || (exp->horizon && exp->confirm)) {
+      if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.ConfirmHorizon requires 0 or 1..3 without ConfirmStart.\n");
+      goto input_failed;
+    }
+    input_int("scf.Adaptive.ConfirmKeep",&keep,-1);
+    input_int("scf.Adaptive.TrimAt",&exp->trim_at,0);
+    if (exp->confirm<0 || exp->confirm==1 || exp->trim_at<0 || exp->trim_at==1 ||
+        keep < -1 || keep>OPENMX_RESPONSE_HISTORY || (exp->trim_at && keep<0)) {
+      if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.ConfirmStart and TrimAt require 0 or >=2. "
+          "ConfirmKeep must be -1 (keep all) or 0..64, and nonnegative with TrimAt.\n");
+      goto input_failed;
+    }
+    exp->keep=keep+1;
+    char *widths[]={"shared","split","extended"};
+    int split_ids[]={OPENMX_SPIN_SHARED,OPENMX_SPIN_SPLIT,OPENMX_SPIN_EXTENDED};
+    input_string2int("scf.Adaptive.SpinMix",&exp->spin_mix,3,widths,split_ids);
+    input_double("scf.Adaptive.MagneticPrior",&exp->magnetic_prior,1.0);
+    input_logical("scf.Adaptive.MagneticFixedRange",&exp->fixed_range,0);
+    input_logical("scf.Adaptive.MagneticConstantMetric",&exp->constant_metric,0);
+    input_logical("scf.Adaptive.ChargeScreening",&exp->charge_screening,0);
+    input_logical("scf.Adaptive.OrbitalInterval",&exp->orbital_interval,0);
+    if (exp->magnetic_prior!=1.0 && exp->magnetic_prior!=0.25) {
+      if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.MagneticPrior requires 1 or 0.25.\n");
+      goto input_failed;
+    }
+    char *policies[]={"legacy","checked2","projected","sample"};
+    int ids[]={OPENMX_OA_LEGACY,OPENMX_OA_CHECKED_TWO,OPENMX_OA_PROJECTED,OPENMX_OA_SAMPLE};
+    input_string2int("scf.Adaptive.OASelection",&exp->selection,4,policies,ids);
+    double empty_model[OPENMX_MODEL_SIZE]={0};
+    input_doublev("scf.Adaptive.ColdModel",OPENMX_MODEL_SIZE,exp->model[0],empty_model);
+    input_doublev("scf.Adaptive.WarmModel",OPENMX_MODEL_SIZE,exp->model[1],empty_model);
+    if (exp->selection==OPENMX_OA_SAMPLE && !exp->trace) {
+      if (myid==Host_ID) fprintf(stderr,"OASelection sample requires scf.Adaptive.Trace on.\n");
+      goto input_failed;
+    }
     input_double("scf.Adaptive.ReleaseRatio",&adaptive->release_ratio,0.005);
     if (!(0.0<=adaptive->release_ratio && adaptive->release_ratio<=1.0)) {
       if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.ReleaseRatio must be in [0,1].\n");

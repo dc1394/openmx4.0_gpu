@@ -17,6 +17,18 @@ static inline int OpenMX_ScfPrecisionUsage(const OpenMXScfPrecision *precision, 
     return usage;
 }
 
+/* A research request may only advance the transition. It cannot displace
+   an existing reservation or turn a pure reference run into a mixed run. */
+static inline int OpenMX_ScfPrecisionReserve(OpenMXScfPrecision *p, int step, MPI_Comm comm)
+{
+    if (p->step || step < 2 || !openmx_fp32_enabled()) return 0;
+    const int usage=OpenMX_ScfPrecisionUsage(p,comm);
+    if (!usage) return 0;
+    p->usage=usage;
+    p->step=step;
+    return 1;
+}
+
 /* Reserve the final allowed step even when the mixed run has not converged.
    Return the usage flags once, so any stored mixed orbitals can be rebuilt. */
 static inline int OpenMX_ScfPrecisionBeginStep(OpenMXScfPrecision *precision, int step, int limit, MPI_Comm comm)

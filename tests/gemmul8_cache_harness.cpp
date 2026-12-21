@@ -56,9 +56,13 @@ void explicit_status_and_retry(){
 void reuse_and_cleanup(){
     clear_caches();mock_worksize=128;reset(1);mock_stream=reinterpret_cast<void*>(1);
     void *first=nullptr,*again=nullptr;check(normal(&first)==0 && first,"normal cache allocation failed");
+    check(trace.count[fill]==1 && static_cast<unsigned char*>(first)[127]==0,"new scratch not initialized");
+    static_cast<unsigned char*>(first)[127]=42;
     const int allocations=trace.count[allocate];check(normal(&again)==0 && again==first && trace.count[allocate]==allocations,"cache hit reallocated");
     mock_worksize=64;check(normal(&again)==0 && again==first,"smaller request lost retained capacity");
+    check(trace.count[fill]==1 && static_cast<unsigned char*>(first)[127]==42,"cache hit cleared retained bytes");
     mock_worksize=256;check(scratch(&again)==0 && g_workspaces.size()==1 && live==1,"scratch growth leaked old allocation");
+    check(trace.count[fill]==2 && static_cast<unsigned char*>(again)[255]==0,"grown scratch not initialized");
     trace.current=2;check(normal(&again)==0 && g_workspaces.size()==2 && live==2,"devices shared a workspace");
     mock_stream=reinterpret_cast<void*>(2);check(normal(&again)==0 && g_workspaces.size()==3 && live==3,"streams shared a workspace");
     trace.current=3;openmx_gemmul8ReleaseWorkspaces();
@@ -92,11 +96,12 @@ void preparation_failures(){
         const long allocations=10000-openmx::test::remaining_allocations();openmx::test::fail_allocation_after(-1);
         check(ok==0 && out,"allocation control failed");const auto observed=trace.count;
         clear_caches();
-        for(gpu_views_model::Call kind:{get_device,allocate})for(int at=1;at<=observed[kind];++at){
+        for(gpu_views_model::Call kind:{get_device,allocate,fill})for(int at=1;at<=observed[kind];++at){
             clear_caches();reset(1);trace.fail_kind=kind;trace.fail_at=at;out=nullptr;
             const int status=function(&out);
             check((status==alloc_failed || status==internal_error) && !out && !live && trace.current==1,
                 "SDK preparation failure published or retained a workspace");
+            if(kind==fill)check(status==internal_error,"workspace initialization error reported as OOM");
             clear_caches();++sdk;
         }
         for(long at=0;at<allocations;++at){

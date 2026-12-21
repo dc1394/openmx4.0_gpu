@@ -22,20 +22,21 @@ void add_moments(double* sums, const double* v, const OpenMXScfTrial& t)
   }
 }
 
-OpenMXScfInspection inspect_moments(const double* s, double derivative)
+OpenMXScfInspection inspect_moments(const double* s, double derivative, double l2)
 {
   OpenMXScfInspection out{};
   out.error=std::numeric_limits<double>::infinity();
   for (int i=0; i<OPENMX_OA_MOMENTS; ++i)
     if (!std::isfinite(s[i])) return out;
-  // The actual final Fermi count also includes ranks that fell back to
-  // FP64. Their error is zero, but their occupation derivative is not.
-  if (!(derivative>1.e-10 && std::isfinite(derivative)) || s[OPENMX_OA_TAIL]>1.e-9)
+  // A local FP64 solve has D=0, not L=0. It contributes both to the
+  // denominator of delta_mu and to the squared norm of delta_mu L.
+  if (!(derivative>1.e-10 && std::isfinite(derivative) && l2>=0 && std::isfinite(l2)) ||
+      s[OPENMX_OA_TAIL]>1.e-9)
     return out;
   const double mu=-s[OPENMX_OA_LE]/derivative;
   out.delta_mu=mu;
   out.charge_error=s[OPENMX_OA_TRACE]+mu*derivative;
-  const double q2=s[OPENMX_OA_P2]+mu*(mu*s[OPENMX_OA_L2]-2*s[OPENMX_OA_PL]);
+  const double q2=s[OPENMX_OA_P2]+mu*(mu*l2-2*s[OPENMX_OA_PL]);
   if (std::isfinite(q2) && std::isfinite(out.charge_error)) {
     // Sum of normalized spin/k weights is two in the collinear solver.
     // This is a first-order proxy, not a certified error bound.
@@ -77,7 +78,11 @@ extern "C" int openmx_scf_trial_start(const OpenMXAdaptiveScf* a, OpenMXScfTrial
       !std::isfinite(weight+beta+mu+a->kernel)) return 0;
   const bool planned=a->plan.solve==a->step;
   t->enforce=openmx_scf_controls_oa(a);
-  t->requested=(t->enforce && planned && a->plan.warm==warm && a->plan.corrections==1) ? 1 : 2;
+  t->selection=a->experiment.selection;
+  t->forecast=-1;
+  if (t->selection==OPENMX_OA_PROJECTED)
+    std::copy_n(a->experiment.model[warm!=0],OPENMX_MODEL_SIZE,t->model);
+  t->requested=(t->enforce && t->selection==OPENMX_OA_LEGACY && planned && a->plan.warm==warm && a->plan.corrections==1) ? 1 : 2;
   t->warm=warm;
   t->two_pass=two_pass;
   t->weight=weight;
@@ -93,6 +98,10 @@ extern "C" void openmx_scf_trial_record(OpenMXAdaptiveScf* a, const OpenMXScfTri
   auto* s=a->local;
   ++s[OPENMX_OA_CALLS];
   s[OPENMX_OA_TIME]+=t->seconds;
+  s[OPENMX_OA_PROJECTED_COUNT]+=t->projected;
+  s[OPENMX_OA_PROJECTION_TIME]+=t->projection_seconds;
+  s[OPENMX_OA_ATTEMPTS]+=t->attempted;
+  s[OPENMX_OA_IN_DOMAIN]+=t->forecast>0;
   s[OPENMX_OA_ADDED]+=t->retry;
   s[OPENMX_OA_WARM]+=t->warm;
   if (t->checked) add_moments(s+OPENMX_OA_FIRST,t->first,*t);
@@ -113,16 +122,22 @@ extern "C" OpenMXScfInspection openmx_scf_inspect(OpenMXAdaptiveScf* a, const do
   const bool incomplete=s[OPENMX_OA_FAILED]>0 || std::abs(s[OPENMX_OA_WEIGHT]-2)>1.e-10;
   const auto* final=s+OPENMX_OA_LAST;
   const auto* initial=s+OPENMX_OA_FIRST;
-  const double derivative=incomplete ? a->derivative : -final[OPENMX_OA_L];
-  auto result=inspect_moments(final,derivative);
-  const auto first=inspect_moments(initial,-initial[OPENMX_OA_L]);
+  const double derivative=incomplete ? a->projection_derivative : -final[OPENMX_OA_L];
+  const double l2=incomplete ? a->projection_l2 : final[OPENMX_OA_L2];
+  auto result=inspect_moments(final,derivative,l2);
+  const auto first=inspect_moments(initial,-initial[OPENMX_OA_L],initial[OPENMX_OA_L2]);
   result.first_error=first.error;
   const double tau=a->plan.solve==a->step ? a->plan.tolerance : 4.e-5;
   // Resident and staged solves use one preliminary chemical potential.
   // A shift larger than 1% of kBT can invalidate the Fermi derivatives
   // evaluated there. The density uses the final common Fermi level.
-  if (s[OPENMX_OA_WEIGHT]>0)
-    result.thermal_shift=std::abs(a->beta*(a->mu-s[OPENMX_OA_MU]/s[OPENMX_OA_WEIGHT]));
+  if (s[OPENMX_OA_WEIGHT]>0) {
+    const double mu=s[OPENMX_OA_MU]/s[OPENMX_OA_WEIGHT];
+    result.thermal_shift=std::abs(a->beta*(a->mu-mu));
+    if (incomplete && !(std::abs(a->beta*(a->projection_mu-mu))<=1.e-8 &&
+         l2>=final[OPENMX_OA_L2]*(1.-1.e-10)))
+      result.error=std::numeric_limits<double>::infinity();
+  }
   const bool failed=!(2*result.error<=tau && std::abs(result.charge_error)<=1.e-8 &&
       result.thermal_shift<=0.01 && a->derivative>1.e-10 && std::abs(a->electron_error)<=1.e-8 && a->tail<=1.e-9);
   // With multiple passes, replacing a local vector does not replace the

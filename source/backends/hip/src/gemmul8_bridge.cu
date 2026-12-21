@@ -2,7 +2,7 @@
 #include <limits.h>
 #include "hipblas_compat.h"
 #include "openmx_env.h"
-#include "openmx_gpu_memory.hpp"
+#include "openmx_gemmul8_workspace.hpp"
 #include "hip_runtime_compat.h"
 #include "hip_complex_compat.h"
 
@@ -358,8 +358,9 @@ try {
     }
 
     if (workspace.size() < required) {
-        hip_status = workspace.allocate_status(required);
+        hip_status = openmx::gpu::allocate_gemmul8_workspace(workspace, required, stream);
         if (hip_status != hipSuccess) {
+            if (hip_status != hipErrorOutOfMemory) return HIPBLAS_STATUS_INTERNAL_ERROR;
             if (report != nullptr) {
                 report->reason = "hipMalloc failure";
             }
@@ -429,7 +430,9 @@ try {
         if (release_workspace(workspace) != hipSuccess) return HIPBLAS_STATUS_INTERNAL_ERROR;
         if (OpenMXGpuMemGetInfo(&free_bytes, &total_bytes) == hipSuccess && (free_bytes < required || free_bytes - required < reserve))
             return HIPBLAS_STATUS_ALLOC_FAILED;
-        if (workspace.allocate_status(required) != hipSuccess) {
+        const auto allocation = openmx::gpu::allocate_gemmul8_workspace(workspace, required, stream);
+        if (allocation != hipSuccess) {
+            if (allocation != hipErrorOutOfMemory) return HIPBLAS_STATUS_INTERNAL_ERROR;
             openmx_gpu_consume_oom();
             return HIPBLAS_STATUS_ALLOC_FAILED;
         }

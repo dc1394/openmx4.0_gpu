@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""CPU fault injection for production refinement guards and cuSOLVER retry.
+"""CPU tests for partial eigenvector refinement, guards and cuSOLVER retry.
 
 The production functions are extracted verbatim; CUDA/cuSOLVER are host stubs.
-This verifies fallback input preservation and error propagation, not GPU timing
-or the numerical convergence of cuSOLVER. With --core-library, the real C++
-owner tracks callback allocations, including repeated release and reuse. --sanitize adds ASan/UBSan.
+An independent seven-product reference checks both blocks of the updated basis.
+Fault cases check fallback input preservation and error propagation.
+With --core-library, the real C++ owner tracks callback allocations, including
+repeated release and reuse. --sanitize adds ASan/UBSan.
 """
 from native_source import native_source
 import argparse
@@ -84,7 +85,6 @@ static int cudaMalloc(void **p,size_t n) {
 static int cudaFree(void *p) { free(p); allocations--; return 0; }
 #define OpenMXGpuMalloc cudaMalloc
 static void openmx_gpu_consume_oom(void) {}
-static int cudaGetLastError(void) { return 0; }
 static int cudaStreamSynchronize(int s) {
     if (pending_dst) { memcpy(pending_dst,pending_src,pending_bytes); pending_dst=NULL; }
     sync_calls++; return sync_calls==sync_fail ? 1 : 0;
@@ -194,6 +194,7 @@ int main(void) {
 
 REFINE_PREFIX = PREFIX + r'''
 #include "openmx_scf_accuracy_gpu.h"
+#include "openmx_eigen_refine_math.h"
 static double MPI_Wtime(void) { return 0; }
 static int postcheck_count, postcheck_fail;
 int openmx_gpu_scf_moments(const double *g,const double *b,const double *lam,int width,
@@ -231,7 +232,6 @@ typedef struct {
 enum { CUBLAS_OP_N,CUBLAS_OP_C };
 static int gemm_calls, fault_call, fault_component, rr_fault, checks, synchronize_calls;
 static double fault_value;
-static int env_flag(const char *s,int def) { return def; }
 static void refine_check(int s,const char *what) { CHECK(!s); }
 static void refine_check_blas(int s,const char *what) { CHECK(!s); }
 static int cudaFree(void *p) { free(p); return 0; }
@@ -296,6 +296,8 @@ static double occupation(double e,int i,void *ctx) { return i==1?1.0:0.0; }
 '''
 
 REFINE_HARNESS = r'''
+#include "eigen_refine_partial.h"
+
 static void prepare_disabled(int cplx,int warm) {
     double a[32],saved[32],x[32],e0[4];
     EigenRefineState st={0}; EigenRefineDevice dev={0};
@@ -322,7 +324,7 @@ static void one(int cplx,int fault) {
     double a[32]={0},saved[32],x[32]={0},lam[4]={1,2,3,4},occ[4],f[4]={1,0,0,0},out[4];
     EigenRefineState st={0}; EigenRefineReport rep={0};
     st.anorm=4.0;
-    EigenRefineDevice dev={0,hmalloc,NULL,resources};
+    EigenRefineDevice dev={.host_malloc=hmalloc,.resources=resources};
     EigenRefineProblem pb={cplx,n,n,2,0,0,0,a,x,NULL,out,0,occupation,NULL,NULL};
     gemm_calls=0; fault_call=0; rr_fault=0; fault_component=0; fault_value=NAN;
     for(int i=0;i<n;i++) { a[width*(i+i*n)]=lam[i]; x[width*(i+i*n)]=1; out[i]=-999; }
@@ -390,6 +392,12 @@ int main(void) {
     }
 #endif
     for(int c=0;c<=1;c++) for(int w=0;w<=1;w++) prepare_disabled(c,w);
+    for(int c=0;c<=1;c++) for(int w=0;w<=1;w++) for(int rotate=0;rotate<=1;rotate++) {
+        partial(c,1,w,rotate);
+        partial(c,3,w,rotate);
+        partial(c,6,w,rotate);
+    }
+    for(int c=0;c<=1;c++) for(int t=0;t<=1;t++) split_occupied(c,t);
     for(int c=0;c<=1;c++) for(int f=0;f<=11;f++) one(c,f);
 #ifdef TEST_NATIVE_RESOURCES
     CHECK(!openmx_core_native_resource_count(resources));
@@ -501,6 +509,8 @@ int main(void) {
     flags = shlex.split(os.environ.get("CFLAGS", "-O2"))
     if args.sanitize:
         flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-fno-pie", "-no-pie"]
+    # External refinement overrides can change the dimensions of the test panels.
+    test_env = {k: v for k, v in os.environ.items() if not k.startswith("OPENMX_EIGEN_REFINE")}
     with tempfile.TemporaryDirectory(prefix="openmx-refine-faults-") as tmp:
         for name, body in bodies.items():
             source = Path(tmp) / f"{name}.c"
@@ -511,9 +521,11 @@ int main(void) {
                 library=Path(args.core_library).resolve(strict=True)
                 linkage=["-DTEST_NATIVE_RESOURCES",str(library),"-Wl,-rpath,"+str(library.parent)]
             subprocess.run(cc + flags + ["-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Wno-unused-parameter",
-                "-Wno-unknown-pragmas", "-I" + str(root / "source"), str(source),
+                "-Wno-unknown-pragmas", "-I" + str(root / "source"), "-I" + str(root / "tests"), str(source),
                 str(root / "source/openmx_precision.c"), str(root / "source/openmx_env.c"), "-include", str(root / "source/openmx_env.h"), *linkage, "-lm", "-o", str(exe)], check=True)
-            subprocess.run([str(exe)], check=True, preexec_fn=bounded_stack)
+            for products in (7, 5) if name == "refine" else (7,):
+                subprocess.run([str(exe)], check=True, preexec_fn=bounded_stack,
+                               env=dict(test_env, OPENMX_EIGEN_REFINE_PRODUCTS=str(products)))
 
 
 if __name__ == "__main__":

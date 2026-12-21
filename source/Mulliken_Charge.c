@@ -24,6 +24,8 @@
 
 double Mulliken_Charge( char *mode , const OpenMXElectronicViews *electronic)
 {
+  const int trace=strcasecmp(mode,"trace")==0;
+  if (trace) mode="stdout";
   double *****CntOLP=electronic->CntOLP;
   double ******DM=electronic->DM;
   double *****OLP=electronic->OLP;
@@ -390,6 +392,15 @@ double Mulliken_Charge( char *mode , const OpenMXElectronicViews *electronic)
   ****************************************/
 
   if (myid_original==Host_ID && stdout_MulP && strcasecmp(mode,"stdout")==0) {
+
+    /* The ordinary gather already delivered every site's populations.
+       Keep the full precision even when the compact table omits sites. */
+    if (trace && SpinP_switch==1) {
+      printf("<scf_trace> total_moment=%.17g local=",2.0*Total_SpinS);
+      for (int i=1;i<=atomnum;++i)
+        printf("%s%.17g",i==1 ? "" : ",",InitN_USpin[i]-InitN_DSpin[i]);
+      putchar('\n');
+    }
 
     Total_Mul_up = 0.0;
     Total_Mul_dn = 0.0;

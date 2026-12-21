@@ -13,6 +13,7 @@
        E_ij = (s_ij + lambda_j r_ij) / (lambda_j - lambda_i) when
        |lambda_j - lambda_i| > delta and the occupations of i and j differ,
        else E_ij = r_ij / 2 (the pair is only orthonormalized),
+       Xc <- Xc + X1 E_rc (when correcting the complement),
        X1 <- X1 + X E,
 
    delta = 2 (max_{i != j} |s_ij| + spectral radius * max |r_ij|) of the
@@ -35,7 +36,7 @@
    (the vectors inside the fully occupied clusters stay FP32 mixtures),
    which is why the solvers solve the step that ends the SCF in FP64.
 
-   When fewer than n columns are refined (the band solvers: maxn of n), the
+   When a cluster or band solve refines fewer than n columns, the
    unrefined columns are rotated against the refined ones with the same
    formula every step: left alone, their FP32-level components along the
    occupied subspace and the first-order mixing inside the occupied block
@@ -50,6 +51,7 @@
    and every loop is a kernel on the stream of the caller's hipBLAS handle.
 */
 #include "eigen_refine_gpu.h"
+#include "openmx_eigen_refine_math.h"
 #include "openmx_scf_accuracy_gpu.h"
 #include "openmx_env.h"
 #include "openmx_gpu_error.h"
@@ -223,6 +225,14 @@ __global__ void k_c32_to_c64_phase(const float *__restrict__ af, double *__restr
     }
 }
 
+__global__ void k_complement(double *g, const double *s, const double *lam, const double *occ,
+                             int kc, int nc, int width, double delta)
+{
+    for (size_t at = blockIdx.x * (size_t)blockDim.x + threadIdx.x; at < (size_t)kc * nc;
+         at += (size_t)gridDim.x * blockDim.x)
+        openmx_eigen_refine_complement(g, s, lam, occ, kc, width, delta, at % kc, at / kc);
+}
+
 /* clears *flag when one of count floats is not finite */
 __global__ void k_finite_f32(const float *__restrict__ x, size_t count, int *flag)
 {
@@ -314,51 +324,16 @@ __global__ void k_lambda(const double *__restrict__ b1, const double *__restrict
     }
 }
 
-/* E in place of G (b1), n x kc */
-__global__ void k_correction(double *b1, const double *__restrict__ b2, const double *__restrict__ lam,
-                             const double *__restrict__ occ, int n, int kc, int width, double delta)
+/* Form E and its complement together, before overwriting each entry of G. */
+__global__ void k_correction(double *b1, const double *__restrict__ b2, double *__restrict__ b3,
+                             const double *__restrict__ lam, const double *__restrict__ occ,
+                             int n, int kc, int width, double delta)
 {
     const size_t count = (size_t)n * (size_t)kc;
 
     for (size_t at = blockIdx.x * (size_t)blockDim.x + threadIdx.x; at < count; at += (size_t)gridDim.x * blockDim.x) {
-        const int    i = (int)(at % (size_t)n), j = (int)(at / (size_t)n);
-        const double rr = ((i == j) ? 1.0 : 0.0) - b1[width * at];
-        const double ri = (width == 2) ? -b1[width * at + 1] : 0.0;
-        double       er = 0.5 * rr, ei = 0.5 * ri;
-
-        if (i != j) {
-            const double d = lam[j] - lam[i];
-
-            if (delta < fabs(d) && 1.0e-12 <= fabs(occ[i] - occ[j])) {
-                er = (b2[width * at] + lam[j] * rr) / d;
-                ei = (width == 2) ? (b2[width * at + 1] + lam[j] * ri) / d : 0.0;
-            }
-        }
-        b1[width * at] = er;
-        if (width == 2) b1[width * at + 1] = ei;
-    }
-}
-
-/* E_rc in place of G_rc (b3), kc x nc, S_rc in b2 */
-__global__ void k_complement(double *b3, const double *__restrict__ b2, const double *__restrict__ lam,
-                             const double *__restrict__ occ, int kc, int nc, int width, double delta)
-{
-    const size_t count = (size_t)kc * (size_t)nc;
-
-    for (size_t at = blockIdx.x * (size_t)blockDim.x + threadIdx.x; at < count; at += (size_t)gridDim.x * blockDim.x) {
-        const int    i = (int)(at % (size_t)kc), jc = (int)(at / (size_t)kc);
-        const int    j = kc + jc;
-        const double rr = -b3[width * at];
-        const double ri = (width == 2) ? -b3[width * at + 1] : 0.0;
-        const double d = lam[j] - lam[i];
-        double       er = 0.5 * rr, ei = 0.5 * ri;
-
-        if (delta < fabs(d) && 1.0e-12 <= fabs(occ[i] - occ[j])) {
-            er = (b2[width * at] + lam[j] * rr) / d;
-            ei = (width == 2) ? (b2[width * at + 1] + lam[j] * ri) / d : 0.0;
-        }
-        b3[width * at] = er;
-        if (width == 2) b3[width * at + 1] = ei;
+        const int i = (int)(at % (size_t)n), j = (int)(at / (size_t)n);
+        openmx_eigen_refine_pair(b1, b2, b3, lam, occ, n, kc, width, delta, i, j);
     }
 }
 
@@ -1309,7 +1284,10 @@ extern "C" int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevic
 
     native0 = openmx_gemmul8NativeCalls(cplx);
     OpenMXScfTrial *trial = pb->trial;
+    const int five = openmx_env_long_at(OPENMX_ENV_EIGEN_REFINE_PRODUCTS, 7) == 5;
+    const int products=st->b3 && kc<n ? (five ? 5 : 7) : 4;
     int it = 0, target = pb->iterations, reusing = 0;
+    if (trial) trial->products=products;
 additional_correction:
     for (; it < target; it++) {
         /* Y = A X1 to b3 (b1 without a complement), S = X^H Y to b2,
@@ -1332,6 +1310,20 @@ additional_correction:
 
         /* Before a planned second step, calibrate j=1 with the existing
            products. An actual one-step return is checked again after RR. */
+        if (trial && !it && trial->selection>=OPENMX_OA_PROJECTED) {
+            /* G and S already exist (including warm prepare). Observe the
+               input estimates before Lambda is replaced. Never reuse occ
+               for pass-one density levels before the correction. */
+            const double begin=MPI_Wtime();
+            refine_check((hipError_t)openmx_gpu_scf_moments(b1,b2,lam,width,n,maxn,pb->w,NULL,
+                         trial,trial->initial,stream),"initial SCF projection");
+            trial->projected=1;
+            target=trial->requested=openmx_scf_projected_count(trial,n,maxn,products);
+            trial->projection_seconds=MPI_Wtime()-begin;
+            trial->seconds+=trial->projection_seconds;
+        }
+        if (trial && !it) trial->attempted=target==1;
+        /* This observation precedes RR. Do not train a post-RR model with it. */
         if (trial && it == 1 && !reusing) {
             const double check_start=MPI_Wtime();
             refine_check((hipError_t)openmx_gpu_scf_moments(b1,b2,lam,width,n,maxn,pb->w,NULL,
@@ -1362,32 +1354,27 @@ additional_correction:
         }
         delta = first_delta;
 
-        /* E in place of G */
-        hipLaunchKernelGGL(k_correction, dim3(grid_for(nk)), dim3(kThreads), 0, stream, b1, b2, lam, occ, n, kc,
-                           width, delta);
+        /* Five products consume the two adjoints in place. Seven keep Y
+           for the explicit cross-products. Both update Xc before X1. */
+        double *b3 = st->b3;
+        hipLaunchKernelGGL(k_correction, dim3(grid_for(nk)), dim3(kThreads), 0, stream,
+                           b1, b2, five ? b3 : NULL, lam, occ, n, kc, width, delta);
         refine_check(hipGetLastError(), "correction");
 
-        if (st->b3 != NULL && kc < n) {
-            /* The unrefined columns are rotated against the refined ones with
-               the same formula (E_rc, refined rows i, unrefined columns j):
-               left alone, they keep their FP32-level components along the
-               occupied subspace, and the refined columns, whose rotations
-               inside the occupied block are left to first order, then settle
-               at a fixed point tilted out of the occupied subspace.
-               S_rc = Y^H X_c and G_rc = X_r^H X_c (kc x nc) go to b2 and b3,
-               E_rc in place of G_rc, then X_c += X_r E_rc.
-               OPENMX_EIGEN_REFINE_COMPLEMENT=0 leaves them alone. */
+        if (b3 != NULL && kc < n) {
+            /* Rotate Xc first. The following X1 update uses the new Xc. */
             const int nc = n - kc;
-            double   *b3 = st->b3;
-            double   *xc = x + (size_t)width * (size_t)kc * (size_t)n;
+            double *xc = x + (size_t)width * (size_t)kc * (size_t)n;
 
-            refine_check_blas(refine_gemm(dev, cplx, HIPBLAS_OP_C, HIPBLAS_OP_N, kc, nc, n, b3, n, xc, n, 0.0, b2, kc),
-                              "Y^H X_c");
-            refine_check_blas(refine_gemm(dev, cplx, HIPBLAS_OP_C, HIPBLAS_OP_N, kc, nc, n, x, n, xc, n, 0.0, b3, kc),
-                              "X_r^H X_c");
-            hipLaunchKernelGGL(k_complement, dim3(grid_for((size_t)kc * (size_t)nc)), dim3(kThreads), 0, stream, b3, b2,
-                               lam, occ, kc, nc, width, delta);
-            refine_check(hipGetLastError(), "complement correction");
+            if (!five) {
+                refine_check_blas(refine_gemm(dev, cplx, HIPBLAS_OP_C, HIPBLAS_OP_N, kc, nc, n, b3, n, xc, n, 0.0, b2, kc),
+                                  "Y^H X_c");
+                refine_check_blas(refine_gemm(dev, cplx, HIPBLAS_OP_C, HIPBLAS_OP_N, kc, nc, n, x, n, xc, n, 0.0, b3, kc),
+                                  "X_r^H X_c");
+                hipLaunchKernelGGL(k_complement, dim3(grid_for((size_t)kc * (size_t)nc)), dim3(kThreads), 0, stream, b3, b2,
+                                   lam, occ, kc, nc, width, delta);
+                refine_check(hipGetLastError(), "complement correction");
+            }
             refine_check_blas(refine_gemm(dev, cplx, HIPBLAS_OP_N, HIPBLAS_OP_N, n, nc, kc, x, n, b3, kc, 1.0, xc, n),
                               "X_c + X_r E_rc");
         }
@@ -1421,32 +1408,25 @@ additional_correction:
        emptied by index) */
     chain = 30.0 * first_delta;
     {
-        double *lh = (double *)openmx_eigen_refine_host_malloc(dev, (size_t)kc, sizeof(double), "refined eigenvalues");
+        size_t const estimates = (size_t)kc + (kc < n);
+        double *lh = (double *)openmx_eigen_refine_host_malloc(dev, estimates, sizeof(double), "refined eigenvalues");
         double *fh = (double *)openmx_eigen_refine_host_malloc(dev, (size_t)kc, sizeof(double), "refined occupations");
         int    *c0s = (int *)openmx_eigen_refine_host_malloc(dev, (size_t)kc, sizeof(int), "refinement clusters");
         int    *ms = (int *)openmx_eigen_refine_host_malloc(dev, (size_t)kc, sizeof(int), "refinement clusters");
         int     clusters = 0;
 
-        refine_check(hipMemcpy(lh, lam, (size_t)kc * sizeof(double), hipMemcpyDeviceToHost), "download lam");
+        refine_check(hipMemcpy(lh, lam, estimates * sizeof(double), hipMemcpyDeviceToHost), "download lam");
         for (int j = 0; j < kc; j++) fh[j] = pb->occupation(lh[j], j + 1, pb->occupation_ctx);
-        for (int c0 = 0; c0 < kc;) {
-            int    c1 = c0;
-            double f_low = fh[c0], f_high = fh[c0];
-
-            while (c1 + 1 < kc && fabs(lh[c1 + 1] - lh[c1]) <= chain) c1++;
-            for (int j = c0; j <= c1; j++) {
-                f_low = fmin(f_low, fh[j]);
-                f_high = fmax(f_high, fh[j]);
+        clusters = openmx_eigen_refine_clusters(lh, fh, n, kc, chain, c0s, ms, &rr_largest);
+        if (clusters < 0) {
+            if (OPENMX_STDOUT_LEVEL(2)) {
+                printf("<eigen_refine_gpu> refinement cutoff at column %d splits an occupied cluster; "
+                       "solving the preserved matrix in FP64\n", kc);
+                fflush(stdout);
             }
-            if (c0 < c1 && 1.0e-12 <= f_high - f_low) {
-                c0s[clusters] = c0;
-                ms[clusters] = c1 - c0 + 1;
-                if (rr_largest < ms[clusters]) rr_largest = ms[clusters];
-                clusters++;
-            }
-            c0 = c1 + 1;
+            rr_ok = 0;
         }
-        if (rr_limit < rr_largest) {
+        else if (rr_limit < rr_largest) {
             if (OPENMX_STDOUT_LEVEL(2)) {
                 printf("<eigen_refine_gpu> a partially occupied cluster of %d states (limit %d) is too large for the "
                        "refined FP32 eigensolver; FP64 eigensolver for the rest of the SCF cycle\n", rr_largest, rr_limit);

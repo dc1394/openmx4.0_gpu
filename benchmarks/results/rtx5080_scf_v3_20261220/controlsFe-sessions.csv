@@ -1,0 +1,2 @@
+system,group,folder,reference,seed,ranks,threads,warmup,repeats,single_reference,force_small,input_sha256,calibration_sha256,candidate,baseline,order
+Fe64k2max360,0,controlsFe,K0R64,975403,8,2,0,1,0,0,47ee0d3de1ef25b4d3dd507617afb678b65edcc9b83055f367c4d2b56611b93d,,a231ab68e26710ad0fcd0a72f9c36bb9b92c14fc7d74b9316eda620b5730125c,9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8,fp64 baseline K0 K1 K2 A7 baselineP2 fp64P2 K0R K1R K2R K2lowR K2RH2 K0S K0RS K1S K2S K1RS K2RS K1RS64 K1RS-5

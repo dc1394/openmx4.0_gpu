@@ -2856,11 +2856,11 @@ static double MixH_AdaptiveAlpha(MixingHState *state, int iteration, int dim, co
   if (a->verbose) {
     printf("<adaptive_scf> mix=H step=%d response_of=%d solve=%d rows=%d alpha0=%.8g "
            "candidate=%.8g alpha=%.8g r=%.8e prior_q=%.8e q0=%.8e q=%.8e pairs=%d "
-           "site=%.8e magnetic=%.8e imaginary=%.8e veto=%d release=%d fallback=%d\n",
+           "site=%.8e magnetic=%.8e imaginary=%.8e veto=%d release=%d fallback=%d lower=%.8g\n",
            a->step,a->step-1,a->step,p.depth,nominal,p.candidate,p.alpha,h.residual[OPENMX_ORBITAL_ALL],
            p.previous_prediction,p.nominal_prediction,p.prediction,h.pairs,h.residual[OPENMX_ORBITAL_SITE],
            h.residual[OPENMX_ORBITAL_MAGNETIC],h.residual[OPENMX_ORBITAL_IMAGINARY],
-           h.veto,p.released,p.fallback);
+           h.veto,p.released,p.fallback,h.lower);
     fflush(stdout);
   }
   return p.alpha;

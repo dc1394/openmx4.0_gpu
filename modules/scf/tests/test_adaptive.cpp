@@ -114,6 +114,130 @@ void spin()
     openmx_scf_response_sums(&a,&h,0,1,t.data());
     near(t[OPENMX_R2],n==1 ? 0 : n==2 ? 4 : 40);
   }
+  a.experiment.spin_mix=OPENMX_SPIN_SPLIT;
+  h.minimum_g2=four_pi/2;
+  h.channels=2;
+  auto sums=[&] {openmx_scf_response_sums(&a,&h,0,1,t.data());};
+  sums();
+  near(t[OPENMX_R2],0);
+  near(t[OPENMX_MAGNETIC+OPENMX_R2],16);  // uniform magnetization retained
+  double wave=four_pi;
+  // At G²=4π and νT/V=1, the inverse of the prior halves the
+  // charge direction. The magnetic direction and uniform mode survive.
+  h.g2=&wave;
+  sums();
+  near(t[OPENMX_V2],144);
+  near(t[OPENMX_MAGNETIC+OPENMX_V2],4);
+  a.experiment.charge_screening=1;
+  near(openmx_scf_screening_squared(&a,&h),four_pi);
+  near(openmx_scf_charge_divisor(0,four_pi),1);
+  sums();
+  near(t[OPENMX_V2],36);
+  near(t[OPENMX_MAGNETIC+OPENMX_V2],4);
+  a.experiment.spin_mix=OPENMX_SPIN_SHARED;
+  sums();
+  near(t[OPENMX_V2],40);
+  h.channels=1;
+  sums();
+  near(t[OPENMX_V2],64);
+  h.potential=1;
+  near(openmx_scf_screening_squared(&a,&h),0);
+  h.potential=0;
+  h.channels=3;
+  near(openmx_scf_screening_squared(&a,&h),0);
+  h.channels=2;
+  a.experiment.spin_mix=OPENMX_SPIN_SPLIT;
+  h.precondition=1;
+  near(openmx_scf_screening_squared(&a,&h),0);
+  h.precondition=0;
+  a.mode=OPENMX_ADAPTIVE_DIAGNOSTIC;
+  near(openmx_scf_screening_squared(&a,&h),0);
+  a.mode=OPENMX_ADAPTIVE_MIXING;
+  a.electron_error=1.e-5;
+  near(openmx_scf_screening_squared(&a,&h),0);
+  a.electron_error=0;
+  h.g2=&zero;
+  sums();
+  near(t[OPENMX_MAGNETIC+OPENMX_R2],16);
+  a.experiment.charge_screening=0;
+  a.experiment.constant_metric=1;
+  a.experiment.magnetic_prior=0.25;
+  sums();
+  near(t[OPENMX_MAGNETIC+OPENMX_R2],4);
+  near(t[OPENMX_MAGNETIC+OPENMX_V2],0.25);
+  // Measured magnetic response near 2, clipped to 1 for relative bounds.
+  h.rows=2;
+  h.channel[0].x[1]={&one,&zero}; h.channel[0].r[1]={&dn,&zero};
+  h.channel[1].x[1]={&zero,&zero}; h.channel[1].r[1]={&dn,&zero};
+  sums();
+  near(t[OPENMX_MAGNETIC+OPENMX_V2],4);
+  a.experiment.fixed_range=1; sums();
+  near(t[OPENMX_MAGNETIC+OPENMX_V2],4*std::pow(2.0025/1.01,2));
+  h.rows=1; h.channels=3; sums();
+  near(t[OPENMX_SPLIT],0);
+  near(t[OPENMX_R2],160);
+}
+
+void split()
+{
+  Sums t{4,1,2,4};
+  t[OPENMX_SPLIT]=1;
+  double* m=t.data()+OPENMX_MAGNETIC;
+  m[OPENMX_R2]=4; m[OPENMX_U2]=4; m[OPENMX_UV]=2; m[OPENMX_V2]=1;
+  for (const auto choice : {OPENMX_SPIN_SPLIT,OPENMX_SPIN_EXTENDED}) {
+    auto a=cycle(OPENMX_ADAPTIVE_SEQUENTIAL);
+    a.experiment.spin_mix=choice;
+    const double width=choice==OPENMX_SPIN_SPLIT ? 1 : 1.6;
+    const auto p=predict(a,t);
+    near(p.residual,std::sqrt(8));
+    near(p.alpha,0.5); near(p.alpha_m,width);
+    near(p.prediction,2-width); near(a.plan.predicted,p.prediction);
+    near(p.nominal_prediction,std::hypot(1-2*0.8,2-0.8));
+    next(a);
+    a.release_ratio=1;
+    const auto released=predict(a,t);
+    near(released.alpha,0.8); near(released.alpha_m,0.8);
+    near(released.prediction,released.nominal_prediction);
+    next(a);
+    a.release_ratio=0;
+    m[OPENMX_SHIFT_RR]=1;
+    const auto noisy=predict(a,t);
+    require(noisy.fallback,"ignored magnetic perturbation");
+    near(noisy.sensitivity,width);
+    near(noisy.alpha,0.8); near(noisy.alpha_m,0.8);
+    m[OPENMX_SHIFT_RR]=0;
+  }
+}
+
+void interval()
+{
+  auto a=cycle(OPENMX_ADAPTIVE_MIXING,OPENMX_SCF_MIX_DIIS_H);
+  next(a);
+  a.experiment.orbital_interval=1;
+  std::array<double,OPENMX_ORBITAL_SUMS> s{};
+  // Charge (R,dx,Rbar)=(4,3,2), magnetic (0,-1,1). The total
+  // optimum is 0.6, but the magnetic constraint requires >=0.78.
+  s[0]=16; s[1]=12; s[2]=10; s[3]=8; s[4]=5; s[5]=5;
+  s[9]=1; s[13]=-1; s[14]=1;
+  double* m=s.data()+OPENMX_ORBITAL_MAGNETIC*OPENMX_ORBITAL_TRIANGLE;
+  m[2]=1; m[4]=-1; m[5]=1;
+  auto step=[&]{
+    return openmx_scf_orbital_predict(&a,a.step+1,2,coefficients,0.8,0,s.data());
+  };
+  const auto p=step();
+  require(p.pairs && !p.veto && !p.prediction.fallback,"no common interval");
+  near(p.lower,0.78); near(p.prediction.alpha,0.78);
+  near(a.plan.predicted,std::hypot(1-2*0.78,1-0.78));
+  next(a);
+  a.previous=1;
+  const auto damp=step();
+  require(damp.prediction.fallback,"poor prediction expected");
+  near(damp.prediction.alpha,0.78);
+  next(a);
+  m[2]=nan_value;
+  const auto bad=step();
+  require(bad.veto==OPENMX_ORBITAL_MAGNETIC,"invalid group accepted");
+  near(bad.prediction.alpha,0.8);
 }
 
 void sensitivity()
@@ -338,6 +462,77 @@ void density_oracle()
   }
 }
 
+void confirmation()
+{
+  OpenMXScfTrend t{};
+  auto add=[&](int step,double delta,double norm,int h=2,int interrupted=0,double beta=100.) {
+    return openmx_scf_confirm_forecast(&t,h,step,delta,norm,1,beta,interrupted);
+  };
+  for (int j=0;j<4;++j) require(!add(2+j,24./(1<<j),180./(1<<j)),"premature request");
+  require(add(6,1.5,11.25),"two consecutive forecasts");
+  require(!add(7,0,4),"rounding to zero");
+  require(!add(8,1.e-4,2),"stale forecast after a rounded zero");
+  for (int j=0;j<4;++j) require(!add(11+j,24./(1<<j),180./(1<<j)),"discontinuity");
+  require(!add(15,1.5,11.25,2,1),"retry");
+  for (int j=0;j<6;++j) require(!add(20+j,20./(1<<j),0.001*(1<<j)),"growing norm");
+  for (int j=0;j<4;++j) require(!add(32+j,24./(1<<j),180./(1<<j)),"forecast after reset");
+  require(!add(36,1.5,11.25,2,0,200.),"temperature changed");
+  for (int j=0;j<5;++j) require(!add(41+j,24./(1<<j),180./(1<<j),1),"horizon one");
+}
+
+void projection()
+{
+  // With H -> H + xi S, the orthogonalized matrix changes by xi I.
+  // Using stale estimates puts xi f' in every diagonal density error.
+  constexpr double xi=0.125, mu=0.25, beta=16;
+  OpenMXScfTrial t{};
+  for (double e : {0.125,0.25,0.375}) {
+    const double f=openmx_scf_fermi(e,mu,beta);
+    near(openmx_scf_fermi(e+xi,mu+xi,beta),f);
+    const double l=-beta*f*(1-f);
+    const double p=openmx_scf_density_component(e+xi,1,e,l,f,1);
+    near(p,xi*l);
+    t.initial[OPENMX_OA_P2]+=p*p;
+    t.initial[OPENMX_OA_PL]+=p*l;
+    t.initial[OPENMX_OA_L2]+=l*l;
+    t.initial[OPENMX_OA_LE]+=l*xi;
+    t.initial[OPENMX_OA_L]+=l;
+  }
+  near(openmx_scf_projection_norm(t.initial,0),xi*std::sqrt(t.initial[OPENMX_OA_L2]));
+  near(openmx_scf_projection_norm(t.initial,1),0,1.e-8);
+  // d0=1.e-4, d1(99%)=d0^2, scale=2. At tau=8.e-8 this
+  // just meets the per-solve limit. No model means two corrections.
+  t.selection=OPENMX_OA_PROJECTED;
+  t.enforce=1; t.scale=2; t.tolerance=8.e-8; t.beta=beta;
+  t.initial[OPENMX_OA_P2]=1.e-8;
+  require(openmx_scf_projected_count(&t,100,30,5)==2,"untrained forecast");
+  const double model[]{100,30,5,0,beta,100,0,1.e-5,1.e-3,1,2};
+  for (int i=0;i<OPENMX_MODEL_SIZE;++i) t.model[i]=model[i];
+  require(openmx_scf_projected_count(&t,100,30,5)==1,"safe forecast");
+  near(t.forecast,2.e-8,1.e-20);
+  require(openmx_scf_projected_count(&t,100,30,7)==2,"different product policy");
+  t.model[OPENMX_MODEL_COUNT]=99;
+  require(openmx_scf_projected_count(&t,100,30,5)==2,"sparse calibration");
+  t.model[OPENMX_MODEL_COUNT]=100;
+  t.path=2;
+  require(openmx_scf_projected_count(&t,100,30,5)==2,"different ownership");
+  t.path=0; t.beta*=2;
+  require(openmx_scf_projected_count(&t,100,30,5)==2,"different temperature");
+  t.beta=beta; t.initial[OPENMX_OA_P2]=1.e-15;
+  require(openmx_scf_projected_count(&t,100,30,5)==2,"out of range");
+  t.initial[OPENMX_OA_P2]=nan_value;
+  require(openmx_scf_projected_count(&t,100,30,5)==2,"invalid forecast");
+  t.completed=1; t.final[OPENMX_OA_P2]=2.25e-16;
+  require(!openmx_scf_local_accept(&t),"accepted a forecast without checking the result");
+  t.completed=2;
+  require(openmx_scf_local_accept(&t),"failed two-step local limit");
+  auto a=cycle(OPENMX_ADAPTIVE_SEQUENTIAL);
+  a.experiment.selection=OPENMX_OA_CHECKED_TWO;
+  a.plan.solve=a.step; a.plan.corrections=1;
+  require(openmx_scf_trial_start(&a,&t,1,100,beta,mu,0,0) && t.requested==2 && t.enforce,
+          "fixed two-step guard did not override a legacy one-step plan");
+}
+
 void inspection()
 {
   auto a=cycle(OPENMX_ADAPTIVE_SEQUENTIAL);
@@ -401,12 +596,56 @@ void inspection()
   a.electron_error=0.01;
   require(openmx_scf_inspect(&a,a.local).retry,"missed electron drift");
   a.electron_error=0;
+  require(openmx_scf_inspect(&a,a.local).retry,"unobserved FP64 derivatives");
+  a.projection_derivative=1;
+  a.projection_l2=0.5;
   require(!openmx_scf_inspect(&a,a.local).retry,"partial fallback with consistent mu");
   a.mu=0.1/a.beta;
   require(openmx_scf_inspect(&a,a.local).retry,"stale Fermi level accepted");
   a.mu=0;
   a.electron_error=0; a.derivative=0;
   require(openmx_scf_inspect(&a,a.local).retry,"insulating derivative");
+
+  // One OA owner (f'=-1/2), one FP64 owner (f'=-1), both weights
+  // and density scales equal one. The FP64 owner changes the decision.
+  a=cycle(OPENMX_ADAPTIVE_OA);
+  next(a);
+  a.plan.solve=a.step;
+  a.plan.tolerance=1.15e-7;
+  a.derivative=a.projection_derivative=1.5;
+  a.projection_l2=1.25;
+  OpenMXScfTrial partial{};
+  require(openmx_scf_trial_start(&a,&partial,1,1,20,0,0,0),"partial trial");
+  partial.completed=2;
+  partial.checked=1;
+  const double v[]{0.25*delta*delta,0.25*delta,0.25,-0.5*delta,-0.5,-0.5*delta,0};
+  for (int j=0;j<OPENMX_OA_MOMENTS;++j) partial.final[j]=v[j];
+  require(openmx_scf_local_accept(&partial),"local condition");
+  openmx_scf_trial_record(&a,&partial,1);
+  missing.two_pass=0;
+  openmx_scf_trial_record(&a,&missing,0);
+  auto post=openmx_scf_inspect(&a,a.local);
+  near(post.delta_mu,delta/3,1.e-20);
+  near(post.charge_error,0,1.e-20);
+  near(post.error,2*delta/3,1.e-20);
+  require(post.retry,"missed common chemical potential on FP64 owner");
+  a.local[OPENMX_OA_LAST+OPENMX_OA_LE]=0;
+  a.local[OPENMX_OA_LAST+OPENMX_OA_TRACE]=0;
+  a.local[OPENMX_OA_LAST+OPENMX_OA_P2]=1.e-16;
+  a.local[OPENMX_OA_LAST+OPENMX_OA_PL]=0;
+  post=openmx_scf_inspect(&a,a.local);
+  near(post.delta_mu,0);
+  near(post.error,std::sqrt(2.e-16),1.e-20);
+  require(!post.retry,"spurious FP64 contribution when delta_mu=0");
+
+  a.experiment.keep=1;
+  a.trim_from=a.step;
+  require(openmx_scf_history_rows(&a,7)==1,"clear older rows");
+  next(a);
+  require(openmx_scf_history_rows(&a,7)==2,"refill from the latest update");
+  a.experiment.keep=3;
+  require(openmx_scf_history_rows(&a,7)==4 && openmx_scf_history_rows(&a,2)==2,
+          "retention cap exceeded native history");
 }
 }
 
@@ -418,12 +657,16 @@ int main(int argc,char** argv)
     if (name=="response") response();
     else if (name=="orbital") orbital();
     else if (name=="spin") spin();
+    else if (name=="split") split();
+    else if (name=="interval") interval();
     else if (name=="sensitivity") sensitivity();
     else if (name=="scheduling") scheduling();
     else if (name=="safeguards") safeguards();
     else if (name=="occupations") occupations();
     else if (name=="density-oracle") density_oracle();
     else if (name=="inspection") inspection();
+    else if (name=="confirmation") confirmation();
+    else if (name=="projection") projection();
     else return 2;
     return 0;
   } catch (const std::exception& e) {

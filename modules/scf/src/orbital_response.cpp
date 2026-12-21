@@ -1,4 +1,5 @@
 #include <openmx/scf/orbital_response.h>
+#include "prediction.hpp"
 
 #include <algorithm>
 #include <array>
@@ -99,7 +100,7 @@ extern "C" OpenMXScfOrbitalPrediction openmx_scf_orbital_predict(OpenMXAdaptiveS
     int rows, const double* c, double nominal, int spinor, const double* s)
 {
   OpenMXScfOrbitalPrediction out{};
-  out.prediction.alpha=out.prediction.candidate=nominal;
+  out.prediction.alpha=out.prediction.candidate=out.prediction.alpha_m=out.prediction.candidate_m=nominal;
   if (!a || !a->mode || !s || rows<2 || rows>OPENMX_RESPONSE_HISTORY) return out;
   const int depth=openmx_scf_adaptive_depth(a,history,rows);
   const int terms=3+2*(depth-1);
@@ -135,6 +136,16 @@ extern "C" OpenMXScfOrbitalPrediction openmx_scf_orbital_predict(OpenMXAdaptiveS
   }
   double t[OPENMX_RESPONSE_SUMS]={};
   double alpha=nominal;
+  struct Constraint {
+    double uu,uv,vv,limit;
+    bool allows(double width) const {
+      const double q=uu+width*(width*vv-2*uv);
+      return std::isfinite(q) && std::isfinite(limit) && q<=limit;
+    }
+  };
+  Constraint constraints[OPENMX_ORBITAL_GROUPS]{};
+  const bool interval=a->experiment.orbital_interval!=0;
+  if (interval) out.lower=0.5*nominal;
   for (int group=0; group<OPENMX_ORBITAL_GROUPS; ++group) {
     const double* g=s+OPENMX_ORBITAL_TRIANGLE*group;
     out.residual[group]=std::sqrt(std::max(g[0],0.0));
@@ -143,9 +154,25 @@ extern "C" OpenMXScfOrbitalPrediction openmx_scf_orbital_predict(OpenMXAdaptiveS
       t[OPENMX_R2]=g[0]; t[OPENMX_U2]=uu; t[OPENMX_UV]=uv; t[OPENMX_V2]=vv;
       if (vv>1.e-30) alpha=std::clamp(uv/vv,0.05,1.0);
     } else {
-      const double q=uu+alpha*(alpha*vv-2*uv);
       const double base=uu+nominal*(nominal*vv-2*uv);
-      if (!std::isfinite(q+base) || q>1.21*std::max(g[0],base)+1.e-28) out.veto=group;
+      auto& test=constraints[group];
+      test={uu,uv,vv,1.21*std::max(g[0],base)+1.e-28};
+      if (!interval) {
+        if (!test.allows(alpha)) out.veto=group;
+      } else if (!test.allows(nominal) || !(vv>=0)) {
+        out.veto=group;
+      } else if (!test.allows(out.lower)) {
+        // Each convex sublevel set contains nominal. Intersect it with
+        // the previous interval, keeping the feasible endpoint at every
+        // bisection (also handles a nearly linear group).
+        double left=out.lower,right=nominal;
+        for (int j=0;j<54;++j) {
+          const double mid=left+0.5*(right-left);
+          if (test.allows(mid)) right=mid;
+          else left=mid;
+        }
+        out.lower=right;
+      }
     }
   }
   // With identical starting Hamiltonians the identity prior can predict
@@ -156,6 +183,22 @@ extern "C" OpenMXScfOrbitalPrediction openmx_scf_orbital_predict(OpenMXAdaptiveS
   // leave small spinor residuals to the native Pulay update.
   const bool hold=spinor && (out.pairs<2 ||
       out.residual[OPENMX_ORBITAL_ALL]<=a->release_ratio*a->initial);
-  out.prediction=openmx_scf_predict(a,history,rows,c,nominal,hold,t);
+  out.prediction=openmx::scf::predict(a,history,rows,c,nominal,hold,t,out.lower);
+  if (interval && !out.veto) {
+    // Recheck the actual step after damping and all history safeguards.
+    for (int group=1;group<OPENMX_ORBITAL_GROUPS;++group) {
+      if (!constraints[group].allows(out.prediction.alpha)) {
+        out.veto=group;
+        auto& p=out.prediction;
+        p.alpha=p.alpha_m=nominal;
+        p.prediction=p.nominal_prediction;
+        p.fallback=1;
+        a->previous_prediction=p.prediction;
+        a->plan={};  // DIISH never controls OA
+        a->depth=1;
+        break;
+      }
+    }
+  }
   return out;
 }

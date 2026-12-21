@@ -1,5 +1,6 @@
 #include <openmx/scf/adaptive.h>
 #include <openmx/scf/mixing.h>
+#include "prediction.hpp"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -23,10 +24,15 @@ double prior_error(const OpenMXAdaptiveScf& a, int row) noexcept
   return solve > 0 ? a.errors[solve % OPENMX_RESPONSE_ERRORS] : 0.0;
 }
 
-double predicted_norm(const double* t, double alpha) noexcept
+double predicted_squared(const double* t, double alpha) noexcept
 {
   const double q2 = t[OPENMX_U2] + alpha * (alpha * t[OPENMX_V2] - 2 * t[OPENMX_UV]);
-  return std::sqrt(std::max(q2, 0.0));
+  return std::max(q2, 0.0);
+}
+
+double displacement_squared(const double* t, double alpha) noexcept
+{
+  return std::max(0.0,t[OPENMX_SHIFT_XX]+alpha*(2*t[OPENMX_SHIFT_XR]+alpha*t[OPENMX_SHIFT_RR]));
 }
 
 Complex read(const OpenMXScfComplexRow& x, std::size_t k)
@@ -37,14 +43,18 @@ Complex read(const OpenMXScfComplexRow& x, std::size_t k)
 // Diagonal regularized secant model. A zero charge mode has no Hartree
 // response. The spin modes remain free, including uniform magnetization.
 void mode_sums(const OpenMXAdaptiveScf& a, const OpenMXScfResponseGrid& h,
-               std::size_t k, int mode, double* t)
+               std::size_t k, int mode, double screening_squared, double* t)
 {
   const double g2 = h.g2[k], w = h.weight[k];
   if (mode == 0 && g2 == 0.0) return;
-  const double kernel = h.potential ? 1.0 :
+  double* const report=t;
+  const bool magnetic=mode==1 && openmx_scf_split_spin(&a,&h);
+  if (magnetic) t+=OPENMX_MAGNETIC;
+  const double kernel = h.potential || (magnetic && a.experiment.constant_metric) ? 1.0 :
       four_pi / (mode == 0 ? g2 : std::max(g2, h.minimum_g2));
   const double scale = kernel / h.grid_size;
-  const double d0 = mode == 0 ? 1.0 + four_pi * a.derivative / (h.volume * g2) : 1.0;
+  const double d0 = mode == 0 ? 1.0 + four_pi * a.derivative / (h.volume * g2) :
+      magnetic && a.experiment.magnetic_prior>0 ? a.experiment.magnetic_prior : 1.0;
   auto value = [&](auto member) {
     // Charge is the trace of the spin density. The conjugate potential is
     // the mean of the two spin potentials. Transverse spin is complex.
@@ -73,11 +83,31 @@ void mode_sums(const OpenMXAdaptiveScf& a, const OpenMXScfResponseGrid& h,
   }
   // Scale the regularizer with the observed signal, in FFT units.
   const double lambda = 0.01 * xx + 1.e-24 * (1.0 + std::norm(xk));
-  const double response = std::clamp((lambda*d0 - xy)/(lambda + xx), 0.25*d0, 4.0*d0);
+  const double range = magnetic && a.experiment.fixed_range ? 1.0 : d0;
+  const double response = std::clamp((lambda*d0 - xy)/(lambda + xx), 0.25*range, 4.0*range);
+  if (a.experiment.trace) {
+    // Unweighted RMS in density (K) or potential (V) units. Separate
+    // pure in-plane and surface-normal waves for orthogonal slab cells.
+    const double r2=std::norm(rk/h.grid_size);
+    if (g2<=4*h.minimum_g2) report[mode==0 ? OPENMX_LOW_N : OPENMX_LOW_M]+=r2;
+    if (mode==1 && g2==0) report[OPENMX_M_ZERO]+=rk.real()/h.grid_size;
+    if (mode==0 && h.plane_size) {
+      const auto global=h.offset+k;
+      if (global<h.plane_size && g2<=4*h.plane_g2) {
+        report[OPENMX_PLANE_R2]+=r2;
+        report[OPENMX_PLANE_DR2]+=response*r2;
+      } else if (global%h.plane_size==0 && g2<=4*h.normal_g2) {
+        report[OPENMX_NORMAL_R2]+=r2;
+        report[OPENMX_NORMAL_DR2]+=response*r2;
+      }
+    }
+  }
   const auto xbar = value([](const auto& c){return c.xbar;});
   const auto rbar = value([](const auto& c){return c.rbar;}) / w;
   const auto u = scale * (rk - response * (xbar - xk));
-  const auto v = (scale * response / (h.precondition ? w : 1.0)) * rbar;
+  const double divisor = h.precondition ? w :
+      (mode==0 ? openmx_scf_charge_divisor(g2,screening_squared) : 1.0);
+  const auto v = (scale * response / divisor) * rbar;
   t[OPENMX_R2] += std::norm(scale * rk);
   t[OPENMX_U2] += std::norm(u);
   t[OPENMX_UV] += std::real(std::conj(v) * u);
@@ -89,7 +119,7 @@ void mode_sums(const OpenMXAdaptiveScf& a, const OpenMXScfResponseGrid& h,
       dr+=h.delta[j]*(r(j)-rk);
     }
     dx*=scale;
-    dr*=scale/(h.precondition ? w : 1.0);
+    dr*=scale/divisor;
     t[OPENMX_SHIFT_XX]+=std::norm(dx);
     t[OPENMX_SHIFT_XR]+=std::real(std::conj(dx)*dr);
     t[OPENMX_SHIFT_RR]+=std::norm(dr);
@@ -103,7 +133,9 @@ extern "C" void openmx_scf_adaptive_begin(OpenMXAdaptiveScf* a, int method, int 
   const int mixing_only = a->mixing_only;
   const double kernel = a->kernel;
   const double release_ratio = a->release_ratio;
+  const auto experiment = a->experiment;
   *a = {};
+  a->experiment = experiment;
   a->verbose = verbose;
   a->kernel = kernel;
   a->release_ratio = release_ratio;
@@ -111,11 +143,15 @@ extern "C" void openmx_scf_adaptive_begin(OpenMXAdaptiveScf* a, int method, int 
   a->mixing_only = mixing_only;
   a->method = method;
   a->criterion = criterion;
-  if (!eligible || requested <= OPENMX_ADAPTIVE_OFF || requested > OPENMX_ADAPTIVE_SEQUENTIAL)
+  if (!eligible || requested < OPENMX_ADAPTIVE_OFF || requested > OPENMX_ADAPTIVE_SEQUENTIAL)
     return;
   if (method != OPENMX_SCF_MIX_DIIS_K && method != OPENMX_SCF_MIX_DIIS_V &&
       method != OPENMX_SCF_MIX_DIIS_H) return;
   a->mode = requested;
+  if (!requested && experiment.trace) {
+    a->mode = OPENMX_ADAPTIVE_DIAGNOSTIC;
+    a->mixing_only = 1;
+  }
   // The Hartree proxy does not cover Hubbard or nonlocal matrix errors.
   if (mixing_only || method==OPENMX_SCF_MIX_DIIS_H) {
     if (requested==OPENMX_ADAPTIVE_OA) a->mode=OPENMX_ADAPTIVE_OFF;
@@ -129,12 +165,18 @@ extern "C" void openmx_scf_adaptive_step(OpenMXAdaptiveScf* a, int step, int met
   // Reset before dispatch, so that changing temperature never clears
   // the local observations between the GPU check and the MPI decision.
   if (a->method != method || a->step + 1 != step || a->criterion != criterion ||
-      (a->step && a->beta != beta))
+      (a->step && a->beta != beta)) {
+    const int reference=a->reference_from, trim=a->trim_from;
     openmx_scf_adaptive_begin(a, method, 1, criterion);
+    a->reference_from=reference;
+    a->trim_from=trim;
+  }
   a->beta = beta;
   a->step = step;
   if (a->plan.solve != step) a->plan = {};
   a->errors[step % OPENMX_RESPONSE_ERRORS] = 0;
+  a->projection_derivative=0;
+  a->projection_l2=-1;
   std::fill_n(a->local, OPENMX_OA_SUMS, 0.0);
   a->force_fp64 = openmx_scf_controls_oa(a) && (step == 1 || a->plan.fp64 ||
       !(a->derivative > 1.e-10) || !(a->tail<=1.e-9) || !(std::abs(a->electron_error)<=1.e-8));
@@ -188,6 +230,20 @@ extern "C" void openmx_scf_perturb_history(const OpenMXAdaptiveScf* a, OpenMXScf
   h->perturbed=rows;
 }
 
+extern "C" double openmx_scf_screening_squared(const OpenMXAdaptiveScf* a,
+                                                const OpenMXScfResponseGrid* h)
+{
+  // Leave the native large-residual safeguard alone. In the small-residual
+  // regime use the same thermal response as the charge prior. This changes
+  // the direction, not the Pulay coefficients or the magnetic residual.
+  if (!a->experiment.charge_screening || h->channels<1 || h->channels>2 ||
+      a->method!=OPENMX_SCF_MIX_DIIS_K || h->potential || h->precondition ||
+      (a->mode!=OPENMX_ADAPTIVE_MIXING && a->mode!=OPENMX_ADAPTIVE_SEQUENTIAL) ||
+      !(h->volume>0 && a->derivative>0 && std::abs(a->electron_error)<=1.e-8)) return 0;
+  const double k2=four_pi*a->derivative/h->volume;
+  return std::isfinite(k2) ? k2 : 0;
+}
+
 extern "C" void openmx_scf_response_sums(const OpenMXAdaptiveScf* a, const OpenMXScfResponseGrid* h,
     std::size_t first, std::size_t end, double* t)
 {
@@ -200,19 +256,27 @@ extern "C" void openmx_scf_response_sums(const OpenMXAdaptiveScf* a, const OpenM
     t[OPENMX_BAD_RESPONSE] = 1;
     return;
   }
+  if (openmx_scf_split_spin(a,h)) t[OPENMX_SPLIT]=double(end-first);
+  const double screening_squared=openmx_scf_screening_squared(a,h);
   for (std::size_t k=first; k<end; ++k) {
     if (!(h->weight[k] > 0 && h->g2[k] >= 0 && std::isfinite(h->weight[k]+h->g2[k]))) { t[OPENMX_BAD_RESPONSE]=1; return; }
-    for (int mode=0; mode<h->channels; ++mode) mode_sums(*a,*h,k,mode,t);
+    for (int mode=0; mode<h->channels; ++mode) mode_sums(*a,*h,k,mode,screening_squared,t);
   }
-  for (int i=0; i<OPENMX_RESPONSE_SUMS; ++i)
+  for (int i=0; i<OPENMX_RESPONSE_MODEL; ++i)
     if (!std::isfinite(t[i])) t[OPENMX_BAD_RESPONSE] = 1;
 }
 
 extern "C" OpenMXScfPrediction openmx_scf_predict(OpenMXAdaptiveScf* a, int history, int rows,
     const double* coefficients, double nominal, int keep_nominal, const double* t)
 {
+  return openmx::scf::predict(a,history,rows,coefficients,nominal,keep_nominal,t,0);
+}
+
+OpenMXScfPrediction openmx::scf::predict(OpenMXAdaptiveScf* a, int history, int rows,
+    const double* coefficients, double nominal, int keep_nominal, const double* t, double lower)
+{
   OpenMXScfPrediction p{};
-  p.alpha = p.candidate = nominal;
+  p.alpha = p.alpha_m = p.candidate = p.candidate_m = nominal;
   if (!a || !a->mode || !a->step || a->last_mix == a->step) return p;
   const bool valid_history = continuous(*a,history);
   p.depth = openmx_scf_adaptive_depth(a,history,rows);
@@ -225,17 +289,34 @@ extern "C" OpenMXScfPrediction openmx_scf_predict(OpenMXAdaptiveScf* a, int hist
   a->previous_prediction = 0;
   p.fallback = 1;
   if (!t || !coefficients || rows < 2 || rows > OPENMX_RESPONSE_HISTORY || t[OPENMX_BAD_RESPONSE] ||
-      !(nominal>0 && std::isfinite(nominal)) ||
-      !(t[OPENMX_R2] > 0.0 && t[OPENMX_U2] >= 0.0 && t[OPENMX_V2] > 1.e-30) ||
-      !std::isfinite(t[OPENMX_R2]+t[OPENMX_U2]+std::abs(t[OPENMX_UV])+t[OPENMX_V2])) return p;
-  p.residual = std::sqrt(t[OPENMX_R2]);
+      !(nominal>0 && std::isfinite(nominal)) || !(lower>=0 && lower<=nominal)) return p;
+  const bool split=t[OPENMX_SPLIT]>0 && a->method==OPENMX_SCF_MIX_DIIS_K && a->experiment.spin_mix;
+  const double* m=t+OPENMX_MAGNETIC;
+  const auto valid=[](const double* block) {
+    for (int j=0;j<OPENMX_RESPONSE_BLOCK;++j) if (!std::isfinite(block[j])) return false;
+    return block[OPENMX_R2]>=0 && block[OPENMX_U2]>=0 && block[OPENMX_V2]>=0;
+  };
+  if (!valid(t) || (split && !valid(m))) return p;
+  const double r2=t[OPENMX_R2]+(split ? m[OPENMX_R2] : 0);
+  if (!(r2>0 && std::isfinite(r2)) ||
+      !(t[OPENMX_V2]>1.e-30 || (split && m[OPENMX_V2]>1.e-30))) return p;
+  p.residual = std::sqrt(r2);
+  if (split) p.residual_m=std::sqrt(m[OPENMX_R2]);
+  const auto q=[&](double n, double spin) {
+    return std::sqrt(predicted_squared(t,n)+(split ? predicted_squared(m,spin) : 0));
+  };
   for (int j=0; j<rows; ++j) {
     p.amplification += std::abs(coefficients[j]);
     p.uncertainty += std::abs(coefficients[j]) * prior_error(*a,j);
   }
   if (!std::isfinite(p.amplification) || !std::isfinite(p.uncertainty)) return p;
-  p.nominal_prediction = predicted_norm(t,nominal);
-  p.candidate = std::clamp(t[OPENMX_UV]/t[OPENMX_V2],0.05,1.0);
+  p.nominal_prediction = q(nominal,nominal);
+  if (t[OPENMX_V2]>1.e-30)
+    p.candidate = std::clamp(t[OPENMX_UV]/t[OPENMX_V2],lower>0 ? lower : 0.05,lower>0 ? nominal : 1.0);
+  if (split && m[OPENMX_V2]>1.e-30)
+    p.candidate_m = std::clamp(m[OPENMX_UV]/m[OPENMX_V2],0.05,
+        a->experiment.spin_mix==OPENMX_SPIN_EXTENDED ? 1.6 : 1.0);
+  if (!split) p.candidate_m=p.candidate;
   const bool poor = p.previous_prediction > 0.0 && p.residual > 2*p.previous_prediction &&
                     p.residual > a->previous;
   // At small residuals the approximate diagonal model can slow down
@@ -245,15 +326,16 @@ extern "C" OpenMXScfPrediction openmx_scf_predict(OpenMXAdaptiveScf* a, int hist
   const bool adjust = !p.released &&
       (a->mode == OPENMX_ADAPTIVE_MIXING || a->mode == OPENMX_ADAPTIVE_SEQUENTIAL);
   const double trial_alpha = adjust ? p.candidate : nominal;
-  p.sensitivity = std::sqrt(std::max(0.0,t[OPENMX_SHIFT_XX]+trial_alpha*
-      (2*t[OPENMX_SHIFT_XR]+trial_alpha*t[OPENMX_SHIFT_RR])));
+  p.sensitivity = std::sqrt(displacement_squared(t,trial_alpha) +
+      (split ? displacement_squared(m,adjust ? p.candidate_m : nominal) : 0));
   const bool noisy = safety*(p.uncertainty+p.sensitivity) > 0.1*p.residual ||
                      !(std::abs(a->electron_error)<=1.e-8);
-  if (poor || noisy || p.amplification > 100.0 || predicted_norm(t,p.candidate) >= p.residual) {
+  if (poor || noisy || p.amplification > 100.0 || !(q(p.candidate,p.candidate_m)<p.residual)) {
     // Shorten only the response model. Do not mutate the committed DIIS history.
     ++a->rejected;
     if (poor) ++a->poor_predictions;
-    p.candidate = poor && !noisy ? std::clamp(0.5*nominal,0.05,1.0) : nominal;
+    p.candidate = poor && !noisy && !split ? std::clamp(0.5*nominal,0.05,1.0) : nominal;
+    p.candidate_m=p.candidate;
   } else {
     p.fallback = 0;
     a->depth = p.depth;
@@ -262,9 +344,10 @@ extern "C" OpenMXScfPrediction openmx_scf_predict(OpenMXAdaptiveScf* a, int hist
     // The AO model fits a few directions only. Permit damping of the
     // native step, never an extrapolation outside its trust interval.
     p.alpha = a->method == OPENMX_SCF_MIX_DIIS_H
-        ? std::clamp(p.candidate,0.5*nominal,nominal) : p.candidate;
+        ? std::clamp(p.candidate,std::max(0.5*nominal,lower),nominal) : p.candidate;
+    p.alpha_m = split ? p.candidate_m : p.alpha;
   }
-  p.prediction = predicted_norm(t,p.alpha);
+  p.prediction = q(p.alpha,p.alpha_m);
   if (a->initial == 0) a->initial = p.residual;
   p.eta = std::clamp(0.1*std::sqrt(p.residual/a->initial),1.e-3,0.1);
   a->previous = p.residual;
@@ -276,7 +359,7 @@ extern "C" OpenMXScfPrediction openmx_scf_predict(OpenMXAdaptiveScf* a, int hist
   plan.predicted = p.prediction;
   plan.alpha = p.alpha;
   plan.tolerance = std::min(tau_max,p.eta/(1+p.eta)*std::max(a->criterion,p.prediction));
-  plan.corrections = (!p.fallback && plan.warm>=0 && a->samples[0] &&
+  plan.corrections = (a->experiment.selection==OPENMX_OA_LEGACY && !p.fallback && plan.warm>=0 && a->samples[0] &&
                       safety*a->bound[0] <= plan.tolerance) ? 1 : 2;
   plan.fp64 = plan.corrections == 2 && a->samples[1] && safety*a->bound[1] > plan.tolerance;
   if (plan.solve == a->step && openmx_scf_controls_oa(a) && plan.fp64) a->force_fp64 = 1;
@@ -289,4 +372,42 @@ extern "C" void openmx_scf_observe_error(OpenMXAdaptiveScf* a, int corrections, 
   const int j = corrections-1;
   a->bound[j] = std::max(error,0.85*a->bound[j]);
   ++a->samples[j];
+}
+
+/* Predict the ordinary *two-part* stopping condition. This function only
+   requests an earlier change of precision. It cannot authorize a stop. */
+extern "C" int openmx_scf_confirm_forecast(OpenMXScfTrend *t, int horizon, int step,
+    double delta, double norm, double criterion, double beta, int interrupted)
+{
+  if (horizon<1 || horizon>3 || step<2 || interrupted ||
+      !(delta>0 && norm>0 && criterion>0 && beta>0) ||
+      !std::isfinite(delta+norm+criterion+beta)) {
+    *t={};
+    return 0;
+  }
+  if (t->last+1!=step || t->beta!=beta || t->criterion!=criterion || t->horizon!=horizon)
+    *t={};
+  t->last=step;
+  t->beta=beta;
+  t->criterion=criterion;
+  t->horizon=horizon;
+  // Differences of logs avoid overflow in ratios of small positive values.
+  const double values[2]={std::log(delta)-std::log(criterion),
+                          std::log(norm)-std::log(criterion)-std::log(10.)};
+  bool possible=t->count>=3;
+  for (int j=0;j<2;++j) {
+    auto *x=t->series[j];
+    for (int i=0;i<3;++i) x[i]=x[i+1];
+    x[3]=values[j];
+    if (t->count<3) continue;
+    double rates[3]={x[1]-x[0],x[2]-x[1],x[3]-x[2]};
+    std::sort(rates,rates+3);
+    // With two negative slopes the far endpoint determines whether
+    // both conditions pass at a common point inside the horizon.
+    if (!(rates[1]<0 && x[3]+horizon*rates[1]<0)) possible=false;
+  }
+  if (t->count<4) ++t->count;
+  const int request=possible && t->previous;
+  t->previous=possible;
+  return request;
 }

@@ -17,7 +17,13 @@ enum {
 enum { OPENMX_RESPONSE_ROWS=6, OPENMX_RESPONSE_HISTORY=64,
        OPENMX_RESPONSE_ERRORS=OPENMX_RESPONSE_HISTORY+1 };
 enum { OPENMX_R2, OPENMX_U2, OPENMX_UV, OPENMX_V2, OPENMX_BAD_RESPONSE,
-       OPENMX_SHIFT_XX, OPENMX_SHIFT_XR, OPENMX_SHIFT_RR, OPENMX_RESPONSE_SUMS };
+       OPENMX_SHIFT_XX, OPENMX_SHIFT_XR, OPENMX_SHIFT_RR, OPENMX_RESPONSE_BLOCK,
+       OPENMX_MAGNETIC=OPENMX_RESPONSE_BLOCK, OPENMX_SPLIT=2*OPENMX_RESPONSE_BLOCK,
+       OPENMX_RESPONSE_MODEL=OPENMX_SPLIT+1,
+       OPENMX_LOW_N=OPENMX_RESPONSE_MODEL, OPENMX_LOW_M, OPENMX_M_ZERO,
+       OPENMX_PLANE_R2, OPENMX_PLANE_DR2, OPENMX_NORMAL_R2, OPENMX_NORMAL_DR2,
+       OPENMX_RESPONSE_SUMS };
+enum { OPENMX_SPIN_SHARED, OPENMX_SPIN_SPLIT, OPENMX_SPIN_EXTENDED };
 
 typedef struct {
   int solve, corrections, fp64, warm;
@@ -26,6 +32,7 @@ typedef struct {
 
 typedef struct {
   double alpha, candidate, prediction, nominal_prediction, residual;
+  double alpha_m, candidate_m, residual_m;
   double previous_prediction, amplification, uncertainty, sensitivity, eta;
   int depth, fallback, released;
 } OpenMXScfPrediction;
@@ -35,18 +42,42 @@ typedef struct {
 enum { OPENMX_OA_FIRST=0, OPENMX_OA_LAST=OPENMX_OA_MOMENTS,
        OPENMX_OA_CALLS=2*OPENMX_OA_MOMENTS, OPENMX_OA_ONCE, OPENMX_OA_TWICE,
        OPENMX_OA_ADDED, OPENMX_OA_FAILED, OPENMX_OA_DENSE_FAILED,
-       OPENMX_OA_WARM, OPENMX_OA_TIME, OPENMX_OA_WEIGHT, OPENMX_OA_MU, OPENMX_OA_SUMS };
+       OPENMX_OA_WARM, OPENMX_OA_TIME, OPENMX_OA_WEIGHT, OPENMX_OA_MU,
+       OPENMX_OA_PROJECTED_COUNT, OPENMX_OA_PROJECTION_TIME, OPENMX_OA_ATTEMPTS,
+       OPENMX_OA_IN_DOMAIN, OPENMX_OA_SUMS };
 
 typedef struct {
   int retry;
   double delta_mu, thermal_shift, error, first_error, charge_error;
 } OpenMXScfInspection;
 
+/* Optional interventions in an otherwise unmodified SCF cycle. keep is
+   encoded as 1 + the number of older rows, so zero preserves all rows. */
+typedef struct {
+  int trace, confirm, keep, trim_at, selection, horizon;
+  int spin_mix, fixed_range, constant_metric, orbital_interval, charge_screening;
+  double magnetic_prior;
+  double model[2][OPENMX_MODEL_SIZE];
+} OpenMXScfExperiment;
+
+typedef struct {
+  int last, horizon, count, previous;
+  double criterion, beta, series[2][4];
+} OpenMXScfTrend;
+
+int openmx_scf_confirm_forecast(OpenMXScfTrend*, int horizon, int step, double abs_delta,
+    double norm, double criterion, double beta, int interrupted);
+
 typedef struct OpenMXAdaptiveScf {
+  OpenMXScfExperiment experiment;
+  int reference_from, trim_from;
   int requested, mode, verbose, mixing_only, method, step, last_mix, last_history, depth;
   int rejected, predictions, poor_predictions, force_fp64;
   double kernel, local[OPENMX_OA_SUMS];
   double criterion, beta, mu, derivative, electron_error, tail;
+  /* Sum over the published spectrum, including locally replaced solves,
+     evaluated at the same linearization point as the OA moments. */
+  double projection_mu, projection_derivative, projection_l2;
   double release_ratio, initial, previous, previous_prediction;
   OpenMXScfPlan plan;
   /* Errors are indexed by the absolute diagonalization number, including
@@ -55,6 +86,16 @@ typedef struct OpenMXAdaptiveScf {
   double bound[2];
   int samples[2], last_warm;
 } OpenMXAdaptiveScf;
+
+/* DIISK uses a shifted iteration index. The cut and the provenance of
+   older rows are relative to the absolute solve, not that index. */
+static inline int openmx_scf_history_rows(const OpenMXAdaptiveScf *a, int rows)
+{
+  if (!a->trim_from || !a->experiment.keep || a->step < a->trim_from) return rows;
+  const int age=a->step-a->trim_from;
+  if (age>=rows || a->experiment.keep >= rows-age) return rows;
+  return age+a->experiment.keep;
+}
 
 /* Each history is ordered newest first. Residuals include the stored
    Kerker weight. Slot zero of the native input already holds xbar. */
@@ -71,6 +112,9 @@ typedef struct {
   size_t points;
   int channels, rows, potential, precondition;
   double grid_size, volume, minimum_g2;
+  /* Optional slab diagnostics in the native CB FFT ordering. */
+  size_t offset, plane_size;
+  double plane_g2, normal_g2;
   int perturbed;
   double delta[OPENMX_RESPONSE_HISTORY];
 } OpenMXScfResponseGrid;
@@ -86,6 +130,19 @@ void openmx_scf_perturb_history(const OpenMXAdaptiveScf*, OpenMXScfResponseGrid*
     int rows, const double *coefficients, const double *inverse, size_t stride, double kerker);
 void openmx_scf_response_sums(const OpenMXAdaptiveScf*, const OpenMXScfResponseGrid*,
                               size_t first, size_t end, double sums[OPENMX_RESPONSE_SUMS]);
+/* In the diagonal charge/magnetization model the update directions
+   are orthogonal. Only collinear DIISK needs two quadratic blocks. */
+static inline int openmx_scf_split_spin(const OpenMXAdaptiveScf *a, const OpenMXScfResponseGrid *h)
+{
+  return a->experiment.spin_mix && h->channels==2 && !h->potential;
+}
+/* Optional charge-only preconditioner for the nonmagnetic/collinear K mixer.
+   A zero return leaves the native Pulay step intact. */
+double openmx_scf_screening_squared(const OpenMXAdaptiveScf*, const OpenMXScfResponseGrid*);
+static inline double openmx_scf_charge_divisor(double g2, double screening_squared)
+{
+  return g2>0.0 && screening_squared>0.0 ? 1.0+screening_squared/g2 : 1.0;
+}
 /* keep_nominal permits calibration without changing the applied step. */
 OpenMXScfPrediction openmx_scf_predict(OpenMXAdaptiveScf*, int history, int rows,
     const double *coefficients, double nominal, int keep_nominal, const double sums[OPENMX_RESPONSE_SUMS]);

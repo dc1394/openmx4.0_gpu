@@ -106,7 +106,7 @@ def diagnostics(log, steps=None):
         ndoubles = 8 * (len(mixes) - h) + 364 * h
         ncalls = len(mixes)
         if eligible:
-            ndoubles += 24 * steps
+            ndoubles += (28 if any('projected' in row for row in solves) else 24) * steps
             ncalls += steps
         if enforcing:
             ndoubles += 5 * steps
@@ -158,8 +158,10 @@ def differences(row, ref):
     return deltas
 
 
-def launch(args, directory, mode, data):
+def launch(args, directory, mode, data, setup=None):
     directory.mkdir()
+    if setup:
+        setup(directory)
     env = os.environ.copy()
     env.update(OMP_NUM_THREADS=str(args.threads), OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1')
     binary = args.baseline if mode in ('baseline', 'fp64') else args.candidate

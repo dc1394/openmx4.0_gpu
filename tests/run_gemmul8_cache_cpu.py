@@ -25,6 +25,15 @@ inline int cudaGetDevice(int *out){return OpenMXGpuGetDevice(out);}
 inline int cudaSetDevice(int device){return OpenMXGpuSetDevice(device);}
 inline int cudaMalloc(void **out,size_t bytes){return OpenMXGpuMalloc(out,bytes);}
 inline int cudaFree(void *pointer){return OpenMXGpuFree(pointer);}
+inline int cudaMemsetAsync(void *pointer,int value,size_t bytes,cudaStream_t stream){
+    using namespace gpu_views_model;
+    if(fail(fill))return MODEL_ERROR;
+    auto *a=find(pointer,bytes);
+    if(!a || a->device!=trace.current || a->bytes!=bytes || value!=0 || stream!=mock_stream)return error();
+    // Avoid touching the large virtual allocation used to exercise trimming.
+    if(bytes<=4096)std::memset(pointer,value,bytes);
+    return 0;
+}
 inline int cudaPeekAtLastError(){return gpu_views_model::trace.pending;}
 inline int cudaGetLastError(){return OpenMXGpuGetLastError();}
 inline const char *cudaGetErrorString(int){return "SDK cache model error";}

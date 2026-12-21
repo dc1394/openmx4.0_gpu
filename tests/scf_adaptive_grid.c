@@ -21,8 +21,23 @@ void openmx_scf_adaptive_step(OpenMXAdaptiveScf *cycle, int step, int method,
   if (!next) abort();
   next(cycle, step, method, criterion, beta);
   const char *solve = getenv("SCF_TEST_SOLVE");
+  if (solve && step==atoi(solve) && getenv("SCF_TEST_FP64_PAIR"))
+    cycle->force_fp64=1;
   replay = solve && getenv("SCF_TEST_REPLAY") && getenv("SCF_TEST_RETRY") &&
            step + (method == OPENMX_SCF_MIX_DIIS_K) == atoi(solve);
+}
+
+void openmx_scf_adaptive_spectrum(OpenMXAdaptiveScf *cycle, double derivative, double error,
+                                  double tail, double mu)
+{
+  __typeof__(&openmx_scf_adaptive_spectrum) next=dlsym(RTLD_NEXT,"openmx_scf_adaptive_spectrum");
+  if (!next) abort();
+  next(cycle,derivative,error,tail,mu);
+  const char *step=getenv("SCF_TEST_SOLVE"), *rank=getenv("OMPI_COMM_WORLD_RANK");
+  if (step && rank && atoi(rank)==0 && cycle->step==atoi(step) && getenv("SCF_TEST_OPERATOR")) {
+    FILE *fp=fopen("mu.txt","w");
+    if (!fp || fprintf(fp,"%.17g\n",mu)<0 || fclose(fp)) abort();
+  }
 }
 
 void openmx_core_shift_reciprocal_history(OpenMXReciprocalHistory *h, int rotate)

@@ -25,6 +25,9 @@
 #include "openmx_mixing_lapack.h"
 #include "openmx_mixing_gram.h"
 #include "openmx_adaptive_mixing.h"
+#ifdef OPENMX_TEST_SCF_OPERATOR
+#include "scf_matched_pulay.h"
+#endif
 #include <omp.h>
 
 
@@ -283,6 +286,10 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
       NumMix   = mix->history_length;
       NumSlide = NumMix;
     }
+    /* Row 1 is this solve. Limit the leading square before the Gram
+       product and constrained solve, never truncate a solved vector.
+       A decrease in active rows invalidates the incremental Gram cache. */
+    NumMix=openmx_scf_history_rows(state->adaptive,NumMix);
 
     /****************************************************
                     alpha from residual rho
@@ -290,7 +297,12 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
     if (measure_time==1) dtime(&Stime1);
 
-    OpenMX_Mixing_Gram(&grid->density,SCF_iter,NumMix,Mix_Fast_Enabled(),&A,mpi_comm_level1);
+    int fast_gram=Mix_Fast_Enabled();
+#ifdef OPENMX_TEST_SCF_CHECKPOINT
+    /* Invalidate the prefix cache on both the capture and the replays. */
+    if (state->adaptive->step==OPENMX_TEST_SCF_CHECKPOINT+1) fast_gram=0;
+#endif
+    OpenMX_Mixing_Gram(&grid->density,SCF_iter,NumMix,fast_gram,&A,mpi_comm_level1);
 
     if (measure_time==1){ 
       dtime(&Etime1);
@@ -338,8 +350,8 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
       for (SCFi=1; SCFi<=NumMix; SCFi++){
         alden[SCFi] = 0.0;
       }
-      alden[1] = 0.1;
-      alden[2] = 0.9;
+      alden[1] = NumMix==1 ? 1.0 : 0.1;
+      if (NumMix>1) alden[2] = 0.9;
     }
 
     /****************************************************
@@ -416,25 +428,60 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
         }
       } /* pSCF_iter */
 
+      OpenMXSpinPulay widths={coef_OptRho,0.0};
       if (predict)
         coef_OptRho=OpenMX_AdaptivePulay(state->adaptive,SCF_iter,&grid->density,
             &Re_OptRhok,&Im_OptRhok,response_g2,Kerker_weight,(double)Ngrid1*Ngrid2*Ngrid3,
             G0*G0,rtv,1.0<state->history->norm[0],NumMix,alden+1,&IA,mix->kerker_factor,
-            coef_OptRho,mpi_comm_level1);
+            coef_OptRho,&widths,GNs,(size_t)Ngrid1*Ngrid2,fmin(G12,G22),G32,mpi_comm_level1);
+      if (state->adaptive->experiment.trace && state->adaptive->step && myid==Host_ID) {
+        const int now=state->adaptive->step;
+        const int start=state->adaptive->reference_from;
+        double old=0.0;
+        for (int j=1;j<=NumMix;++j) if (now+1-j<start) old+=fabs(alden[j]);
+        printf("<scf_trace> pulay=%d history=%d rows=%d linear=%d alpha=%.17g alpha_m=%.17g screen2=%.17g old=%.17g c=",
+               now,SCF_iter,NumMix,NumMix==1,coef_OptRho,widths.magnetic_alpha,widths.screening_squared,old);
+        for (int j=1;j<=NumMix;++j) printf("%s%.17g",j==1?"":",",alden[j]);
+        printf("\n");
+      }
 
       /* Correction by optimized residual rho */
 
+#ifdef OPENMX_TEST_SCF_OPERATOR
+      int precondition=1.0<state->history->norm[0];
+      scf_test_pulay(state->adaptive,myid,re,im,&Re_OptRhok,&Im_OptRhok,alden[1],
+                     &coef_OptRho,&precondition);
+#endif
       for (spin=0; spin<spinmax; spin++){
 
         for (k=0; k<My_NumGridB_CB; k++){
 
+#ifdef OPENMX_TEST_SCF_OPERATOR
+          if (precondition)
+#else
           if (1.0<state->history->norm[0])
+#endif
   	    weight = 1.0/(Kerker_weight[k]*Kerker_weight[k]);
           else 
             weight = 1.0/Kerker_weight[k];
 
-          openmx_mix_row(re,0,spin)[k] += coef_OptRho*openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k]*weight;
-          openmx_mix_row(im,0,spin)[k] += coef_OptRho*openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k]*weight;
+          const double charge=widths.screening_squared>0 ?
+              coef_OptRho/openmx_scf_charge_divisor(response_g2[k],widths.screening_squared) : coef_OptRho;
+          if (spinmax==2 && widths.magnetic_alpha!=charge) {
+            /* Invert n=up+down, m=up-down on the immutable residuals
+               before applying the native per-component safeguard. */
+            const double same=0.5*(charge+widths.magnetic_alpha);
+            const double cross=0.5*(charge-widths.magnetic_alpha);
+            openmx_mix_row(re,0,spin)[k] += weight*(
+                same*openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k]+
+                cross*openmx_solver_real_matrix_row(&Re_OptRhok,1-spin)[k]);
+            openmx_mix_row(im,0,spin)[k] += weight*(
+                same*openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k]+
+                cross*openmx_solver_real_matrix_row(&Im_OptRhok,1-spin)[k]);
+          } else {
+            openmx_mix_row(re,0,spin)[k] += charge*openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k]*weight;
+            openmx_mix_row(im,0,spin)[k] += charge*openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k]*weight;
+          }
 
 	  /* correction to large changing components */
 

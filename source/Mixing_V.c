@@ -450,7 +450,7 @@ void DIIS_Mixing_VKSk(OpenMXSolverInvocation *scratch, MixingVState *state, int 
         coef_OptVKS=OpenMX_AdaptivePulay(state->adaptive,SCF_iter,state->potential,
             &Re_OptVKSk,&Im_OptVKSk,response_g2,Kerker_weight,(double)Ngrid1*Ngrid2*Ngrid3,
             G0*G0,rtv,1.0<state->history->norm[0],NumMix,alden+1,&IA,mix->kerker_factor,
-            coef_OptVKS,mpi_comm_level1);
+            coef_OptVKS,NULL,GNs,(size_t)Ngrid1*Ngrid2,fmin(G12,G22),G32,mpi_comm_level1);
 
       /* Correction by optimized residual VKS */
 

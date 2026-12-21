@@ -21,6 +21,7 @@ typedef struct {
 typedef struct {
   OpenMXScfPrediction prediction;
   double residual[OPENMX_ORBITAL_GROUPS];
+  double lower;
   int pairs, veto;
 } OpenMXScfOrbitalPrediction;
 
