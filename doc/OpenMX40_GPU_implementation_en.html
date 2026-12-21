@@ -2411,7 +2411,7 @@ decimal numbers.</p>
 <tr><td><code>OPENMX_DENSITY_GRID_GPU_CACHE_MB</code></td><td>64</td><td>Owner-service density cache: geometry tables up to this size (MiB) stay on the device across SCF steps when <code>_PERSISTENT</code> is unset; larger epochs yield their storage to the dense eigensolver after each contraction.</td></tr>
 <tr><td><code>OPENMX_DENSITY_GRID_GPU_LOCAL_CACHE_MB</code></td><td>32</td><td>Distributed (local) density mode: per-rank cap of the retained CSR and buffers (MiB), bounded further to a small fraction of the free VRAM; 0 releases them after each call.</td></tr>
 <tr><td colspan="3" style="background:#f0f4fa;"><b>Total energy and forces (Total_Energy.c / Force.c)</b></td></tr>
-<tr><td><code>OPENMX_TOTALENERGY_GPU</code></td><td>1</td><td>Master gate for the total-energy device kernels (including NC)</td></tr>
+<tr><td><code>OPENMX_TOTALENERGY_GPU</code></td><td>1</td><td>Master gate for the total-energy device kernels (including NC). On an APU the XC/Hartree grid sums (UH1, Uxc) run on the CPU unless this is set to 1: on MI300A the GPU returned wrong or NaN sums at the end of 216-atom core-hole runs, and the cause is not known</td></tr>
 <tr><td><code>OPENMX_FORCE_GPU</code></td><td>—</td><td>Parent gate for all force GPU paths (collective)</td></tr>
 <tr><td><code>OPENMX_FORCE3_GPU</code> / <code>OPENMX_FORCE3_GPU_DORB</code></td><td>1 / 1</td><td>Force3 GPU trace / on-device dOrbitals recomputation</td></tr>
 <tr><td><code>OPENMX_FORCE4B_GPU</code> / <code>OPENMX_FORCE4B_FUSED</code></td><td>1 / 1</td><td>Force4B GPU batch / the fused CPU trace (also a prerequisite of the GPU batch)</td></tr>

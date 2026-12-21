@@ -970,8 +970,14 @@
    "names": [
     "OPENMX_TOTALENERGY_GPU"
    ],
-   "en": "Master gate for the total-energy device kernels (including NC)",
-   "ja": "全エネルギー系デバイスカーネルの一括ゲート(NC 含む)"
+   "en": "Master gate for the total-energy device kernels (including NC). On an APU the XC/Hartree grid sums (UH1, Uxc) run on the CPU unless this is set to 1: on MI300A the GPU returned wrong or NaN sums at the end of 216-atom core-hole runs, and the cause is not known",
+   "ja": "全エネルギー系デバイスカーネルの一括ゲート(NC 含む)。APU では XC/Hartree の格子和(UH1、Uxc)を既定で CPU で計算し、1 を指定したときだけ GPU で計算します。MI300A の 216 原子の内殻空孔計算で、GPU の和が誤った値や NaN になったためです(原因は未特定)",
+   "defaults": {
+    "OPENMX_TOTALENERGY_GPU": {
+     "en": "1",
+     "ja": "1"
+    }
+   }
   },
   {
    "group": "force",

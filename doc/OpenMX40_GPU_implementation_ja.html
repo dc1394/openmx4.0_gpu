@@ -2281,7 +2281,7 @@ input_int("scf.Gpu.Num", &amp;SCF_Gpu_Num, 30);</code></pre>
 <tr><td><code>OPENMX_DENSITY_GRID_GPU_CACHE_MB</code></td><td>64</td><td>所有者サービス方式の密度キャッシュ: <code>_PERSISTENT</code> 未設定時、この大きさ（MiB）までの幾何テーブルを SCF ステップ間でデバイスに残す。それより大きいエポックは縮約のたびに稠密固有値ソルバーへ領域を譲る。</td></tr>
 <tr><td><code>OPENMX_DENSITY_GRID_GPU_LOCAL_CACHE_MB</code></td><td>32</td><td>分散（ローカル）密度モード: ランクごとに保持する CSR とバッファの上限（MiB。空き VRAM の小さな割合でさらに制限）。0 で呼び出しごとに解放。</td></tr>
 <tr><td colspan="3" style="background:#f0f4fa;"><b>全エネルギー・力(Total_Energy.c / Force.c)</b></td></tr>
-<tr><td><code>OPENMX_TOTALENERGY_GPU</code></td><td>1</td><td>全エネルギー系デバイスカーネルの一括ゲート(NC 含む)</td></tr>
+<tr><td><code>OPENMX_TOTALENERGY_GPU</code></td><td>1</td><td>全エネルギー系デバイスカーネルの一括ゲート(NC 含む)。APU では XC/Hartree の格子和(UH1、Uxc)を既定で CPU で計算し、1 を指定したときだけ GPU で計算します。MI300A の 216 原子の内殻空孔計算で、GPU の和が誤った値や NaN になったためです(原因は未特定)</td></tr>
 <tr><td><code>OPENMX_FORCE_GPU</code></td><td>—</td><td>力計算の全 GPU 経路の親ゲート(集団判定)</td></tr>
 <tr><td><code>OPENMX_FORCE3_GPU</code> / <code>OPENMX_FORCE3_GPU_DORB</code></td><td>1 / 1</td><td>Force3 トレースの GPU 化 / dOrbitals のオンデバイス再計算</td></tr>
 <tr><td><code>OPENMX_FORCE4B_GPU</code> / <code>OPENMX_FORCE4B_FUSED</code></td><td>1 / 1</td><td>Force4B の GPU バッチ / CPU 側融合トレース(GPU バッチの前提でもある)</td></tr>

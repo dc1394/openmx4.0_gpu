@@ -41,6 +41,8 @@
 #if OPENMX_GPU_HIP
 #include "openmx_energy_grid_hip.h"
 
+extern int openmx_gpu_is_apu(void);
+
 static int TotalEnergy_NativeAdmit(size_t required)
 {
 
@@ -67,6 +69,19 @@ typedef struct {
 static int TotalEnergy_GPU_Enabled(void)
 {
   return openmx_env_flag_at(OPENMX_ENV_TOTALENERGY_GPU, 1);
+}
+
+/* Whether the grid sums of one kind (TotalEnergyGridParams.kind) may use the
+   GPU. On an APU the XC/Hartree sums (kind 0) stay on the host unless
+   OPENMX_TOTALENERGY_GPU=1 asks for the GPU: on MI300A the GPU returned wrong
+   or NaN sums at the end of 216-atom core-hole runs, while host sums of the
+   same arrays were right. The cause is not known. */
+static int TotalEnergy_Grid_GPU_Enabled(int kind)
+{
+#if OPENMX_GPU_HIP
+  if (kind==0) return openmx_env_flag_at(OPENMX_ENV_TOTALENERGY_GPU, !openmx_gpu_is_apu());
+#endif
+  return TotalEnergy_GPU_Enabled();
 }
 
 static void TotalEnergy_Grid_Kernel(size_t first,size_t count,const void *parameters,
@@ -152,14 +167,16 @@ static void TotalEnergy_Grid_Capacity(int kind,int spinmax,int GNs,double sums[6
     t.view[i]=(OpenMXGpuTaskView){data[i],0,used?sizeof(double):0};
   }
   t.view[11]=(OpenMXGpuTaskView){sums,6*sizeof(double),0};
-  openmx_gpu_task_execute(mpi_comm_level1,&t,TotalEnergy_GPU_Enabled(),
+  openmx_gpu_task_execute(mpi_comm_level1,&t,TotalEnergy_Grid_GPU_Enabled(kind),
     kind==0?"energy-XC-Hartree":kind==1?"dipole":"CWF-double-counting");
 }
 
 #if OPENMX_GPU_HIP
 void TotalEnergy_EXC_EH1_Grid_OpenMP(int spinmax,double *My_Ena,double *My_Eef,double *My_EH1,double My_EXC[2])
 {
-  if(TotalEnergy_NativeAdmit((size_t)My_NumGridB_AB*11*sizeof(double))){AMD_TotalEnergy_EXC_EH1_Grid_OpenMP(spinmax,My_Ena,My_Eef,My_EH1,My_EXC);return;}
+  /* SIZE_MAX never fits, so every rank still takes part in the vote */
+  const size_t need=TotalEnergy_Grid_GPU_Enabled(0) ? (size_t)My_NumGridB_AB*11*sizeof(double) : SIZE_MAX;
+  if(TotalEnergy_NativeAdmit(need)){AMD_TotalEnergy_EXC_EH1_Grid_OpenMP(spinmax,My_Ena,My_Eef,My_EH1,My_EXC);return;}
 
   double sums[6];TotalEnergy_Grid_Capacity(0,spinmax,0,sums);
   *My_Ena+=sums[0];*My_Eef+=sums[1];*My_EH1+=sums[2];My_EXC[0]+=sums[3];My_EXC[1]+=sums[4];

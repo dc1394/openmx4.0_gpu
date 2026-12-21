@@ -47,6 +47,8 @@ globals_=r'''
 #include "openmx_core_neutral_grid_metadata.h"
 #define PI 3.14159265358979323846264338327950288
 int mpi_comm_level1=0;
+static int apu;
+static int openmx_gpu_is_apu(void){return apu;}
 static int MPI_Abort(int comm,int code){(void)comm;exit(code);}
 enum {NG=19,NS=2,MESH=16};
 int My_NumGridB_AB=NG,ProExpn_VNA,E_Field_switch,Exc0_correction_flag,Ngrid2=3,Ngrid3=4;
@@ -142,6 +144,20 @@ int main(void){
   memcpy(CoarseGL_Abscissae,borrowed_nodes,sizeof borrowed_nodes);
   memcpy(CoarseGL_Weight,borrowed_weights,sizeof borrowed_weights);
   for(int a=0;a<4;a++)for(int d=0;d<3;d++)close_to(Gxyz[a][41+d],forces[a][d]);cases++;
+ }
+ /* On an APU only a requested GPU may take the XC/Hartree sums (kind 0);
+    the dipole sums (kind 1) keep using it. fail_once counts allocations. */
+ apu=1;workers=1;local_fail=remote_fail=fail_alloc=0;
+ ProExpn_VNA=0;E_Field_switch=Exc0_correction_flag=1;
+ for(int request=0;request<2;request++)for(int kind=0;kind<2;kind++){
+  double ref[6]={0},got[6];
+  if(request)openmx_env_set("OPENMX_TOTALENERGY_GPU","1");else openmx_env_unset("OPENMX_TOTALENERGY_GPU");
+  if(kind)Reference_Dipole_Grid_OpenMP_Range(0,NG,0,7,ref,ref+1,ref+2,ref+3,ref+4,ref+5);
+  else Reference_EXC_EH1_Grid_OpenMP_Range(0,NG,0,1,ref,ref+1,ref+2,ref+3);
+  fail_once=1000;TotalEnergy_Grid_Capacity(kind,kind?0:1,kind?7:0,got);
+  assert((fail_once<1000)==(kind || request));
+  for(int i=0;i<6;i++)close_to(got[i],ref[i]);
+  cases++;
  }
  printf("PASS: %d energy/dipole/EH0/Exc0 comparisons across local, remote and CPU tiers\n",cases);
 }

@@ -202,7 +202,7 @@ and `off`/`no`/`false`; `auto`, an empty value and an unset variable select the 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OPENMX_TOTALENERGY_GPU` | 1 | Master gate for the total-energy device kernels (including NC) |
+| `OPENMX_TOTALENERGY_GPU` | 1 | Master gate for the total-energy device kernels (including NC). On an APU the XC/Hartree grid sums (UH1, Uxc) run on the CPU unless this is set to 1: on MI300A the GPU returned wrong or NaN sums at the end of 216-atom core-hole runs, and the cause is not known |
 | `OPENMX_FORCE_GPU` | — | Parent gate for all force GPU paths (collective) |
 | `OPENMX_FORCE3_GPU` / `OPENMX_FORCE3_GPU_DORB` | 1 / 1 | Force3 GPU trace / on-device dOrbitals recomputation |
 | `OPENMX_FORCE4B_GPU` / `OPENMX_FORCE4B_FUSED` | 1 / 1 | Force4B GPU batch / the fused CPU trace (also a prerequisite of the GPU batch) |
