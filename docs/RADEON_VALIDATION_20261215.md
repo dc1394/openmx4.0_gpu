@@ -45,6 +45,9 @@ C60 had the largest difference from the bundled reference on both
 routes. In the seven cases over tolerance, subtracting the change in
 the atomic Hartree term `UH0` from the total energy change left at most
 `4.7e-10` Ha. The force difference for C60 also exceeded tolerance.
+These energy and force differences come from
+[the correction to the atomic Hartree integral](CODE_REVIEW_20261213_RESPONSE.md#原子hartreeポテンシャルの積分範囲)
+in `06781607`.
 Compared with the previous build on the same route, the maximum changes
 were `2.80e-11` Ha and `2.20e-11` Ha/bohr on CPU, and `1.99e-12` Ha and
 `2.90e-11` Ha/bohr on HIP.
