@@ -53,6 +53,7 @@ set -u
 : "${GPUSOLVER2_COMPILER_LIB:?set by CMake}"
 : "${GPUSOLVER2_SCALAPACK_SO:?set by CMake}"
 : "${GPUSOLVER2_ELPA_VER:=2026.02.002}"
+: "${GPUSOLVER2_ELPA_PATCH:=$(dirname "$GPUSOLVER2_DIST")/patch_elpa_band_step.py}"
 : "${GPUSOLVER2_ELPA_KERNELS:=auto}"
 : "${GPUSOLVER2_ELPA_FCFLAGS:=}"
 : "${GPUSOLVER2_CMAKE:=}"
@@ -158,6 +159,8 @@ step_elpa() {
     ( cd "$SRC/elpa" && sh autogen.sh ) || return 1
   fi
   printf '%s\n' "$GPUSOLVER2_ELPA_VER" > "$SRC/elpa/.openmx-source-version" || return 1
+  # Reused source trees also need the OpenMP band-step fix.
+  python3 "$GPUSOLVER2_ELPA_PATCH" "$SRC/elpa"
   SM80=""
   ELPA_GPU_CAPS=""
   for arch in $(printf '%s' "$GPUSOLVER2_GPU_ARCH" | tr ';' ' '); do
@@ -223,6 +226,7 @@ fi
 # The kernel set is part of ELPA's configuration: a change rebuilds ELPA
 # alone (COSMA does not depend on it).
 printf '%s\n' "$ELPA_KERNEL_OPTS" "$ELPA_SIMD_CFLAGS" "$ELPA_KERNEL_CC" > "$STAMP/elpa-kernels.tmp"
+cksum < "$GPUSOLVER2_ELPA_PATCH" >> "$STAMP/elpa-kernels.tmp" || exit 1
 if ! cmp -s "$STAMP/elpa-kernels.tmp" "$STAMP/elpa-kernels.conf"; then
   rm -f "$STAMP/01_elpa.done"
   rm -rf "$BLD/elpa"

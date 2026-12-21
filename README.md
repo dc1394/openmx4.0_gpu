@@ -3825,6 +3825,12 @@ ELPA retains the copyright of its consortium and contributors. COSMA retains
 ETH Zürich and Advanced Micro Devices notices; COSTA and Tiled-MM retain their
 ETH Zürich notices. OpenMX's build patches preserve these upstream notices.
 
+CPU, CUDA and HIP builds [patch the bundled ELPA](source/third_party/patch_elpa_band_step.py)
+to skip an unpaired Householder transfer in the OpenMP two-stage solver when
+the last block has length one (for example, a 33-orbital Band calculation).
+If you supply an external ELPA through `OPENMX_CPU_ELPA_ROOT`, apply the fix
+to that installation separately.
+
 #### MAGMA
 
 - **Source**: <https://icl.utk.edu/magma/>

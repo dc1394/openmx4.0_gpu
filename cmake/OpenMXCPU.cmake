@@ -147,12 +147,14 @@ else()
   if(TARGET openmx_cpu_scalapack_build)
     list(APPEND _cpu_elpa_dependencies openmx_cpu_scalapack_build)
   endif()
+  set(_cpu_elpa_patch "${CMAKE_SOURCE_DIR}/source/third_party/patch_elpa_band_step.py")
   ExternalProject_Add(openmx_cpu_elpa_build
     URL "${CMAKE_SOURCE_DIR}/source/third_party/dist/elpa-new_release_2026_02_002.zip"
     URL_HASH SHA256=14c05257b2d10a80c7c825eca278c4787ef34bd7c8a6343c2fd4686ad56f22d5
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     UPDATE_COMMAND ""
-    PATCH_COMMAND ${_cpu_elpa_env} sh <SOURCE_DIR>/autogen.sh
+    PATCH_COMMAND "${Python3_EXECUTABLE}" "${_cpu_elpa_patch}" <SOURCE_DIR>
+      COMMAND ${_cpu_elpa_env} sh <SOURCE_DIR>/autogen.sh
     CONFIGURE_COMMAND ${_cpu_elpa_env} <SOURCE_DIR>/configure
       --prefix=${_cpu_elpa_prefix} --enable-openmp --disable-shared --enable-static --with-pic
       --disable-nvidia-gpu-kernels --disable-amd-gpu-kernels --disable-intel-gpu-sycl-kernels
@@ -164,8 +166,13 @@ else()
     # dependencies. Finish the public/private ELPA modules before make all.
     BUILD_COMMAND ${_cpu_elpa_env} "${OPENMX_AUTOTOOLS_MAKE}" -j${OPENMX_BUILD_JOBS} libelpa_openmp.la
       COMMAND ${_cpu_elpa_env} "${OPENMX_AUTOTOOLS_MAKE}" -j${OPENMX_BUILD_JOBS}
-    INSTALL_COMMAND ${_cpu_elpa_env} "${OPENMX_AUTOTOOLS_MAKE}" install
+      # Ninja restats the archive at the end of this step. Installing later
+      # leaves executables linked to the previous ELPA on incremental builds.
+      # CMake 3.25 lacks INSTALL_BYPRODUCTS, so install in the producing step.
+      COMMAND ${_cpu_elpa_env} "${OPENMX_AUTOTOOLS_MAKE}" install
+    INSTALL_COMMAND ""
     BUILD_BYPRODUCTS "${OPENMX_CPU_ELPA_LIBRARY}" DEPENDS ${_cpu_elpa_dependencies})
+  ExternalProject_Add_StepDependencies(openmx_cpu_elpa_build patch "${_cpu_elpa_patch}")
 endif()
 
 # Keep one authoritative list of application translation units. Native GPU

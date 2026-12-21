@@ -24,6 +24,7 @@ extern int openmx_test_cpu_kpath(void);
 extern int openmx_test_cpu_hermitian(void);
 #endif
 
+#ifndef OPENMX_TEST_SCALAPACK_ONLY
 /* The eigenvectors are gathered to every rank (two ranks, 16 rows) and
    checked by the residual ||A q - lambda q|| and by Q^T Q = I. ELPA's
    2-stage back-transformation kernels, selected at run time among the SIMD
@@ -82,11 +83,71 @@ static int check_complex_vectors(const double complex *v, const double *ev, int 
     return bad;
 }
 
+/* On a one-process grid ELPA keeps the Householder vectors of its band step in
+   a local array. The OpenMP path wrote one column too many when n is a multiple
+   of the bandwidth plus one: 33 (complex), 65, 129, 257, ... with OpenMX's block
+   sizes. The matrix is dense, so displaced vectors spoil the eigenvectors. */
+static int check_one_process(int n, int is_complex)
+{
+    const size_t size = (size_t)n * n;
+    double *ev = malloc(n * sizeof(*ev));
+    double complex *full = malloc(size * sizeof(*full)), *q = malloc(size * sizeof(*q));
+    int block = 128, bad = 0;
+    MPI_Comm rows, cols;
+    if (!ev || !full || !q) MPI_Abort(MPI_COMM_WORLD, 4);
+    while (block > n) block /= 2; /* the rule of the band and cluster solvers */
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            const size_t k = (size_t)j * n + i;
+            full[k] = .03 * cos(i + j + 2.) + .02 * sin((i + 1.) * (j + 1.)) + (i == j ? 2. + .3 * i : 0.);
+            if (is_complex) full[k] += .025 * I * sin((double)(i - j));
+        }
+    MPI_Comm_dup(MPI_COMM_SELF, &rows);
+    MPI_Comm_dup(MPI_COMM_SELF, &cols);
+    int frows = (int)MPI_Comm_c2f(rows), fcols = (int)MPI_Comm_c2f(cols), self = (int)MPI_Comm_c2f(MPI_COMM_SELF);
+    if (is_complex) {
+        double complex *a = malloc(size * sizeof(*a));
+        if (!a) MPI_Abort(MPI_COMM_WORLD, 4);
+        memcpy(a, full, size * sizeof(*a));
+        F77_NAME(elpa_solve_evp_complex_2stage_double_impl, ELPA_SOLVE_EVP_COMPLEX_2STAGE_DOUBLE_IMPL)(
+            &n, &n, a, &n, ev, q, &n, &block, &n, &frows, &fcols, &self);
+        free(a);
+    } else {
+        double *ra = malloc(size * sizeof(*ra)), *rq = malloc(size * sizeof(*rq));
+        if (!ra || !rq) MPI_Abort(MPI_COMM_WORLD, 4);
+        for (size_t k = 0; k < size; ++k) ra[k] = creal(full[k]);
+        F77_NAME(elpa_solve_evp_real_2stage_double_impl, ELPA_SOLVE_EVP_REAL_2STAGE_DOUBLE_IMPL)(
+            &n, &n, ra, &n, ev, rq, &n, &block, &n, &frows, &fcols, &self);
+        for (size_t k = 0; k < size; ++k) q[k] = rq[k];
+        free(rq);
+        free(ra);
+    }
+    MPI_Comm_free(&cols);
+    MPI_Comm_free(&rows);
+    for (int k = 0; k < n; ++k) {
+        const double complex *v = q + (size_t)k * n;
+        for (int i = 0; i < n; ++i) {
+            double complex r = -ev[k] * v[i];
+            for (int j = 0; j < n; ++j) r += full[(size_t)j * n + i] * v[j];
+            if (!(cabs(r) < 1e-10)) bad = 1;
+        }
+        for (int l = 0; l < n; ++l) {
+            double complex dot = k == l ? -1. : 0.;
+            for (int i = 0; i < n; ++i) dot += conj(v[i]) * q[(size_t)l * n + i];
+            if (!(cabs(dot) < 1e-10)) bad = 1;
+        }
+    }
+    if (bad) fprintf(stderr, "ELPA2 %s, one process, n=%d, block=%d: wrong eigenvectors\n",
+                     is_complex ? "complex" : "real", n, block);
+    free(q); free(full); free(ev);
+    return bad;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     int rank, size, context, info, failed = 0, all_failed;
     int n = 16, block = 2, zero = 0, one = 1, desc[9];
-    MPI_Comm rows, cols;
 #ifdef OPENMX_TEST_CPU_KPATH
     int provided;
     MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -107,8 +168,8 @@ int main(int argc, char **argv)
 #endif
     if (size != 2) MPI_Abort(MPI_COMM_WORLD, 2);
     int local_rows = n / size;
-    double a[128], q[128], ev[16];
-    double complex z[128], v[128];
+    double a[128];
+    double complex z[128];
     Cblacs_get(-1, 0, &context);
     Cblacs_gridinit(&context, "R", size, 1);
     F77_NAME(descinit, DESCINIT)(desc, &n, &n, &block, &block, &zero, &zero, &context, &local_rows, &info);
@@ -141,6 +202,9 @@ int main(int argc, char **argv)
     }
     Cblacs_gridexit(context);
 #ifndef OPENMX_TEST_SCALAPACK_ONLY
+    MPI_Comm rows, cols;
+    double q[128], ev[16];
+    double complex v[128];
     MPI_Comm_dup(MPI_COMM_WORLD, &rows);
     MPI_Comm_split(MPI_COMM_WORLD, rank, 0, &cols);
     int frows = (int)MPI_Comm_c2f(rows), fcols = (int)MPI_Comm_c2f(cols);
@@ -179,6 +243,12 @@ int main(int argc, char **argv)
     }
     MPI_Comm_free(&cols);
     MPI_Comm_free(&rows);
+    if (!rank) {
+        static const int sizes[] = {32, 33, 34, 65, 97, 129, 257};
+        for (size_t i = 0; i < sizeof(sizes) / sizeof(*sizes); ++i)
+            for (int is_complex = 0; is_complex <= 1; ++is_complex)
+                failed |= check_one_process(sizes[i], is_complex);
+    }
 #endif
     MPI_Allreduce(&failed, &all_failed, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
     if (!rank) printf("MPI/BLACS and LP64 real/complex numerical libraries: %s\n", all_failed ? "FAIL" : "PASS");

@@ -11,7 +11,8 @@ set(_elpa_include "${GPUSOLVER2_PREFIX}/include/elpa_openmp-${GPUSOLVER2_ELPA_VE
 openmx_solver_archives("${GPUSOLVER2_PREFIX}" _solver_link)
 set(_solver_files ${_solver_link})
 list(FILTER _solver_files INCLUDE REGEX "[.]a$")
-set(_solver_dependencies)
+set(GPUSOLVER2_ELPA_PATCH "${_third}/patch_elpa_band_step.py")
+set(_solver_dependencies "${GPUSOLVER2_ELPA_PATCH}")
 set(_solver_env "${CMAKE_COMMAND}" -E env)
 if(_backend STREQUAL "CUDA")
   set(_solver_env ${_cuda_env})
@@ -56,7 +57,7 @@ else()
     "GPUSOLVER2_ROCM=${OPENMX_HIP_ROCM_ROOT}" "GPUSOLVER2_HIPCC=${OPENMX_HIP_ROCM_ROOT}/bin/hipcc"
     "GPUSOLVER2_HOST_CONFIG=${_hip_stack_config}" "GPUSOLVER2_AOCL_THREADING=${OPENMX_HIP_AOCL_THREADING}")
 endif()
-foreach(key DIST BUILD PREFIX CMAKE MPI_BIN MPI_LIBDIR HOST_CC HOST_CXX SCALAPACK_SO ELPA_VER TOOL_PATH)
+foreach(key DIST BUILD PREFIX CMAKE MPI_BIN MPI_LIBDIR HOST_CC HOST_CXX SCALAPACK_SO ELPA_VER ELPA_PATCH TOOL_PATH)
   list(APPEND _solver_env "GPUSOLVER2_${key}=${GPUSOLVER2_${key}}")
 endforeach()
 # The configuration file changes only when a build input changes. This works

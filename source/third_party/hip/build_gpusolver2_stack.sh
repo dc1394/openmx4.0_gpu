@@ -41,6 +41,7 @@ set -u
 : "${GPUSOLVER2_MPI_LIBDIR:?set by CMake}"
 : "${GPUSOLVER2_ROCM:?set by CMake}"
 : "${GPUSOLVER2_ELPA_VER:=2026.02.002}"
+: "${GPUSOLVER2_ELPA_PATCH:=$(dirname "$GPUSOLVER2_DIST")/patch_elpa_band_step.py}"
 : "${GPUSOLVER2_CMAKE:=}"
 # Match the CUDA builder: a private Autoconf installation may be required
 # on compute systems whose /usr/bin version predates the pinned ELPA.
@@ -73,6 +74,7 @@ printf '%s\n' "$GPUSOLVER2_HIPCC" "$GPUSOLVER2_GPU_ARCH" \
   "$GPUSOLVER2_CMAKE" "$GPUSOLVER2_TOOL_PATH" > "$STAMP/toolchain.tmp"
 # A build-script fix must also invalidate successful steps from older rules.
 cksum < "$0" >> "$STAMP/toolchain.tmp"
+cksum < "$GPUSOLVER2_ELPA_PATCH" >> "$STAMP/toolchain.tmp" || exit 1
 if [ -n "${GPUSOLVER2_HOST_CONFIG:-}" ]; then
   cksum < "$GPUSOLVER2_HOST_CONFIG" >> "$STAMP/toolchain.tmp"
 fi
@@ -192,6 +194,8 @@ for host in ("", "host_"):
 if patched != source:
     path.write_text(patched)
 OPENMX_ELPA_CPTR_PATCH
+  # Reused source trees also need the OpenMP band-step fix.
+  python3 "$GPUSOLVER2_ELPA_PATCH" "$SRC/elpa"
   mkdir -p "$BLD/elpa" && cd "$BLD/elpa"
   # -I.../include/rocsolver: ROCm >= 6 nests rocsolver.h in its own
   # subdirectory but ELPA's ROCm sources include plain <rocsolver.h>.

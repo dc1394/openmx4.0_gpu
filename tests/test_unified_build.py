@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 from native_source import native_source, select_backend
 
@@ -90,6 +91,42 @@ class UnifiedBuildTest(unittest.TestCase):
                 projected = self.builds["HIP"] / "native" / relative
                 self.assertTrue(original.is_file())
                 self.assertEqual(digest(projected), digest(original))
+
+    def test_elpa_band_patch_on_fresh_and_retained_sources(self):
+        third = ROOT / 'source/third_party'
+        root = self.workspace / 'elpa'
+        folder = root / 'src/elpa2'
+        folder.mkdir(parents=True)
+        template = folder / 'elpa2_tridiag_band_template.F90'
+        unit = folder / 'elpa2_compute.F90'
+        with zipfile.ZipFile(third / 'dist/elpa-new_release_2026_02_002.zip') as archive:
+            for path in (template, unit):
+                suffix = '/src/elpa2/' + path.name
+                name, = (n for n in archive.namelist() if n.endswith(suffix))
+                path.write_bytes(archive.read(name))
+
+        command = [sys.executable, str(third / 'patch_elpa_band_step.py'), str(root)]
+        original = template.read_bytes()
+        os.utime(unit, (1, 1))
+        subprocess.run(command, check=True)
+        patched = template.read_bytes()
+        self.assertNotEqual(patched, original)
+        self.assertGreater(unit.stat().st_mtime, 1)
+
+        # An unchanged rebuild must leave both timestamps alone.
+        for path in (template, unit):
+            os.utime(path, (1, 1))
+        subprocess.run(command, check=True)
+        self.assertEqual(template.read_bytes(), patched)
+        for path in (template, unit):
+            self.assertEqual(path.stat().st_mtime, 1)
+
+        for unexpected in (b'unknown loop', original + patched):
+            template.write_bytes(unexpected)
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Unexpected ELPA OpenMP loop', result.stderr)
+            self.assertEqual(template.read_bytes(), unexpected)
 
     def test_cpu_projection_has_no_vendor_dependency_builds(self):
         build = self.workspace / 'cpu-only'

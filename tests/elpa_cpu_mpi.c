@@ -72,6 +72,8 @@ static void run_case(MPI_Comm parent, int np_rows, int np_cols,
         double *rwork=calloc(3*n+1,sizeof(*rwork)); CHECK(work && rwork);
         zheev_(&job,&uplo,&n,full,&n,reference,work,&lwork,rwork,&info);
         free(work);free(rwork);
+        /* ZHEEV overwrites its input. Rebuild it once for all residuals. */
+        for(int j=0;j<n;j++)for(int i=0;i<n;i++)full[(size_t)j*n+i]=entry(i,j,1);
     } else {
         double *real=calloc((size_t)n*n,sizeof(*real)),*work=calloc(lwork,sizeof(*work)); CHECK(real && work);
         for(int i=0;i<n*n;i++)real[i]=creal(full[i]);
@@ -119,7 +121,7 @@ static void run_case(MPI_Comm parent, int np_rows, int np_cols,
         eigen_error=fmax(eigen_error,fabs(ev[k]-reference[k]));
         for(int i=0;i<n;i++) {
             double complex r=-ev[k]*vectors[(size_t)k*n+i];
-            for(int j=0;j<n;j++)r+=entry(i,j,is_complex)*vectors[(size_t)k*n+j];
+            for(int j=0;j<n;j++)r+=full[(size_t)j*n+i]*vectors[(size_t)k*n+j];
             residual=fmax(residual,cabs(r));
         }
         for(int j=0;j<nev;j++) {
@@ -164,7 +166,31 @@ int main(int argc,char **argv)
         run_case(MPI_COMM_WORLD,2,wide,solver,z,3,2,2);
         /* Enough rows for both OpenMP workers and the SIMD backtransform. */
         run_case(MPI_COMM_WORLD,2,wide,solver,z,257,31,16);
+        /* ELPA must not leave a message behind on the caller's communicator:
+           a later solve could receive it instead of its own. */
+        int leftover;
+        MPI_Status status;
+        MPI_Barrier(MPI_COMM_WORLD);
+        CHECK(MPI_Iprobe(MPI_ANY_SOURCE,MPI_ANY_TAG,MPI_COMM_WORLD,&leftover,&status)==MPI_SUCCESS);
+        if(leftover)fprintf(stderr,"ELPA%d %s: unexpected message from rank %d to %d, tag %d\n",
+                            solver,z?"complex":"real",status.MPI_SOURCE,world_rank,status.MPI_TAG);
+        CHECK(!leftover);
+        MPI_Barrier(MPI_COMM_WORLD);
     }
+    /* A one-process grid keeps the Householder vectors of ELPA's band step in
+       a local array. The OpenMP path wrote one column too many when n is a
+       multiple of the bandwidth plus one: 33 (complex), 65, 129, 257, ... with
+       OpenMX's block sizes. The matrix is dense, so misplaced vectors show. */
+    const int before_single=checked;
+    if(world_rank==0)for(int solver=1;solver<=2;solver++)for(int z=0;z<=1;z++) {
+        static const int sizes[]={32,33,34,65,97,129,257,385};
+        for(size_t i=0;i<sizeof(sizes)/sizeof(*sizes);i++) {
+            int block=128;
+            while(block>sizes[i])block/=2;
+            run_case(MPI_COMM_SELF,1,1,solver,z,sizes[i],sizes[i],block);
+        }
+    }
+    const int single=checked-before_single;
     /* Equal-sized, interleaved groups use different spectra and row/column
        orientations. Accidental MPI_COMM_WORLD collectives then cannot pass. */
     MPI_Comm group;
@@ -173,7 +199,7 @@ int main(int argc,char **argv)
     for(int solver=1;solver<=2;solver++)for(int z=0;z<=1;z++)
         run_case(group,color?wide:1,color?1:wide,solver,z,17+2*color,7+color,2);
     MPI_Comm_free(&group);
-    if(world_rank==0)printf("PASS: %d CPU ELPA ABI cases per rank\n",checked);
+    if(world_rank==0)printf("PASS: %d CPU ELPA ABI cases per rank, %d single-process cases\n",checked-single,single);
 #ifdef OPENMX_TEST_ELPA_WORKERS
     int observed=atomic_load(&observed_elpa_threads),minimum;
     MPI_Allreduce(&observed,&minimum,1,MPI_INT,MPI_MIN,MPI_COMM_WORLD);
