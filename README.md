@@ -1710,8 +1710,8 @@ were not rerun for this fix. See [the publication and verification record](bench
 this fork's additional and updated lanthanide datasets, versioned together
 with the code. The fork extends upstream coverage with explicit 4f valence
 and open-core datasets for Eu, Gd, Ho, Er, and Tm. It also supplies updated
-Tb and Yb data for both treatments and updates the
-Dy and Sm open-core datasets. [Official OpenMX VPS/PAO database (2019)](https://www.openmx-square.org/vps_pao2019/).
+Sm, Tb and Yb data for both treatments and updates the Dy open-core
+dataset. [Official OpenMX VPS/PAO database (2019)](https://www.openmx-square.org/vps_pao2019/).
 
 `CA26` and `PBE26` identify this fork's LDA and GGA-PBE VPS files,
 respectively. `_OC` denotes open-core treatment of the 4f states.
@@ -1724,7 +1724,13 @@ respectively. `_OC` denotes open-core treatment of the 4f states.
 | Yb | Updated CA26/PBE26 VPS and PAO | Updated CA26/PBE26_OC VPS and PAO |
 | Ho | CA26/PBE26 VPS and updated PAO | CA26/PBE26_OC VPS and PAO |
 | Dy | Existing 2019 data | Updated CA26/PBE26_OC VPS and replaced PAO |
-| Sm | Existing 2019 data | Updated CA26/PBE26_OC VPS with the existing PAO |
+| Sm | Updated CA26/PBE26 VPS and PAO | Updated CA26/PBE26_OC VPS with the existing PAO |
+
+For Sm with 4f in valence (16 valence electrons), pair `Sm_CA26.vps` or
+`Sm_PBE26.vps` with `Sm8.0.pao`, `Sm10.0.pao` or `Sm12.0.pao`. The updated
+PAOs replace the previous files at the same paths. `cif2omx` still selects
+`Sm_PBE19` by default. For a 33-orbital basis with the new PBE data, use
+`Sm8.0-s3p2d2f2` and `Sm_PBE26` in `Definition.of.Atomic.Species`.
 
 The Ho open-core data are
 `Ho_CA26_OC.vps` / `Ho_PBE26_OC.vps` and `Ho8.0_OC.pao`, `Ho10.0_OC.pao`,

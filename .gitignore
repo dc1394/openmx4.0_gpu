@@ -103,10 +103,6 @@ __pycache__/
 # Isolated CUDA/HIP CMake builds
 /build/
 
-# Local Sm 4f-in-valence pseudopotentials
-/DFT_DATA19/VPS/Sm_CA26.vps
-/DFT_DATA19/VPS/Sm_PBE26.vps
-
 # Documentation shipped with the integrated AMD backend
 !/docs/GPU_BACKENDS.md
 !/docs/CPP_CORE_MIGRATION.md
