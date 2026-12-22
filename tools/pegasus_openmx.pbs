@@ -44,7 +44,11 @@ cleanup() {
 trap cleanup EXIT
 nvidia-cuda-mps-control -d
 
+# Open MPI's CUDA support is off: it queries CUDA for every host buffer, and
+# since GPU driver 620 the MPS server logs each failed query, which slows runs
+# with many small messages. OpenMX does not pass device pointers to MPI.
 # NQSV supplies the launcher options as a space-separated argument list.
 mpirun ${NQSV_MPIOPTS:-} -np "$omx_ranks" \
   --map-by "slot:PE=$omx_threads" --bind-to core \
+  --mca accelerator ^cuda --mca coll ^cuda \
   "$omx_binary" "$OMX_INPUT" -nt "$omx_threads"
