@@ -252,9 +252,9 @@ double atomic_hartree_potential(const LogDensityView& density,double R,const Gau
   const auto log_grid=density.log_grid(),radii=density.radii(),values=density.padded_density();
   const auto nodes=quadrature.nodes(),weights=quadrature.weights();
   const int count=static_cast<int>(log_grid.size());
-  // The tabulated charge is supported on [r_min,r_max]. Outside it,
-  // only one of the two integrals contributes. Keep the true 1/R factor.
-  const double split=std::clamp(std::log(R),log_grid.front(),log_grid.back());
+  // Match OpenMX V_Hart_atom: split at the VPS radius even outside the PAO
+  // mesh. Moving the split to a mesh endpoint changes the Gauss nodes and UH0.
+  const double split=std::log(R);
   double xmin=log_grid.front(),xmax=split,Sx=xmax+xmin,Dx=xmax-xmin;
   double inside=0.;
   for(std::size_t i=0;i<nodes.size();++i){

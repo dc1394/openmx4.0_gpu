@@ -45,6 +45,8 @@ C60 had the largest difference from the bundled reference on both
 routes. In the seven cases over tolerance, subtracting the change in
 the atomic Hartree term `UH0` from the total energy change left at most
 `4.7e-10` Ha. The force difference for C60 also exceeded tolerance.
+The builds in this table clipped the atomic Hartree integration limits
+to the density mesh. Current builds use the upstream OpenMX limits.
 Compared with the previous build on the same route, the maximum changes
 were `2.80e-11` Ha and `2.20e-11` Ha/bohr on CPU, and `1.99e-12` Ha and
 `2.90e-11` Ha/bohr on HIP.
@@ -52,8 +54,9 @@ were `2.80e-11` Ha and `2.20e-11` Ha/bohr on CPU, and `1.99e-12` Ha and
 ### Repeating the small suite
 
 Run from the source tree with the installed HIP binary, Open MPI on
-`PATH` and a fresh output directory. The reference checks report the
-seven failures above and return a nonzero exit status.
+`PATH` and a fresh output directory. The seven reference failures above
+describe the historical builds. Compare current builds directly with
+the references without subtracting `UH0`.
 
 ```bash
 out=$(mktemp -d)

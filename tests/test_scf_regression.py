@@ -1,6 +1,6 @@
 import unittest
 from run_scf_regression import computational_time, summarize
-from run_scf_water import compare
+from run_scf_water import check_initial_hartree, compare
 
 
 class RegressionTests(unittest.TestCase):
@@ -27,6 +27,13 @@ class RegressionTests(unittest.TestCase):
                        (expected[0], [0.] * 8 + [float("nan")]), (expected[0], [0.] * 8)):
             with self.assertRaises(ValueError):
                 compare(result, expected)
+
+    def test_initial_hartree(self):
+        reference = "  UH0.  -20.135991826795\n  UH0.  -19.813198680451\n"
+        self.assertEqual(check_initial_hartree("  UH0   = -20.135991826795\n", reference), 0.0)
+        for output in ("", "UH0 = nan", "UH0 = -20.135991784158"):
+            with self.assertRaises(ValueError):
+                check_initial_hartree(output, reference)
 
 
 if __name__ == "__main__":
