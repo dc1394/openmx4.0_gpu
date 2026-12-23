@@ -1,0 +1,39 @@
+System.Name probe
+level.of.stdout 2
+level.of.fileout 2
+Species.Number 1
+<Definition.of.Atomic.Species
+Cu Cu6.0S-s2p2d1 Cu_PBE19S
+Definition.of.Atomic.Species>
+Atoms.Number 4
+Atoms.SpeciesAndCoordinates.Unit Ang
+<Atoms.SpeciesAndCoordinates
+1 Cu 0.025000000000 0.000000000000 0.000000000000 5.5 5.5
+2 Cu 1.805000000000 1.805000000000 0.000000000000 5.5 5.5
+3 Cu 1.805000000000 0.000000000000 1.805000000000 5.5 5.5
+4 Cu 0.000000000000 1.805000000000 1.805000000000 5.5 5.5
+Atoms.SpeciesAndCoordinates>
+Atoms.UnitVectors.Unit Ang
+<Atoms.UnitVectors
+3.610000000000 0 0
+0 3.610000000000 0
+0 0 3.610000000000
+Atoms.UnitVectors>
+scf.XcType GGA-PBE
+scf.SpinPolarization off
+scf.ElectronicTemperature 600
+scf.energycutoff 110
+scf.maxIter 90
+scf.EigenvalueSolver Band
+scf.Kgrid 5 5 5
+scf.Mixing.Type rmm-diisk
+scf.Init.Mixing.Weight 0.10
+scf.Min.Mixing.Weight 0.001
+scf.Max.Mixing.Weight 0.4
+scf.Mixing.History 7
+scf.Mixing.StartPulay 5
+scf.Mixing.EveryPulay 1
+scf.criterion 1.0e-10
+scf.stress.tensor on
+MD.Type Nomd
+MD.maxIter 1

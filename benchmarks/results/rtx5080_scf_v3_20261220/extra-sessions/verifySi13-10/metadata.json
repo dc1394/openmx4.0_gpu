@@ -1,0 +1,72 @@
+{
+  "input": "Si216nc13.dat",
+  "sha256": "34d2afc5ae25ed80e842c96cdc0581806e3d5cd40a576b6b055d26fee1fb0643",
+  "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+  "candidate": "a231ab68e26710ad0fcd0a72f9c36bb9b92c14fc7d74b9316eda620b5730125c",
+  "calibration": null,
+  "cases": [
+    "baseline",
+    "A7",
+    "A5"
+  ],
+  "ranks": 18,
+  "threads": 2,
+  "command": [
+    "tools/benchmark_scf_v3.py",
+    "benchmarks/inputs/adaptive/Si216nc13.dat",
+    "--output",
+    "verifySi13-10",
+    "--candidate",
+    "screenC/openmx",
+    "--baseline",
+    "reference/openmx",
+    "--ranks",
+    "18",
+    "--threads",
+    "2",
+    "--rank-prefix",
+    "bash bind 18",
+    "--seed",
+    "976010",
+    "--scheme",
+    "raw",
+    "--single-reference",
+    "--warmup",
+    "1",
+    "--repeats",
+    "2",
+    "--cases",
+    "baseline",
+    "A7",
+    "A5"
+  ],
+  "settings": {
+    "baseline": "",
+    "A7": "scf.Adaptive.OASelection legacy\n",
+    "A5": "scf.Adaptive.OASelection legacy\n",
+    "fp64": ""
+  },
+  "reference": "fp64",
+  "single_reference": true,
+  "seed": 976010,
+  "warmup": 1,
+  "repeats": 2,
+  "limits": {
+    "energy_per_atom": 1e-06,
+    "force": 1e-05,
+    "potential": 1e-06,
+    "stress": 1e-06,
+    "electrons": 1e-05,
+    "local_spin": 0.0001,
+    "total_spin": 0.0001,
+    "site_occupation": 0.0001,
+    "occupation_eigenvalue": 0.0002
+  },
+  "environment": {
+    "UCX_NET_DEVICES": "lo",
+    "CUDA_MPS_PIPE_DIRECTORY": "verifySi13-10/pipe",
+    "CUDA_MPS_LOG_DIRECTORY": "verifySi13-10/logs",
+    "OMP_NUM_THREADS": "2"
+  },
+  "input_overrides": {}
+}

@@ -1,0 +1,88 @@
+{
+  "input": "Fe64k2max360.dat",
+  "sha256": "47ee0d3de1ef25b4d3dd507617afb678b65edcc9b83055f367c4d2b56611b93d",
+  "baseline": "9b279f004d6b7dc8ae4858ec4d48bd23c0221312a8fe4ad3817921a862a972a8",
+  "candidate": "a231ab68e26710ad0fcd0a72f9c36bb9b92c14fc7d74b9316eda620b5730125c",
+  "calibration": null,
+  "cases": [
+    "baselineP2",
+    "K2R",
+    "K2RS",
+    "K0S",
+    "K2S",
+    "K2S-5"
+  ],
+  "ranks": 8,
+  "threads": 2,
+  "command": [
+    "tools/benchmark_scf_v3.py",
+    "benchmarks/inputs/adaptive/Fe64k2max360.dat",
+    "--output",
+    "verifyFeR-14",
+    "--candidate",
+    "screenC/openmx",
+    "--baseline",
+    "reference/openmx",
+    "--ranks",
+    "8",
+    "--threads",
+    "2",
+    "--rank-prefix",
+    "bash bind 8",
+    "--seed",
+    "965226",
+    "--scheme",
+    "raw",
+    "--reference",
+    "K0R64",
+    "--single-reference",
+    "--warmup",
+    "1",
+    "--repeats",
+    "2",
+    "--cases",
+    "baselineP2",
+    "K2R",
+    "K2RS",
+    "K0S",
+    "K2S",
+    "K2S-5"
+  ],
+  "settings": {
+    "baselineP2": "",
+    "K2R": "scf.Adaptive.OASelection legacy\nscf.Adaptive.SpinMix extended\nscf.Adaptive.ReleaseRatio 0\n",
+    "K2RS": "scf.Adaptive.OASelection legacy\nscf.Adaptive.SpinMix extended\nscf.Adaptive.ReleaseRatio 0\nscf.Adaptive.ChargeScreening on\n",
+    "K0S": "scf.Adaptive.OASelection legacy\nscf.Adaptive.ChargeScreening on\n",
+    "K2S": "scf.Adaptive.OASelection legacy\nscf.Adaptive.SpinMix extended\nscf.Adaptive.ChargeScreening on\n",
+    "K2S-5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.SpinMix extended\nscf.Adaptive.ChargeScreening on\n",
+    "K0R64": "scf.Adaptive.OASelection legacy\nscf.fp32.enable off\nscf.gemmul8.enable off\nscf.Adaptive.ReleaseRatio 0\n"
+  },
+  "reference": "K0R64",
+  "single_reference": true,
+  "seed": 965226,
+  "warmup": 1,
+  "repeats": 2,
+  "limits": {
+    "energy_per_atom": 1e-06,
+    "force": 1e-05,
+    "potential": 1e-06,
+    "stress": 1e-06,
+    "electrons": 1e-05,
+    "local_spin": 0.0001,
+    "total_spin": 0.0001,
+    "site_occupation": 0.0001,
+    "occupation_eigenvalue": 0.0002
+  },
+  "environment": {
+    "UCX_NET_DEVICES": "lo",
+    "CUDA_MPS_PIPE_DIRECTORY": "verifyFeR-14/pipe",
+    "CUDA_MPS_LOG_DIRECTORY": "verifyFeR-14/logs",
+    "OMP_NUM_THREADS": "2"
+  },
+  "input_overrides": {
+    "baselineP2": {
+      "history": 0,
+      "every_pulay": 2
+    }
+  }
+}

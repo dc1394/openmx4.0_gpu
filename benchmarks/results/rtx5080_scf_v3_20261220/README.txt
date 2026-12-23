@@ -134,7 +134,7 @@ Timing arms
   was excluded from the attribution to the algorithm.
 
 Input variants
-  Except for Si216, start from benchmarks/inputs/adaptive/<name>.dat.
+  Start from benchmarks/inputs/adaptive/<name>.dat.
   Use the original SCF criterion 1.0e-10 unless otherwise stated.
   Al32k2T300 and Al108k2T900 set scf.ElectronicTemperature to 300 or 900 K.
   Al32k2shift changes the first Al atom’s
@@ -145,11 +145,11 @@ Input variants
   Al108h5 and Al108h9 change only scf.Mixing.History in Al108k2.
   A max360 suffix increases scf.maxIter from 90 to 360.
 
-  Si216 uses benchmarks/inputs/sidia333_nc_cluster.dat with DATA.PATH
+  Si216nc10 and Si216nc13 adapt benchmarks/inputs/sidia333_nc_cluster.dat with DATA.PATH
   pointing to DFT_DATA19, level.of.stdout 3, scf.maxIter 100,
   scf.criterion 1.0e-10 or 1.0e-13, scf.eigen.lib gpusolver,
-  scf.Adaptive off and scf.Adaptive.Trace on. Do not use the 25-step
-  limit for convergence comparisons.
+  and scf.Adaptive off. Only the diagnostics use scf.Adaptive.Trace on.
+  Do not use the 25-step limit for convergence comparisons.
 
 Replay of fixed Si216 operators on CUDA
   Build the two excluded diagnostic targets in a native CUDA CMake build.
@@ -240,30 +240,219 @@ Binary revisions
   None of these extensions is on by default. Each timing comparison uses
   one revision throughout, as recorded in the session files.
 
-Fe64 timing series paused on 21 December 2026
+Fe64 timing series, 21–22 December 2026 (JST)
   controlsFe is a separate single-run survey. The timing series uses
   Fe64k2max360.dat, screenC, 8 ranks, 2 threads, --scheme raw,
   --reference K0R64 --single-reference --warmup 1 --repeats 2 and
   --cases baselineP2 K2R K2RS K0S K2S K2S-5. Seeds start at 965213.
   K2S-5 changes only OPENMX_EIGEN_REFINE_PRODUCTS to 5 relative to K2S.
 
-  verifyFe-01 through verifyFe-03 completed six of 30 planned rounds.
-  verifyFe-runs.csv contains 3 references, 18 warmups and 36 timed runs.
-  The summary and contrasts cover only those 36 timed runs. With only
-  three independent MPS startups, the estimates are preliminary.
-  All eligibility flags for this series are false.
+  verifyFe-01 through verifyFe-03 and verifyFeR-04 through verifyFeR-15
+  completed 30 rounds in 15 independent MPS sessions. The rerun used the
+  original binaries, shared libraries, input and randomization schedule.
+  verifyFe-runs.csv contains 15 references, 90 warmups and 180 timed runs.
+  All 285 completed and passed the numerical checks. The summary and
+  contrasts cover only the 180 timed runs. Each bootstrap sample keeps
+  the two rounds from a given session together.
 
   verifyFe-partial-runs.csv holds the fourth startup separately (group 3,
   seed 965216). One reference, six warmups and five timed jobs finished.
   The operator stopped the series during round 0, index 5, K0S. Its last
   56 recorded SCF steps are in fe64-sessions/verifyFe-04/interrupted-K0S.csv.
-  There is no completion time or convergence result for this job.
+  There is no completion time or convergence result for this job. All
+  records from the interrupted session are excluded from the estimates.
+  verifyFeR-04 repeated the full session with a new MPS server and the
+  same seed, including the FP64 reference and all six warmups. Its group
+  number 3 is local to the complete series. Do not join the two files
+  by group number or seed.
 
   fe64-sessions/ preserves the numerical JSON records and metadata with
   local paths replaced by relative paths. To reproduce the paired means
   from the repository root, set DIR to this results directory and run
 
     python3 tools/summarize_scf_v3.py --control baselineP2 \
-      "$DIR"/fe64-sessions/verifyFe-0[1-3]
+      "$DIR"/fe64-sessions/verifyFe-0[1-3] "$DIR"/fe64-sessions/verifyFeR-*
 
   The validator rejects incomplete sessions. Keep verifyFe-04 separate.
+
+Al32 timing series, 22 December 2026 (JST)
+  verify32 uses screenC and Al32k2.dat. Each of 15 MPS startups includes
+  a native FP64 reference, one warmup per arm and two randomized rounds
+  of baseline, A7, A5, B7, B5 and F5. The six arms use the same four
+  MPI ranks, two OpenMP threads and forced GPU placement. Seeds run
+  from 933901 through 933915. F5 uses the frozen Al32k2 calibration with
+  --scheme raw --path 2. No screening run enters these 30 paired rounds.
+  The timing samples are independent of calibration and screening. The
+  geometry is unchanged. All 285 jobs passed the numerical checks.
+
+  Recompute the comparisons from the portable records with
+
+    python3 tools/summarize_scf_v3.py --control baseline "$DIR"/al32-sessions/*
+    python3 tools/summarize_scf_v3.py --control B5 "$DIR"/al32-sessions/*
+
+Additional inputs, 22 December 2026 (JST)
+  hold-sessions/<system> contains the full records of 14 input checks
+  with screenC. These include variations of temperature, k-point mesh,
+  initial moments, geometry and vacuum thickness, plus previously studied
+  controls. Each input has one MPS session, a native FP64 reference, one
+  warmup per arm and two randomized rounds (five for Ni4h4). Report these
+  as screening measurements only. There is no bootstrap interval here.
+
+  hold-sessions.csv, hold-runs.csv, hold-summary.csv and hold-contrasts.csv
+  cover the 13 inputs with a converged reference. Of the 193 timed runs,
+  168 passed. Nine did not converge. The other 16 converged to a different
+  magnetic state in Ni4k4low. These count as numerical violations in the
+  tables. A run can fail several physical checks at once. Do not count
+  the same run twice. Failed comparisons have no speedup estimate.
+
+  For FePt4k3 the reference and all six arms reached the iteration limit.
+  hold-unconverged-reference.csv records all 19 jobs, including the 12
+  timed jobs, with the final printed residual and absolute change in band
+  energy. The run validator rejects this session for paired comparisons.
+  Its raw data are in hold-sessions/FePt4k3.
+
+  To reproduce the Ni4k4low comparisons, for example, run
+
+    python3 tools/summarize_scf_v3.py "$DIR"/hold-sessions/Ni4k4low
+
+Initial magnetization and precision in Ni4
+  ni-states.csv covers 36 independent starts with screenC, four ranks,
+  --force-small and scf.Adaptive.Trace on. Each configuration has one
+  mixed seven-product run and one native run. Native sets scf.fp32.enable
+  and scf.gemmul8.enable off, OPENMX_CUSOLVER_EMULATION=0 and
+  OPENMX_EIGEN_REFINE=0. Both use the corresponding fp64 control in
+  hold-sessions for their input. The label identifies the mixing options
+  in tools/benchmark_scf_v3.py. A7 uses the original mixer in both modes.
+  ni-moments.csv gives the total and four local spin moments from the
+  1,600 SCF iterations. The final reference checks use the output file.
+
+  At 8.1/7.9 initial occupations, A7, K0S, K2S and K2RS passed in both
+  modes. K0, K1, K1S, K1RS, K1constant, K2, K2low and K2fixed converged
+  to a different magnetic state in both modes. At 8.4/7.6 the six arms
+  A7, K0, K0S, K1constant, K1S and K2S passed in both modes.
+
+Si216 stopping diagnostics
+  Use screenC, 18 ranks, two threads, gpusolver, scf.Adaptive off and
+  scf.Adaptive.Trace on. The input parameters match Si216nc10/13.dat
+  apart from the system name. Each criterion has a native reference and
+  four pairs with automatic confirmation, in order 7a 5a 5b 7b 5c 7c 7d 5d.
+  Two more pairs per criterion ran in a separate MPS session with
+  scf.Adaptive.ConfirmStart 28 at 1e-13 (7a 5a 5b 7b), then 22 at 1e-10
+  (5a 7a 7b 5b). The initial 1e-13 launch at stdout level 1 lacked the
+  printed convergence record. We repeated that series from the reference
+  at level 3 and included only level 3 jobs.
+
+  The case suffix is the exponent magnitude, requested confirmation step
+  (0 means automatic), then the product count and pair letter or ref.
+  si216.csv includes elapsed time, rank times, first confirmation, last
+  iteration and the number of steps from first confirmation through exit
+  (F). dE is for the entire system, dF is the largest component difference,
+  dDM is the largest absolute difference over all saved density entries
+  from the 216 restart files, and relDM uses the Frobenius norm. Headers,
+  atom ordering and grid must match. si216-checks.csv gives per-atom
+  energy differences and the other physical checks against the native
+  reference for that criterion. No stress was requested.
+
+  si216-trace.csv is the iteration log. si216-pairs.csv identifies the
+  first different value or decision on the common prefix, including
+  repeats with the same product count. An empty step indicates no change
+  in that prefix. Final differences are reported for matched letters with
+  different product counts only. These trace runs have no timing warmup
+  and are separate from timing trials.
+
+Follow-up timings
+  These runs use screenC and a new MPS server per session. Each numbered
+  session contains one reference, one warmup per arm and two timed rounds
+  in separately randomized order. The summary and contrasts use the timed
+  rounds. The runs table preserves the reference and warmups as round -1.
+  Each row in the sessions table gives the input, program hashes, seed and
+  placement. The corresponding metadata.json and runs.json are stored in
+  extra-sessions with portable paths. To repeat the comparisons use
+
+    python3 tools/summarize_scf_v3.py "$DIR"/extra-sessions/verifyHot-??
+
+  For direct comparisons such as K0S and K0S-5, add --control K0S.
+  Resample complete MPS sessions for the 95% intervals. No measurements
+  from hold were pooled with these runs.
+
+  verifyHot-01 through verifyHot-15 use Al108k2T900.dat at 900 K, eight
+  ranks, seeds 973501 through 973515 and a native fp64 reference. Use
+  --scheme raw --single-reference --warmup 1 --repeats 2 and
+  --cases baseline K0 K0S K0S-5. K0 changes the mixing width, K0S adds
+  charge screening and K0S-5 also selects five products.
+  All 195 runs including references and warmups passed.
+
+  verifySi10-01 through verifySi10-15 use Si216nc10.dat at 1e-10 Ha,
+  18 ranks, seeds 975001 through 975015, a native fp64 reference and
+  --cases baseline A7 A5. Use the same randomized timing protocol as
+  verifyHot. scf.Adaptive.Trace is off, the confirmation start remains
+  automatic and no adaptive mixing is enabled. All 150 runs passed,
+  including the 15 references and 45 warmups. Each of the 90 timed
+  jobs used 25 SCF steps, including two final confirmation steps.
+
+  verifySi13-01 through verifySi13-15 use the same procedure at 1e-13 Ha
+  (Si216nc13.dat, seeds 976001 through 976015). All 150 jobs passed.
+  The longest A5 run, 201.87 s in the second session, is retained.
+  The 95% interval for A5 minus A7 includes zero at this criterion.
+
+  si216-timing-pairs.csv groups the 60 timed triples by criterion, session
+  number (1 through 15) and round (0 or 1). before counts iterations
+  preceding final confirmation. confirmation counts iterations from the
+  first confirmation through the last SCF step. Differences are A5 minus
+  A7. For the descriptive fit in docs/ADAPTIVE_SCF_V3.md, filter to 1e-13
+  and regress diff_wall_s on an intercept, diff_before and diff_confirmation
+  by ordinary least squares. No adjustment is made to the measured timings
+  or to the bootstrap comparisons.
+
+  verifyCold-01 through verifyCold-15 use Al32k2T300.dat at 300 K, four
+  ranks, --force-small, seeds 973301 through 973315 and the options and
+  arms of verifyHot. All 195 runs passed. Compare K0 to K0S to isolate
+  charge screening, then K0S to K0S-5 to isolate the product count.
+
+  verifyAF-01 through verifyAF-15 use Fe2h5af.dat, four ranks,
+  --force-small, seeds 970801 through 970815, the native fp64 reference
+  and --cases baseline A7 K0 H2-7 H2-5. The two sites start with opposite
+  spins. The numerical checks include both moments. All 240 runs passed.
+  Both H2 arms entered final confirmation at step 18 and stopped at
+  either 23 or 46. Report all 30 timed runs per arm, including both
+  stopping steps, in the paired comparison.
+
+  verifyNi-01 through verifyNi-15 use Ni4h4.dat with RMM-DIISH, 600 K,
+  four ranks, --force-small, seeds 971601 through 971615 and the native
+  fp64 reference. The arms are baseline A7 K0 interval. All references
+  passed. In the 120 timed runs, baseline reached the limit 15 times
+  and A7 reached it 11 times. All other timed runs passed. An additional
+  19 warmups did not converge. verifyNi-unconverged.csv records the
+  printed final residual and band energy change for these 45 runs.
+  Round -1 denotes warmups. The summary includes time to the limit.
+  Only K0 and interval have a complete valid paired time comparison.
+
+  verifyShift-01 through verifyShift-15 use Al32k2shift.dat, four ranks,
+  --force-small, --path 2, the original calibration/Al32k2.json, seeds
+  971801 through 971815 and --cases baseline A5 B5 F5. All 195 jobs
+  passed. F5 used only one correction in 5,516 out of 5,520 inspected
+  solves, but the interval for F5 minus B5 crosses zero.
+
+  The 10 verification series used 165 MPS startups, 165 references, 735
+  warmups and 1,320 timed jobs. The 26 timed and 19 warmup failures all
+  reached the SCF limit in verifyNi. The pooled count excludes the early
+  screening runs, the interrupted Fe64 startup and the changed-spin pilot.
+  The saved executables use the same atomic Hartree integration limits
+  as each other. They predate the change in main commit 4bcc6dbf.
+  Use the matched references when comparing physical quantities.
+
+Changed initial magnetic moment in Fe64
+  fecheck is one MPS session, seed 972701, 8 ranks, Fe64k2low.dat,
+  --reference K0R64 --single-reference --warmup 1 --repeats 2
+  --cases baseline baselineP2 K0S K2S K2S-5 K2S64. K2S64 uses native
+  precision with the same mixing options as K2S. Only the initial spin
+  populations differ from Fe64k2max360.dat. Keep this pilot separate
+  from verifyFe. The native K0R64 reference agreed within the physical
+  tolerances with all 15 references from verifyFe.
+
+  baseline converged at 327 steps during warmup and failed at 360 in
+  both timed rounds. fecheck-unconverged.csv records the final residual
+  and energy change for both runs. The other 17 jobs all passed. No
+  bootstrap intervals are computed for a single MPS session. For example
+
+    python3 tools/summarize_scf_v3.py --control baselineP2 "$DIR"/extra-sessions/Fe64k2low
