@@ -1,0 +1,122 @@
+{
+  "input": "DNA.dat",
+  "sha256": "bb7f4cae1bbe2984caccad075a5c129aae2cbbb981f3610593b6c706a662b7b9",
+  "baseline": "d0efe68c3f7a89218f789f844b3da79b0d32cd829c2d390ac562d0e3f0fee57e",
+  "baseline_libraries": {
+    "libopenmx_core.so": "721fceb6ccf56e7709f0c6937f63b4a4bc10d93659f8a34c2985dfacec24df70",
+    "libopenmx_host_simd.so": "1ffe110c1bd9dbb83635c34fb6aa8fe87b0fcc5f0b681db7d5cc4e7a61cf8e7b"
+  },
+  "candidate_libraries": {
+    "libopenmx_core.so": "721fceb6ccf56e7709f0c6937f63b4a4bc10d93659f8a34c2985dfacec24df70",
+    "libopenmx_host_simd.so": "1ffe110c1bd9dbb83635c34fb6aa8fe87b0fcc5f0b681db7d5cc4e7a61cf8e7b"
+  },
+  "candidate": "d0efe68c3f7a89218f789f844b3da79b0d32cd829c2d390ac562d0e3f0fee57e",
+  "calibration": null,
+  "cases": [
+    "A5",
+    "Auto5"
+  ],
+  "first_round_extra": [],
+  "ranks": 18,
+  "threads": 2,
+  "command": [
+    "tools/benchmark_scf_v3.py",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/inputs/DNA.dat",
+    "--baseline",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/path5/openmx",
+    "--candidate",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/path5/openmx",
+    "--ranks",
+    "18",
+    "--threads",
+    "2",
+    "--output",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/runs/V15-DNA",
+    "--rank-prefix",
+    "bash /home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bind 18",
+    "--timeout",
+    "3300",
+    "--seed",
+    "1794664779",
+    "--warmup",
+    "1",
+    "--repeats",
+    "1",
+    "--single-reference",
+    "--count-products",
+    "--record-materials",
+    "--thresholds",
+    "0.8848852185756099",
+    "0.9133251924883112",
+    "--fp64-from",
+    "/home/dc1394/openmx4.0_gpu/benchmarks/results/rtx5080_scf_v7_20261224/sessions/Cost-DNA",
+    "--cases",
+    "A5",
+    "Auto5"
+  ],
+  "settings": {
+    "A5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.CountProducts on\n",
+    "Auto5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.ChargeScreening on\nscf.Adaptive.AutoPath on\nscf.Adaptive.AutoPath.S1 0.88488521857560987\nscf.Adaptive.AutoPath.S2 0.91332519248831123\nscf.Adaptive.CountProducts on\n",
+    "fp64": ""
+  },
+  "verify_update": false,
+  "reference": "fp64",
+  "single_reference": true,
+  "trace": false,
+  "profile": false,
+  "seed": 1794664779,
+  "warmup": 1,
+  "repeats": 1,
+  "limits": {
+    "energy_per_atom": 1e-06,
+    "force": 1e-05,
+    "potential": 1e-06,
+    "stress": 1e-06,
+    "electrons": 1e-05,
+    "local_spin": 0.0001,
+    "total_spin": 0.0001,
+    "site_occupation": 0.0001,
+    "occupation_eigenvalue": 0.0002
+  },
+  "environment": {
+    "UCX_NET_DEVICES": "lo",
+    "CUDA_MPS_PIPE_DIRECTORY": "/tmp/omx-v7-5PmwWPQC/pipe",
+    "OMP_DYNAMIC": "FALSE",
+    "CUDA_MPS_LOG_DIRECTORY": "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/logs/omx-v7-5PmwWPQC",
+    "OMP_NUM_THREADS": "2"
+  },
+  "input_overrides": {},
+  "case_environment": {
+    "A5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "Auto5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "fp64": {
+      "OPENMX_EIGEN_REFINE": "0",
+      "OPENMX_CUSOLVER_EMULATION": "0"
+    }
+  },
+  "launcher": {
+    "mpiexec": "mpirun --bind-to none",
+    "rank_prefix": "bash /home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bind 18",
+    "gpu": 0
+  },
+  "materials": {
+    "PAO/H5.0.pao": "31b4a1bb098e57fdde6c5158596929362f304909132dc9eeb2cc389c08fbbf46",
+    "VPS/H_PBE19.vps": "cdb7685cc3f34bd2bf81f809594bb4371728476d1a624dca291c4b9ff361c6fa",
+    "PAO/C6.0.pao": "1442a834dbc2b9b55e8f11a20734c7b77765fa4e05ca3e1b1f004da46bfaaef4",
+    "VPS/C_PBE19.vps": "4b9c78eb72be25ca46366b8fd39c74ae7172d7db9e77b29782a42f71901b38a7",
+    "PAO/N6.0.pao": "063efc7ac0674c36e2ccb2c2ba0bc3aa953c94f39046b0c2acc4cf514c048ff7",
+    "VPS/N_PBE19.vps": "904c1c6e59a86448830178681a39cd3c4d14fb2daf9be8f4742673ddfc8e3466",
+    "PAO/O7.0.pao": "7411fc9c218ee947234bcc15a1f3ff12f48954eb8c5ce4c617436f8671810ec4",
+    "VPS/O_PBE19.vps": "afb469c2da38c80854b1bdf7df1f6da6dc8d7c874a75f0bf7c294a96046410fc",
+    "PAO/P7.0.pao": "9ae4ec8e1cddf035464c2b9cb7d0fccbffb40f118114b225e3106ac5cc8f1314",
+    "VPS/P_PBE19.vps": "91a543cf3f29b743133c80ff6442851a9be8adfb215fd571d56a169cf2f740b6"
+  },
+  "shared_fp64": {
+    "session": "Cost-DNA",
+    "sha256": "1e4d2314d2bb2741f4f8f2be5c7e795fc1ea92120e448016f8536b1358585ae3"
+  }
+}

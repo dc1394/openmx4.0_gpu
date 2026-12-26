@@ -1,0 +1,202 @@
+[
+  {
+    "name": "Al108k2T900",
+    "goal": "speed",
+    "startups": 3,
+    "valid": true,
+    "sessions": [
+      {
+        "session": "P01-Al108k2T900",
+        "n": 1,
+        "control_s": [
+          60.574361814011354
+        ],
+        "candidate_s": [
+          45.69519677199423
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          32
+        ],
+        "candidate_steps": [
+          19
+        ],
+        "paths": [
+          "K0S"
+        ],
+        "delayed": 0,
+        "peak_MiB": 9131
+      },
+      {
+        "session": "P02-Al108k2T900",
+        "n": 1,
+        "control_s": [
+          60.60336682503112
+        ],
+        "candidate_s": [
+          45.739669786999
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          32
+        ],
+        "candidate_steps": [
+          19
+        ],
+        "paths": [
+          "K0S"
+        ],
+        "delayed": 0,
+        "peak_MiB": 9262
+      },
+      {
+        "session": "P03-Al108k2T900",
+        "n": 1,
+        "control_s": [
+          60.76182877202518
+        ],
+        "candidate_s": [
+          45.96008301200345
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          32
+        ],
+        "candidate_steps": [
+          19
+        ],
+        "paths": [
+          "K0S"
+        ],
+        "delayed": 0,
+        "peak_MiB": 9324
+      }
+    ],
+    "configuration": "a73d426fe9f7ab4c4db8be366fb23829138e1d12dd6b88c1412a274140eab8b8",
+    "control_median_s": 60.60336682503112,
+    "control_max_s": 60.76182877202518,
+    "accepted_pairs": 3,
+    "pairs": 3,
+    "candidate_median_s": 45.739669786999,
+    "candidate_max_s": 45.96008301200345,
+    "delayed": 0,
+    "peak_MiB": 9324,
+    "control_s": 60.64651913702255,
+    "candidate_s": 45.79831652366556,
+    "delta_s": -14.848202613356989,
+    "delta_percent": -24.48319017256291,
+    "test_mean_s": -14.848202613356989,
+    "relative_sd": 0.0006755446262804831,
+    "test_relative_sd": 0.0006755446262804831,
+    "n_half": 3,
+    "n_one": 2,
+    "n_design": 2,
+    "n_with_allowance": 2
+  },
+  {
+    "name": "DNA",
+    "goal": "noninferiority",
+    "startups": 3,
+    "valid": true,
+    "sessions": [
+      {
+        "session": "P01-DNA",
+        "n": 1,
+        "control_s": [
+          532.2518510370282
+        ],
+        "candidate_s": [
+          532.0112936309888
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15787
+      },
+      {
+        "session": "P02-DNA",
+        "n": 1,
+        "control_s": [
+          530.8660694619757
+        ],
+        "candidate_s": [
+          532.7877934650169
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15783
+      },
+      {
+        "session": "P03-DNA",
+        "n": 1,
+        "control_s": [
+          532.057611228025
+        ],
+        "candidate_s": [
+          528.8375167539925
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15785
+      }
+    ],
+    "configuration": "b646ef71040849f2fba928284c53d68e369c8b59053db82d96dd1232a7aa0274",
+    "control_median_s": 532.057611228025,
+    "control_max_s": 532.2518510370282,
+    "accepted_pairs": 3,
+    "pairs": 3,
+    "candidate_median_s": 532.0112936309888,
+    "candidate_max_s": 532.7877934650169,
+    "delayed": 0,
+    "peak_MiB": 15787,
+    "control_s": 531.725177242343,
+    "candidate_s": 531.2122012833328,
+    "delta_s": -0.512975959010267,
+    "delta_percent": -0.09647388932581415,
+    "test_mean_s": -3.1716018452219337,
+    "relative_sd": 0.004855348977423059,
+    "test_relative_sd": 0.004860538199379338,
+    "n_half": 10,
+    "n_one": 5,
+    "n_design": 10,
+    "n_with_allowance": 43
+  }
+]

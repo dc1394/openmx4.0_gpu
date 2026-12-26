@@ -99,6 +99,7 @@ typedef struct {
     double max_r, max_s, delta, chain;
     int    rr_clusters, rr_largest;
     int    fp32_solved;    /* an FP32 solve ran (not a warm start) */
+    int    products, corrections; /* actual path and completed updates on success */
 } EigenRefineReport;
 
 /* Returns 0 when scf.fp32.enable is off, even with an environment override.

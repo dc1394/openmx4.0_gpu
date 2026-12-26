@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include "accuracy.h"
+#include "autopath.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,8 +23,21 @@ enum { OPENMX_R2, OPENMX_U2, OPENMX_UV, OPENMX_V2, OPENMX_BAD_RESPONSE,
        OPENMX_RESPONSE_MODEL=OPENMX_SPLIT+1,
        OPENMX_LOW_N=OPENMX_RESPONSE_MODEL, OPENMX_LOW_M, OPENMX_M_ZERO,
        OPENMX_PLANE_R2, OPENMX_PLANE_DR2, OPENMX_NORMAL_R2, OPENMX_NORMAL_DR2,
-       OPENMX_RESPONSE_SUMS };
+       OPENMX_DIRECTION_R2, OPENMX_SUPPRESSED_R2, OPENMX_SECANT_BEGIN };
+/* Trace-only normal equations for three |G| ranges and two directions.
+   XX, -XR and prior*XX share the same accepted differences and weights. */
+enum { OPENMX_SECANT_XX, OPENMX_SECANT_MINUS_XR, OPENMX_SECANT_PRIOR_XX,
+       OPENMX_SECANT_RESIDUAL, OPENMX_SECANT_STRIDE };
+enum { OPENMX_SECANT_LONG, OPENMX_SECANT_MIDDLE, OPENMX_SECANT_SHORT,
+       OPENMX_SECANT_PLANE, OPENMX_SECANT_AXIS, OPENMX_SECANT_BINS,
+       OPENMX_RESPONSE_SUMS=OPENMX_SECANT_BEGIN+OPENMX_SECANT_BINS*OPENMX_SECANT_STRIDE };
 enum { OPENMX_SPIN_SHARED, OPENMX_SPIN_SPLIT, OPENMX_SPIN_EXTENDED };
+
+/* Count actual successful finishes, including each pass of a two-pass
+   eigensolve. Width-only experiments do not request an OA trial. */
+enum { OPENMX_SCF_REFINE_FOUR, OPENMX_SCF_REFINE_FIVE, OPENMX_SCF_REFINE_SEVEN,
+       OPENMX_SCF_REFINE_CORRECTIONS, OPENMX_SCF_REFINE_WARM, OPENMX_SCF_REFINE_COLD_RETRY,
+       OPENMX_SCF_REFINE_FAILED, OPENMX_SCF_REFINE_COUNTS };
 
 typedef struct {
   int solve, corrections, fp64, warm;
@@ -34,8 +48,12 @@ typedef struct {
   double alpha, candidate, prediction, nominal_prediction, residual;
   double alpha_m, candidate_m, residual_m;
   double previous_prediction, amplification, uncertainty, sensitivity, eta;
-  int depth, fallback, released;
+  double trial, trial_m, trial_prediction;
+  int depth, fallback, released, natural, forced, reasons;
 } OpenMXScfPrediction;
+
+enum { OPENMX_REJECT_INVALID=1, OPENMX_REJECT_POOR=2, OPENMX_REJECT_NOISE=4,
+       OPENMX_REJECT_AMPLIFICATION=8, OPENMX_REJECT_RESIDUAL=16, OPENMX_REJECT_GAIN=32 };
 
 /* One small MPI_SUM after all local spins and k-points, never in an
    owner's device callback. Two moment vectors and accounting scalars. */
@@ -56,6 +74,9 @@ typedef struct {
 typedef struct {
   int trace, confirm, keep, trim_at, selection, horizon;
   int spin_mix, fixed_range, constant_metric, orbital_interval, charge_screening;
+  int non_fermi; /* user-imposed occupations invalidate thermal diagnostics */
+  OpenMXAutoPathOptions autopath;
+  int profile, extra_bands, verify_update, count_products;
   double magnetic_prior;
   double model[2][OPENMX_MODEL_SIZE];
 } OpenMXScfExperiment;
@@ -70,9 +91,13 @@ int openmx_scf_confirm_forecast(OpenMXScfTrend*, int horizon, int step, double a
 
 typedef struct OpenMXAdaptiveScf {
   OpenMXScfExperiment experiment;
+  OpenMXAutoPathState autopath;
+  OpenMXScfThermal thermal;
+  int spectrum_step;
   int reference_from, trim_from;
   int requested, mode, verbose, mixing_only, method, step, last_mix, last_history, depth;
   int rejected, predictions, poor_predictions, force_fp64;
+  int refine_counts[OPENMX_SCF_REFINE_COUNTS];
   double kernel, local[OPENMX_OA_SUMS];
   double criterion, beta, mu, derivative, electron_error, tail;
   /* Sum over the published spectrum, including locally replaced solves,
@@ -86,6 +111,10 @@ typedef struct OpenMXAdaptiveScf {
   double bound[2];
   int samples[2], last_warm;
 } OpenMXAdaptiveScf;
+
+/* These use the current solve, independently of the previous OA plan. */
+OpenMXAutoPathSignal openmx_scf_autopath_signal(const OpenMXAdaptiveScf*, double volume, double minimum_g2);
+void openmx_scf_reset_response(OpenMXAdaptiveScf*);
 
 /* DIISK uses a shifted iteration index. The cut and the provenance of
    older rows are relative to the absolute solve, not that index. */
@@ -110,7 +139,7 @@ typedef struct {
   OpenMXScfChannel channel[3];
   const double *g2, *weight;
   size_t points;
-  int channels, rows, potential, precondition;
+  int channels, rows, potential, precondition, disable_screening;
   double grid_size, volume, minimum_g2;
   /* Optional slab diagnostics in the native CB FFT ordering. */
   size_t offset, plane_size;

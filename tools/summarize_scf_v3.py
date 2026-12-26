@@ -3,6 +3,7 @@
 import argparse
 from collections import defaultdict
 import csv
+import gzip
 import json
 import math
 from pathlib import Path
@@ -10,6 +11,14 @@ import random
 import statistics
 
 from benchmark_adaptive_scf import LIMIT, differences
+
+
+def load_runs(directory):
+    path = directory/'runs.json'
+    if path.is_file():
+        return json.loads(path.read_text())
+    with gzip.open(directory/'runs.json.gz', 'rt') as f:
+        return json.load(f)
 
 
 def read_sessions(directories):
@@ -20,6 +29,8 @@ def read_sessions(directories):
     sessions = {}
     for directory in directories:
         meta = json.loads((directory/'metadata.json').read_text())
+        if meta.get('trace') or meta.get('profile') or meta.get('verify_update') or meta.get('first_round_extra'):
+            raise ValueError(f'{directory}: diagnostics cannot be included in timings')
         session = meta['environment'].get('CUDA_MPS_PIPE_DIRECTORY')
         if not session:
             raise ValueError(f'{directory}: missing MPS session identifier')
@@ -28,6 +39,7 @@ def read_sessions(directories):
                                          'ranks','threads','settings','limits')}
         ref = signature['reference'] = meta.get('reference','fp64')
         signature['input_overrides'] = meta.get('input_overrides', {})
+        signature['case_environment'] = meta.get('case_environment', {})
         if ref not in ('fp64','K0R64') or ref in meta['cases']:
             raise ValueError(f'{directory}: invalid reference')
         signature['env'] = {k:v for k,v in meta['environment'].items() if not k.startswith('CUDA_MPS_')}
@@ -36,7 +48,7 @@ def read_sessions(directories):
         layout = signature
         if layout['limits'] != LIMIT:
             raise ValueError('numerical limits changed')
-        batch = json.loads((directory/'runs.json').read_text())
+        batch = load_runs(directory)
         rounds = range(-meta['warmup'],meta['repeats'])
         if meta['warmup'] < 0 or meta['repeats'] < 1 or not meta['cases']:
             raise ValueError(f'{directory}: invalid run dimensions')
@@ -92,6 +104,21 @@ def interval(deltas, seed=91982, count=20000):
     return [pct[0],pct[-1]]
 
 
+def ratio_interval(blocks, seed=91982, count=20000):
+    """Ratio of paired arithmetic means, resampling intact MPS startups."""
+    if len(blocks)<2:
+        return None
+    totals = [(math.fsum(a for a,_ in values), math.fsum(b for _,b in values))
+              for values in blocks.values()]
+    rng = random.Random(seed)
+    estimates = []
+    for _ in range(count):
+        sample = rng.choices(totals,k=len(totals))
+        estimates.append(math.fsum(b for _,b in sample)/math.fsum(a for a,_ in sample))
+    pct = statistics.quantiles(estimates, n=40, method='inclusive')
+    return [pct[0],pct[-1]]
+
+
 def compare(rows,control,label,seed=91982):
     left = {r['pair']:r for r in rows if r['label']==control}
     right = {r['pair']:r for r in rows if r['label']==label}
@@ -120,8 +147,10 @@ def compare(rows,control,label,seed=91982):
     if result['control_failed'] or result['failed']:
         return result
     deltas = defaultdict(list)
+    pairs = defaultdict(list)
     for k,v in left.items():
         deltas[v['group']].append(right[k]['wall_s']-v['wall_s'])
+        pairs[v['group']].append((v['wall_s'],right[k]['wall_s']))
     for name,table in [('control',left),('trial',right)]:
         times = [r['wall_s'] for r in table.values()]
         if not all(math.isfinite(t) and t>0 for t in times):
@@ -135,6 +164,7 @@ def compare(rows,control,label,seed=91982):
     ci = interval(deltas,seed)
     diff = statistics.mean(x for block in deltas.values() for x in block)
     result.update(delta_s=diff,change_pct=100*diff/result['control_mean_s'],interval_s=ci,
+                  ratio=result['trial_mean_s']/result['control_mean_s'],interval_ratio=ratio_interval(pairs,seed),
                   slow=sum(right[k]['wall_s']/v['wall_s'] >= 1.3 for k,v in left.items()),
                   eligible=bool(n>=30 and ci and ci[1]<0))
     return result

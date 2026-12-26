@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Run one trusted command under its own MPS daemon on an idle, single-GPU host.
+set -euo pipefail
+if [[ -n $(nvidia-smi --query-compute-apps=pid --format=csv,noheader) ]]; then
+  echo "GPU already in use" >&2
+  exit 2
+fi
+out=$1
+shift
+mkdir -p "$out"
+base=$(mktemp -d /tmp/omx-v7-XXXXXXXX)
+export CUDA_MPS_PIPE_DIRECTORY="$base/pipe"
+export CUDA_MPS_LOG_DIRECTORY="$(realpath "$out")/$(basename "$base")"
+mkdir -p "$CUDA_MPS_PIPE_DIRECTORY" "$CUDA_MPS_LOG_DIRECTORY"
+export UCX_NET_DEVICES=lo OMP_NUM_THREADS=2 OMP_DYNAMIC=FALSE
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+ulimit -s 16384
+ulimit -c 0
+nvidia-cuda-mps-control -d
+finish() {
+  echo quit | nvidia-cuda-mps-control >"$CUDA_MPS_LOG_DIRECTORY/quit" 2>&1 || true
+  rm -rf -- "$base"
+}
+trap finish EXIT
+"$@"

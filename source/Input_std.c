@@ -1341,6 +1341,30 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     input_logical("scf.Adaptive.MagneticFixedRange",&exp->fixed_range,0);
     input_logical("scf.Adaptive.MagneticConstantMetric",&exp->constant_metric,0);
     input_logical("scf.Adaptive.ChargeScreening",&exp->charge_screening,0);
+    OpenMXAutoPathOptions *am=&exp->autopath;
+    char *switches[]={"off","shadow","on"};
+    int switch_ids[]={OPENMX_AUTOPATH_OFF,OPENMX_AUTOPATH_SHADOW,OPENMX_AUTOPATH_ON};
+    char *times[]={"all","none","first","later"};
+    int time_ids[]={OPENMX_WIDTH_ALL,OPENMX_WIDTH_NONE,OPENMX_WIDTH_FIRST,OPENMX_WIDTH_LATER};
+    input_string2int("scf.Adaptive.AutoPath",&am->mode,3,switches,switch_ids);
+    input_double("scf.Adaptive.AutoPath.S1",&am->s1,0.0);
+    input_double("scf.Adaptive.AutoPath.S2",&am->s2,0.0);
+    input_logical("scf.Adaptive.AutoPath.Single",&am->single,0);
+    input_string2int("scf.Adaptive.Width",&am->width,4,times,time_ids);
+    input_double("scf.Adaptive.MinGain",&am->gain,0.0);
+    input_logical("scf.Adaptive.Profile",&exp->profile,0);
+    input_logical("scf.Adaptive.VerifyUpdate",&exp->verify_update,0);
+    input_logical("scf.Adaptive.CountProducts",&exp->count_products,0);
+    input_int("scf.Adaptive.ExtraBands",&exp->extra_bands,0);
+    if (!openmx_scf_autopath_valid(am)) {
+      if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.AutoPath requires calibrated 0 < S1 < S2 < 1, "
+          "Width all and MinGain 0. Fixed controls require AutoPath off and 0 <= MinGain < 1.\n");
+      goto input_failed;
+    }
+    if (exp->extra_bands<0 || (exp->extra_bands && !exp->trace)) {
+      if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.ExtraBands must be nonnegative and requires Trace on.\n");
+      goto input_failed;
+    }
     input_logical("scf.Adaptive.OrbitalInterval",&exp->orbital_interval,0);
     if (exp->magnetic_prior!=1.0 && exp->magnetic_prior!=0.25) {
       if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.MagneticPrior requires 1 or 0.25.\n");
@@ -3747,6 +3771,8 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   input_logical("empty.occupation.flag",&empty_occupation_flag,0); /* default=off */
   
   input_logical("empty.states.flag",&empty_states_flag,0);
+  openmx_core_adaptive_scf(core)->experiment.non_fermi =
+    empty_occupation_flag || empty_states_flag;
   if (empty_occupation_flag && empty_states_flag) {
     if (myid==Host_ID) fprintf(stderr,"empty.occupation.flag and empty.states.flag are mutually exclusive.\n");
     goto input_failed;

@@ -82,11 +82,26 @@ void response()
   near(t[OPENMX_V2],1.25);
   old[1]=-50; compute();
   near(t[OPENMX_V2],320);
+  a.experiment.trace=1;
+  a.autopath.minimum_g2=four_pi;
+  h.plane_size=2;
+  h.plane_g2=h.normal_g2=four_pi;
+  compute();
+  near(t[OPENMX_V2],320);
+  for (int bin : {OPENMX_SECANT_LONG,OPENMX_SECANT_PLANE}) {
+    const int off=OPENMX_SECANT_BEGIN+bin*OPENMX_SECANT_STRIDE;
+    near(t[off+OPENMX_SECANT_XX],.25);
+    near(t[off+OPENMX_SECANT_MINUS_XR],13);
+    near(t[off+OPENMX_SECANT_PRIOR_XX],.5);
+    near(t[off+OPENMX_SECANT_RESIDUAL],5);
+  }
+  near(t[OPENMX_SECANT_BEGIN+int(OPENMX_SECANT_AXIS)*OPENMX_SECANT_STRIDE],0);
   openmx_scf_response_sums(&a,&h,0,1,left.data());
   openmx_scf_response_sums(&a,&h,1,3,right.data());
   for (int i=0; i<OPENMX_RESPONSE_SUMS; ++i) near(left[i]+right[i],t[i]);
   a.errors[1]=10; compute(); // noisy pair excluded
   near(t[OPENMX_V2],20);
+  near(t[OPENMX_SECANT_BEGIN+int(OPENMX_SECANT_XX)],0);
   weight[2]=0; compute(); near(t[OPENMX_BAD_RESPONSE],1);
   weight[2]=1; real[1]=nan_value; compute(); near(t[OPENMX_BAD_RESPONSE],1);
   const double x[]={5,0,0},y[]={0,5,0},z[]={0,0,10};
@@ -629,10 +644,11 @@ void inspection()
   near(post.charge_error,0,1.e-20);
   near(post.error,2*delta/3,1.e-20);
   require(post.retry,"missed common chemical potential on FP64 owner");
-  a.local[OPENMX_OA_LAST+OPENMX_OA_LE]=0;
-  a.local[OPENMX_OA_LAST+OPENMX_OA_TRACE]=0;
-  a.local[OPENMX_OA_LAST+OPENMX_OA_P2]=1.e-16;
-  a.local[OPENMX_OA_LAST+OPENMX_OA_PL]=0;
+  auto* last=a.local+OPENMX_OA_LAST;
+  last[OPENMX_OA_LE]=0;
+  last[OPENMX_OA_TRACE]=0;
+  last[OPENMX_OA_P2]=1.e-16;
+  last[OPENMX_OA_PL]=0;
   post=openmx_scf_inspect(&a,a.local);
   near(post.delta_mu,0);
   near(post.error,std::sqrt(2.e-16),1.e-20);

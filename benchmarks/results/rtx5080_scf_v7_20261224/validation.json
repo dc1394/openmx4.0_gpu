@@ -1,0 +1,844 @@
+[
+  {
+    "name": "Al108k2T900",
+    "goal": "speed",
+    "startups": 4,
+    "valid": true,
+    "sessions": [
+      {
+        "session": "V01-Al108k2T900",
+        "n": 1,
+        "control_s": [
+          60.24957916198764
+        ],
+        "candidate_s": [
+          45.66340051899897
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          32
+        ],
+        "candidate_steps": [
+          19
+        ],
+        "paths": [
+          "K0S"
+        ],
+        "delayed": 0,
+        "peak_MiB": 9324
+      },
+      {
+        "session": "V02-Al108k2T900",
+        "n": 1,
+        "control_s": [
+          60.61388665298
+        ],
+        "candidate_s": [
+          46.32306804601103
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          32
+        ],
+        "candidate_steps": [
+          19
+        ],
+        "paths": [
+          "K0S"
+        ],
+        "delayed": 0,
+        "peak_MiB": 9324
+      },
+      {
+        "session": "V03-Al108k2T900",
+        "n": 1,
+        "control_s": [
+          59.572763547010254
+        ],
+        "candidate_s": [
+          44.779627731011715
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          32
+        ],
+        "candidate_steps": [
+          19
+        ],
+        "paths": [
+          "K0S"
+        ],
+        "delayed": 0,
+        "peak_MiB": 9324
+      },
+      {
+        "session": "V04-Al108k2T900",
+        "n": 1,
+        "control_s": [
+          60.40003734099446
+        ],
+        "candidate_s": [
+          45.46700011898065
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          32
+        ],
+        "candidate_steps": [
+          19
+        ],
+        "paths": [
+          "K0S"
+        ],
+        "delayed": 0,
+        "peak_MiB": 9324
+      }
+    ],
+    "configuration": "a73d426fe9f7ab4c4db8be366fb23829138e1d12dd6b88c1412a274140eab8b8",
+    "control_median_s": 60.32480825149105,
+    "control_max_s": 60.61388665298,
+    "accepted_pairs": 4,
+    "pairs": 4,
+    "candidate_median_s": 45.56520031898981,
+    "candidate_max_s": 46.32306804601103,
+    "delayed": 0,
+    "peak_MiB": 9324,
+    "control_s": 60.20906667574309,
+    "candidate_s": 45.55827410375059,
+    "delta_s": -14.650792571992497,
+    "delta_percent": -24.333199932984478,
+    "test_mean_s": -14.650792571992497,
+    "relative_sd": 0.004635409607375395,
+    "test_relative_sd": 0.004635409607375395,
+    "delta_ci": [
+      -15.094892907102631,
+      -14.206692236882363
+    ],
+    "test_ci": [
+      -15.094892907102631,
+      -14.206692236882363
+    ],
+    "p": 1.9050466344716349e-06,
+    "planned": 4,
+    "complete": true,
+    "p_holm": 3.8100932689432697e-06,
+    "pass": true
+  },
+  {
+    "name": "DNA",
+    "goal": "noninferiority",
+    "startups": 28,
+    "valid": true,
+    "sessions": [
+      {
+        "session": "V01-DNA",
+        "n": 1,
+        "control_s": [
+          529.519557594962
+        ],
+        "candidate_s": [
+          532.4523009120021
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15782
+      },
+      {
+        "session": "V02-DNA",
+        "n": 1,
+        "control_s": [
+          523.176587094029
+        ],
+        "candidate_s": [
+          522.487087387999
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15785
+      },
+      {
+        "session": "V03-DNA",
+        "n": 1,
+        "control_s": [
+          527.8087021120009
+        ],
+        "candidate_s": [
+          528.3848394999513
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15781
+      },
+      {
+        "session": "V04-DNA",
+        "n": 1,
+        "control_s": [
+          529.5256100670085
+        ],
+        "candidate_s": [
+          528.7519904769724
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15785
+      },
+      {
+        "session": "V05-DNA",
+        "n": 1,
+        "control_s": [
+          527.7715810140362
+        ],
+        "candidate_s": [
+          528.9404282610049
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15813
+      },
+      {
+        "session": "V06-DNA",
+        "n": 1,
+        "control_s": [
+          527.8129225160228
+        ],
+        "candidate_s": [
+          527.9359163040062
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15787
+      },
+      {
+        "session": "V07-DNA",
+        "n": 1,
+        "control_s": [
+          527.69826551195
+        ],
+        "candidate_s": [
+          528.0189992630039
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15788
+      },
+      {
+        "session": "V08-DNA",
+        "n": 1,
+        "control_s": [
+          528.751981407986
+        ],
+        "candidate_s": [
+          528.0811665029614
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15788
+      },
+      {
+        "session": "V09-DNA",
+        "n": 1,
+        "control_s": [
+          525.6105134440004
+        ],
+        "candidate_s": [
+          527.5694235769915
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15819
+      },
+      {
+        "session": "V10-DNA",
+        "n": 1,
+        "control_s": [
+          527.8846333330148
+        ],
+        "candidate_s": [
+          528.6369024230517
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15788
+      },
+      {
+        "session": "V11-DNA",
+        "n": 1,
+        "control_s": [
+          528.5776046949904
+        ],
+        "candidate_s": [
+          528.1358267479809
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15819
+      },
+      {
+        "session": "V12-DNA",
+        "n": 1,
+        "control_s": [
+          525.0971388409962
+        ],
+        "candidate_s": [
+          531.438529231993
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15789
+      },
+      {
+        "session": "V13-DNA",
+        "n": 1,
+        "control_s": [
+          534.7859590519802
+        ],
+        "candidate_s": [
+          532.3844912729692
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15813
+      },
+      {
+        "session": "V14-DNA",
+        "n": 1,
+        "control_s": [
+          532.8248647149885
+        ],
+        "candidate_s": [
+          533.7145462740446
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15811
+      },
+      {
+        "session": "V15-DNA",
+        "n": 1,
+        "control_s": [
+          532.4599158909987
+        ],
+        "candidate_s": [
+          532.6442679220345
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15807
+      },
+      {
+        "session": "V16-DNA",
+        "n": 1,
+        "control_s": [
+          531.7661706169602
+        ],
+        "candidate_s": [
+          531.5667253689608
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15808
+      },
+      {
+        "session": "V17-DNA",
+        "n": 1,
+        "control_s": [
+          530.563169082976
+        ],
+        "candidate_s": [
+          533.2027688780217
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15808
+      },
+      {
+        "session": "V18-DNA",
+        "n": 1,
+        "control_s": [
+          531.8432399799349
+        ],
+        "candidate_s": [
+          532.1689881948987
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15805
+      },
+      {
+        "session": "V19-DNA",
+        "n": 1,
+        "control_s": [
+          530.0778628310654
+        ],
+        "candidate_s": [
+          535.1596248591086
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15805
+      },
+      {
+        "session": "V20-DNA",
+        "n": 1,
+        "control_s": [
+          529.6050784459803
+        ],
+        "candidate_s": [
+          532.2968955580145
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15811
+      },
+      {
+        "session": "V21-DNA",
+        "n": 1,
+        "control_s": [
+          530.1035835009534
+        ],
+        "candidate_s": [
+          531.1304556359537
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15807
+      },
+      {
+        "session": "V22-DNA",
+        "n": 1,
+        "control_s": [
+          532.9645708900644
+        ],
+        "candidate_s": [
+          529.5851923170267
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15807
+      },
+      {
+        "session": "V23-DNA",
+        "n": 1,
+        "control_s": [
+          521.7450161229353
+        ],
+        "candidate_s": [
+          525.6019913599594
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15772
+      },
+      {
+        "session": "V24-DNA",
+        "n": 1,
+        "control_s": [
+          531.6353698179591
+        ],
+        "candidate_s": [
+          531.2987317099469
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15810
+      },
+      {
+        "session": "V25-DNA",
+        "n": 1,
+        "control_s": [
+          531.5340977610322
+        ],
+        "candidate_s": [
+          534.4763264660724
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15814
+      },
+      {
+        "session": "V26-DNA",
+        "n": 1,
+        "control_s": [
+          529.4699988669017
+        ],
+        "candidate_s": [
+          532.8948263470083
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15810
+      },
+      {
+        "session": "V27-DNA",
+        "n": 1,
+        "control_s": [
+          529.3525391180301
+        ],
+        "candidate_s": [
+          529.836605305085
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15808
+      },
+      {
+        "session": "V28-DNA",
+        "n": 1,
+        "control_s": [
+          530.6008076120634
+        ],
+        "candidate_s": [
+          531.4095191860106
+        ],
+        "accepted": 1,
+        "control_ok": 1,
+        "candidate_ok": 1,
+        "control_steps": [
+          52
+        ],
+        "candidate_steps": [
+          52
+        ],
+        "paths": [
+          "A"
+        ],
+        "delayed": 0,
+        "peak_MiB": 15812
+      }
+    ],
+    "configuration": "b646ef71040849f2fba928284c53d68e369c8b59053db82d96dd1232a7aa0274",
+    "control_median_s": 529.5225838309852,
+    "control_max_s": 534.7859590519802,
+    "accepted_pairs": 28,
+    "pairs": 28,
+    "candidate_median_s": 531.2145936729503,
+    "candidate_max_s": 535.1596248591086,
+    "delayed": 0,
+    "peak_MiB": 15819,
+    "control_s": 529.3059764977079,
+    "candidate_s": 530.3644774015369,
+    "delta_s": 1.058500903829034,
+    "delta_percent": 0.1999790198540518,
+    "test_mean_s": -1.5880289786594557,
+    "relative_sd": 0.003997759192115293,
+    "test_relative_sd": 0.004008974446043612,
+    "delta_ci": [
+      0.23798708955089398,
+      1.8790147181071741
+    ],
+    "test_ci": [
+      -2.410844650137242,
+      -0.7652133071816694
+    ],
+    "p": 0.000491896536597935,
+    "planned": 43,
+    "complete": false,
+    "p_holm": 1.0,
+    "pass": false
+  }
+]

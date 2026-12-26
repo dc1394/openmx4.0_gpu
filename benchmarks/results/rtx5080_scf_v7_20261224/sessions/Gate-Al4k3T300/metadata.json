@@ -1,0 +1,94 @@
+{
+  "input": "Al4k3T300.dat",
+  "sha256": "01bf7b97b0bec3ba51dec738aaa4f954283a113138d87118e80e8a38bf11d86d",
+  "baseline": "079739bbf90af1a55c51ef6293993167176d116616ac0137504b0a82317337fc",
+  "baseline_libraries": {
+    "libopenmx_core.so": "721fceb6ccf56e7709f0c6937f63b4a4bc10d93659f8a34c2985dfacec24df70",
+    "libopenmx_host_simd.so": "1ffe110c1bd9dbb83635c34fb6aa8fe87b0fcc5f0b681db7d5cc4e7a61cf8e7b"
+  },
+  "candidate_libraries": {
+    "libopenmx_core.so": "721fceb6ccf56e7709f0c6937f63b4a4bc10d93659f8a34c2985dfacec24df70",
+    "libopenmx_host_simd.so": "1ffe110c1bd9dbb83635c34fb6aa8fe87b0fcc5f0b681db7d5cc4e7a61cf8e7b"
+  },
+  "candidate": "079739bbf90af1a55c51ef6293993167176d116616ac0137504b0a82317337fc",
+  "calibration": null,
+  "cases": [
+    "A5"
+  ],
+  "first_round_extra": [],
+  "ranks": 4,
+  "threads": 2,
+  "command": [
+    "tools/benchmark_scf_v3.py",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/inputs/Al4k3T300.dat",
+    "--baseline",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/path4/openmx",
+    "--candidate",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/path4/openmx",
+    "--ranks",
+    "4",
+    "--threads",
+    "2",
+    "--output",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/runs/Gate-Al4k3T300",
+    "--rank-prefix",
+    "bash /home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bind 4",
+    "--timeout",
+    "3300",
+    "--seed",
+    "24120445",
+    "--warmup",
+    "0",
+    "--repeats",
+    "1",
+    "--single-reference",
+    "--force-small",
+    "--count-products",
+    "--trace",
+    "--verify-update",
+    "--cases",
+    "A5"
+  ],
+  "settings": {
+    "A5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "fp64": ""
+  },
+  "verify_update": true,
+  "reference": "fp64",
+  "single_reference": true,
+  "trace": true,
+  "profile": false,
+  "seed": 24120445,
+  "warmup": 0,
+  "repeats": 1,
+  "limits": {
+    "energy_per_atom": 1e-06,
+    "force": 1e-05,
+    "potential": 1e-06,
+    "stress": 1e-06,
+    "electrons": 1e-05,
+    "local_spin": 0.0001,
+    "total_spin": 0.0001,
+    "site_occupation": 0.0001,
+    "occupation_eigenvalue": 0.0002
+  },
+  "environment": {
+    "UCX_NET_DEVICES": "lo",
+    "CUDA_MPS_PIPE_DIRECTORY": "/tmp/omx-v7-jth6lOvF/pipe",
+    "OMP_DYNAMIC": "FALSE",
+    "CUDA_MPS_LOG_DIRECTORY": "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/logs/omx-v7-jth6lOvF",
+    "OMP_NUM_THREADS": "2",
+    "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+    "OPENMX_BAND_NONCOL_GPU_SWITCH_NUM": "1"
+  },
+  "input_overrides": {},
+  "case_environment": {
+    "A5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "fp64": {
+      "OPENMX_EIGEN_REFINE": "0",
+      "OPENMX_CUSOLVER_EMULATION": "0"
+    }
+  }
+}

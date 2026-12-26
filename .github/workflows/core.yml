@@ -216,7 +216,7 @@ jobs:
       - name: Build the full CPU application without a GPU SDK
         run: |
           cmake -S . -B build/cpu -DOPENMX_GPU_BACKEND=CPU -DOPENMX_CPU_COMPILER=${{ matrix.compiler }} -DOPENMX_CPU_MPI=OPENMPI -DOPENMX_CPU_LINALG=OPENBLAS -DOPENMX_BUILD_API=ON -DOPENMX_COPY_TO_WORK=OFF -DOPENMX_BUILD_JOBS=2
-          cmake --build build/cpu --target openmx openmx_api_smoke openmx_api_f08 openmx_host_overlap_mpi openmx_cpu_numerics openmx_grid_assembly_tests openmx_grid_hamiltonian_tests openmx_host_simd_boundary_tests openmx_chemical_tests openmx_electronic_matrix_tests openmx_dc_spinor_tests openmx_test_dc_spinor_cuda --parallel 2
+          cmake --build build/cpu --target openmx openmx_api_smoke openmx_api_f08 openmx_host_overlap_mpi openmx_autopath_mpi openmx_cpu_numerics openmx_grid_assembly_tests openmx_grid_hamiltonian_tests openmx_host_simd_boundary_tests openmx_chemical_tests openmx_electronic_matrix_tests openmx_dc_spinor_tests openmx_test_dc_spinor_cuda --parallel 2
       - name: Check CPU kernels and accelerator boundaries
         run: ctest --test-dir build/cpu -R '^(core-(grid-assembly|host-simd-boundary|dc-spinor)|dc-spinor-device-layout|dclno-residue-pool|build-backend-isolation|cmake-driver|cuda-stack-build-recovery|cpu-build-accelerator-boundary|cpu-api-|cpu-numerical-toolchain|environment-registry)' --output-on-failure
       - name: Check timing and numerical regression gates
@@ -226,7 +226,9 @@ jobs:
       - name: Check H2O energies, forces and noncollinear temperature control
         run: python3 tests/run_scf_water.py build/cpu/openmx --ranks 2 --check-invalid --check-temperature
       - name: Check periodic adaptive mixing and the CPU refinement policy
-        run: python3 tests/run_scf_adaptive.py build/cpu/openmx --ranks 2
+        run: |
+          ctest --test-dir build/cpu -R '^cpu-scf-autopath-mpi$' --no-tests=error --output-on-failure
+          python3 tests/run_scf_adaptive.py build/cpu/openmx --ranks 2
       - name: Check collective unfolding errors and a single k point
         run: python3 tests/run_unfolding_inputs.py build/cpu/openmx
       - name: Compare spin-spiral energies and forces with three MPI ranks without atoms

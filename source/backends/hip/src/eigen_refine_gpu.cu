@@ -1560,6 +1560,8 @@ additional_correction:
     st->basis_valid = 1;
     st->basis_n = n;
 
+    report->products = products;
+    report->corrections = it;
     report->columns = kc;
     report->max_r = max_r;
     report->max_s = max_s;

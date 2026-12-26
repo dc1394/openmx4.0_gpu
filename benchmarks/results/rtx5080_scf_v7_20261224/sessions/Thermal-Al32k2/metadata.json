@@ -1,0 +1,134 @@
+{
+  "input": "Al32k2.dat",
+  "sha256": "e243a51a50cc1c7d65418d3fb6a26bd2c9af63df6ac4f30d65d588215b0ce3ab",
+  "baseline": "1c45ff6809491e95c54a3ad3492059eb0899f92bfc98bda30a67ae7596169bf0",
+  "candidate": "1c45ff6809491e95c54a3ad3492059eb0899f92bfc98bda30a67ae7596169bf0",
+  "calibration": null,
+  "cases": [
+    "A5",
+    "A7",
+    "B5",
+    "K0S-5",
+    "N0",
+    "NS",
+    "First",
+    "Later",
+    "Gain5"
+  ],
+  "first_round_extra": [],
+  "ranks": 4,
+  "threads": 2,
+  "command": [
+    "tools/benchmark_scf_v3.py",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/inputs/Al32k2.dat",
+    "--baseline",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/path1/openmx",
+    "--candidate",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/path1/openmx",
+    "--ranks",
+    "4",
+    "--threads",
+    "2",
+    "--output",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/runs/Thermal-Al32k2",
+    "--rank-prefix",
+    "bash /home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bind 4",
+    "--timeout",
+    "3300",
+    "--seed",
+    "24120302",
+    "--warmup",
+    "0",
+    "--repeats",
+    "1",
+    "--single-reference",
+    "--force-small",
+    "--count-products",
+    "--trace",
+    "--verify-update",
+    "--cases",
+    "A5",
+    "A7",
+    "B5",
+    "K0S-5",
+    "N0",
+    "NS",
+    "First",
+    "Later",
+    "Gain5"
+  ],
+  "settings": {
+    "A5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "A7": "scf.Adaptive.OASelection legacy\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "B5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "K0S-5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.ChargeScreening on\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "N0": "scf.Adaptive.OASelection legacy\nscf.Adaptive.Width none\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "NS": "scf.Adaptive.OASelection legacy\nscf.Adaptive.ChargeScreening on\nscf.Adaptive.Width none\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "First": "scf.Adaptive.OASelection legacy\nscf.Adaptive.Width first\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "Later": "scf.Adaptive.OASelection legacy\nscf.Adaptive.Width later\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "Gain5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.MinGain 0.05\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "fp64": ""
+  },
+  "verify_update": true,
+  "reference": "fp64",
+  "single_reference": true,
+  "trace": true,
+  "profile": false,
+  "seed": 24120302,
+  "warmup": 0,
+  "repeats": 1,
+  "limits": {
+    "energy_per_atom": 1e-06,
+    "force": 1e-05,
+    "potential": 1e-06,
+    "stress": 1e-06,
+    "electrons": 1e-05,
+    "local_spin": 0.0001,
+    "total_spin": 0.0001,
+    "site_occupation": 0.0001,
+    "occupation_eigenvalue": 0.0002
+  },
+  "environment": {
+    "UCX_NET_DEVICES": "lo",
+    "CUDA_MPS_PIPE_DIRECTORY": "/tmp/omx-v7-Szca7mtv/pipe",
+    "OMP_DYNAMIC": "FALSE",
+    "CUDA_MPS_LOG_DIRECTORY": "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/logs/omx-v7-Szca7mtv",
+    "OMP_NUM_THREADS": "2",
+    "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+    "OPENMX_BAND_NONCOL_GPU_SWITCH_NUM": "1"
+  },
+  "input_overrides": {},
+  "case_environment": {
+    "A5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "A7": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "7"
+    },
+    "B5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "K0S-5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "N0": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "NS": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "First": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "Later": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "Gain5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "fp64": {
+      "OPENMX_EIGEN_REFINE": "0",
+      "OPENMX_CUSOLVER_EMULATION": "0"
+    }
+  }
+}

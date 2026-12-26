@@ -27,7 +27,9 @@ def check_pre_solve(opts, parent, method, case):
     data = 'DATA.PATH ../DFT_DATA19\n' + (ROOT / f'benchmarks/inputs/adaptive/{case}.dat').read_text()
     ref = launch(opts, parent / f'{case}-baseline', 'baseline', data)
     directory = parent / f'{case}-sequential'
-    row = launch(opts, directory, 'sequential', data)
+    row = launch(opts, directory, 'sequential', data+'\nscf.Adaptive.AutoPath on\nscf.Adaptive.AutoPath.S1 0.1\nscf.Adaptive.AutoPath.S2 0.8\n')
+    if 'AutoPath on disabled' not in (directory/'log').read_text():
+        raise ValueError(f'{case} did not reject an unsupported automatic width request')
     delta = differences(row, ref)
     if (not ref['converged'] or not row['converged'] or row['active'] != 'mixing' or
             not row['changed'] or row['solves'] or
@@ -37,6 +39,47 @@ def check_pre_solve(opts, parent, method, case):
         raise ValueError('missing DFT+U occupations')
     check_schedule(directory, row, method)
     print(case, row['steps'], 'SCF iterations, maximum force difference', delta['force'])
+
+
+def check_autopath(opts, parent):
+    data = 'DATA.PATH ../DFT_DATA19\n' + (ROOT / 'benchmarks/inputs/adaptive/Si8k3.dat').read_text()
+    data += '\nscf.Adaptive.VerifyUpdate on\n'
+    config='\nscf.Adaptive.AutoPath.S1 0.99\nscf.Adaptive.AutoPath.S2 0.999\n'
+    def evaluate(name,mode,text):
+        directory=parent/('path-'+name)
+        row=launch(opts,directory,mode,text)
+        log=(directory/'log').read_text()
+        fingerprints=re.findall(r'<scf_verify> step=(\d+) history=(\d+) density=(\w+)',log)
+        if not fingerprints or not row['converged']:
+            raise ValueError(f'{name}: missing diagnostic or unconverged')
+        return row,log,fingerprints
+
+    ref,_,normal=evaluate('A','off',data)
+    n0,_,checked=evaluate('N0','mixing',data+'scf.Adaptive.Width none\n')
+    if n0['changed'] or not n0['pulay'] or checked!=normal:
+        raise ValueError('N0 must estimate but must preserve all nominal updates')
+    for mode in ('off','shadow','on'):
+        text=data+config+'scf.Adaptive.Trace on\nscf.Adaptive.ChargeScreening on\n'
+        row,log,updates=evaluate(mode,'mixing',text+f'scf.Adaptive.AutoPath {mode}\n')
+        events=[dict(re.findall(r'(\w+)=(\S+)',s)) for s in re.findall(r'<scf_trace> (autopath=[^\n]+)',log)]
+        if not events or any(int(e['mode'])!=('off','shadow','on').index(mode)
+                or e['fit']!=e['response_sums'] or (mode!='on' and e['fit']!='1') for e in events):
+            raise ValueError(f'{mode}: inconsistent AutoPath schedule')
+        if mode=='off':
+            original=updates
+        elif mode=='shadow' and updates!=original:
+            raise ValueError('shadow changed the trajectory')
+        elif mode=='on' and (updates!=normal or any(e['fit']!='0' or float(e['screen2']) for e in events)):
+            raise ValueError('locked A must preserve all nominal updates and omit the response')
+        delta=differences(row,ref)
+        if any(v is not None and v>LIMIT[k] for k,v in delta.items()):
+            raise ValueError(f'{mode}: physical mismatch {delta}')
+        print('Si8', mode, row['steps'], 'SCF iterations, skipped fits', sum(e['fit']=='0' for e in events))
+
+    alt=re.sub(r'(?im)^scf\.Mixing\.EveryPulay\s+1[ \t]*$', 'scf.Mixing.EveryPulay 2',data)
+    _,log,_=evaluate('alternate','mixing',alt+config+'scf.Adaptive.AutoPath on\n')
+    if 'requires scf.Mixing.EveryPulay 1' not in log or 'path_step=' in log:
+        raise ValueError('nonconsecutive Pulay must disable automatic selection')
 
 
 def main():
@@ -52,8 +95,10 @@ def main():
         parent = Path(temp)
         (parent / 'DFT_DATA19').symlink_to(ROOT / 'DFT_DATA19', target_is_directory=True)
         ref = launch(opts, parent / 'baseline', 'baseline', data)
-        if (not ref['converged'] or abs(ref['energy'] + 9.357597269606) > 1e-7 or
-                abs(ref['force'][0] + 0.001500394884) > 1e-7 or ref['pulay']):
+        # Native CPU result from main 4bcc6dbf, with upstream atomic
+        # Hartree integration limits. Compare the total energy directly.
+        if (not ref['converged'] or abs(ref['energy'] + 9.357598726660) > 1e-7 or
+                abs(ref['force'][0] + 0.001500393852) > 1e-7 or ref['pulay']):
             raise ValueError('unexpected Al reference state')
         for mode, active in [('diagnostic', 'diagnostic'), ('sequential', 'mixing'), ('oa', 'off')]:
             directory = parent / mode
@@ -72,6 +117,7 @@ def main():
             print(mode, row['steps'], 'SCF iterations, maximum force difference', delta['force'])
         check_pre_solve(opts, parent, 'V', 'Al4v3slab')
         check_pre_solve(opts, parent, 'H', 'Fe2h5U')
+        check_autopath(opts, parent)
 
 
 if __name__ == '__main__':

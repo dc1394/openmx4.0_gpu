@@ -158,9 +158,20 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
   size_Kerker_weight = My_NumGridB_CB;
   Kerker_weight = OpenMX_Solver_OverwriteReal(scratch,"rhok-DIIS_Mixing_Rhok_Normal-Kerker_weight",My_NumGridB_CB);
-  const int predict=state->adaptive->mode && SCF_iter>=3 && mix->pulay_interval>0 &&
-                    SCF_iter%mix->pulay_interval==0;
-  double *response_g2=predict ? OpenMX_Solver_OverwriteReal(scratch,"adaptive-g2",My_NumGridB_CB) : NULL;
+  int predict=state->adaptive->mode && SCF_iter>=3 && mix->pulay_interval>0 &&
+              SCF_iter%mix->pulay_interval==0;
+#ifdef OPENMX_TEST_SCF_WIDTH
+  if (scf_width_bypass(state->adaptive->step)) predict=0;
+#endif
+  const int profile=state->adaptive->experiment.profile;
+  const double allocation_start=profile ? MPI_Wtime() : 0;
+  const int find_min=predict && (state->adaptive->autopath.mode || state->adaptive->experiment.trace) &&
+      OpenMX_AutoPathNewGrid(state->adaptive,Ngrid1,Ngrid2,Ngrid3,rtv);
+  const int need_g2=predict && OpenMX_AutoPathNeedsGrid(&state->adaptive->autopath);
+  double *response_g2=need_g2 ? OpenMX_Solver_OverwriteReal(scratch,"adaptive-g2",My_NumGridB_CB) : NULL;
+  const double kerker_start=profile ? MPI_Wtime() : 0;
+  if (profile) state->adaptive->autopath.seconds[OPENMX_AUTOPATH_ALLOC]+=kerker_start-allocation_start;
+  double local_min=INFINITY;
 
   /***********************************
             set Kerker_weight 
@@ -199,9 +210,13 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
     else                          weight = (G2 + G02)/(G2 + G02p);
 
     if (response_g2) response_g2[k]=G2;
+    if (find_min && (k1 || k2 || k3))
+      local_min=G2>0 && isfinite(G2) ? fmin(local_min,G2) : -1;
     Kerker_weight[k] = sqrt(weight);
 
   } /* k */
+  if (profile) state->adaptive->autopath.seconds[OPENMX_AUTOPATH_KERKER]+=MPI_Wtime()-kerker_start;
+  if (find_min) OpenMX_AutoPathGridMinimum(state->adaptive,local_min,mpi_comm_level1);
 
   if (measure_time==1){ 
     dtime(&Etime1);
@@ -298,6 +313,10 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
     if (measure_time==1) dtime(&Stime1);
 
     int fast_gram=Mix_Fast_Enabled();
+#ifdef OPENMX_TEST_SCF_WIDTH
+    /* Rebuild from the actual rows on both sides of a recorded split. */
+    if (scf_width_marked(state->adaptive->step)) fast_gram=0;
+#endif
 #ifdef OPENMX_TEST_SCF_CHECKPOINT
     /* Invalidate the prefix cache on both the capture and the replays. */
     if (state->adaptive->step==OPENMX_TEST_SCF_CHECKPOINT+1) fast_gram=0;
@@ -432,7 +451,7 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
       if (predict)
         coef_OptRho=OpenMX_AdaptivePulay(state->adaptive,SCF_iter,&grid->density,
             &Re_OptRhok,&Im_OptRhok,response_g2,Kerker_weight,(double)Ngrid1*Ngrid2*Ngrid3,
-            G0*G0,rtv,1.0<state->history->norm[0],NumMix,alden+1,&IA,mix->kerker_factor,
+            G0*G0,rtv,state->history->norm[0],NumMix,alden+1,&IA,mix->kerker_factor,
             coef_OptRho,&widths,GNs,(size_t)Ngrid1*Ngrid2,fmin(G12,G22),G32,mpi_comm_level1);
       if (state->adaptive->experiment.trace && state->adaptive->step && myid==Host_ID) {
         const int now=state->adaptive->step;
@@ -532,6 +551,35 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
       } /* spin */
     } /* else */
 
+    if (state->adaptive->experiment.verify_update && state->adaptive->step) {
+      /* Diagnostic fingerprint of the actual post-safeguard density.
+         Compare only runs with identical rank layouts. No grid gather. */
+      unsigned long long hash=14695981039346656037ULL ^ (unsigned long long)myid, combined;
+      double local[2]={0}, sums[2];
+      for (spin=0; spin<spinmax && My_NumGridB_CB; ++spin) {
+        const double *real=openmx_mix_row(re,0,spin), *imag=openmx_mix_row(im,0,spin);
+        const double *old_re=openmx_mix_row(re,1,spin), *old_im=openmx_mix_row(im,1,spin);
+        for (k=0; k<My_NumGridB_CB; ++k) {
+          const double dr=real[k]-old_re[k], di=imag[k]-old_im[k];
+          local[0]+=real[k]*real[k]+imag[k]*imag[k];
+          local[1]+=dr*dr+di*di;
+          unsigned long long x=0, y=0;
+          memcpy(&x,real+k,sizeof(double));
+          memcpy(&y,imag+k,sizeof(double));
+          hash=(hash^x)*1099511628211ULL;
+          hash=(hash^y)*1099511628211ULL;
+        }
+      }
+      MPI_Reduce(&hash,&combined,1,MPI_UNSIGNED_LONG_LONG,MPI_BXOR,Host_ID,mpi_comm_level1);
+      MPI_Reduce(local,sums,2,MPI_DOUBLE,MPI_SUM,Host_ID,mpi_comm_level1);
+      if (myid==Host_ID) {
+        /* Parseval for OpenMX's unnormalised Fourier coefficients.
+           Distinguish roundoff between GPU runs from a changed update. */
+        const double n=(double)Ngrid1*Ngrid2*Ngrid3;
+        printf("<scf_verify> step=%d history=%d density=%016llx mixed_rms=%.17g change_rms=%.17g\n",
+               state->adaptive->step,SCF_iter,combined,sqrt(sums[0])/n,sqrt(sums[1])/n);
+      }
+    }
     openmx_core_shift_reciprocal_history(&grid->density,Mix_Fast_Enabled());
 
   } /* else */

@@ -1,0 +1,116 @@
+session,job,phase,accepted,mode,initial,final,selected,retired,first_fit,fits,skipped,votes,grid_minima,vetoes,screen_steps,changes,steps,wall_s,decision,lock,observations,reasons,S_lock,rho_lock
+Auto-Al108k2,000-Auto5,timed,True,on,K0S,K0S,7,0,7,14,2,16,1,0,14,7 8 9,20,46.63766252703499,,,,,,
+Auto-Al108k2,000-Auto5P,profile,True,on,K0S,K0S,7,0,7,14,2,16,1,0,14,7 8 9,20,46.73646488902159,,,,,,
+Auto-Al108k2,001-Auto5,timed,True,on,K0S,K0S,7,0,7,14,2,16,1,0,14,7 8 9,20,46.348617705050856,,,,,,
+Auto-Al108k2T900,000-Auto5L9,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,45.62253352900734,,,,,,
+Auto-Al108k2T900,000-Auto5,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,45.69373000500491,,,,,,
+Auto-Al108k2T900,000-Single5,timed,True,on,K0S,K0S,6,0,6,13,1,14,1,0,13,6 7,18,44.77236812497722,,,,,,
+Auto-Al108k2T900,001-Auto5,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,46.50696037604939,,,,,,
+Auto-Al108k2T900,001-Single5,timed,True,on,K0S,K0S,6,0,6,13,1,14,1,0,13,6 7,18,44.59664292598609,,,,,,
+Auto-Al108k2T900,001-Auto5L9,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,46.449006039998494,,,,,,
+Auto-Al32k2,000-Auto5,timed,True,on,timeout,A,8,0,,0,26,26,1,0,0,,30,18.65036167600192,,,,,,
+Auto-Al32k2,001-Auto5,timed,True,on,timeout,A,8,0,,0,26,26,1,0,0,,30,18.650109938986134,,,,,,
+Auto-Al32k2T300,000-Auto5,timed,True,on,timeout,A,8,0,,0,40,40,1,0,0,,44,21.150883369031362,,,,,,
+Auto-Al32k2T300,000-Auto5L9,timed,True,on,timeout,A,8,0,,0,23,23,1,0,0,,27,17.611136835999787,,,,,,
+Auto-Al32k2T300,000-Single5,timed,True,on,timeout,A,8,0,,0,40,40,1,0,0,,44,21.111380574002396,,,,,,
+Auto-Al32k2T300,001-Auto5,timed,True,on,timeout,A,8,0,,0,40,40,1,0,0,,44,21.043746793991886,,,,,,
+Auto-Al32k2T300,001-Auto5L9,timed,True,on,timeout,A,8,0,,0,24,24,1,0,0,,28,17.817964822985232,,,,,,
+Auto-Al32k2T300,001-Single5,timed,True,on,timeout,A,8,0,,0,40,40,1,0,0,,44,21.061490536027122,,,,,,
+Auto-Al4k3cold,000-Auto5,timed,True,on,timeout,A,8,0,,0,13,13,1,0,0,,17,5.172205042967107,,,,,,
+Auto-Al4k3cold,001-Auto5,timed,True,on,timeout,A,8,0,,0,13,13,1,0,0,,17,5.191778110980522,,,,,,
+Auto-Al8k3,000-Auto5,timed,True,on,timeout,A,8,0,,0,12,12,1,0,0,,16,6.795435342006385,,,,,,
+Auto-Al8k3,001-Auto5,timed,True,on,timeout,A,8,0,,0,12,12,1,0,0,,16,6.844562629994471,,,,,,
+Auto-Cu4k5,000-Auto5,timed,True,on,A,A,7,0,,0,17,17,1,0,0,,21,9.472379239974543,,,,,,
+Auto-Cu4k5,001-Auto5,timed,True,on,A,A,7,0,,0,17,17,1,0,0,,21,9.493798921990674,,,,,,
+Auto-Si64k2,000-Auto5P,profile,True,on,A,A,8,0,,0,25,25,1,0,0,,29,28.19039843598148,,,,,,
+Auto-Si64k2,000-Auto5,timed,True,on,A,A,8,0,,0,25,25,1,0,0,,29,28.133937725040596,,,,,,
+Auto-Si64k2,001-Auto5,timed,True,on,A,A,8,0,,0,25,25,1,0,0,,29,28.32778510899516,,,,,,
+Cost-DNA,000-Auto5P,profile,True,on,A,A,26,0,,0,30,30,1,0,0,,52,532.4811759460135,,,,,,
+Cost-DNA,000-Auto5V,trace,True,on,A,A,26,0,,0,30,30,1,0,0,,52,532.2580868480145,A,26,3,first pending selected,5.843094365222769e-09,2.3044244570256715e-05
+Hold-C64k2T450,000-Auto5V,trace,True,on,timeout,A,9,0,,0,19,19,1,0,0,,23,48.164022571989335,A,9,4,temperature temperature temperature timeout,2.2301073980730457e-23,-1.0
+Hold-C64k2T450,000-Auto5,timed,True,on,timeout,A,9,0,,0,19,19,1,0,0,,23,48.199599238985684,,,,,,
+Hold-C64k2T450,001-Auto5,timed,True,on,timeout,A,9,0,,0,19,19,1,0,0,,23,48.26953788404353,,,,,,
+Hold-Cu64k2T450,000-Auto5,timed,True,on,K0S,K0S,7,0,7,29,2,31,1,0,29,7 8 9 10 11 12,35,32.93376944999909,,,,,,
+Hold-Cu64k2T450,000-Auto5V,trace,True,on,K0S,K0S,7,0,7,29,2,31,1,0,29,7 8 9 10 11 12,35,32.91732052800944,K0S,7,3,first pending selected,0.9423812529804483,1.0750742597281275
+Hold-Cu64k2T450,001-Auto5,timed,True,on,K0S,K0S,7,0,7,29,2,31,1,0,29,7 8 9 10 11 12,35,33.08031897403998,,,,,,
+P01-Al108k2T900,000-Auto5L9,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,45.69519677199423,,,,,,
+P01-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,532.0112936309888,,,,,,
+P02-Al108k2T900,000-Auto5L9,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,45.739669786999,,,,,,
+P02-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,532.7877934650169,,,,,,
+P03-Al108k2T900,000-Auto5L9,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,45.96008301200345,,,,,,
+P03-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,528.8375167539925,,,,,,
+Path-Al108k2,000-Single5,trace,True,on,K0S,K0S,6,0,6,14,1,15,1,0,14,6 7,19,45.212926072010305,K0S,6,2,first selected,0.9520668718656384,1.1811035608681137
+Path-Al108k2,000-Dry5,trace,True,on,K0,K0,7,0,7,31,2,33,1,0,0,7 8 9 11 12 14 16,37,62.477127371006645,K0,7,3,first pending selected,0.9520704413620077,1.1810892725070175
+Path-Al108k2,000-Auto5,trace,True,on,K0S,K0S,7,0,7,14,2,16,1,0,14,7 8 9,20,46.38305690797279,K0S,7,3,first pending selected,0.9520704413619304,1.1810892725061615
+Path-Al108k2,000-Shadow5,trace,True,shadow,K0S,K0S,7,0,5,13,0,13,1,0,13,5 6 7,17,43.25988057401264,K0S,7,3,first pending selected,0.952072967896596,1.1811425724104085
+Path-Al108k2T300,000-Single5,trace,True,on,K0S,K0S,6,0,6,16,1,17,1,0,16,6 7 8,21,47.339339131023735,K0S,6,2,first selected,0.9733849020582024,1.34701653356057
+Path-Al108k2T300,000-Shadow5,trace,True,shadow,K0S,K0S,7,0,5,15,0,15,1,0,15,5 6 7,19,45.27008758997545,K0S,7,3,first pending selected,0.9733985405476769,1.3468848353897318
+Path-Al108k2T300,000-Auto5,trace,True,on,K0S,K0S,7,0,7,16,2,18,1,0,16,7 8 9,22,48.97283232398331,K0S,7,3,first pending selected,0.9733823766454012,1.3463438695159795
+Path-Al108k2T900,000-Auto5,trace,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,45.45663557900116,K0S,7,3,first pending selected,0.9418305831862268,1.125661550956447
+Path-Al108k2T900,000-Shadow5,trace,True,shadow,K0S,K0S,7,0,5,13,0,13,1,0,13,5 6,17,43.23007375898305,K0S,7,3,first pending selected,0.941831458878388,1.1256776352459985
+Path-Al108k2T900,000-Single5,trace,True,on,K0S,K0S,6,0,6,13,1,14,1,0,13,6 7,18,44.46434715000214,K0S,6,2,first selected,0.9418317458015045,1.1257145843024148
+Path-Al108k2T900,000-Dry5,trace,True,on,K0,K0,7,0,7,38,2,40,1,0,0,7 8 9 10 11 12 14 17,44,69.13662710797507,K0,7,3,first pending selected,0.9418305831861772,1.1256615509558727
+Path-Al32k2,000-Dry5,trace,True,on,timeout,A,8,0,,0,26,26,1,0,0,,30,18.832026748976205,A,8,4,temperature temperature temperature timeout,0.9583286746123241,1.7770247261925167
+Path-Al32k2,000-Single5,trace,True,on,timeout,A,8,0,,0,26,26,1,0,0,,30,18.87537640304072,A,8,4,temperature temperature temperature timeout,0.9583286746123133,1.7770247261920622
+Path-Al32k2,000-Shadow5,trace,True,shadow,timeout,A,8,0,5,18,0,18,1,0,18,5 6 7,22,17.077666878991295,A,8,4,temperature temperature temperature timeout,0.9583505437541352,1.7777861944731748
+Path-Al32k2,000-Auto5,trace,True,on,timeout,A,8,0,,0,26,26,1,0,0,,30,18.899176742997952,A,8,4,temperature temperature temperature timeout,0.9583286746123362,1.7770247261928824
+Path-Al32k2T300,000-Single5,trace,True,on,timeout,A,8,0,,0,40,40,1,0,0,,44,21.59543428197503,A,8,4,temperature temperature temperature timeout,0.9750819947028093,1.6978272813175965
+Path-Al32k2T300,000-Auto5,trace,True,on,timeout,A,8,0,,0,40,40,1,0,0,,44,21.071481082995888,A,8,4,temperature temperature temperature timeout,0.9750819947027706,1.6978272813158741
+Path-Al32k2T300,000-Shadow5,trace,True,shadow,timeout,A,8,0,5,21,0,21,1,0,21,5 6 7 8,25,17.581519562983885,A,8,4,temperature temperature temperature timeout,0.9750912878516795,1.6982336100509468
+Path-Al4k3cold,000-Shadow5,trace,True,shadow,timeout,A,8,0,5,33,0,33,1,0,33,,37,6.6738642859854735,A,8,4,temperature temperature temperature timeout,0.982034613436322,1.6141682017923322
+Path-Al4k3cold,000-Auto5,trace,True,on,timeout,A,8,0,,0,13,13,1,0,0,,17,5.246387013990898,A,8,4,temperature temperature temperature timeout,0.9820404105415664,1.6144725189202218
+Path-Al4k3cold,000-Single5,trace,True,on,timeout,A,8,0,,0,13,13,1,0,0,,17,5.191168447956443,A,8,4,temperature temperature temperature timeout,0.9820404105415688,1.614472518920497
+Path-Al8k3,000-Shadow5,trace,True,shadow,timeout,A,8,0,5,13,0,13,1,0,13,7,17,6.879864710965194,A,8,4,temperature temperature temperature timeout,0.7943688092022443,1.5035246752842522
+Path-Al8k3,000-Single5,trace,True,on,timeout,A,8,0,,0,12,12,1,0,0,,16,6.796772357018199,A,8,4,temperature temperature temperature timeout,0.7943675287700972,1.503519174417019
+Path-Al8k3,000-Auto5,trace,True,on,timeout,A,8,0,,0,12,12,1,0,0,,16,6.7752934389864095,A,8,4,temperature temperature temperature timeout,0.7943675287703631,1.503519174418608
+Path-Cu4k5,000-Auto5,trace,True,on,A,A,7,0,,0,17,17,1,0,0,,21,9.473272582981735,A,7,3,first pending selected,0.8230336271999356,1.2013569737082344
+Path-Cu4k5,000-Single5,trace,True,on,A,A,6,0,,0,17,17,1,0,0,,21,9.904785677965265,A,6,2,first selected,0.8227387934307506,1.1996952349811485
+Path-Cu4k5,000-Shadow5,trace,True,shadow,A,A,7,0,5,22,0,22,1,0,22,5 6 7 8 9,26,10.766086186049506,A,7,3,first pending selected,0.8236820072811412,1.2050876136415563
+Path-Si64k2,000-Dry5,trace,True,on,A,A,8,0,,0,25,25,1,0,0,,29,28.446060973976273,A,8,4,first ratio pending selected,0.019539780510209184,0.05661081208095079
+Path-Si64k2,000-Shadow5,trace,True,shadow,A,A,8,0,5,24,0,24,1,0,24,7 8,28,28.50597033597296,A,8,4,first ratio pending selected,0.01954502797226886,0.05661872019696559
+Path-Si64k2,000-Single5,trace,True,on,A,A,7,0,,0,25,25,1,0,0,,29,28.495178329991177,A,7,3,first ratio selected,0.01964667605118136,0.056776535999375835
+Path-Si64k2,000-Auto5,trace,True,on,A,A,8,0,,0,25,25,1,0,0,,29,28.24659634201089,A,8,4,first ratio pending selected,0.019539780598157065,0.05661081221862042
+Rescue-Al108k2T300,000-Auto5L9,timed,True,on,K0S,K0S,7,0,7,14,2,16,1,0,14,7 8 9,20,46.614013237995096,,,,,,
+Rescue-Al108k2T300,000-Auto5,timed,True,on,K0S,K0S,7,0,7,16,2,18,1,0,16,7 8 9,22,49.214001444983296,,,,,,
+Rescue-Al108k2T300,001-Auto5,timed,True,on,K0S,K0S,7,0,7,16,2,18,1,0,16,7 8 9,22,49.195588175964076,,,,,,
+Rescue-Al108k2T300,001-Auto5L9,timed,True,on,K0S,K0S,7,0,7,14,2,16,1,0,14,7 8 9,20,46.746756412961986,,,,,,
+Tuned-Al108k2T900,000-Auto5L9,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,45.80839083599858,,,,,,
+Tuned-Al108k2T900,000-Auto5,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,45.82372626301367,,,,,,
+Tuned-Al108k2T900,001-Auto5L9,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,46.25455952103948,,,,,,
+Tuned-Al108k2T900,001-Auto5,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,45.85871398600284,,,,,,
+Tuned-Al32k2T300,000-Auto5L9,timed,True,on,timeout,A,8,0,,0,23,23,1,0,0,,27,17.68513543001609,,,,,,
+Tuned-Al32k2T300,000-Auto5,timed,True,on,timeout,A,8,0,,0,40,40,1,0,0,,44,21.408950673008803,,,,,,
+Tuned-Al32k2T300,001-Auto5L9,timed,True,on,timeout,A,8,0,,0,23,23,1,0,0,,27,17.79183480795473,,,,,,
+Tuned-Al32k2T300,001-Auto5,timed,True,on,timeout,A,8,0,,0,40,40,1,0,0,,44,21.24260287801735,,,,,,
+V01-Al108k2T900,000-Auto5L9,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,45.66340051899897,,,,,,
+V01-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,532.4523009120021,,,,,,
+V02-Al108k2T900,000-Auto5L9,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,46.32306804601103,,,,,,
+V02-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,522.487087387999,,,,,,
+V03-Al108k2T900,000-Auto5L9,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,44.779627731011715,,,,,,
+V03-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,528.3848394999513,,,,,,
+V04-Al108k2T900,000-Auto5L9,timed,True,on,K0S,K0S,7,0,7,13,2,15,1,0,13,7 8,19,45.46700011898065,,,,,,
+V04-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,528.7519904769724,,,,,,
+V05-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,528.9404282610049,,,,,,
+V06-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,527.9359163040062,,,,,,
+V07-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,528.0189992630039,,,,,,
+V08-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,528.0811665029614,,,,,,
+V09-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,527.5694235769915,,,,,,
+V10-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,528.6369024230517,,,,,,
+V11-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,528.1358267479809,,,,,,
+V12-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,531.438529231993,,,,,,
+V13-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,532.3844912729692,,,,,,
+V14-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,533.7145462740446,,,,,,
+V15-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,532.6442679220345,,,,,,
+V16-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,531.5667253689608,,,,,,
+V17-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,533.2027688780217,,,,,,
+V18-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,532.1689881948987,,,,,,
+V19-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,535.1596248591086,,,,,,
+V20-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,532.2968955580145,,,,,,
+V21-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,531.1304556359537,,,,,,
+V22-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,529.5851923170267,,,,,,
+V23-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,525.6019913599594,,,,,,
+V24-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,531.2987317099469,,,,,,
+V25-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,534.4763264660724,,,,,,
+V26-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,532.8948263470083,,,,,,
+V27-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,529.836605305085,,,,,,
+V28-DNA,000-Auto5,timed,True,on,A,A,26,0,,0,30,30,1,0,0,,52,531.4095191860106,,,,,,

@@ -142,14 +142,8 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
 
     else{
 
-      if (6<SCF_iter){
-	DIIS_Mixing_Rhok(state, SCF_iter-(mix->pulay_start-3),
-			 history->weight,grid);
-      }
-      else{
-	DIIS_Mixing_Rhok(state, SCF_iter,
-			 history->weight,grid);
-      }  
+      DIIS_Mixing_Rhok(state,openmx_scf_diisk_history(SCF_iter,mix->pulay_start),
+                       history->weight,grid);
 
     }
   }

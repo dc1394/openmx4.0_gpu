@@ -108,6 +108,7 @@ typedef struct {
     double max_r, max_s, delta, chain;
     int    rr_clusters, rr_largest;
     int    fp32_solved;    /* an FP32 solve ran (not a warm start) */
+    int    products, corrections; /* actual path and completed updates on success */
 } EigenRefineReport;
 
 /* FP32:FP64 throughput ratio of the current device: OPENMX_GPU_FP32_FP64_RATIO

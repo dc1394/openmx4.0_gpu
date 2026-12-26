@@ -375,7 +375,7 @@ typedef OpenMXBandColState BandColState;
 #ifdef OPENMX_TEST_SCF_OPERATOR
 #include "scf_operator.h"
 #endif
-#ifdef OPENMX_TEST_SCF_CHECKPOINT
+#if defined(OPENMX_TEST_SCF_CHECKPOINT) || defined(OPENMX_TEST_SCF_WIDTH)
 #include "scf_checkpoint_band.h"
 #endif
 
@@ -3110,6 +3110,16 @@ static void BandCol_RefineBindDevice(BandColState *state, EigenRefineDevice *dev
 #endif
 }
 
+/* Owner-local only. Record a warm-to-cold retry separately from a
+   replacement by the FP64 solver. The final spectrum supersedes both. */
+static void BandCol_RefineFallback(BandColState *state, int cold_retry)
+{
+    OpenMXAdaptiveScf *a=state->adaptive;
+    if (!a || !a->step) return;
+    if (a->experiment.trace || a->experiment.profile || a->experiment.count_products)
+        ++a->refine_counts[cold_retry ? OPENMX_SCF_REFINE_COLD_RETRY : OPENMX_SCF_REFINE_FAILED];
+}
+
 /* the device basis buffer of the refined solves (n x n complex); 0 when the
    device has no room */
 static int BandCol_RefineEnsureDeviceBasis(BandColState *state, int n)
@@ -3119,6 +3129,7 @@ static int BandCol_RefineEnsureDeviceBasis(BandColState *state, int n)
     if (state->refine_x != NULL && state->refine_x_n != n) BandCol_RefineDropBasis(state);
     if (state->refine_x == NULL) {
         if (BandCol_TryDeviceMalloc(state, (void **)&state->refine_x, sizeof(dcomplex) * nn) != OPENMX_GPU_SUCCESS) {
+            BandCol_RefineFallback(state,0);
             if (2 <= level_stdout) {
                 printf("<Band_DFT_Col> no room for the %.1f MiB basis of the refined eigensolver; FP64 eigensolver\n",
                        (double)(sizeof(dcomplex) * nn) / (1024.0 * 1024.0));
@@ -3295,6 +3306,13 @@ static int BandCol_FinishRefinement(BandColState *state, EigenRefineState *ks,
     }
     const double actual=trace ? MPI_Wtime() : 0;
     int ok=openmx_eigen_refine_finish(ks,dev,pb,f0,rep);
+    if (ok!=1) BandCol_RefineFallback(state,0);
+    else if (trace || (a && a->step && (a->experiment.profile || a->experiment.count_products))) {
+        ++a->refine_counts[rep->products==5 ? OPENMX_SCF_REFINE_FIVE :
+                           rep->products==7 ? OPENMX_SCF_REFINE_SEVEN : OPENMX_SCF_REFINE_FOUR];
+        a->refine_counts[OPENMX_SCF_REFINE_CORRECTIONS]+=rep->corrections;
+        a->refine_counts[OPENMX_SCF_REFINE_WARM]+=pb->warm!=0;
+    }
     if (trace && pb->trial) {
         int owner;
         MPI_Comm_rank(MPI_COMM_WORLD,&owner);
@@ -3386,6 +3404,7 @@ static int BandCol_KDenseRefinedSolve(BandColState *state, int n, int maxn, doub
     f0 = (double *)BandCol_MallocArray(state, (size_t)n, sizeof(double), "refinement occupations");
     rc = openmx_eigen_refine_prepare(ks, dev, &pb, e0, &rep);
     if (rc < 0) {
+        BandCol_RefineFallback(state,1);
         pb.warm = 0;
         ks->basis_valid = 0;
         rc = openmx_eigen_refine_prepare(ks, dev, &pb, e0, &rep);
@@ -3395,8 +3414,9 @@ static int BandCol_KDenseRefinedSolve(BandColState *state, int n, int maxn, doub
         for (int i = 0; i < n; i++) f0[i] = BandCol_RefineFermi(e0[i], i + 1, &state->refine_occ);
         rc = BandCol_FinishRefinement(state, ks, dev, &pb, f0, &rep, weight, density_levels);
     }
-    else if (density_levels != NULL) {
-        BandCol_MissingSecondPass(state);
+    else {
+        BandCol_RefineFallback(state,0);
+        if (density_levels != NULL) BandCol_MissingSecondPass(state);
     }
     if (rc != 1 && st->persistent < rep.persistent) st->persistent = rep.persistent;
     openmx_core_native_free(state->resources,e0);
@@ -3637,6 +3657,7 @@ static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, 
         }
         rc = openmx_eigen_refine_prepare(&state->refine_state, dev, pb, state->refine_e0, &rep);
         if (rc < 0) {
+            BandCol_RefineFallback(state,1);
             pb->warm = 0;
             rc = openmx_eigen_refine_prepare(&state->refine_state, dev, pb, state->refine_e0, &rep);
         }
@@ -3649,6 +3670,7 @@ static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, 
     }
 
     /* FP64 after all: d_H still holds the Hermitian matrix */
+    BandCol_RefineFallback(state,0);
     state->refine_state.basis_valid = 0;
 #if OPENMX_GPU_HIP
     BandCol_GpuSolver_Eigen_Hip(state, ctx->d_H, n, maxn, ko + 1);
@@ -4509,6 +4531,10 @@ static double Band_DFT_Col_owned(BandColState *state, int SCF_iter, int knum_i, 
     MaxN = (TZ - system_charge) / 2 + (int)lumos;
     if (n < MaxN)
         MaxN = n;
+    if (state->adaptive->mode && state->adaptive->experiment.trace && !xanes_calc) {
+        const int extra=state->adaptive->experiment.extra_bands;
+        MaxN+=extra<n-MaxN ? extra : n-MaxN;
+    }
 
     /***********************************************
        allocation of arrays
@@ -6586,7 +6612,15 @@ diagonalize1:
     ****************************************************/
 
     double adaptive_dn=0.0, adaptive_count=0.0, adaptive_tail=0.0;
+    const int profile_scf=state->adaptive->experiment.profile;
+    const double occupation_start=profile_scf ? MPI_Wtime() : 0;
     const int projection=openmx_scf_audits_oa(state->adaptive);
+    /* Profile only: stage the occupations once on both sides of A/N0.
+       This separates the derivative from the fused band-energy loop
+       without timing individual levels or reevaluating FermiFunc. */
+    double *profile_occ=profile_scf && !projection && MaxN>0 ?
+        OpenMX_Solver_Real(solver_owner,"profile-band-occupation",(size_t)MaxN) : NULL;
+    double derivative_time=0;
     double projection_dn=0.0, projection_l2=0.0;
     /* Resident/staged owners used the common preliminary mu. The k-dense
        second pass uses the final occupations. All ranks have EIGEN here. */
@@ -6609,7 +6643,8 @@ diagonalize1:
                     x = x_cut;
                 FermiF = FermiFunc(x, spin, l, &l, &x);
 
-                if (state->adaptive->mode) {
+                if (profile_occ) profile_occ[l-1]=FermiF;
+                else if (state->adaptive->mode) {
                     adaptive_count += FermiF * T_k_op[kloop];
                     adaptive_dn += FermiF * (1.0-FermiF) * T_k_op[kloop];
                     if (projection) {
@@ -6621,6 +6656,16 @@ diagonalize1:
                     if (l==MaxN && MaxN<n) adaptive_tail=fmax(adaptive_tail,FermiF);
                 }
                 Eele0[spin] += FermiF * EIGEN[spin][kloop][l] * (double)T_k_op[kloop];
+            }
+            if (profile_occ && state->adaptive->mode) {
+                const double start=MPI_Wtime();
+                for (int j=0;j<MaxN;++j) {
+                    const double f=profile_occ[j];
+                    adaptive_count+=f*T_k_op[kloop];
+                    adaptive_dn+=f*(1.0-f)*T_k_op[kloop];
+                }
+                if (MaxN<n) adaptive_tail=fmax(adaptive_tail,profile_occ[MaxN-1]);
+                derivative_time+=MPI_Wtime()-start;
             }
         }
     }
@@ -6634,10 +6679,29 @@ diagonalize1:
     }
 
     state->energies->band = Eele0[0] + Eele0[1];
+    if (profile_scf) {
+        state->adaptive->autopath.seconds[OPENMX_AUTOPATH_DERIVATIVE]+=derivative_time;
+        state->adaptive->autopath.seconds[OPENMX_AUTOPATH_OCCUPATIONS]+=MPI_Wtime()-occupation_start-derivative_time;
+    }
     if (state->adaptive->mode) {
         const double factor=(SpinP_switch == 0 ? 2.0 : 1.0) / sum_weights;
         openmx_scf_adaptive_spectrum(state->adaptive,Beta*factor*adaptive_dn,
             factor*adaptive_count-(TZ-system_charge),adaptive_tail,state->chemical->chemical_potential);
+        if (state->adaptive->autopath.mode || state->adaptive->experiment.trace) {
+            /* All ranks own the adopted spectrum. Rebuild from scratch on
+               a second (FP64) solve. Never mix terms from two attempts. */
+            const double thermal_start=profile_scf ? MPI_Wtime() : 0;
+            OpenMXScfThermal thermal={0};
+            /* An imposed occupation is not a Fermi distribution at a
+               common mu. Its T/2T ratio must never enable AutoPath. */
+            if (state->adaptive->experiment.non_fermi) thermal.invalid=1;
+            else for (int k=0;k<T_knum;++k) for (int s=0;s<=SpinP_switch;++s)
+                openmx_scf_thermal_add(&thermal,&EIGEN[s][k][1],MaxN,n,
+                    state->chemical->chemical_potential,Beta,factor*T_k_op[k]);
+            state->adaptive->thermal=thermal;
+            if (profile_scf)
+                state->adaptive->autopath.seconds[OPENMX_AUTOPATH_THERMAL]+=MPI_Wtime()-thermal_start;
+        }
         if (projection) {
             const double a=state->adaptive->kernel;
             state->adaptive->projection_mu=projection_mu;

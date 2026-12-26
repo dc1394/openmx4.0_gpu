@@ -43,6 +43,13 @@ foreach(_case fit safeguards errors)
   set_tests_properties(scf-charge-${_case} PROPERTIES LABELS "unit;scf" TIMEOUT 30)
 endforeach()
 
+add_executable(openmx_scf_autopath_tests test_autopath.cpp)
+target_link_libraries(openmx_scf_autopath_tests PRIVATE OpenMX::scf)
+foreach(_case windows invalid spectrum widths)
+  add_test(NAME scf-autopath-${_case} COMMAND openmx_scf_autopath_tests ${_case})
+  set_tests_properties(scf-autopath-${_case} PROPERTIES LABELS "unit;scf" TIMEOUT 30)
+endforeach()
+
 add_executable(openmx_scf_adaptive_tests test_adaptive.cpp)
 target_link_libraries(openmx_scf_adaptive_tests PRIVATE OpenMX::scf)
 foreach(_case response spin split sensitivity orbital interval scheduling safeguards occupations density-oracle inspection projection confirmation)

@@ -191,6 +191,17 @@ endforeach()
 list(LENGTH _cpu_sources _cpu_source_count)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_cpu_kernels})
 set(_cpu_objects ${_cpu_sources} "${_cpu_adapter}" "${_cpu_backend}/device.c" "${_cpu_backend}/fortran_runtime.f90")
+if(BUILD_TESTING)
+  add_executable(openmx_autopath_mpi "${CMAKE_SOURCE_DIR}/tests/scf_autopath_mpi.c")
+  target_include_directories(openmx_autopath_mpi PRIVATE "${CMAKE_SOURCE_DIR}/source" "${CMAKE_SOURCE_DIR}/core/include")
+  target_link_libraries(openmx_autopath_mpi PRIVATE OpenMX::scf MPI::MPI_C OpenMP::OpenMP_C m)
+  set_target_properties(openmx_autopath_mpi PROPERTIES LINKER_LANGUAGE CXX)
+  add_test(NAME cpu-scf-autopath-mpi COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2
+    ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:openmx_autopath_mpi>" ${MPIEXEC_POSTFLAGS})
+  set_tests_properties(cpu-scf-autopath-mpi PROPERTIES LABELS "integration;cpu;mpi;scf"
+    PROCESSORS 2 TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1")
+endif()
+
 if(OPENMX_BUILD_API)
   list(REMOVE_ITEM _cpu_objects "${CMAKE_SOURCE_DIR}/source/openmx.c")
   add_library(openmx_api STATIC ${_cpu_objects} "${CMAKE_SOURCE_DIR}/source/openmx_api.c")

@@ -1,0 +1,101 @@
+{
+  "input": "Al108k2T900.dat",
+  "sha256": "74ff51b4b78bccd648faddc21c09b8d41b7e2d6e79023c19e123decf2f14c042",
+  "baseline": "1c45ff6809491e95c54a3ad3492059eb0899f92bfc98bda30a67ae7596169bf0",
+  "candidate": "1c45ff6809491e95c54a3ad3492059eb0899f92bfc98bda30a67ae7596169bf0",
+  "calibration": null,
+  "cases": [
+    "A5",
+    "K0S-5",
+    "N0",
+    "NS"
+  ],
+  "first_round_extra": [],
+  "ranks": 8,
+  "threads": 2,
+  "command": [
+    "tools/benchmark_scf_v3.py",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/inputs/Al108k2T900.dat",
+    "--baseline",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/path1/openmx",
+    "--candidate",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/path1/openmx",
+    "--ranks",
+    "8",
+    "--threads",
+    "2",
+    "--output",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/runs/Thermal-Al108k2T900",
+    "--rank-prefix",
+    "bash /home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bind 8",
+    "--timeout",
+    "3300",
+    "--seed",
+    "24120312",
+    "--warmup",
+    "0",
+    "--repeats",
+    "1",
+    "--single-reference",
+    "--count-products",
+    "--trace",
+    "--verify-update",
+    "--cases",
+    "A5",
+    "K0S-5",
+    "N0",
+    "NS"
+  ],
+  "settings": {
+    "A5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "K0S-5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.ChargeScreening on\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "N0": "scf.Adaptive.OASelection legacy\nscf.Adaptive.Width none\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "NS": "scf.Adaptive.OASelection legacy\nscf.Adaptive.ChargeScreening on\nscf.Adaptive.Width none\nscf.Adaptive.Trace on\nscf.Adaptive.VerifyUpdate on\nscf.Adaptive.CountProducts on\n",
+    "fp64": ""
+  },
+  "verify_update": true,
+  "reference": "fp64",
+  "single_reference": true,
+  "trace": true,
+  "profile": false,
+  "seed": 24120312,
+  "warmup": 0,
+  "repeats": 1,
+  "limits": {
+    "energy_per_atom": 1e-06,
+    "force": 1e-05,
+    "potential": 1e-06,
+    "stress": 1e-06,
+    "electrons": 1e-05,
+    "local_spin": 0.0001,
+    "total_spin": 0.0001,
+    "site_occupation": 0.0001,
+    "occupation_eigenvalue": 0.0002
+  },
+  "environment": {
+    "UCX_NET_DEVICES": "lo",
+    "CUDA_MPS_PIPE_DIRECTORY": "/tmp/omx-v7-M4XnObW2/pipe",
+    "OMP_DYNAMIC": "FALSE",
+    "CUDA_MPS_LOG_DIRECTORY": "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/logs/omx-v7-M4XnObW2",
+    "OMP_NUM_THREADS": "2"
+  },
+  "input_overrides": {},
+  "case_environment": {
+    "A5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "K0S-5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "N0": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "NS": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "fp64": {
+      "OPENMX_EIGEN_REFINE": "0",
+      "OPENMX_CUSOLVER_EMULATION": "0"
+    }
+  }
+}

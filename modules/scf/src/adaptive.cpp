@@ -91,6 +91,28 @@ void mode_sums(const OpenMXAdaptiveScf& a, const OpenMXScfResponseGrid& h,
     const double r2=std::norm(rk/h.grid_size);
     if (g2<=4*h.minimum_g2) report[mode==0 ? OPENMX_LOW_N : OPENMX_LOW_M]+=r2;
     if (mode==1 && g2==0) report[OPENMX_M_ZERO]+=rk.real()/h.grid_size;
+    if (h.channels==1 && !h.potential && a.autopath.minimum_g2>0) {
+      // Preserve the unregularized sufficient statistics. Using the
+      // clipped response to test its own thermal prior would bias this
+      // comparison, particularly for sparsely sampled metallic cells.
+      const double scale2=1.0/(h.grid_size*h.grid_size);
+      const auto add=[&](int bin) {
+        auto* sums=report+OPENMX_SECANT_BEGIN+bin*OPENMX_SECANT_STRIDE;
+        sums[OPENMX_SECANT_XX]+=xx*scale2;
+        sums[OPENMX_SECANT_MINUS_XR]-=xy*scale2;
+        sums[OPENMX_SECANT_PRIOR_XX]+=d0*xx*scale2;
+        sums[OPENMX_SECANT_RESIDUAL]+=r2;
+      };
+      const double gmin=a.autopath.minimum_g2*(1+64*std::numeric_limits<double>::epsilon());
+      if (g2<=2*gmin) add(OPENMX_SECANT_LONG);
+      else if (g2<=4*gmin) add(OPENMX_SECANT_MIDDLE);
+      else if (g2<=16*gmin) add(OPENMX_SECANT_SHORT);
+      if (h.plane_size) {
+        const auto global=h.offset+k;
+        if (global<h.plane_size && g2<=4*h.plane_g2) add(OPENMX_SECANT_PLANE);
+        else if (global%h.plane_size==0 && g2<=4*h.normal_g2) add(OPENMX_SECANT_AXIS);
+      }
+    }
     if (mode==0 && h.plane_size) {
       const auto global=h.offset+k;
       if (global<h.plane_size && g2<=4*h.plane_g2) {
@@ -104,6 +126,14 @@ void mode_sums(const OpenMXAdaptiveScf& a, const OpenMXScfResponseGrid& h,
   }
   const auto xbar = value([](const auto& c){return c.xbar;});
   const auto rbar = value([](const auto& c){return c.rbar;}) / w;
+  if (a.experiment.trace && mode==0 && !h.potential) {
+    // The additional screen acts on the correction, not the extrapolant.
+    // Evaluate 1-P directly to retain small changes in weakly screened cells.
+    const double d2=std::norm(rbar)/(h.precondition ? w*w : 1.0);
+    const double fraction=screening_squared/(g2+screening_squared);
+    report[OPENMX_DIRECTION_R2]+=d2;
+    report[OPENMX_SUPPRESSED_R2]+=d2*fraction*fraction;
+  }
   const auto u = scale * (rk - response * (xbar - xk));
   const double divisor = h.precondition ? w :
       (mode==0 ? openmx_scf_charge_divisor(g2,screening_squared) : 1.0);
@@ -167,7 +197,12 @@ extern "C" void openmx_scf_adaptive_step(OpenMXAdaptiveScf* a, int step, int met
   if (a->method != method || a->step + 1 != step || a->criterion != criterion ||
       (a->step && a->beta != beta)) {
     const int reference=a->reference_from, trim=a->trim_from;
+    const auto autopath=a->autopath;
     openmx_scf_adaptive_begin(a, method, 1, criterion);
+    // Preserve the per-calculation totals and cell cache only. There is
+    // no valid observation history across a method or temperature change.
+    a->autopath=autopath;
+    a->autopath.window={};
     a->reference_from=reference;
     a->trim_from=trim;
   }
@@ -177,6 +212,11 @@ extern "C" void openmx_scf_adaptive_step(OpenMXAdaptiveScf* a, int step, int met
   a->errors[step % OPENMX_RESPONSE_ERRORS] = 0;
   a->projection_derivative=0;
   a->projection_l2=-1;
+  a->thermal={};
+  a->spectrum_step=0;
+  a->autopath.reductions=0;
+  std::fill_n(a->autopath.seconds, OPENMX_AUTOPATH_TIMES, 0.0);
+  std::fill_n(a->refine_counts, OPENMX_SCF_REFINE_COUNTS, 0);
   std::fill_n(a->local, OPENMX_OA_SUMS, 0.0);
   a->force_fp64 = openmx_scf_controls_oa(a) && (step == 1 || a->plan.fp64 ||
       !(a->derivative > 1.e-10) || !(a->tail<=1.e-9) || !(std::abs(a->electron_error)<=1.e-8));
@@ -185,6 +225,10 @@ extern "C" void openmx_scf_adaptive_step(OpenMXAdaptiveScf* a, int step, int met
 extern "C" void openmx_scf_adaptive_spectrum(OpenMXAdaptiveScf* a,
     double derivative, double electron_error, double tail, double mu)
 {
+  // A second solve at the same SCF number invalidates the first T/2T
+  // diagnostic too. Only the solver with the adopted spectrum can refill it.
+  a->thermal={};
+  a->spectrum_step=a->step;
   a->mu = mu;
   a->derivative = derivative;
   a->electron_error = electron_error;
@@ -236,7 +280,7 @@ extern "C" double openmx_scf_screening_squared(const OpenMXAdaptiveScf* a,
   // Leave the native large-residual safeguard alone. In the small-residual
   // regime use the same thermal response as the charge prior. This changes
   // the direction, not the Pulay coefficients or the magnetic residual.
-  if (!a->experiment.charge_screening || h->channels<1 || h->channels>2 ||
+  if (h->disable_screening || !a->experiment.charge_screening || h->channels<1 || h->channels>2 ||
       a->method!=OPENMX_SCF_MIX_DIIS_K || h->potential || h->precondition ||
       (a->mode!=OPENMX_ADAPTIVE_MIXING && a->mode!=OPENMX_ADAPTIVE_SEQUENTIAL) ||
       !(h->volume>0 && a->derivative>0 && std::abs(a->electron_error)<=1.e-8)) return 0;
@@ -276,6 +320,8 @@ OpenMXScfPrediction openmx::scf::predict(OpenMXAdaptiveScf* a, int history, int 
     const double* coefficients, double nominal, int keep_nominal, const double* t, double lower)
 {
   OpenMXScfPrediction p{};
+  p.reasons=OPENMX_REJECT_INVALID;
+  p.trial=p.trial_m=p.trial_prediction=-1;
   p.alpha = p.alpha_m = p.candidate = p.candidate_m = nominal;
   if (!a || !a->mode || !a->step || a->last_mix == a->step) return p;
   const bool valid_history = continuous(*a,history);
@@ -317,12 +363,20 @@ OpenMXScfPrediction openmx::scf::predict(OpenMXAdaptiveScf* a, int history, int 
     p.candidate_m = std::clamp(m[OPENMX_UV]/m[OPENMX_V2],0.05,
         a->experiment.spin_mix==OPENMX_SPIN_EXTENDED ? 1.6 : 1.0);
   if (!split) p.candidate_m=p.candidate;
+  p.trial=p.candidate;
+  p.trial_m=p.candidate_m;
+  p.trial_prediction=q(p.trial,p.trial_m);
   const bool poor = p.previous_prediction > 0.0 && p.residual > 2*p.previous_prediction &&
                     p.residual > a->previous;
   // At small residuals the approximate diagonal model can slow down
   // Pulay convergence. A zero ratio retains the full-range experiment.
-  p.released = keep_nominal ||
-      (a->method != OPENMX_SCF_MIX_DIIS_H && p.residual <= a->release_ratio*a->initial);
+  const bool control=a->autopath.enabled && a->method==OPENMX_SCF_MIX_DIIS_K && !split;
+  const auto& options=a->experiment.autopath;
+  p.natural=a->method!=OPENMX_SCF_MIX_DIIS_H && p.residual<=a->release_ratio*a->initial;
+  p.forced=keep_nominal || (control && (options.width==OPENMX_WIDTH_NONE ||
+      (options.width==OPENMX_WIDTH_FIRST && a->initial>0) ||
+      (options.width==OPENMX_WIDTH_LATER && !a->initial)));
+  p.released=p.forced || p.natural;
   const bool adjust = !p.released &&
       (a->mode == OPENMX_ADAPTIVE_MIXING || a->mode == OPENMX_ADAPTIVE_SEQUENTIAL);
   const double trial_alpha = adjust ? p.candidate : nominal;
@@ -330,7 +384,13 @@ OpenMXScfPrediction openmx::scf::predict(OpenMXAdaptiveScf* a, int history, int 
       (split ? displacement_squared(m,adjust ? p.candidate_m : nominal) : 0));
   const bool noisy = safety*(p.uncertainty+p.sensitivity) > 0.1*p.residual ||
                      !(std::abs(a->electron_error)<=1.e-8);
-  if (poor || noisy || p.amplification > 100.0 || !(q(p.candidate,p.candidate_m)<p.residual)) {
+  p.reasons=(poor ? OPENMX_REJECT_POOR : 0) | (noisy ? OPENMX_REJECT_NOISE : 0) |
+      (p.amplification>100.0 ? OPENMX_REJECT_AMPLIFICATION : 0) |
+      (!(p.trial_prediction<p.residual) ? OPENMX_REJECT_RESIDUAL : 0);
+  if (!p.reasons && control && options.gain>0 &&
+      !(p.trial_prediction<(1-options.gain)*p.nominal_prediction))
+    p.reasons=OPENMX_REJECT_GAIN;
+  if (p.reasons) {
     // Shorten only the response model. Do not mutate the committed DIIS history.
     ++a->rejected;
     if (poor) ++a->poor_predictions;

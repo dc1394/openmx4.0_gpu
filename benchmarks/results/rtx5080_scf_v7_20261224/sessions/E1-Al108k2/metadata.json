@@ -1,0 +1,79 @@
+{
+  "input": "Al108k2.dat",
+  "sha256": "0054a19b51ebfbf922a7257fae84a60fe7e335f4f5439afefa2e28557d830404",
+  "baseline": "315bf43bdcb0b4ad7107f6dd2a19c92be51883774a327629a7508d826d0663dd",
+  "candidate": "315bf43bdcb0b4ad7107f6dd2a19c92be51883774a327629a7508d826d0663dd",
+  "calibration": null,
+  "cases": [
+    "A5"
+  ],
+  "first_round_extra": [],
+  "ranks": 8,
+  "threads": 2,
+  "command": [
+    "tools/benchmark_scf_v3.py",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/inputs/Al108k2.dat",
+    "--baseline",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/original/openmx",
+    "--candidate",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/original/openmx",
+    "--ranks",
+    "8",
+    "--threads",
+    "2",
+    "--output",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/runs/E1-Al108k2",
+    "--rank-prefix",
+    "bash /home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bind 8",
+    "--timeout",
+    "3300",
+    "--seed",
+    "24120110",
+    "--warmup",
+    "0",
+    "--repeats",
+    "1",
+    "--single-reference",
+    "--trace",
+    "--cases",
+    "A5"
+  ],
+  "settings": {
+    "A5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.Trace on\n",
+    "fp64": ""
+  },
+  "reference": "fp64",
+  "single_reference": true,
+  "trace": true,
+  "seed": 24120110,
+  "warmup": 0,
+  "repeats": 1,
+  "limits": {
+    "energy_per_atom": 1e-06,
+    "force": 1e-05,
+    "potential": 1e-06,
+    "stress": 1e-06,
+    "electrons": 1e-05,
+    "local_spin": 0.0001,
+    "total_spin": 0.0001,
+    "site_occupation": 0.0001,
+    "occupation_eigenvalue": 0.0002
+  },
+  "environment": {
+    "UCX_NET_DEVICES": "lo",
+    "CUDA_MPS_PIPE_DIRECTORY": "/tmp/omx-v7-pc8ozL2e/pipe",
+    "OMP_DYNAMIC": "FALSE",
+    "CUDA_MPS_LOG_DIRECTORY": "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/logs/omx-v7-pc8ozL2e",
+    "OMP_NUM_THREADS": "2"
+  },
+  "input_overrides": {},
+  "case_environment": {
+    "A5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "fp64": {
+      "OPENMX_EIGEN_REFINE": "0",
+      "OPENMX_CUSOLVER_EMULATION": "0"
+    }
+  }
+}

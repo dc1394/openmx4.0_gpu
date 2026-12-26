@@ -13,6 +13,13 @@ typedef enum {
   OPENMX_SCF_MIX_DIIS_V = 7
 } OpenMXScfMixingMethod;
 
+/* Mixing_DM passes the native iteration unchanged through step six.
+   With StartPulay=5 this gives 5,6,5,6 at absolute steps 5..8. */
+static inline int openmx_scf_diisk_history(int iteration, int start)
+{
+  return iteration>6 ? iteration-(start-3) : iteration;
+}
+
 static inline int openmx_scf_mixes_density_matrix(int method)
 {
   return method==OPENMX_SCF_MIX_SIMPLE || method==OPENMX_SCF_MIX_DIIS ||

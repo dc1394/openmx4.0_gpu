@@ -1,18 +1,27 @@
 #!/usr/bin/env python3
 """Final-energy parsing must also cover Cluster-LNO and multi-step outputs."""
+import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from compare_gpu_suites import read_output
 from run_gpu_suites import read_result_rows
-from benchmark_adaptive_scf import diagnostics, populations, summarize, LIMIT
-from benchmark_scf_v3 import cases
+from benchmark_adaptive_scf import diagnostics, differences, populations, summarize, LIMIT
+from benchmark_scf_v3 import cases, shared_fp64
 from calibrate_scf_oa import calibrate, keywords, forecast
-from summarize_scf_v3 import compare, interval, read_sessions
+from summarize_scf_v3 import compare, interval, ratio_interval, read_sessions
+from report_scf_v7 import (autopath_evidence, counts, dna_probe, expected_order, fft_grid,
+                           pack, physics_reference, product_path, route, stop_record, update_difference)
+from diagnose_scf_v7 import bound, factorial, secants, summaries, thermal_bounds, window_result
+from scan_scf_autopath import candidates, choose, midpoints, regret
+from validate_scf_v7 import holm, sample_size, validate
+from run_scf_width import comparison, check_nominal
 from run_scf_checkpoint import compare_replay, read_trace, shadow_test
 
 
@@ -148,6 +157,83 @@ class AdaptiveOutputTest(unittest.TestCase):
 
 
 class AdaptiveV3Test(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec('scipy'),'inference requires SciPy')
+    def test_power_uses_independent_startups(self):
+        # Reproduce the independent-startup estimates in plan v7, p.22.
+        self.assertIsNone(sample_size(0,.005))
+        for sd,half,one in [(.002245,4,3),(.005765,13,5),(.093187,2729,684)]:
+            self.assertEqual(sample_size(sd,.005),half)
+            self.assertEqual(sample_size(sd,.01),one)
+
+    @unittest.skipUnless(importlib.util.find_spec('scipy'),'inference requires SciPy')
+    def test_disjoint_mps_samples_and_noninferiority(self):
+        def pair(root,name,control,candidate,mode):
+            t=100.0+int(name[-1])*.001
+            return name,{},dict(session=name,n=1,control_s=[100.],candidate_s=[t],accepted=1,
+                                delayed=0,peak_MiB=1)
+        comparison=dict(name='cell',control='A5',candidate='Auto5',goal='noninferiority',
+                        pilot=['P1','P2','P3'],validation=['V1','V2','V3','V4'],required=4)
+        with tempfile.TemporaryDirectory() as tmp, patch('validate_scf_v7.paired',side_effect=pair):
+            plan=Path(tmp)/'spec.json'
+            def measure(**changes):
+                plan.write_text(json.dumps([dict(comparison,**changes)]))
+                return validate(Path(tmp),plan,False)[0]
+            r=measure()
+            self.assertGreater(r['delta_s'],0)  # Slower yet within the 0.5% margin.
+            self.assertTrue(r['pass'])
+            self.assertFalse(measure(required=5)['pass'])
+            self.assertFalse(measure(goal='speed',effect=.05)['pass'])
+            for overlap in [['P1','V1','V2'],['V1','V1','V2']]:
+                with self.assertRaises(ValueError):
+                    measure(validation=overlap)
+
+    def test_cross_build_comparison_requires_explicit_roles(self):
+        meta=dict(reference='fp64',single_reference=True,baseline='main',candidate='test',
+                  cases=['baseline9','Auto5L9'],warmup=1,repeats=2,seed=7,
+                  settings=dict(baseline9='',Auto5L9='scf.Adaptive.AutoPath on\n',fp64=''))
+        with self.assertRaisesRegex(ValueError,'single-build'):
+            list(expected_order(meta))
+        meta.update(compare_baseline=True,executables=dict(baseline9='baseline',fp64='baseline',
+                                                           Auto5L9='candidate'))
+        self.assertEqual(len(list(expected_order(meta))),7)
+        meta['executables']['baseline9']='candidate'
+        with self.assertRaisesRegex(ValueError,'cross-build'):
+            list(expected_order(meta))
+
+    def test_native_reference_is_verified_and_never_counted_twice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source=Path(tmp)/'Cost'
+            source.mkdir()
+            text='scf.fp32.enable off\nscf.gemmul8.enable off\n'
+            meta=dict(reference='fp64',single_reference=True,baseline='binary',candidate='binary',
+                      baseline_libraries={},candidate_libraries={},sha256='probe',ranks=2,threads=2,
+                      launcher={},limits=LIMIT,materials={'PAO/C.pao':'hash'},
+                      case_environment={'fp64':dict(OPENMX_EIGEN_REFINE='0',OPENMX_CUSOLVER_EMULATION='0')},
+                      environment={'CUDA_MPS_PIPE_DIRECTORY':'one'},seed=1,cases=['A5','Auto5'],warmup=1,repeats=1)
+            ref=dict(label='fp64',accepted=True,converged=True,fp32_solve=False,products=0,
+                     band_gpu=True,mixing='rmm-diisk',input_sha256=hashlib.sha256(text.encode()).hexdigest(),
+                     log_sha256='log',energy=-1.)
+            (source/'metadata.json').write_text(json.dumps(meta))
+            pack(source/'runs.json.gz',[ref])
+            pack(source/'inputs.json.gz',dict(fp64=text))
+            self.assertEqual(len(list(expected_order(meta))),5)
+            meta['environment']['CUDA_MPS_PIPE_DIRECTORY']='two'
+            _,meta['shared_fp64']=shared_fp64(source,meta,text)
+            target=Path(tmp)/'V01'
+            self.assertEqual(physics_reference(target,meta,[]),ref)
+            order=list(expected_order(meta))
+            self.assertEqual(len(order),4)
+            self.assertNotIn('fp64',[label for _,_,label in order])
+            for changed in [dict(materials={'PAO/C.pao':'new'}),dict(ranks=1),dict(candidate='new'),
+                            dict(environment={'OMP_DYNAMIC':'TRUE'}),dict(sha256='other')]:
+                with self.assertRaises(ValueError):
+                    shared_fp64(source,dict(meta,**changed),text)
+            with self.assertRaises(ValueError):
+                shared_fp64(source,meta,text+'changed')
+            pack(source/'runs.json.gz',[dict(ref,energy=0.)])
+            with self.assertRaises(ValueError):
+                physics_reference(target,meta,[])
+
     def test_projection_uses_post_rr_only_in_its_own_domain(self):
         sample = dict(n=80, m=15, products=7, path=0, beta=40., warm=1, sampled=1, completed=2,
                       post1=1.e-8, post=1.e-11, pre1=1., a=2., tau=8.e-8,
@@ -184,12 +270,247 @@ class AdaptiveV3Test(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'EveryPulay'):
                 control.input(text)
 
+    def test_autopath_inputs(self):
+        text=(Path(__file__).resolve().parents[1]/'benchmarks/inputs/cghelgeo.dat').read_text()
+        clean=dna_probe(text)
+        self.assertIn('scf.Mixing.Type rmm-diisk\n',clean)
+        self.assertNotIn('scf.eigen.lib',clean)
+        self.assertNotIn('DATA.PATH',clean)
+        with self.assertRaises(ValueError):
+            dna_probe(text+'\nscf.Adaptive off\n')
+        self.assertEqual(counts(dict(steps=57,first=56)),(55,2))
+        self.assertEqual(counts(dict(steps=50,first=None)),(None,None))
+        with self.assertRaises(ValueError):
+            counts(dict(steps=57,first=58))
+        table=cases()
+        for k in ['N0','NS','First','Later','Shadow5','Auto5','Single5','Dry5']:
+            self.assertEqual(table[k].mode,'mixing')
+            self.assertEqual(table[k].environment(),{'OPENMX_EIGEN_REFINE_PRODUCTS':'5'})
+            settings=table[k].settings([], 'raw',0)
+            self.assertEqual('ChargeScreening on' in settings,k in ['NS','Shadow5','Auto5','Single5'])
+            self.assertEqual('Width none' in settings,k in ['N0','NS'])
+            self.assertNotIn('Confirm',settings)
+        self.assertEqual(table['K0S-L9'].history,9)
+        self.assertIn('ReleaseRatio 1\n',table['B5R1'].extra)
+        for name in ('A5V','Auto5V','K0S-5V','Shadow5V'):
+            data=table[name].settings([], 'raw',0)
+            self.assertEqual(data.count('VerifyUpdate on'),1)
+            self.assertEqual(data.count('Trace on'),1)
+
+    def test_autopath_observations(self):
+        self.assertEqual(list(midpoints([0, .01, .01, 1])),[.005,.1])
+        obs=[dict(S=.75,derivative=2,rho=1,valid=1,B=1)]*4
+        self.assertEqual(choose(obs,.5,.7),('K0S',3))
+        self.assertEqual(choose(obs,.5,.8),('K0',3))
+        self.assertEqual(choose(obs,.8,.9),('A',3))
+        self.assertEqual(choose([dict(r,rho=1.41) for r in obs],.5,.7),('A',4))
+        self.assertEqual(choose([obs[0],dict(obs[1],valid=0),*obs[2:]],.5,.7),('A',4))
+
+    def test_startup_multiplicity(self):
+        self.assertEqual(holm([.04,.01,.08]),[.08,.03,.08])
+        self.assertEqual(holm([.04,.03,.9]),[.09,.09,.9])
+
+    def test_factorial(self):
+        rows=[dict(session='x',phase='timed',label=label,accepted=True,band_diisk=True,
+                   product_path='4',round=0,changed=0,screened=0,wall_s=t,steps=t)
+              for label,t in zip(('A5','B5','N0','NS','K0S-5'),(29,27,30,21,22))]
+        result,=factorial(rows)
+        self.assertEqual((result['interaction_steps'],result['width_screened_wall_s']),(4,1))
+        rows[1]['accepted']=False
+        self.assertNotIn('interaction_steps',next(factorial(rows)))
+        rows[1]['accepted']=True
+        rows[1]['product_path']='5'
+        self.assertFalse(next(factorial(rows))['eligible'])
+        rows[1]['product_path']='4'
+        rows[2]['changed']=1
+        with self.assertRaises(ValueError):
+            next(factorial(rows))
+
+    def test_thermal_omission(self):
+        self.assertEqual(thermal_bounds(dict(d2t=0)),{})
+        result=thermal_bounds(dict(dt=11,d2t=10,omitted=.001))
+        self.assertAlmostEqual(result['rho_max']-result['rho_min'],result['rho_width'])
+        for ratio in (0,.25,1,1.4,2):
+            exact=(11+ratio*.0009)/(10+.0009)
+            self.assertLessEqual(result['rho_min'],exact)
+            self.assertGreaterEqual(result['rho_max'],exact)
+
+    def test_logged_window(self):
+        settings={'scf.adaptive.autopath.s1':'.1','scf.adaptive.autopath.s2':'.6'}
+        def sample(i):
+            return dict(autopath=dict(B='0.1',S='.8',rho='1.2',valid='1',derivative='1.5',
+                                      opportunities=str(i),veto='0'),pulay=dict(rows='4'),
+                        path=dict(locked=str(int(i==3)),selected='K0' if i==3 else 'A',
+                                  reason='selected' if i==3 else 'pending'))
+        events=[{},sample(1),sample(2),sample(3)]
+        self.assertEqual(window_result(events,settings)['lock'],4)
+        settings['scf.adaptive.chargescreening']='on'
+        with self.assertRaisesRegex(ValueError,'reconstructed'):
+            window_result(events,settings)
+        events[-1]['path']['selected']='K0S'
+        self.assertEqual(window_result(events,settings)['decision'],'K0S')
+
+    def test_products_and_mixing_scope_are_independent(self):
+        small=dict(label='A5',products=5,four=42,five=0,seven=0,activated=False)
+        self.assertEqual(product_path(small),'4')
+        self.assertEqual(product_path(dict(small,five=2,activated=True)),'4+5')
+        self.assertEqual(product_path(dict(label='A5')),'uncounted')
+        with self.assertRaises(ValueError):
+            product_path(dict(small,seven=1))
+        row=dict(small,wall_s=10,accepted=True,band_diisk=True,round=0,out_of_scope=True)
+        self.assertEqual(regret({'A':[row],'K0':[dict(row,wall_s=11)],
+                                 'K0S':[dict(row,band_diisk=False)]}),{'A':0,'K0':.1,'K0S':None})
+
+    def test_calibration_robust_tie_break(self):
+        # All choices yield A for rho > 1.4. Keep thresholds away from noisy samples.
+        trace=[dict(S=s,derivative=1,rho=1.5,valid=1,B=.2) for s in (.2,.20001,.6,.95)]
+        rows=candidates({'X':dict(prefix=trace,regret={'A':0,'K0':1,'K0S':1})})
+        self.assertEqual(len(rows),1)
+        self.assertGreater(rows[0]['margin'],.1)
+
+    def test_completed_refinement_counts(self):
+        step=dict.fromkeys(('four','five','seven','warm','corrections','failed','cold_retry','retry'),'0')
+        self.assertFalse(route([dict(stop_end=step)],5)['activated'])
+        self.assertNotIn('activated',route([{}],5))
+        active=dict(step,five='4',corrections='8',warm='2')
+        result=route([dict(stop_end=active,autopath=dict(response_sums='1',veto='0'),
+                           path=dict(selected='K0S',fit='1',screen2='1.e-4')),
+                      dict(stop_end=step,path=dict(selected='A',fit='0',screen2='0'))],5)
+        self.assertTrue(result['activated'])
+        self.assertEqual((result['five'],result['corrections'],result['warm']),(4,8,2))
+        self.assertEqual((result['response_sums'],result['skipped'],result['screened']),(1,1,1))
+        with self.assertRaisesRegex(ValueError,'unexpected product'):
+            route([dict(stop_end=dict(active,seven='1'))],5)
+
+    def test_reciprocal_release_bound(self):
+        text='Num. of grids of a-, b-, and c-axes = 70, 80, 90\n'
+        self.assertEqual(fft_grid(text*2),(70,80,90))
+        with self.assertRaisesRegex(ValueError,'fixed FFT grid'):
+            fft_grid(text+text.replace('70','75'))
+        def event(r,b):
+            return dict(step=dict(r=r),stop_end=dict(norm_after=b,scan_s=.125,response_sum_s=.03125))
+        points=[event(1.,.25),event(.004,1e-4),event(.003,1e-6),event(.002,1e-6),
+                event(.001,1e-3)]
+        result=bound(points,64,1,.005)
+        self.assertEqual(result['release'],2)
+        self.assertEqual(result['eligible_steps'],'3 4')
+        self.assertEqual(result['resume_steps'],'5')
+        self.assertEqual(result['scan_in_window_s'],.25)
+        self.assertEqual(result['sum_in_window_s'],.0625)
+        self.assertEqual(bound(points,64,1,0)['eligible'],0)
+        with self.assertRaisesRegex(ValueError,'exceeds'):
+            bound([event(5.,1.)],64,1,.005)
+
+    def test_mixed_density_checks(self):
+        def event(density,rms):
+            return dict(verify=dict(history=5,density=density,mixed_rms=rms,change_rms=rms))
+        a=[{},event('same',1.),event('left',.125)]
+        b=[{},event('same',1.),event('right',.25)]
+        self.assertIsNone(update_difference(a,a)['first_density'])
+        d=update_difference(a,b)
+        self.assertEqual((d['first_density'],d['max_delta_change_rms']),(3,.125))
+
+    def test_band_secants(self):
+        trace=[{},dict(secants=dict(bands='0.25,13,0.5,4'+':0,0,0,0'*4))]
+        bins=list(secants(trace))
+        self.assertEqual((bins[0]['step'],bins[0]['band'],bins[0]['residual']),(2,'long',2))
+        self.assertEqual((bins[0]['fit'],bins[0]['prior']),(52,2))
+        self.assertIsNone(bins[1]['fit'])
+        meta=dict(session='s',job='x',accepted=True)
+        rows=list(summaries([dict(meta,**v) for v in bins]+[dict(meta,**dict(bins[0],fit=None,prior=99))]))
+        self.assertEqual((rows[0]['samples'],rows[0]['resolved'],rows[0]['prior']),(2,1,2))
+        self.assertIsNone(rows[1]['fit'])
+        with self.assertRaisesRegex(ValueError,'incomplete'):
+            list(secants([dict(secants=dict(bands='0,0,0,0'))]))
+
+    def test_executed_automatic_path(self):
+        config={'scf.adaptive.autopath':'on'}
+        log='<adaptive_scf> autopath_updates=2 selected_step=2 retired_step=0 skipped=1 grid_minima=1\n'
+        normal=dict(fit='0',applied='A',selected='A',screen2='0',reason='first')
+        active=dict(fit='1',applied='K0',selected='K0',screen2='0',reason='selected')
+        data=[dict(path=normal),dict(path=active)]
+        result=autopath_evidence(log,data,config)
+        self.assertEqual((result['first_fit'],result['chosen']),(2,'K0'))
+        with self.assertRaisesRegex(ValueError,'inconsistent response'):
+            autopath_evidence(log,[dict(path=dict(normal,fit='1')),data[1]],config)
+        with self.assertRaisesRegex(ValueError,'permission'):
+            autopath_evidence(log,[data[0],dict(path=dict(active,applied='K0S',selected='K0S'))],config)
+        with self.assertRaisesRegex(ValueError,'unexpected'):
+            autopath_evidence(log,data,{})
+        shadow={'scf.adaptive.autopath':'shadow'}
+        veto=dict(path=dict(normal,reason='disagreement'))
+        self.assertEqual(autopath_evidence(log,[veto,data[1]],shadow)['disagreements'],1)
+        with self.assertRaisesRegex(ValueError,'applied path'):
+            autopath_evidence(log,[dict(path=dict(active,reason='disagreement')),data[1]],shadow)
+
+    def test_scf_stop_record(self):
+        line=('<DFT>  SCF unconverged after 90 steps (limit 90), residual 2.743101e-05, '
+              'scf.criterion 1.000000e-10, |delta Uele| 1.290377e-08, scf.fp32.enable=on')
+        row=dict(steps=90,converged=False)
+        self.assertEqual(stop_record(line,row)['last_delta_Uele'],1.290377e-8)
+        with self.assertRaisesRegex(ValueError,'inconsistent'):
+            stop_record(line,dict(row,converged=True))
+        with self.assertRaisesRegex(ValueError,'one SCF'):
+            stop_record(line+'\n'+line,row)
+
+    def test_json_reference_for_replay(self):
+        raw=dict(atoms=[(1,'Si',.025,0,0)],grid=(70,70,70),energy=-1,potential=.1,electrons=4,
+                 force=[0,0,0],stress=[],site_occupation=[],occupation_eigenvalue=[],
+                 spins=[[0,0,0]],total_spin=[0,0,0])
+        ref=json.loads(json.dumps(raw))
+        self.assertEqual(differences(raw,ref)['force'],0)
+        with self.assertRaises(ValueError):
+            differences(dict(raw,grid=(70,70,71)),ref)
+        ref['atoms'][0][2]+=.00001
+        with self.assertRaises(ValueError):
+            differences(raw,ref)
+
+    def test_same_history_width_replay(self):
+        def step(alpha,r):
+            return dict(pulay=dict(alpha=alpha,history='3',rows='2',c='1,0',screen2='0'),
+                        autopath=dict(alpha=alpha,alpha0='0.50000000000003',q0='1.0',r=r,q='0.9',
+                                     derivative='1',dN='0',min_g2='1'),
+                        step=dict(fallback='0',release='0'),grid=dict(low_n='0.01'),
+                        stop_end=dict(norm_after='0.01',shift='0'),
+                        decision=dict(band='-1',criterion='1e-7'))
+        ref = {i:step('0.25','1.5' if i==3 else '0.8') for i in range(3,8)}
+        test = {**ref,3:step('0.50000000000003','1.5'),4:step('0.25','1.0')}
+        self.assertEqual(comparison(ref,ref,3,0)['observed_delta'],0)
+        result = comparison(ref,test,3,1)
+        self.assertTrue(result['predicted_5pct'])
+        self.assertAlmostEqual(result['observed_delta'],-.2)
+        test[3]['pulay']['c']='0,1'
+        with self.assertRaisesRegex(ValueError,'pre-update c'):
+            comparison(ref,test,3,1)
+
+    def test_direct_native_mixing(self):
+        direct=dict(pulay=dict(alpha='0.5'),stop_end=dict(norm_after='0.01'))
+        held=dict(direct,step=dict(forced='1'))
+        update=dict(density='12')
+        check_nominal(held,direct,update,update)
+        with self.assertRaisesRegex(ValueError,'estimator changed'):
+            check_nominal(held,direct,update,dict(density='13'))
+        with self.assertRaisesRegex(ValueError,'disabled'):
+            check_nominal(held,held,update,update)
+
+    def test_autopath_accounting(self):
+        d=diagnostics("""<adaptive_scf> requested=mixing active=mixing mixing_method=4 oa_eligible=0
+<adaptive_scf> mix=K step=3 r=1 prior_q=0 alpha0=0.5 alpha=0.1 fallback=0
+<adaptive_scf> autopath_updates=5 selected_step=5 retired_step=6 skipped=4 grid_minima=1
+""",7)
+        self.assertEqual(d['controller_collectives'],7)
+        self.assertEqual(d['controller_payload_B'],8*(8+25+1))
+        with self.assertRaisesRegex(ValueError,'missing AutoPath'):
+            diagnostics('<adaptive_scf> autopath_updates=2 selected_step=0 retired_step=0 skipped=0 grid_minima=1',2)
+
     def test_paired_startup_blocks(self):
         rows = [dict(group=i//5,pair=i,label=k,wall_s=t,steps=30,index=j,
                      converged=True,accepted=True)
                 for i in range(30) for j,(k,t) in enumerate([('a',100.),('b',90.)])]
         self.assertEqual(interval({1:[-2,-2],2:[3,3]},count=500),[-2,3])
         self.assertIsNone(interval({1:[-3]*30}))
+        self.assertIsNone(ratio_interval({1:[(1,2)]*30}))
+        self.assertEqual(ratio_interval({1:[(10,9)]*6,2:[(2,3)]},count=500),[.9,1.5])
         self.assertTrue(compare(rows,'a','b')['eligible'])
         self.assertFalse(compare(rows[:-2],'a','b')['eligible'])
         with self.assertRaises(ValueError):

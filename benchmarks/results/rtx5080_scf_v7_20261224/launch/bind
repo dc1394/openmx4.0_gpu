@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -eu
+ranks=$1
+shift
+r=$OMPI_COMM_WORLD_LOCAL_RANK
+if ((ranks >9)); then cpus=$r,$((r+18));else cpus=$((r*2)),$((r*2+1));fi
+export OMP_PLACES=threads OMP_PROC_BIND=true
+exec taskset --cpu-list "$cpus" "$@"

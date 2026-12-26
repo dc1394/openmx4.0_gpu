@@ -105,6 +105,17 @@ def diagnostics(log, steps=None):
         h = len(re.findall(r'<adaptive_scf> mix=H ', log))
         ndoubles = 8 * (len(mixes) - h) + 364 * h
         ncalls = len(mixes)
+        switches = list(records('autopath_updates'))
+        if switches:
+            if len(switches)!=1:
+                raise ValueError('expected a single AutoPath cycle')
+            auto = switches[0]
+            if auto['autopath_updates'] != len(mixes)+auto['skipped']:
+                raise ValueError('missing AutoPath update')
+            result.update({k:int(v) for k,v in auto.items()})
+            # One five-double agreement per Pulay update, plus the cell minimum.
+            ndoubles += 5*result['autopath_updates'] + result['grid_minima']
+            ncalls += result['autopath_updates'] + result['grid_minima']
         if eligible:
             ndoubles += (28 if any('projected' in row for row in solves) else 24) * steps
             ncalls += steps
@@ -112,7 +123,7 @@ def diagnostics(log, steps=None):
             ndoubles += 5 * steps
             ncalls += steps + len(solves)
         result['controller_collectives'] = ncalls
-        result['controller_payload_B'] = 8 * ndoubles + (4 * len(solves) if enforcing else 0)
+        result['controller_payload_B'] = 8*ndoubles + (4*len(solves) if enforcing else 0)
     return result
 
 
@@ -140,7 +151,10 @@ def parse(directory):
 
 
 def differences(row, ref):
-    if row['atoms'] != ref['atoms'] or row['grid'] != ref['grid']:
+    # read_output uses tuples. Archived JSON uses arrays for those same
+    # values. Preserve exact coordinate, species and grid comparisons.
+    if (tuple(row['grid']) != tuple(ref['grid']) or
+            list(map(tuple,row['atoms'])) != list(map(tuple,ref['atoms']))):
         raise ValueError('coordinates, species or grids changed')
 
     def maximum(key):
@@ -158,6 +172,16 @@ def differences(row, ref):
     return deltas
 
 
+def solver_input(mode, data, cpu):
+    solver = 'elpa2' if cpu else 'gpusolver'
+    data += f'\nscf.eigen.lib {solver}\n'
+    if mode not in ('baseline', 'fp64'):
+        data += f'scf.Adaptive {mode}\n'
+    if mode == 'fp64' or cpu:
+        data += 'scf.fp32.enable off\nscf.gemmul8.enable off\n'
+    return data
+
+
 def launch(args, directory, mode, data, setup=None):
     directory.mkdir()
     if setup:
@@ -165,14 +189,9 @@ def launch(args, directory, mode, data, setup=None):
     env = os.environ.copy()
     env.update(OMP_NUM_THREADS=str(args.threads), OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1')
     binary = args.baseline if mode in ('baseline', 'fp64') else args.candidate
-    solver = 'elpa2' if args.cpu else 'gpusolver'
-    data += f'\nscf.eigen.lib {solver}\n'
-    if mode not in ('baseline', 'fp64'):
-        data += f'scf.Adaptive {mode}\n'
     if mode == 'fp64' or args.cpu:
         env.update(OPENMX_CUSOLVER_EMULATION='0', OPENMX_EIGEN_REFINE='0')
-        data += 'scf.fp32.enable off\nscf.gemmul8.enable off\n'
-    (directory / 'input.dat').write_text(data)
+    (directory / 'input.dat').write_text(solver_input(mode, data, args.cpu))
     cmd = (shlex.split(args.mpiexec) + ['-np', str(args.ranks)] + shlex.split(args.rank_prefix) +
            [str(binary), 'input.dat', '-nt', str(args.threads)])
     peak = 0
@@ -272,6 +291,12 @@ def digest(path):
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             h.update(chunk)
     return h.hexdigest()
+
+
+def bundled_libraries(executable):
+    """A change in the SCF module may only relink libopenmx_core.so."""
+    folder = executable.resolve().parent / 'lib'
+    return {path.name: digest(path) for path in sorted(folder.glob('libopenmx*.so'))}
 
 
 def main():

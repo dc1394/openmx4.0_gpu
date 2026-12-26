@@ -810,6 +810,13 @@ observables and total run time for your system. The extra checks and retries
 can cost more than the corrections they save. See the
 [method, limitations and measurements](docs/ADAPTIVE_SCF.md).
 
+For nonmagnetic Band calculations with RMM-DIISK at every iteration,
+[experimental AutoPath](docs/ADAPTIVE_SCF_V7.md) can select the ordinary
+width, adaptive width, or adaptive width with charge screening. It defaults
+to `off` and requires explicit calibrated thresholds. Use `shadow` to record
+the proposed choice while keeping the configured mixer. The separate
+diagnostic, timing and density verification options are disabled by default.
+
 ### Corrected precision option: NVIDIA verification (RTX 5080, 2026-11-09)
 
 The corrected `scf.fp32.enable off` was verified with **18 MPI ranks × 2

@@ -1,0 +1,95 @@
+{
+  "input": "Al4k3T900.dat",
+  "sha256": "525c45612d9d9a2887bc2add51023ebca1fa760b3ade9c0612715bf77b268f59",
+  "baseline": "315bf43bdcb0b4ad7107f6dd2a19c92be51883774a327629a7508d826d0663dd",
+  "candidate": "315bf43bdcb0b4ad7107f6dd2a19c92be51883774a327629a7508d826d0663dd",
+  "calibration": null,
+  "cases": [
+    "A7",
+    "K0",
+    "K0S"
+  ],
+  "first_round_extra": [],
+  "ranks": 4,
+  "threads": 2,
+  "command": [
+    "tools/benchmark_scf_v3.py",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/inputs/Al4k3T900.dat",
+    "--baseline",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/original/openmx",
+    "--candidate",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/original/openmx",
+    "--ranks",
+    "4",
+    "--threads",
+    "2",
+    "--output",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/runs/E4-Al4k3T900",
+    "--rank-prefix",
+    "bash /home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bind 4",
+    "--timeout",
+    "3300",
+    "--seed",
+    "24120211",
+    "--warmup",
+    "1",
+    "--repeats",
+    "3",
+    "--single-reference",
+    "--force-small",
+    "--cases",
+    "A7",
+    "K0",
+    "K0S"
+  ],
+  "settings": {
+    "A7": "scf.Adaptive.OASelection legacy\n",
+    "K0": "scf.Adaptive.OASelection legacy\n",
+    "K0S": "scf.Adaptive.OASelection legacy\nscf.Adaptive.ChargeScreening on\n",
+    "fp64": ""
+  },
+  "verify_update": false,
+  "reference": "fp64",
+  "single_reference": true,
+  "trace": false,
+  "profile": false,
+  "seed": 24120211,
+  "warmup": 1,
+  "repeats": 3,
+  "limits": {
+    "energy_per_atom": 1e-06,
+    "force": 1e-05,
+    "potential": 1e-06,
+    "stress": 1e-06,
+    "electrons": 1e-05,
+    "local_spin": 0.0001,
+    "total_spin": 0.0001,
+    "site_occupation": 0.0001,
+    "occupation_eigenvalue": 0.0002
+  },
+  "environment": {
+    "UCX_NET_DEVICES": "lo",
+    "CUDA_MPS_PIPE_DIRECTORY": "/tmp/omx-v7-dUvDibJ0/pipe",
+    "OMP_DYNAMIC": "FALSE",
+    "CUDA_MPS_LOG_DIRECTORY": "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/logs/omx-v7-dUvDibJ0",
+    "OMP_NUM_THREADS": "2",
+    "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+    "OPENMX_BAND_NONCOL_GPU_SWITCH_NUM": "1"
+  },
+  "input_overrides": {},
+  "case_environment": {
+    "A7": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "7"
+    },
+    "K0": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "7"
+    },
+    "K0S": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "7"
+    },
+    "fp64": {
+      "OPENMX_EIGEN_REFINE": "0",
+      "OPENMX_CUSOLVER_EMULATION": "0"
+    }
+  }
+}

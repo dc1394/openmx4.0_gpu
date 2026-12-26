@@ -1,0 +1,116 @@
+{
+  "input": "Cu4k5.dat",
+  "sha256": "eda9d81b569ef5a3742a09d9913e939fc75eea0e4f14b7722b9549a0eb863d0c",
+  "baseline": "079739bbf90af1a55c51ef6293993167176d116616ac0137504b0a82317337fc",
+  "baseline_libraries": {
+    "libopenmx_core.so": "721fceb6ccf56e7709f0c6937f63b4a4bc10d93659f8a34c2985dfacec24df70",
+    "libopenmx_host_simd.so": "1ffe110c1bd9dbb83635c34fb6aa8fe87b0fcc5f0b681db7d5cc4e7a61cf8e7b"
+  },
+  "candidate_libraries": {
+    "libopenmx_core.so": "721fceb6ccf56e7709f0c6937f63b4a4bc10d93659f8a34c2985dfacec24df70",
+    "libopenmx_host_simd.so": "1ffe110c1bd9dbb83635c34fb6aa8fe87b0fcc5f0b681db7d5cc4e7a61cf8e7b"
+  },
+  "candidate": "079739bbf90af1a55c51ef6293993167176d116616ac0137504b0a82317337fc",
+  "calibration": null,
+  "cases": [
+    "A5",
+    "N0",
+    "NS",
+    "B5",
+    "K0S-5"
+  ],
+  "first_round_extra": [],
+  "ranks": 4,
+  "threads": 2,
+  "command": [
+    "tools/benchmark_scf_v3.py",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/inputs/Cu4k5.dat",
+    "--baseline",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/path4/openmx",
+    "--candidate",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/path4/openmx",
+    "--ranks",
+    "4",
+    "--threads",
+    "2",
+    "--output",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/runs/Fixed-Cu4k5",
+    "--rank-prefix",
+    "bash /home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bind 4",
+    "--timeout",
+    "3300",
+    "--seed",
+    "24120406",
+    "--warmup",
+    "1",
+    "--repeats",
+    "3",
+    "--single-reference",
+    "--force-small",
+    "--count-products",
+    "--cases",
+    "A5",
+    "N0",
+    "NS",
+    "B5",
+    "K0S-5"
+  ],
+  "settings": {
+    "A5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.CountProducts on\n",
+    "N0": "scf.Adaptive.OASelection legacy\nscf.Adaptive.Width none\nscf.Adaptive.CountProducts on\n",
+    "NS": "scf.Adaptive.OASelection legacy\nscf.Adaptive.ChargeScreening on\nscf.Adaptive.Width none\nscf.Adaptive.CountProducts on\n",
+    "B5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.CountProducts on\n",
+    "K0S-5": "scf.Adaptive.OASelection legacy\nscf.Adaptive.ChargeScreening on\nscf.Adaptive.CountProducts on\n",
+    "fp64": ""
+  },
+  "verify_update": false,
+  "reference": "fp64",
+  "single_reference": true,
+  "trace": false,
+  "profile": false,
+  "seed": 24120406,
+  "warmup": 1,
+  "repeats": 3,
+  "limits": {
+    "energy_per_atom": 1e-06,
+    "force": 1e-05,
+    "potential": 1e-06,
+    "stress": 1e-06,
+    "electrons": 1e-05,
+    "local_spin": 0.0001,
+    "total_spin": 0.0001,
+    "site_occupation": 0.0001,
+    "occupation_eigenvalue": 0.0002
+  },
+  "environment": {
+    "UCX_NET_DEVICES": "lo",
+    "CUDA_MPS_PIPE_DIRECTORY": "/tmp/omx-v7-6Sb0yMKG/pipe",
+    "OMP_DYNAMIC": "FALSE",
+    "CUDA_MPS_LOG_DIRECTORY": "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/logs/omx-v7-6Sb0yMKG",
+    "OMP_NUM_THREADS": "2",
+    "OPENMX_BAND_GPU_SWITCH_NUM": "1",
+    "OPENMX_BAND_NONCOL_GPU_SWITCH_NUM": "1"
+  },
+  "input_overrides": {},
+  "case_environment": {
+    "A5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "N0": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "NS": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "B5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "K0S-5": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "5"
+    },
+    "fp64": {
+      "OPENMX_EIGEN_REFINE": "0",
+      "OPENMX_CUSOLVER_EMULATION": "0"
+    }
+  }
+}

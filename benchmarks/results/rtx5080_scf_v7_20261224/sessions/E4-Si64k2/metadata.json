@@ -1,0 +1,92 @@
+{
+  "input": "Si64k2.dat",
+  "sha256": "0d96d684aa2af1cca3e5e1109a419cbfc00c221ed69bd06863c6a22c23a299fb",
+  "baseline": "315bf43bdcb0b4ad7107f6dd2a19c92be51883774a327629a7508d826d0663dd",
+  "candidate": "315bf43bdcb0b4ad7107f6dd2a19c92be51883774a327629a7508d826d0663dd",
+  "calibration": null,
+  "cases": [
+    "A7",
+    "K0",
+    "K0S"
+  ],
+  "first_round_extra": [],
+  "ranks": 8,
+  "threads": 2,
+  "command": [
+    "tools/benchmark_scf_v3.py",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/inputs/Si64k2.dat",
+    "--baseline",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/original/openmx",
+    "--candidate",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bin/original/openmx",
+    "--ranks",
+    "8",
+    "--threads",
+    "2",
+    "--output",
+    "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/runs/E4-Si64k2",
+    "--rank-prefix",
+    "bash /home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/bind 8",
+    "--timeout",
+    "3300",
+    "--seed",
+    "24120205",
+    "--warmup",
+    "1",
+    "--repeats",
+    "3",
+    "--single-reference",
+    "--cases",
+    "A7",
+    "K0",
+    "K0S"
+  ],
+  "settings": {
+    "A7": "scf.Adaptive.OASelection legacy\n",
+    "K0": "scf.Adaptive.OASelection legacy\n",
+    "K0S": "scf.Adaptive.OASelection legacy\nscf.Adaptive.ChargeScreening on\n",
+    "fp64": ""
+  },
+  "verify_update": false,
+  "reference": "fp64",
+  "single_reference": true,
+  "trace": false,
+  "profile": false,
+  "seed": 24120205,
+  "warmup": 1,
+  "repeats": 3,
+  "limits": {
+    "energy_per_atom": 1e-06,
+    "force": 1e-05,
+    "potential": 1e-06,
+    "stress": 1e-06,
+    "electrons": 1e-05,
+    "local_spin": 0.0001,
+    "total_spin": 0.0001,
+    "site_occupation": 0.0001,
+    "occupation_eigenvalue": 0.0002
+  },
+  "environment": {
+    "UCX_NET_DEVICES": "lo",
+    "CUDA_MPS_PIPE_DIRECTORY": "/tmp/omx-v7-FI9QTUgS/pipe",
+    "OMP_DYNAMIC": "FALSE",
+    "CUDA_MPS_LOG_DIRECTORY": "/home/dc1394/openmx4.0_gpu/build/scf-v7-20261224/logs/omx-v7-FI9QTUgS",
+    "OMP_NUM_THREADS": "2"
+  },
+  "input_overrides": {},
+  "case_environment": {
+    "A7": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "7"
+    },
+    "K0": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "7"
+    },
+    "K0S": {
+      "OPENMX_EIGEN_REFINE_PRODUCTS": "7"
+    },
+    "fp64": {
+      "OPENMX_EIGEN_REFINE": "0",
+      "OPENMX_CUSOLVER_EMULATION": "0"
+    }
+  }
+}

@@ -227,7 +227,7 @@ typedef struct {
 } EigenRefineProblem;
 typedef struct {
     int persistent,columns,rr_clusters,rr_largest; double max_r,max_s,delta,chain;
-    int fp32_solved;
+    int fp32_solved,products,corrections;
 } EigenRefineReport;
 enum { CUBLAS_OP_N,CUBLAS_OP_C };
 static int gemm_calls, fault_call, fault_component, rr_fault, checks, synchronize_calls;

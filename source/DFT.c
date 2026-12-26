@@ -36,7 +36,7 @@
 #include "openmx_vna_matrix.h"
 #include "openmx_exact_exchange.h"
 #include "openmx_scf_precision.h"
-#ifdef OPENMX_TEST_SCF_CHECKPOINT
+#if defined(OPENMX_TEST_SCF_CHECKPOINT) || defined(OPENMX_TEST_SCF_WIDTH)
 #include "scf_checkpoint.h"
 #endif
 #include "openmx_io.h"
@@ -960,6 +960,9 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   openmx_fp32_begin_scf();
   const OpenMXScfExperiment *experiment=&adaptive->experiment;
   const int trace=experiment->trace;
+  const int profile_scf=experiment->profile;
+  const int measure_scf=trace || profile_scf;
+  long long product_totals[OPENMX_SCF_REFINE_COUNTS]={0};
   OpenMXScfTrend trend={0};
   int predicted_start=0;
   const int horizon=experiment->horizon && (Solver==2 || Solver==3) && !Cnt_switch &&
@@ -981,6 +984,28 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     }
   }
   openmx_scf_adaptive_begin(adaptive,mix->method,can_adapt,scf_control->criterion);
+  /* Only this path updates the thermal derivative and applies the
+     charge-only correction at the same absolute SCF step. */
+  if (experiment->autopath.mode || experiment->autopath.width || experiment->autopath.gain) {
+    const OpenMXAutoPathOptions *p=&experiment->autopath;
+    const char *reason=Solver!=3 ? "requires periodic Band" :
+        SpinP_switch!=0 ? "requires a nonmagnetic calculation" :
+        mix->method!=OPENMX_SCF_MIX_DIIS_K ? "requires RMM-DIISK" :
+        adaptive->requested!=OPENMX_ADAPTIVE_MIXING ? "requires scf.Adaptive mixing" :
+        mix->pulay_interval!=1 ? "requires scf.Mixing.EveryPulay 1" :
+        adaptive->mode!=OPENMX_ADAPTIVE_MIXING ? "adaptive mixing unavailable" : NULL;
+    if (!reason) {
+      adaptive->autopath.enabled=1;
+      adaptive->autopath.mode=p->mode;
+    }
+    if (myid0==Host_ID) {
+      const char *names[]={"off","shadow","on"};
+      if (reason) printf("<adaptive_scf> AutoPath %s disabled (%s)\n",names[p->mode],reason);
+      else if (trace || 2<=level_stdout)
+        printf("<adaptive_scf> AutoPath=%s S1=%.17g S2=%.17g single=%d width=%d gain=%.17g\n",
+               names[p->mode],p->s1,p->s2,p->single,p->width,p->gain);
+    }
+  }
   if (adaptive->requested && myid0==Host_ID && 2<=level_stdout) {
     const char *modes[]={"off","diagnostic","mixing","oa","sequential"};
     printf("<adaptive_scf> requested=%s active=%s mixing_method=%d oa_eligible=%d\n",
@@ -1000,8 +1025,10 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     const double decision_beta=Beta;
     const double decision_criterion=scf_control->criterion;
     double decision_norm=0;
-    const double trace_start=trace ? MPI_Wtime() : 0;
+    const double trace_start=measure_scf ? MPI_Wtime() : 0;
     double trace_solve=0, trace_check=0;
+    const double mix_start=step[OPENMX_TIME_MIXING], diag_start=step[OPENMX_TIME_DIAGONALIZATION];
+    double retry_time=0;
     const int original_shift=SCF_iter_shift;
     int retried=0;
     const int pending=scf_precision.step==SCF_iter;
@@ -1012,7 +1039,15 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       openmx_scf_adaptive_step(adaptive,SCF_iter,mix->method,scf_control->criterion,Beta);
       adaptive->verbose=myid0==Host_ID && (trace || 2<=level_stdout);
     }
-    else if (experiment->keep || trace) adaptive->step=SCF_iter;
+    else if (experiment->keep || measure_scf || experiment->verify_update || experiment->count_products) {
+      adaptive->step=SCF_iter;
+      /* A traced solver outside the response model still has per-step
+         refinement counts. It never enters openmx_scf_adaptive_step. */
+      if (measure_scf || experiment->count_products) {
+        memset(adaptive->refine_counts,0,sizeof adaptive->refine_counts);
+        memset(adaptive->autopath.seconds,0,sizeof adaptive->autopath.seconds);
+      }
+    }
     if (precision_usage) adaptive->reference_from=SCF_iter;
     if (experiment->keep && (experiment->trim_at ? experiment->trim_at==SCF_iter : precision_usage!=0))
       adaptive->trim_from=SCF_iter;
@@ -1384,7 +1419,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
                 Solve the eigenvalue problem
     ****************************************************/
 
-    if (trace) trace_solve=MPI_Wtime();
+    if (measure_scf) trace_solve=MPI_Wtime();
     s_vec[0]="Recursion";     s_vec[1]="Cluster";  s_vec[2]="Band";
     s_vec[3]="NEGF";          s_vec[4]="DC";       s_vec[5]="GDC";
     s_vec[6]="Cluster-DIIS";  s_vec[7]="Krylov";   s_vec[8]="Cluster2";
@@ -1506,6 +1541,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
           if (openmx_scf_controls_oa(adaptive))
             OpenMX_AdaptiveAgree(adaptive,Host_ID,mpi_comm_level1);
           for (int attempt=0; attempt<2; ++attempt) {
+            const double solve_start=step[OPENMX_TIME_DIAGONALIZATION];
             step[OPENMX_TIME_DIAGONALIZATION] += Band_DFT_Col(solver_states.band_col, LSCF_iter,
 				Kspace_grid1,Kspace_grid2,Kspace_grid3,
 				SpinP_switch,0,
@@ -1532,6 +1568,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 				ws->Comm_World_StartID2,
 				ws->MPI_CommWD2, electronic);
             if (attempt) {
+              retry_time=step[OPENMX_TIME_DIAGONALIZATION]-solve_start;
               Band_DFT_Col_RefineForceFP64(solver_states.band_col,0);
               break;
             }
@@ -1853,8 +1890,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     }
 
     if (horizon) decision_norm=mixing_history->norm[0];
+    if (measure_scf) trace_check=MPI_Wtime();
     if (trace) {
-      trace_check=MPI_Wtime();
       if (myid0==Host_ID) {
         const double signed_delta=energies->band-pUele;
         const double ulp=fabs(nextafter(energies->band,pUele)-energies->band);
@@ -2352,6 +2389,16 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     else if (openmx_scf_mixes_density_grid(mix->method)) {
 
+      adaptive->autopath.iteration=LSCF_iter-SCF_iter_shift;
+      adaptive->autopath.pulay_start=mix->pulay_start;
+      if (adaptive->autopath.mode && (decision_beta!=Beta ||
+          decision_criterion!=scf_control->criterion || adaptive->trim_from==SCF_iter ||
+          original_shift!=SCF_iter_shift)) {
+        memset(&adaptive->autopath.window,0,sizeof adaptive->autopath.window);
+        if (adaptive->autopath.mode==OPENMX_AUTOPATH_ON) openmx_scf_reset_response(adaptive);
+        if (decision_beta!=Beta) adaptive->spectrum_step=0;
+      }
+
       step[OPENMX_TIME_DENSITY] += Set_Density_Grid(memory_log, density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic, Cnt_kind,Calc_CntOrbital_ON,DM[0],Density_Grid_B, local_basis);
 
       if (Solver==4) {
@@ -2367,6 +2414,21 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 	else                                     step[OPENMX_TIME_FFT] += FFT2D_Density(3,grid->atomic_real,grid->atomic_imag);
       }
 
+#ifdef OPENMX_TEST_SCF_WIDTH
+      /* The charge FFT is complete. Capture before the mixer overwrites
+         its input, and before it shifts any Pulay history. */
+      if (scf_width_snapshot(SCF_iter)) {
+        if (!trace || po || Solver!=3 || SpinP_switch || MD_iter!=1 || Cnt_switch || Hub_U_switch ||
+            GB_switch || mix->method!=OPENMX_SCF_MIX_DIIS_K || scf_precision.step ||
+            Exact_Exchange_Enabled(exact_exchange) || SCF_iter_shift || LSCF_iter!=SCF_iter ||
+            mix->pulay_interval!=1 || SCF_iter<mix->pulay_start || adaptive->mode!=OPENMX_ADAPTIVE_MIXING)
+          scf_checkpoint_fail("unsupported pre-mixing state");
+        double norms[]={Norm1,Norm2,Norm3,Norm4};
+        scf_checkpoint(myid0,grid,solver_states.band_col,adaptive,mixing_history,&scf_precision,
+                       &energies->band,&SCF_iter_shift,&ETemp_controller,norms);
+        Norm1=norms[0]; Norm2=norms[1]; Norm3=norms[2]; Norm4=norms[3];
+      }
+#endif
       step[OPENMX_TIME_MIXING] += Mixing_DM(mixing_history, energies, mixing_dm, mixing_rhok, MD_iter,
 			 LSCF_iter-SCF_iter_shift,
 			 SCF_iter-SCF_iter_shift,
@@ -2562,17 +2624,40 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       Density_Grid_Copy_B2D(memory_log,Density_Grid_B);
     }
 #endif
-    if (trace) {
+    if (experiment->count_products)
+      for (int j=0;j<OPENMX_SCF_REFINE_COUNTS;++j) product_totals[j]+=adaptive->refine_counts[j];
+    if (measure_scf) {
       const double end=MPI_Wtime();
-      struct {double time; int rank;} local[4]={{end-trace_start,myid0},{trace_solve-trace_start,myid0},
-          {trace_check-trace_solve,myid0},{end-trace_check,myid0}}, peak[4];
-      MPI_Reduce(local,peak,4,MPI_DOUBLE_INT,MPI_MAXLOC,Host_ID,mpi_comm_level1);
+      enum { times=7+OPENMX_AUTOPATH_TIMES };
+      struct {double time; int rank;} local[times]={{end-trace_start,myid0},{trace_solve-trace_start,myid0},
+          {trace_check-trace_solve,myid0},{end-trace_check,myid0},{step[OPENMX_TIME_MIXING]-mix_start,myid0},
+          {step[OPENMX_TIME_DIAGONALIZATION]-diag_start,myid0},{retry_time,myid0}}, peak[times];
+      for (int j=0;j<OPENMX_AUTOPATH_TIMES;++j) {
+        local[7+j].time=adaptive->autopath.seconds[j];
+        local[7+j].rank=myid0;
+      }
+      MPI_Reduce(local,peak,times,MPI_DOUBLE_INT,MPI_MAXLOC,Host_ID,mpi_comm_level1);
+      int counts[OPENMX_SCF_REFINE_COUNTS];
+      MPI_Reduce(adaptive->refine_counts,counts,OPENMX_SCF_REFINE_COUNTS,MPI_INT,MPI_SUM,Host_ID,mpi_comm_level1);
       if (myid0==Host_ID) {
-        printf("<scf_trace> stop=%d site=end in=%d out=%d reservation=%d norm_after=%.17g "
-               "reset=%d shift=%d retry=%d usage=%d total=%.9g rank=%d pre=%.9g solve=%.9g post=%.9g\n",
+        printf("%s stop=%d site=end in=%d out=%d reservation=%d norm_after=%.17g "
+               "reset=%d shift=%d retry=%d usage=%d total=%.9g rank=%d pre=%.9g solve=%.9g post=%.9g "
+               "mix_s=%.9g diag_s=%.9g retry_s=%.9g four=%d five=%d seven=%d corrections=%d warm=%d cold_retry=%d failed=%d "
+               "grid_min_s=%.9g vote_s=%.9g scan_s=%.9g response_sum_s=%.9g "
+               "occupation_s=%.9g derivative_s=%.9g thermal_s=%.9g allocation_s=%.9g kerker_s=%.9g predict_s=%.9g\n",
+               trace ? "<scf_trace>" : "<scf_profile>",
                SCF_iter,stop_input,po,scf_precision.step,mixing_history->norm[0],SCF_iter_shift!=original_shift,
                SCF_iter_shift,retried,openmx_fp32_usage(),peak[0].time,peak[0].rank,peak[1].time,
-               peak[2].time,peak[3].time);
+               peak[2].time,peak[3].time,peak[4].time,peak[5].time,peak[6].time,
+               counts[OPENMX_SCF_REFINE_FOUR],counts[OPENMX_SCF_REFINE_FIVE],counts[OPENMX_SCF_REFINE_SEVEN],
+               counts[OPENMX_SCF_REFINE_CORRECTIONS],counts[OPENMX_SCF_REFINE_WARM],
+               counts[OPENMX_SCF_REFINE_COLD_RETRY],counts[OPENMX_SCF_REFINE_FAILED],
+               peak[7+OPENMX_AUTOPATH_GRID].time,peak[7+OPENMX_AUTOPATH_VOTE].time,
+               peak[7+OPENMX_AUTOPATH_SCAN].time,peak[7+OPENMX_AUTOPATH_SUM].time,
+               peak[7+OPENMX_AUTOPATH_OCCUPATIONS].time,peak[7+OPENMX_AUTOPATH_DERIVATIVE].time,
+               peak[7+OPENMX_AUTOPATH_THERMAL].time,
+               peak[7+OPENMX_AUTOPATH_ALLOC].time,peak[7+OPENMX_AUTOPATH_KERKER].time,
+               peak[7+OPENMX_AUTOPATH_PREDICT].time);
         fflush(stdout);
       }
     }
@@ -2583,6 +2668,22 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
   } while (po==0 && (SCF_iter<SCF_MAX || scf_precision.step==SCF_iter+1));
   scf_convergence_flag = po!=0;
+  /* Optional evidence for a timed run. Only one collective after the
+     complete SCF, independent of the number of (possibly empty) k owners. */
+  if (experiment->count_products) {
+    long long totals[OPENMX_SCF_REFINE_COUNTS];
+    MPI_Reduce(product_totals,totals,OPENMX_SCF_REFINE_COUNTS,MPI_LONG_LONG_INT,MPI_SUM,Host_ID,mpi_comm_level1);
+    if (myid0==Host_ID)
+      printf("<scf_products> four=%lld five=%lld seven=%lld corrections=%lld warm=%lld cold_retry=%lld failed=%lld\n",
+             totals[OPENMX_SCF_REFINE_FOUR],totals[OPENMX_SCF_REFINE_FIVE],totals[OPENMX_SCF_REFINE_SEVEN],
+             totals[OPENMX_SCF_REFINE_CORRECTIONS],totals[OPENMX_SCF_REFINE_WARM],
+             totals[OPENMX_SCF_REFINE_COLD_RETRY],totals[OPENMX_SCF_REFINE_FAILED]);
+  }
+  if (adaptive->autopath.mode && myid0==Host_ID && (trace || 2<=level_stdout)) {
+    const OpenMXAutoPathState *s=&adaptive->autopath;
+    printf("<adaptive_scf> autopath_updates=%d selected_step=%d retired_step=%d skipped=%d grid_minima=%d\n",
+           s->decisions,s->selected_step,s->retired_step,s->skipped,s->grid_reductions);
+  }
   /* Postprocessing may call a mixer again to prepare output grids. */
   adaptive->mode=OPENMX_ADAPTIVE_OFF;
   adaptive->trim_from=0;

@@ -803,6 +803,7 @@
     "openmx_core_lu_ops.h",
     "openmx_adaptive_mixing.h",
     "openmx_adaptive_scf.h",
+    "openmx_autopath.h",
     "openmx_core_mixing.h",
     "openmx_core_native_resources.h",
     "openmx_core_neutral.h",
