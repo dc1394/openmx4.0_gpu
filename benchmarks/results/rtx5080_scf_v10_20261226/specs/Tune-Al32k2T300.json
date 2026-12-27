@@ -1,0 +1,43 @@
+{
+  "system": "Al32k2T300",
+  "sha256": "1a60a8a68b9262ed4358f505bc17a8c81d2fb7bd96f381e6e5dd65a73803ce24",
+  "ranks": 4,
+  "small": true,
+  "seed": 26122613,
+  "rounds": [
+    "warm",
+    "t1",
+    "t2",
+    "diag"
+  ],
+  "cases": {
+    "P10": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Mixing.StartPulay": 10
+      }
+    },
+    "P20": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Mixing.StartPulay": 20
+      }
+    },
+    "Half": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Kerker.factor": 0.6090374451475
+      }
+    },
+    "Double": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Kerker.factor": 2.43614978059
+      }
+    }
+  }
+}

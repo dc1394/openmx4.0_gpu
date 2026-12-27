@@ -1,0 +1,18 @@
+{
+  "system": "Al24slabk2T600",
+  "sha256": "8280969870bda41cdce8cf8c2b4a86b11ab942b6808bbc40c306fafc111df21b",
+  "ranks": 4,
+  "small": true,
+  "seed": 26126024,
+  "rounds": [
+    "trace"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5T",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    }
+  }
+}

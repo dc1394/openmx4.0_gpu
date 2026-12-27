@@ -51,6 +51,25 @@ static inline double OpenMX_AdaptivePulay(OpenMXAdaptiveScf *a, int history,
   h.precondition=1.0<norm;
   h.g2=g2;
   h.weight=weight;
+  if (spin && openmx_scf_screen_only(a)) {
+    /* All ranks have the adopted spectrum. The minimum comes from the
+       native Kerker loop, including for skew cells. Publish one decision
+       for the entire cycle. No fit, history scan or per-step vote. */
+    OpenMXScfScreeningState *s=&a->screening;
+    if (a->experiment.screening.rule && !s->decided) {
+      openmx_scf_select_screening(a,h.volume,a->autopath.minimum_g2);
+      MPI_Bcast(&s->selected,1,MPI_INT,0,comm);
+      a->autopath.selected_step=a->step;
+    }
+    a->last_mix=a->step;
+    const double k2=openmx_scf_screening_squared(a,&h);
+    spin->screening_squared=k2;
+    if (!s->updates) s->first_k2=k2;
+    s->last_k2=k2;
+    ++s->updates;
+    s->applied+=k2>0;
+    return nominal;
+  }
   /* The native Gram reduction, DIIS coefficients, extrapolant and this
      step's nominal width are already committed. Skip only the extra fit. */
   const int observe=spin && (a->autopath.mode || a->experiment.trace);

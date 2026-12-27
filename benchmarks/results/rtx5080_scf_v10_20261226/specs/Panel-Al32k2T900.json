@@ -1,0 +1,28 @@
+{
+  "system": "Al32k2T900",
+  "sha256": "1c35a838b7305746e609bce0726aee1de63224ad02f367660f0354bde001389c",
+  "ranks": 4,
+  "small": true,
+  "seed": 26123319,
+  "rounds": [
+    "warm",
+    "t1",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "Rule": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Rule": "on"
+      }
+    }
+  }
+}

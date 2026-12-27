@@ -1,0 +1,25 @@
+{
+  "system": "Cu64k2T450",
+  "sha256": "fe8646a9043f6e2d6075c62ed33eb52e0ac0782b18205c6c77ede7ec4ff65edf",
+  "ranks": 8,
+  "small": false,
+  "seed": 26122922,
+  "rounds": [
+    "warm",
+    "t1"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 12
+      }
+    },
+    "NS": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7
+      }
+    }
+  }
+}

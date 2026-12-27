@@ -1,0 +1,26 @@
+{
+  "system": "Si64k2",
+  "sha256": "0d96d684aa2af1cca3e5e1109a419cbfc00c221ed69bd06863c6a22c23a299fb",
+  "ranks": 8,
+  "small": false,
+  "seed": 26124111,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    },
+    "H7": {
+      "base": "A5",
+      "options": {},
+      "fp64": true
+    }
+  }
+}

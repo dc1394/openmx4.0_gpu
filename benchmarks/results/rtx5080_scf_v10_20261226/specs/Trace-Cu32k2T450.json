@@ -1,0 +1,18 @@
+{
+  "system": "Cu32k2T450",
+  "sha256": "986248054b5566d35d4c980af4e26ee0c22f67117c6d060bf93601c0ac25d5e9",
+  "ranks": 4,
+  "small": true,
+  "seed": 26126013,
+  "rounds": [
+    "trace"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5T",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    }
+  }
+}

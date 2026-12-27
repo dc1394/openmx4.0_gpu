@@ -1,0 +1,5 @@
+# The ninth field is present only for runs with an explicit k-point cap.
+printf '%s %s %s %s %s %s %s %s%s\n' "$r" "$cpus" "$OMP_NUM_THREADS" "$MKL_NUM_THREADS" \
+    "${OPENMX_EIGEN_REFINE:-auto}" "${OPENMX_CUSOLVER_EMULATION:-auto}" \
+    "${OPENMX_EIGEN_REFINE_PRODUCTS:-default}" "${OPENMX_GEMMUL8_MAX_WORKSPACE_MB:-auto}" \
+    "${OPENMX_BAND_GPU_MAX_CONCURRENT_K:+ $OPENMX_BAND_GPU_MAX_CONCURRENT_K}" >"binding.$r"

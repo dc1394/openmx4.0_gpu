@@ -1341,6 +1341,26 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     input_logical("scf.Adaptive.MagneticFixedRange",&exp->fixed_range,0);
     input_logical("scf.Adaptive.MagneticConstantMetric",&exp->constant_metric,0);
     input_logical("scf.Adaptive.ChargeScreening",&exp->charge_screening,0);
+    OpenMXScfScreeningOptions *screen=&exp->screening;
+    input_double("scf.Adaptive.Screening.Fixed",&screen->fixed,0.0);
+    input_double("scf.Adaptive.Screening.Scale",&screen->scale,1.0);
+    input_double("scf.Adaptive.Screening.Cap",&screen->cap,0.0);
+    input_double("scf.Adaptive.Screening.Electrons",&screen->electrons,0.0);
+    input_logical("scf.Adaptive.Screening.FreeElectron",&screen->free_electron,0);
+    input_logical("scf.Adaptive.Screening.Rule",&screen->rule,0);
+    input_logical("scf.Adaptive.ConfirmResidual",&exp->confirm_residual,0);
+    if (!openmx_scf_screening_valid(screen) ||
+        (!exp->charge_screening && (screen->fixed || screen->scale!=1.0 || screen->cap ||
+         screen->rule || screen->free_electron))) {
+      if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.Screening requires ChargeScreening on, "
+          "finite Scale > 0, Fixed, Cap and Electrons >= 0. FreeElectron excludes Fixed. "
+          "Electrons requires Rule or FreeElectron.\n");
+      goto input_failed;
+    }
+    if (exp->confirm_residual && (exp->confirm || exp->horizon)) {
+      if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.ConfirmResidual excludes ConfirmStart and ConfirmHorizon.\n");
+      goto input_failed;
+    }
     OpenMXAutoPathOptions *am=&exp->autopath;
     char *switches[]={"off","shadow","on"};
     int switch_ids[]={OPENMX_AUTOPATH_OFF,OPENMX_AUTOPATH_SHADOW,OPENMX_AUTOPATH_ON};
@@ -1351,6 +1371,12 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     input_double("scf.Adaptive.AutoPath.S2",&am->s2,0.0);
     input_logical("scf.Adaptive.AutoPath.Single",&am->single,0);
     input_string2int("scf.Adaptive.Width",&am->width,4,times,time_ids);
+    if (screen->rule && (am->mode || am->width!=OPENMX_WIDTH_NONE ||
+        adaptive->requested!=OPENMX_ADAPTIVE_MIXING)) {
+      if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.Screening.Rule requires scf.Adaptive mixing, "
+          "Width none and AutoPath off.\n");
+      goto input_failed;
+    }
     input_double("scf.Adaptive.MinGain",&am->gain,0.0);
     input_logical("scf.Adaptive.Profile",&exp->profile,0);
     input_logical("scf.Adaptive.VerifyUpdate",&exp->verify_update,0);

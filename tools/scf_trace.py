@@ -19,7 +19,7 @@ def read_trace(log):
             key = 'step'
         elif kind == 'scf_trace':
             key = next((k for k in ('begin','decision','pulay','grid','moments','stop','forecast',
-                                    'autopath','secants') if k in fields), None)
+                                    'autopath','secants','spin_norm') if k in fields), None)
             if not key:
                 continue
         else:

@@ -1,0 +1,26 @@
+{
+  "system": "MgO64k2T600",
+  "sha256": "61e1c4063a3ac3e83d204961e9797aed8fa0c3f96868af79f87a84c7f7a65d1a",
+  "ranks": 8,
+  "small": false,
+  "seed": 26124123,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    },
+    "H7": {
+      "base": "A5",
+      "options": {},
+      "fp64": true
+    }
+  }
+}

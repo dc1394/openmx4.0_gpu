@@ -1,0 +1,19 @@
+{
+  "system": "DNA",
+  "sha256": "bb7f4cae1bbe2984caccad075a5c129aae2cbbb981f3610593b6c706a662b7b9",
+  "ranks": 18,
+  "small": false,
+  "seed": 26128101,
+  "rounds": [
+    "memory"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.maxIter": 12
+      }
+    }
+  },
+  "concurrent_k": 1
+}

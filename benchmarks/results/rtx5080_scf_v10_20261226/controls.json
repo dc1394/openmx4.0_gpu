@@ -1,0 +1,52 @@
+{
+  "Al108k2T900": {
+    "normal": {
+      "scf.Mixing.History": 15
+    },
+    "N6": 18,
+    "label": "A15",
+    "screen": {
+      "scf.Mixing.History": 7
+    },
+    "rate_range": 0.021139976944843375
+  },
+  "Cu64k2T450": {
+    "normal": {
+      "scf.Mixing.History": 12
+    },
+    "N6": 22,
+    "label": "A12",
+    "screen": {
+      "scf.Mixing.History": 7
+    },
+    "rate_range": 0.08597578047917953
+  },
+  "Al32k2T300": {
+    "normal": {
+      "scf.Mixing.History": 15
+    },
+    "N6": 17,
+    "label": "A15",
+    "screen": {
+      "scf.Mixing.History": 7
+    },
+    "rate_range": 0.04218993570686713
+  },
+  "common": {
+    "normal": {
+      "scf.Mixing.History": 15
+    },
+    "screen": {
+      "scf.Mixing.History": 7
+    },
+    "totals": {
+      "7": 103,
+      "9": 68,
+      "12": 60,
+      "15": 57,
+      "20": 57,
+      "30": 57
+    },
+    "relative_kerker": 1.0
+  }
+}

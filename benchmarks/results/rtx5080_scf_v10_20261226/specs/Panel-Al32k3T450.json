@@ -1,0 +1,28 @@
+{
+  "system": "Al32k3T450",
+  "sha256": "b28e4a4ee5dab9ef16260264161e16d202abe174d73f5a13eb1f1159c8b82361",
+  "ranks": 4,
+  "small": true,
+  "seed": 26123316,
+  "rounds": [
+    "warm",
+    "t1",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "Rule": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Rule": "on"
+      }
+    }
+  }
+}

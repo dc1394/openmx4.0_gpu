@@ -8,6 +8,7 @@ typedef struct {
     int step;
     int usage;
     int previous_usage;
+    int accept_first;
 } OpenMXScfPrecision;
 
 static inline int OpenMX_ScfPrecisionUsage(const OpenMXScfPrecision *precision, MPI_Comm comm)
@@ -44,6 +45,19 @@ static inline int OpenMX_ScfPrecisionBeginStep(OpenMXScfPrecision *precision, in
     return precision->usage;
 }
 
+/* The native DIISK decision precedes the density update. Require both the
+   residual seen there and the one printed for the mixed step to be small.
+   This only removes a veto: the FP64 solve must still converge on its own. */
+static inline void OpenMX_ScfPrecisionPermitFirst(OpenMXScfPrecision *p,
+    double before, double after, double criterion, MPI_Comm comm)
+{
+    const double bound = 100.0 * criterion;
+    int permit = criterion > 0 && before >= 0 && after >= 0 &&
+                 before < bound * bound && after < bound * bound;
+    MPI_Allreduce(MPI_IN_PLACE, &permit, 1, MPI_INT, MPI_MIN, comm);
+    p->accept_first = permit;
+}
+
 /* All ranks must decide to stop together. Some of them may have used a
    different kernel or fallen back to the host. Once requested, the reference
    phase cannot be cancelled by a new stop request on this mixed step. */
@@ -51,7 +65,7 @@ static inline int OpenMX_ScfPrecisionStop(OpenMXScfPrecision *precision, int ste
                                            int converged, MPI_Comm comm)
 {
     if (precision->step == step + 1) return 0;
-    if (precision->step == step && precision->usage && step < limit) return 0;
+    if (precision->step == step && precision->usage && step < limit && !precision->accept_first) return 0;
     if ((converged || limit <= step) && openmx_fp32_enabled()) {
         const int usage = OpenMX_ScfPrecisionUsage(precision, comm);
         if (usage) {

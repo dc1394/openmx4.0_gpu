@@ -1,0 +1,26 @@
+{
+  "system": "Cu4k7",
+  "sha256": "5138342cf7ce5b7c9de9c2638388cd0132e45eaeeeed4365674eb51a461e27cf",
+  "ranks": 4,
+  "small": true,
+  "seed": 26124110,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    },
+    "H7": {
+      "base": "A5",
+      "options": {},
+      "fp64": true
+    }
+  }
+}

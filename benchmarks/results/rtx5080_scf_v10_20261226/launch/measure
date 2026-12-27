@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Replay a frozen session on the measurement host. Source one compiler/MPI environment first.
+set -euo pipefail
+if (( $# != 3 )); then
+    echo 'Usage: bash launch/measure <openmx binary> <session> <new work root>' >&2
+    exit 2
+fi
+program=$(realpath "$1")
+tag=$2
+work=$(realpath -m "$3")
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root/../../.."
+schema="$root/specs/$tag.json"
+read -r probe ranks cpu < <(python3 - "$schema" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+print(s['system'],s['ranks'],int(s.get('cpu',False)))
+PY
+)
+mkdir -p "$work/logs" "$work/runs"
+test ! -e "$work/runs/$tag"
+if [[ ! -e "$work/inputs" ]]; then ln -s "$root/inputs" "$work/inputs"; fi
+export OMP_NUM_THREADS=2 OMP_DYNAMIC=FALSE UCX_NET_DEVICES=lo
+export MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+ulimit -s 16384
+ulimit -c 0
+cmd=(python3 -u tools/benchmark_scf_v10.py "$schema" "$work/inputs/$probe.dat" "$program" "$work/runs/$tag")
+# Replay the same placement as the archived measurement on the 18-core host.
+unset SCF_SPLIT_HOST
+case "$tag" in
+    Sweep-*|Ref[1-5]-*|Blind-*|Panel-*|Trace-*|Replay-*|Direction-*) export SCF_SPLIT_HOST=1 ;;
+esac
+if ((cpu)); then
+    export I_MPI_PIN=0 I_MPI_FABRICS=shm MKL_DYNAMIC=FALSE
+    "${cmd[@]}" --mpiexec mpiexec --rank-prefix "bash $root/launch/ibind" 2>&1 | tee "$work/logs/$tag"
+else
+    bash "$root/launch/mps" "$work/logs" "${cmd[@]}" --rank-prefix "bash $root/launch/gpubind $ranks" 2>&1 | tee "$work/logs/$tag"
+fi

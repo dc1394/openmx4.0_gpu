@@ -1,0 +1,33 @@
+2026-12-26T19:52:43+09:00
+a35c8401d4cd32b141e37c5339c003d8e124ac5f
+Model name:                              Intel(R) Core(TM) i9-10980XE CPU @ 3.00GHz
+Thread(s) per core:                      2
+Core(s) per socket:                      18
+Socket(s):                               1
+name, driver_version, memory.total [MiB]
+NVIDIA GeForce RTX 5080, 595.112.07, 16303 MiB
+mpirun (Open MPI) 5.0.10rc2
+
+
+nvc 26.11-0 64-bit target on x86-64 Linux -tp cascadelake 
+NVIDIA Compilers and Tools
+Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+NVHPC bundled nvcc on PATH before the CMake toolkit selection
+Cuda compilation tools, release 13.4, V13.4.92
+Build cuda_13.4.r13.4/compiler.38855100_0
+CMake settings
+CMAKE_BUILD_TYPE:STRING=Release
+OPENMX_GPU_ARCH:STRING=sm_120
+OPENMX_GPU_BACKEND:STRING=CUDA
+CMAKE_BUILD_TYPE:STRING=Release
+OPENMX_CPU_COMPILER:STRING=ICX
+OPENMX_CPU_LINALG:STRING=MKL
+OPENMX_CPU_MPI:STRING=INTEL
+OPENMX_GPU_ARCH:STRING=
+OPENMX_GPU_BACKEND:STRING=CPU
+-- CUDA toolkit 13.5.1: /usr/local/cuda-13.5
+Cuda compilation tools, release 13.5, V13.5.79
+Build cuda_13.5.r13.5/compiler.39514324_0
+Intel(R) oneAPI DPC++/C++ Compiler 2026.0.0 (2026.0.0.20260331)
+Intel(R) MPI Library for Linux* OS, Version 2021.18.0 Build 20260327 (id: 821f207)
+-- Host numerical libraries: MKL (LP64), MPI INTEL

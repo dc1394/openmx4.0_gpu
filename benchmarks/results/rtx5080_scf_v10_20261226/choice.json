@@ -1,0 +1,121 @@
+{
+  "selected": "free",
+  "totals": {
+    "thermal": 173,
+    "quarter": 155,
+    "half": 158,
+    "double": 199,
+    "free": 148,
+    "secant": 148
+  },
+  "N6": {
+    "Al108k2T900": {
+      "A": 18,
+      "thermal": 12,
+      "free": 12,
+      "quarter": 13,
+      "secant": 12,
+      "half": 11,
+      "double": 12
+    },
+    "Al108k2T300": {
+      "thermal": 13,
+      "double": 16,
+      "half": 12,
+      "free": 12,
+      "quarter": 11,
+      "secant": 12,
+      "A": 20
+    },
+    "Al32k2": {
+      "double": 18,
+      "quarter": 11,
+      "free": 11,
+      "secant": 12,
+      "thermal": 14,
+      "half": 12,
+      "A": 16
+    },
+    "Al32k2T300": {
+      "thermal": 16,
+      "quarter": 12,
+      "half": 13,
+      "A": 17,
+      "free": 12,
+      "secant": 12,
+      "double": 22
+    },
+    "Cu64k2T450": {
+      "secant": 16,
+      "thermal": 16,
+      "double": 19,
+      "quarter": 17,
+      "A": 22,
+      "half": 16,
+      "free": 16
+    },
+    "Al8k3": {
+      "thermal": 12,
+      "secant": 10,
+      "quarter": 10,
+      "double": 12,
+      "A": 13,
+      "free": 10,
+      "half": 10
+    },
+    "Al4k3": {
+      "half": 12,
+      "A": 12,
+      "secant": 12,
+      "free": 12,
+      "double": 13,
+      "thermal": 12,
+      "quarter": 11
+    },
+    "Al4k3T300": {
+      "double": 14,
+      "free": 12,
+      "quarter": 12,
+      "half": 12,
+      "A": 12,
+      "thermal": 13,
+      "secant": 12
+    },
+    "Al4k3cold": {
+      "quarter": 15,
+      "secant": 11,
+      "half": 17,
+      "free": 11,
+      "A": 12,
+      "thermal": 21,
+      "double": 27
+    },
+    "Cu4k5": {
+      "double": 16,
+      "half": 13,
+      "secant": 14,
+      "A": 12,
+      "free": 13,
+      "thermal": 15,
+      "quarter": 13
+    },
+    "Cu4k7": {
+      "half": 13,
+      "secant": 13,
+      "free": 13,
+      "quarter": 13,
+      "thermal": 12,
+      "double": 13,
+      "A": 13
+    },
+    "Si64k2": {
+      "thermal": 17,
+      "secant": 12,
+      "A": 16,
+      "free": 14,
+      "half": 17,
+      "quarter": 17,
+      "double": 17
+    }
+  }
+}

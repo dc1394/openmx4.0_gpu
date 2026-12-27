@@ -1,0 +1,26 @@
+{
+  "system": "Al24slabk2T600",
+  "sha256": "8280969870bda41cdce8cf8c2b4a86b11ab942b6808bbc40c306fafc111df21b",
+  "ranks": 4,
+  "small": true,
+  "seed": 26124124,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    },
+    "H7": {
+      "base": "A5",
+      "options": {},
+      "fp64": true
+    }
+  }
+}

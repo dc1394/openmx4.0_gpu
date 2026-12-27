@@ -113,9 +113,18 @@ def diagnostics(log, steps=None):
             if auto['autopath_updates'] != len(mixes)+auto['skipped']:
                 raise ValueError('missing AutoPath update')
             result.update({k:int(v) for k,v in auto.items()})
-            # One five-double agreement per Pulay update, plus the cell minimum.
-            ndoubles += 5*result['autopath_updates'] + result['grid_minima']
-            ncalls += result['autopath_updates'] + result['grid_minima']
+            # Old logs voted even after locking the ordinary path.
+            votes = result.get('votes', result['autopath_updates'])
+            ndoubles += 5*votes + result['grid_minima']
+            ncalls += votes + result['grid_minima']
+        screening = re.findall(r'<scf_screen> ([^\n]+)', log)
+        if screening:
+            if len(screening) != 1 or switches or mixes:
+                raise ValueError('inconsistent screening-only run')
+            screen = dict(re.findall(r'(\w+)=(\S+)', screening[0]))
+            ncalls += int(screen['grid_minima']) + int(screen['decided'])
+            ndoubles += int(screen['grid_minima'])
+            result['screening'] = screen
         if eligible:
             ndoubles += (28 if any('projected' in row for row in solves) else 24) * steps
             ncalls += steps
@@ -123,7 +132,8 @@ def diagnostics(log, steps=None):
             ndoubles += 5 * steps
             ncalls += steps + len(solves)
         result['controller_collectives'] = ncalls
-        result['controller_payload_B'] = 8*ndoubles + (4*len(solves) if enforcing else 0)
+        result['controller_payload_B'] = (8*ndoubles + (4*len(solves) if enforcing else 0)
+                                          + (4*int(screen['decided']) if screening else 0))
     return result
 
 

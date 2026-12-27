@@ -1,0 +1,26 @@
+{
+  "system": "Al108shiftk2T900",
+  "sha256": "fff59015256559ff7165289067f0ddcd7935046b45d23086ef9f3243f643f2fb",
+  "ranks": 8,
+  "small": false,
+  "seed": 26124121,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    },
+    "H7": {
+      "base": "A5",
+      "options": {},
+      "fp64": true
+    }
+  }
+}

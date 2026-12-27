@@ -112,7 +112,9 @@ __pycache__/
 !/docs/CPP_CORE_MIGRATION.md
 !/docs/CPP_LIBRARY_ARCHITECTURE.md
 !/docs/ADAPTIVE_SCF_V7.md
+!/docs/ADAPTIVE_SCF_V10.md
 !/benchmarks/results/rtx5080_scf_v7_20261224/*.md
+!/benchmarks/results/rtx5080_scf_v10_20261226/*.md
 !/modules/*/README.md
 !/source/legacy/README.md
 !/docs/RADEON_VALIDATION_20261027.md

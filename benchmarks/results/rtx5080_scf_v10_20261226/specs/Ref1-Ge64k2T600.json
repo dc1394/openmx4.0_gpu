@@ -1,0 +1,26 @@
+{
+  "system": "Ge64k2T600",
+  "sha256": "1baa135ecc279b8ca6b6956545bd8623232381744412661de1cd3df1971e75e4",
+  "ranks": 8,
+  "small": false,
+  "seed": 26124122,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    },
+    "H7": {
+      "base": "A5",
+      "options": {},
+      "fp64": true
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "system": "MgO64k2T600",
+  "sha256": "61e1c4063a3ac3e83d204961e9797aed8fa0c3f96868af79f87a84c7f7a65d1a",
+  "ranks": 8,
+  "small": false,
+  "seed": 26123311,
+  "rounds": [
+    "warm",
+    "t1",
+    "t2",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "Rule": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 256,
+        "scf.Adaptive.Screening.Rule": "on"
+      }
+    },
+    "NS": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 256
+      }
+    },
+    "V7": {
+      "base": "Auto5",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.AutoPath.S1": 0.8848852185756099,
+        "scf.Adaptive.AutoPath.S2": 0.9133251924883112
+      }
+    }
+  }
+}

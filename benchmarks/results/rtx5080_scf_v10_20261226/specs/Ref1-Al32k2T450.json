@@ -1,0 +1,26 @@
+{
+  "system": "Al32k2T450",
+  "sha256": "bf4ea74f4e0bb8bead2b7c8d6d9bad4b235dfb7360caa4ec5ff98ddc0ebf93b5",
+  "ranks": 4,
+  "small": true,
+  "seed": 26124126,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    },
+    "H7": {
+      "base": "A5",
+      "options": {},
+      "fp64": true
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "system": "Al108k2T900",
+  "sha256": "74ff51b4b78bccd648faddc21c09b8d41b7e2d6e79023c19e123decf2f14c042",
+  "ranks": 8,
+  "small": false,
+  "seed": 26122913,
+  "rounds": [
+    "warm",
+    "t1"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "NS": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7
+      }
+    },
+    "H7": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 7
+      }
+    },
+    "K0S": {
+      "base": "K0S-5",
+      "options": {
+        "scf.Mixing.History": 7
+      }
+    }
+  }
+}

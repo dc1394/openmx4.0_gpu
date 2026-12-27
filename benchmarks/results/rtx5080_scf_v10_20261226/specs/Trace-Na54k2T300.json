@@ -1,0 +1,18 @@
+{
+  "system": "Na54k2T300",
+  "sha256": "ba56f66c9064e3806c56a80f3409eb656c24655ecd5d57a360b1250392da406e",
+  "ranks": 8,
+  "small": false,
+  "seed": 26126017,
+  "rounds": [
+    "trace"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5T",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    }
+  }
+}

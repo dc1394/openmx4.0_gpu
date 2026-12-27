@@ -1,0 +1,18 @@
+{
+  "system": "Cu108k2T450",
+  "sha256": "7c7702f90dca777733c184261128c357e53d67a1af239fdbfd76d27e5af82581",
+  "ranks": 8,
+  "small": false,
+  "seed": 26126012,
+  "rounds": [
+    "trace"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5T",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    }
+  }
+}

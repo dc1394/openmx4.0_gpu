@@ -1,0 +1,28 @@
+{
+  "system": "Al32k3T300",
+  "sha256": "c060bf48725ec6be6e9a6aced6b0c7c2aed2c4f02465f45ffb3e66420fd9ce40",
+  "ranks": 4,
+  "small": true,
+  "seed": 26123314,
+  "rounds": [
+    "warm",
+    "t1",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "Rule": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Rule": "on"
+      }
+    }
+  }
+}

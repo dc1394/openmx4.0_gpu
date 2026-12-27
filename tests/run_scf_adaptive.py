@@ -58,6 +58,23 @@ def check_autopath(opts, parent):
     n0,_,checked=evaluate('N0','mixing',data+'scf.Adaptive.Width none\n')
     if n0['changed'] or not n0['pulay'] or checked!=normal:
         raise ValueError('N0 must estimate but must preserve all nominal updates')
+    screen=data+'scf.Adaptive.Width none\nscf.Adaptive.ChargeScreening on\n'
+    ns,_,fast=evaluate('NS','mixing',screen)
+    _,_,traced=evaluate('NS-trace','mixing',screen+'scf.Adaptive.Trace on\n')
+    if fast!=traced or ns['pulay'] or ns['controller_collectives'] or not int(ns['screening']['applied']):
+        raise ValueError('screening-only shortcut changed the density or executed the fit')
+    rule,_,updates=evaluate('rule','mixing',screen+'scf.Adaptive.Screening.Rule on\n'
+                           'scf.Adaptive.Screening.FreeElectron on\n')
+    evidence=rule['screening']
+    if (updates!=normal or rule['pulay'] or evidence['selected']!='0' or evidence['decided']!='1'
+            or evidence['evaluations']!='1' or evidence['votes']!='0' or evidence['applied']!='0'):
+        raise ValueError(f'Si8 must take the ordinary path after one observation: {evidence}')
+    capped,_,updates=evaluate('scaled','mixing',screen+'scf.Adaptive.Screening.Fixed 0.1\n'
+                             'scf.Adaptive.Screening.Scale 2\nscf.Adaptive.Screening.Cap 0.15\n')
+    fixed,_,direct=evaluate('fixed','mixing',screen+'scf.Adaptive.Screening.Fixed 0.15\n')
+    if (updates!=direct or float(capped['screening']['first_k2'])!=.15 or
+            fixed['screening']['last_k2']!=capped['screening']['last_k2']):
+        raise ValueError('fixed, scale and cap order')
     for mode in ('off','shadow','on'):
         text=data+config+'scf.Adaptive.Trace on\nscf.Adaptive.ChargeScreening on\n'
         row,log,updates=evaluate(mode,'mixing',text+f'scf.Adaptive.AutoPath {mode}\n')
@@ -71,6 +88,8 @@ def check_autopath(opts, parent):
             raise ValueError('shadow changed the trajectory')
         elif mode=='on' and (updates!=normal or any(e['fit']!='0' or float(e['screen2']) for e in events)):
             raise ValueError('locked A must preserve all nominal updates and omit the response')
+        if mode=='on' and not (0<row['votes']<=4 and row['votes']<row['autopath_updates']):
+            raise ValueError('locked A should not keep voting')
         delta=differences(row,ref)
         if any(v is not None and v>LIMIT[k] for k,v in delta.items()):
             raise ValueError(f'{mode}: physical mismatch {delta}')

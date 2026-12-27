@@ -14,6 +14,7 @@ from compare_gpu_suites import read_output
 from run_gpu_suites import read_result_rows
 from benchmark_adaptive_scf import diagnostics, differences, populations, summarize, LIMIT
 from benchmark_scf_v3 import cases, shared_fp64
+from benchmark_scf_v10 import metrics, prepare, schedule
 from calibrate_scf_oa import calibrate, keywords, forecast
 from summarize_scf_v3 import compare, interval, ratio_interval, read_sessions
 from report_scf_v7 import (autopath_evidence, counts, dna_probe, expected_order, fft_grid,
@@ -26,6 +27,34 @@ from run_scf_checkpoint import compare_replay, read_trace, shadow_test
 
 
 class SuiteOutputTest(unittest.TestCase):
+    def test_scf_residual_metrics(self):
+        # Keep the original iteration numbers across printed zeros.
+        m=metrics([1.,1.,1.e-5,0.,1.e-7,1.e-8,1.e-9],2)
+        self.assertEqual((m['N5'],m['N6'],m['N8'],m['points']),(3,4,4,4))
+        self.assertAlmostEqual(m['r'],1.)
+        self.assertIsNone(metrics([.5]*9,5)['N6'])
+        self.assertIsNone(metrics([.5]*8,5)['r'])
+        self.assertEqual(metrics([1.,1.e-6,1.e-7,1.e-8,1.e-12],1)['points'],4)
+        for norms in ([],[float('nan')],[float('inf')],[-1.]):
+            with self.assertRaises(ValueError):
+                metrics(norms,0)
+
+    def test_scf_prospective_diagnostic(self):
+        spec=dict(rounds=['warm','t1','diag'],cases={'A':{},'B':{}},seed=4)
+        self.assertEqual(list(schedule(spec)),list(schedule(spec)))
+        self.assertEqual(len(list(schedule(spec))),6)
+        data='System.Name probe\nscf.maxIter 90\nscf.criterion 1e-10\n'
+        mode,text,env=prepare(data,dict(base='NS',fp64=True),'diag',False)
+        self.assertEqual(mode,'mixing')
+        self.assertIn('scf.criterion 1e-14\n',text)
+        self.assertIn('scf.maxIter 60\n',text)
+        self.assertNotIn('scf.maxIter 90',text)
+        self.assertIn('scf.Adaptive.Width none',text)
+        self.assertIn('scf.fp32.enable off',text)
+        self.assertEqual(env,{'OPENMX_EIGEN_REFINE':'0','OPENMX_CUSOLVER_EMULATION':'0'})
+        log='<scf_screen> rule=1 decided=1 selected=0 grid_minima=1 votes=0\n'
+        self.assertEqual(diagnostics(log,12)['controller_payload_B'],12)
+
     def read(self, energies, trajectory=None):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "example.out"

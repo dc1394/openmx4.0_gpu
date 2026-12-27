@@ -69,6 +69,18 @@ typedef struct {
   double delta_mu, thermal_shift, error, first_error, charge_error;
 } OpenMXScfInspection;
 
+/* All strengths refer to kappa squared in bohr^-2. Zero-initialized C
+   clients retain unit scaling. The input reader requires a positive scale. */
+typedef struct {
+  double fixed, scale, cap, electrons;
+  int free_electron, rule;
+} OpenMXScfScreeningOptions;
+
+typedef struct {
+  int decided, selected, evaluations, updates, applied;
+  double electrons, thermal, free_k2, suppression, first_k2, last_k2;
+} OpenMXScfScreeningState;
+
 /* Optional interventions in an otherwise unmodified SCF cycle. keep is
    encoded as 1 + the number of older rows, so zero preserves all rows. */
 typedef struct {
@@ -76,6 +88,8 @@ typedef struct {
   int spin_mix, fixed_range, constant_metric, orbital_interval, charge_screening;
   int non_fermi; /* user-imposed occupations invalidate thermal diagnostics */
   OpenMXAutoPathOptions autopath;
+  OpenMXScfScreeningOptions screening;
+  int confirm_residual;
   int profile, extra_bands, verify_update, count_products;
   double magnetic_prior;
   double model[2][OPENMX_MODEL_SIZE];
@@ -92,6 +106,7 @@ int openmx_scf_confirm_forecast(OpenMXScfTrend*, int horizon, int step, double a
 typedef struct OpenMXAdaptiveScf {
   OpenMXScfExperiment experiment;
   OpenMXAutoPathState autopath;
+  OpenMXScfScreeningState screening;
   OpenMXScfThermal thermal;
   int spectrum_step;
   int reference_from, trim_from;
@@ -167,6 +182,11 @@ static inline int openmx_scf_split_spin(const OpenMXAdaptiveScf *a, const OpenMX
 }
 /* Optional charge-only preconditioner for the nonmagnetic/collinear K mixer.
    A zero return leaves the native Pulay step intact. */
+int openmx_scf_screening_valid(const OpenMXScfScreeningOptions*);
+double openmx_scf_free_k2(double electrons, double volume);
+int openmx_scf_screen_only(const OpenMXAdaptiveScf*);
+int openmx_scf_needs_spectrum(const OpenMXAdaptiveScf*);
+void openmx_scf_select_screening(OpenMXAdaptiveScf*, double volume, double minimum_g2);
 double openmx_scf_screening_squared(const OpenMXAdaptiveScf*, const OpenMXScfResponseGrid*);
 static inline double openmx_scf_charge_divisor(double g2, double screening_squared)
 {

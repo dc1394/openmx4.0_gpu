@@ -1,0 +1,23 @@
+{
+  "system": "DNA",
+  "sha256": "bb7f4cae1bbe2984caccad075a5c129aae2cbbb981f3610593b6c706a662b7b9",
+  "ranks": 18,
+  "small": false,
+  "seed": 26128100,
+  "rounds": [
+    "t1"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {}
+    },
+    "V7": {
+      "base": "Auto5",
+      "options": {
+        "scf.Adaptive.AutoPath.S1": 0.8848852185756099,
+        "scf.Adaptive.AutoPath.S2": 0.9133251924883112
+      }
+    }
+  }
+}

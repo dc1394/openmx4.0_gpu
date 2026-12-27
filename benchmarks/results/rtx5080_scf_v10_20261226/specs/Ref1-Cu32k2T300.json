@@ -1,0 +1,26 @@
+{
+  "system": "Cu32k2T300",
+  "sha256": "fad2a6549219c32f1a7cb7e028c2a75b41c89c1fc6997fe222b4ae0b755bafac",
+  "ranks": 4,
+  "small": true,
+  "seed": 26124132,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    },
+    "H7": {
+      "base": "A5",
+      "options": {},
+      "fp64": true
+    }
+  }
+}

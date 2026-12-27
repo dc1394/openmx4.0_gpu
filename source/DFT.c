@@ -969,6 +969,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       !GB_switch && !xanes_calc && !Exact_Exchange_Enabled(exact_exchange) ? experiment->horizon : 0;
   const int can_adapt=(adaptive->requested || trace) && Solver==3 && !Cnt_switch && !GB_switch &&
                       !xanes_calc && !Exact_Exchange_Enabled(exact_exchange);
+  const int confirm_residual=experiment->confirm_residual && can_adapt && !SpinP_switch &&
+      !Hub_U_switch && mix->method==OPENMX_SCF_MIX_DIIS_K && !experiment->non_fermi;
   adaptive->mixing_only=1;
   if (can_adapt && adaptive->requested && adaptive->requested!=OPENMX_ADAPTIVE_MIXING &&
       (mix->method==OPENMX_SCF_MIX_DIIS_K || mix->method==OPENMX_SCF_MIX_DIIS_V) &&
@@ -989,7 +991,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   if (experiment->autopath.mode || experiment->autopath.width || experiment->autopath.gain) {
     const OpenMXAutoPathOptions *p=&experiment->autopath;
     const char *reason=Solver!=3 ? "requires periodic Band" :
-        SpinP_switch!=0 ? "requires a nonmagnetic calculation" :
+        SpinP_switch!=0 && !(SpinP_switch==1 && !p->mode && p->width==OPENMX_WIDTH_NONE &&
+            experiment->charge_screening && !experiment->screening.rule) ? "requires a nonmagnetic calculation" :
         mix->method!=OPENMX_SCF_MIX_DIIS_K ? "requires RMM-DIISK" :
         adaptive->requested!=OPENMX_ADAPTIVE_MIXING ? "requires scf.Adaptive mixing" :
         mix->pulay_interval!=1 ? "requires scf.Mixing.EveryPulay 1" :
@@ -997,6 +1000,11 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     if (!reason) {
       adaptive->autopath.enabled=1;
       adaptive->autopath.mode=p->mode;
+    }
+    else if (experiment->screening.rule ||
+             (experiment->charge_screening && p->width==OPENMX_WIDTH_NONE)) {
+      /* A rejected screening-only request must never adjust a width. */
+      adaptive->mode=OPENMX_ADAPTIVE_OFF;
     }
     if (myid0==Host_ID) {
       const char *names[]={"off","shadow","on"};
@@ -1037,6 +1045,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     const int precision_usage = OpenMX_ScfPrecisionBeginStep(&scf_precision, SCF_iter, SCF_MAX, mpi_comm_level1);
     if (adaptive->mode) {
       openmx_scf_adaptive_step(adaptive,SCF_iter,mix->method,scf_control->criterion,Beta);
+      adaptive->autopath.iteration=LSCF_iter-SCF_iter_shift;
+      adaptive->autopath.pulay_start=mix->pulay_start;
       adaptive->verbose=myid0==Host_ID && (trace || 2<=level_stdout);
     }
     else if (experiment->keep || measure_scf || experiment->verify_update || experiment->count_products) {
@@ -1889,7 +1899,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
         dUele = fabs(energies->band - pUele);
     }
 
-    if (horizon) decision_norm=mixing_history->norm[0];
+    if (horizon || confirm_residual) decision_norm=mixing_history->norm[0];
     if (measure_scf) trace_check=MPI_Wtime();
     if (trace) {
       if (myid0==Host_ID) {
@@ -2595,6 +2605,15 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     Read_SCF_keywords(scf_control,mix);
     if (Cnt_switch==0) SCF_MAX = scf_control->max_iterations + exx_inner_start;
     const int stop_input=po;
+    if (confirm_residual && scf_precision.step==SCF_iter+1) {
+      const int unchanged=!retried && decision_beta==Beta && original_shift==SCF_iter_shift &&
+          decision_criterion==scf_control->criterion && mix->method==OPENMX_SCF_MIX_DIIS_K;
+      OpenMX_ScfPrecisionPermitFirst(&scf_precision,decision_norm,mixing_history->norm[0],
+                                     unchanged ? decision_criterion : 0,mpi_comm_level1);
+      if (myid0==Host_ID && (trace || 2<=level_stdout))
+        printf("<scf_confirm> mixed_step=%d permit_first=%d before=%.17g after=%.17g\n",
+               SCF_iter,scf_precision.accept_first,decision_norm,mixing_history->norm[0]);
+    }
     po = OpenMX_ScfPrecisionStop(&scf_precision, SCF_iter, SCF_MAX, po, mpi_comm_level1);
     /* Never override native decisions. Predict from the pre-mix norm.
        Any rank with an unreliable sample can veto the reservation. */
@@ -2681,8 +2700,16 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   }
   if (adaptive->autopath.mode && myid0==Host_ID && (trace || 2<=level_stdout)) {
     const OpenMXAutoPathState *s=&adaptive->autopath;
-    printf("<adaptive_scf> autopath_updates=%d selected_step=%d retired_step=%d skipped=%d grid_minima=%d\n",
-           s->decisions,s->selected_step,s->retired_step,s->skipped,s->grid_reductions);
+    printf("<adaptive_scf> autopath_updates=%d selected_step=%d retired_step=%d skipped=%d grid_minima=%d votes=%d\n",
+           s->decisions,s->selected_step,s->retired_step,s->skipped,s->grid_reductions,s->votes);
+  }
+  if (openmx_scf_screen_only(adaptive) && myid0==Host_ID && (trace || 2<=level_stdout)) {
+    const OpenMXScfScreeningState *s=&adaptive->screening;
+    printf("<scf_screen> rule=%d decided=%d selected=%d first=%d evaluations=%d updates=%d applied=%d "
+           "thermal=%.17g free_k2=%.17g min_g2=%.17g S_FE=%.17g first_k2=%.17g last_k2=%.17g grid_minima=%d votes=%d\n",
+           experiment->screening.rule,s->decided,s->selected,adaptive->autopath.selected_step,
+           s->evaluations,s->updates,s->applied,s->thermal,s->free_k2,adaptive->autopath.minimum_g2,
+           s->suppression,s->first_k2,s->last_k2,adaptive->autopath.grid_reductions,adaptive->autopath.votes);
   }
   /* Postprocessing may call a mixer again to prepare output grids. */
   adaptive->mode=OPENMX_ADAPTIVE_OFF;

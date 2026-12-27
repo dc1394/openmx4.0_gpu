@@ -1,0 +1,22 @@
+{
+  "system": "Si64k2",
+  "sha256": "0d96d684aa2af1cca3e5e1109a419cbfc00c221ed69bd06863c6a22c23a299fb",
+  "ranks": 4,
+  "small": false,
+  "seed": 26122746,
+  "rounds": [
+    "warm",
+    "t1"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {}
+    },
+    "NS": {
+      "base": "NS",
+      "options": {}
+    }
+  },
+  "cpu": true
+}

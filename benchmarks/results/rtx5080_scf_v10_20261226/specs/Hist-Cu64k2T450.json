@@ -1,0 +1,87 @@
+{
+  "system": "Cu64k2T450",
+  "sha256": "fe8646a9043f6e2d6075c62ed33eb52e0ac0782b18205c6c77ede7ec4ff65edf",
+  "ranks": 8,
+  "small": false,
+  "seed": 26122602,
+  "rounds": [
+    "warm",
+    "t1",
+    "t2",
+    "diag"
+  ],
+  "cases": {
+    "A7": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 7
+      }
+    },
+    "NS7": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7
+      }
+    },
+    "A9": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 9
+      }
+    },
+    "NS9": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 9
+      }
+    },
+    "A12": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 12
+      }
+    },
+    "NS12": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 12
+      }
+    },
+    "A15": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "NS15": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "A20": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 20
+      }
+    },
+    "NS20": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 20
+      }
+    },
+    "A30": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 30
+      }
+    },
+    "NS30": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 30
+      }
+    }
+  }
+}

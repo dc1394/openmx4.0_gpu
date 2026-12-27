@@ -1,0 +1,43 @@
+{
+  "system": "Cu64k2T450",
+  "sha256": "fe8646a9043f6e2d6075c62ed33eb52e0ac0782b18205c6c77ede7ec4ff65edf",
+  "ranks": 8,
+  "small": false,
+  "seed": 26122612,
+  "rounds": [
+    "warm",
+    "t1",
+    "t2",
+    "diag"
+  ],
+  "cases": {
+    "P10": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.StartPulay": 10
+      }
+    },
+    "P20": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.StartPulay": 20
+      }
+    },
+    "Half": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Kerker.factor": 0.6268527593965
+      }
+    },
+    "Double": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Kerker.factor": 2.507411037586
+      }
+    }
+  }
+}

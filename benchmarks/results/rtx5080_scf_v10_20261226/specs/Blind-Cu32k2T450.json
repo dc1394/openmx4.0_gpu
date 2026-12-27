@@ -1,0 +1,44 @@
+{
+  "system": "Cu32k2T450",
+  "sha256": "986248054b5566d35d4c980af4e26ee0c22f67117c6d060bf93601c0ac25d5e9",
+  "ranks": 4,
+  "small": true,
+  "seed": 26123301,
+  "rounds": [
+    "warm",
+    "t1",
+    "t2",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "Rule": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Rule": "on"
+      }
+    },
+    "NS": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on"
+      }
+    },
+    "V7": {
+      "base": "Auto5",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.AutoPath.S1": 0.8848852185756099,
+        "scf.Adaptive.AutoPath.S2": 0.9133251924883112
+      }
+    }
+  }
+}

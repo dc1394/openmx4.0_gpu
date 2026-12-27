@@ -1,0 +1,18 @@
+{
+  "system": "Al32k3T300",
+  "sha256": "c060bf48725ec6be6e9a6aced6b0c7c2aed2c4f02465f45ffb3e66420fd9ce40",
+  "ranks": 4,
+  "small": true,
+  "seed": 26126025,
+  "rounds": [
+    "trace"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5T",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    }
+  }
+}

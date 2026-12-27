@@ -110,6 +110,78 @@ void response()
   near(openmx_scf_cell_kernel(x,x,z),0);
 }
 
+void screening()
+{
+  auto a=cycle(OPENMX_ADAPTIVE_MIXING);
+  a.experiment.charge_screening=1;
+  a.experiment.autopath.width=OPENMX_WIDTH_NONE;
+  a.autopath.enabled=1;
+  auto& e=a.experiment.screening;
+  auto& s=a.screening;
+  OpenMXScfResponseGrid h{};
+  h.channels=1;
+  h.volume=1;
+  auto k2=[&] { return openmx_scf_screening_squared(&a,&h); };
+  require(openmx_scf_screen_only(&a),"manual charge-only mode");
+  near(k2(),four_pi);
+  e.scale=.25;
+  near(k2(),four_pi*.25);
+  e.fixed=8;
+  near(k2(),2);
+  e.cap=1.75;
+  near(k2(),1.75);
+  require(openmx_scf_screening_valid(&e),"valid fixed scale and cap");
+  e.free_electron=1;
+  require(!openmx_scf_screening_valid(&e),"incompatible strengths");
+  e.fixed=e.cap=0;
+  e.scale=nan_value;
+  require(!openmx_scf_screening_valid(&e),"nonfinite scale");
+  near(k2(),0);
+  e.scale=1;
+  s.electrons=2;
+  const double fe=openmx_scf_free_k2(2,1);
+  near(fe,4/std::numbers::pi*std::cbrt(6*std::numbers::pi*std::numbers::pi));
+  near(openmx_scf_free_k2(2,0),0);
+  near(openmx_scf_free_k2(-1,1),0);
+  near(k2(),fe);
+  e.electrons=16;
+  near(k2(),2*fe);
+  e.electrons=0;
+  e.rule=1;
+  near(k2(),0);
+  a.autopath.pulay_start=5;
+  a.autopath.iteration=4;
+  require(!openmx_scf_needs_spectrum(&a),"do not estimate before Pulay");
+  a.autopath.iteration=5;
+  require(openmx_scf_needs_spectrum(&a),"first Pulay estimates thermal strength");
+  openmx_scf_select_screening(&a,1,.249*fe);
+  require(s.selected && !openmx_scf_needs_spectrum(&a),"large metallic cell");
+  next(a);
+  openmx_scf_select_screening(&a,1,fe);
+  near(k2(),fe);
+  h.precondition=1;
+  near(k2(),0);
+  h.precondition=0;
+  e.free_electron=0;
+  require(openmx_scf_needs_spectrum(&a),"selected thermal updates still require the spectrum");
+  near(k2(),0); // stale
+  openmx_scf_adaptive_spectrum(&a,2,0,0,0);
+  near(k2(),2*four_pi);
+  for (int bad=0;bad<7;++bad) {
+    s={};
+    s.electrons=2;
+    openmx_scf_adaptive_spectrum(&a,bad==0 ? .099*fe/four_pi : 1,
+                                bad==1 ? 1.e-7 : 0,bad==2 ? 1.e-6 : 0,0);
+    if (bad==3) ++a.step;
+    a.experiment.non_fermi=bad==4;
+    openmx_scf_select_screening(&a,1,bad==5 ? 0 : bad==6 ? .251*fe : .2*fe);
+    require(s.decided && !s.selected && !openmx_scf_needs_spectrum(&a),"unsafe or small cell");
+    near(k2(),0);
+  }
+  openmx_scf_adaptive_begin(&a,a.method,1,a.criterion);
+  require(!a.screening.decided && a.experiment.screening.rule,"selection belongs to one cycle");
+}
+
 void spin()
 {
   auto a=cycle(OPENMX_ADAPTIVE_MIXING);
@@ -671,6 +743,7 @@ int main(int argc,char** argv)
   try {
     const std::string_view name=argv[1];
     if (name=="response") response();
+    else if (name=="screening") screening();
     else if (name=="orbital") orbital();
     else if (name=="spin") spin();
     else if (name=="split") split();

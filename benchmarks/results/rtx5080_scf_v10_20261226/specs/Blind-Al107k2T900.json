@@ -1,0 +1,44 @@
+{
+  "system": "Al107k2T900",
+  "sha256": "fa74610e3a6005622b41085d7311e6a1a07cd6c70caf5fe3918512ceac0f4574",
+  "ranks": 8,
+  "small": false,
+  "seed": 26123308,
+  "rounds": [
+    "warm",
+    "t1",
+    "t2",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "Rule": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Rule": "on"
+      }
+    },
+    "NS": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on"
+      }
+    },
+    "V7": {
+      "base": "Auto5",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.AutoPath.S1": 0.8848852185756099,
+        "scf.Adaptive.AutoPath.S2": 0.9133251924883112
+      }
+    }
+  }
+}

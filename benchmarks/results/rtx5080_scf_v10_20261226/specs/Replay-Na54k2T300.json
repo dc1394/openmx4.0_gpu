@@ -1,0 +1,47 @@
+{
+  "system": "Na54k2T300",
+  "sha256": "ba56f66c9064e3806c56a80f3409eb656c24655ecd5d57a360b1250392da406e",
+  "ranks": 8,
+  "small": true,
+  "seed": 26123305,
+  "rounds": [
+    "warm",
+    "t1",
+    "t2",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "Rule": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 54,
+        "scf.Adaptive.Screening.Rule": "on"
+      }
+    },
+    "NS": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 54
+      }
+    },
+    "V7": {
+      "base": "Auto5",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.AutoPath.S1": 0.8848852185756099,
+        "scf.Adaptive.AutoPath.S2": 0.9133251924883112
+      }
+    }
+  },
+  "replay_of": "Blind-Na54k2T300"
+}

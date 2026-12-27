@@ -1,0 +1,28 @@
+{
+  "system": "Cu32k3T900",
+  "sha256": "0b7486e4f13e650d98760d84dd25a6b72307b2a49f2b4bb802c1eede8698d70d",
+  "ranks": 4,
+  "small": true,
+  "seed": 26123328,
+  "rounds": [
+    "warm",
+    "t1",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "Rule": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Rule": "on"
+      }
+    }
+  }
+}

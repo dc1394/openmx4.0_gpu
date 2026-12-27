@@ -39,6 +39,7 @@ typedef struct {
   int grid[3], cached;
   double reciprocal[9], minimum_g2;
   int reductions, grid_reductions, decisions, skipped, selected_step, retired_step;
+  int votes;
   double seconds[OPENMX_AUTOPATH_TIMES];
 } OpenMXAutoPathState;
 

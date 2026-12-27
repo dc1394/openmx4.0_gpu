@@ -1,0 +1,26 @@
+{
+  "system": "Al32k2T300",
+  "sha256": "1a60a8a68b9262ed4358f505bc17a8c81d2fb7bd96f381e6e5dd65a73803ce24",
+  "ranks": 4,
+  "small": false,
+  "seed": 26122732,
+  "rounds": [
+    "warm",
+    "t1"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "NS": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7
+      }
+    }
+  },
+  "cpu": true
+}

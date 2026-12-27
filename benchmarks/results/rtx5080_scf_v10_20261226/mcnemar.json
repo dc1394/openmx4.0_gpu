@@ -1,0 +1,14 @@
+{
+  "NS": {
+    "candidate_only": 3,
+    "baseline_only": 0,
+    "same": 0,
+    "p": 0.25
+  },
+  "K2S": {
+    "candidate_only": 3,
+    "baseline_only": 0,
+    "same": 0,
+    "p": 0.25
+  }
+}

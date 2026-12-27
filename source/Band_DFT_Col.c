@@ -6613,6 +6613,7 @@ diagonalize1:
 
     double adaptive_dn=0.0, adaptive_count=0.0, adaptive_tail=0.0;
     const int profile_scf=state->adaptive->experiment.profile;
+    const int need_spectrum=openmx_scf_needs_spectrum(state->adaptive);
     const double occupation_start=profile_scf ? MPI_Wtime() : 0;
     const int projection=openmx_scf_audits_oa(state->adaptive);
     /* Profile only: stage the occupations once on both sides of A/N0.
@@ -6644,7 +6645,7 @@ diagonalize1:
                 FermiF = FermiFunc(x, spin, l, &l, &x);
 
                 if (profile_occ) profile_occ[l-1]=FermiF;
-                else if (state->adaptive->mode) {
+                else if (need_spectrum) {
                     adaptive_count += FermiF * T_k_op[kloop];
                     adaptive_dn += FermiF * (1.0-FermiF) * T_k_op[kloop];
                     if (projection) {
@@ -6657,7 +6658,7 @@ diagonalize1:
                 }
                 Eele0[spin] += FermiF * EIGEN[spin][kloop][l] * (double)T_k_op[kloop];
             }
-            if (profile_occ && state->adaptive->mode) {
+            if (profile_occ && need_spectrum) {
                 const double start=MPI_Wtime();
                 for (int j=0;j<MaxN;++j) {
                     const double f=profile_occ[j];
@@ -6683,8 +6684,10 @@ diagonalize1:
         state->adaptive->autopath.seconds[OPENMX_AUTOPATH_DERIVATIVE]+=derivative_time;
         state->adaptive->autopath.seconds[OPENMX_AUTOPATH_OCCUPATIONS]+=MPI_Wtime()-occupation_start-derivative_time;
     }
-    if (state->adaptive->mode) {
+    if (need_spectrum) {
         const double factor=(SpinP_switch == 0 ? 2.0 : 1.0) / sum_weights;
+        state->adaptive->screening.electrons=TZ-system_charge;
+        ++state->adaptive->screening.evaluations;
         openmx_scf_adaptive_spectrum(state->adaptive,Beta*factor*adaptive_dn,
             factor*adaptive_count-(TZ-system_charge),adaptive_tail,state->chemical->chemical_potential);
         if (state->adaptive->autopath.mode || state->adaptive->experiment.trace) {

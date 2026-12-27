@@ -1,0 +1,23 @@
+Al4k3 / Intel MPI / MKL_VERBOSE=1 OMP_DISPLAY_AFFINITY=TRUE on separate rank streams
+0 8,9 2 1 0 0 default auto
+1 10,11 2 1 0 0 default auto
+2 12,13 2 1 0 0 default auto
+3 14,15 2 1 0 0 default auto
+raw.0:  [host] OMP_AFFINITY_FORMAT='OMP: pid %P tid %i thread %n bound to OS proc set {%A}'
+raw.0:OMP: pid 1490464 tid 1490464 thread 0 bound to OS proc set {8}
+raw.0:OMP: pid 1490464 tid 1490490 thread 1 bound to OS proc set {9}
+raw.1:  [host] OMP_AFFINITY_FORMAT='OMP: pid %P tid %i thread %n bound to OS proc set {%A}'
+raw.1:OMP: pid 1490465 tid 1490465 thread 0 bound to OS proc set {10}
+raw.1:OMP: pid 1490465 tid 1490489 thread 1 bound to OS proc set {11}
+raw.2:  [host] OMP_AFFINITY_FORMAT='OMP: pid %P tid %i thread %n bound to OS proc set {%A}'
+raw.2:OMP: pid 1490466 tid 1490466 thread 0 bound to OS proc set {12}
+raw.2:OMP: pid 1490466 tid 1490491 thread 1 bound to OS proc set {13}
+raw.3:  [host] OMP_AFFINITY_FORMAT='OMP: pid %P tid %i thread %n bound to OS proc set {%A}'
+raw.3:OMP: pid 1490467 tid 1490467 thread 0 bound to OS proc set {14}
+raw.3:OMP: pid 1490467 tid 1490492 thread 1 bound to OS proc set {15}
+  75570 raw.0:NThr:1
+  92058 raw.1:NThr:1
+  75402 raw.2:NThr:1
+  92058 raw.3:NThr:1
+<DFT>  SCF converged after 16 steps (limit 90), residual 5.620061e-10, scf.criterion 1.000000e-10, |delta Uele| 5.840750e-11, scf.fp32.enable=off, no mixed-step confirmation triggered
+The calculation was normally finished.

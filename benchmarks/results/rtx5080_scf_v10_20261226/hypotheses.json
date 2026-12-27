@@ -1,0 +1,33 @@
+{
+  "H1_free": {
+    "delta": [
+      0,
+      0,
+      -1
+    ],
+    "decision": "support"
+  },
+  "H1_secant": {
+    "delta": [
+      0,
+      0,
+      -1
+    ],
+    "decision": "support"
+  },
+  "H1_best": {
+    "delta": [
+      0,
+      0,
+      -1
+    ],
+    "decision": "support"
+  },
+  "H2": {
+    "delta": [
+      1,
+      -1
+    ],
+    "decision": "hold"
+  }
+}

@@ -198,11 +198,15 @@ extern "C" void openmx_scf_adaptive_step(OpenMXAdaptiveScf* a, int step, int met
       (a->step && a->beta != beta)) {
     const int reference=a->reference_from, trim=a->trim_from;
     const auto autopath=a->autopath;
+    const auto screening=a->screening;
     openmx_scf_adaptive_begin(a, method, 1, criterion);
     // Preserve the per-calculation totals and cell cache only. There is
     // no valid observation history across a method or temperature change.
     a->autopath=autopath;
     a->autopath.window={};
+    // The single-shot rule is fixed for this SCF cycle. A restart of
+    // the predictor does not turn it back into an online selector.
+    a->screening=screening;
     a->reference_from=reference;
     a->trim_from=trim;
   }
@@ -274,18 +278,83 @@ extern "C" void openmx_scf_perturb_history(const OpenMXAdaptiveScf* a, OpenMXScf
   h->perturbed=rows;
 }
 
+extern "C" int openmx_scf_screening_valid(const OpenMXScfScreeningOptions* p)
+{
+  return p && p->scale>0 && p->fixed>=0 && p->cap>=0 && p->electrons>=0 &&
+      std::isfinite(p->scale) && std::isfinite(p->fixed) && std::isfinite(p->cap) &&
+      std::isfinite(p->electrons) && !(p->free_electron && p->fixed>0) &&
+      (!p->electrons || p->free_electron || p->rule);
+}
+
+extern "C" double openmx_scf_free_k2(double electrons, double volume)
+{
+  if (!(electrons>0 && volume>0)) return 0;
+  constexpr double pi=std::numbers::pi;
+  const double k2=(4/pi)*std::cbrt(3*pi*pi*(electrons/volume));
+  return std::isfinite(k2) ? k2 : 0;
+}
+
+extern "C" int openmx_scf_screen_only(const OpenMXAdaptiveScf* a)
+{
+  // Explicit trace still supports the older secant control. The single-shot
+  // rule never estimates a width, even in a diagnostic run.
+  return a && a->mode==OPENMX_ADAPTIVE_MIXING && a->method==OPENMX_SCF_MIX_DIIS_K &&
+      a->autopath.enabled && !a->autopath.mode && a->experiment.charge_screening &&
+      a->experiment.autopath.width==OPENMX_WIDTH_NONE &&
+      (!a->experiment.trace || a->experiment.screening.rule);
+}
+
+extern "C" int openmx_scf_needs_spectrum(const OpenMXAdaptiveScf* a)
+{
+  if (!a || !a->mode) return 0;
+  if (a->autopath.mode==OPENMX_AUTOPATH_ON && a->autopath.window.locked &&
+      a->autopath.window.path==OPENMX_PATH_A && !a->experiment.trace) return 0;
+  if (!openmx_scf_screen_only(a)) return 1;
+  if (a->autopath.iteration<a->autopath.pulay_start) return 0;
+  const auto& e=a->experiment.screening;
+  return !e.rule || !a->screening.decided ||
+         (a->screening.selected && !e.free_electron && !e.fixed);
+}
+
+extern "C" void openmx_scf_select_screening(OpenMXAdaptiveScf* a, double volume, double min_g2)
+{
+  auto& s=a->screening;
+  if (s.decided) return;
+  s.decided=1;
+  const auto& e=a->experiment.screening;
+  s.free_k2=openmx_scf_free_k2(e.electrons>0 ? e.electrons : s.electrons, volume);
+  if (min_g2>0 && std::isfinite(min_g2+s.free_k2))
+    s.suppression=s.free_k2/(min_g2+s.free_k2);
+  if (a->step<=0 || a->step!=a->spectrum_step || a->experiment.non_fermi ||
+      !(s.free_k2>0 && a->derivative>=0 && std::abs(a->electron_error)<=1.e-8 &&
+        a->tail>=0 && a->tail<=1.e-9)) return;
+  const double thermal=four_pi*a->derivative/volume;
+  if (!std::isfinite(thermal)) return;
+  s.thermal=thermal;
+  s.selected=thermal>=0.1*s.free_k2 && s.suppression>=0.80;
+}
+
 extern "C" double openmx_scf_screening_squared(const OpenMXAdaptiveScf* a,
                                                 const OpenMXScfResponseGrid* h)
 {
-  // Leave the native large-residual safeguard alone. In the small-residual
-  // regime use the same thermal response as the charge prior. This changes
-  // the direction, not the Pulay coefficients or the magnetic residual.
+  // Leave the native large-residual safeguard, Pulay coefficients and
+  // magnetic residual alone. Both the predictor and update call this routine.
   if (h->disable_screening || !a->experiment.charge_screening || h->channels<1 || h->channels>2 ||
       a->method!=OPENMX_SCF_MIX_DIIS_K || h->potential || h->precondition ||
       (a->mode!=OPENMX_ADAPTIVE_MIXING && a->mode!=OPENMX_ADAPTIVE_SEQUENTIAL) ||
-      !(h->volume>0 && a->derivative>0 && std::abs(a->electron_error)<=1.e-8)) return 0;
-  const double k2=four_pi*a->derivative/h->volume;
-  return std::isfinite(k2) ? k2 : 0;
+      !(h->volume>0 && std::isfinite(h->volume))) return 0;
+  const auto& e=a->experiment.screening;
+  const auto& s=a->screening;
+  if (e.rule && (!s.decided || !s.selected)) return 0;
+  if (!(e.rule && (e.free_electron || e.fixed>0)) &&
+      (a->spectrum_step!=a->step || !(std::abs(a->electron_error)<=1.e-8))) return 0;
+  double k2=e.fixed;
+  if (e.free_electron) k2=e.rule ? s.free_k2 :
+      openmx_scf_free_k2(e.electrons>0 ? e.electrons : s.electrons,h->volume);
+  else if (!e.fixed) k2=four_pi*a->derivative/h->volume;
+  k2*=e.scale==0 ? 1.0 : e.scale;
+  if (!(k2>0 && std::isfinite(k2))) return 0;
+  return e.cap>0 ? std::min(k2,e.cap) : k2;
 }
 
 extern "C" void openmx_scf_response_sums(const OpenMXAdaptiveScf* a, const OpenMXScfResponseGrid* h,

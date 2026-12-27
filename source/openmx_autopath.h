@@ -65,6 +65,17 @@ static inline OpenMXAutoPathUpdate OpenMX_AutoPathChoose(OpenMXAdaptiveScf *a,
 
   OpenMXAutoPathWindow *w=&s->window;
   const int locked=w->locked, old=w->path;
+  /* A unanimous A is terminal until an explicit cycle/window reset.
+     No rank can enter a conditional fit, so there is nothing to vote on. */
+  if (s->mode==OPENMX_AUTOPATH_ON && locked && old==OPENMX_PATH_A) {
+    u.decision.reason=OPENMX_PATH_RETIRED;
+    u.applied=OPENMX_PATH_A;
+    u.skip=1;
+    h->disable_screening=1;
+    ++s->decisions;
+    ++s->skipped;
+    return u;
+  }
   /* Spectrum samples follow consecutive SCF and mixer iterations.
      Validate the translated slot independently. The response fit still
      uses the native history number and resets at its discontinuities. */
@@ -85,6 +96,7 @@ static inline OpenMXAutoPathUpdate OpenMX_AutoPathChoose(OpenMXAdaptiveScf *a,
   const double k2=u.signal.raw_k2;
   double agreement[]={ready,code,-code,k2,-k2};
   MPI_Allreduce(MPI_IN_PLACE,agreement,5,MPI_DOUBLE,MPI_MIN,comm);
+  ++s->votes;
   ++s->decisions;
   u.veto=!agreement[0] || agreement[1]!=-agreement[2] || agreement[3]!=-agreement[4];
   if (u.veto) {

@@ -60,6 +60,7 @@ static void sequence(int rank, int mode, int veto)
     CHECK(a.autopath.reductions==!skip);
     CHECK((widths.screening_squared>0)==(!skip && a.experiment.charge_screening));
     CHECK(a.autopath.decisions==(mode ? i : 0));
+    if (mode==OPENMX_AUTOPATH_ON && veto && i>5) CHECK(a.autopath.votes==5);
     if (skip) {
       CHECK(alpha==nominal && widths.magnetic_alpha==nominal);
       CHECK(!a.plan.solve && !a.previous_prediction);
@@ -78,6 +79,46 @@ static void sequence(int rank, int mode, int veto)
   CHECK(a.autopath.minimum_g2==0);
 }
 
+/* The rule uses the true FFT minimum only once. A rank with no points
+   receives the same decision without entering the response estimator. */
+static void screening(int rank, int metal)
+{
+  const int k=OPENMX_SCF_MIX_DIIS_K;
+  double cell[4][4]={{0},{0,1,0,0},{0,0,1,0},{0,0,0,1}};
+  OpenMXAdaptiveScf a={0};
+  a.requested=OPENMX_ADAPTIVE_MIXING;
+  a.experiment.charge_screening=1;
+  a.experiment.autopath.width=OPENMX_WIDTH_NONE;
+  a.experiment.screening.rule=1;
+  a.experiment.screening.free_electron=1;
+  openmx_scf_adaptive_begin(&a,k,1,1.e-10);
+  a.autopath.enabled=1;
+  a.autopath.pulay_start=5;
+  OpenMXReciprocalHistory fft={0};
+  fft.real.spins=1;
+  fft.real.points=rank ? 0 : 1;
+  const double g2=.02;
+  for (int i=1;i<=8;++i) {
+    openmx_scf_adaptive_step(&a,i,k,1.e-10,32);
+    a.autopath.iteration=i;
+    CHECK(openmx_scf_needs_spectrum(&a)==(i==5));
+    if (i<5) continue;
+    if (i==5) {
+      CHECK(OpenMX_AutoPathNewGrid(&a,4,4,4,cell));
+      OpenMX_AutoPathGridMinimum(&a,rank ? INFINITY:g2,MPI_COMM_WORLD);
+      openmx_scf_adaptive_spectrum(&a,metal ? 24:0,0,0,0);
+      a.screening.electrons=8;
+    }
+    OpenMXSpinPulay widths={0};
+    const double alpha=OpenMX_AdaptivePulay(&a,i,&fft,NULL,NULL,rank ? NULL:&g2,NULL,
+        64,1,cell,0.01,2,NULL,NULL,1,.7,&widths,0,16,1,1,MPI_COMM_WORLD);
+    CHECK(alpha==.7 && widths.magnetic_alpha==.7);
+    CHECK(a.screening.decided && a.screening.selected==metal && a.autopath.selected_step==5);
+    CHECK((widths.screening_squared>0)==metal);
+    CHECK(!a.autopath.reductions && !a.autopath.votes && a.autopath.grid_reductions==1);
+  }
+}
+
 int main(int argc,char **argv)
 {
   int rank,size;
@@ -85,6 +126,8 @@ int main(int argc,char **argv)
   MPI_Comm_rank(MPI_COMM_WORLD,&rank);
   MPI_Comm_size(MPI_COMM_WORLD,&size);
   CHECK(size>=2);
+  screening(rank,0);
+  screening(rank,1);
   sequence(rank,OPENMX_AUTOPATH_OFF,0);
   for (int veto=0;veto<=8;++veto) {
     sequence(rank,OPENMX_AUTOPATH_ON,veto);

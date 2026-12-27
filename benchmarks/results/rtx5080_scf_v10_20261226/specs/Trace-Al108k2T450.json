@@ -1,0 +1,18 @@
+{
+  "system": "Al108k2T450",
+  "sha256": "fa7f830a51ecd53bb37b33aab78ce4dff79ac05cc2c87381a6fba2d0a5b653f6",
+  "ranks": 8,
+  "small": false,
+  "seed": 26126019,
+  "rounds": [
+    "trace"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5T",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    }
+  }
+}

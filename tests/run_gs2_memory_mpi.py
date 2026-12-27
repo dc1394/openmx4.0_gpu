@@ -17,13 +17,14 @@ CUDA = r'''
 #pragma once
 #include <stddef.h>
 typedef int cudaError_t;
-enum { cudaSuccess = 0 };
+enum { cudaSuccess = 0, cudaErrorMemoryAllocation = 2 };
 typedef struct { char bytes[16]; } cudaUUID_t;
 struct cudaDeviceProp { cudaUUID_t uuid; };
 int cudaGetDevice(int *);
 int cudaGetDeviceCount(int *);
 int cudaGetDeviceProperties(struct cudaDeviceProp *, int);
 int cudaGetLastError(void);
+int cudaPeekAtLastError(void);
 '''
 ELPA = r'''
 #pragma once
@@ -78,6 +79,7 @@ int cudaGetDeviceProperties(struct cudaDeviceProp *p, int d) {
     return property_failure && rank_id == 1;
 }
 int cudaGetLastError(void) { return 0; }
+int cudaPeekAtLastError(void) { return 0; }
 static int memory_queries;
 cudaError_t OpenMX_GpuMemGetInfo(size_t *f, size_t *t) { ++memory_queries; *f = device_free; *t = (size_t)40 << 30; return 0; }
 int openmx_gpu_local_size_noncollective(void) { return launcher_size; }
@@ -262,6 +264,13 @@ int main(int argc, char **argv) {
               (OPENMX_FP32_CACHED_ORBITALS | OPENMX_FP32_USED));
         CHECK(openmx_fp32_requested() && !openmx_fp32_enabled());
         CHECK(!OpenMX_ScfPrecisionStop(&precision, 2, 20, 1, grid_comm));
+        OpenMX_ScfPrecisionPermitFirst(&precision, 1.e-20, rank_id==1 ? 2.e-16 : 0, 1.e-10, grid_comm);
+        CHECK(!OpenMX_ScfPrecisionStop(&precision, 2, 20, 1, grid_comm));
+        OpenMX_ScfPrecisionPermitFirst(&precision, 2.e-16, 0, 1.e-10, grid_comm);
+        CHECK(!precision.accept_first);
+        OpenMX_ScfPrecisionPermitFirst(&precision, 1.e-20, 0, 1.e-10, grid_comm);
+        CHECK(!OpenMX_ScfPrecisionStop(&precision, 2, 20, 0, grid_comm));
+        CHECK(OpenMX_ScfPrecisionStop(&precision, 2, 20, 1, grid_comm));
         CHECK(OpenMX_ScfPrecisionBeginStep(&precision, 3, 20, grid_comm)==0);
         CHECK(OpenMX_ScfPrecisionStop(&precision, 3, 20, 1, grid_comm));
 

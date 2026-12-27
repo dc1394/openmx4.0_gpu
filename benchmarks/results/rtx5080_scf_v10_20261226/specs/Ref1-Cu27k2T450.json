@@ -1,0 +1,26 @@
+{
+  "system": "Cu27k2T450",
+  "sha256": "3d5b18a53ecc01ab8eb96722d476b0ac2807fe1a847af3d601cf9144bdfbd3b6",
+  "ranks": 4,
+  "small": true,
+  "seed": 26124118,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    },
+    "H7": {
+      "base": "A5",
+      "options": {},
+      "fp64": true
+    }
+  }
+}

@@ -160,12 +160,16 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
   Kerker_weight = OpenMX_Solver_OverwriteReal(scratch,"rhok-DIIS_Mixing_Rhok_Normal-Kerker_weight",My_NumGridB_CB);
   int predict=state->adaptive->mode && SCF_iter>=3 && mix->pulay_interval>0 &&
               SCF_iter%mix->pulay_interval==0;
+  const int select_once=state->adaptive->experiment.screening.rule;
+  if (select_once && state->adaptive->screening.decided && !state->adaptive->screening.selected)
+    predict=0;
 #ifdef OPENMX_TEST_SCF_WIDTH
   if (scf_width_bypass(state->adaptive->step)) predict=0;
 #endif
   const int profile=state->adaptive->experiment.profile;
   const double allocation_start=profile ? MPI_Wtime() : 0;
-  const int find_min=predict && (state->adaptive->autopath.mode || state->adaptive->experiment.trace) &&
+  const int find_min=predict && (state->adaptive->autopath.mode || state->adaptive->experiment.trace ||
+      (select_once && !state->adaptive->screening.decided)) &&
       OpenMX_AutoPathNewGrid(state->adaptive,Ngrid1,Ngrid2,Ngrid3,rtv);
   const int need_g2=predict && OpenMX_AutoPathNeedsGrid(&state->adaptive->autopath);
   double *response_g2=need_g2 ? OpenMX_Solver_OverwriteReal(scratch,"adaptive-g2",My_NumGridB_CB) : NULL;
@@ -333,6 +337,29 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
     OpenMX_Mixing_Shift(state->history);
     state->history->norm[0] = openmx_solver_real_matrix_row(&A,0)[0]/(double)Ngrid1/(double)Ngrid2/(double)Ngrid3/(double)spinmax;
     state->history->energy[0] = state->energies->band;
+
+    /* Trace the same weighted residual as NormRD. With two spins,
+       ||u+d||^2 + ||u-d||^2 = 2 (||u||^2 + ||d||^2), so the printed
+       components add in quadrature. Never enter this reduction in timing. */
+    if (state->adaptive->experiment.trace && spinmax==2 && state->adaptive->step) {
+      double part[2]={0,0};
+      if (My_NumGridB_CB) {
+        const double *ur=openmx_mix_residual(re,1,0), *ui=openmx_mix_residual(im,1,0);
+        const double *dr=openmx_mix_residual(re,1,1), *di=openmx_mix_residual(im,1,1);
+        for (int j=0;j<My_NumGridB_CB;++j) {
+          const double nr=ur[j]+dr[j], ni=ui[j]+di[j], mr=ur[j]-dr[j], mi=ui[j]-di[j];
+          part[0]+=nr*nr+ni*ni;
+          part[1]+=mr*mr+mi*mi;
+        }
+      }
+      MPI_Allreduce(MPI_IN_PLACE,part,2,MPI_DOUBLE,MPI_SUM,mpi_comm_level1);
+      if (myid==Host_ID) {
+        const double den=4.0*Ngrid1*Ngrid2*Ngrid3;
+        printf("<scf_trace> spin_norm=%d charge=%.17g magnetic=%.17g total=%.17g\n",
+               state->adaptive->step,sqrt(part[0]/den),sqrt(part[1]/den),
+               sqrt(fabs(state->history->norm[0])));
+      }
+    }
 
     /* set matrix elements on lammda */
 

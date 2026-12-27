@@ -1,0 +1,26 @@
+{
+  "system": "Na54k2T300",
+  "sha256": "ba56f66c9064e3806c56a80f3409eb656c24655ecd5d57a360b1250392da406e",
+  "ranks": 8,
+  "small": false,
+  "seed": 26124117,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    },
+    "H7": {
+      "base": "A5",
+      "options": {},
+      "fp64": true
+    }
+  }
+}

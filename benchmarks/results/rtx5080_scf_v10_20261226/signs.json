@@ -1,0 +1,45 @@
+{
+  "all": {
+    "n": 10,
+    "fewer": 10,
+    "more": 0,
+    "tied": 0,
+    "missing": 0,
+    "p": 0.001953125,
+    "exceed": [],
+    "ineligible": [
+      "Na54k2T300"
+    ],
+    "missing_inputs": [],
+    "all_inputs": true,
+    "decision": "hold"
+  },
+  "new": {
+    "n": 7,
+    "fewer": 7,
+    "more": 0,
+    "tied": 0,
+    "missing": 0,
+    "p": 0.015625,
+    "exceed": [],
+    "ineligible": [
+      "Na54k2T300"
+    ],
+    "missing_inputs": [],
+    "all_inputs": true,
+    "decision": "hold"
+  },
+  "panel": {
+    "n": 16,
+    "fewer": 16,
+    "more": 0,
+    "tied": 0,
+    "missing": 0,
+    "p": 3.0517578125e-05,
+    "exceed": [],
+    "ineligible": [],
+    "missing_inputs": [],
+    "all_inputs": true,
+    "decision": "support"
+  }
+}

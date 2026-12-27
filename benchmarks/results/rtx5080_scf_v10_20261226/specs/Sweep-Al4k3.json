@@ -1,0 +1,62 @@
+{
+  "system": "Al4k3",
+  "sha256": "1759e75d26315e3e21becb34d95181c6eb019269bd6a5cc0cb4b3230a9a6ce90",
+  "ranks": 4,
+  "small": true,
+  "seed": 26122627,
+  "rounds": [
+    "warm",
+    "t1",
+    "t2",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "thermal": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7
+      }
+    },
+    "quarter": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.Adaptive.Screening.Scale": 0.25
+      }
+    },
+    "half": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.Adaptive.Screening.Scale": 0.5
+      }
+    },
+    "double": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.Adaptive.Screening.Scale": 2
+      }
+    },
+    "free": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.Adaptive.Screening.Fixed": 1.1783030677002646
+      }
+    },
+    "secant": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.Adaptive.Screening.Fixed": 1.0477698653901761
+      }
+    }
+  }
+}

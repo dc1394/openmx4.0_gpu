@@ -1,0 +1,21 @@
+{
+  "system": "Al32k2T300",
+  "sha256": "1a60a8a68b9262ed4358f505bc17a8c81d2fb7bd96f381e6e5dd65a73803ce24",
+  "ranks": 4,
+  "small": true,
+  "seed": 26124203,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 7,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-12"
+      },
+      "fp64": true
+    }
+  }
+}
