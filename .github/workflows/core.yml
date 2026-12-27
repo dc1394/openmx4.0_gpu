@@ -245,7 +245,7 @@ jobs:
             --output build/cpu/dclno-ranks --launcher "mpirun --oversubscribe --bind-to none"
       - name: Restart a variable-cell NPT calculation across two MPI launches
         run: python3 tests/run_npt_restart.py build/cpu/openmx
-      - name: Keep the complex core-hole penalty through spin-orbit restarts
+      - name: Keep the complex core-hole penalty through spin-orbit restarts and DFT+U
         run: python3 tests/run_core_hole_spin_orbit.py build/cpu/openmx
       - name: Check calculation-local contours, band energies and converged Cluster2 and EGAC calculations
         run: |

@@ -95,27 +95,39 @@ void Eff_Hub_Pot(int SCF_iter, double ****OLP0, const OpenMXElectronicViews *ele
 	    }
 	  }
  
-          /* in case of the core hole calculation */
-
-          if (core_hole_state_flag==1){
-
-	    for (m=0; m<tno0; m++){
-	      for (n=0; n<tno1; n++){
-
-		/* imaginary part */
-
-		iHNL[0][Mc_AN][j][m][n] += iHCH[0][Mc_AN][j][m][n];
-		iHNL[1][Mc_AN][j][m][n] += iHCH[1][Mc_AN][j][m][n];
-		iHNL[2][Mc_AN][j][m][n] += iHCH[2][Mc_AN][j][m][n];
-	      }
-	    }
-	  }
-
 	}
       }
     }
 
   } /* else */
+
+  /* In case of the core hole calculation, the penalty has an imaginary part.
+     Both branches above evaluate iHNL again from iHNL0, so it is added here. */
+
+  if (core_hole_state_flag==1 && SpinP_switch==3 && SO_switch==1){
+
+    for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
+
+      Gc_AN = M2G[Mc_AN];
+      Cwan = WhatSpecies[Gc_AN];
+      fan = FNAN[Gc_AN];
+      tno0 = Spe_Total_NO[Cwan];
+
+      for (j=0; j<=fan; j++){
+	jg = natn[Gc_AN][j];
+	Hwan = WhatSpecies[jg];
+	tno1 = Spe_Total_NO[Hwan];
+
+	for (m=0; m<tno0; m++){
+	  for (n=0; n<tno1; n++){
+	    iHNL[0][Mc_AN][j][m][n] += iHCH[0][Mc_AN][j][m][n];
+	    iHNL[1][Mc_AN][j][m][n] += iHCH[1][Mc_AN][j][m][n];
+	    iHNL[2][Mc_AN][j][m][n] += iHCH[2][Mc_AN][j][m][n];
+	  }
+	}
+      }
+    }
+  }
 
 } 
 
@@ -226,6 +238,12 @@ void H_U_onsite(const OpenMXElectronicViews *electronic, const OpenMXLocalBasisV
 	      H_Hub[0][Mc_AN][j][m][n] = 0.0;
 	      H_Hub[1][Mc_AN][j][m][n] = 0.0;
 	      H_Hub[2][Mc_AN][j][m][n] = 0.0;
+
+              /* imaginary part */
+
+	      iHNL[0][Mc_AN][j][m][n] = iHNL0[0][Mc_AN][j][m][n];
+	      iHNL[1][Mc_AN][j][m][n] = iHNL0[1][Mc_AN][j][m][n];
+	      iHNL[2][Mc_AN][j][m][n] = iHNL0[2][Mc_AN][j][m][n];
 	    }
 	  }
 	}

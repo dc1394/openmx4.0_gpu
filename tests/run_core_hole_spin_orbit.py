@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Keep the complex core-hole penalty of a spin-orbit SCF through restarts.
+"""Keep the complex core-hole penalty of a spin-orbit SCF through restarts and +U.
 
 The penalty that empties one |J,M> state is complex, and its real part alone
 empties two orbitals. SiH4 with a Si 2p hole has a closed valence shell, so the
 restarts from the files of the ground state and of the hole have to reach the
-energy of the calculation from scratch.
+energy of the calculation from scratch. So do the DFT+U branches with U = 0.
 """
 import argparse
 import math
@@ -31,11 +31,11 @@ Definition.of.Atomic.Species>
 Atoms.Number 5
 Atoms.SpeciesAndCoordinates.Unit Ang
 <Atoms.SpeciesAndCoordinates
-  1 Si 0.0000 0.0000 0.0000 5.0 5.0
-  2 H 0.8545 0.8545 0.8545 0.5 0.5
-  3 H -0.8545 -0.8545 0.8545 0.5 0.5
-  4 H -0.8545 0.8545 -0.8545 0.5 0.5
-  5 H 0.8545 -0.8545 -0.8545 0.5 0.5
+  1 Si 0.0000 0.0000 0.0000 5.0 5.0 0.0 0.0 0.0 0.0 0 off
+  2 H 0.8545 0.8545 0.8545 0.5 0.5 0.0 0.0 0.0 0.0 0 off
+  3 H -0.8545 -0.8545 0.8545 0.5 0.5 0.0 0.0 0.0 0.0 0 off
+  4 H -0.8545 0.8545 -0.8545 0.5 0.5 0.0 0.0 0.0 0.0 0 off
+  5 H 0.8545 -0.8545 -0.8545 0.5 0.5 0.0 0.0 0.0 0.0 0 off
 Atoms.SpeciesAndCoordinates>
 Atoms.UnitVectors.Unit Ang
 <Atoms.UnitVectors
@@ -68,11 +68,19 @@ HOLE = """scf.core.hole on
 core.hole.state>
 scf.system.charge 1.0
 """
+HUBBARD = """scf.Hubbard.U on
+scf.Hubbard.Occupation {occupation}
+<Hubbard.U.values
+  Si 1s 0.0 2s 0.0 1p 0.0 2p 0.0 1d 0.0
+  H 1s 0.0 2s 0.0 1p 0.0
+Hubbard.U.values>
+"""
 
 
-def run(binary, folder, name, files, restart, hole):
+def run(binary, folder, name, files, restart, hole, occupation=None):
     text = INPUT.format(name=name, data=ROOT / "DFT_DATA19", restart=restart, files=files)
-    (folder / f"{name}.dat").write_text(text + (HOLE if hole else ""))
+    text += (HOLE if hole else "") + (HUBBARD.format(occupation=occupation) if occupation else "")
+    (folder / f"{name}.dat").write_text(text)
     env = dict(os.environ, OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
     result = subprocess.run(["mpiexec", "-n", "2", str(binary), f"{name}.dat", "-nt", "1"], cwd=folder,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
@@ -107,6 +115,11 @@ def main():
         if residuals[1] > 1.0e-2 or len(residuals) >= len(scratch):
             raise ValueError(f"the converged core-hole SCF did not resume: {residuals[:6]}")
         print("Spin-orbit core-hole restarts kept the complete penalty")
+        for occupation in ("onsite", "full", "dual"):
+            value, _ = run(binary, folder, occupation, occupation, "off", True, occupation)
+            if abs(value - energy) > 1.0e-6:
+                raise ValueError(f"scf.Hubbard.Occupation={occupation} with U = 0 changed Utot by {value - energy:.3e} Ha")
+        print("The DFT+U branches kept the complete penalty")
 
 
 if __name__ == "__main__":
