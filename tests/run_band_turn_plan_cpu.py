@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the memory plan of the CUDA band solvers' k-point turns on the CPU.
+"""Check the memory plan of the CUDA and HIP band solvers' k-point turns on the CPU.
 
 The turn planners of both band solvers, the phase-need registry and the
 refined eigensolver's workspace handling are extracted unchanged and run on
@@ -19,7 +19,8 @@ account of what a solve holds at any one time:
     full product workspace, falls back to the smaller one-stage workspace and
     returns it after the solve;
   - the FP64 workspace is waited for, but not for ever.
-No MPI, CUDA or eigensolver runs.
+The HIP model checks the dense admission budget, the selected noncollinear
+wave and a rejected GPU solve. No MPI, GPU or eigensolver runs.
 """
 import os
 from pathlib import Path
@@ -45,6 +46,9 @@ PREFIX = r'''
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); exit(2); } } while (0)
 #define MIB ((size_t)1048576)
 typedef struct OpenMXNativeResources OpenMXNativeResources;
+'''
+
+CUDA_PREFIX = r'''
 typedef int cudaError_t;
 enum { cudaSuccess=0 };
 static void *openmx_core_native_malloc(OpenMXNativeResources *r,size_t count,size_t bytes,int zero) {
@@ -53,13 +57,11 @@ static void *openmx_core_native_malloc(OpenMXNativeResources *r,size_t count,siz
 static void openmx_core_native_free(OpenMXNativeResources *r,void *p) { (void)r;free(p); }
 '''
 
-PLAN_MODEL = r'''
+PLAN_COMMON = r'''
 typedef struct { double r,i; } dcomplex;
 typedef int MPI_Comm;
 enum { MPI_COMM_NULL=-1, mpi_comm_level1=0, node_group=1, device_group=2, MPI_COMM_TYPE_SHARED=0, MPI_INFO_NULL=0,
        MPI_UNDEFINED=-32766, MPI_BYTE=1, MPI_INT=4, MPI_UNSIGNED_LONG_LONG=8, MPI_MIN=0, MPI_SUM=1 };
-struct cudaDeviceProp { struct { char bytes[16]; } uuid; };
-static int level_stdout=0;
 /* One device and what one k-point owner needs on it, in bytes.  base is the
    production estimate of a plain FP64 solve; it holds fp64 and capped, not
    what such a solve takes without declaring it. */
@@ -67,9 +69,7 @@ static struct {
     size_t free,total,base,density,fp64,fp32,capped,full,blocks,undeclared;
     int ranks,order;
 } model;
-static size_t openmx_cusolver_zheev_hidden_bytes(int64_t n) { CHECK(n==model.order);return model.undeclared; }
 static int MPI_Comm_split_type(int c,int t,int k,int i,int *out) { (void)c;(void)t;(void)k;(void)i;*out=node_group;return 0; }
-static int MPI_Comm_split(int c,int color,int k,int *out) { (void)c;(void)k;CHECK(0<color);*out=device_group;return 0; }
 static int openmx_gpu_device_group(int c,int device,int k) { (void)c;(void)k;CHECK(!device);return device_group; }
 static int MPI_Comm_free(int *c) { *c=MPI_COMM_NULL;return 0; }
 static int MPI_Comm_rank(int c,int *rank) { (void)c;*rank=0;return 0; }
@@ -83,6 +83,14 @@ static int MPI_Allreduce(const void *in,void *out,int count,int type,int op,int 
     }
     return 0;
 }
+static int OpenMX_GpuMemGetInfo(size_t *f,size_t *t) { *f=model.free;*t=model.total;return 0; }
+'''
+
+PLAN_MODEL = r'''
+struct cudaDeviceProp { struct { char bytes[16]; } uuid; };
+static int level_stdout=0;
+static size_t openmx_cusolver_zheev_hidden_bytes(int64_t n) { CHECK(n==model.order);return model.undeclared; }
+static int MPI_Comm_split(int c,int color,int k,int *out) { (void)c;(void)k;CHECK(0<color);*out=device_group;return 0; }
 static int MPI_Allgather(const void *in,int count,int type,void *out,int count2,int type2,int c) {
     const size_t bytes=(size_t)count*(size_t)type;
     (void)c;CHECK(count==count2 && type==type2);
@@ -95,7 +103,6 @@ static int cudaGetDeviceProperties(struct cudaDeviceProp *p,int d) { (void)d;mem
 static int cudaDeviceSynchronize(void) { return 0; }
 static void acc_wait_all(void) {}
 static void acc_clear_freelists(void) {}
-static int OpenMX_GpuMemGetInfo(size_t *f,size_t *t) { *f=model.free;*t=model.total;return 0; }
 static size_t openmx_gemmul8ZWorkspaceSize(int m,int n,int k) { (void)m;(void)n;(void)k;return model.capped; }
 static size_t openmx_eigen_refine_fp32_work_bytes(OpenMXNativeResources *r,int cplx,int n) { (void)r;(void)n;CHECK(cplx);return model.fp32; }
 static size_t openmx_eigen_refine_product_bytes(int cplx,int n,int m) { (void)n;(void)m;CHECK(cplx);return model.blocks; }
@@ -434,17 +441,21 @@ int main(void) {
 '''
 
 
-def planners():
+def phase_registry():
     common = (ROOT / 'source/openmx_common.c').read_text()
     registry = common[common.index('#define OPENMX_GPU_PHASE_NEED_SLOTS'):]
     last = function(registry, 'OpenMX_GpuPhaseNeed_MaxPrefixed')
-    registry = registry[:registry.index(last) + len(last)]
+    return ('size_t OpenMX_GpuPhaseNeed_MaxPrefixed(const char *prefix);\n'
+            + registry[:registry.index(last) + len(last)])
+
+
+def planners():
     noncol = native_source(ROOT / 'source/Band_DFT_NonCol.c')
     col = native_source(ROOT / 'source/Band_DFT_Col.c')
     record = pod(col, 'BandColGpuUuidRecord')
     return '\n'.join([
-        PREFIX, PLAN_MODEL,
-        'size_t OpenMX_GpuPhaseNeed_MaxPrefixed(const char *prefix);', registry, record,
+        PREFIX, CUDA_PREFIX, PLAN_COMMON, PLAN_MODEL,
+        phase_registry(), record,
         *re.findall(r'^#define BANDNONCOL_GPU_TURN_\w+ +\d+$', noncol, re.M),
         *(function(noncol, name) for name in (
             'BandNonCol_CheckedAdd', 'BandNonCol_CheckedMul', 'BandNonCol_MaxBytes',
@@ -456,11 +467,86 @@ def planners():
         PLAN_HARNESS])
 
 
+HIP_MODEL = r'''
+typedef int hipError_t;
+typedef struct { int mgpu_host_dense,mi300a_k_enabled,mi300a_k_rank_limit,gpu_dense_refused; } BandNonColState;
+typedef struct { int mgpu_host_dense,refine_x_n; dcomplex *refine_x; void *density_state,*hamiltonian_state; } BandColState;
+static int BandCol_RefineIterations(BandColState *s) { return 1; }
+static size_t openmx_eigen_refine_fp32_work_bytes(int cplx,int n) { CHECK(cplx);return model.fp32; }
+enum { hipSuccess=0, MPI_MAX=2, Host_ID=0 };
+static int hipGetDevice(int *device) { *device=0;return hipSuccess; }
+static int OpenMXGpuMemGetInfo(size_t *f,size_t *t) { return OpenMX_GpuMemGetInfo(f,t); }
+static int BandCol_DeviceRanks(BandColState *s) { return model.ranks; }
+static int BandNonCol_DeviceRanks(BandNonColState *s) { return model.ranks; }
+static int BandCol_MaxConcurrentKGpuTurns(int n) { return 2; }
+static size_t BandNonCol_RootDenseDeviceBytes_Hip(BandNonColState *s,int n,int n2,int maxn,int size) { return model.base; }
+static int BandCol_ReleaseDMDeviceWorkspace_HIP(void) { return 0; }
+static void BandCol_ConstructCache_Reset(BandColState *s) {}
+static void BandCol_RefineDropBasis(BandColState *s) {}
+static void Set_Density_Grid_GPU_Release_Device_Caches(void *s) {}
+static void Set_Hamiltonian_DemoteResidency(void *s) {}
+static void openmx_gemmul8ReleaseWorkspaces(void) {}
+static void openmx_magma_release_z_workspace(void) {}
+static void openmx_hipsolver_release_workspace(void) {}
+'''
+
+HIP_HARNESS = r'''
+int main(void)
+{
+    BandColState c={0};
+    BandNonColState nc={0};
+    BandNonColHipPlan plan={0};
+    model.total=10000*MIB;model.free=8000*MIB;model.ranks=4;model.base=1200*MIB;
+    CHECK(BandCol_NativeGpuDenseFits(&c,1024,1));
+    CHECK(OpenMX_GpuPhaseNeed_Plan()==(1024+4*512+2*80)*MIB+2*1024*sizeof(double));
+    model.fp32=1800*MIB;
+    CHECK(BandCol_RefineFits(&c,1,1024,256,2,1));
+    CHECK(OpenMX_GpuPhaseNeed_Plan()==(512+2*(1800+6*16))*MIB);
+    CHECK(!BandCol_RefineFits(&c,1,1024,256,4,1));
+    CHECK(OpenMX_GpuPhaseNeed_Plan()==(512+2*(1800+6*16))*MIB);
+    OpenMX_GpuPhaseNeed_Register("plan_band_col",0);
+    CHECK(BandNonCol_NativeGpuDiagFits(&nc,512,1024,256,1,1,&plan));
+    BandNonCol_PublishHipPlan(&plan,1);
+    CHECK(OpenMX_GpuPhaseNeed_Plan()==(1200+1000+4*512)*MIB);
+    /* Four owners need 9600 MiB, two need 4800 MiB. Only the latter
+       must remain free for the next solve after mixing. */
+    int turns=BandNonCol_AutoGpuTurnLimit(&nc,4,512,1024,256,1,1,0);
+    CHECK(turns==2);
+    BandNonCol_PublishHipPlan(&plan,turns);
+    CHECK(OpenMX_GpuPhaseNeed_Plan()==4800*MIB);
+    CHECK(OpenMX_GpuPhaseNeed_Max()==9600*MIB);
+    OpenMX_GpuPhaseNeed_Register("plan_band_noncol",0);
+    plan=(BandNonColHipPlan){0};
+    model.free=1;
+    CHECK(!BandCol_NativeGpuDenseFits(&c,1024,1));
+    CHECK(!BandNonCol_NativeGpuDiagFits(&nc,512,1024,256,1,1,&plan));
+    BandNonCol_PublishHipPlan(&plan,2);
+    CHECK(!OpenMX_GpuPhaseNeed_Plan());
+    puts("PASS HIP band memory reserved for mixing");
+    return 0;
+}
+'''
+
+
+def hip_planners():
+    noncol = native_source(ROOT / 'source/Band_DFT_NonCol.c', 'hip')
+    col = native_source(ROOT / 'source/Band_DFT_Col.c', 'hip')
+    return '\n'.join([
+        PREFIX, PLAN_COMMON, HIP_MODEL, phase_registry(), pod(noncol, 'BandNonColHipPlan'),
+        *(function(col, name) for name in ('BandCol_GpuLibraryReserveBytes', 'BandCol_NativeGpuDenseFits',
+                                          'BandCol_RefineFits')),
+        *(function(noncol, name) for name in (
+            'BandNonCol_GpuLibraryReserveBytes', 'BandNonCol_RootDenseReserveBytes_Hip',
+            'BandNonCol_GpuTurnMemoryFits', 'BandNonCol_PublishHipPlan',
+            'BandNonCol_NativeGpuDiagFits', 'BandNonCol_AutoGpuTurnLimit')),
+        HIP_HARNESS])
+
+
 def workspaces():
     source = (ROOT / 'source/eigen_refine_gpu.c').read_text()
     header = (ROOT / 'source/eigen_refine_gpu.h').read_text()
     return '\n'.join([
-        PREFIX, WORK_MODEL, pod(header, 'EigenRefineDevice'),
+        PREFIX, CUDA_PREFIX, WORK_MODEL, pod(header, 'EigenRefineDevice'),
         *(function(header, name) for name in ('openmx_eigen_refine_malloc', 'openmx_eigen_refine_host_malloc')),
         *(function(source, name) for name in (
             'refine_two_stage_params', 'refine_fp32_buffer_size', 'refine_fp32_attempt', 'refine_fp32_solve',
@@ -472,7 +558,7 @@ def main():
     compiler = shlex.split(os.environ.get('CC', 'cc'))
     environment = {k: v for k, v in os.environ.items() if not k.startswith(('OPENMX_', 'GEMMUL8_'))}
     with tempfile.TemporaryDirectory(prefix='openmx-band-turn-plan-') as directory:
-        for name, text in (('plan', planners()), ('workspace', workspaces())):
+        for name, text in (('plan', planners()), ('hip', hip_planners()), ('workspace', workspaces())):
             source, program = Path(directory) / (name + '.c'), Path(directory) / name
             source.write_text(text)
             subprocess.run(compiler + ['-std=gnu11', '-O1', '-Wall', '-Wextra', '-Wno-unused-parameter',

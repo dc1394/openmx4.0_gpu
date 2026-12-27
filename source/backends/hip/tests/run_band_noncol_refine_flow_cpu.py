@@ -153,6 +153,11 @@ static int openmx_gpu_local_size_noncollective(void) { return local_ranks; }
 static size_t free_device = (size_t)8 << 30;
 static int OpenMX_GpuMemGetInfo(size_t *free_bytes, size_t *total_bytes)
 { *free_bytes = free_device; *total_bytes = (size_t)16 << 30; return 0; }
+static size_t plan_bytes;
+static size_t OpenMX_GpuPhaseNeed_MaxPrefixed(const char *name)
+{ CHECK(strcmp(name, "plan_band_noncol") == 0); return plan_bytes; }
+static void OpenMX_GpuPhaseNeed_Register(const char *name, size_t bytes)
+{ CHECK(strcmp(name, "plan_band_noncol") == 0); plan_bytes = bytes; }
 static int fp32_work_queries;
 
 static void BandNonCol_AbortWithMessage(const char *msg) { fprintf(stderr, "%s\n", msg); exit(3); }
@@ -390,9 +395,11 @@ int main(void)
         CHECK(BandNonCol_RefineFits(1, N2, MAXN, 3, 1) == 1);
         CHECK(BandNonCol_RefineFits(1, N2, MAXN, 4, 1) == 0);
         CHECK(BandNonCol_RefineFits(1, N2, MAXN, 0, 1) == 1);
+        /* Neither a rejected wave nor a smaller one can replace this peak. */
+        CHECK(plan_bytes == free_device);
         free_device = (size_t)8 << 30;
     }
-    checks += 12;
+    checks += 13;
 
     /* ---- gates: resident from step 1, two-pass from step 2 */
     BandNonCol_RefineBeginStep(1, 1, 1, 1);

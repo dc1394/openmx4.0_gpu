@@ -1162,6 +1162,9 @@ static int BandCol_NativeGpuDenseFits(BandColState *state, int n, int owns_dense
             fflush(stderr);
         }
     }
+    /* Mixing_H must leave room for the same admission check next step.
+       A local fit alone does not mean the MPI group chose the GPU. */
+    if (fit==1 && owns_dense) OpenMX_GpuPhaseNeed_Register("plan_band_col",required);
     return fit==1;
 }
 
@@ -4366,6 +4369,8 @@ static double Band_DFT_Col_owned(BandColState *state, int SCF_iter, int knum_i, 
         if (max_tno < tnoA)
             max_tno = tnoA;
     }
+    /* The turn plan of this call replaces the previous call's. */
+    OpenMX_GpuPhaseNeed_Register("plan_band_col", 0U);
 #if OPENMX_GPU_HIP
     BandCol_RefineConfigure(state);
     use_gpusolver_dense = (scf_eigen_lib_flag == GPUSOLVER && (openmx_mgpu_host_required() || Band_DFT_Col_GpuSwitchNum() <= n) &&
@@ -4382,8 +4387,6 @@ static double Band_DFT_Col_owned(BandColState *state, int SCF_iter, int knum_i, 
        refined solve until this call's first halves say so */
     BandCol_RefineConfigure(state);
     state->refine.last_refined = 0;
-    /* the turn plan of this call replaces the previous call's */
-    OpenMX_GpuPhaseNeed_Register("plan_band_col", 0U);
 #endif
 
     /****************************************************
@@ -8594,9 +8597,7 @@ static double get_max_value(double local_value)
    Called on every rank before Free_Arrays(0) frees the current system. */
 static void BandCol_ReleaseCaches(BandColState *state)
 {
-#if !OPENMX_GPU_HIP
     OpenMX_GpuPhaseNeed_Register("plan_band_col", 0U);
-#endif
     openmx_core_native_free(state->resources,state->host_s); openmx_core_native_free(state->resources,state->host_h); openmx_core_native_free(state->resources,state->host_tmp);
     state->host_s=state->host_h=state->host_tmp=NULL; state->host_n=0;
     state->mgpu_host_dense=0;

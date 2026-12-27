@@ -222,6 +222,7 @@ static int BandCol_RefineFits(BandColState *state, int base, int n, int maxn, in
 {
     if (state->mgpu_host_dense) return 0;
     size_t const nn = (size_t)n * (size_t)n;
+    size_t required = 0;
     int          local_fit = base ? 1 : 0, fit = 0;
 
     if (BandCol_RefineIterations(state) <= 0) return 0;
@@ -241,12 +242,17 @@ static int BandCol_RefineFits(BandColState *state, int base, int n, int maxn, in
         /* the room the FP64 path leaves: its own budget is checked by
            BandCol_HipDenseFits, with the turns' FP64 buffers allocated
            later, so the refinement's share comes on top of the reserve */
-        if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != 0 ||
-            free_bytes < extra * (size_t)turns + (size_t)5 * sizeof(dcomplex) * nn * (size_t)turns +
-                             (size_t)512 * 1024 * 1024)
+        const size_t reserve = (size_t)512 * 1024 * 1024;
+        const size_t matrices = 5 * sizeof(dcomplex) * nn;
+        if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != 0 || free_bytes < reserve ||
+            extra > SIZE_MAX - matrices || (extra + matrices) > (free_bytes - reserve) / (size_t)turns)
             local_fit = 0;
+        else
+            required = (extra + matrices) * (size_t)turns + reserve;
     }
     MPI_Allreduce(&local_fit, &fit, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
+    if (fit && owns_dense && OpenMX_GpuPhaseNeed_MaxPrefixed("plan_band_col") < required)
+        OpenMX_GpuPhaseNeed_Register("plan_band_col", required);
     return fit;
 }
 

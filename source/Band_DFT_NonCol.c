@@ -968,6 +968,7 @@ static int BandNonCol_RefineFits(BandNonColState *state, int base, int n2, int m
 {
     if (state->mgpu_host_dense) return 0;
     size_t const n2n2 = (size_t)n2 * (size_t)n2;
+    size_t required = 0;
     int          local_fit = base ? 1 : 0, fit = 0;
 
     if (BandNonCol_RefineIterations(state) <= 0) return 0;
@@ -977,11 +978,17 @@ static int BandNonCol_RefineFits(BandNonColState *state, int base, int n2, int m
                              openmx_eigen_refine_fp32_work_bytes(1, n2);
         size_t free_bytes = 0, total_bytes = 0;
 
-        if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != 0 ||
-            free_bytes < (extra + 3 * sizeof(dcomplex) * n2n2) * (size_t)turns + (size_t)512 * 1024 * 1024)
+        const size_t reserve = (size_t)512 * 1024 * 1024;
+        const size_t matrices = 3 * sizeof(dcomplex) * n2n2;
+        if (OpenMX_GpuMemGetInfo(&free_bytes, &total_bytes) != 0 || free_bytes < reserve ||
+            extra > SIZE_MAX - matrices || (extra + matrices) > (free_bytes - reserve) / (size_t)turns)
             local_fit = 0;
+        else
+            required = (extra + matrices) * (size_t)turns + reserve;
     }
     MPI_Allreduce(&local_fit, &fit, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
+    if (fit && owns_dense && OpenMX_GpuPhaseNeed_MaxPrefixed("plan_band_noncol") < required)
+        OpenMX_GpuPhaseNeed_Register("plan_band_noncol", required);
     return fit;
 }
 
@@ -3641,7 +3648,29 @@ static int BandNonCol_RootDenseParallelKWorldsFit(BandNonColState *state, int n,
 }
 
 #if OPENMX_GPU_HIP
-static int BandNonCol_NativeGpuDiagFits(BandNonColState *state, int n,int n2,int MaxN,int size_H1,int owns_dense)
+/* Admission precedes turn selection. Keep the measurements local to this
+   call so an explicit group and an automatic one use the same budget. */
+typedef struct {
+    size_t matrix_bytes, total_bytes, minimum;
+    int ranks;
+} BandNonColHipPlan;
+
+static void BandNonCol_PublishHipPlan(const BandNonColHipPlan *plan, int turns)
+{
+    if (!plan->minimum) return; /* no device solve on this rank */
+    size_t keep=plan->minimum;
+    if (turns>plan->ranks) turns=plan->ranks;
+    if (turns>1){
+        size_t peak,reserve;
+        if (!BandNonCol_GpuTurnMemoryFits(SIZE_MAX,plan->total_bytes,plan->matrix_bytes,
+                                          turns,&peak,&reserve)) keep=SIZE_MAX;
+        else if (keep<peak+reserve) keep=peak+reserve;
+    }
+    OpenMX_GpuPhaseNeed_Register("plan_band_noncol",keep);
+}
+
+static int BandNonCol_NativeGpuDiagFits(BandNonColState *state, int n,int n2,int MaxN,int size_H1,int owns_dense,
+                                        BandNonColHipPlan *plan)
 {
 
     size_t required=BandNonCol_RootDenseDeviceBytes_Hip(state, n,n2,MaxN,size_H1);
@@ -3681,11 +3710,18 @@ static int BandNonCol_NativeGpuDiagFits(BandNonColState *state, int n,int n2,int
         }
     }
     MPI_Allreduce(&local_fit,&fit,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+    if (fit && owns_dense){
+        plan->matrix_bytes=required;
+        plan->total_bytes=total_bytes;
+        plan->minimum=required+reserve+fixed_all;
+        plan->ranks=device_ranks;
+    }
     state->gpu_dense_refused = !fit;
     return fit;
 }
 
-static int BandNonCol_HipDiagFits(BandNonColState *state, int n,int n2,int MaxN,int size_H1,int owns_dense)
+static int BandNonCol_HipDiagFits(BandNonColState *state, int n,int n2,int MaxN,int size_H1,int owns_dense,
+                                  BandNonColHipPlan *plan)
 {
 
     state->mgpu_host_dense=0;
@@ -3693,7 +3729,7 @@ static int BandNonCol_HipDiagFits(BandNonColState *state, int n,int n2,int MaxN,
         state->gpu_dense_refused=1;
         return 0;
     }
-    int fit=openmx_mgpu_host_required()?0:BandNonCol_NativeGpuDiagFits(state, n,n2,MaxN,size_H1,owns_dense);
+    int fit=openmx_mgpu_host_required()?0:BandNonCol_NativeGpuDiagFits(state, n,n2,MaxN,size_H1,owns_dense,plan);
     if (!fit && !gpusolver2_flag) {
         BandNonCol_DenseGpu_ReleaseWaveBuffers(state);
         BandNonCol_DenseGpu_Destroy(state);
@@ -6845,6 +6881,7 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
   size_t k_cache_bytes = 0, k_cache_used = 0, k_cache_limit = 0;
   int k_cache_hits = 0, k_overlap_hits = 0;
   int k_gather_groups = 0, k_gather_skips = 0;
+  BandNonColHipPlan hip_plan = {0};
   int k_dense_gpu_turns = 1;
   int root_dense_turn_group = 1;
   int owns_root_dense_rank = 0;
@@ -7286,6 +7323,8 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
 	  MPI_Allreduce(&num_kloop0, &all_knum, 1, MPI_INT, MPI_PROD, mpi_comm_level1);
 	  MPI_Allreduce(&num_kloop0, &max_num_kloop0, 1, MPI_INT, MPI_MAX, mpi_comm_level1);
 
+          /* The turn plans of this call replace the previous call's. */
+          OpenMX_GpuPhaseNeed_Register("plan_band_noncol",0U);
 #if OPENMX_GPU_HIP
 			  {
 			    int mi300a = scf_eigen_lib_flag==GPUSOLVER && !gpusolver2_flag && !gpusolver3_flag && all_knum!=1 &&
@@ -7293,7 +7332,7 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
                       openmx_env_flag_at(OPENMX_ENV_MI300A_BAND_SCHEDULE,1);
                 MPI_Allreduce(&mi300a,&state->mi300a_k_enabled,1,MPI_INT,MPI_MIN,mpi_comm_level1);
 			    int gpu_diag_fit=(scf_eigen_lib_flag==GPUSOLVER && (openmx_mgpu_host_required() || Band_DFT_NonCol_GpuSwitchNum()<=n2)) ?
-			      BandNonCol_HipDiagFits(state, n,n2,MaxN,size_H1,Set_Hamiltonian_OpenMP_Rank_Is_Selected()) : 0;
+			      BandNonCol_HipDiagFits(state, n,n2,MaxN,size_H1,Set_Hamiltonian_OpenMP_Rank_Is_Selected(),&hip_plan) : 0;
                 if (state->mgpu_host_dense) state->mi300a_k_enabled=0;
 			    use_root_dense_gpusolver = (gpu_diag_fit && all_knum==1);
 			    use_k_dense_gpusolver = (gpu_diag_fit && all_knum!=1 && strcasecmp(mode,"scf")==0);
@@ -7354,13 +7393,13 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
 
 			      if (T_knum<turns) turns = T_knum;
 			      if (numprocs0<turns) turns = numprocs0;
+			      BandNonCol_PublishHipPlan(&hip_plan,state->mi300a_k_enabled ? state->mi300a_k_rank_limit : turns);
 			      refine_fits = BandNonCol_RefineFits(state, refine_base,n2,MaxN,turns,owns_dense_k_rank);
 			    }
 			    else if (use_root_dense_gpusolver){
-			      refine_fits = BandNonCol_RefineFits(state, refine_base,n2,MaxN,
-			                                          (Num_Comm_World2<root_dense_turn_group) ?
-			                                          Num_Comm_World2 : root_dense_turn_group,
-			                                          owns_root_dense_rank);
+			      const int turns = (Num_Comm_World2<root_dense_turn_group) ? Num_Comm_World2 : root_dense_turn_group;
+			      if (owns_root_dense_rank) BandNonCol_PublishHipPlan(&hip_plan,turns);
+			      refine_fits = BandNonCol_RefineFits(state, refine_base,n2,MaxN,turns,owns_root_dense_rank);
 			    }
 			    BandNonCol_RefineBeginStep(state, SCF_iter,refine_fits && refine_resident,
 			                               refine_fits && use_k_dense_gpusolver,
@@ -7378,8 +7417,6 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
 	     of this call say so */
 	  BandNonCol_RefineConfigure(state);
 	  state->refine.last_refined = 0;
-	  /* the turn plans of this call replace the previous call's */
-	  OpenMX_GpuPhaseNeed_Register("plan_band_noncol",0U);
 
 	  if (scf_eigen_lib_flag==GPUSOLVER && (openmx_mgpu_host_required() || Band_DFT_NonCol_GpuSwitchNum()<=n2)){
 	    (void)BandNonCol_CudaDiagFits(state, SCF_iter,n,n2,MaxN,size_H1,myid0,T_knum);
@@ -11645,9 +11682,8 @@ double Calc_ParDM_Band_non_collinear(BandNonColState *state,
    arrays were freed and their addresses reused.  Idempotent. */
 static void BandNonCol_ReleaseCaches(BandNonColState *state)
 {
-#if !OPENMX_GPU_HIP
     OpenMX_GpuPhaseNeed_Register("plan_band_noncol",0U);
-#else
+#if OPENMX_GPU_HIP
     if (state->mi300a_build_cache) BandNonCol_BuildDenseCacheRelease_HIP(&state->mi300a_build_cache);
     state->mi300a_k_reported_waves=state->mi300a_k_reported_devices=0;
 #endif
