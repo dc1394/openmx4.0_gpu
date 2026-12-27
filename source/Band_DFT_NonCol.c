@@ -30,6 +30,7 @@
 #include "openmx_gpu_transform.h"
 #include "openmx_gpu_dm_collective.h"
 #include "openmx_gpu_workers.h"
+#include "openmx_dense_cpu.h"
 #include "openmx_host_simd.h"
 #include "openmx_nc_dm_cpu.h"
 #include "lapack_prototypes.h"
@@ -367,6 +368,13 @@ struct OpenMXBandNonColState {
   size_t QueryGpuSolverWorkBytes_cached_bytes[2];
   int QueryGpuSolverWorkBytes_cached_maxn[2];
   int QueryGpuSolverWorkBytes_cached_n[2];
+  int RefineWorkBytes_n;
+  size_t RefineWorkBytes_bytes;
+  /* the turn plan of the solves (BandNonCol_AutoGpuTurnLimit), alike on
+     every rank */
+  int plan_blocked_products;   /* the refinement's products keep to the capped GEMMul8 workspace */
+  int plan_host_vectors;       /* a k-point owner's eigenvectors wait for the density matrix on the host */
+  int plan_verbose;            /* report a solve that has to leave the plan */
 #endif /* OPENMX_GPU_HIP */
 };
 typedef OpenMXBandNonColState BandNonColState;
@@ -1532,7 +1540,7 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
                                        int owns_dense_rank, int myid0);
 #else
                                        int turn_mode, int owns_dense_rank, int myid0,
-                                       int total_turns);
+                                       int total_turns, size_t kept_bytes, int refined);
 
 static int BandNonCol_GpuRequestedMaxTurns(void)
 {
@@ -1564,11 +1572,11 @@ static int BandNonCol_GpuTurnGroup(BandNonColState *state, int n, int n2, int Ma
     return group < 1 ? 1 : group > 1024 ? 1024 : (int)group;
 #else
                                    int turn_mode, int owns_dense_rank, int myid0,
-                                   int total_turns)
+                                   int total_turns, size_t kept_bytes, int refined)
 {
     return BandNonCol_AutoGpuTurnLimit(state, BandNonCol_GpuRequestedMaxTurns(),
                                        n,n2,MaxN,size_H1,turn_mode,
-                                       owns_dense_rank,myid0,total_turns);
+                                       owns_dense_rank,myid0,total_turns,kept_bytes,refined);
 #endif
 }
 
@@ -1597,7 +1605,7 @@ static int BandNonCol_MaxConcurrentKGpuTurns(BandNonColState *state, int n, int 
 {
     return BandNonCol_AutoGpuTurnLimit(state, BandNonCol_GpuRequestedMaxTurns(),
                                        n,n2,MaxN,size_H1,turn_mode,
-                                       owns_dense_rank,myid0,total_turns);
+                                       owns_dense_rank,myid0,total_turns,0U,state->refine.kdense);
 #endif
 }
 
@@ -1889,6 +1897,7 @@ static void BandNonCol_HipblasZgemm_OpenMP(BandNonColState *state, hipblasOperat
     size_t nn = (size_t)n*(size_t)n;
     size_t d_bytes = 0;
     size_t h_bytes = 0;
+    int on_host = 0;
 
     if (n<=0 || maxn<=0 || n<maxn){
         BandNonCol_AbortWithMessage("Invalid GpuSolver eigensolver dimensions in Band_DFT_NonCol.c.");
@@ -1906,10 +1915,10 @@ static void BandNonCol_HipblasZgemm_OpenMP(BandNonColState *state, hipblasOperat
                                                    CUDA_R_64F,ko+1,CUDA_C_64F,&d_bytes,&h_bytes));
 
         if (w->d_work_bytes<d_bytes){
-            if (w->d_work!=NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,w->d_work));
-            w->d_work = NULL;
-            if (0<d_bytes) wait_cudafunc(OpenMX_Resource_GpuMalloc(state->resources,(void**)&w->d_work,d_bytes));
-            w->d_work_bytes = d_bytes;
+            BandNonCol_GpuSolver_ReleaseDeviceWorkspace(state);
+            w->d_work = openmx_eigen_refine_fp64_work(state->resources,d_bytes,state->plan_verbose);
+            if (w->d_work!=NULL) w->d_work_bytes = d_bytes;
+            else on_host = 1;
         }
 
         if (h_bytes==0){
@@ -1924,12 +1933,31 @@ static void BandNonCol_HipblasZgemm_OpenMP(BandNonColState *state, hipblasOperat
             w->h_work_bytes = h_bytes;
         }
 
-        OpenMXSolverWait(cusolverDnXsyevdx(w->gpusolver,NULL,jobz,range,uplo,n,
-                                        CUDA_C_64F,(cuDoubleComplex*)A,n,&vl,&vu,1L,maxn,&h_meig,
-                                        CUDA_R_64F,ko+1,CUDA_C_64F,
-                                        w->d_work,w->d_work_bytes,w->h_work,w->h_work_bytes,w->d_info));
-        wait_cudafunc(cudaMemcpyAsync(&info,w->d_info,sizeof(int32_t),cudaMemcpyDeviceToHost,w->stream));
-        wait_cudafunc(cudaStreamSynchronize(w->stream));
+        if (!on_host){
+            OpenMXSolverWait(cusolverDnXsyevdx(w->gpusolver,NULL,jobz,range,uplo,n,
+                                            CUDA_C_64F,(cuDoubleComplex*)A,n,&vl,&vu,1L,maxn,&h_meig,
+                                            CUDA_R_64F,ko+1,CUDA_C_64F,
+                                            w->d_work,w->d_work_bytes,w->h_work,w->h_work_bytes,w->d_info));
+            wait_cudafunc(cudaMemcpyAsync(&info,w->d_info,sizeof(int32_t),cudaMemcpyDeviceToHost,w->stream));
+            wait_cudafunc(cudaStreamSynchronize(w->stream));
+        }
+    }
+
+    if (on_host){
+        /* the device had no room for the workspace: LAPACK, always with the
+           vectors, on the host arrays behind A and ko */
+        if (state->plan_verbose){
+            printf("<Band_DFT_NonCol> %s: solving n=%d on the CPU\n",where,n);
+            fflush(stdout);
+        }
+#pragma acc update self(A[0 : nn])
+        if (!openmx_dense_cpu_eigen(n,maxn,1,A,n,&ko[1])){
+            fprintf(stderr,"%s: the CPU eigensolver failed\n",where);
+            fflush(stderr);
+            MPI_Abort(mpi_comm_level1,1);
+        }
+#pragma acc update device(A[0 : nn], ko[1 : maxn])
+        return;
     }
 
     BandNonCol_GpuSolver_ReleaseDeviceWorkspace(state);
@@ -2831,6 +2859,37 @@ static size_t BandNonCol_RootDenseReserveBytes_Hip(size_t total_bytes, size_t re
     return peak;
 }
 
+/* What a refined solve needs beyond BandNonCol_RootDenseDeviceBytes_Cuda.
+   That estimate holds the FP64 eigensolver's workspace and the capped
+   GEMMul8 workspace beside the dense matrices, which also covers the FP32
+   scratch (cs2) and the basis: BandNonCol_RefinedPrepare returns the four
+   n x n matrices of the triple transform first.  The FP32 solve's workspace
+   is somewhat larger than the FP64 one, and the products take the full
+   GEMMul8 workspace unless blocked, with a buffer of their own when their
+   blocks do not fit the scratch.  The two are never held together
+   (EigenRefineDevice.shared). */
+static size_t BandNonCol_RefineExtraBytes(BandNonColState *state, int n, int n2, int MaxN, int need_evec, int blocked)
+{
+    size_t const scratch = sizeof(dcomplex)*(size_t)n2*(size_t)n2;
+    size_t const capped = BandNonCol_MaxBytes(openmx_gemmul8ZWorkspaceSize(n,n,n),
+                                              need_evec ? openmx_gemmul8ZWorkspaceSize(MaxN,n,n) : 0U);
+    size_t const planned = BandNonCol_CheckedAdd(BandNonCol_QueryGpuSolverWorkBytes(state, n2,MaxN),capped,
+                                                 "root dense FP64 solve");
+    size_t blocks = openmx_eigen_refine_product_bytes(1,n2,MaxN);
+    size_t solve, products, need;
+
+    if (state->RefineWorkBytes_n!=n2){
+        state->RefineWorkBytes_bytes = openmx_eigen_refine_fp32_work_bytes(state->resources,1,n2);
+        state->RefineWorkBytes_n = (0<state->RefineWorkBytes_bytes) ? n2 : 0;
+    }
+    if (blocks<=scratch) blocks = 0U;
+    solve = BandNonCol_CheckedAdd(state->RefineWorkBytes_bytes,capped,"root dense FP32 solve");
+    products = BandNonCol_CheckedAdd(blocks,openmx_eigen_refine_gemm_bytes(1,n2,MaxN,blocked),
+                                     "root dense refinement products");
+    need = BandNonCol_MaxBytes(solve,products);
+    return (planned<need) ? need-planned : 0U;
+}
+
 /* turn_mode values understood by BandNonCol_AutoGpuTurnLimit */
 #define BANDNONCOL_GPU_TURN_EIGVALS 0
 #define BANDNONCOL_GPU_TURN_EIGVECS 1
@@ -3020,7 +3079,7 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
                                        int owns_dense_rank, int myid0)
 #else
                                        int turn_mode, int owns_dense_rank, int myid0,
-                                       int total_turns)
+                                       int total_turns, size_t kept_bytes, int refined)
 #endif
 {
     if (state->mgpu_host_dense) return 1;
@@ -3122,27 +3181,41 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
 #else
     int cuda_ok = 0;
     int cuda_device = -1;
-    size_t required_bytes = 0;
+    /* [0]: the refinement's products with the full GEMMul8 workspace,
+       [1]: with the capped one; alike when no solve is refined */
+    size_t required[2] = {0U, 0U};
+    const int solves = (turn_mode!=BANDNONCOL_GPU_TURN_DM);
+    int local_blocked = 0;
+    int local_host = 0;
+    int plan[3], common[3];
 
-    if (requested<=1){
-        return 1;
-    }
+    state->plan_verbose = (2<=level_stdout);
+
+    if (requested<1) requested = local_limit = 1;
 
     if (owns_dense_rank){
         cudaError_t cuda_status = cudaGetDevice(&cuda_device);
 
-        if (cuda_status==cudaSuccess){
-            required_bytes = (turn_mode==BANDNONCOL_GPU_TURN_DM)
-                ? BandNonCol_RootDenseDMDeviceBytes(n,n2,MaxN,size_H1)
-                : BandNonCol_RootDenseDeviceBytes_Cuda(state, n,n2,MaxN,size_H1,
-                                                  turn_mode==BANDNONCOL_GPU_TURN_EIGVECS);
+        if (cuda_status==cudaSuccess && !solves){
+            required[0] = required[1] = BandNonCol_RootDenseDMDeviceBytes(n,n2,MaxN,size_H1);
+        }
+        else if (cuda_status==cudaSuccess){
+            const int need_evec = (turn_mode==BANDNONCOL_GPU_TURN_EIGVECS);
+            const size_t base = BandNonCol_RootDenseDeviceBytes_Cuda(state, n,n2,MaxN,size_H1,need_evec);
+
+            for (int blocked=0; blocked<2; blocked++){
+                required[blocked] = !refined ? base : BandNonCol_CheckedAdd(base,
+                    BandNonCol_RefineExtraBytes(state, n,n2,MaxN,need_evec,blocked),"refined root dense solve");
+            }
         }
 
-        if (cuda_status==cudaSuccess && 0<required_bytes && required_bytes!=SIZE_MAX){
+        if (cuda_status==cudaSuccess && 0<required[1] && required[0]!=SIZE_MAX && required[1]!=SIZE_MAX){
             cuda_ok = 1;
         }
         else {
             local_limit = 1;
+            local_blocked = 1;
+            local_host = (0<kept_bytes);
         }
     }
 
@@ -3156,10 +3229,17 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
         int memory_ok = 0, group_memory_ok = 0;
         unsigned long long local_free = 0ULL, group_free = 0ULL;
         unsigned long long local_total = 0ULL, group_total = 0ULL;
+        unsigned long long local_held = 0ULL, group_held = 0ULL;
         cudaError_t cuda_status;
 
         MPI_Comm_rank(device_comm,&device_rank);
         MPI_Comm_size(device_comm,&device_ranks);
+
+        /* A basis that stayed on the device for the warm start is part of
+           the owner's requirement: it does not take the room of its solve. */
+        if (refined && state->refine_x!=NULL){
+            local_held = (unsigned long long)(sizeof(dcomplex)*(size_t)state->refine_x_n*(size_t)state->refine_x_n);
+        }
 
         /* Trim the OpenACC freelists so cudaMemGetInfo reports the memory a
            new concurrency group can actually claim, and let every owner rank
@@ -3184,12 +3264,22 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
         MPI_Allreduce(&memory_ok,&group_memory_ok,1,MPI_INT,MPI_MIN,device_comm);
         MPI_Allreduce(&local_free,&group_free,1,MPI_UNSIGNED_LONG_LONG,MPI_MIN,device_comm);
         MPI_Allreduce(&local_total,&group_total,1,MPI_UNSIGNED_LONG_LONG,MPI_MIN,device_comm);
+        MPI_Allreduce(&local_held,&group_held,1,MPI_UNSIGNED_LONG_LONG,MPI_SUM,device_comm);
 
         if (group_memory_ok){
             /* Start from every k-owner rank that shares this GPU (or the
                explicit cap) and step down one rank at a time until the wave
-               plus the reserve fits into the group's free memory. */
+               plus the reserve fits into the group's free memory.  An owner
+               keeps kept_bytes (its eigenvectors) on the device after its
+               turn; when the wave does not fit beside them they wait on the
+               host instead.  The refinement's products take the capped
+               GEMMul8 workspace only when the full one leaves no room even
+               for a single rank: more ranks at a time gain less than the
+               full workspace (96-atom WSe2, n2 = 4672, RTX 5080: 12.9 s for
+               8 k-points with 2 ranks and full workspaces, 14.0 s with 3
+               ranks and capped ones). */
             const int cmax = (device_ranks<requested) ? device_ranks : requested;
+            const size_t room = (size_t)(group_free+group_held);
             int selected_limit = 0;
             size_t selected_peak = 0U;
             size_t selected_reserve = 0U;
@@ -3205,7 +3295,7 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
                 int mode_slot = (0<=turn_mode && turn_mode<3) ? turn_mode : 1;
 
                 (void)BandNonCol_GpuTurnMemoryFits(SIZE_MAX,(size_t)group_total,
-                                                   required_bytes,cmax,
+                                                   required[0],cmax,
                                                    &full_required,&full_reserve);
                 if (full_required!=SIZE_MAX && full_required<=SIZE_MAX-full_reserve){
                     OpenMX_GpuPhaseNeed_Register(need_name[mode_slot],
@@ -3213,30 +3303,50 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
                 }
             }
 
-            for (int c=cmax; 1<=c; c--){
-                size_t group_required = 0U;
-                size_t reserve_bytes = 0U;
+            for (int blocked=0; blocked<2 && selected_limit==0; blocked++){
+                for (int c=cmax; 1<=c && selected_limit==0; c--){
+                    const size_t kept = BandNonCol_CheckedMul(kept_bytes,(size_t)(device_ranks-c),
+                                                              "eigenvectors of waiting k-point owners");
 
-                if (BandNonCol_GpuTurnMemoryFits((size_t)group_free,(size_t)group_total,
-                                                 required_bytes,c,
-                                                 &group_required,&reserve_bytes)){
-                    selected_limit = c;
-                    selected_peak = group_required;
-                    selected_reserve = reserve_bytes;
-                    break;
+                    for (int host=0; host<=(0<kept) && selected_limit==0; host++){
+                        const size_t waiting = host ? 0U : kept;
+                        size_t group_required = 0U;
+                        size_t reserve_bytes = 0U;
+
+                        if (waiting<=room &&
+                            BandNonCol_GpuTurnMemoryFits(room-waiting,(size_t)group_total,
+                                                         required[blocked],c,
+                                                         &group_required,&reserve_bytes)){
+                            selected_limit = c;
+                            selected_peak = group_required+waiting;
+                            selected_reserve = reserve_bytes;
+                            local_blocked = blocked;
+                            local_host = host;
+                        }
+                    }
                 }
             }
 
             if (selected_limit==0){
                 selected_limit = 1;
-                selected_peak = required_bytes;
+                selected_peak = required[1];
                 selected_reserve = BandNonCol_RootDenseReserveBytes_Cuda((size_t)group_total);
+                local_blocked = 1;
+                local_host = (0<kept_bytes && 1<device_ranks);
                 if (device_rank==0 && 2<=level_stdout){
                     fprintf(stderr,
                             "<Band_DFT_NonCol> GPU device %d cannot retain the full reserve; "
                             "forcing one GPU k-owner rank.\n",cuda_device);
                     fflush(stderr);
                 }
+            }
+
+            /* what the selected wave takes, for caches that stay on the
+               device beside it (Mixing_H's residual history) */
+            {
+                const size_t plan_bytes = BandNonCol_CheckedAdd(selected_peak,selected_reserve,"turn plan");
+                if (OpenMX_GpuPhaseNeed_MaxPrefixed("plan_band_noncol")<plan_bytes)
+                    OpenMX_GpuPhaseNeed_Register("plan_band_noncol",plan_bytes);
             }
 
             /* When every rank sharing the device fits at once, the turn
@@ -3256,26 +3366,31 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
                 const char *const mode_label[3] =
                     {"eigenvalues only","eigenvectors","density matrix"};
                 int mode_slot = (0<=turn_mode && turn_mode<3) ? turn_mode : 1;
+                const int choice = 4*selected_limit+2*local_blocked+local_host;
 
-                if (state->AutoGpuTurnLimit_last_limit[mode_slot]!=selected_limit ||
+                if (state->AutoGpuTurnLimit_last_limit[mode_slot]!=choice ||
                     state->AutoGpuTurnLimit_last_device_ranks[mode_slot]!=device_ranks){
                     printf("<Band_DFT_NonCol> GPU device %d: %d k-owner rank(s), "
                            "GPU concurrency=%d (%s), turn group=%d, per-rank=%.3f GiB, "
-                           "peak=%.3f GiB, free=%.3f GiB, reserve=%.3f GiB\n",
+                           "peak=%.3f GiB, free=%.3f GiB, reserve=%.3f GiB%s%s\n",
                            cuda_device,device_ranks,selected_limit,
                            mode_label[mode_slot],local_limit,
-                           (double)required_bytes/(1024.0*1024.0*1024.0),
+                           (double)required[local_blocked]/(1024.0*1024.0*1024.0),
                            (double)selected_peak/(1024.0*1024.0*1024.0),
-                           (double)group_free/(1024.0*1024.0*1024.0),
-                           (double)selected_reserve/(1024.0*1024.0*1024.0));
+                           (double)room/(1024.0*1024.0*1024.0),
+                           (double)selected_reserve/(1024.0*1024.0*1024.0),
+                           (local_blocked && required[0]!=required[1]) ? ", blocked refinement products" : "",
+                           local_host ? ", eigenvectors wait on the host" : "");
                     fflush(stdout);
-                    state->AutoGpuTurnLimit_last_limit[mode_slot] = selected_limit;
+                    state->AutoGpuTurnLimit_last_limit[mode_slot] = choice;
                     state->AutoGpuTurnLimit_last_device_ranks[mode_slot] = device_ranks;
                 }
             }
         }
         else {
             local_limit = 1;
+            local_blocked = 1;
+            local_host = (0<kept_bytes);
             if (device_rank==0 && 2<=level_stdout){
                 fprintf(stderr,
                         "<Band_DFT_NonCol> failed to query common GPU memory; "
@@ -3288,7 +3403,19 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
         MPI_Comm_free(&device_comm);
     }
 
+#if OPENMX_GPU_HIP
     MPI_Allreduce(&local_limit,&global_limit,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+#else
+    plan[0] = local_limit;
+    plan[1] = -local_blocked;
+    plan[2] = -local_host;
+    MPI_Allreduce(plan,common,3,MPI_INT,MPI_MIN,mpi_comm_level1);
+    global_limit = common[0];
+    if (solves){
+        state->plan_blocked_products = -common[1];
+        state->plan_host_vectors = -common[2];
+    }
+#endif
 
     return global_limit;
 }
@@ -4796,6 +4923,34 @@ static void BandNonCol_RootDenseEigenvectorsRelease(BandNonColRootDenseWorkspace
     }
     ws->cs2_on_device = 0;
 }
+
+/* The eigenvectors between an owner's turn and the density matrix when the
+   turn plan has no room for them (plan_host_vectors): the maxn components of
+   every row of the device copy go to the host array, and back. */
+static void BandNonCol_RootDenseEigenvectorsToHost(BandNonColRootDenseWorkspace *ws)
+{
+    const size_t pitch = sizeof(dcomplex)*(size_t)ws->n2;
+
+    if (!ws->cs2_on_device || ws->cs2==NULL) return;
+#pragma acc wait
+    wait_cudafunc(cudaMemcpy2D(ws->cs2,pitch,acc_deviceptr(ws->cs2),pitch,
+                               sizeof(dcomplex)*(size_t)ws->maxn,(size_t)ws->n2,cudaMemcpyDeviceToHost));
+    BandNonCol_RootDenseEigenvectorsRelease(ws);
+    BandNonCol_ClearOpenAccFreelists();
+}
+
+static void BandNonCol_RootDenseEigenvectorsToDevice(BandNonColRootDenseWorkspace *ws)
+{
+    const size_t pitch = sizeof(dcomplex)*(size_t)ws->n2;
+    const size_t n2n2 = (size_t)ws->n2*(size_t)ws->n2;
+    dcomplex *cs2 = ws->cs2;
+
+    if (ws->cs2_on_device || cs2==NULL) return;
+#pragma acc enter data create(cs2[0 : n2n2])
+    ws->cs2_on_device = 1;
+    wait_cudafunc(cudaMemcpy2D(acc_deviceptr(cs2),pitch,cs2,pitch,
+                               sizeof(dcomplex)*(size_t)ws->maxn,(size_t)ws->n2,cudaMemcpyHostToDevice));
+}
 #endif
 static void BandNonCol_RootDenseWorkspace_Reset(BandNonColState *state)
 {
@@ -5075,6 +5230,8 @@ static int BandNonCol_RefinedPrepare(BandNonColState *state, int n2, int MaxN, d
     st->pending = 0;
     BandNonCol_DMGpu_Init(state);
     BandNonCol_GpuSolver_EnsureInfo(state);
+    /* the n x n matrices of the triple transform wait in the OpenACC pool */
+    BandNonCol_ClearOpenAccFreelists();
     if (!acc_is_present(cs2, sizeof(dcomplex) * n2n2)) {
 #pragma acc enter data create(cs2[0 : n2n2])
     }
@@ -5112,6 +5269,8 @@ static int BandNonCol_RefinedPrepare(BandNonColState *state, int n2, int MaxN, d
     dev->try_malloc_owned = BandNonCol_RefineDeviceMalloc;
         dev->resources = state->resources;
         dev->host_malloc_owned = BandNonCol_RefineHostAllocate;
+        dev->shared = 1;   /* the k-point owners' turns share the device */
+        dev->blocked = state->plan_blocked_products;
 
         memset(pb, 0, sizeof(*pb));
         memset(&rep, 0, sizeof(rep));
@@ -5999,6 +6158,12 @@ if (!openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,1,n,n,acc_deviceptr((void*)(a
             /* pending: hs2, active_S and ko stay present for the second half */
             return 1;
         }
+        if (acc_is_present(cs2,sizeof(dcomplex)*(size_t)n2*(size_t)n2)){
+            /* the scratch of a refinement that did not succeed */
+            rdw->cs2_on_device = 1;
+            BandNonCol_RootDenseEigenvectorsRelease(rdw);
+            BandNonCol_ClearOpenAccFreelists();
+        }
         BandNonCol_GpuSolver_DenseZheevx_Device(state, hs2,ko,n2,MaxN,
                                                "Band_DFT_NonCol root dense Hamiltonian",
                                                need_evec || !BandNonCol_EigenvaluesOnlyNoVectors());
@@ -6023,7 +6188,8 @@ if (!openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,1,n,n,acc_deviceptr((void*)(a
            the biggest host-touched block of a k-owner rank, and both
            consumers can work from the device copy (the scatter packs
            per-destination panels there, the DM copyin turns into a
-           present hit).  The copy lives until the workspace reset. */
+           present hit).  The copy lives until the density matrix is done,
+           or waits on the host for it (plan_host_vectors). */
         rdw->cs2_on_device = 1;
 #pragma acc exit data delete(hs2[0 : n2n2])
 #pragma acc exit data delete(ko[0 : n2 + 1])
@@ -7206,6 +7372,8 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
 	     of this call say so */
 	  BandNonCol_RefineConfigure(state);
 	  state->refine.last_refined = 0;
+	  /* the turn plans of this call replace the previous call's */
+	  OpenMX_GpuPhaseNeed_Register("plan_band_noncol",0U);
 
 	  if (scf_eigen_lib_flag==GPUSOLVER && (openmx_mgpu_host_required() || Band_DFT_NonCol_GpuSwitchNum()<=n2)){
 	    (void)BandNonCol_CudaDiagFits(state, SCF_iter,n,n2,MaxN,size_H1,myid0,T_knum);
@@ -7778,11 +7946,19 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
       (0<=myworld2 && myworld2<Num_Comm_World2 &&
        myid0==Comm_World_StartID2[myworld2] &&
        Set_Hamiltonian_OpenACC_Rank_Is_Selected());
+    /* whether this call may refine: the FP64 stage ends with its SCF cycle,
+       as in BandNonCol_RefineBeginStep below */
+    if (SCF_iter==1) state->refine.final_stage = 0;
+    const int refine_base = strcasecmp(mode,"scf")==0 && openmx_eigen_refine_size_ok(n2);
+    const int refine_may_run =
+      (refine_base && 0<BandNonCol_RefineIterations(state) && !state->refine.final_stage && !state->refine.force_fp64);
+    if (!refine_may_run) BandNonCol_RefineDropBasis(state);
     int root_dense_turn_group =
       serialize_gpu_turns ?
       BandNonCol_GpuTurnGroup(state, n,n2,MaxN,size_H1,
                               BANDNONCOL_GPU_TURN_EIGVECS,
-                              owns_root_dense_rank,myid0,Num_Comm_World2) :
+                              owns_root_dense_rank,myid0,Num_Comm_World2,
+                              sizeof(dcomplex)*(size_t)n2*(size_t)n2,refine_may_run) :
       Num_Comm_World2;
 #endif
     int use_setham_packed_cache =
@@ -7841,7 +8017,7 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
        between the two halves when all k-worlds form one turn group; with
        several groups the solve is staged (pass 1 and pass 2 as on the k-dense
        path, the bases on the host between them) */
-    const int refine_base = strcasecmp(mode,"scf")==0 && openmx_eigen_refine_size_ok(n2);
+    if (root_dense_turn_group<Num_Comm_World2) BandNonCol_RefineDropBasis(state);
     BandNonCol_RefineBeginStep(state, SCF_iter, refine_base && Num_Comm_World2<=root_dense_turn_group, 0,
                                refine_base && root_dense_turn_group<Num_Comm_World2);
     if (state->refine.staged) BandNonCol_KRefEnsure(state, T_knum, n2);
@@ -8183,7 +8359,10 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
                                                Comm_World_StartID2,root_dense_owner,
                                                owns_root_dense ? rdw->cs2 : NULL,
                                                owns_root_dense ? rdw->cs2_on_device : 0,EVec1[0]);
-          if (owns_root_dense) rdw->s_valid = 1;
+          if (owns_root_dense){
+            rdw->s_valid = 1;
+            if (state->plan_host_vectors) BandNonCol_RootDenseEigenvectorsToHost(rdw);
+          }
         }
       }
 #endif /* OPENMX_GPU_HIP */
@@ -8934,7 +9113,7 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
           serialize_gpu_turns ?
           BandNonCol_GpuTurnGroup(state, n,n2,MaxN,size_H1,
                                   BANDNONCOL_GPU_TURN_DM,
-                                  owns_root_dense_rank,myid0,Num_Comm_World2) :
+                                  owns_root_dense_rank,myid0,Num_Comm_World2,0U,0) :
 #endif
           Num_Comm_World2;
 
@@ -8986,6 +9165,7 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
               if (!rdw->valid || rdw->cs2==NULL){
                 BandNonCol_AbortWithMessage("Root dense eigenvectors are not available for Band_DFT_NonCol DM.");
               }
+              if (state->plan_host_vectors && !state->mgpu_host_dense) BandNonCol_RootDenseEigenvectorsToDevice(rdw);
 
               kloop = root_dense_world;
 #endif
@@ -9012,6 +9192,12 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
                 owns_root_dense?state->root_dense_workspace.cs2:NULL,
                 rDM11,rDM22,rDM12,iDM12,iDM11,iDM22,rEDM11,rEDM22,mpi_comm_level1);
             openmx_mgpu_band_scope_leave(mgpu_scope);
+            if (owns_root_dense){
+              /* nothing reads the device copy after the density matrix: the
+                 grid integrals and the next step's turns get its room */
+              BandNonCol_RootDenseEigenvectorsRelease(&state->root_dense_workspace);
+              BandNonCol_ClearOpenAccFreelists();
+            }
 #endif
           }
 
@@ -11453,7 +11639,9 @@ double Calc_ParDM_Band_non_collinear(BandNonColState *state,
    arrays were freed and their addresses reused.  Idempotent. */
 static void BandNonCol_ReleaseCaches(BandNonColState *state)
 {
-#if OPENMX_GPU_HIP
+#if !OPENMX_GPU_HIP
+    OpenMX_GpuPhaseNeed_Register("plan_band_noncol",0U);
+#else
     if (state->mi300a_build_cache) BandNonCol_BuildDenseCacheRelease_HIP(&state->mi300a_build_cache);
     state->mi300a_k_reported_waves=state->mi300a_k_reported_devices=0;
 #endif

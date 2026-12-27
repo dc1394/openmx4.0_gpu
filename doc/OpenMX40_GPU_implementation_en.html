@@ -1092,18 +1092,32 @@ skeleton:</p>
   <li><b>Per-rank requirement model:</b> dense matrices + vectors + the syevdx workspace
   (<b>the real <code>_bufferSize</code> value</b>) + the GEMMul8 workspace
   (<code>openmx_gemmul8D/ZWorkspaceSize</code>) + sparse→dense construction / DM staging areas + a runtime
-  overhead (default 256 MiB, <code>OPENMX_BAND_GPU_RANK_OVERHEAD_MB</code>).</li>
+  overhead (default 256 MiB, <code>OPENMX_BAND_GPU_RANK_OVERHEAD_MB</code>). In a step that may use the
+  refined FP32 eigensolver (<code>OPENMX_EIGEN_REFINE</code>, §10.2) the band solvers add what one refined
+  solve holds beyond this (<code>BandCol_RefineExtraBytes</code> / <code>BandNonCol_RefineExtraBytes</code>):
+  the FP32 solver's workspace or the unblocked GEMMul8 workspace of the correction products, whichever is
+  larger. A band solve never holds the two together.</li>
   <li><b>Prefix scan:</b> Allgather the requirements, sort descending, and pick the largest c with
   <code>peak ≤ group_free and reserve ≤ group_free − peak</code>, where reserve = max(total VRAM/10,
   1536 MiB) (raise with <code>OPENMX_BAND_GPU_RESERVE_MB</code>). The initial candidate is the
   device-sharing rank count (the fixed ladder and its implicit cap of 32 are gone; the environment
-  variables now mean explicit caps only).</li>
+  variables now mean explicit caps only). The band solvers scan with the unblocked GEMMul8 workspace first
+  and with the one capped at 256 MiB only when not even one rank fits (the report line then ends in
+  <code>blocked refinement products</code>). Warm-start bases that stayed on the device are part of the
+  requirement, so they count as free memory.</li>
   <li><b>Agreement and degradation:</b> the result is unified with <code>MPI_Allreduce(MIN)</code>. If all
   ranks fit simultaneously, the turn split itself is folded away (barriers and GEMMul8 release points
   disappear); if not even one rank fits, the path falls back to ELPA (§5.6).</li>
   <li><b>Publishing the need:</b> the full-concurrency requirement is published via
   <code>OpenMX_GpuPhaseNeed_Register("band_col" etc.)</code> so the Set_Hamiltonian resident cache makes
-  room for it (§7.7).</li>
+  room for it (§7.7).
+  What the selected concurrency takes, including the reserve, is registered separately as
+  <code>plan_band_col</code> / <code>plan_band_noncol</code>.</li>
+  <li><b>Outside the plan (CUDA band solvers):</b> a rank that finds no room for the workspace of the FP64
+  eigensolver, because something outside the plan took it, does not abort. It returns its GEMMul8
+  workspaces and its OpenACC pool, waits up to 120 s for the solves of the other ranks and, if there is
+  still no room, solves that k-point with LAPACK on the CPU
+  (<code>openmx_eigen_refine_fp64_work</code>).</li>
 </ol>
 
 <h3>5.5.1 Band (Col) — BandCol_AutoGpuTurnLimit</h3>
@@ -1128,6 +1142,10 @@ accumulation footprint is far smaller than the solve, enabling e.g. "solve two a
 eight at a time" (commit <code>7c414f91</code>). The report line carries the mode name:</p>
 <pre><code>&lt;Band_DFT_NonCol&gt; GPU device %d: %d k-owner rank(s), GPU concurrency=%d (eigenvalues only |
     eigenvectors | density matrix), turn group=%d, per-rank=%.3f GiB, ...</code></pre>
+<p>An owner keeps its eigenvectors on the device from its turn to the density matrix. When the eigenvectors
+of the owners that are not solving do not fit beside the wave, they wait on the host instead of lowering the
+concurrency (the report line then ends in <code>eigenvectors wait on the host</code>). The device copy is
+released as soon as the density matrix is done.</p>
 <p>Whether multiple k-worlds may run concurrently is judged in the same framework; if not, the code prints
 "Serializing non-collinear dense GpuSolver k-worlds" and serializes.
 <code>BandNonCol_SetDenseGemmul8Defaults</code> also setenvs

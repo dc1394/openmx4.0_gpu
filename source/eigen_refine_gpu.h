@@ -39,6 +39,11 @@ typedef struct {
     cusolverDnParams_t params32;        /* two-stage algorithm of the FP32 full solve, once tried */
     int                params32_tried;
     OpenMXNativeResources *resources; /* borrowed from the calling calculation */
+    int                shared;          /* other ranks solve on the device at the same time by a memory plan (the band
+                                           solvers' k-point turns): the full GEMMul8 workspace and the FP32 solve's
+                                           workspace are never held together, and the latter goes after the solve */
+    int                blocked;         /* that plan has no room for the full GEMMul8 workspace: the products keep to
+                                           the capped one */
 } EigenRefineDevice;
 
 static inline cudaError_t openmx_eigen_refine_malloc(const EigenRefineDevice *dev, void **ptr, size_t bytes)
@@ -125,6 +130,22 @@ int    openmx_eigen_refine_warm_band_enabled(void);
 int    openmx_eigen_refine_warm_band_period(void);
 /* a band solve of SCF step scf_iter may start warm */
 int    openmx_eigen_refine_warm_band_step(int scf_iter);
+
+/* Device bytes of a refined solve of maxn wanted states of an n x n problem,
+   for the caller's memory plan: the workspace of the FP32 full solve (0 when
+   cuSOLVER does not say), the product blocks (whether they then take the
+   scratch or a buffer of their own) and the GEMMul8 workspace of the largest
+   product, full or capped. */
+size_t openmx_eigen_refine_fp32_work_bytes(OpenMXNativeResources *resources, int cplx, int n);
+size_t openmx_eigen_refine_product_bytes(int cplx, int n, int maxn);
+size_t openmx_eigen_refine_gemm_bytes(int cplx, int n, int maxn, int blocked);
+
+/* The device workspace of a band solver's FP64 solve.  The turn plan leaves
+   room for it; if something outside the plan took that room, this rank first
+   gives up what it holds without need and then waits for the other ranks of
+   the device to finish their solves (verbose says so).  NULL when there is
+   still no room after two minutes: the caller solves on the host. */
+void *openmx_eigen_refine_fp64_work(OpenMXNativeResources *resources, size_t bytes, int verbose);
 
 /* The first half of a refined solve: a is made symmetric or Hermitian from
    its lower triangle, then either (warm) the previous estimates are read

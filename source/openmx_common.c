@@ -954,9 +954,14 @@ void Set_BLACS_variables ( MPI_Comm MPI_Curret_Comm_WD, int numprocs, int myid,
    per physical GPU, group total) they need to run at full concurrency.
    Long-lived GPU caches (Set_Hamiltonian's resident tables) consult the
    maximum before claiming memory, so a sticky cache never lowers another
-   phase's achievable concurrency. */
+   phase's achievable concurrency.
 
-#define OPENMX_GPU_PHASE_NEED_SLOTS 8
+   Entries named plan_* hold what a phase uses at the concurrency it selected
+   for the memory at hand (never more than its full need), until its
+   calculation ends.  Mixing_H keeps that much free beside its residual
+   history (OpenMX_GpuPhaseNeed_Plan); the overall maximum skips them. */
+
+#define OPENMX_GPU_PHASE_NEED_SLOTS 12
 
 static char   OpenMX_GpuPhaseNeed_Name[OPENMX_GPU_PHASE_NEED_SLOTS][32];
 static size_t OpenMX_GpuPhaseNeed_Bytes[OPENMX_GPU_PHASE_NEED_SLOTS];
@@ -984,11 +989,18 @@ size_t OpenMX_GpuPhaseNeed_Max(void)
   int i;
 
   for (i=0; i<OPENMX_GPU_PHASE_NEED_SLOTS; i++){
-    if (OpenMX_GpuPhaseNeed_Name[i][0]!='\0' && need<OpenMX_GpuPhaseNeed_Bytes[i]){
+    if (OpenMX_GpuPhaseNeed_Name[i][0]!='\0' &&
+        strncmp(OpenMX_GpuPhaseNeed_Name[i],"plan_",5)!=0 &&
+        need<OpenMX_GpuPhaseNeed_Bytes[i]){
       need = OpenMX_GpuPhaseNeed_Bytes[i];
     }
   }
   return need;
+}
+
+size_t OpenMX_GpuPhaseNeed_Plan(void)
+{
+  return OpenMX_GpuPhaseNeed_MaxPrefixed("plan_");
 }
 
 size_t OpenMX_GpuPhaseNeed_MaxPrefixed(const char *prefix)

@@ -424,6 +424,9 @@ typedef struct {
 static BandNonColState fixture;
 static int boundary_releases;
 #define wait_cudafunc(status) refine_check(status,"cache cleanup")
+static void OpenMX_GpuPhaseNeed_Register(const char *phase,size_t bytes) {
+    CHECK(!strcmp(phase,"plan_band_noncol") && !bytes);
+}
 static void BandNonCol_KRefReset(BandNonColState *state) {}
 void openmx_eigen_refine_device_release(EigenRefineDevice *dev) { boundary_releases++; }
 static void BandNonCol_KOverlapReset(BandNonColState *state) {}

@@ -669,6 +669,29 @@ extern "C" size_t openmx_gemmul8DWorkspaceSize(int m, int n, int k)
         false, false, nullptr, nullptr, fastmode), real_workspace_cap(m, n, k, num_moduli, fastmode));
 }
 
+/* The workspace that openmx_gemmul8ZgemmUnblocked (is_complex) or
+   openmx_gemmul8DgemmUnblocked takes when the device has room for it; 0 when
+   that product runs in plain cuBLAS. */
+extern "C" size_t openmx_gemmul8UnblockedWorkspaceSize(int is_complex, int m, int n, int k)
+{
+    if (m <= 0 || n <= 0 || k <= 0 || g_input_enabled == 0 ||
+        (is_complex ? gemmul8_disabled(OPENMX_ENV_GEMMUL8_DISABLE_Z, OPENMX_ENV_EXT_GEMMUL8_DISABLE_Z)
+                    : gemmul8_disabled(OPENMX_ENV_GEMMUL8_DISABLE_D, OPENMX_ENV_EXT_GEMMUL8_DISABLE_D))) {
+        return 0;
+    }
+
+    const size_t sm = static_cast<size_t>(m), sn = static_cast<size_t>(n), sk = static_cast<size_t>(k);
+    if (is_complex)
+        return gemmul8::workSize<true, gemmul8::Backend::INT8>(
+            sm, sn, sk, gemmul8_num_moduli(OPENMX_ENV_GEMMUL8_NUM_MOD_Z, OPENMX_ENV_EXT_GEMMUL8_NUM_MOD_Z), false, false,
+            nullptr, nullptr,
+            openmx_env_flag_at(OPENMX_ENV_GEMMUL8_FASTMODE_Z, openmx_env_flag_at(OPENMX_ENV_EXT_GEMMUL8_FASTMODE_Z, false)));
+    return gemmul8::workSize<false, gemmul8::Backend::INT8>(
+        sm, sn, sk, gemmul8_num_moduli(OPENMX_ENV_GEMMUL8_NUM_MOD_D, OPENMX_ENV_EXT_GEMMUL8_NUM_MOD_D), false, false,
+        nullptr, nullptr,
+        openmx_env_flag_at(OPENMX_ENV_GEMMUL8_FASTMODE_D, openmx_env_flag_at(OPENMX_ENV_EXT_GEMMUL8_FASTMODE_D, false)));
+}
+
 namespace {
 
 cublasStatus_t general_zgemm(cublasHandle_t handle, cublasOperation_t transa, cublasOperation_t transb, int m, int n,

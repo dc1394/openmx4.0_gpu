@@ -58,6 +58,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <limits.h>
 #include <cuComplex.h>
@@ -78,6 +79,12 @@ cublasStatus_t openmx_gemmul8ZgemmUnblocked(cublasHandle_t, cublasOperation_t, c
 int       openmx_gemmul8DgemmEnabled(void);
 int       openmx_gemmul8ZgemmEnabled(void);
 long long openmx_gemmul8NativeCalls(int is_complex);
+size_t    openmx_gemmul8ZWorkspaceSize(int m, int n, int k);
+size_t    openmx_gemmul8DWorkspaceSize(int m, int n, int k);
+size_t    openmx_gemmul8UnblockedWorkspaceSize(int is_complex, int m, int n, int k);
+void      openmx_gemmul8TrimWorkspaces(void);
+void      openmx_gemmul8ReleaseWorkspaces(void);
+extern void acc_clear_freelists(void);
 
 /* LAPACK, with interleaved complex arrays */
 void dsygv_(int *itype, char *jobz, char *uplo, int *n, double *a, int *lda, double *b, int *ldb, double *w,
@@ -197,16 +204,25 @@ static void refine_blocks_release(EigenRefineState *st)
     st->products_ready = 0;
 }
 
+/* the number and size of the product blocks */
+static void refine_blocks_layout(int cplx, int n, int maxn, int *blocks, size_t *block_bytes)
+{
+    int const    kc = openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_ALL, 0) ? n : maxn;
+    size_t const nk = (size_t)n * (size_t)kc;
+
+    *blocks = (kc < n && openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_COMPLEMENT, 1)) ? 3 : 2;
+    *block_bytes = (nk * (cplx ? 2 : 1) * sizeof(double) + 511u) / 512u * 512u;
+}
+
 /* the product blocks: the FP32 scratch once the solve is done, else a
    buffer of their own; 0 when there is no room */
 static int refine_blocks_ensure(EigenRefineState *st, EigenRefineDevice *dev, const EigenRefineProblem *pb,
                                 EigenRefineReport *report)
 {
-    int const    kc = openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_ALL, 0) ? pb->n : pb->maxn;
-    int const    blocks = (kc < pb->n && openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_COMPLEMENT, 1)) ? 3 : 2;
-    size_t const nk = (size_t)pb->n * (size_t)kc;
-    size_t const block_bytes = (nk * (pb->cplx ? 2 : 1) * sizeof(double) + 511u) / 512u * 512u;
+    int    blocks;
+    size_t block_bytes;
 
+    refine_blocks_layout(pb->cplx, pb->n, pb->maxn, &blocks, &block_bytes);
     refine_blocks_release(st);
     if ((size_t)blocks * block_bytes <= pb->region) {
         st->b1 = (double *)pb->fp32;
@@ -255,8 +271,8 @@ void openmx_eigen_refine_device_release(EigenRefineDevice *dev)
 /* ------------------------------------------------------------------ */
 
 /* The products: GEMMul8 with the full workspace when the device has room
-   for it, else the blocked product; OPENMX_EIGEN_REFINE_UNBLOCKED=0 takes
-   the blocked product always.  C = op(A) op(B) + beta C. */
+   for it, else the blocked product; OPENMX_EIGEN_REFINE_UNBLOCKED=0 and
+   dev->blocked take the blocked product always.  C = op(A) op(B) + beta C. */
 /* GEMMul8 returns its result to the caller's BLAS stream. Wait for that
    stream before the synchronous OpenACC consumer, not unrelated work. */
 static void refine_products_wait(const EigenRefineDevice *dev)
@@ -270,7 +286,7 @@ static cublasStatus_t refine_gemm(const EigenRefineDevice *dev, int cplx, cublas
                                   cublasOperation_t transb, int m, int n, int k, const void *A, int lda, const void *B,
                                   int ldb, double beta, void *C, int ldc)
 {
-    const int unblocked = openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_UNBLOCKED, 1);
+    const int unblocked = !dev->blocked && openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_UNBLOCKED, 1);
 
     if (cplx) {
         cuDoubleComplex const one = make_cuDoubleComplex(1.0, 0.0), b = make_cuDoubleComplex(beta, 0.0);
@@ -317,11 +333,53 @@ static cublasStatus_t native_gemm(const EigenRefineDevice *dev, int cplx, cublas
 
 /* ------------------------------------------------------------------ */
 
+/* the two-stage algorithm of the FP32 full solve in *params, NULL where
+   cuSOLVER does not have it */
+static void refine_two_stage_params(cusolverDnParams_t *params)
+{
+    *params = NULL;
+#if CUSOLVER_VERSION >= 12304
+    if (cusolverDnCreateParams(params) != CUSOLVER_STATUS_SUCCESS) {
+        *params = NULL;
+    }
+    else if (cusolverDnSetAdvOptions(*params, CUSOLVERDN_SYEVD, CUSOLVER_ALG_2) != CUSOLVER_STATUS_SUCCESS) {
+        (void)cusolverDnDestroyParams(*params);
+        *params = NULL;
+    }
+#endif
+}
+
+/* the workspaces of the FP32 solve of all n eigenpairs: two-stage with
+   params, else one-stage; af and wf may be NULL */
+static cusolverStatus_t refine_fp32_buffer_size(cusolverDnHandle_t handle, cusolverDnParams_t params, int cplx, int n,
+                                                const float *af, const float *wf, int two_stage, size_t *d_bytes,
+                                                size_t *h_bytes)
+{
+    cusolverEigMode_t const jobz = CUSOLVER_EIG_MODE_VECTOR;
+    cublasFillMode_t const  uplo = CUBLAS_FILL_MODE_LOWER;
+    cudaDataType const      type = cplx ? CUDA_C_32F : CUDA_R_32F;
+    float   vl = 0.0f, vu = 0.0f;
+    int64_t h_meig = 0;
+
+    if (two_stage) {
+#if CUSOLVER_VERSION >= 12304
+        return cusolverDnXsyevd_bufferSize(handle, params, jobz, uplo, n, type, af, n, CUDA_R_32F, wf, type, d_bytes,
+                                           h_bytes);
+#else
+        (void)params;
+        return CUSOLVER_STATUS_NOT_SUPPORTED;
+#endif
+    }
+    return cusolverDnXsyevdx_bufferSize(handle, NULL, jobz, CUSOLVER_EIG_RANGE_ALL, uplo, n, type, af, n, &vl, &vu, 1L,
+                                        (int64_t)n, &h_meig, CUDA_R_32F, wf, type, d_bytes, h_bytes);
+}
+
 /* One FP32 solve of all n eigenpairs of a (n x n, device) into af (the
    vectors) and wf (the eigenvalues): the two-stage cusolverDnXsyevd when
    two_stage is set, else the one-stage cusolverDnXsyevdx.  a is left
    untouched (af is converted from it here).  Returns 1 on success;
-   otherwise says why, leaves cuSOLVER's info in *info_out and returns 0. */
+   otherwise says why, leaves cuSOLVER's info in *info_out and returns 0,
+   or -1 when the device has no room for the workspace. */
 static int refine_fp32_attempt(EigenRefineDevice *dev, int cplx, int n, const void *a, float *af, float *wf,
                                int two_stage, int32_t *info_out)
 {
@@ -340,17 +398,7 @@ static int refine_fp32_attempt(EigenRefineDevice *dev, int cplx, int n, const vo
     *info_out = 0;
 #pragma acc parallel loop deviceptr(ad, af)
     for (size_t i = 0; i < count; i++) af[i] = (float)ad[i];
-    if (two_stage) {
-#if CUSOLVER_VERSION >= 12304
-        status = cusolverDnXsyevd_bufferSize(dev->cusolver, dev->params32, jobz, uplo, n, type, af, n, CUDA_R_32F, wf,
-                                             type, &d_bytes, &h_bytes);
-#endif
-    }
-    else {
-        status = cusolverDnXsyevdx_bufferSize(dev->cusolver, NULL, jobz, CUSOLVER_EIG_RANGE_ALL, uplo, n, type, af, n,
-                                              &vl, &vu, 1L, (int64_t)n, &h_meig, CUDA_R_32F, wf, type, &d_bytes,
-                                              &h_bytes);
-    }
+    status = refine_fp32_buffer_size(dev->cusolver, dev->params32, cplx, n, af, wf, two_stage, &d_bytes, &h_bytes);
     if (status != CUSOLVER_STATUS_SUCCESS) {
         if (OPENMX_STDOUT_LEVEL(2)) {
             printf("<eigen_refine_gpu> FP32 eigensolver workspace query failed (status %d)\n", (int)status);
@@ -366,7 +414,7 @@ static int refine_fp32_attempt(EigenRefineDevice *dev, int cplx, int n, const vo
                        (double)d_bytes / (1024.0 * 1024.0));
                 fflush(stdout);
             }
-            return 0;
+            return -1;
         }
         if (*dev->d_work != NULL) refine_check(OpenMX_Resource_GpuFree(dev->resources,*dev->d_work), "cudaFree workspace");
         *dev->d_work = grown;
@@ -414,22 +462,20 @@ static int refine_fp32_attempt(EigenRefineDevice *dev, int cplx, int n, const vo
    RTX 5080, e.g. info=297 on a 2808 x 2808 band problem) the one-stage
    solve from a fresh conversion of a, before anything falls to FP64 -- a
    failed FP32 solve used to leave the rest of the SCF cycle in FP64
-   (+27 s on sidia333 band_on).  a is left untouched.  Returns 1 on
-   success; otherwise says why and returns 0. */
+   (+27 s on sidia333 band_on).  The one-stage solve also follows when the
+   device has no room for the two-stage workspace, which is twice as large.
+   a is left untouched.  Returns 1 on success; otherwise says why and
+   returns 0. */
 static int refine_fp32_solve(EigenRefineDevice *dev, int cplx, int n, const void *a, float *af, float *wf)
 {
-    int two_stage = 0;
+    int two_stage = 0, solved;
     int32_t info = 0;
 #if CUSOLVER_VERSION >= 12304
     {
         const int wanted = openmx_env_flag_at(OPENMX_ENV_EIGEN_FP32_TWO_STAGE, 1);
         if (wanted && !dev->params32_tried) {
             dev->params32_tried = 1;
-            if (cusolverDnCreateParams(&dev->params32) == CUSOLVER_STATUS_SUCCESS &&
-                cusolverDnSetAdvOptions(dev->params32, CUSOLVERDN_SYEVD, CUSOLVER_ALG_2) != CUSOLVER_STATUS_SUCCESS) {
-                (void)cusolverDnDestroyParams(dev->params32);
-                dev->params32 = NULL;
-            }
+            refine_two_stage_params(&dev->params32);
         }
         two_stage = (wanted && dev->params32 != NULL);
     }
@@ -444,25 +490,98 @@ static int refine_fp32_solve(EigenRefineDevice *dev, int cplx, int n, const void
             fflush(stdout);
         }
     }
-    if (refine_fp32_attempt(dev, cplx, n, a, af, wf, two_stage, &info)) return 1;
-    if (two_stage && info > 0) {
+    /* a rejected warm start leaves the full product workspace behind */
+    if (dev->shared) openmx_gemmul8TrimWorkspaces();
+    solved = refine_fp32_attempt(dev, cplx, n, a, af, wf, two_stage, &info);
+    if (solved != 1 && two_stage && (solved < 0 || info > 0)) {
         if (OPENMX_STDOUT_LEVEL(2)) {
             printf("<eigen_refine_gpu> retrying the FP32 solve with the one-stage algorithm\n");
             fflush(stdout);
         }
-        if (refine_fp32_attempt(dev, cplx, n, a, af, wf, 0, &info)) {
-            if (OPENMX_STDOUT_LEVEL(2)) {
-                printf("<eigen_refine_gpu> the one-stage FP32 solve succeeded\n");
-                fflush(stdout);
-            }
-            return 1;
+        solved = refine_fp32_attempt(dev, cplx, n, a, af, wf, 0, &info);
+        if (solved == 1 && OPENMX_STDOUT_LEVEL(2)) {
+            printf("<eigen_refine_gpu> the one-stage FP32 solve succeeded\n");
+            fflush(stdout);
         }
     }
+    if (dev->shared && *dev->d_work != NULL) {
+        /* the solve is complete (refine_fp32_attempt waited for its stream) */
+        refine_check(OpenMX_Resource_GpuFree(dev->resources,*dev->d_work), "cudaFree workspace");
+        *dev->d_work = NULL;
+        *dev->d_work_bytes = 0;
+    }
+    if (solved == 1) return 1;
     if (OPENMX_STDOUT_LEVEL(2)) {
         printf("<eigen_refine_gpu> FP32 eigensolver failed; solving in FP64\n");
         fflush(stdout);
     }
     return 0;
+}
+
+size_t openmx_eigen_refine_fp32_work_bytes(OpenMXNativeResources *resources, int cplx, int n)
+{
+    cusolverDnHandle_t handle = NULL;
+    cusolverDnParams_t params = NULL;
+    size_t             d_bytes = 0, h_bytes = 0;
+
+    if (n <= 0 || OpenMX_Resource_SolverCreate(resources,&handle) != CUSOLVER_STATUS_SUCCESS) return 0;
+    if (openmx_env_flag_at(OPENMX_ENV_EIGEN_FP32_TWO_STAGE, 1)) refine_two_stage_params(&params);
+    if (refine_fp32_buffer_size(handle, params, cplx, n, NULL, NULL, params != NULL, &d_bytes, &h_bytes) !=
+        CUSOLVER_STATUS_SUCCESS) d_bytes = 0;
+    if (params != NULL) (void)cusolverDnDestroyParams(params);
+    (void)OpenMX_Resource_SolverDestroy(resources,handle);
+    return d_bytes;
+}
+
+size_t openmx_eigen_refine_product_bytes(int cplx, int n, int maxn)
+{
+    int    blocks;
+    size_t block_bytes;
+
+    if (n <= 0 || maxn <= 0) return 0;
+    refine_blocks_layout(cplx, n, (maxn < n) ? maxn : n, &blocks, &block_bytes);
+    return (size_t)blocks * block_bytes;
+}
+
+size_t openmx_eigen_refine_gemm_bytes(int cplx, int n, int maxn, int blocked)
+{
+    /* A X1 and X^H Y, n x kc x n, are the largest: the complement's products
+       have a side of n - kc instead of n */
+    int const kc = (openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_ALL, 0) || n < maxn) ? n : maxn;
+
+    if (blocked || !openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_UNBLOCKED, 1))
+        return cplx ? openmx_gemmul8ZWorkspaceSize(n, kc, n) : openmx_gemmul8DWorkspaceSize(n, kc, n);
+    return openmx_gemmul8UnblockedWorkspaceSize(cplx, n, kc, n);
+}
+
+void *openmx_eigen_refine_fp64_work(OpenMXNativeResources *resources, size_t bytes, int verbose)
+{
+    const double          patience = 120.0;
+    const struct timespec pause = {0, 100000000L};
+    void                 *work = NULL;
+    double                start;
+
+    /* the full workspace of the refinement's products is not planned beside
+       an FP64 solve */
+    openmx_gemmul8TrimWorkspaces();
+    if (OpenMX_Resource_GpuMalloc(resources,&work,bytes) == cudaSuccess) return work;
+    openmx_gpu_consume_oom();
+    openmx_gemmul8ReleaseWorkspaces();
+    acc_wait_all();
+    acc_clear_freelists();
+    if (verbose) {
+        printf("<eigen_refine_gpu> no room for the %.1f MiB FP64 eigensolver workspace; waiting up to %.0f s for the "
+               "other ranks of the device\n", (double)bytes / (1024.0 * 1024.0), patience);
+        fflush(stdout);
+    }
+    start = MPI_Wtime();
+    for (;;) {
+        work = NULL;
+        if (OpenMX_Resource_GpuMalloc(resources,&work,bytes) == cudaSuccess) return work;
+        openmx_gpu_consume_oom();
+        if (patience <= MPI_Wtime() - start) return NULL;
+        (void)nanosleep(&pause, NULL);
+    }
 }
 
 /* ------------------------------------------------------------------ */

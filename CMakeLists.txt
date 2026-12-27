@@ -192,6 +192,9 @@ if(BUILD_TESTING)
   add_test(NAME cusolver-refinement-architecture-policy
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run_cusolver_policy_cpu.py")
   set_tests_properties(cusolver-refinement-architecture-policy PROPERTIES LABELS "unit;gpu" TIMEOUT 120)
+  add_test(NAME band-turn-memory-plan
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run_band_turn_plan_cpu.py")
+  set_tests_properties(band-turn-memory-plan PROPERTIES LABELS "unit;gpu" TIMEOUT 120)
   add_test(NAME gpu-vector-packet-resource-lifecycle
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run_gpu_vector_packet_memory.py")
   set_tests_properties(gpu-vector-packet-resource-lifecycle PROPERTIES LABELS "unit;gpu" TIMEOUT 180)

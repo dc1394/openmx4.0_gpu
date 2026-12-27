@@ -22,6 +22,7 @@
 #include "openmx_gpu_transform.h"
 #include "openmx_gpu_dm_collective.h"
 #include "openmx_gpu_workers.h"
+#include "openmx_dense_cpu.h"
 #include "tran_variables.h"
 #include "eigen_refine_gpu.h"
 #include "openmx_precision.h"
@@ -366,6 +367,11 @@ struct OpenMXBandColState {
   size_t QueryGpuSolverWorkBytes_cached_bytes[2];
   int QueryGpuSolverWorkBytes_cached_maxn[2];
   int QueryGpuSolverWorkBytes_cached_n[2];
+  int RefineWorkBytes_n;
+  size_t RefineWorkBytes_bytes;
+  /* the turn plan (BandCol_AutoGpuTurnLimit), alike on every rank */
+  int plan_blocked_products;   /* the refinement's products keep to the capped GEMMul8 workspace */
+  int plan_verbose;            /* report a solve that has to leave the plan */
 #endif
   int GpuPersistentDecide_decided;
 };
@@ -2576,7 +2582,8 @@ static void BandCol_GpuSolver_Eigen_Hip(BandColState *state, dcomplex * d_A, int
         snprintf(msg, sizeof(msg), "GPU eigensolver returned %d eigenpairs, expected %d in Band_DFT_Col.c.",
                  mout, maxn);
 #else
-static void BandCol_GpuSolver_EnsureWorkspace(BandColState *state, int m, int maxn, dcomplex * d_A, int want_vectors)
+/* the FP64 eigensolver's workspaces; 0 when the device has no room */
+static int BandCol_GpuSolver_EnsureWorkspace(BandColState *state, int m, int maxn, dcomplex * d_A, int want_vectors)
 {
     BandColGpuSolverCtx * ctx  = &state->gpusolver_ctx;
     cusolverEigMode_t    jobz = want_vectors ? CUSOLVER_EIG_MODE_VECTOR : CUSOLVER_EIG_MODE_NOVECTOR;
@@ -2603,10 +2610,9 @@ static void BandCol_GpuSolver_EnsureWorkspace(BandColState *state, int m, int ma
     if (d_bytes > ctx->d_work_bytes) {
         if (ctx->d_work != NULL)
             wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,ctx->d_work));
-        ctx->d_work = NULL;
-        if (d_bytes > 0) {
-            wait_cudafunc(OpenMX_Resource_GpuMalloc(state->resources,(void **)&ctx->d_work,d_bytes));
-        }
+        ctx->d_work_bytes = 0;
+        ctx->d_work = openmx_eigen_refine_fp64_work(state->resources, d_bytes, state->plan_verbose);
+        if (ctx->d_work == NULL) return 0;
         ctx->d_work_bytes = d_bytes;
     }
 
@@ -2624,6 +2630,29 @@ static void BandCol_GpuSolver_EnsureWorkspace(BandColState *state, int m, int ma
         }
         ctx->h_work_bytes = h_bytes;
     }
+    return 1;
+}
+
+/* The eigenproblem of BandCol_GpuSolver_Eigen_Cuda in LAPACK, always with
+   the vectors, when the device has no room for cuSOLVER's workspace. */
+static void BandCol_GpuSolver_EigenOnHost(BandColState *state, dcomplex * d_A, int m, int maxn, double * W_host)
+{
+    size_t const bytes = sizeof(dcomplex) * (size_t)m * (size_t)m;
+    dcomplex    *A     = (dcomplex *)openmx_core_native_malloc(state->resources,1,bytes,0);
+
+    if (A == NULL) {
+        BandCol_AbortWithMessage("Failed to allocate the host eigenproblem in Band_DFT_Col.c.");
+    }
+    if (state->plan_verbose) {
+        printf("<Band_DFT_Col> solving n=%d on the CPU\n", m);
+        fflush(stdout);
+    }
+    wait_cudafunc(cudaMemcpy(A, d_A, bytes, cudaMemcpyDeviceToHost));
+    if (!openmx_dense_cpu_eigen(m, maxn, 1, A, m, W_host)) {
+        BandCol_AbortWithMessage("The CPU eigensolver failed in Band_DFT_Col.c.");
+    }
+    wait_cudafunc(cudaMemcpy(d_A, A, sizeof(dcomplex) * (size_t)m * (size_t)maxn, cudaMemcpyHostToDevice));
+    openmx_core_native_free(state->resources,A);
 }
 
 static void BandCol_GpuSolver_Eigen_Cuda(BandColState *state, dcomplex * d_A, int m, int maxn, double * W_host, int want_vectors)
@@ -2638,7 +2667,10 @@ static void BandCol_GpuSolver_Eigen_Cuda(BandColState *state, dcomplex * d_A, in
     int32_t              info   = 0;
     char                 msg[256];
 
-    BandCol_GpuSolver_EnsureWorkspace(state, m, maxn, d_A, want_vectors);
+    if (!BandCol_GpuSolver_EnsureWorkspace(state, m, maxn, d_A, want_vectors)) {
+        BandCol_GpuSolver_EigenOnHost(state, d_A, m, maxn, W_host);
+        return;
+    }
     range = CUSOLVER_EIG_RANGE_I;
 
     const int profile = openmx_env_flag_at(OPENMX_ENV_GPU_EIGENSOLVER_PROFILE, 0);
@@ -3087,8 +3119,9 @@ static void BandCol_RefineBindDevice(BandColState *state, EigenRefineDevice *dev
     dev->try_malloc_owned = BandCol_RefineDeviceMalloc;
     dev->resources = state->resources;
     dev->host_malloc_owned = BandCol_RefineHostAllocate;
-#if OPENMX_GPU_HIP
     dev->shared = 1;   /* the k-point owners' turns share the device */
+#if !OPENMX_GPU_HIP
+    dev->blocked = state->plan_blocked_products;
 #endif
 }
 
@@ -3473,22 +3506,7 @@ static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, 
         state->refine_e0_n = n;
     }
     if (rc) {
-#if OPENMX_GPU_HIP
         BandCol_RefineBindDevice(state, dev);
-#else
-        dev->cublas = ctx->cublas;
-        dev->cusolver = ctx->gpusolver;
-        dev->stream = 0;
-        dev->d_work = &ctx->d_work;
-        dev->d_work_bytes = &ctx->d_work_bytes;
-        dev->h_work = &ctx->h_work;
-        dev->h_work_bytes = &ctx->h_work_bytes;
-        dev->d_info = ctx->d_info;
-        dev->allocation_context = state;
-    dev->try_malloc_owned = BandCol_RefineDeviceMalloc;
-        dev->resources = state->resources;
-        dev->host_malloc_owned = BandCol_RefineHostAllocate;
-#endif
         memset(pb, 0, sizeof(*pb));
         memset(&rep, 0, sizeof(rep));
         pb->cplx = 1;
@@ -4353,6 +4371,8 @@ static double Band_DFT_Col_owned(BandColState *state, int SCF_iter, int knum_i, 
        refined solve until this call's first halves say so */
     BandCol_RefineConfigure(state);
     state->refine.last_refined = 0;
+    /* the turn plan of this call replaces the previous call's */
+    OpenMX_GpuPhaseNeed_Register("plan_band_col", 0U);
 #endif
 
     /****************************************************
@@ -5184,12 +5204,6 @@ diagonalize1:
 #if !OPENMX_GPU_HIP
     BANDCOL_PROF_ADD(geths, prof_t0);
 
-    if (use_gpusolver_dense) {
-        gpu_turn_limit = BandCol_AutoGpuTurnLimit(state,
-            BandCol_GpuRequestedMaxTurns(), n, MaxN, size_H1,
-            owns_dense_k_rank, myid0, Num_Comm_World1 * T_knum);
-    }
-
     /* the refined eigensolver takes the one-k-point-per-rank path when every
        rank's buffers may stay on the device between its two halves: the
        turns run concurrently, or as one group of the serialized schedule.
@@ -5197,6 +5211,23 @@ diagonalize1:
        spin's pending/slot state; keep both spins on the FP64 path. */
     const int refine_possible = use_gpusolver_dense && !(SpinP_switch == 1 && numprocs0 == 1) &&
                                 openmx_eigen_refine_size_ok(n);
+    if (use_gpusolver_dense) {
+        /* whether this call may refine (see BandCol_RefineBeginStep): the
+           FP64 stage ends with its SCF cycle, and the k-dense path starts at
+           the second step */
+        if (SCF_iter == 1) state->refine.final_stage = 0;
+        const int refine_may_run = refine_possible && ParDM_flag == 0 && state->exact_exchange == NULL &&
+                                   (all_knum == 1 || 2 <= SCF_iter) && 0 < BandCol_RefineIterations(state) &&
+                                   !state->refine.final_stage && !state->refine.force_fp64;
+
+        if (!refine_may_run) BandCol_RefineDropBasis(state);
+        gpu_turn_limit = BandCol_AutoGpuTurnLimit(state,
+            BandCol_GpuRequestedMaxTurns(), n, MaxN, size_H1,
+            owns_dense_k_rank, myid0, Num_Comm_World1 * T_knum, refine_may_run);
+        /* the bases stay on the device only when one group holds every owner */
+        if (gpu_turn_limit < Num_Comm_World1 * T_knum) BandCol_RefineDropBasis(state);
+    }
+
     BandCol_RefineBeginStep(state, SCF_iter,
                             refine_possible &&
                             all_knum == 1 && ParDM_flag == 0 &&
@@ -8547,6 +8578,9 @@ static double get_max_value(double local_value)
    Called on every rank before Free_Arrays(0) frees the current system. */
 static void BandCol_ReleaseCaches(BandColState *state)
 {
+#if !OPENMX_GPU_HIP
+    OpenMX_GpuPhaseNeed_Register("plan_band_col", 0U);
+#endif
     openmx_core_native_free(state->resources,state->host_s); openmx_core_native_free(state->resources,state->host_h); openmx_core_native_free(state->resources,state->host_tmp);
     state->host_s=state->host_h=state->host_tmp=NULL; state->host_n=0;
     state->mgpu_host_dense=0;

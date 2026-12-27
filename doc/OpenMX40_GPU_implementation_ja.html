@@ -1052,15 +1052,28 @@ syevdx の計算量を抑えている。</p>
   <code>MPI_Allreduce(MIN)</code> でグループ共通の空き(group_free)を得る。</li>
   <li><b>per-rank 所要量モデル:</b> 密行列・ベクトル・syevdx ワークスペース(<b><code>_bufferSize</code> の実照会値</b>)・
   GEMMul8 ワークスペース(<code>openmx_gemmul8D/ZWorkspaceSize</code>)・疎→密構築/DM 転送域・ランタイム
-  オーバーヘッド(既定 256 MiB、<code>OPENMX_BAND_GPU_RANK_OVERHEAD_MB</code>)を合算する。</li>
+  オーバーヘッド(既定 256 MiB、<code>OPENMX_BAND_GPU_RANK_OVERHEAD_MB</code>)を合算する。
+  精錬 FP32 固有値ソルバ(<code>OPENMX_EIGEN_REFINE</code>、§10.2)を使い得るステップでは、バンドソルバは
+  精錬の 1 ソルブがこれを超えて使う分(<code>BandCol_RefineExtraBytes</code> / <code>BandNonCol_RefineExtraBytes</code>)を
+  加える。FP32 ソルバのワークスペースと、補正の積が使う分割なしの GEMMul8 ワークスペースの大きいほうで決まる。
+  バンドのソルブが両方を同時に持つことはない。</li>
   <li><b>プレフィックススキャン:</b> 各ランクの所要量を Allgather して降順ソートし、上位 c ランクの合計 peak が
   <code>peak ≤ group_free かつ reserve ≤ group_free − peak</code> を満たす<b>最大の c</b> を選ぶ
   (reserve = max(総 VRAM の 1/10, 1536 MiB)、<code>OPENMX_BAND_GPU_RESERVE_MB</code> で引き上げ可)。
-  初期候補はデバイス共有ランク数(旧版の固定はしごと暗黙の上限 32 は撤廃され、環境変数は「明示上限」の意味だけになった)。</li>
+  初期候補はデバイス共有ランク数(旧版の固定はしごと暗黙の上限 32 は撤廃され、環境変数は「明示上限」の意味だけになった)。
+  バンドソルバはまず分割なしの GEMMul8 ワークスペースで調べ、1 ランクも収まらないときだけ 256 MiB 上限の
+  ワークスペースで調べ直す(報告行の末尾に <code>blocked refinement products</code> が付く)。ウォームスタート用に
+  デバイスに残した基底は所要量に含まれているので、空きとして数える。</li>
   <li><b>合意と縮退:</b> 結果を <code>MPI_Allreduce(MIN)</code> で全ランク一致に揃える。全ランクが同時に収まる場合は
   ターン分割そのものを畳み込み(バリアと GEMMul8 解放点が消える)、1 ランクも収まらない場合は ELPA フォールバック(§5.6)。</li>
   <li><b>需要の公開:</b> フル並列時の必要総量を <code>OpenMX_GpuPhaseNeed_Register("band_col" など)</code> で公開し、
-  Set_Hamiltonian の常駐キャッシュがこの分を空けて動く(§7.7)。</li>
+  Set_Hamiltonian の常駐キャッシュがこの分を空けて動く(§7.7)。
+  選んだ並列度で使う量(予約分を含む)は
+  <code>plan_band_col</code> / <code>plan_band_noncol</code> として別に登録する。</li>
+  <li><b>計画を外れた場合(CUDA 版のバンドソルバ):</b> 計画の外でメモリが取られ、FP64 固有値ソルバの
+  ワークスペースを確保できなかったランクは、abort しない。自分の GEMMul8 ワークスペースと OpenACC の
+  フリーリストを返し、他のランクのソルブが終わるのを最大 120 秒待つ。それでも確保できなければ、その k 点を
+  CPU の LAPACK で解く(<code>openmx_eigen_refine_fp64_work</code>)。</li>
 </ol>
 
 <h3>5.5.1 Band(Col)— BandCol_AutoGpuTurnLimit</h3>
@@ -1083,6 +1096,9 @@ DM 蓄積の所要量はソルブ段よりはるかに小さいため、たと�
 運転が可能になった(コミット <code>7c414f91</code>)。報告行はモード名付き:</p>
 <pre><code>&lt;Band_DFT_NonCol&gt; GPU device %d: %d k-owner rank(s), GPU concurrency=%d (eigenvalues only |
     eigenvectors | density matrix), turn group=%d, per-rank=%.3f GiB, ...</code></pre>
+<p>オーナーランクの固有ベクトルは、自分のターンから密度行列の計算までデバイスに残る。解いていないオーナーの
+固有ベクトルが計算中のランクの横に収まらないときは、並列度を下げずに固有ベクトルをホストで待たせる
+(報告行の末尾に <code>eigenvectors wait on the host</code> が付く)。デバイス側の写しは、密度行列が済むとすぐに解放される。</p>
 <p>複数 k 世界の同時実行可否も同じ枠組みで判定され、収まらなければ
 「Serializing non-collinear dense GpuSolver k-worlds」と表示して直列化する。
 また <code>BandNonCol_SetDenseGemmul8Defaults</code> が <code>OPENMX_GEMMUL8_MAX_WORKSPACE_PERCENT</code> 未設定時に 50 を setenv する。</p>

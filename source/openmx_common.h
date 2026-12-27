@@ -2599,6 +2599,7 @@ int Set_Hamiltonian_OpenMP_Rank_Is_Selected(void);
 void Set_Hamiltonian_GpuSolver_SetMP(int *MP);
 void OpenMX_GpuPhaseNeed_Register(const char *phase, size_t group_bytes);
 size_t OpenMX_GpuPhaseNeed_Max(void);
+size_t OpenMX_GpuPhaseNeed_Plan(void);
 size_t OpenMX_GpuPhaseNeed_MaxPrefixed(const char *prefix);
 void Set_Hamiltonian_Invalidate_OpenMP_MatrixElements_Cache(OpenMXHamiltonianGpuState *hamiltonian_state);
 /* the end of the SCF cycle (DFT.c): the on-the-fly state of the grid
@@ -2622,6 +2623,7 @@ void Set_Hamiltonian_Release_OpenACC_DeviceCache(OpenMXHamiltonianGpuState *hami
 #if !OPENMX_GPU_HIP
 void OpenMX_GpuPhaseNeed_Register(const char *phase, size_t group_bytes);
 size_t OpenMX_GpuPhaseNeed_Max(void);
+size_t OpenMX_GpuPhaseNeed_Plan(void);
 size_t OpenMX_GpuPhaseNeed_MaxPrefixed(const char *prefix);
 #endif
 

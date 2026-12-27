@@ -159,6 +159,34 @@ static size_t BandCol_GpuTurnRequiredBytes(BandColState *state, int n, int maxn,
     return required;
 }
 
+/* What a refined solve needs beyond BandCol_GpuTurnRequiredBytes, which
+   holds the FP64 eigensolver's workspace and the capped GEMMul8 workspace
+   beside the dense matrices (d_tmp is the FP32 scratch) and the basis.  The
+   FP32 solve's workspace is somewhat larger than the FP64 one, and the
+   products take the full GEMMul8 workspace unless blocked, with a buffer of
+   their own when their blocks do not fit the scratch.  The two are never
+   held together (EigenRefineDevice.shared). */
+static size_t BandCol_RefineExtraBytes(BandColState *state, int n, int maxn, int blocked)
+{
+    size_t const scratch = sizeof(dcomplex) * (size_t)n * (size_t)n;
+    size_t const capped = openmx_gemmul8ZWorkspaceSize(n, n, n);
+    size_t const planned = BandCol_SaturatingAdd(BandCol_MaxSize(BandCol_QueryGpuSolverWorkBytes(state, n, n),
+                                                                 BandCol_QueryGpuSolverWorkBytes(state, n, maxn)),
+                                                 capped);
+    size_t blocks = openmx_eigen_refine_product_bytes(1, n, maxn);
+    size_t solve, products, need;
+
+    if (state->RefineWorkBytes_n != n) {
+        state->RefineWorkBytes_bytes = openmx_eigen_refine_fp32_work_bytes(state->resources, 1, n);
+        state->RefineWorkBytes_n = (0 < state->RefineWorkBytes_bytes) ? n : 0;
+    }
+    if (blocks <= scratch) blocks = 0U;
+    solve = BandCol_SaturatingAdd(state->RefineWorkBytes_bytes, capped);
+    products = BandCol_SaturatingAdd(blocks, openmx_eigen_refine_gemm_bytes(1, n, maxn, blocked));
+    need = BandCol_MaxSize(solve, products);
+    return (planned < need) ? need - planned : 0U;
+}
+
 static size_t BandCol_GpuReserveBytes(size_t total_bytes)
 {
     size_t reserve = total_bytes / 10U;
@@ -336,11 +364,32 @@ host_capacity:
     return state->GpuDenseFits_verdict;
 }
 
+/* The largest c whose c largest requirements and the reserve fit into
+   free_bytes (requirements in descending order: their sum grows with c),
+   0 when not even one does; *peak is that sum. */
+static int BandCol_LargestFittingWave(const unsigned long long *requirements, int cmax, unsigned long long free_bytes,
+                                      unsigned long long reserve, unsigned long long *peak)
+{
+    unsigned long long sum = 0ULL;
+    int                fits = 0;
+
+    *peak = 0ULL;
+    for (int c = 1; c <= cmax; c++) {
+        if (ULLONG_MAX - sum < requirements[c - 1]) break;
+        sum += requirements[c - 1];
+        if (free_bytes < sum || free_bytes - sum < reserve) break;
+        fits = c;
+        *peak = sum;
+    }
+    return fits;
+}
+
 static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, int maxn,
                                     int size_H1, int owns_dense_rank, int myid0,
-                                    int total_turns)
+                                    int total_turns, int refined)
 {
     if (state->mgpu_host_dense) return 1;
+    state->plan_verbose = (2 <= level_stdout);
     BandColGpuUuidRecord local_uuid;
     BandColGpuUuidRecord *node_uuids = NULL;
     MPI_Comm node_comm = MPI_COMM_NULL;
@@ -350,7 +399,11 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
     int local_limit = requested;
     int global_limit = requested;
     int cuda_device = -1;
-    size_t required_bytes = 0U;
+    /* [0]: the refinement's products with the full GEMMul8 workspace,
+       [1]: with the capped one; alike when no solve is refined */
+    size_t required[2] = {0U, 0U};
+    int local_blocked = 0;
+    int plan[2], common[2];
 
     memset(&local_uuid, 0, sizeof(local_uuid));
     MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0,
@@ -372,11 +425,17 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
         if (status == cudaSuccess && 0 <= cuda_device && cuda_device < cuda_devices) {
             local_uuid.valid = 1;
             memcpy(local_uuid.uuid, prop.uuid.bytes, sizeof(local_uuid.uuid));
-            required_bytes = BandCol_GpuTurnRequiredBytes(state, n, maxn, size_H1);
-            cuda_ok = (required_bytes != 0U && required_bytes != SIZE_MAX);
+            const size_t base = BandCol_GpuTurnRequiredBytes(state, n, maxn, size_H1);
+
+            for (int blocked = 0; blocked < 2; blocked++) {
+                required[blocked] = !refined ? base :
+                    BandCol_SaturatingAdd(base, BandCol_RefineExtraBytes(state, n, maxn, blocked));
+            }
+            cuda_ok = (base != 0U && required[0] != SIZE_MAX && required[1] != SIZE_MAX);
         }
         if (!cuda_ok) {
             local_limit = 1;
+            local_blocked = 1;
         }
     }
 
@@ -407,12 +466,18 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
         int memory_ok = 0, group_memory_ok = 0;
         unsigned long long local_free = 0ULL, group_free = 0ULL;
         unsigned long long local_total = 0ULL, group_total = 0ULL;
-        unsigned long long local_required = (unsigned long long)required_bytes;
-        unsigned long long *requirements;
+        unsigned long long local_held = 0ULL, group_held = 0ULL;
+        unsigned long long *requirements[2];
         cudaError_t status;
 
         MPI_Comm_rank(device_comm, &device_rank);
         MPI_Comm_size(device_comm, &device_ranks);
+
+        /* A basis that stayed on the device for the warm start is part of
+           the owner's requirement: it does not take the room of its solve. */
+        if (refined && state->refine_x != NULL) {
+            local_held = (unsigned long long)(sizeof(dcomplex) * (size_t)state->refine_x_n * (size_t)state->refine_x_n);
+        }
 
         acc_wait_all();
         status = cudaDeviceSynchronize();
@@ -437,27 +502,33 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
                       MPI_MIN, device_comm);
         MPI_Allreduce(&local_total, &group_total, 1, MPI_UNSIGNED_LONG_LONG,
                       MPI_MIN, device_comm);
+        MPI_Allreduce(&local_held, &group_held, 1, MPI_UNSIGNED_LONG_LONG,
+                      MPI_SUM, device_comm);
 
-        requirements = (unsigned long long *)openmx_core_native_malloc(state->resources,1,sizeof(unsigned long long) * (size_t)device_ranks,0);
-        if (requirements == NULL) {
-            BandCol_AbortWithMessage("Failed to allocate Band GPU requirement table.");
+        for (int blocked = 0; blocked < 2; blocked++) {
+            unsigned long long local_required = (unsigned long long)required[blocked];
+
+            requirements[blocked] = (unsigned long long *)openmx_core_native_malloc(state->resources,1,sizeof(unsigned long long) * (size_t)device_ranks,0);
+            if (requirements[blocked] == NULL) {
+                BandCol_AbortWithMessage("Failed to allocate Band GPU requirement table.");
+            }
+            MPI_Allgather(&local_required, 1, MPI_UNSIGNED_LONG_LONG,
+                          requirements[blocked], 1, MPI_UNSIGNED_LONG_LONG, device_comm);
+            qsort(requirements[blocked], (size_t)device_ranks, sizeof(unsigned long long),
+                  BandCol_CompareUllDesc);
         }
-        MPI_Allgather(&local_required, 1, MPI_UNSIGNED_LONG_LONG,
-                      requirements, 1, MPI_UNSIGNED_LONG_LONG, device_comm);
-        qsort(requirements, (size_t)device_ranks, sizeof(unsigned long long),
-              BandCol_CompareUllDesc);
 
         if (group_memory_ok) {
             size_t reserve = BandCol_GpuReserveBytes((size_t)group_total);
-            /* Start from every k-owner rank that shares this GPU (or the
-               explicit cap) and step down: the requirements are sorted in
-               descending order, so the peak of the top-c ranks grows
-               monotonically with c and one prefix scan yields the largest
-               fitting concurrency. */
+            /* As many as possible of the k-owner ranks that share this GPU
+               (up to the explicit cap).  The refinement's products take the
+               capped GEMMul8 workspace only when the full one leaves no room
+               even for a single rank: more ranks at a time gain less than
+               the full workspace (see BandNonCol_AutoGpuTurnLimit). */
             const int cmax = (device_ranks < requested) ? device_ranks : requested;
+            const unsigned long long room = group_free + group_held;
             int selected_limit = 0;
             unsigned long long selected_peak = 0ULL;
-            unsigned long long peak = 0ULL;
 
             {
                 /* Publish the memory this device needs to run the full
@@ -467,38 +538,36 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
                 int publish_ok = 1;
 
                 for (int c = 0; c < cmax; c++) {
-                    if (ULLONG_MAX - full_need < requirements[c]) { publish_ok = 0; break; }
-                    full_need += requirements[c];
+                    if (ULLONG_MAX - full_need < requirements[0][c]) { publish_ok = 0; break; }
+                    full_need += requirements[0][c];
                 }
                 if (publish_ok && full_need <= (unsigned long long)((size_t)-1)) {
                     OpenMX_GpuPhaseNeed_Register("band_col", (size_t)full_need);
                 }
             }
 
-            for (int c = 1; c <= cmax; c++) {
-                if (ULLONG_MAX - peak < requirements[c - 1]) {
-                    break;
-                }
-                peak += requirements[c - 1];
-                if (peak <= group_free &&
-                    (unsigned long long)reserve <= group_free - peak) {
-                    selected_limit = c;
-                    selected_peak = peak;
-                }
-                else {
-                    break;
-                }
+            for (int blocked = 0; blocked < 2 && selected_limit == 0; blocked++) {
+                selected_limit = BandCol_LargestFittingWave(requirements[blocked], cmax, room,
+                                                            (unsigned long long)reserve, &selected_peak);
+                local_blocked = blocked;
             }
 
             if (selected_limit == 0) {
                 selected_limit = 1;
-                selected_peak = requirements[0];
+                selected_peak = requirements[1][0];
                 if (device_rank == 0 && 2 <= level_stdout) {
                     fprintf(stderr,
                             "Band_DFT_Col: GPU device %d cannot retain the full reserve; "
                             "forcing one GPU k-owner rank.\n", cuda_device);
                     fflush(stderr);
                 }
+            }
+
+            /* what the selected wave takes, for caches that stay on the
+               device beside it (Mixing_H's residual history) */
+            if (selected_peak <= (unsigned long long)(SIZE_MAX - reserve) &&
+                OpenMX_GpuPhaseNeed_MaxPrefixed("plan_band_col") < (size_t)selected_peak + reserve) {
+                OpenMX_GpuPhaseNeed_Register("plan_band_col", (size_t)selected_peak + reserve);
             }
 
             /* When every rank sharing the device fits at once, the turn
@@ -513,23 +582,26 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
             }
 
             if (device_rank == 0 && 2 <= level_stdout) {
+                const int choice = 2 * selected_limit + local_blocked;
 
-                if (state->AutoGpuTurnLimit_last_limit != selected_limit || state->AutoGpuTurnLimit_last_device_ranks != device_ranks) {
+                if (state->AutoGpuTurnLimit_last_limit != choice || state->AutoGpuTurnLimit_last_device_ranks != device_ranks) {
                     printf("<Band_DFT_Col> GPU device %d: %d k-owner rank(s), "
                            "GPU concurrency=%d, turn group=%d, per-rank=%.3f GiB, "
-                           "peak=%.3f GiB, free=%.3f GiB, reserve=%.3f GiB\n",
+                           "peak=%.3f GiB, free=%.3f GiB, reserve=%.3f GiB%s\n",
                            cuda_device, device_ranks, selected_limit, local_limit,
-                           (double)required_bytes / (1024.0 * 1024.0 * 1024.0),
+                           (double)required[local_blocked] / (1024.0 * 1024.0 * 1024.0),
                            (double)selected_peak / (1024.0 * 1024.0 * 1024.0),
-                           (double)group_free / (1024.0 * 1024.0 * 1024.0),
-                           (double)reserve / (1024.0 * 1024.0 * 1024.0));
+                           (double)room / (1024.0 * 1024.0 * 1024.0),
+                           (double)reserve / (1024.0 * 1024.0 * 1024.0),
+                           (local_blocked && required[0] != required[1]) ? ", blocked refinement products" : "");
                     fflush(stdout);
-                    state->AutoGpuTurnLimit_last_limit = selected_limit;
+                    state->AutoGpuTurnLimit_last_limit = choice;
                     state->AutoGpuTurnLimit_last_device_ranks = device_ranks;
                 }
             }
         } else {
             local_limit = 1;
+            local_blocked = 1;
             if (device_rank == 0 && 2 <= level_stdout) {
                 fprintf(stderr,
                         "Band_DFT_Col: failed to query common GPU memory; "
@@ -538,11 +610,15 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
             }
         }
 
-        openmx_core_native_free(state->resources,requirements);
+        openmx_core_native_free(state->resources,requirements[0]);
+        openmx_core_native_free(state->resources,requirements[1]);
         MPI_Comm_free(&device_comm);
     }
 
-    MPI_Allreduce(&local_limit, &global_limit, 1, MPI_INT, MPI_MIN,
-                  mpi_comm_level1);
+    plan[0] = local_limit;
+    plan[1] = -local_blocked;
+    MPI_Allreduce(plan, common, 2, MPI_INT, MPI_MIN, mpi_comm_level1);
+    global_limit = common[0];
+    state->plan_blocked_products = -common[1];
     return global_limit;
 }
