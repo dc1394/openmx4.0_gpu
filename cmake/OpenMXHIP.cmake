@@ -91,12 +91,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(REMOVE_DUPLICATES OPENMX_HIP_RUNTIME_LIBRARIES)
 endif()
 set(_hip_complete_math ${OPENMX_HIP_LINALG_LIBRARIES})
+set(_hip_native_math ${OPENMX_HIP_LINALG_LIBRARIES})
 if(OPENMX_HIP_RUNTIME_LIBRARIES)
-  list(APPEND _hip_complete_math -Wl,--no-as-needed ${OPENMX_HIP_RUNTIME_LIBRARIES} -Wl,--as-needed)
+  # CMake can move standalone linker flags ahead of libraries inherited
+  # through an INTERFACE target. Keep the AOCL dependencies between the
+  # flags so --as-needed cannot discard the compiler runtime at link time.
+  set(CMAKE_LINK_GROUP_USING_openmx_aocl_runtime_SUPPORTED TRUE)
+  set(CMAKE_LINK_GROUP_USING_openmx_aocl_runtime
+      "LINKER:--push-state,--no-as-needed" "LINKER:--pop-state")
+  list(JOIN OPENMX_HIP_RUNTIME_LIBRARIES "," _hip_runtime_group)
+  list(APPEND _hip_complete_math "$<LINK_GROUP:openmx_aocl_runtime,${_hip_runtime_group}>")
+  list(APPEND _hip_native_math -Wl,--no-as-needed ${OPENMX_HIP_RUNTIME_LIBRARIES} -Wl,--as-needed)
 endif()
-openmx_hip_library_flags(_hip_math_link NATIVE ${_hip_complete_math})
+openmx_hip_library_flags(_hip_math_link NATIVE ${_hip_native_math})
 openmx_hip_library_flags(_hip_lapack_link NATIVE ${OPENMX_HIP_LAPACK_LIBRARIES})
-openmx_hip_library_flags(_hip_elpa_math AUTOCONF ${_hip_complete_math})
+openmx_hip_library_flags(_hip_elpa_math AUTOCONF ${_hip_native_math})
 
 set(_hip_rpaths -Wl,--disable-new-dtags)
 set(_hip_library_dirs)

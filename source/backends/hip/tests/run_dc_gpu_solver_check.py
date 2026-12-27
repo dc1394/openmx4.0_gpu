@@ -22,8 +22,8 @@ the imaginary density-matrix parts of a magnetic cluster.
 Collinear (DCCol_*): the row staging with the device transpose, the S-cache
 store and the resident-overlap solve must reproduce the previous host-packed
 staging bit for bit (C, eigenvalues, overlap eigenvectors), across varying
-cluster sizes (the bounds-checked heap catches a buffer smaller than the
-cluster it is used for).
+cluster sizes. For truncated clusters, also compare the reduced product
+against the active block of the full transform before diagonalization.
 """
 
 from native_source import sdk_source
@@ -699,14 +699,29 @@ static void old_solve(int n, int p_min, double **S, double **Hs, double *ko, dou
           hipMalloc((void **)&dC, bytes) == 0);
     old_pack(n, S, host); CHECK(host_to_device(dS, host, bytes) == 0);
     old_pack(n, Hs, host); CHECK(host_to_device(dH, host, bytes) == 0);
-    CHECK(hipblasDgemm(h, HIPBLAS_OP_N, HIPBLAS_OP_N, n, n, n, &one, dH, n, dS, n, &zero, dT, n) == 0);
-    CHECK(hipblasDgemm(h, HIPBLAS_OP_T, HIPBLAS_OP_N, n, n, n, &one, dS, n, dT, n, &zero, dH, n) == 0);
-    CHECK(hipMemcpy2DAsync(dA, sizeof(double) * num1, dH + (size_t)(p_min - 1) * n + (p_min - 1),
-                           sizeof(double) * n, sizeof(double) * num1, num1, hipMemcpyDeviceToDevice,
-                           DC_gpusolver_ctx.stream) == 0);
+    const double *active = dS + (size_t)(p_min - 1) * n;
+    CHECK(hipblasDgemm(h, HIPBLAS_OP_N, HIPBLAS_OP_N, n, num1, n, &one, dH, n, active, n, &zero, dT, n) == 0);
+    CHECK(hipblasDgemm(h, HIPBLAS_OP_T, HIPBLAS_OP_N, num1, num1, n, &one, active, n, dT, n, &zero, dA, num1) == 0);
     CHECK(hipStreamSynchronize(DC_gpusolver_ctx.stream) == 0);
+    if (num1 < n) {
+        /* BLAS can change reduction order with the GEMM shape. Compare the
+           full and reduced transforms numerically, then use matching shapes
+           for the bitwise staging and cache checks below. */
+        size_t reduced_bytes = sizeof(double) * (size_t)num1 * num1;
+        double *reduced = malloc(reduced_bytes);
+        CHECK(reduced && device_to_host(reduced, dA, reduced_bytes) == 0);
+        CHECK(hipblasDgemm(h, HIPBLAS_OP_N, HIPBLAS_OP_N, n, n, n, &one, dH, n, dS, n, &zero, dT, n) == 0);
+        CHECK(hipblasDgemm(h, HIPBLAS_OP_T, HIPBLAS_OP_N, n, n, n, &one, dS, n, dT, n, &zero, dH, n) == 0);
+        CHECK(hipStreamSynchronize(DC_gpusolver_ctx.stream) == 0);
+        CHECK(device_to_host(host, dH, bytes) == 0);
+        for (int j = 0; j < num1; j++) for (int i = 0; i < num1; i++) {
+            double full = host[(size_t)(j + p_min - 1) * n + i + p_min - 1];
+            note_error(fabs(reduced[(size_t)j * num1 + i] - full), 1e-12, "active Hamiltonian");
+        }
+        free(reduced);
+    }
     CHECK(openmx_magma_dsyevdx_gpu(num1, num1, dA, ko + 1, &mout) == 0 && mout == num1);
-    CHECK(hipblasDgemm(h, HIPBLAS_OP_N, HIPBLAS_OP_N, n, num1, num1, &one, dS + (size_t)(p_min - 1) * n, n, dA,
+    CHECK(hipblasDgemm(h, HIPBLAS_OP_N, HIPBLAS_OP_N, n, num1, num1, &one, active, n, dA,
                        num1, &zero, dC, n) == 0);
     CHECK(hipStreamSynchronize(DC_gpusolver_ctx.stream) == 0);
     CHECK(device_to_host(host, dC, sizeof(double) * (size_t)n * num1) == 0);
@@ -896,6 +911,7 @@ def main():
         if args.gpu:
             cc = str(Path(args.rocm) / "llvm/bin/clang")
             command = [cc, *flags, "-std=c11", "-D__HIP_PLATFORM_AMD__", f"-I{root / 'source'}",
+                       f"-I{Path(args.rocm) / 'include'}",
                        str(harness), str(root / "source/openmx_env.c"), "-o", str(executable), f"-L{Path(args.rocm) / 'lib'}",
                        f"-Wl,-rpath,{Path(args.rocm) / 'lib'}", "-lhipblas", "-lamdhip64",
                        *shlex.split(args.libs), "-lm"]
