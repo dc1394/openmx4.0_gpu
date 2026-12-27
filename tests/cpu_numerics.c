@@ -86,8 +86,11 @@ static int check_complex_vectors(const double complex *v, const double *ev, int 
 /* On a one-process grid ELPA keeps the Householder vectors of its band step in
    a local array. The OpenMP path wrote one column too many when n is a multiple
    of the bandwidth plus one: 33 (complex), 65, 129, 257, ... with OpenMX's block
-   sizes. The matrix is dense, so displaced vectors spoil the eigenvectors. */
-static int check_one_process(int n, int is_complex)
+   sizes. The matrix is dense, so displaced vectors spoil the eigenvectors.
+   ELPA's one-stage back-transformation failed instead when the matrix is not
+   dense: blocks of `coupled` states without coupling between them (n: dense)
+   give zero Householder vectors. */
+static int check_one_process(int stage, int n, int coupled, int is_complex)
 {
     const size_t size = (size_t)n * n;
     double *ev = malloc(n * sizeof(*ev));
@@ -101,6 +104,7 @@ static int check_one_process(int n, int is_complex)
             const size_t k = (size_t)j * n + i;
             full[k] = .03 * cos(i + j + 2.) + .02 * sin((i + 1.) * (j + 1.)) + (i == j ? 2. + .3 * i : 0.);
             if (is_complex) full[k] += .025 * I * sin((double)(i - j));
+            if (i / coupled != j / coupled) full[k] = 0.;
         }
     MPI_Comm_dup(MPI_COMM_SELF, &rows);
     MPI_Comm_dup(MPI_COMM_SELF, &cols);
@@ -109,15 +113,21 @@ static int check_one_process(int n, int is_complex)
         double complex *a = malloc(size * sizeof(*a));
         if (!a) MPI_Abort(MPI_COMM_WORLD, 4);
         memcpy(a, full, size * sizeof(*a));
-        F77_NAME(elpa_solve_evp_complex_2stage_double_impl, ELPA_SOLVE_EVP_COMPLEX_2STAGE_DOUBLE_IMPL)(
-            &n, &n, a, &n, ev, q, &n, &block, &n, &frows, &fcols, &self);
+        if (stage == 1)
+            F77_NAME(solve_evp_complex, SOLVE_EVP_COMPLEX)(&n, &n, a, &n, ev, q, &n, &block, &frows, &fcols);
+        else
+            F77_NAME(elpa_solve_evp_complex_2stage_double_impl, ELPA_SOLVE_EVP_COMPLEX_2STAGE_DOUBLE_IMPL)(
+                &n, &n, a, &n, ev, q, &n, &block, &n, &frows, &fcols, &self);
         free(a);
     } else {
         double *ra = malloc(size * sizeof(*ra)), *rq = malloc(size * sizeof(*rq));
         if (!ra || !rq) MPI_Abort(MPI_COMM_WORLD, 4);
         for (size_t k = 0; k < size; ++k) ra[k] = creal(full[k]);
-        F77_NAME(elpa_solve_evp_real_2stage_double_impl, ELPA_SOLVE_EVP_REAL_2STAGE_DOUBLE_IMPL)(
-            &n, &n, ra, &n, ev, rq, &n, &block, &n, &frows, &fcols, &self);
+        if (stage == 1)
+            F77_NAME(solve_evp_real, SOLVE_EVP_REAL)(&n, &n, ra, &n, ev, rq, &n, &block, &frows, &fcols);
+        else
+            F77_NAME(elpa_solve_evp_real_2stage_double_impl, ELPA_SOLVE_EVP_REAL_2STAGE_DOUBLE_IMPL)(
+                &n, &n, ra, &n, ev, rq, &n, &block, &n, &frows, &fcols, &self);
         for (size_t k = 0; k < size; ++k) q[k] = rq[k];
         free(rq);
         free(ra);
@@ -137,8 +147,8 @@ static int check_one_process(int n, int is_complex)
             if (!(cabs(dot) < 1e-10)) bad = 1;
         }
     }
-    if (bad) fprintf(stderr, "ELPA2 %s, one process, n=%d, block=%d: wrong eigenvectors\n",
-                     is_complex ? "complex" : "real", n, block);
+    if (bad) fprintf(stderr, "ELPA%d %s, one process, n=%d, coupled=%d, block=%d: wrong eigenvectors\n",
+                     stage, is_complex ? "complex" : "real", n, coupled, block);
     free(q); free(full); free(ev);
     return bad;
 }
@@ -247,7 +257,10 @@ int main(int argc, char **argv)
         static const int sizes[] = {32, 33, 34, 65, 97, 129, 257};
         for (size_t i = 0; i < sizeof(sizes) / sizeof(*sizes); ++i)
             for (int is_complex = 0; is_complex <= 1; ++is_complex)
-                failed |= check_one_process(sizes[i], is_complex);
+                failed |= check_one_process(2, sizes[i], sizes[i], is_complex);
+        for (int stage = 1; stage <= 2; ++stage)
+            for (int is_complex = 0; is_complex <= 1; ++is_complex)
+                failed |= check_one_process(stage, 300, 40, is_complex);
     }
 #endif
     MPI_Allreduce(&failed, &all_failed, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);

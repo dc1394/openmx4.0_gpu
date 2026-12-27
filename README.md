@@ -3839,10 +3839,13 @@ ETH Zürich and Advanced Micro Devices notices; COSTA and Tiled-MM retain their
 ETH Zürich notices. OpenMX's build patches preserve these upstream notices.
 
 CPU, CUDA and HIP builds [patch the bundled ELPA](source/third_party/patch_elpa_band_step.py)
-to skip an unpaired Householder transfer in the OpenMP two-stage solver when
-the last block has length one (for example, a 33-orbital Band calculation).
-If you supply an external ELPA through `OPENMX_CPU_ELPA_ROOT`, apply the fix
-to that installation separately.
+in two places. The OpenMP two-stage solver skips an unpaired Householder
+transfer when the last block has length one (for example, a 33-orbital Band
+calculation). The one-stage solver on the CPU clears the column of a zero
+Householder vector; without this fix it returned wrong eigenvectors for
+matrices with decoupled blocks, such as the noncollinear Hamiltonian without
+spin-orbit coupling. If you supply an external ELPA through
+`OPENMX_CPU_ELPA_ROOT`, apply both fixes to that installation separately.
 
 #### MAGMA
 

@@ -92,41 +92,53 @@ class UnifiedBuildTest(unittest.TestCase):
                 self.assertTrue(original.is_file())
                 self.assertEqual(digest(projected), digest(original))
 
-    def test_elpa_band_patch_on_fresh_and_retained_sources(self):
+    def test_elpa_patches_on_fresh_and_retained_sources(self):
         third = ROOT / 'source/third_party'
         root = self.workspace / 'elpa'
-        folder = root / 'src/elpa2'
-        folder.mkdir(parents=True)
-        template = folder / 'elpa2_tridiag_band_template.F90'
-        unit = folder / 'elpa2_compute.F90'
+        # the patched template and the compilation unit that includes it
+        pairs = [(root / 'src' / template, root / 'src' / unit) for template, unit in (
+            ('elpa2/elpa2_tridiag_band_template.F90', 'elpa2/elpa2_compute.F90'),
+            ('elpa1/trans_ev_template.F90', 'elpa1/elpa1_compute_private.F90'))]
         with zipfile.ZipFile(third / 'dist/elpa-new_release_2026_02_002.zip') as archive:
-            for path in (template, unit):
-                suffix = '/src/elpa2/' + path.name
+            for path in (path for pair in pairs for path in pair):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                suffix = '/' + path.relative_to(root).as_posix()
                 name, = (n for n in archive.namelist() if n.endswith(suffix))
                 path.write_bytes(archive.read(name))
 
         command = [sys.executable, str(third / 'patch_elpa_band_step.py'), str(root)]
-        original = template.read_bytes()
-        os.utime(unit, (1, 1))
+        original = [template.read_bytes() for template, _ in pairs]
+        for _, unit in pairs:
+            os.utime(unit, (1, 1))
         subprocess.run(command, check=True)
-        patched = template.read_bytes()
-        self.assertNotEqual(patched, original)
-        self.assertGreater(unit.stat().st_mtime, 1)
+        patched = [template.read_bytes() for template, _ in pairs]
+        for (_, unit), before, after in zip(pairs, original, patched):
+            self.assertNotEqual(after, before)
+            self.assertGreater(unit.stat().st_mtime, 1)
 
-        # An unchanged rebuild must leave both timestamps alone.
-        for path in (template, unit):
+        # An unchanged rebuild must leave all timestamps alone.
+        for path in (path for pair in pairs for path in pair):
             os.utime(path, (1, 1))
         subprocess.run(command, check=True)
-        self.assertEqual(template.read_bytes(), patched)
-        for path in (template, unit):
+        self.assertEqual([template.read_bytes() for template, _ in pairs], patched)
+        for path in (path for pair in pairs for path in pair):
             self.assertEqual(path.stat().st_mtime, 1)
 
-        for unexpected in (b'unknown loop', original + patched):
-            template.write_bytes(unexpected)
-            result = subprocess.run(command, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('Unexpected ELPA OpenMP loop', result.stderr)
-            self.assertEqual(template.read_bytes(), unexpected)
+        # A tree with only one of the patches receives the other.
+        for (template, _), before, after in zip(pairs, original, patched):
+            template.write_bytes(before)
+            subprocess.run(command, check=True)
+            self.assertEqual(template.read_bytes(), after)
+
+        for (template, _), before, after in zip(pairs, original, patched):
+            for unexpected in (b'unknown loop', before + after):
+                with self.subTest(template=template.name, size=len(unexpected)):
+                    template.write_bytes(unexpected)
+                    result = subprocess.run(command, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Unexpected ELPA source', result.stderr)
+                    self.assertEqual(template.read_bytes(), unexpected)
+            template.write_bytes(after)
 
     def test_cpu_projection_has_no_vendor_dependency_builds(self):
         build = self.workspace / 'cpu-only'

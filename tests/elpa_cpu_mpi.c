@@ -39,8 +39,12 @@ static int global_index(int local, int block, int coord, int procs)
     return (local/block*procs+coord)*block+local%block;
 }
 
+/* > 0: only states of the same block of this many are coupled */
+static int coupled;
+
 static double complex entry(int i, int j, int is_complex)
 {
+    if(coupled && i/coupled!=j/coupled) return 0.0;
     double real=cos((double)(i+j+2))*.03+sin((double)((i+1)*(j+1)))*.02;
     if(i==j) real+=2.0+.3*i;
     return real + (is_complex ? I*.025*sin((double)(i-j)) : 0.0);
@@ -166,6 +170,12 @@ int main(int argc,char **argv)
         run_case(MPI_COMM_WORLD,2,wide,solver,z,3,2,2);
         /* Enough rows for both OpenMP workers and the SIMD backtransform. */
         run_case(MPI_COMM_WORLD,2,wide,solver,z,257,31,16);
+        /* Blocks without coupling have zero Householder vectors, for which
+           ELPA's one-stage back-transformation used a vector of an earlier
+           group: wrong eigenvectors. */
+        coupled=100;
+        run_case(MPI_COMM_WORLD,2,wide,solver,z,300,300,16);
+        coupled=0;
         /* ELPA must not leave a message behind on the caller's communicator:
            a later solve could receive it instead of its own. */
         int leftover;
@@ -189,6 +199,9 @@ int main(int argc,char **argv)
             while(block>sizes[i])block/=2;
             run_case(MPI_COMM_SELF,1,1,solver,z,sizes[i],sizes[i],block);
         }
+        coupled=40;
+        run_case(MPI_COMM_SELF,1,1,solver,z,300,300,128);
+        coupled=0;
     }
     const int single=checked-before_single;
     /* Equal-sized, interleaved groups use different spectra and row/column
