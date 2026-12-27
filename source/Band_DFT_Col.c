@@ -859,6 +859,17 @@ static int BandCol_KOverlapRestore(BandColState *state, int point, double k1, do
     return 1;
 }
 
+#if !OPENMX_GPU_HIP
+/* the overlap matrix of one of these k-points has yet to be diagonalized */
+static int BandCol_KOverlapMissing(const BandColState *state, int first, int count)
+{
+    for (int point = first; point < first + count; point++) {
+        if (state->k_overlap == NULL || state->k_overlap_points <= point || state->k_overlap[point].matrix == NULL) return 1;
+    }
+    return 0;
+}
+#endif
+
 static void BandCol_KOverlapSave(BandColState *state, int point, double k1, double k2, double k3, const double *koS)
 {
     BandColKOverlap *entry;
@@ -5219,11 +5230,16 @@ diagonalize1:
         const int refine_may_run = refine_possible && ParDM_flag == 0 && state->exact_exchange == NULL &&
                                    (all_knum == 1 || 2 <= SCF_iter) && 0 < BandCol_RefineIterations(state) &&
                                    !state->refine.final_stage && !state->refine.force_fp64;
+        /* in FP64 are the Hamiltonians unless refined, and always the overlap
+           matrices that are not kept from an earlier step */
+        const int fp64_solves = !refine_may_run || SCF_iter == 1 ||
+                                (all_knum == 1 ? !BandCol_GpuSolver_HasHostTransformedS(state, n)
+                                               : BandCol_KOverlapMissing(state, S_knum, num_kloop0));
 
         if (!refine_may_run) BandCol_RefineDropBasis(state);
         gpu_turn_limit = BandCol_AutoGpuTurnLimit(state,
             BandCol_GpuRequestedMaxTurns(), n, MaxN, size_H1,
-            owns_dense_k_rank, myid0, Num_Comm_World1 * T_knum, refine_may_run);
+            owns_dense_k_rank, myid0, Num_Comm_World1 * T_knum, refine_may_run, fp64_solves);
         /* the bases stay on the device only when one group holds every owner */
         if (gpu_turn_limit < Num_Comm_World1 * T_knum) BandCol_RefineDropBasis(state);
     }

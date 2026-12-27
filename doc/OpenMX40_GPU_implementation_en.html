@@ -1096,7 +1096,11 @@ skeleton:</p>
   refined FP32 eigensolver (<code>OPENMX_EIGEN_REFINE</code>, §10.2) the band solvers add what one refined
   solve holds beyond this (<code>BandCol_RefineExtraBytes</code> / <code>BandNonCol_RefineExtraBytes</code>):
   the FP32 solver's workspace or the unblocked GEMMul8 workspace of the correction products, whichever is
-  larger. A band solve never holds the two together.</li>
+  larger. A band solve never holds the two together. On GPUs that solve in emulated FP64
+  (<code>OPENMX_CUSOLVER_EMULATION</code>, §10.2) an FP64 solve also takes memory that
+  <code>_bufferSize</code> does not report: the copy of the matrix for the native-FP64 retry and the
+  workspace of cuBLAS's emulated products. For steps that solve in FP64 the plan adds
+  <code>openmx_cusolver_zheev_hidden_bytes</code>, 64 MiB + 4 matrices.</li>
   <li><b>Prefix scan:</b> Allgather the requirements, sort descending, and pick the largest c with
   <code>peak ≤ group_free and reserve ≤ group_free − peak</code>, where reserve = max(total VRAM/10,
   1536 MiB) (raise with <code>OPENMX_BAND_GPU_RESERVE_MB</code>). The initial candidate is the
@@ -1110,7 +1114,8 @@ skeleton:</p>
   disappear); if not even one rank fits, the path falls back to ELPA (§5.6).</li>
   <li><b>Publishing the need:</b> the full-concurrency requirement is published via
   <code>OpenMX_GpuPhaseNeed_Register("band_col" etc.)</code> so the Set_Hamiltonian resident cache makes
-  room for it (§7.7).
+  room for it (§7.7). It leaves out what emulated FP64 solves take beside their workspace: on an RTX
+  5080 (n = 4672) they were not faster with five ranks at a time than with two.
   What the selected concurrency takes, including the reserve, is registered separately as
   <code>plan_band_col</code> / <code>plan_band_noncol</code>.</li>
   <li><b>Outside the plan (CUDA band solvers):</b> a rank that finds no room for the workspace of the FP64

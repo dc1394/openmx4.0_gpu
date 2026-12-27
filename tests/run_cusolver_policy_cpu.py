@@ -4,6 +4,7 @@
 Extract the production handle-creation and refinement configuration functions,
 and stub CUDA device attributes and cuSOLVER calls. Test fast-FP64/GeForce and
 mixed-device use, explicit overrides, unsupported APIs and creation failures.
+The memory that the turn plans add for an FP64 solve follows the same policy.
 The input FP32 veto also covers environment overrides and the four solvers'
 cached settings across off/on/off input sequences in a single process.
 Actual numerical accuracy is covered by run_cusolver_smoke.sh on a GPU.
@@ -18,7 +19,7 @@ import tempfile
 
 
 def function(source, name):
-    match = re.search(r"^(?:static )?(?:int|void|cusolverStatus_t) " + re.escape(name)
+    match = re.search(r"^(?:static )?(?:int|void|size_t|cusolverStatus_t) " + re.escape(name)
                       + r"\([^;]*?\)\s*\{", source, re.MULTILINE)
     if match is None:
         raise ValueError(f"Cannot find production function {name}")
@@ -37,9 +38,11 @@ PREFIX = r'''
 #include "openmx_precision.h"
 #include "openmx_env.h"
 #include <limits.h>
+#include <stdint.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); exit(2); } } while (0)
 typedef int cusolverStatus_t;
 typedef void *cusolverDnHandle_t;
+typedef struct { double x, y; } cuDoubleComplex;
 enum { cudaSuccess = 0, CUSOLVER_STATUS_SUCCESS = 0,
        CUSOLVER_STATUS_NOT_SUPPORTED = 1, CUSOLVER_STATUS_INVALID_VALUE = 2,
        CUSOLVER_DEFAULT_MATH = 3, CUSOLVER_FP64_EMULATED_FIXEDPOINT_MATH = 4,
@@ -173,8 +176,13 @@ static void solver_case(int device_ratio, const char *override, int expected) {
     CHECK(query_calls == (override && *override ? 0 : 1));
 #else
     CHECK(mode == CUSOLVER_DEFAULT_MATH && !setting_call && !query_calls);
+    expected = 0;
 #endif
-    checks++;
+    /* only an emulated solve takes memory beside its workspace */
+    CHECK(openmx_cusolver_zheev_hidden_bytes(4672) == (expected ? (64 << 20) + 64 * (size_t)4672 * 4672 : 0));
+    CHECK(openmx_cusolver_zheev_hidden_bytes(0) == 0);
+    CHECK(openmx_cusolver_zheev_hidden_bytes(INT64_MAX) == (expected ? SIZE_MAX / 2 : 0));
+    checks += 2;
 }
 int main(void) {
     CHECK(openmx_fp32_enabled());
@@ -260,6 +268,7 @@ def main():
               + "\n#if CUSOLVER_VERSION >= 12200\n"
               + function(solver, "openmx_solver_emulation_default") + "\n#endif\n"
               + function(solver, "openmx_cusolverDnCreate")
+              + function(solver, "openmx_cusolver_zheev_hidden_bytes")
               + function(refine, "openmx_eigen_refine_configure")
               + CACHE_PREFIX + cached + HARNESS)
     with tempfile.TemporaryDirectory(prefix="openmx-cusolver-policy-") as tmp:

@@ -1056,7 +1056,11 @@ syevdx の計算量を抑えている。</p>
   精錬 FP32 固有値ソルバ(<code>OPENMX_EIGEN_REFINE</code>、§10.2)を使い得るステップでは、バンドソルバは
   精錬の 1 ソルブがこれを超えて使う分(<code>BandCol_RefineExtraBytes</code> / <code>BandNonCol_RefineExtraBytes</code>)を
   加える。FP32 ソルバのワークスペースと、補正の積が使う分割なしの GEMMul8 ワークスペースの大きいほうで決まる。
-  バンドのソルブが両方を同時に持つことはない。</li>
+  バンドのソルブが両方を同時に持つことはない。また、FP64 をエミュレーションで解く GPU
+  (<code>OPENMX_CUSOLVER_EMULATION</code>、§10.2)では、FP64 のソルブは <code>_bufferSize</code> が報告しない
+  メモリも使う。ネイティブ FP64 での再試行に備えた行列のコピーと、cuBLAS がエミュレーションの積に使う
+  ワークスペースである。FP64 で解くステップの計画には、その分として
+  <code>openmx_cusolver_zheev_hidden_bytes</code>(64 MiB + 行列 4 個分)を加える。</li>
   <li><b>プレフィックススキャン:</b> 各ランクの所要量を Allgather して降順ソートし、上位 c ランクの合計 peak が
   <code>peak ≤ group_free かつ reserve ≤ group_free − peak</code> を満たす<b>最大の c</b> を選ぶ
   (reserve = max(総 VRAM の 1/10, 1536 MiB)、<code>OPENMX_BAND_GPU_RESERVE_MB</code> で引き上げ可)。
@@ -1067,7 +1071,9 @@ syevdx の計算量を抑えている。</p>
   <li><b>合意と縮退:</b> 結果を <code>MPI_Allreduce(MIN)</code> で全ランク一致に揃える。全ランクが同時に収まる場合は
   ターン分割そのものを畳み込み(バリアと GEMMul8 解放点が消える)、1 ランクも収まらない場合は ELPA フォールバック(§5.6)。</li>
   <li><b>需要の公開:</b> フル並列時の必要総量を <code>OpenMX_GpuPhaseNeed_Register("band_col" など)</code> で公開し、
-  Set_Hamiltonian の常駐キャッシュがこの分を空けて動く(§7.7)。
+  Set_Hamiltonian の常駐キャッシュがこの分を空けて動く(§7.7)。FP64 エミュレーションのソルブが
+  ワークスペースの外で使う分は含めない。RTX 5080 での測定(n = 4672)では、同時に解くランクを 2 から 5 に
+  増やしても速くならなかったためである。
   選んだ並列度で使う量(予約分を含む)は
   <code>plan_band_col</code> / <code>plan_band_noncol</code> として別に登録する。</li>
   <li><b>計画を外れた場合(CUDA 版のバンドソルバ):</b> 計画の外でメモリが取られ、FP64 固有値ソルバの

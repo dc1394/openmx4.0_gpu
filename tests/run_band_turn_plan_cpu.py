@@ -7,12 +7,14 @@ a modelled device that identical ranks share.  Checked against a separate
 account of what a solve holds at any one time:
   - the planned wave, the eigenvectors of the owners that wait for the
     density matrix and the reserve fit the device, unless not even one solve
-    with the capped product workspace does;
+    with the capped product workspace does; an FP64 solve counts with what
+    the eigensolver takes without declaring it;
   - no larger wave would have fitted; the full product workspace is given up
     only when it leaves no room for a single rank; eigenvectors wait on the
     host only when they do not fit beside the wave;
   - the registered plan is what Mixing_H keeps free, and is no need of a
-    phase at full concurrency (Set_Hamiltonian's caches);
+    phase at full concurrency (Set_Hamiltonian's caches), which leaves the
+    undeclared part out;
   - on a shared device the FP32 solve never holds its workspace beside the
     full product workspace, falls back to the smaller one-stage workspace and
     returns it after the solve;
@@ -59,11 +61,13 @@ enum { MPI_COMM_NULL=-1, mpi_comm_level1=0, node_group=1, device_group=2, MPI_CO
 struct cudaDeviceProp { struct { char bytes[16]; } uuid; };
 static int level_stdout=0;
 /* One device and what one k-point owner needs on it, in bytes.  base is the
-   production estimate of a plain FP64 solve; it holds fp64 and capped. */
+   production estimate of a plain FP64 solve; it holds fp64 and capped, not
+   what such a solve takes without declaring it. */
 static struct {
-    size_t free,total,base,density,fp64,fp32,capped,full,blocks;
-    int ranks;
+    size_t free,total,base,density,fp64,fp32,capped,full,blocks,undeclared;
+    int ranks,order;
 } model;
+static size_t openmx_cusolver_zheev_hidden_bytes(int64_t n) { CHECK(n==model.order);return model.undeclared; }
 static int MPI_Comm_split_type(int c,int t,int k,int i,int *out) { (void)c;(void)t;(void)k;(void)i;*out=node_group;return 0; }
 static int MPI_Comm_split(int c,int color,int k,int *out) { (void)c;(void)k;CHECK(0<color);*out=device_group;return 0; }
 static int openmx_gpu_device_group(int c,int device,int k) { (void)c;(void)k;CHECK(!device);return device_group; }
@@ -135,9 +139,9 @@ static size_t reserve(void) { return model.total/10<1536*MIB ? 1536*MIB : model.
    largest of what the FP64 solve, the FP32 solve and the refinement's
    products take beside them.  The products take a buffer of their own when
    their blocks do not fit the n x n scratch. */
-static size_t held_by_one(int refined,int blocked,size_t scratch) {
+static size_t held_by_one(int refined,size_t undeclared,int blocked,size_t scratch) {
     const size_t matrices=model.base-model.fp64-model.capped;
-    size_t work=model.fp64+model.capped;
+    size_t work=model.fp64+model.capped+undeclared;
     if (refined) {
         const size_t solve=model.fp32+model.capped;
         const size_t products=(scratch<model.blocks ? model.blocks : 0)+(blocked ? model.capped : model.full);
@@ -151,21 +155,22 @@ typedef struct { int ranks,blocked,host; size_t peak; } Plan;
 
 /* The preferred plan of all that fit into room: full products, then as many
    ranks as possible, then eigenvectors on the device. */
-static Plan preferred(int most,int refined,size_t kept,size_t scratch,size_t room) {
+static Plan preferred(int most,int refined,size_t undeclared,size_t kept,size_t scratch,size_t room) {
     Plan best={0,0,0,0};
     for (int host=1;0<=host;host--) for (int c=1;c<=most;c++) for (int blocked=1;0<=blocked;blocked--) {
-        const size_t peak=(size_t)c*held_by_one(refined,blocked,scratch)+(host ? 0 : (size_t)(model.ranks-c)*kept);
+        const size_t peak=(size_t)c*held_by_one(refined,undeclared,blocked,scratch)+(host ? 0 : (size_t)(model.ranks-c)*kept);
         if (room<peak+reserve()) continue;
         if (!best.ranks || blocked<best.blocked ||
             (blocked==best.blocked && (best.ranks<c || (best.ranks==c && host<=best.host))))
             best=(Plan){c,blocked,host,peak};
     }
-    if (!best.ranks) best=(Plan){1,1,0<kept && 1<model.ranks,held_by_one(refined,1,scratch)};
+    if (!best.ranks) best=(Plan){1,1,0<kept && 1<model.ranks,held_by_one(refined,undeclared,1,scratch)};
     return best;
 }
 
-static void random_model(size_t scratch) {
-    model.ranks=(int)uniform(1,20);
+static void random_model(int order,size_t scratch) {
+    model.ranks=(int)uniform(1,20);model.order=order;
+    model.undeclared=uniform(0,1) ? 64*MIB+uniform(1,6)*scratch : 0;   /* 0: a device with fast FP64 */
     model.fp64=uniform(scratch,3*scratch);model.capped=uniform(0,256)*MIB;
     model.base=uniform(2*scratch,8*scratch)+model.fp64+model.capped;
     model.density=uniform(scratch,3*scratch);
@@ -191,7 +196,7 @@ static void compare(const char *solver,int trial,Plan want,int most,int turns,in
     }
     /* the full-concurrency need is separate from the plan */
     CHECK(OpenMX_GpuPhaseNeed_Max()==OpenMX_GpuPhaseNeed_MaxPrefixed("band_"));
-    CHECK(OpenMX_GpuPhaseNeed_Max()==(size_t)(most<model.ranks ? most : model.ranks)*held_by_one(refined,0,scratch)+reserve());
+    CHECK(OpenMX_GpuPhaseNeed_Max()==(size_t)(most<model.ranks ? most : model.ranks)*held_by_one(refined,0,0,scratch)+reserve());
 }
 
 static int seen[2][2][2];   /* blocked, host, all owners at once */
@@ -201,15 +206,17 @@ static void noncollinear(void) {
     const size_t scratch=sizeof(dcomplex)*(size_t)n2*(size_t)n2;
     for (int trial=0;trial<40000;trial++) {
         BandNonColState s={0};
-        random_model(scratch);withdraw();
+        random_model(n2,scratch);withdraw();
         const int refined=(int)uniform(0,1),most=(int)uniform(1,24),turns=(int)uniform(1,30);
+        const int mode=uniform(0,3) ? BANDNONCOL_GPU_TURN_EIGVECS : BANDNONCOL_GPU_TURN_EIGVALS;
+        const size_t undeclared=refined ? 0 : model.undeclared;
         const size_t kept=uniform(0,1) ? scratch : 0;
         size_t room=model.free;
         if (refined && uniform(0,1)) {        /* the bases of the last step are still on the device */
             s.refine_x=(dcomplex*)&s;s.refine_x_n=n2;room+=(size_t)model.ranks*scratch;
         }
-        const Plan want=preferred(most<model.ranks ? most : model.ranks,refined,kept,scratch,room);
-        const int got=BandNonCol_AutoGpuTurnLimit(&s,most,n2/2,n2,n2/3,1,BANDNONCOL_GPU_TURN_EIGVECS,1,0,turns,kept,refined);
+        const Plan want=preferred(most<model.ranks ? most : model.ranks,refined,undeclared,kept,scratch,room);
+        const int got=BandNonCol_AutoGpuTurnLimit(&s,most,n2/2,n2,n2/3,1,mode,1,0,turns,kept,refined);
         /* without a refinement both estimates are the same */
         compare("noncollinear",trial,want,most,turns,got,s.plan_blocked_products,s.plan_host_vectors,refined,scratch);
         seen[want.blocked][want.host][want.ranks==model.ranks]++;
@@ -227,12 +234,13 @@ static void collinear(void) {
     int reduced=0;
     for (int trial=0;trial<40000;trial++) {
         BandColState s={0};
-        random_model(scratch);withdraw();
+        random_model(n,scratch);withdraw();
         const int refined=(int)uniform(0,1),most=(int)uniform(1,24),turns=(int)uniform(1,30);
+        const int fp64=!refined || uniform(0,1);          /* a refined call may diagonalize the overlap in FP64 */
         size_t room=model.free;
         if (refined && uniform(0,1)) { s.refine_x=(dcomplex*)&s;s.refine_x_n=n;room+=(size_t)model.ranks*scratch; }
-        const Plan want=preferred(most<model.ranks ? most : model.ranks,refined,0,scratch,room);
-        const int got=BandCol_AutoGpuTurnLimit(&s,most,n,n/3,1,1,0,turns,refined);
+        const Plan want=preferred(most<model.ranks ? most : model.ranks,refined,fp64 ? model.undeclared : 0,0,scratch,room);
+        const int got=BandCol_AutoGpuTurnLimit(&s,most,n,n/3,1,1,0,turns,refined,fp64);
         compare("collinear",trial,want,most,turns,got,s.plan_blocked_products,0,refined,scratch);
         reduced+=want.blocked;
     }
@@ -267,6 +275,13 @@ static void reported_case(void) {
     model.free=9900*MIB;
     CHECK(BandNonCol_AutoGpuTurnLimit(&s,8,2336,4672,1500,1,BANDNONCOL_GPU_TURN_EIGVECS,1,0,8,scratch,1)==3);
     CHECK(!s.plan_blocked_products && s.plan_host_vectors);
+    /* The FP64 steps at the end of the same run on a finer grid: five ranks
+       were planned at 2079 MiB, but emulated FP64 took up to 2426 MiB each
+       and left 66 MiB of the device. */
+    model.free=12207*MIB;model.total=15834*MIB;model.base=2079*MIB;model.order=4672;
+    model.undeclared=64*MIB+4*scratch;
+    CHECK(BandNonCol_AutoGpuTurnLimit(&s,8,2336,4672,1500,1,BANDNONCOL_GPU_TURN_EIGVECS,1,0,8,scratch,0)==3);
+    CHECK(s.plan_host_vectors);
 }
 
 int main(void) {
@@ -436,7 +451,7 @@ def planners():
             'BandNonCol_RootDenseReserveBytes_Cuda', 'BandNonCol_GpuTurnMemoryFits',
             'BandNonCol_RefineExtraBytes', 'BandNonCol_AutoGpuTurnLimit')),
         *(function(col, name) for name in (
-            'BandCol_SaturatingAdd', 'BandCol_MaxSize', 'BandCol_RefineExtraBytes',
+            'BandCol_SaturatingAdd', 'BandCol_SaturatingMul', 'BandCol_MaxSize', 'BandCol_RefineExtraBytes',
             'BandCol_GpuReserveBytes', 'BandCol_CompareUllDesc', 'BandCol_LargestFittingWave', 'BandCol_AutoGpuTurnLimit')),
         PLAN_HARNESS])
 

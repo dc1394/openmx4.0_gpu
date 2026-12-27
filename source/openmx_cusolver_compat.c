@@ -192,6 +192,30 @@ cusolverStatus_t openmx_cusolverDnCreate(cusolverDnHandle_t *handle)
     return CUSOLVER_STATUS_SUCCESS;
 }
 
+/* What an emulated FP64 solve of a complex n x n matrix takes without
+   declaring it: the copy of A for openmx_solver_retry and the workspace of
+   cuBLAS's emulated products, which cuBLAS allocates from a pool of its own.
+   Together they are about 64 MiB + 4 matrices.  cuSOLVER 12.4.2 on an RTX 5080
+   took 0.6 to 1.1 times that for n = 800 ... 7500 with up to half of the
+   eigenvectors, up to 1.4 times for all of them, and less for eigenvalues
+   alone.  Neither fails on a full device -- the copy goes to the host, the
+   products run in native FP64 -- but the memory is missing for the other
+   ranks of the device. */
+size_t openmx_cusolver_zheev_hidden_bytes(int64_t n)
+{
+#if CUSOLVER_VERSION >= 12200
+    const int requested = openmx_env_flag_at(OPENMX_ENV_CUSOLVER_EMULATION, -1);
+    if (n > 0 && (0 <= requested ? requested : openmx_solver_emulation_default())) {
+        const size_t width = sizeof(cuDoubleComplex);
+        if ((size_t)n > SIZE_MAX / 8 / width / (size_t)n) return SIZE_MAX / 2;
+        return (size_t)64 * 1024 * 1024 + 4 * width * (size_t)n * (size_t)n;
+    }
+#else
+    (void)n;
+#endif
+    return 0;
+}
+
 static int openmx_solver_type_bit(cudaDataType type)
 {
     return type == CUDA_R_64F ? 1 : type == CUDA_C_64F ? 2 : 0;

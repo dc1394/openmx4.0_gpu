@@ -384,9 +384,11 @@ static int BandCol_LargestFittingWave(const unsigned long long *requirements, in
     return fits;
 }
 
+/* refined: the call may use the refined eigensolver; fp64: this rank solves in
+   FP64, the Hamiltonian or an overlap matrix */
 static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, int maxn,
                                     int size_H1, int owns_dense_rank, int myid0,
-                                    int total_turns, int refined)
+                                    int total_turns, int refined, int fp64)
 {
     if (state->mgpu_host_dense) return 1;
     state->plan_verbose = (2 <= level_stdout);
@@ -400,8 +402,10 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
     int global_limit = requested;
     int cuda_device = -1;
     /* [0]: the refinement's products with the full GEMMul8 workspace,
-       [1]: with the capped one; alike when no solve is refined */
+       [1]: with the capped one; alike when no solve is refined.  An FP64
+       solve includes what the eigensolver takes without declaring it. */
     size_t required[2] = {0U, 0U};
+    size_t declared = 0U;
     int local_blocked = 0;
     int plan[2], common[2];
 
@@ -426,10 +430,13 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
             local_uuid.valid = 1;
             memcpy(local_uuid.uuid, prop.uuid.bytes, sizeof(local_uuid.uuid));
             const size_t base = BandCol_GpuTurnRequiredBytes(state, n, maxn, size_H1);
+            const size_t undeclared = fp64 ? openmx_cusolver_zheev_hidden_bytes(n) : 0U;
 
-            for (int blocked = 0; blocked < 2; blocked++) {
-                required[blocked] = !refined ? base :
-                    BandCol_SaturatingAdd(base, BandCol_RefineExtraBytes(state, n, maxn, blocked));
+            for (int blocked = 1; 0 <= blocked; blocked--) {
+                const size_t extra = refined ? BandCol_RefineExtraBytes(state, n, maxn, blocked) : 0U;
+
+                declared = BandCol_SaturatingAdd(base, extra);
+                required[blocked] = BandCol_SaturatingAdd(base, BandCol_MaxSize(extra, undeclared));
             }
             cuda_ok = (base != 0U && required[0] != SIZE_MAX && required[1] != SIZE_MAX);
         }
@@ -533,16 +540,14 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
             {
                 /* Publish the memory this device needs to run the full
                    k-owner concurrency, so long-lived GPU caches
-                   (Set_Hamiltonian's resident tables) leave room for it. */
-                unsigned long long full_need = (unsigned long long)reserve;
-                int publish_ok = 1;
+                   (Set_Hamiltonian's resident tables) leave room for it.
+                   Not for the undeclared part: emulated FP64 solves gained
+                   nothing from more ranks at a time (see
+                   BandNonCol_AutoGpuTurnLimit). */
+                const size_t full_need = BandCol_SaturatingAdd(reserve, BandCol_SaturatingMul((size_t)cmax, declared));
 
-                for (int c = 0; c < cmax; c++) {
-                    if (ULLONG_MAX - full_need < requirements[0][c]) { publish_ok = 0; break; }
-                    full_need += requirements[0][c];
-                }
-                if (publish_ok && full_need <= (unsigned long long)((size_t)-1)) {
-                    OpenMX_GpuPhaseNeed_Register("band_col", (size_t)full_need);
+                if (full_need != SIZE_MAX) {
+                    OpenMX_GpuPhaseNeed_Register("band_col", full_need);
                 }
             }
 

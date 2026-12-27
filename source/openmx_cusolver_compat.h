@@ -15,6 +15,11 @@ void openmx_cusolver_policy_release(void);
 
 cusolverStatus_t openmx_cusolverDnCreate(cusolverDnHandle_t *handle);
 
+/* device memory that an FP64 solve of a complex n x n matrix takes beside the
+   workspace of the size query, for memory plans; 0 on devices that solve in
+   native FP64 */
+size_t openmx_cusolver_zheev_hidden_bytes(int64_t n);
+
 cusolverStatus_t openmx_cusolverDnXsyevd_bufferSize(
     cusolverDnHandle_t handle,
     cusolverDnParams_t params,

@@ -3182,8 +3182,10 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
     int cuda_ok = 0;
     int cuda_device = -1;
     /* [0]: the refinement's products with the full GEMMul8 workspace,
-       [1]: with the capped one; alike when no solve is refined */
+       [1]: with the capped one; alike when no solve is refined.  An FP64
+       solve includes what the eigensolver takes without declaring it. */
     size_t required[2] = {0U, 0U};
+    size_t undeclared = 0U;
     const int solves = (turn_mode!=BANDNONCOL_GPU_TURN_DM);
     int local_blocked = 0;
     int local_host = 0;
@@ -3203,9 +3205,10 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
             const int need_evec = (turn_mode==BANDNONCOL_GPU_TURN_EIGVECS);
             const size_t base = BandNonCol_RootDenseDeviceBytes_Cuda(state, n,n2,MaxN,size_H1,need_evec);
 
+            if (!refined) undeclared = openmx_cusolver_zheev_hidden_bytes(n2);
             for (int blocked=0; blocked<2; blocked++){
-                required[blocked] = !refined ? base : BandNonCol_CheckedAdd(base,
-                    BandNonCol_RefineExtraBytes(state, n,n2,MaxN,need_evec,blocked),"refined root dense solve");
+                required[blocked] = BandNonCol_CheckedAdd(base,!refined ? undeclared :
+                    BandNonCol_RefineExtraBytes(state, n,n2,MaxN,need_evec,blocked),"root dense solve");
             }
         }
 
@@ -3287,7 +3290,10 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
             {
                 /* Publish the memory this device needs to run the full
                    k-owner concurrency, so long-lived GPU caches
-                   (Set_Hamiltonian's resident tables) leave room for it. */
+                   (Set_Hamiltonian's resident tables) leave room for it.
+                   Not for the undeclared part: emulated FP64 solves gained
+                   nothing from more ranks at a time (the case above: 20.4 s
+                   with 2, 3, 4 or 5 ranks). */
                 size_t full_required = 0U;
                 size_t full_reserve = 0U;
                 const char *const need_name[3] =
@@ -3295,7 +3301,7 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
                 int mode_slot = (0<=turn_mode && turn_mode<3) ? turn_mode : 1;
 
                 (void)BandNonCol_GpuTurnMemoryFits(SIZE_MAX,(size_t)group_total,
-                                                   required[0],cmax,
+                                                   required[0]-undeclared,cmax,
                                                    &full_required,&full_reserve);
                 if (full_required!=SIZE_MAX && full_required<=SIZE_MAX-full_reserve){
                     OpenMX_GpuPhaseNeed_Register(need_name[mode_slot],
