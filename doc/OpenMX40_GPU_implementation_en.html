@@ -1117,7 +1117,8 @@ skeleton:</p>
   room for it (§7.7). It leaves out what emulated FP64 solves take beside their workspace: on an RTX
   5080 (n = 4672) they were not faster with five ranks at a time than with two.
   What the selected concurrency takes, including the reserve, is registered separately as
-  <code>plan_band_col</code> / <code>plan_band_noncol</code>.</li>
+  <code>plan_band_col</code> / <code>plan_band_noncol</code>; the resident ring of the RMM-DIISH mixing
+  leaves that much free (§7.12).</li>
   <li><b>Outside the plan (CUDA band solvers):</b> a rank that finds no room for the workspace of the FP64
   eigensolver, because something outside the plan took it, does not abort. It returns its GEMMul8
   workspaces and its OpenACC pool, waits up to 120 s for the solves of the other ranks and, if there is
@@ -1884,15 +1885,19 @@ tiers:</p>
   history rotates pointers too, with the new residual computed simultaneously into slot 0 and its flat
   image. The whole weighted Gram triangle is computed by one OpenACC kernel and reduced with <b>a single
   MPI_Allreduce</b>. Metric, α staircase, and nan checks are identical to the legacy code. Engaged only
-  when the device-sharing group's total arena fits.</li>
+  when the arenas of all ranks sharing a device fit and leave free the larger of the reserve and the band
+  solver's current turn plan (<code>OpenMX_GpuPhaseNeed_Plan</code>, §5.5). The ranks of a GPU allocate one
+  after the other, and each measures the free memory behind the arenas that already exist. When they do not
+  fit, the ring stays in host memory and only the Gram matrix and the optimal residual are computed on the
+  GPU; if that is not possible either, Tier B takes over.</li>
   <li><b>Tier B (incremental CPU, <code>Pulay_Mixing_H_Inc</code>):</b> the Gram matrix is decomposed
   exactly into metric-independent block partial sums over (atom, orbital-row); since pointer rotation keeps
   old entries bitwise valid, a continuing iteration computes <b>only the new row</b> in O(dim·L) (legacy:
   O(dim²·L)). No device memory needed.</li>
   <li>Control: <code>OPENMX_MIXH_GPU</code> (unset=auto, 0=legacy, 1=force Tier A, 2=force Tier B),
-  <code>OPENMX_MIXH_GPU_RESERVE_MB</code>, <code>OPENMX_MIXH_GPU_VERBOSE</code>. When Tier A does not fit,
-  a single notice says "using the incremental CPU Pulay mixing instead". The preflight <b>deliberately does
-  not call <code>acc_clear_freelists()</code></b> (§6.3).</li>
+  <code>OPENMX_MIXH_GPU_RESERVE_MB</code>, <code>OPENMX_MIXH_GPU_VERBOSE</code>. When the resident ring does
+  not fit, a single notice says "Persistent GPU history does not fit beside the … GiB kept free for the other
+  GPU phases". The preflight <b>deliberately does not call <code>acc_clear_freelists()</code></b> (§6.3).</li>
   <li>Measured: Fe fcc 5×5×5, 100 iterations — Mixing_DM 504.6 s → 47.3 s (10.7×); full run wall time
   −25%; the converged Utot agrees to all printed digits.</li>
 </ul>
@@ -2451,7 +2456,7 @@ decimal numbers.</p>
 <tr><td colspan="3" style="background:#f0f4fa;"><b>Charge/DM mixing (Mixing_H.c etc.)</b></td></tr>
 <tr><td><code>OPENMX_MIX_FAST</code></td><td>1</td><td>CPU fast paths of RMM-DIIS/DIISK/DIISV/GR-Pulay/Kerker (0 = legacy)</td></tr>
 <tr><td><code>OPENMX_MIXH_GPU</code></td><td>auto</td><td>RMM-DIISH tier selection: unset=auto, 0=legacy, 1=force GPU tier, 2=force incremental CPU tier</td></tr>
-<tr><td><code>OPENMX_MIXH_GPU_RESERVE_MB</code> / <code>_VERBOSE</code></td><td>max(total/10,1536) / 0</td><td>GPU-tier reserve / print the tier decision</td></tr>
+<tr><td><code>OPENMX_MIXH_GPU_RESERVE_MB</code> / <code>_VERBOSE</code></td><td>max(total/10,1536) / 0</td><td>Device memory (MiB) that the resident ring of the GPU tier leaves free at least; the band solver's current turn plan stays free as well / print the tier decision</td></tr>
 <tr><td colspan="3" style="background:#f0f4fa;"><b>gpusolver2 (ELPA-GPU / COSMA)</b></td></tr>
 <tr><td><code>OPENMX_GS2_ELPA_SOLVER</code></td><td>2</td><td>ELPA solver used by gpusolver2: 1 = 1stage, anything else = 2stage (default)</td></tr>
 <tr><td><code>OPENMX_GS2_FP32_PROBE</code></td><td>0</td><td>Measurement probe: <b>1</b> replaces the ELPA double solves of gpusolver2 by ELPA's single-precision solve of all eigenpairs, timed by <code>OPENMX_GS2_PROFILE</code> as <code>op=elpa32</code>, to size the FP32 basis of a refined solve. The results of such a run are only single-precision accurate (a warning says so).</td></tr>

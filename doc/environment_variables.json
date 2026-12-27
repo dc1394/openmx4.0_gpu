@@ -1086,8 +1086,8 @@
      "ja": "max(総/10,1536)"
     }
    },
-   "en": "GPU-tier reserve / print the tier decision",
-   "ja": "GPU 層の予約量 / 選択結果の表示"
+   "en": "Device memory (MiB) that the resident ring of the GPU tier leaves free at least; the band solver's current turn plan stays free as well / print the tier decision",
+   "ja": "GPU 層の常駐リングが最低限空けておくデバイスメモリ(MiB)。バンドソルバの現在のターン計画の分も空ける / 選択結果の表示"
   },
   {
    "group": "gs2",

@@ -227,7 +227,7 @@ and `off`/`no`/`false`; `auto`, an empty value and an unset variable select the 
 |---|---|---|
 | `OPENMX_MIX_FAST` | 1 | CPU fast paths of RMM-DIIS/DIISK/DIISV/GR-Pulay/Kerker (0 = legacy) |
 | `OPENMX_MIXH_GPU` | auto | RMM-DIISH tier selection: unset=auto, 0=legacy, 1=force GPU tier, 2=force incremental CPU tier |
-| `OPENMX_MIXH_GPU_RESERVE_MB` / `_VERBOSE` | max(total/10,1536) / 0 | GPU-tier reserve / print the tier decision |
+| `OPENMX_MIXH_GPU_RESERVE_MB` / `_VERBOSE` | max(total/10,1536) / 0 | Device memory (MiB) that the resident ring of the GPU tier leaves free at least; the band solver's current turn plan stays free as well / print the tier decision |
 
 ## gpusolver2 (ELPA-GPU / COSMA)
 

@@ -14,7 +14,7 @@
 #include <memory>
 
 constexpr int mpi_comm_level1=0,Host_ID=0,MPI_INT=1,MPI_UNSIGNED_LONG_LONG=2,
-              MPI_MIN=0,MPI_SUM=1,MPI_COMM_TYPE_SHARED=0,MPI_INFO_NULL=0;
+              MPI_MIN=0,MPI_SUM=1,MPI_MAX=2,MPI_COMM_TYPE_SHARED=0,MPI_INFO_NULL=0;
 const void* const MPI_IN_PLACE=reinterpret_cast<void*>(1);
 using MPI_Comm=int;
 struct PreflightAllocationAbort:std::exception {};
@@ -25,12 +25,14 @@ int neighbors[3][2]={{0,0},{1,2},{2,1}};
 int* natn[]={neighbors[0],neighbors[1],neighbors[2]};
 bool capacity_ok=true;
 unsigned long long host_available=1ULL<<40;
+size_t gpu_available=size_t(8)<<30,band_plan=0;
 int next_comm=1,live_comms=0,capacity_queries=0;
 constexpr int OPENMX_GPU_COPY_HOST_TO_DEVICE=0;
 static int OpenMXGpuGetLastError(){return 0;}
 static int OpenMXGpuDeviceSynchronize(){return 0;}
 static int OpenMXGpuMemcpy(void* to,const void* from,size_t bytes,int){std::memcpy(to,from,bytes);return 0;}
-static int OpenMX_GpuMemGetInfo(size_t* available,size_t* total){*available=*total=size_t(8)<<30;return 0;}
+static int OpenMX_GpuMemGetInfo(size_t* available,size_t* total){*available=gpu_available;*total=size_t(8)<<30;return 0;}
+static size_t OpenMX_GpuPhaseNeed_Plan(){return band_plan;}
 static int gpu_rank_device_usable(){return 1;}
 static unsigned long long openmx_host_mem_available(){return host_available;}
 static void acc_wait_all(){}
@@ -276,6 +278,28 @@ void numerical_workspaces(){
     check(allocations==openmx::test::live_allocations(),"numerical invocation leaked scratch");
   }
 }
+// The resident history must leave the device the reserve and the band solver's
+// planned turns, measured behind the histories other ranks allocated before.
+void admission(){
+  const size_t GiB=size_t(1)<<30;
+  struct Case{size_t plan,available;const char* reserve;bool resident;};
+  const Case cases[]={
+    {0,8*GiB,nullptr,true},                // no band plan: the reserve alone
+    {6*GiB,8*GiB,nullptr,true},            // the plan fits beside the history
+    {8*GiB,8*GiB,nullptr,false},           // the plan needs the whole device
+    {0,GiB,nullptr,false},                 // other ranks' histories took the reserve
+    {0,GiB,"512",true},{GiB,GiB,"512",false}};  // a smaller reserve does not give up the plan
+  Matomnum=2;SpinP_switch=3;capacity_ok=true;mode("1");
+  for(const auto& c:cases){
+    event_count=0;auto owner=calculation();auto* a=Mixing_H_Bind_Resources(owner.get());
+    band_plan=c.plan;gpu_available=c.available;
+    check(!openmx_env_set("OPENMX_MIXH_GPU_RESERVE_MB",c.reserve?c.reserve:"0"),"set mixing reserve");
+    check(MixH_GpuPreflight(a,1,0)==1 && !a->host_ring==c.resident,
+          "history admission ignored the memory the device has to keep free");
+    clean(a);
+  }
+  band_plan=0;gpu_available=8*GiB;check(!openmx_env_set("OPENMX_MIXH_GPU_RESERVE_MB","0"),"reset mixing reserve");
+}
 void failures(){
   Matomnum=2;SpinP_switch=3;mode("1");
   auto other=calculation();auto* b=Mixing_H_Bind_Resources(other.get());
@@ -337,6 +361,7 @@ int main(){try{
     auto* fresh=Mixing_H_Bind_Resources(second.get());
     check(fresh->gpu.verdict==-1 && !fresh->inc.valid && !fresh->host_ring,"new input inherited stale history");
   }
+  admission();
   failures();
   numerical_workspaces();
   {auto c=calculation();auto* a=Mixing_H_Bind_Resources(c.get());mode("0");
@@ -344,7 +369,7 @@ int main(){try{
    capacity_ok=false;host_available=1;mode("1");
    check(MixH_GpuPreflight(a,1,0)==2 && a->inc.nslot==7,"host capacity rejection did not reach CPU cache");clean(a);}
   Mixing_H_Release_GPU(nullptr);check(!live && !live_comms,"mixing resources leaked");
-  std::cout<<"PASS: 100 dual-context mixing lifecycles, all tiers, spin/empty layouts, "
+  std::cout<<"PASS: 100 dual-context mixing lifecycles, all tiers, spin/empty layouts, device admission, "
              "real allocation failures, callback routing, scratch reuse, weighted/permuted contractions, "
              "incremental Gram, inverse identities and exact-owner cleanup\n";
   return 0;

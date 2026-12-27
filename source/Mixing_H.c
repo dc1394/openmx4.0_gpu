@@ -74,7 +74,7 @@ struct OpenMXMixingHState {
   MixH_GpuShard shard[OPENMX_GPU_WORKERS_MAX];
   OpenMXGpuWorkers workers;
   double *host_ring, *host_weight;
-  size_t capacity_reserve;
+  size_t capacity_keep;      /* free bytes a device keeps beside the history */
   MixH_IncState inc;
 };
 typedef OpenMXMixingHState MixingHState;
@@ -2369,6 +2369,12 @@ static int MixH_Worker(void *opaque,int worker,int phase)
   MixingHState *state=w->state;
   MixH_GpuShard *s=state->shard+worker;
   if (w->mode==MIXH_ALLOCATE && phase==OPENMX_GPU_WORKER_PREPARE) {
+    /* The admission lock is held from here to the end of the allocation, so
+       the histories of the ranks before this one are part of this
+       measurement: the last rank leaves capacity_keep bytes free. */
+    size_t available=0,total=0;
+    if (OpenMX_GpuMemGetInfo(&available,&total)!=OPENMX_GPU_SUCCESS ||
+        available<s->bytes || available-s->bytes<state->capacity_keep) return 0;
     if (OpenMX_Resource_GpuMalloc(state->resources,(void**)&s->base,s->bytes)!=OPENMX_GPU_SUCCESS) {
       openmx_gpu_consume_oom();s->base=NULL;return 0;
     }
@@ -2409,7 +2415,10 @@ static size_t MixH_ShardCost(void *opaque,int worker,int count)
   if (!slots || npair>(SIZE_MAX/sizeof(double)-256)/4 ||
       L>(SIZE_MAX/sizeof(double)-npair*4-256)/(slots+2)) return SIZE_MAX;
   size_t bytes=((slots+2)*L+npair*4+256)*sizeof(double);
-  return bytes>SIZE_MAX-state->capacity_reserve ? SIZE_MAX : bytes+state->capacity_reserve;
+  /* The common planner already reserves 256 MiB. */
+  const size_t planned=(size_t)256*1024*1024;
+  const size_t keep=state->capacity_keep>planned ? state->capacity_keep-planned : 0;
+  return bytes>SIZE_MAX-keep ? SIZE_MAX : bytes+keep;
 }
 
 static int MixH_Distributed_Allocate(MixingHState *state, int forced_on,int myid)
@@ -2428,8 +2437,10 @@ static int MixH_Distributed_Allocate(MixingHState *state, int forced_on,int myid
     if (!s->bytes) s->bytes=512;
   }
   /* Allocation is serialized by physical GPU UUID, including ranks whose
-     CUDA ordinals refer to different device visibility lists. cudaMalloc
-     is the final admission check for simultaneously resident histories. */
+     CUDA ordinals refer to different device visibility lists.  The capacity
+     above is this rank's own history only; the worker measures again behind
+     the histories already allocated, which is the admission check for all
+     simultaneously resident ones. */
   MixH_Work work={0};work.state=state;work.mode=MIXH_ALLOCATE;
   if (local_ok) local_ok=openmx_gpu_workers_run(&state->workers,MixH_Worker,&work,"mixing-history-allocation");
   int fit=0;
@@ -2437,7 +2448,8 @@ static int MixH_Distributed_Allocate(MixingHState *state, int forced_on,int myid
   if (!fit) {
     MixH_Distributed_Free(state);
     if (myid==Host_ID && level_stdout>=2)
-      fprintf(stderr,"<Mixing_H> Persistent GPU history does not fit; trying host-backed local/remote GPU contractions.\n");
+      fprintf(stderr,"<Mixing_H> Persistent GPU history does not fit beside the %.3f GiB kept free for the other GPU phases; "
+              "trying host-backed local/remote GPU contractions.\n",(double)state->capacity_keep/(1024.0*1024.0*1024.0));
   }
   return fit;
 }
@@ -2500,8 +2512,8 @@ static void MixH_GramDevice(OpenMXSolverInvocation *scratch, MixingHState *state
   MixH_Work w={0};w.state=state;w.mode=MIXH_GRAM;w.dim=dim;w.npair=npair;w.pm=pm;w.pn=pn;w.pslot=pslot;
   const size_t count=(size_t)(npair?npair:1)*(size_t)state->workers.count;
   w.tri=OpenMX_Solver_OverwriteReal(scratch,"mixh-gram-workers",count);
-  memset(w.tri,0,count*sizeof(double));
   if (!w.tri) MixH_AbortWithMessage("Mixing_H: cannot allocate partial Gram matrices.");
+  memset(w.tri,0,count*sizeof(double));
   if (!openmx_gpu_workers_run(&state->workers,MixH_Worker,&w,"mixing-Gram"))
     MixH_AbortWithMessage("Mixing_H: a distributed Gram kernel failed.");
   for (int p=0;p<npair;p++) {
@@ -2515,8 +2527,8 @@ static void MixH_OptResidualDevice(OpenMXSolverInvocation *scratch, MixingHState
 {
   if (state->host_ring) {
     double *coeff=OpenMX_Solver_OverwriteReal(scratch,"mixh-residual-coeff",(size_t)state->gpu.nslot);
-    memset(coeff,0,(size_t)state->gpu.nslot*sizeof(double));
     if (!coeff) MixH_AbortWithMessage("Mixing_H: cannot allocate residual coefficients.");
+    memset(coeff,0,(size_t)state->gpu.nslot*sizeof(double));
     for (int i=0;i<dim;i++) coeff[pslot[i]]=cshift[i];
     OpenMXGpuVector job={0};job.n=job.ld=state->gpu.L;job.mode=1;
     job.columns=state->gpu.nslot;job.data=state->host_ring;job.coeff=coeff;job.output=state->gpu.h_r;
@@ -2597,8 +2609,16 @@ static int MixH_GpuPreflight(MixingHState *state, int MD_iter, int myid)
   size_t reserve=total_b/10;
   if (reserve<(size_t)1536*1024*1024) reserve=(size_t)1536*1024*1024;
   if (0<openmx_env_ulong_at(OPENMX_ENV_MIXH_GPU_RESERVE_MB,0)) reserve=openmx_env_mib_bytes_at(OPENMX_ENV_MIXH_GPU_RESERVE_MB,0);
-  /* The common planner already reserves 256 MiB. */
-  state->capacity_reserve=reserve>(size_t)256*1024*1024?reserve-(size_t)256*1024*1024:0;
+  {
+    /* The history stays on the device to the end of the SCF cycle.  Leave
+       the band solver what it uses at the concurrency it selected in this
+       step (only the k-point owners know): without it the solver would have
+       to reduce that concurrency, or find no room even for one k-point. */
+    const size_t plan=OpenMX_GpuPhaseNeed_Plan();
+    unsigned long long keep=(unsigned long long)(reserve<plan ? plan : reserve),level_keep=0ULL;
+    MPI_Allreduce(&keep,&level_keep,1,MPI_UNSIGNED_LONG_LONG,MPI_MAX,mpi_comm_level1);
+    state->capacity_keep=(size_t)level_keep;
+  }
 
   fit=MixH_Distributed_Allocate(state, forced_on,myid);
   if (!fit) fit=MixH_HostBacked_Allocate(state);

@@ -1075,7 +1075,8 @@ syevdx の計算量を抑えている。</p>
   ワークスペースの外で使う分は含めない。RTX 5080 での測定(n = 4672)では、同時に解くランクを 2 から 5 に
   増やしても速くならなかったためである。
   選んだ並列度で使う量(予約分を含む)は
-  <code>plan_band_col</code> / <code>plan_band_noncol</code> として別に登録する。</li>
+  <code>plan_band_col</code> / <code>plan_band_noncol</code> として別に登録し、RMM-DIISH 混合の常駐リングが
+  この分を空けて確保する(§7.12)。</li>
   <li><b>計画を外れた場合(CUDA 版のバンドソルバ):</b> 計画の外でメモリが取られ、FP64 固有値ソルバの
   ワークスペースを確保できなかったランクは、abort しない。自分の GEMMul8 ワークスペースと OpenACC の
   フリーリストを返し、他のランクのソルブが終わるのを最大 120 秒待つ。それでも確保できなければ、その k 点を
@@ -1768,13 +1769,17 @@ Force3/4B のステージングを「ホスト常駐ミラー方式」から「�
   <b>論理→物理スロットマップの回転(コピー 0 回)</b>、ホスト側の残差履歴もポインタ回転+
   「新残差をスロット 0 とフラット像に同時計算」で常に整合。重み付き Gram 三角全体を
   1 つの OpenACC カーネルで計算し、<b>MPI_Allreduce は 1 回</b>。メトリック・α 階段・nan 検査は
-  レガシーと同一。デバイス共有ランク群のアリーナ合計が空きに収まるときだけ発動。</li>
+  レガシーと同一。発動するのは、デバイスを共有する全ランクのアリーナが収まり、かつ予約分とバンドソルバの
+  現在のターン計画(<code>OpenMX_GpuPhaseNeed_Plan</code>、§5.5)の大きいほうが空いたまま残るときだけ。
+  同じ GPU のランクは 1 つずつ順に確保し、それぞれが確保済みのアリーナの分を含めて空きを測り直す。収まらなければ、
+  リングをホストメモリに置いて Gram 行列と最適残差だけを GPU で計算し、それもできなければ Tier B を使う。</li>
   <li><b>Tier B(増分 CPU、<code>Pulay_Mixing_H_Inc</code>):</b> Gram 行列を(原子, 軌道行)ブロックの
   メトリック非依存部分和に厳密分解し、ポインタ回転で旧エントリがビット単位で有効なままスライドすることを利用して、
   継続反復では<b>新しい 1 行だけ</b>を O(dim·L) で計算(レガシーは O(dim²·L))。デバイスメモリ不要。</li>
   <li>制御: <code>OPENMX_MIXH_GPU</code>(未設定=自動、0=レガシー、1=Tier A 強制、2=Tier B 強制)、
   <code>OPENMX_MIXH_GPU_RESERVE_MB</code>、<code>OPENMX_MIXH_GPU_VERBOSE</code>。
-  不適合時は 1 回だけ「using the incremental CPU Pulay mixing instead」と通知。
+  常駐リングが収まらないときは 1 回だけ「Persistent GPU history does not fit beside the … GiB kept free for
+  the other GPU phases」と通知。
   preflight は<b>意図的に <code>acc_clear_freelists()</code> を呼ばない</b>(§6.3)。</li>
   <li>実測: Fe fcc 5×5×5・100 反復で Mixing_DM 504.6 s → 47.3 s(10.7 倍)、フル実行の総 wall −25%。
   収束 Utot は全表示桁で一致。</li>
@@ -2320,7 +2325,7 @@ input_int("scf.Gpu.Num", &amp;SCF_Gpu_Num, 30);</code></pre>
 <tr><td colspan="3" style="background:#f0f4fa;"><b>電荷/DM 混合(Mixing_H.c ほか)</b></td></tr>
 <tr><td><code>OPENMX_MIX_FAST</code></td><td>1</td><td>RMM-DIIS/DIISK/DIISV/GR-Pulay/Kerker の CPU 高速パス(0 でレガシー)</td></tr>
 <tr><td><code>OPENMX_MIXH_GPU</code></td><td>auto</td><td>RMM-DIISH の層選択: 未設定=自動、0=レガシー、1=GPU 層強制、2=増分 CPU 層強制</td></tr>
-<tr><td><code>OPENMX_MIXH_GPU_RESERVE_MB</code> / <code>_VERBOSE</code></td><td>max(総/10,1536) / 0</td><td>GPU 層の予約量 / 選択結果の表示</td></tr>
+<tr><td><code>OPENMX_MIXH_GPU_RESERVE_MB</code> / <code>_VERBOSE</code></td><td>max(総/10,1536) / 0</td><td>GPU 層の常駐リングが最低限空けておくデバイスメモリ(MiB)。バンドソルバの現在のターン計画の分も空ける / 選択結果の表示</td></tr>
 <tr><td colspan="3" style="background:#f0f4fa;"><b>gpusolver2(ELPA-GPU / COSMA)</b></td></tr>
 <tr><td><code>OPENMX_GS2_ELPA_SOLVER</code></td><td>2</td><td>gpusolver2 の ELPA ソルバ選択。1 で 1stage、それ以外は 2stage(既定)</td></tr>
 <tr><td><code>OPENMX_GS2_FP32_PROBE</code></td><td>0</td><td>計測用プローブ。<b>1</b> で gpusolver2 の ELPA 倍精度解法を全固有対の単精度解法に置き換え、<code>OPENMX_GS2_PROFILE</code> の <code>op=elpa32</code> として計時する（補正付き解法の FP32 基底の見積もり用）。その実行の結果は単精度の精度しかない（警告を表示）。</td></tr>
