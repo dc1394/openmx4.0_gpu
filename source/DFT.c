@@ -1055,9 +1055,14 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
 	My_SucceedReadingDMfile = RestartFileDFT("read",MD_iter,&energies->band,H,CntH,&etime, electronic,core);
 
-        /* Calling RestartFileDFT overwrites HNL.
-        Thus, we call Set_Nonlocal again, since HNL depends on basis functions. */
-        if (core_hole_state_flag==1) step[OPENMX_TIME_NONLOCAL] = Set_Nonlocal(memory_log, atomic, reciprocal, HNL,DS_NL, electronic);
+        /* Calling RestartFileDFT overwrites iHNL.
+        Thus, we call Set_Nonlocal again, since HNL depends on basis functions.
+        Set_Nonlocal leaves only the spin-orbit term in iHNL, so that the
+        imaginary part of the core hole penalty has to be added again. */
+        if (core_hole_state_flag==1){
+          step[OPENMX_TIME_NONLOCAL] = Set_Nonlocal(memory_log, atomic, reciprocal, HNL,DS_NL, electronic);
+          step[OPENMX_TIME_NONLOCAL] += Set_CoreHoleMatrix(HCH, electronic);
+        }
         if (xmcd_calc==1) step[OPENMX_TIME_NONLOCAL] += Set_XMCD_penalty(0,pre_spin_moment,SCF_iter, electronic); // S. An
 
         step[OPENMX_TIME_RESTART] += etime;
@@ -1131,11 +1136,14 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 	  abrupt change of NormRD at the second SCF step.
 	  Also, if (Correct_Position_flag), then the reconstruction has to be done
 	  regardless of the above reason.
+	  A core hole calculation has already set iHNL again for the present basis
+	  and penalty. The restart files may have been written without the hole, so
+	  the real part is reconstructed with spin-orbit coupling as well.
 	*/
 
         if (Correct_Position_flag || Use_of_Collinear_Restart==1 ||
-              (SO_switch==0 && Hub_U_switch==0 && Constraint_NCS_switch==0
-               && Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0) /* non-spin-orbit coupling and non-LDA+U */
+              ((SO_switch==0 || core_hole_state_flag==1) && Hub_U_switch==0 && Constraint_NCS_switch==0
+               && Zeeman_NCS_switch==0 && Zeeman_NCO_switch==0) /* non-LDA+U, and non-spin-orbit coupling or core hole */
 	    ){
 
           step[OPENMX_TIME_HAMILTONIAN] += Set_Hamiltonian(memory_log, hamiltonian_state, OpenMX_Grid_Workspace(core), mixing_v, atomic, vna, "nostdout",
