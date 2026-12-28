@@ -9,6 +9,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -108,8 +109,7 @@ void Population_Analysis_Wannier2(char *argv[], const OpenMXElectronicViews *ele
 	  if (i!=n){
 	    printf("\n**** Error message in Population_Analysis_Wannier ****\n");
 	    printf("!! Format error in occupied.electrons !!\n");
-	    MPI_Finalize();
-	    exit(0); 
+	    openmx_fatal_exit();
 	  }
 	  for (l=0; l<n; l++){
 	    fscanf(fp,"%lf",&OcpN[n][l]);
@@ -120,8 +120,7 @@ void Population_Analysis_Wannier2(char *argv[], const OpenMXElectronicViews *ele
 	  /* format error */
 	  printf("\n**** Error message in Population_Analysis_Wannier ****\n");
 	  printf("!! Format error for occupied.electrons !!\n");
-	  MPI_Finalize();
-	  exit(0); 
+	  openmx_fatal_exit();
 	}
       }
     }
@@ -135,8 +134,7 @@ void Population_Analysis_Wannier2(char *argv[], const OpenMXElectronicViews *ele
 	  if (i!=n){
 	    printf("\n**** Error message in Population_Analysis_Wannier ****\n");
 	    printf("!! Format error in occupied.electrons !!\n");
-	    MPI_Finalize();
-	    exit(0); 
+	    openmx_fatal_exit();
 	  }
 
 	  for (l=0; l<n; l++){
@@ -148,8 +146,7 @@ void Population_Analysis_Wannier2(char *argv[], const OpenMXElectronicViews *ele
 	  /* format error */
 	  printf("\n**** Error message in Population_Analysis_Wannier ****\n");
 	  printf("!! Format error for occupied.electrons !!\n");
-	  MPI_Finalize();
-	  exit(0); 
+	  openmx_fatal_exit();
 	}
       }
     }
@@ -243,8 +240,7 @@ void Population_Analysis_Wannier2(char *argv[], const OpenMXElectronicViews *ele
       if (Spe_Num_CBasis[spe][l]<Num_L_channels[spe][l]){
 	printf("\n**** Error message in Population_Analysis_Wannier ****\n");
 	printf("  Spe_Num_CBasis[spe][l] is smaller than Num_L_channels[spe][l].\n");
-        MPI_Finalize();
-        exit(0); 
+        openmx_fatal_exit();
       }
 
       j = 0;
@@ -277,8 +273,7 @@ void Population_Analysis_Wannier2(char *argv[], const OpenMXElectronicViews *ele
       if (Spe_Num_CBasis[spe][l]<Num_L_channels[spe][l]){
 	printf("\n**** Error message in Population_Analysis_Wannier ****\n");
 	printf("  Spe_Num_CBasis[spe][l] is smaller than Num_L_channels[spe][l].\n");
-        MPI_Finalize();
-        exit(0); 
+        openmx_fatal_exit();
       }
 
       for (mul=0; mul<Num_L_channels[spe][l]; mul++){

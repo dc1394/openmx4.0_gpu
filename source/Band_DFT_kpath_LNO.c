@@ -16,6 +16,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -64,8 +65,7 @@ void Band_DFT_kpath_LNO(OpenMXMemoryLog *memory_log, const OpenMXChemicalPotenti
   else if (SpinP_switch==3){
 
     printf("The calculation of band dispersion with LNOs is not supported.\n");
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
 
     /*
     Band_DFT_kpath_NonCol(nkpath, n_perk, kpath, kname, SpinP_switch, nh, ImNL, CntOLP);

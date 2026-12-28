@@ -72,6 +72,8 @@ typedef struct {
      current input controls the interval for subsequent method switches. */
   OpenMXIoGeometryState optimizer;
   int geometry_restart_loaded;
+  int geometry_steps;    /* accepted optimizer history, independent of MD.Current.Iter */
+  int cell_optimizer;    /* RFC variant for validating a lattice restart */
 
   double time_step_fs;
   int previous_steps;

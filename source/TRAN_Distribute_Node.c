@@ -11,6 +11,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 
@@ -84,7 +85,7 @@ void TRAN_Distribute_Node_Idx( int Start,
   for (ID=0;ID<numprocs;ID++) {
     if (eachiwmax < end[ID]-start[ID]+1 ) {
       printf("error in TRAN_Distribute_Node_Idx\n");
-      exit(0);
+      openmx_fatal_exit();
     }
     for (i=0;i<eachiwmax; i++) Idxlist[ID][i]=-1; /* initialize */
 

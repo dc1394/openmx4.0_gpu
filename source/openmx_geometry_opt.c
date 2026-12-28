@@ -324,6 +324,8 @@ int OpenMX_Geometry_Solve_DIIS(OpenMXGeometryOpt *g, int count, double *matrix, 
   /* Use the BLAS-2 solve for this small, single-RHS system. The DSYTRS2
      route in NVHPC's LAPACK can overrun its workspace at a 2x2 pivot. */
   F77_NAME(dsysv,DSYSV)(&triangle,&n,&nrhs,matrix,&n,pivots,weights,&n,&work,&lwork,&info);
+  if (!info)
+    for (int i=0;i<n;++i) if (!isfinite(weights[i])) return n+1;
   return info;
 }
 

@@ -11,6 +11,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <math.h>
@@ -2277,8 +2278,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     else {
       printf("unknown scf.Mixing.Type\n");fflush(stdout);
-      MPI_Finalize();
-      exit(0);
+      openmx_fatal_exit();
     }
 
     /*****************************************************
@@ -3986,8 +3986,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       printf("The calculation was terminated due to the illegal SCF calculation.\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /* check Utot */
@@ -4001,8 +4000,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       printf("The calculation was terminated due to the illegal SCF calculation.\n");
     }
 
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /* show a message about the SCF convergence */

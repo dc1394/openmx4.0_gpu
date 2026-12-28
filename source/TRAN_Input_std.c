@@ -363,6 +363,10 @@ int TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
 
   input_int("NEGF.Num.Poles", &tran_num_poles,150);
 
+  if (tran_surfgreen_iteration_max<=1 || !(tran_surfgreen_eps>0) || !isfinite(tran_surfgreen_eps)) {
+    if (myid==Host_ID) fprintf(stderr,"Invalid NEGF.Surfgreen.iterationmax or NEGF.Surfgreen.convergeeps.\n");
+    return 0;
+  }
   if (input_errorCount() ||
       (TRAN_integration==0 && (tran_num_poles<=0 || tran_num_poles>INT_MAX/2)) ||
       (TRAN_integration==1 && fabs(tran_biasvoltage_e[1])>1.0e-8)) {

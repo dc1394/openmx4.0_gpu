@@ -134,7 +134,7 @@ void TRAN_Calc_SurfGreen_Normal(
 {
   int i,j,iter;
   dcomplex a,b;
-  double rms2,val;
+  double rms2=INFINITY,val;
   dcomplex cval;
 
   dcomplex *es0, *e00, *alp, *bet ;
@@ -271,6 +271,7 @@ void TRAN_Calc_SurfGreen_Normal(
 	cval.r = gt_ref(i,j).r - gr00_ref(i,j).r; 
 	cval.i = gt_ref(i,j).i - gr00_ref(i,j).i;
 	val = cval.r*cval.r + cval.i*cval.i;
+        if (!isfinite(val)) { rms2=INFINITY; goto last; }
 	if ( rms2 <  val ) { rms2 = val ; }
       }
     }
@@ -306,9 +307,11 @@ void TRAN_Calc_SurfGreen_Normal(
 
 
  last:
-  if (iter>=iteration_max) {
-    printf("ERROR: TRAN_Calc_SurfGreen: iter=%d itermax=%d, rms2=%le, eps=%le\n",
-            iter, iteration_max, rms2, eps);
+  if (iter>=iteration_max || !isfinite(rms2)) {
+    fprintf(stderr,"%s: surface Green function failed at E=(%.16g,%+.16g), iteration limit %d, residual %.6g, tolerance %.6g.\n",
+            __func__,w.r,w.i,iteration_max,rms2,eps);
+    MPI_Abort(MPI_COMM_WORLD,EXIT_FAILURE);
+    abort();
   }
 
   for (i=1;i<=n;i++) {
@@ -366,7 +369,7 @@ void TRAN_Calc_SurfGreen_Multiple_Inverse(
 {
   int i,j,iter;
   dcomplex a,b;
-  double rms2,val;
+  double rms2=INFINITY,val;
   dcomplex cval;
 
   dcomplex *g0;
@@ -461,6 +464,7 @@ void TRAN_Calc_SurfGreen_Multiple_Inverse(
 	cval.r = tmpv2_ref(i,j).r - g0_ref(i,j).r; 
 	cval.i = tmpv2_ref(i,j).i - g0_ref(i,j).i;
 	val = cval.r*cval.r + cval.i*cval.i;
+        if (!isfinite(val)) { rms2=INFINITY; goto last; }
 	if ( rms2 <  val ) { rms2 = val ; }
       }
     }
@@ -498,11 +502,11 @@ void TRAN_Calc_SurfGreen_Multiple_Inverse(
 
 
  last:
-  if (iter>=iteration_max) {
-    /*
-    printf("ERROR: TRAN_Calc_SurfGreen: iter=%d itermax=%d, rms2=%le, eps=%le\n",
-            iter, iteration_max, rms2, eps);
-    */
+  if (iter>=iteration_max || !isfinite(rms2)) {
+    fprintf(stderr,"%s: surface Green function failed at E=(%.16g,%+.16g), iteration limit %d, residual %.6g, tolerance %.6g.\n",
+            __func__,w.r,w.i,iteration_max,rms2,eps);
+    MPI_Abort(MPI_COMM_WORLD,EXIT_FAILURE);
+    abort();
   }
 
   for (i=1;i<=n;i++) {
@@ -599,7 +603,7 @@ void TRAN_Calc_SurfGreen_transfer(
 {
   int i,j,iter;
   dcomplex a,b,cval;
-  double rms2,val;
+  double rms2=INFINITY,val;
 
   dcomplex *gr00, *H10, *H01; 
   dcomplex *t_i,     *bar_t_i,     *bar_T_i,      *T_i; 
@@ -734,6 +738,7 @@ void TRAN_Calc_SurfGreen_transfer(
 	cval.r = T_i_ref(i,j).r- T_i_old_ref(i,j).r;
 	cval.i = T_i_ref(i,j).i- T_i_old_ref(i,j).i;
 	val = cval.r*cval.r+ cval.i*cval.i;
+        if (!isfinite(val)) { rms2=INFINITY; goto last; }
 	rms2 =  (rms2> val)? rms2: val;
       }
     }
@@ -757,9 +762,11 @@ void TRAN_Calc_SurfGreen_transfer(
  last:
  /*  printf("iter=%d rms=%lf\n",iter,rms2);   */
 
-  if (iter>=iteration_max) {
-    printf("ERROR: TRAN_Calc_SurfGreen_trans: iter=%d itermax=%d, rms=%le, eps=%le\n",
-            iter, iteration_max, rms2, eps);
+  if (iter>=iteration_max || !isfinite(rms2)) {
+    fprintf(stderr,"%s: surface Green function failed at E=(%.16g,%+.16g), iteration limit %d, residual %.6g, tolerance %.6g.\n",
+            __func__,w.r,w.i,iteration_max,rms2,eps);
+    MPI_Abort(MPI_COMM_WORLD,EXIT_FAILURE);
+    abort();
   }
 
 

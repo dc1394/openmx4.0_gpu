@@ -11,6 +11,7 @@ xx/Xxx/2015  Released by M. Kawamura
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <unistd.h>
@@ -190,7 +191,7 @@ void TRAN_Output_ChannelLCAO(
 
   if ((fp_EV = fopen(fname, "w")) == NULL) {
     printf("\ncannot open file to write EigenTransmisson \n"); fflush(stdout);
-    exit(0);
+    openmx_fatal_exit();
   } /* if ((fp_EV = fopen(fname, "w")) == NULL) */
 
   fprintf(fp_EV, "#\n");
@@ -220,7 +221,7 @@ void TRAN_Output_ChannelLCAO(
 
   if ((fp_EV = fopen(fname, "w")) == NULL) {
     printf("\ncannot open file to write EigenChannel(LCAO) \n"); fflush(stdout);
-    exit(0);
+    openmx_fatal_exit();
   } /* if ((fp_EV = fopen(fname, "w")) == NULL) */
 
   fprintf(fp_EV, "\n");

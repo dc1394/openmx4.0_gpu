@@ -16,6 +16,7 @@
 /* revised by Y. Xiao for Noncollinear NEGF calculations */
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include "openmx_common.h"
@@ -686,11 +687,11 @@ double Interpolated_Func(double R, double *xg, double *v, int N)
 
   if (R<xg[0]){
     printf("Error #1 in Interpolated_Func\n");
-    exit(0);
+    openmx_fatal_exit();
   }
   else if (xg[N-1]<R){
     printf("Error #2 in Interpolated_Func\n");
-    exit(0);
+    openmx_fatal_exit();
   }
   else{
 

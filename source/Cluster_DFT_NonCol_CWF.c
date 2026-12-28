@@ -19,6 +19,7 @@
 ***********************************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -313,8 +314,7 @@ double Cluster_DFT_NonCol_CWF(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids
 	printf("Could not find any state to be included.\n"); 
 	printf("Parameters for CWF disentangling must be improper.\n"); 
       }
-      MPI_Finalize();
-      exit(0);    
+      openmx_fatal_exit();
     }
 
     if (Num_KS_states_CWF<TNum_CWFs){
@@ -322,8 +322,7 @@ double Cluster_DFT_NonCol_CWF(OpenMXMemoryLog *memory_log, OpenMXCWFGrids *grids
 	printf("(MaxN-MinN+1) should be larger than TNum_CWFs.\n"); 
 	printf("Parameters for CWF disentangling must be improper.\n"); 
       }
-      MPI_Finalize();
-      exit(0);    
+      openmx_fatal_exit();
     }
   }
 

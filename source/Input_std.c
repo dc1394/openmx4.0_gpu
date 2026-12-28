@@ -637,6 +637,7 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   {
     char message[160];
     dynamics->converged=0;
+    dynamics->cell_optimizer=MD_switch==18 ? cellopt_switch : 0;
     if (!openmx_io_read_optimization(input_keyword_files(),0,&dynamics->optimization,
                                      message,sizeof(message))) {
       if (myid==Host_ID) fprintf(stderr,"%serrors in the inputfile\n",message);
@@ -1561,31 +1562,35 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
                      &coordinates_unit,3,s_vec,i_vec);
 
     {
-      /* the io package reads the block into records; the items each line
-         converted are applied like the original sscanf did (a short line
-         leaves the remaining values as they were), then the original
-         per-atom processing follows */
+      /* Validate mandatory fields before applying the parsed records. */
       OpenMXAtomDefinition *atoms = (OpenMXAtomDefinition*)malloc(sizeof(OpenMXAtomDefinition)*(atomnum+1));
       char message[200];
+      if (!atoms) goto input_failed;
       int status = openmx_io_read_atom_definitions(input_keyword_files(), atomnum, SpinP_switch==3,
                                                    atoms, message, sizeof(message));
-      if (status<0){
-        /* format error */
-        printf("%s", message);
-        po++;
+      if (status<=0) {
+        if (myid==Host_ID) fprintf(stderr,"Missing or invalid Atoms.SpeciesAndCoordinates. %s\n",
+                                    status<0 ? message : "");
+        free(atoms);
+        goto input_failed;
       }
 
-      for (i=1; 0<status && i<=atomnum; i++){
+      for (i=1; i<=atomnum; i++){
         const OpenMXAtomDefinition *atom = &atoms[i-1];
         const int fields = atom->fields;
-
-        if (1<=fields) j = atom->index;
-        if (2<=fields) strcpy(Species, atom->species);
-        if (3<=fields) Gxyz[i][1] = atom->position[0];
-        if (4<=fields) Gxyz[i][2] = atom->position[1];
-        if (5<=fields) Gxyz[i][3] = atom->position[2];
-        if (6<=fields) InitN_USpin[i] = atom->spin[0];
-        if (7<=fields) InitN_DSpin[i] = atom->spin[1];
+        const int required = Hub_U_switch==1 ? (SpinP_switch==3 ? 13 : 8) : 7;
+        if (fields<required || atom->index!=i ||
+            !isfinite(atom->position[0]) || !isfinite(atom->position[1]) ||
+            !isfinite(atom->position[2]) || !isfinite(atom->spin[0]) || !isfinite(atom->spin[1])) {
+          if (myid==Host_ID) fprintf(stderr,"Invalid Atoms.SpeciesAndCoordinates row %d (need %d fields).\n",i,required);
+          free(atoms);
+          goto input_failed;
+        }
+        j=atom->index;
+        strcpy(Species,atom->species);
+        for (k=0; k<3; ++k) Gxyz[i][k+1]=atom->position[k];
+        InitN_USpin[i]=atom->spin[0];
+        InitN_DSpin[i]=atom->spin[1];
 
 	/* spin non-collinear */ 
 	if (SpinP_switch==3){
@@ -1667,13 +1672,9 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
 	}
 
         WhatSpecies[i] = Species2int(Species);
-        if (WhatSpecies[i]<0) goto input_failed;
-
-        if (Hub_U_switch==1 && (OrbPol_flag[i]=OrbPol2int(OrbPol))<0) goto input_failed;
- 
-        if (i!=j){
-          printf("Format error of the sequential number %i in <Atoms.SpeciesAndCoordinates\n",j);
-          po++;
+        if (WhatSpecies[i]<0 || (Hub_U_switch==1 && (OrbPol_flag[i]=OrbPol2int(OrbPol))<0)) {
+          free(atoms);
+          goto input_failed;
         }
 
         if (2<=level_stdout){
@@ -1989,6 +1990,13 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   if (CWF_WindowF_switch==0){
     r_vec[0]=-1000.0; r_vec[1]=-100.0; r_vec[2] = 0.0; r_vec[3] = 3.0;
     input_doublev("CWF.disentangling.Erange",4,CWF_disentangling_Erange,r_vec);
+    for (i=0; i<4; ++i) {
+      if (!isfinite(CWF_disentangling_Erange[i]) ||
+          (i && CWF_disentangling_Erange[i]<CWF_disentangling_Erange[i-1])) {
+        if (myid==Host_ID) fprintf(stderr,"CWF.disentangling.Erange requires four ordered finite edges.\n");
+        goto input_failed;
+      }
+    }
     /* change the unit from eV to Hartree */
     CWF_disentangling_Erange[0]= CWF_disentangling_Erange[0]/eV2Hartree;
     CWF_disentangling_Erange[1]= CWF_disentangling_Erange[1]/eV2Hartree;
@@ -2255,59 +2263,31 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     goto input_failed;
   } 
 
-  /* AO or HO case */
-
-  if ( (CWF_Calc==1 && CWF_fileout_flag==1) && (CWF_Guiding_Orbital==1 || CWF_Guiding_Orbital==2) ){
-
-    CWF_file_Atoms = (int*)malloc(sizeof(int)*CWF_fileout_Num); 
-
-    if ( (fp=input_find("<CWF.fileout.cube")) != NULL ) {    
-
-      for (i=0; i<CWF_fileout_Num; i++){
-
-	fscanf(fp,"%d", &CWF_file_Atoms[i]);
-
-	if ( CWF_file_Atoms[i]<1 || atomnum<CWF_file_Atoms[i] ){
-	  printf("Format error for CWF.fileout.cube\n");
-	  goto input_failed;
-	}   
-      }    
-
-      if (! input_last("CWF.fileout.cube>") ) {
-	/* format error */
-	printf("Format error for CWF.fileout.cube\n");
-	goto input_failed;
-      }
+  if (CWF_fileout_flag==1) {
+    const int mo = CWF_Guiding_Orbital==3;
+    const int limit = mo ? Num_CWF_Grouped_Atoms : atomnum;
+    fp=input_find("<CWF.fileout.cube");
+    if (!fp || CWF_fileout_Num<=0 || CWF_fileout_Num>limit) {
+      if (myid==Host_ID) fprintf(stderr,"CWF.fileout.flag requires CWF.fileout.Num in 1..%d and a CWF.fileout.cube block.\n",limit);
+      goto input_failed;
     }
-  }
-
-  /* MO case */
-
-  if ( (CWF_Calc==1 && CWF_fileout_flag==1) && (CWF_Guiding_Orbital==3) ){
-
-    CWF_file_MOs = (int*)malloc(sizeof(int)*CWF_fileout_Num); 
-
-    if ( (fp=input_find("<CWF.fileout.cube")) != NULL ) {    
-
-      for (i=0; i<CWF_fileout_Num; i++){
-
-	fscanf(fp,"%d", &CWF_file_MOs[i]);
-
-	if ( CWF_file_MOs[i]<1 || Num_CWF_Grouped_Atoms<CWF_file_MOs[i] ){
-	  printf("Format error for CWF.fileout.cube\n");
-	  goto input_failed;
-	}
-        else{
-          CWF_file_MOs[i]--;
-	}
-      }    
-
-      if (! input_last("CWF.fileout.cube>") ) {
-	/* format error */
-	printf("Format error for CWF.fileout.cube\n");
-	goto input_failed;
+    int *indices = (int*)malloc(sizeof(*indices)*(size_t)CWF_fileout_Num);
+    if (!indices) goto input_failed;
+    for (i=0; i<CWF_fileout_Num; ++i) {
+      int index;
+      if (fscanf(fp,"%d",&index)!=1 || index<1 || index>limit) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid CWF.fileout.cube index %d.\n",i+1);
+        free(indices);
+        goto input_failed;
       }
+      indices[i]=mo ? index-1 : index;
     }
+    if (!input_last("CWF.fileout.cube>")) {
+      free(indices);
+      goto input_failed;
+    }
+    if (mo) CWF_file_MOs=indices;
+    else CWF_file_Atoms=indices;
   }
 
   /* energy decomposition by CWFs */
@@ -3352,12 +3332,17 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
 
   if ( (fp=input_find("<orderN.FNAN+SNAN")) != NULL ) {
 
+    /* Allocate_Arrays only creates the lists for order-N solvers. */
+    if (!(Solver==1 || Solver==5 || Solver==6 || Solver==8 || Solver==11) ||
+        !orderN_FNAN || !orderN_SNAN) {
+      if (myid==Host_ID) fprintf(stderr,"orderN.FNAN+SNAN is not available for this solver.\n");
+      goto input_failed;
+    }
     orderN_FNAN_SNAN_flag = 1;
 
     for (i=1; i<=atomnum; i++){
-      fscanf(fp,"%i %i %i",&j,&orderN_FNAN[i],&orderN_SNAN[i]);
-
-      if (i!=j) {
+      if (fscanf(fp,"%i %i %i",&j,&orderN_FNAN[i],&orderN_SNAN[i])!=3 ||
+          i!=j || orderN_FNAN[i]<0 || orderN_SNAN[i]<0) {
         if (myid==Host_ID){
           printf("Format error for orderN.FNAN+SNAN\n");
 	}

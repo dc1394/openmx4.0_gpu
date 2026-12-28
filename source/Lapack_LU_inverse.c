@@ -4,6 +4,7 @@
 #include "openmx_gpu_runtime.h"
 #include "openmx_gpu_solver.h"
 #include <math.h>
+#include <limits.h>
 #include <mpi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -95,10 +96,14 @@ static dcomplex MyRCdiv(double x, dcomplex a);
 int Lapack_LU_Zinverse(int n, dcomplex *A)
 {
 
-  LU_Zinverse_Kino(n,A);
-  /* LU_Zinverse_GPU(n, A, handle); */ /* requires cublasHandle_t */
-
-  return 0;
+  /* All callers consume the inverse immediately, including ranks in
+     independent energy loops. Never return an LU factorization as G. */
+  const int status=LU_Zinverse_Kino(n,A);
+  if (status) {
+    MPI_Abort(MPI_COMM_WORLD,EXIT_FAILURE);
+    abort();
+  }
+  return status;
 }
   
 
@@ -133,43 +138,34 @@ int LU_Zinverse_Kino(int n, dcomplex *A)
 
     /* L*U factorization */
 
+    if (n<=0 || n>INT_MAX/4 || !A) return 1;
     ipiv = (int*) malloc(sizeof(int)*n);
+    if (!ipiv) return 1;
 
     F77_NAME(zgetrf,ZGETRF)(&n,&n,A,&n,ipiv,&info);
 
     if ( info !=0 ) {
-      printf("zgetrf failed, info=%i, %s\n",info,thisprogram);
-      return 1;
+      fprintf(stderr,"zgetrf failed, info=%i, %s\n",info,thisprogram);
+      free(ipiv);
+      return info;
     }
-
-    /* inverse L*U factorization */
-
-    if (0){
-
-      work = (dcomplex*)malloc(sizeof(dcomplex)*n);
-      lwork=-1;
-      F77_NAME(zgetri,ZGETRI)(&n,A,&n,ipiv,work,&lwork,&info); /* query size of lwork */
-
-      if ( info==0 ) {
-	lwork=(int)work[0].r;
-	free(work);
-	work = (dcomplex*)malloc(sizeof(dcomplex)*(lwork));
+    lwork = 4*n;
+    work = (dcomplex*)malloc(sizeof(dcomplex)*lwork);
+    if (!work) { free(ipiv); return 1; }
+    F77_NAME(zgetri,ZGETRI)(&n,A,&n,ipiv,work,&lwork,&info);
+    if (info) {
+      fprintf(stderr,"zgetri failed, info=%i, %s\n",info,thisprogram);
+      free(work);
+      free(ipiv);
+      return info;
+    }
+    for (size_t k=0;k<(size_t)n*n;++k) {
+      if (!isfinite(A[k].r) || !isfinite(A[k].i)) {
+        fprintf(stderr,"%s: non-finite complex inverse.\n",thisprogram);
+        free(work);
+        free(ipiv);
+        return 1;
       }
-      else {
-	lwork = n;
-      }
-
-    }
-    else {
-      lwork = 4*n;
-      work = (dcomplex*)malloc(sizeof(dcomplex)*lwork);
-    }
-
-    F77_NAME(zgetri,ZGETRI)(&n, A, &n, ipiv, work, &lwork, &info);
-
-    if ( info !=0 ) {
-      printf("zgetrf failed, info=%i, %s\n",info,thisprogram);
-      return 1;
     }
 
     free(work); free(ipiv);
@@ -182,11 +178,11 @@ int LU_Zinverse_Kino(int n, dcomplex *A)
       for (i=0; i<n; i++) {
 	if (i==j && ( fabs(C_ref(i,j).r-1.0) > eps ||  fabs(C_ref(i,j).i) > eps )) {
 	  printf("error in %d %d C=%le %le\n",i,j,C_ref(i,j).r,C_ref(i,j).i);
-	  exit(0);
+	  exit(EXIT_FAILURE);
 	}
 	if (i!=j && ( fabs(C_ref(i,j).r) > eps ||  fabs(C_ref(i,j).i) > eps ) ) {
 	  printf("error in %d %d C=%le %le\n",i,j,C_ref(i,j).r,C_ref(i,j).i);
-	  exit(0);
+	  exit(EXIT_FAILURE);
 	}
       }
     }
@@ -489,11 +485,11 @@ int LU_Zinverse_GPU(int n, dcomplex* A, OpenMXBlasHandle handle)
         for (i = 0; i < n; i++) {
             if (i == j && (fabs(C_ref(i, j).r - 1.0) > eps || fabs(C_ref(i, j).i) > eps)) {
                 printf("error in %d %d C=%le %le\n", i, j, C_ref(i, j).r, C_ref(i, j).i);
-                exit(0);
+                exit(EXIT_FAILURE);
             }
             if (i != j && (fabs(C_ref(i, j).r) > eps || fabs(C_ref(i, j).i) > eps)) {
                 printf("error in %d %d C=%le %le\n", i, j, C_ref(i, j).r, C_ref(i, j).i);
-                exit(0);
+                exit(EXIT_FAILURE);
             }
         }
     }

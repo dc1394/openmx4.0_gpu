@@ -502,7 +502,7 @@ double weight_CWF2( double e,
                     double out0, 
                     double out1) 
 {
-  double c0,c1,c2,c3,c4,w,x,y;
+  double c0,c1,c2,c3,c4,w=0.0,x,y;
 
   c0 = 1.0;
   c1 = 0.0;
@@ -555,7 +555,7 @@ void asbessel(int n, double x, double sbe[2])
 
   if (6<n){
     printf("n=%2d is not supported in asbessel.",n);
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
   switch(n){
@@ -647,7 +647,7 @@ void ComplexSH(int l, int m, double theta, double phi,
 {
   if (!openmx_basis_detail_integral_harmonic(l,m,theta,phi,SH,dSHt,dSHp)) {
     printf("Invalid arguments in routine Associated_Legendre\n");
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 }
 
@@ -658,7 +658,7 @@ void Associated_Legendre(int l, int m, double x, double ALeg[2])
 {
   if (!openmx_basis_detail_associated_legendre(l,m,x,ALeg)) {
     printf("Invalid arguments in routine Associated_Legendre\n");
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 }
 
@@ -671,7 +671,7 @@ dcomplex Im_pow(int fu, int Ls)
 
   if (fu!=1 && fu!=-1){
     printf("Invalid arguments in Im_pow\n");
-    exit(0);
+    exit(EXIT_FAILURE);
   } 
   else{
     

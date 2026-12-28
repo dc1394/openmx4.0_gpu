@@ -12,6 +12,7 @@
 
 #include "openmx_gpu_runtime.h"
 #include "mpi.h"
+#include "openmx_failure.h"
 #include "openmx_common.h"
 #include "openmx_env.h"
 #include "openmx_solver_workspace.h"
@@ -6081,8 +6082,7 @@ void Calc_XANES_NonCol(ClusterNonColState *state, const OpenMXAtomicViews *atomi
 
   else{
     if (myid==Host_ID) printf("Could not find the xanes.gs.file: %s\n",operate);
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /****************************************************

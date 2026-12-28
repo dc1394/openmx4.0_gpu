@@ -2164,10 +2164,16 @@ double DIIS_BFGS(NebStepHistory *steps, int iter, double ***neb_atom_coordinates
 
     F77_NAME(dsysv,DSYSV)( JOBB, &N, &i, A, &LDA,  ipiv, B, &LDA, work, &LWORK, &info);
 
+    if (!info)
+      for (int k=0;k<N;++k) if (!isfinite(B[k])) { info=N+1; break; }
     if (info!=0) {
-      printf(" ERROR in dsysv_, info=%d\n",info);
-      steps->converged = 1;
-      goto Last_Step;
+      fprintf(stderr,"NEB DIIS solve failed (dsysv info=%d).\n",info);
+      free(work);
+      free(ipiv);
+      free(A);
+      free(B);
+      MPI_Abort(MPI_COMM_WORLD,EXIT_FAILURE);
+      abort();
     }
 
     /*
@@ -2195,7 +2201,6 @@ double DIIS_BFGS(NebStepHistory *steps, int iter, double ***neb_atom_coordinates
       }
     }      
 
-    Last_Step:
 
     /* freeing of arrays */
 

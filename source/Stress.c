@@ -50,7 +50,7 @@ static void dHVNA(const OpenMXVnaMatrixViews *vna, int where_flag, int Mc_AN, in
 		  const OpenMXSolverRealTensor *Hx,const OpenMXSolverRealTensor *Hy,
            const OpenMXSolverRealTensor *Hz,const OpenMXSolverRealTensor *H_sts);
 
-static void dHNL(const OpenMXAtomicViews *atomic, int where_flag,
+static void dHNL(const OpenMXAtomicViews *atomic, double pair_weight, int where_flag,
 		 int Mc_AN, int h_AN, int q_AN,
 		 double ******DS_NL1,
 		 const OpenMXSolverComplexTensor *Hx,const OpenMXSolverComplexTensor *Hy,
@@ -4133,6 +4133,9 @@ void Stress_H1(OpenMXMemoryLog *memory_log, OpenMXSolverInvocation *scratch)
 
 void Stress_HNL(OpenMXSolverInvocation *scratch,const OpenMXAtomicViews *atomic, double *****CDM0, double *****iDM0, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis)
 {
+  const int spinor = SpinP_switch==3 && (SO_switch==1 || (Hub_U_switch==1 && F_U_flag==1)
+                       || 1<=Constraint_NCS_switch || Zeeman_NCS_switch==1 || Zeeman_NCO_switch==1);
+  const double pair_weight = spinor ? 1.0 : 0.5;
   double ******CntDS_NL=electronic->CntDS_NL;
   double ******DS_NL=electronic->DS_NL;
 
@@ -4441,7 +4444,7 @@ void Stress_HNL(OpenMXSolverInvocation *scratch,const OpenMXAtomicViews *atomic,
 	      jan = atomic->species.contracted_orbitals[Qwan];
 	      kl = RMI1[Mc_AN][h_AN][q_AN];
 
-              dHNL(atomic, 0,Mc_AN,h_AN,q_AN,DS_NL,&Hx0,&Hy0,&Hz0,&H_sts, electronic);
+              dHNL(atomic,pair_weight,0,Mc_AN,h_AN,q_AN,DS_NL,&Hx0,&Hy0,&Hz0,&H_sts, electronic);
 
 	      /* contribution of force = Trace(CDM0*dH) */
 	      /* spin non-polarization */
@@ -4627,7 +4630,7 @@ void Stress_HNL(OpenMXSolverInvocation *scratch,const OpenMXAtomicViews *atomic,
 
                   /* call dHNL */
 
-		  dHNL(atomic, 0,Mc_AN,q_AN,h_AN,DS_NL,&Hx1,&Hy1,&Hz1,&H_sts, electronic);
+		  dHNL(atomic,pair_weight,0,Mc_AN,q_AN,h_AN,DS_NL,&Hx1,&Hy1,&Hz1,&H_sts, electronic);
 		  kl1 = RMI1[Mc_AN][q_AN][h_AN];
 
                   /* for forces */ 
@@ -4806,7 +4809,7 @@ void Stress_HNL(OpenMXSolverInvocation *scratch,const OpenMXAtomicViews *atomic,
 	  jan = atomic->species.contracted_orbitals[Qwan];
 	  kl = RMI1[Mc_AN][h_AN][q_AN];
 
-          dHNL(atomic, 0,Mc_AN,h_AN,q_AN,DS_NL,&Hx0,&Hy0,&Hz0,&H_sts, electronic);
+          dHNL(atomic,pair_weight,0,Mc_AN,h_AN,q_AN,DS_NL,&Hx0,&Hy0,&Hz0,&H_sts, electronic);
 
 	  if (SpinP_switch==0){
 
@@ -4988,7 +4991,7 @@ void Stress_HNL(OpenMXSolverInvocation *scratch,const OpenMXAtomicViews *atomic,
 
               /* call dHNL */
 
-              dHNL(atomic, 0,Mc_AN,q_AN,h_AN,DS_NL,&Hx1,&Hy1,&Hz1,&H_sts, electronic);
+              dHNL(atomic,pair_weight,0,Mc_AN,q_AN,h_AN,DS_NL,&Hx1,&Hy1,&Hz1,&H_sts, electronic);
        	      kl1 = RMI1[Mc_AN][q_AN][h_AN];
 
               /* for forces */ 
@@ -5708,7 +5711,6 @@ void dHVNA(const OpenMXVnaMatrixViews *vna, int where_flag, int Mc_AN, int h_AN,
       for (m=0; m<ian; m++){
 	for (n=0; n<jan; n++){
 	  OpenMX_Stress_VnaStrainRow(H_sts,i,j,m)[n] = dmp*OpenMX_Stress_VnaStrainRow(H_sts,i,j,m)[n];
-	  OpenMX_Stress_VnaStrainRow(H_sts,i,j,m)[n] = dmp*OpenMX_Stress_VnaStrainRow(H_sts,i,j,m)[n];
 	}
       }
     }
@@ -5741,9 +5743,12 @@ void dHVNA(const OpenMXVnaMatrixViews *vna, int where_flag, int Mc_AN, int h_AN,
     z0 = Gxyz[ig][3] + atv[Rni][3];
     z1 = Gxyz[jg][3] + atv[Rnj][3];
 
-    tx = x0 - x1;
-    ty = y0 - y1;
-    tz = z0 - z1;
+    /* The strain prefactor counts both orientations of the overlap
+       derivative. The derivative of the pair damping is already complete. */
+    const double pair_weight = 0.5;
+    tx = pair_weight*(x0 - x1);
+    ty = pair_weight*(y0 - y1);
+    tz = pair_weight*(z0 - z1);
 
     /* for empty atoms or finite elemens basis */
     if (r<1.0e-10) r = 1.0e-10;
@@ -5819,7 +5824,7 @@ void dHVNA(const OpenMXVnaMatrixViews *vna, int where_flag, int Mc_AN, int h_AN,
 
 
 
-void dHNL(const OpenMXAtomicViews *atomic, int where_flag,
+void dHNL(const OpenMXAtomicViews *atomic, double pair_weight, int where_flag,
           int Mc_AN, int h_AN, int q_AN,
           double ******DS_NL1,
           const OpenMXSolverComplexTensor *Hx,const OpenMXSolverComplexTensor *Hy,
@@ -6960,9 +6965,11 @@ void dHNL(const OpenMXAtomicViews *atomic, int where_flag,
     y1 = Gxyz[jg][2] + atv[Rnj][2];
     z1 = Gxyz[jg][3] + atv[Rnj][3];
 
-    tx = x0 - x1;
-    ty = y0 - y1;
-    tz = z0 - z1;
+    /* The strain prefactor counts both orientations of the overlap
+       derivative. The derivative of the pair damping is already complete. */
+    tx = pair_weight*(x0 - x1);
+    ty = pair_weight*(y0 - y1);
+    tz = pair_weight*(z0 - z1);
 
     /* for empty atoms or finite elemens basis */
     if (r<1.0e-10) r = 1.0e-10;

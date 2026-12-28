@@ -12,6 +12,7 @@
 
 #include "openmx_gpu_runtime.h"
 #include "mpi.h"
+#include "openmx_failure.h"
 #include "openmx_projector_exchange.h"
 #include "openmx_common.h"
 #include "openmx_xc.h"
@@ -4404,8 +4405,7 @@ static double Force_Impl(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState 
                         else if (SpinP_switch == 1 && SO_switch == 1) {
                             printf("Spin-orbit coupling is not supported for collinear DFT calculations.\n");
                             fflush(stdout);
-                            MPI_Finalize();
-                            exit(0);
+                            openmx_fatal_exit();
                         }
 
                         /* spin non-collinear with spin-orbit coupling or with LDA+U */
@@ -11473,7 +11473,9 @@ void dHVNA(const OpenMXVnaMatrixViews *vna, int where_flag, int Mc_AN, int h_AN,
 
     /* dQij/dx * H */
 
-    if ((h_AN == 0 && q_AN != 0) || (h_AN != 0 && q_AN == 0)) {
+    /* The orbital-centre pass owns the entire damping derivative.
+       The projector-centre pass only differentiates the overlaps. */
+    if (where_flag == 0 && ((h_AN == 0 && q_AN != 0) || (h_AN != 0 && q_AN == 0))) {
 
         if (h_AN == 0)
             kl = q_AN;

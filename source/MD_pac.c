@@ -21,9 +21,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <stdint.h>
 #include <time.h>
 #include "mpi.h"
 #include "openmx_common.h"
+#include <limits.h>
 #include "lapack_prototypes.h"
 #include "openmx_geometry_opt.h"
 #include "openmx_md_step.h"
@@ -49,7 +51,7 @@ static void Estimate_Initial_Hessian(OpenMXGeometryOpt *geometry, const OpenMXDy
 static void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0);
 static void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int iter0, double dE_da[4][4], double itv[4][4]);
 static void Cell_Scan(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, OpenMXCellScanMode mode);
-static int RestartFiles4GeoOpt(const char *mode, const OpenMXDynamicsState *dynamics);
+static int RestartFiles4GeoOpt(const char *mode, OpenMXDynamicsState *dynamics);
 static void Output_abc_file(OpenMXThermodynamicEnergies *thermo, int iter);
 static void Cell_Opt_SD(const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter, int SD_scaling_flag);
 static void Cell_Opt_RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, const OpenMXBandEnergies *energies, const OpenMXEnergyComponents *components, int iter);
@@ -118,7 +120,9 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
   if (myid==Host_ID && dynamics->optimization.output_abc==1) Output_abc_file(thermo, iter);
 
   dynamics->geometry_restart_loaded=0;
-  if (iter==1 && dynamics->optimization.restart && MD_switch>=3 && MD_switch<=7) {
+  const int optimizing=(MD_switch>=3 && MD_switch<=7) || MD_switch==18;
+  if (iter==1) dynamics->geometry_steps=0;
+  if (iter==1 && dynamics->optimization.restart && optimizing) {
     int found=RestartFiles4GeoOpt("read",dynamics);
     MPI_Allreduce(&found,&dynamics->geometry_restart_loaded,1,MPI_INT,MPI_MIN,mpi_comm_level1);
     if (dynamics->geometry_restart_loaded && myid==Host_ID)
@@ -142,8 +146,20 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
     if (records!=OPENMX_MD_RECORD_NPT) OpenMX_MD_Center(md,17);
   }
 
+  /* A rejected or disabled restart must warm up a fresh optimizer, even
+     when MD.Current.Iter still numbers outputs from a previous run. */
+  if (optimizing && dynamics->geometry_steps<INT_MAX) ++dynamics->geometry_steps;
   OpenMXGeometryOpt *geometry=NULL;
-  if ((MD_switch>=3 && MD_switch<=7) || MD_switch==18)
+  if (optimizing) {
+    for (int atom=1; atom<=atomnum; ++atom)
+      for (int axis=1; axis<=3; ++axis)
+        if (!isfinite(Gxyz[atom][axis]) || !isfinite(Gxyz[atom][16+axis])) {
+          fprintf(stderr,"Non-finite coordinate or gradient at atom %d.\n",atom);
+          MPI_Abort(mpi_comm_level1,EXIT_FAILURE);
+          abort();
+        }
+  }
+  if (optimizing)
     geometry=OpenMX_Geometry_Begin(core,mpi_comm_level1,Host_ID,atomnum,G2ID);
 
   /* Lattice scans count from their initial cell. All other methods
@@ -193,6 +209,16 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
     }
   }
 
+  if (optimizing) {
+    for (int atom=1; atom<=atomnum; ++atom)
+      for (int axis=1; axis<=3; ++axis)
+        if (!isfinite(Gxyz[atom][axis])) {
+          fprintf(stderr,"Optimizer produced a non-finite coordinate at atom %d.\n",atom);
+          MPI_Abort(mpi_comm_level1,EXIT_FAILURE);
+          abort();
+        }
+  }
+
   /* making of an input file with the final structure */
 
   /* Comparison runs leave their reference inputs untouched. */
@@ -206,7 +232,7 @@ double MD_pac(OpenMXCoreContext *core, int iter, char *fname_input)
     MD_switch==7: Geometry_Opt_DIIS
   ***********************************************/
 
-  if ( MD_switch==3 || MD_switch==4 || MD_switch==5 || MD_switch==6 || MD_switch==7 ){
+  if (optimizing){
     RestartFiles4GeoOpt("write",dynamics);
   }
 
@@ -1165,6 +1191,12 @@ void Cell_Opt_RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *ch
   double dE_da[4][4],detA,itv[4][4],sum;
   int myid;
   MPI_Comm_rank(mpi_comm_level1,&myid);
+  for (int k=0;k<9;++k)
+    if (!isfinite(Stress_Tensor[k])) {
+      fprintf(stderr,"Non-finite stress during cell optimization.\n");
+      MPI_Abort(mpi_comm_level1,EXIT_FAILURE);
+      abort();
+    }
   geometry_checkpoint(dynamics,myid,"RF1",OPENMX_IO_GEO_SEQUENCE,0);
 
   detA = tv[1][1]*tv[2][2]*tv[3][3]+tv[2][1]*tv[3][2]*tv[1][3]+tv[3][1]*tv[1][2]*tv[2][3]
@@ -1202,8 +1234,8 @@ void Cell_Opt_RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *ch
   }
 
   const OpenMXGeometryStep step=openmx_core_geometry_step(&dynamics->optimizer,
-      iter,dynamics->optimization.diis_start,dynamics->optimization.diis_period);
-  diis_iter=iter<dynamics->optimization.diis_history ? iter : dynamics->optimization.diis_history;
+      dynamics->geometry_steps,dynamics->optimization.diis_start,dynamics->optimization.diis_period);
+  diis_iter=dynamics->geometry_steps<dynamics->optimization.diis_history ? dynamics->geometry_steps : dynamics->optimization.diis_history;
   if (!step.accelerated) {
     Cell_Opt_SD(chemical,dynamics,thermo,energies,components,iter,step.reuse_scaling);
     Update_Cell_Opt_History(dynamics,diis_iter,3,dE_da);
@@ -1225,11 +1257,11 @@ static void Geometry_Opt_DIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalP
   const char *suffix = method==4 ? "EF1" : method==5 ? "BFGS1" : method==6 ? "RF1" : "DIIS1";
   geometry_checkpoint(dynamics,rank,suffix,OPENMX_IO_GEO_SEQUENCE,0);
   const OpenMXGeometryStep step=openmx_core_geometry_step(&dynamics->optimizer,
-      iter,dynamics->optimization.diis_start,dynamics->optimization.diis_period);
+      dynamics->geometry_steps,dynamics->optimization.diis_start,dynamics->optimization.diis_period);
 
   if (!step.accelerated) {
     Steepest_Descent(geometry,chemical,dynamics,thermo,energies,components,iter,step.reuse_scaling);
-    const int count=iter<dynamics->optimization.diis_history ? iter : dynamics->optimization.diis_history;
+    const int count=dynamics->geometry_steps<dynamics->optimization.diis_history ? dynamics->geometry_steps : dynamics->optimization.diis_history;
     Update_Atomic_History(dynamics,count);
   } else {
     const int local=step.local_iteration;
@@ -1323,15 +1355,9 @@ void GDIIS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical
   const int info=OpenMX_Geometry_Solve_DIIS(geometry,diis_iter,A,B);
 
   if (info!=0) {
-    printf("<%s> dsysv_, info=%d\n",func_name,info);
-    printf("<%s> \n",func_name);
-    printf("<%s> ERROR, aborting\n",func_name);
-    printf("<%s> \n",func_name);
-
-    dynamics->converged = 1;
-    /* no change */
-
-    goto Last_Bcast ;
+    fprintf(stderr,"<%s> Geometry DIIS solve failed (dsysv info=%d).\n",func_name,info);
+    MPI_Abort(mpi_comm_level1,EXIT_FAILURE);
+    abort();
   }
 
   if (2<=level_stdout){
@@ -1627,8 +1653,8 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
 
   if (iter%30==1){
 
-    if (iter0<dynamics->optimization.diis_history)
-      Estimate_Initial_Hessian(geometry, dynamics, iter0-1,0,itv);
+    if (dynamics->geometry_steps<dynamics->optimization.diis_history)
+      Estimate_Initial_Hessian(geometry, dynamics, dynamics->geometry_steps-1,0,itv);
     else   
       Estimate_Initial_Hessian(geometry, dynamics, dynamics->optimization.diis_history-1,0,itv);
   }
@@ -1679,15 +1705,9 @@ void RF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical, O
   const int info=OpenMX_Geometry_Solve_DIIS(geometry,diis_iter,A,B);
 
   if (info!=0) {
-    printf("<%s> dsysv_, info=%d\n",func_name,info);
-    printf("<%s> \n",func_name);
-    printf("<%s> ERROR, aborting\n",func_name);
-    printf("<%s> \n",func_name);
-
-    dynamics->converged = 1;
-    /* no change */
-
-    goto Last_Bcast ;
+    fprintf(stderr,"<%s> Geometry DIIS solve failed (dsysv info=%d).\n",func_name,info);
+    MPI_Abort(mpi_comm_level1,EXIT_FAILURE);
+    abort();
   }
 
   if (2<=level_stdout){
@@ -2037,8 +2057,8 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
 
   if (iter==1){
 
-    if (iter0<dynamics->optimization.diis_history)
-      Estimate_Initial_Hessian(geometry, dynamics, iter0-1,1,itv);
+    if (dynamics->geometry_steps<dynamics->optimization.diis_history)
+      Estimate_Initial_Hessian(geometry, dynamics, dynamics->geometry_steps-1,1,itv);
     else
       Estimate_Initial_Hessian(geometry, dynamics, dynamics->optimization.diis_history-1,1,itv);
   }
@@ -2086,15 +2106,9 @@ void RFC5(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemical,
   const int info=OpenMX_Geometry_Solve_DIIS(geometry,diis_iter,A,B);
 
   if (info!=0) {
-    printf("<%s> dsysv_, info=%d\n",func_name,info);
-    printf("<%s> \n",func_name);
-    printf("<%s> ERROR, aborting\n",func_name);
-    printf("<%s> \n",func_name);
-
-    dynamics->converged = 1;
-    /* no change */
-
-    goto Last_Bcast ;
+    fprintf(stderr,"<%s> Geometry DIIS solve failed (dsysv info=%d).\n",func_name,info);
+    MPI_Abort(mpi_comm_level1,EXIT_FAILURE);
+    abort();
   }
 
   if (2<=level_stdout){
@@ -2616,15 +2630,9 @@ void GDIIS_BFGS(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *che
   const int info=OpenMX_Geometry_Solve_DIIS(geometry,diis_iter,A,B);
 
   if (info!=0) {
-    printf("<%s> dsysv_, info=%d\n",func_name,info);
-    printf("<%s> \n",func_name);
-    printf("<%s> ERROR, aborting\n",func_name);
-    printf("<%s> \n",func_name);
-
-    dynamics->converged = 1;
-    /* no change */
-
-    goto Last_Bcast ;
+    fprintf(stderr,"<%s> Geometry DIIS solve failed (dsysv info=%d).\n",func_name,info);
+    MPI_Abort(mpi_comm_level1,EXIT_FAILURE);
+    abort();
   }
 
   if (2<=level_stdout){
@@ -3008,15 +3016,9 @@ void GDIIS_EF(OpenMXGeometryOpt *geometry, const OpenMXChemicalPotentials *chemi
   const int info=OpenMX_Geometry_Solve_DIIS(geometry,diis_iter,A,B);
 
   if (info!=0) {
-    printf("<%s> dsysv_, info=%d\n",func_name,info);
-    printf("<%s> \n",func_name);
-    printf("<%s> ERROR, aborting\n",func_name);
-    printf("<%s> \n",func_name);
-
-    dynamics->converged = 1;
-    /* no change */
-
-    goto Last_Bcast ;
+    fprintf(stderr,"<%s> Geometry DIIS solve failed (dsysv info=%d).\n",func_name,info);
+    MPI_Abort(mpi_comm_level1,EXIT_FAILURE);
+    abort();
   }
 
   if (2<=level_stdout){
@@ -3452,6 +3454,19 @@ void NVT_VS(OpenMXMD *md, const OpenMXChemicalPotentials *chemical, OpenMXDynami
 
 
 
+/* Index the two Box-Muller draws by the physical step and global atom.
+   SplitMix64's finalizer permutes the counter independently of MPI
+   ownership. Midpoints of 52-bit bins are strictly inside (0,1). */
+static double langevin_uniform(int step,int atom,int axis,int draw)
+{
+  uint64_t x=((uint64_t)(unsigned)step<<32) | (unsigned)atom;
+  x+=UINT64_C(0x9e3779b97f4a7c15)*(2*(axis-1)+draw+1);
+  x=(x^(x>>30))*UINT64_C(0xbf58476d1ce4e5b9);
+  x=(x^(x>>27))*UINT64_C(0x94d049bb133111eb);
+  x^=x>>31;
+  return ((double)(x>>12)+0.5)*0x1p-52;
+}
+
 void NVT_Langevin(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies *thermo, int iter)
 {
   /* added by T.Ohwaki */
@@ -3514,7 +3529,7 @@ void NVT_Langevin(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynam
    add random forces on Gxyz[17-19]
   ****************************************************/
 
-  /* Keep the native random draw order on each owning rank. */
+  /* iter includes MD.Current.Iter on a restarted trajectory. */
   for (Mc_AN=1; Mc_AN<=Matomnum; Mc_AN++){
 
     Gc_AN = M2G[Mc_AN];
@@ -3524,8 +3539,8 @@ void NVT_Langevin(OpenMXMD *md, OpenMXDynamicsState *dynamics, OpenMXThermodynam
 
       if (atom_Fixed_XYZ[Gc_AN][j]==0){
 
-	const double rtmp1 = (double)rand()/RAND_MAX;
-	const double rtmp2 = (double)rand()/RAND_MAX;
+        const double rtmp1 = langevin_uniform(iter,Gc_AN,j,0);
+        const double rtmp2 = langevin_uniform(iter,Gc_AN,j,1);
 
 	const double RandomF = Lang_sig * sqrt(-2.0*log(rtmp1)) * cos(2.0*PI*rtmp2);
 	Gxyz[Gc_AN][16+j] -= RandomF;
@@ -4196,135 +4211,67 @@ void Calc_Temp_Atoms(OpenMXDynamicsState *dynamics, OpenMXThermodynamicEnergies 
 
 
 
-int RestartFiles4GeoOpt(const char *mode, const OpenMXDynamicsState *dynamics)
+/* Native binary record, version 1. The old headerless format cannot
+   distinguish different optimizers with the same matrix dimensions.
+   Reject it instead of inferring an unsafe layout from the file length. */
+static int geometry_block(FILE *fp,int save,double *data,size_t count)
 {
-  int i;
-  const OpenMXCoordinateHistory history=dynamics->history;
-  int success_flag;
-  int numprocs,myid;
-  char file_name[YOUSO10];
-  FILE *fp;
-  
-  /* MPI */
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
-  MPI_Comm_rank(mpi_comm_level1,&myid);
-   
-  /* write */
-  if ( strcasecmp(mode,"write")==0) {
+  if (save) return fwrite(data,sizeof(double),count,fp)==count;
+  if (fread(data,sizeof(double),count,fp)!=count) return 0;
+  for (size_t i=0;i<count;++i) if (!isfinite(data[i])) return 0;
+  return 1;
+}
 
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt",filepath,filename,filename);
-
-    if (myid==Host_ID){
-
-      if ( (fp = fopen(file_name,"wb")) != NULL ){
-
-	/* The native file omits the three cell-vector slots. */
-	const size_t length=4*((size_t)atomnum+1);
-	for (i=0; i<history.positions.count; ++i)
-	  fwrite(openmx_history_frame(history.positions,i),sizeof(double),length,fp);
-	for (i=0; i<history.residuals.count; ++i)
-	  fwrite(openmx_history_frame(history.residuals,i),sizeof(double),length,fp);
-	fwrite(history.charge.data,sizeof(double),history.charge.stride*history.charge.count,fp);
-
-	/* Geometry_Opt_DIIS_EF */
-	if (MD_switch==4){
-	  for (i=0; i<(3*atomnum+2); i++){
-	    fwrite(Hessian[i], sizeof(double), 3*atomnum+2, fp);
-	  }
-	}
-
-	/* BFGS */
-	if (MD_switch==5){
-	  for (i=0; i<(3*atomnum+2); i++){
-	    fwrite(InvHessian[i], sizeof(double), 3*atomnum+2, fp);
-	  }
-	}
-
-	/* RF */
-	if (MD_switch==6){
-	  for (i=0; i<(3*atomnum+2); i++){
-	    fwrite(Hessian[i], sizeof(double), 3*atomnum+2, fp);
-	  }
-	}
-
-	/* RFC */
-	if (MD_switch==18){
-	  for (i=0; i<(3*atomnum+10); i++){
-	    fwrite(Hessian[i], sizeof(double), 3*atomnum+10, fp);
-	  }
-	}
-
-	success_flag = 1;
-	fclose(fp);
+int RestartFiles4GeoOpt(const char *mode, OpenMXDynamicsState *dynamics)
+{
+  const int save=strcasecmp(mode,"write")==0;
+  const OpenMXCoordinateHistory h=dynamics->history;
+  const int dim=MD_switch==18 ? 3*atomnum+11 :
+                MD_switch>=4 && MD_switch<=6 ? 3*atomnum+2 : 0;
+  double **matrix=MD_switch==5 ? InvHessian : Hessian;
+  const int header[]={0x4f4d5847,1,atomnum,MD_switch,dynamics->optimization.diis_history,
+                      h.positions.count,h.residuals.count,h.charge.count,dim,
+                      dynamics->cell_optimizer};
+  char path[3*YOUSO10+32],tmp[sizeof(path)+8];
+  snprintf(path,sizeof(path),"%s%s_rst/%s.rst4gopt",filepath,filename,filename);
+  snprintf(tmp,sizeof(tmp),"%s.tmp",path);
+  int rank,ok=1;
+  MPI_Comm_rank(mpi_comm_level1,&rank);
+  if (!save || rank==Host_ID) {
+    FILE *fp=fopen(save ? tmp : path,save ? "wb" : "rb");
+    ok=fp!=NULL;
+    if (ok) {
+      if (save) ok=fwrite(header,sizeof(header),1,fp)==1 &&
+                   fwrite(&dynamics->geometry_steps,sizeof(int),1,fp)==1;
+      else {
+        int recorded[sizeof(header)/sizeof(*header)];
+        ok=fread(recorded,sizeof(recorded),1,fp)==1 && !memcmp(header,recorded,sizeof(header)) &&
+           fread(&dynamics->geometry_steps,sizeof(int),1,fp)==1 && dynamics->geometry_steps>=1;
       }
-      else{
-        printf("Failure of saving %s\n",file_name);
-        success_flag = 0;
-      }
-    }
-
-    else{
-      success_flag = 1;
-    }
-
-    /* MPI_Bcast */    
-    MPI_Bcast(&success_flag, 1, MPI_INT, Host_ID, mpi_comm_level1);
-  }
-
-  /* read */
-  else if (strcasecmp(mode,"read")==0) {
-
-    sprintf(file_name,"%s%s_rst/%s.rst4gopt",filepath,filename,filename);
-
-    if ((fp = fopen(file_name,"rb")) != NULL){
-
-      /* The native file omits the three cell-vector slots. */
-      const size_t length=4*((size_t)atomnum+1);
-      for (i=0; i<history.positions.count; ++i)
-        fread(openmx_history_frame(history.positions,i),sizeof(double),length,fp);
-      for (i=0; i<history.residuals.count; ++i)
-        fread(openmx_history_frame(history.residuals,i),sizeof(double),length,fp);
-      fread(history.charge.data,sizeof(double),history.charge.stride*history.charge.count,fp);
-
-      /* Geometry_Opt_DIIS_EF */
-      if (MD_switch==4){
-	for (i=0; i<(3*atomnum+2); i++){
-	  fread(Hessian[i], sizeof(double), 3*atomnum+2, fp);
-	}
-      }
-
-      /* BFGS */
-      if (MD_switch==5){
-	for (i=0; i<(3*atomnum+2); i++){
-	  fread(InvHessian[i], sizeof(double), 3*atomnum+2, fp);
-	}
-      }
-
-      /* RF */
-      if (MD_switch==6){
-	for (i=0; i<(3*atomnum+2); i++){
-	  fread(Hessian[i], sizeof(double), 3*atomnum+2, fp);
-	}
-      }
-
-      /* RFC */
-      if (MD_switch==18){
-	for (i=0; i<(3*atomnum+10); i++){
-	  fread(Hessian[i], sizeof(double), 3*atomnum+10, fp);
-	}
-      }
-
-      success_flag = 1;
-      fclose(fp);
-
-    }
-    else{
-      printf("Failure of reading %s\n",file_name);
-      success_flag = 0;
+      /* Include atomnum+1..atomnum+3, the lattice-vector history. */
+      if (ok) ok=geometry_block(fp,save,h.positions.data,h.positions.count*h.positions.stride);
+      if (ok) ok=geometry_block(fp,save,h.residuals.data,h.residuals.count*h.residuals.stride);
+      if (ok) ok=geometry_block(fp,save,h.charge.data,h.charge.count*h.charge.stride);
+      for (int i=0; ok && i<dim; ++i) ok=geometry_block(fp,save,matrix[i],dim);
+      if (!save && ok) ok=fgetc(fp)==EOF && !ferror(fp);
+      if (fclose(fp)!=0) ok=0;
+      if (save && ok) ok=rename(tmp,path)==0;
+      if (save && !ok) remove(tmp);
     }
   }
-
-  return success_flag;
+  MPI_Allreduce(MPI_IN_PLACE,&ok,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+  if (!ok && rank==Host_ID)
+    fprintf(stderr,"Geometry optimization: %s %s\n",
+            save ? "failed to save" : "ignoring missing, incompatible or incomplete history",path);
+  if (!ok && !save) {
+    /* No partial state on any rank. Do not load the optimizer sidecars. */
+    dynamics->geometry_steps=0;
+    memset(h.positions.data,0,h.positions.count*h.positions.stride*sizeof(double));
+    memset(h.residuals.data,0,h.residuals.count*h.residuals.stride*sizeof(double));
+    memset(h.charge.data,0,h.charge.count*h.charge.stride*sizeof(double));
+    for (int i=0;i<dim;++i) memset(matrix[i],0,dim*sizeof(double));
+  }
+  return ok;
 }
 
 

@@ -7,7 +7,8 @@ extern "C" {
 #endif
 
 /* Spherical derivatives are evaluated by the caller's original recurrence.
-   Supplying its trigonometric values also preserves the polar-axis branch. */
+   For |sin(theta)| < 1e-13 supply the finite limit of (d/dphi)/sin(theta)
+   in the azimuthal component, otherwise supply d/dphi. */
 typedef struct {
   double distance, sin_theta, cos_theta, sin_phi, cos_phi;
   int onsite;

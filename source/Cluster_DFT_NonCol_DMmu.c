@@ -19,6 +19,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -908,8 +909,7 @@ double Calc_DMmu_Cluster_non_collinear_ScaLAPACK(const OpenMXChemicalPotentials 
   if (xanes_calc==1){ 
     if (myid==Host_ID) {
       printf("Cannot use XANES for Cluster_DFT_NonCol_DMmu.\n");
-      MPI_Finalize();
-      exit(0);
+      openmx_fatal_exit();
     }
   }
 

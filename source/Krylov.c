@@ -18,6 +18,7 @@
 #include <time.h>
 #include "mpi.h"
 #include "openmx_common.h"
+#include "openmx_failure.h"
 #include "openmx_gpu_topology.h"
 #include "openmx_gpu_error.h"
 #include "openmx_env.h"
@@ -6023,7 +6024,8 @@ void Inverse_S_by_Cholesky(int Mc_AN, double ****OLP0, double **invS, int *MP, i
   F77_NAME(dpotrf,DPOTRF)(UPLO, &N, LoS, &lda, &info);
 
   if (info!=0){
-    printf("Error in dpotrf_() which is called from Embedding_Cluster.c  info=%2d\n",info);
+    fprintf(stderr,"Krylov: dpotrf failed (info=%d).\n",info);
+    openmx_fatal_exit();
   }
 
   /* call dpotri_() in clapack */
@@ -6032,7 +6034,8 @@ void Inverse_S_by_Cholesky(int Mc_AN, double ****OLP0, double **invS, int *MP, i
   F77_NAME(dpotri,DPOTRI)(UPLO, &N, LoS, &lda, &info);
 
   if (info!=0){
-    printf("Error in dpotri_() which is called from Embedding_Cluster.c  info=%2d\n",info);
+    fprintf(stderr,"Krylov: dpotri failed (info=%d).\n",info);
+    openmx_fatal_exit();
   }
 
   /* LoS -> invS */

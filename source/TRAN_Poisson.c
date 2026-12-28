@@ -13,6 +13,7 @@
 #define  measure_time   0
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <time.h>
@@ -519,8 +520,7 @@ double FFT2D_Density(int den_flag,
 
   if (4<den_flag){
     printf("invalid den_flag for FFT2D_Density\n");
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /* allocation of arrays */
@@ -1446,8 +1446,7 @@ double FFT1D_Density(int den_flag,
 
   if (4<den_flag){
     printf("invalid den_flag for FFT1D_Density\n");
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /* set ReRhor and ImRhor */

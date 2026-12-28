@@ -13,6 +13,11 @@
 #define debug5  0 /* open the files for comparision */
 double pi,smallvalue;
 
+static double mp_cell_angle(double cosine)
+{
+  return acos(cosine>1.0 ? 1.0 : cosine< -1.0 ? -1.0 : cosine);
+}
+
 void MP_Special_Kpt(/* input */
  		    int atom_num, /* Number of total atoms in cell. Read from OpenMX */  
 		    int atom_type, /* Number of elements in cell. Read from OpenMX */  
@@ -1796,13 +1801,13 @@ void Chk_Shorter_Lattice_Vector(double **rlatt){
   }
   a=abc[0];b=abc[1];c=abc[2];
   dx=bx-cx; dy=by-cy; dz=bz-cz;   
-  alpha = acos((b*b+c*c-dx*dx-dy*dy-dz*dz)/(2.0*b*c));
+  alpha = mp_cell_angle((b*b+c*c-dx*dx-dy*dy-dz*dz)/(2.0*b*c));
     
   dx=ax-cx; dy=ay-cy; dz=az-cz;
-  beta = acos((a*a+c*c-dx*dx-dy*dy-dz*dz)/(2.0*a*c));
+  beta = mp_cell_angle((a*a+c*c-dx*dx-dy*dy-dz*dz)/(2.0*a*c));
     
   dx=ax-bx; dy=ay-by; dz=az-bz;
-  gamma = acos((a*a+b*b-dx*dx-dy*dy-dz*dz)/(2.0*a*b));
+  gamma = mp_cell_angle((a*a+b*b-dx*dx-dy*dy-dz*dz)/(2.0*a*b));
 
   shorter=1;i=0;j=0;
     
@@ -1909,13 +1914,13 @@ void Chk_Shorter_Lattice_Vector(double **rlatt){
   }
   a=abc[0];b=abc[1];c=abc[2];
   dx=bx-cx; dy=by-cy; dz=bz-cz;   
-  alpha = acos((b*b+c*c-dx*dx-dy*dy-dz*dz)/(2.0*b*c));
+  alpha = mp_cell_angle((b*b+c*c-dx*dx-dy*dy-dz*dz)/(2.0*b*c));
     
   dx=ax-cx; dy=ay-cy; dz=az-cz;
-  beta = acos((a*a+c*c-dx*dx-dy*dy-dz*dz)/(2.0*a*c));
+  beta = mp_cell_angle((a*a+c*c-dx*dx-dy*dy-dz*dz)/(2.0*a*c));
     
   dx=ax-bx; dy=ay-by; dz=az-bz;
-  gamma = acos((a*a+b*b-dx*dx-dy*dy-dz*dz)/(2.0*a*b));
+  gamma = mp_cell_angle((a*a+b*b-dx*dx-dy*dy-dz*dz)/(2.0*a*b));
     
   /*    printf("After trying to find the shorter lattice vector, the lattice vectors are:\n");
         printf("a=%10.5f,b=%10.5f,c=%10.5f\n",abc[0],abc[1],abc[2]);
@@ -1992,13 +1997,13 @@ int Bravais_Type(double **lattice_vector,double *cell_parameters){
   b = sqrt(bx*bx+by*by+bz*bz);
   c = sqrt(cx*cx+cy*cy+cz*cz);
   dx=bx-cx; dy=by-cy; dz=bz-cz;
-  alpha = acos((b*b+c*c-dx*dx-dy*dy-dz*dz)/(2.0*b*c));
+  alpha = mp_cell_angle((b*b+c*c-dx*dx-dy*dy-dz*dz)/(2.0*b*c));
     
   dx=ax-cx; dy=ay-cy; dz=az-cz;
-  beta = acos((a*a+c*c-dx*dx-dy*dy-dz*dz)/(2.0*a*c));
+  beta = mp_cell_angle((a*a+c*c-dx*dx-dy*dy-dz*dz)/(2.0*a*c));
     
   dx=ax-bx; dy=ay-by; dz=az-bz;
-  gamma = acos((a*a+b*b-dx*dx-dy*dy-dz*dz)/(2.0*a*b));
+  gamma = mp_cell_angle((a*a+b*b-dx*dx-dy*dy-dz*dz)/(2.0*a*b));
   /*    
 	printf("vectors information:\n");
 	printf("a=%10.5f,   b=%10.5f,   c=%10.5f\n",a,b,c);
@@ -2129,7 +2134,7 @@ int Bravais_Type(double **lattice_vector,double *cell_parameters){
 	  cell_parameters[0]=sqrt(b*b+a*a+2.0*a*b*cos(gamma));
 	  cell_parameters[1]=sqrt(b*b+a*a-2.0*a*b*cos(gamma))/cell_parameters[0];
 	  cell_parameters[2]=c/cell_parameters[0];
-	  cell_parameters[4]=acos(cos(alpha)/cos(gamma/2.0));
+	  cell_parameters[4]=mp_cell_angle(cos(alpha)/cos(gamma/2.0));
 	}
       }
     }

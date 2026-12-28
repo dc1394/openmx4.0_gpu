@@ -66,7 +66,7 @@ int main(int argc,char **argv) {
 '''
 with tempfile.TemporaryDirectory(prefix="openmx-gpu-error-") as directory:
     tmp = Path(directory)
-    for name in ("openmx_gpu_error.h", "openmx_gpu_error.c"):
+    for name in ("openmx_gpu_error.h", "openmx_gpu_error.c", "openmx_failure.h"):
         (tmp / name).write_bytes((root / "source" / name).read_bytes())
     (tmp / "openmx_gpu_runtime.h").write_text(runtime)
     (tmp / "openmx_gpu_blas.h").write_text("#define OPENMX_BLAS_ALLOC_FAILED BLAS_ALLOC\n")

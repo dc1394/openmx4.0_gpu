@@ -80,7 +80,7 @@ int batch_operation(OpenMXSolverInvocation* scope,void* opaque,double* result){
 #ifdef OPENMX_HNL_BATCH_RECORD_REFERENCE
     if(d)std::cout<<",";std::cout.precision(17);std::cout<<v;
 #else
-    const double expected=c.empty?0:expected_force[c.kind-1][c.solver==2?0:1][!!c.spin][c.tail][c.local][d];
+    const double expected=c.empty?0:expected_force[c.kind-1][c.solver==2?0:1][!!c.spin][c.kind==1 ? c.tail : 0][c.local][d];
     check(std::abs(v-expected)<=1e-11*(1+std::abs(expected)),"native HNL batch differs from pre-refactor force snapshot");
     if(c.external)check(xyz[1][41+d]==0,"external publication also wrote global forces");
 #endif

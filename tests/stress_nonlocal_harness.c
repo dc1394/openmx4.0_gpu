@@ -92,7 +92,7 @@ static int callback(OpenMXSolverInvocation *owner,void *argument,double *result)
         }
         for(int q=0;q<H;q++){
           for(int f=0;f<7;f++){const int n=f==6?48*size*size:3*size*size;for(int k=0;k<n;k++)view[f].values[k]=Complex(12345,-7890);}
-          dHNL(&atomic,0,1,0,q,DS,&view[0],&view[1],&view[2],&view[6],&electronic);
+          dHNL(&atomic,0.5,0,1,0,q,DS,&view[0],&view[1],&view[2],&view[6],&electronic);
           const int rows=Spe_Total_CNO[WhatSpecies[M2G[1]]],cols=Spe_Total_CNO[WhatSpecies[neighbors[M2G[1]][q]]];
           for(int i=0;i<size;i++)for(int j=0;j<size;j++){
             double force[3]={0},strain[3][3]={{0}};if(i<rows&&j<cols)scalar_reference(q,i,j,force,strain);
@@ -110,7 +110,7 @@ static int callback(OpenMXSolverInvocation *owner,void *argument,double *result)
               if(q&&i<rows&&j<cols&&a&&b&&spin<=(SpinP_switch==0?0:SpinP_switch==1?1:2)){
                 const int g=M2G[1],jg=neighbors[g][q];const double r=distances[g][q],damp=dampingF(cutoff[WhatSpecies[g]]+cutoff[WhatSpecies[jg]],r);
                 const double dx=-.14*r*exp(-.07*r*r)/damp*(coords[g][a]-coords[jg][a]-atv[q][a])/r;
-                want+=potential[0][spin][1][q][i][j]*dx*(coords[g][b]-coords[jg][b]-atv[q][b]);
+                want+=potential[0][spin][1][q][i][j]*dx*.5*(coords[g][b]-coords[jg][b]-atv[q][b]);
               }
               const dcomplex actual=view[6].values[(((spin*4+a)*4+b)*size+i)*size+j];near(actual.r,want);near(actual.i,0);
               if(!q&&i<rows&&j<cols&&spin<2&&a&&b){const double delta=2e-6;near(actual.r,(strain_energy(i,j,a-1,b-1,delta)-strain_energy(i,j,a-1,b-1,-delta))/(2*delta));}

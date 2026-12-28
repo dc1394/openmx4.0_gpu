@@ -480,8 +480,8 @@ void SetPara_DFT(OpenMXCoreContext *core)
           printf("invalid value for empty.occupation.orbitals\n"); 
 	}
 
-        MPI_Finalize();
-        exit(0);
+        MPI_Abort(mpi_comm_level1,EXIT_FAILURE);
+        abort();
       }
     }
   }
@@ -1395,8 +1395,8 @@ void Check_InitDensity()
   }
 
   if (po!=0){
-    MPI_Finalize();
-    exit(0);
+    MPI_Abort(mpi_comm_level1,EXIT_FAILURE);
+    abort();
   }
 
   Total_Num_Electrons = 0.0;

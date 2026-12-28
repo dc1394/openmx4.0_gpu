@@ -11,6 +11,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -6269,7 +6270,7 @@ static void Calc_NAO(int FS_atm, int Nc_AN, double **D_full, double **S_full, do
 
   if (Num_NRB2 == 0 && Num_NRB3 == 0){
     printf("\n ### STOP (Num_NRB2=0 & Num_NRB3=0) (ID=%d) \n",myid);
-    exit(0);
+    openmx_fatal_exit();
   }
 
   for (i=0; i<SizeMat; i++){

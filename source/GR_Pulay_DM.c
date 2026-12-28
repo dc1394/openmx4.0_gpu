@@ -17,10 +17,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <float.h>
 #include "openmx_common.h"
 #include "openmx_mixing_dm_workspace.h"
 #include "openmx_env.h"
 #include "mpi.h"
+#include "lapack_prototypes.h"
 #include <omp.h>
 
 /* Fast path (active under scf.eigen.lib gpusolver, disabled with
@@ -45,7 +47,34 @@ static void MixGR_RotateSlots1(double ******arr, int nslot)
 }
 
 
-static void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTensor *a, const OpenMXSolverRealTensor *ia);
+/* Solve the symmetric Gram system against ones with pivoting. Normalizing
+   the result gives the constrained least-squares weights without forming
+   an inverse. A dependent history is a normal reason to use simple mixing. */
+static int gr_pulay_weights(int n,int stride,double *gram,int *pivots,double *weights)
+{
+  int one=1,info=0;
+  char triangle='L';
+  double work,denominator=0.0,magnitude=0.0;
+  const double scale=gram[0];
+  if (!(scale>0.0) || !isfinite(scale)) return 0;
+  for (int i=0;i<n;++i) {
+    weights[i]=1.0;
+    for (int j=0;j<n;++j) {
+      double *value=&gram[(size_t)i*stride+j];
+      *value/=scale;
+      if (!isfinite(*value)) return 0;
+    }
+  }
+  F77_NAME(dsysv,DSYSV)(&triangle,&n,&one,gram,&stride,pivots,weights,&n,&work,&one,&info);
+  if (info) return 0;
+  for (int i=0;i<n;++i) {
+    denominator+=weights[i];
+    magnitude+=fabs(weights[i]);
+  }
+  if (!isfinite(magnitude) || !(fabs(denominator)>DBL_EPSILON*magnitude)) return 0;
+  for (int i=0;i<n;++i) weights[i]/=denominator;
+  return 1;
+}
 
 static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_ScratchArguments *arguments)
 {
@@ -66,9 +95,8 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
   double *alden;
   OpenMXSolverRealTensor A;
   double My_A;
-  OpenMXSolverRealTensor IA;
-  double dum1,dum2,bunsi,bunbo,sum;
-  double Av_dia,IAv_dia,coef_OptRDM;
+  double dum1,dum2,sum;
+  double coef_OptRDM;
   double OptNorm_RDM,My_OptNorm_RDM;
   OpenMXElectronicMatrixView OptRDM;
   int numprocs,myid;
@@ -82,7 +110,7 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
 
     double alden[history_slots];
     double A[history_slots][history_slots];
-    double IA[history_slots][history_slots];
+    int pivots[history_slots];
     double OptRDM[SpinP_switch+1]
                         [Matomnum+1]
                         [FNAN[Gc_AN]+1]
@@ -92,7 +120,7 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
 
   alden = OpenMX_Solver_OverwriteReal(scratch,"GR_Pulay_DM-alden",history_slots);
   A = OpenMX_Solver_OverwriteView(scratch,"GR_Pulay_DM-A",history_slots,history_slots);
-  IA = OpenMX_Solver_OverwriteView(scratch,"GR_Pulay_DM-IA",history_slots,history_slots);
+  int *pivots = OpenMX_Solver_Int(scratch,"GR_Pulay_DM-pivots",history_slots);
   FNAN[0] = 0;
   OptRDM = OpenMX_Solver_MatrixScratch(scratch,&electronic->fields[OPENMX_ELECTRONIC_DENSITY],0);
   size_OptRDM = (int)OptRDM.elements;
@@ -370,32 +398,12 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
 
       } /* else (legacy Gram) */
 
-      Av_dia = openmx_solver_real_matrix_row(&A,0)[0];
       state->history->norm[0] = openmx_solver_real_matrix_row(&A,0)[0];
-      IAv_dia = 1.0/Av_dia;
-      for (SCFi=0; SCFi<=NumMix; SCFi++){
-	for (SCFj=0; SCFj<=NumMix; SCFj++){
-          openmx_solver_real_matrix_row(&A,SCFi)[SCFj] = openmx_solver_real_matrix_row(&A,SCFi)[SCFj]*IAv_dia;
-	}
-      }
-
-      Inverse(scratch,NumMix,&A,&IA);
-
-      bunbo = 0.0;
-      for (SCFi=0; SCFi<=NumMix; SCFi++){
-	for (SCFj=0; SCFj<=NumMix; SCFj++){
-          bunbo = bunbo + openmx_solver_real_matrix_row(&IA,SCFi)[SCFj];
-	}
-      } 
-
-      sum = 0.0;
-      for (SCFi=0; SCFi<=NumMix; SCFi++){
-	bunsi = 0.0;
-	for (SCFj=0; SCFj<=NumMix; SCFj++){
-          bunsi = bunsi + openmx_solver_real_matrix_row(&IA,SCFj)[SCFi];
-	}
-	alden[SCFi] = bunsi/bunbo;
-	sum = sum + alden[SCFi];
+      if (!gr_pulay_weights(NumMix+1,history_slots,openmx_solver_real_matrix_row(&A,0),pivots,alden)) {
+        /* Slot zero contains the current input and its residual. Do not
+           even multiply a discarded (possibly non-finite) slot by zero. */
+        NumMix=0;
+        alden[0]=1.0;
       }
 
       /****************************************************
@@ -635,13 +643,6 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation *scratch,const MixDM_Scra
 
   /* Invocation exit releases scratch without reading atom topology. */
   FNAN[0] = 0;
-}
-
-
-
-void Inverse(OpenMXSolverInvocation *scratch, int n, const OpenMXSolverRealTensor *a, const OpenMXSolverRealTensor *ia)
-{
-  OpenMX_Solver_InverseUnpivoted(scratch,n,a,ia);
 }
 
 

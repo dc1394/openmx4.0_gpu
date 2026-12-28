@@ -12,6 +12,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <time.h>
@@ -201,8 +202,7 @@ void DFTDvdW_init(OpenMXCoreContext *core, int MD_iter)
     for(i=0; i<SpeciesNum; i++){
       if((C6_species[i]<0.0)||(RvdW_species[i]<0.0)){
 	printf("error in DFTDvdw_init: vdW parameters are not found.\n");fflush(stdout);
-	MPI_Finalize();
-	exit(0);
+	openmx_fatal_exit();
       }
     }
 

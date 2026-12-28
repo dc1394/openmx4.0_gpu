@@ -2,6 +2,7 @@
 #include "allocation_faults.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cfloat>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -42,7 +43,20 @@ static void GR_Pulay_DM_Compute(OpenMXSolverInvocation* scratch,const MixDM_Scra
 // Production binding's fatal process exit is modeled only in this fixture.
 #define abort allocation_abort
 #define openmx_memory_record record_bytes
+// Model LAPACK at its boundary. Exercise the actual normalization, stride
+// and rejection of singular, non-finite and cancelling GR-Pulay solutions.
+static int solve_behavior;
+static void solve_gram(char* part,int* n,int* nrhs,double* matrix,int* lda,
+                       int*,double* rhs,int* ldb,double*,int* lwork,int* info) {
+  check(*part=='L' && *n==2 && *nrhs==1 && *lda==7 && *ldb==2 && *lwork>=1,"GR solve shape");
+  equal(matrix[0],1);equal(matrix[8],2);equal(rhs[0],1);equal(rhs[1],1);
+  rhs[0]=1;rhs[1]=solve_behavior==2 ? NAN : solve_behavior==3 ? -1 : .5;
+  *info=solve_behavior==1 ? 2 : 0;
+}
+using std::isfinite;
+#define F77_NAME(lower,upper) solve_gram
 #include "mixing_dm_workspace.inc"
+#undef F77_NAME
 #undef openmx_memory_record
 #undef abort
 
@@ -104,7 +118,7 @@ void dispatch(){
 }
 int inverses(OpenMXSolverInvocation* scratch,void*,double* result){
   auto a=OpenMX_Solver_OverwriteView(scratch,"input",7,7),b=OpenMX_Solver_OverwriteView(scratch,"inverse",7,7);
-  for(auto inverse:{diis::Inverse,adiis::Inverse,gr::Inverse}){
+  for(auto inverse:{diis::Inverse,adiis::Inverse}){
     for(int size:{1,3,2,4,3}){
       std::fill(a.values,a.values+49,-71);std::fill(b.values,b.values+49,-91);
       for(int i=0;i<size;++i)for(int j=0;j<size;++j)a.values[i*7+j]=i==j?4+i:.125*(1+i+2*j);
@@ -116,6 +130,17 @@ int inverses(OpenMXSolverInvocation* scratch,void*,double* result){
     }
     inverse(scratch,-1,&a,&b);for(int i=0;i<49;++i)check(a.values[i]==0,"empty inverse sentinel changed");
   }
+  int pivots[2];double weights[2];
+  for(solve_behavior=0;solve_behavior<=3;++solve_behavior){
+    std::fill_n(a.values,49,0.0);a.values[0]=2;a.values[8]=4;
+    bool ok=gr::gr_pulay_weights(2,7,a.values,pivots,weights);
+    check(ok==(solve_behavior==0),"invalid GR solve accepted or good solve rejected");
+    if(ok){equal(weights[0],2.0/3.0);equal(weights[1],1.0/3.0);}
+  }
+  a.values[0]=0;
+  check(!gr::gr_pulay_weights(2,7,a.values,pivots,weights),"zero residual");
+  a.values[0]=1;a.values[1]=NAN;
+  check(!gr::gr_pulay_weights(2,7,a.values,pivots,weights),"non-finite Gram matrix");
   *result=0;return 1;
 }
 }
@@ -123,5 +148,5 @@ int main(){try{
   const auto initial=openmx::test::live_allocations();state_lifecycle();dispatch();
   char error[256];double result;check(openmx_core_solver_run(2,inverses,nullptr,&result,error,sizeof(error)),error);
   check(openmx::test::live_allocations()==initial,"real-space mixing lifetime leaked C++ allocations");
-  std::cout<<"PASS: 100 dual-context real-space mixing lifetimes, production logging, entry routing, actual allocation failures/cleanup and three production inverse identities\n";return 0;
+  std::cout<<"PASS: 100 dual-context real-space mixing lifetimes, production logging, entry routing, actual allocation failures/cleanup and two production inverse identities and GR-Pulay weights\n";return 0;
 }catch(const std::exception& error){openmx::test::fail_allocation_after(-1);std::cerr<<error.what()<<'\n';return 1;}}

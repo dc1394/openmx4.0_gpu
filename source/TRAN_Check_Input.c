@@ -10,6 +10,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -79,7 +80,6 @@ void TRAN_Check_Input(  MPI_Comm comm1, int Solver )
   /* check po */
 
   if (po!=0){
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   } 
 }

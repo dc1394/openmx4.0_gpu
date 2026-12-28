@@ -84,10 +84,9 @@ struct Fixture {
         long double x=-scale*(g.sin_theta*g.cos_phi*r+g.cos_theta*g.cos_phi/g.distance*t),
                     y=-scale*(g.sin_theta*g.sin_phi*r+g.cos_theta*g.sin_phi/g.distance*t),
                     z=-scale*(g.cos_theta*r-g.sin_theta/g.distance*t);
-        if(std::abs(g.sin_theta)>=10e-14) {
-          x+=scale*g.sin_phi/g.sin_theta/g.distance*p;
-          y-=scale*g.cos_phi/g.sin_theta/g.distance*p;
-        }
+        const double sine=std::abs(g.sin_theta)<1.e-13 ? 1.0 : g.sin_theta;
+        x+=scale*g.sin_phi/sine/g.distance*p;
+        y-=scale*g.cos_phi/sine/g.distance*p;
         const std::array expected{scale*v,g.onsite?0.L:x,g.onsite?0.L:y,g.onsite?0.L:z};
         for(int ch=0;ch<4;++ch)near(b.values[((base+ch)*b.rows+i)*b.columns+j],expected[ch],"two-center matrix/derivative reference differs");
       }

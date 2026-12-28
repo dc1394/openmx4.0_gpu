@@ -57,6 +57,7 @@ void MPI_Allreduce(const double* from,double* to,int count,int,int,int){std::cop
 void MPI_Allreduce(const int* from,int* to,int count,int,int,int){std::copy_n(from,count,to);}
 void MPI_Bcast(double*,int,int,int,int){}
 constexpr int MPI_INT=1;
+[[noreturn]] void openmx_fatal_exit(){throw std::runtime_error("unexpected fatal I/O error");}
 #include "mixing_history.inc"
 
 namespace {

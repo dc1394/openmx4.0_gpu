@@ -14,6 +14,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <time.h>
@@ -499,7 +500,7 @@ void TRAN_Main_Analysis_NC(const OpenMXAtomicViews *atomic,  MPI_Comm comm1,
   if (SpinP_switch!=SpinP_switch2) {
      printf("SpinP_switch conflicts\n");fflush(stdout);
      printf("SpinP_switch=%d  SpinP_switch2=%d\n", SpinP_switch,SpinP_switch2);fflush(stdout);
-     exit(0); 
+     openmx_fatal_exit();
   }
 
   MTRAN_Allocate_HS(NUM_c,NUM_e,SpinP_switch);
@@ -1358,7 +1359,7 @@ void MTRAN_Read_Tran_HS(MPI_Comm comm1, char *filepath, char *filename, char *ex
   if (  (fp=fopen(fname,"r"))==NULL ) {
     printf("cannot open %s\n",fname);
     printf("in MTRAN_Read_Tran_HS\n");
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /* SpinP_switch, NUM_c, and NUM_e */
@@ -1929,7 +1930,7 @@ void MTRAN_Read_Tran_HS(MPI_Comm comm1, char *filepath, char *filename, char *ex
     if (  (fp=fopen(fname,"r"))==NULL ) {
       printf("cannot open %s\n",fname);
       printf("in MTRAN_Read_Tran_HS\n");
-      exit(0);
+      openmx_fatal_exit();
     }
 
     /* SpinP_switch, NUM_c, and NUM_e */
@@ -2277,8 +2278,7 @@ void MTRAN_Read_Tran_HS(MPI_Comm comm1, char *filepath, char *filename, char *ex
 
     if (inconsistency!=0){
       printf("found some inconsistency in two files %s %s\n",interpolate_filename1,interpolate_filename2);
-      MPI_Finalize();
-      exit(0);
+      openmx_fatal_exit();
     }
 
   } /* if (tran_interpolate==1) */
@@ -2799,7 +2799,7 @@ void MTRAN_Output_Transmission(
 
   if ( ( fp =fopen(fname,"w") )== NULL ) {
     printf("\ncannot open file to write transmission\n");fflush(stdout);
-    exit(0);
+    openmx_fatal_exit();
   }
 
   fprintf(fp,"#/************************************************************/\n");
@@ -2905,7 +2905,7 @@ void MTRAN_Output_Current(
   if ( ( fp =fopen(fname,"w") )== NULL ) {
     printf("\ncannot open file to write current\n");
     printf("write current to stdout\n");
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /* total current */
@@ -3119,7 +3119,7 @@ void MTRAN_Output_Conductance(
 
     if ( ( fp =fopen(fname,"w") )== NULL ) {
       printf("\ncannot open file to write conductance\n");fflush(stdout);
-      exit(0);
+      openmx_fatal_exit();
     }
 
     fprintf(fp,"#/************************************************************/\n");
@@ -3223,8 +3223,7 @@ void MTRAN_Input(MPI_Comm comm1,
   /* open the input file */
 
   if (input_open(fname)==0){
-    MPI_Finalize(); 
-    exit(0);
+    openmx_fatal_exit();
   }
 
   s_vec[0]="Off"; s_vec[1]="On"; s_vec[2]="NC";
@@ -3267,6 +3266,11 @@ void MTRAN_Input(MPI_Comm comm1,
     r_vec[i++] =  10.0;
     r_vec[i++] = 1.0e-3;
     input_doublev("NEGF.tran.energyrange",i, tran_transmission_energyrange, r_vec); /* in eV */
+    if (!(tran_transmission_energyrange[2]>0) || !isfinite(tran_transmission_energyrange[2])) {
+      fprintf(stderr,"NEGF.tran.energyrange requires a finite positive imaginary part.\n");
+      MPI_Abort(MPI_COMM_WORLD,EXIT_FAILURE);
+      abort();
+    }
     /* change the unit from eV to Hartree */
     tran_transmission_energyrange[0] /= eV2Hartree;
     tran_transmission_energyrange[1] /= eV2Hartree;
@@ -3529,8 +3533,7 @@ void MTRAN_Input_Sys(int argc,char *file, char *filepath, char *filename,
   double r_vec1[20];
 
   if (input_open(file)==0){
-    MPI_Finalize(); 
-    exit(0);
+    openmx_fatal_exit();
   }
 
   input_string("System.CurrrentDirectory",filepath,"./");
@@ -3548,8 +3551,7 @@ void MTRAN_Input_Sys(int argc,char *file, char *filepath, char *filename,
 
   if (1.0e-9<fabs(r_vec1[0]+r_vec1[1]-1.0)){
     printf("The sum of coefficients for the interpolation should be unity.\n");
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   input_close();

@@ -19,6 +19,7 @@
 #include <string.h>
 #include <time.h>
 #include "openmx_common.h"
+#include "openmx_basis_harmonics.h"
 #include "openmx_env.h"
 #include "openmx_gpu_task.h"
 #include "openmx_gpu_task_layout.h"
@@ -691,7 +692,7 @@ double Set_OLP_Kin(OpenMXMemoryLog *memory_log, const OpenMXRealHarmonicData *co
 
         for(m=-l; m<=l; m++){
 
-          ComplexSH(l,m,theta,phi,SH,dSHt,dSHp);
+          OpenMX_TwoCenterSH(l,m,theta,phi,SH,dSHt,dSHp);
           SH[1]   = -SH[1];
           dSHt[1] = -dSHt[1];
           dSHp[1] = -dSHp[1];

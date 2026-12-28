@@ -22,6 +22,16 @@
 #include <mpi.h>
 #include "tran_prototypes.h"
 #include "lapack_prototypes.h"
+#include "openmx_failure.h"
+
+/* Generalized eigensolver used only by the Sanvito variant. */
+extern void F77_NAME(zggevx,ZGGEVX)(
+    const char *balanc, const char *jobvl, const char *jobvr, const char *sense,
+    int *n, dcomplex *a, int *lda, dcomplex *b, int *ldb,
+    dcomplex *alpha, dcomplex *beta, dcomplex *vl, int *ldvl,
+    dcomplex *vr, int *ldvr, int *ilo, int *ihi, double *lscale, double *rscale,
+    double *abnrm, double *bbnrm, double *rconde, double *rcondv,
+    dcomplex *work, int *lwork, double *rwork, int *iwork, int *bwork, int *info);
 
 static void TRAN_Calc_SurfGreen_Normal(
                                         /* input */
@@ -112,7 +122,7 @@ void TRAN_Calc_SurfGreen_Normal(
 {
   int i,j,iter;
   dcomplex a,b;
-  double rms2,val;
+  double rms2=INFINITY,val;
   dcomplex cval;
 
   dcomplex *es0, *e00, *alp, *bet ;
@@ -249,6 +259,7 @@ void TRAN_Calc_SurfGreen_Normal(
 	cval.r = gt_ref(i,j).r - gr00_ref(i,j).r; 
 	cval.i = gt_ref(i,j).i - gr00_ref(i,j).i;
 	val = cval.r*cval.r + cval.i*cval.i;
+        if (!isfinite(val)) { rms2=INFINITY; goto last; }
 	if ( rms2 <  val ) { rms2 = val ; }
       }
     }
@@ -284,9 +295,11 @@ void TRAN_Calc_SurfGreen_Normal(
 
 
  last:
-  if (iter>=iteration_max) {
-    printf("ERROR: TRAN_Calc_SurfGreen: iter=%d itermax=%d, rms2=%le, eps=%le\n",
-            iter, iteration_max, rms2, eps);
+  if (iter>=iteration_max || !isfinite(rms2)) {
+    fprintf(stderr,"%s: surface Green function failed at E=(%.16g,%+.16g), iteration limit %d, residual %.6g, tolerance %.6g.\n",
+            __func__,w.r,w.i,iteration_max,rms2,eps);
+    MPI_Abort(MPI_COMM_WORLD,EXIT_FAILURE);
+    abort();
   }
 
   for (i=1;i<=n;i++) {
@@ -367,8 +380,8 @@ void TRAN_Calc_SurfGreen_Sanvito12(
   dcomplex *V1, *V2, *V1t, *V2t;
   dcomplex *V_inv;
 
-  /*  ZGEEV Lapack arrays */
-  char BWORK[n];
+  /* ZGGEVX does not reference the LOGICAL workspace for SENSE=N. */
+  int BWORK=0;
   int LWORK, info, ILO, IHI, *IWORK;
   dcomplex *ALPHA, *BETA, *VL, *VR, *WORKE;
   double *LSCALE, *RSCALE, ABNRM, BBNRM, *RCONDE, *RCONDV, *RWORK;
@@ -506,6 +519,10 @@ void TRAN_Calc_SurfGreen_Sanvito12(
                            ALPHA, BETA, VL, &m, VR, &m, &ILO, &IHI,
                            LSCALE, RSCALE, &ABNRM, &BBNRM, RCONDE, RCONDV,
                            WORKE, &LWORK, RWORK, IWORK, &BWORK, &info );
+  if (info!=0) {
+    fprintf(stderr,"%s: zggevx failed (info=%d).\n",__func__,info);
+    openmx_fatal_exit();
+  }
 
 /* calculate the eigenvalue from alpha/beta */ 
 {

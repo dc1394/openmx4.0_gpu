@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "openmx_common.h"
+#include "openmx_basis_harmonics.h"
 #include "openmx_env.h"
 #include "openmx_core_radial.h"
 #include "openmx_core_pair_bessel.h"
@@ -919,7 +920,7 @@ static int SetNonlocal_CalcDSNL_Part(int *used_gpu, const OpenMXAtomicViews *ato
         for (LL=0; LL<nLL_p; LL++){
           for (m=-LL; m<=LL; m++){
 
-            ComplexSH(LL,m,theta,phi,SH,dSHt,dSHp);
+            OpenMX_TwoCenterSH(LL,m,theta,phi,SH,dSHt,dSHp);
             SH[1]   = -SH[1];
             dSHt[1] = -dSHt[1];
             dSHp[1] = -dSHp[1];

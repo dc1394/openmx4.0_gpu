@@ -11,6 +11,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -1220,8 +1221,7 @@ static void Calc_GF(const OpenMXCorePoleView *poles, char *mode,
 	    printf("ABC1 myid=%2d job_id=%2d job_gid=%2d Gc_AN=%2d i=%2d j=%2d alpha=%15.12f %15.12f\n",
 		   myid,job_id,job_gid,Gc_AN,i,j,alpha.r,alpha.i );fflush(stdout);
 
-            MPI_Finalize();
-            exit(0);
+            openmx_fatal_exit();
 
 	  }
 

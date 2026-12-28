@@ -11,6 +11,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -1530,22 +1531,19 @@ void Wannier(int Solver,
     if (myid==Host_ID){
        printf("Error:WF For OUTER window, its top (%10.5f) should be higher than bottom (%10.5f).\n",oemin,oemax); 
     }
-    MPI_Finalize();
-    exit(0); 
+    openmx_fatal_exit();
   }
   if(iemax-iemin<0.0){
     if (myid==Host_ID){
        printf("Error:WF For INNER window, its top (%10.5f) should be higher than bottom (%10.5f).\n",iemin,iemax);
     }
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
   if(iemin<oemin || iemax>oemax){
     if (myid==Host_ID){
        printf("Error:WF INNER window (%10.5f,%10.5f) must be inside of OUTER window (%10.5f,%10.5f).\n",iemin,iemax,oemin,oemax);
     }
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   have_frozen=1;
@@ -1699,8 +1697,7 @@ void Wannier(int Solver,
     }
     free(tmp_bvector);
     free(tmp_M_s);
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   tot_bvector=0;
@@ -1744,8 +1741,7 @@ void Wannier(int Solver,
     }
     free(tmp_bvector);
     free(tmp_M_s);
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }else{/*success in finding wb */
     /* Rearrange M_s and bvector arrays to remove other unnecessary shells */
     tot_bvector=0;
@@ -1908,7 +1904,7 @@ void Wannier(int Solver,
       sprintf(fname,"%s%s.kpt",filepath,filename);
       if((fpkpt=fopen(fname,"wt"))==NULL){
         printf("Error in opening %s for writing k point information.\n",fname);
-        exit(0);
+        openmx_fatal_exit();
       }
       fprintf(fpkpt,"%i  %i\n",kpt_num,tot_bvector);
       i=0;
@@ -1954,8 +1950,7 @@ void Wannier(int Solver,
           printf("Message: Please try to set Wannier.Kgrid has the similar ratio as above.\n");
           printf("************************************INFO*************************************\n");
         }
-        MPI_Finalize();
-        exit(0);	
+        openmx_fatal_exit();
       }
       kplusb[k][bindx]=kk;
       if(lwritek){ /* write the nnkpts block */
@@ -2282,8 +2277,7 @@ void Wannier(int Solver,
       printf("***************************Error**********************************\n");
       printf("*  Error in opening file for reading eigen-values and states.   *\n");
       printf("***************************Error**********************************\n");
-      MPI_Finalize();
-      exit(0);
+      openmx_fatal_exit();
     }
 
     else{
@@ -2402,8 +2396,7 @@ void Wannier(int Solver,
 	  printf("* Please check them and try again.                      *\n");
 	  printf("**************************ERROR**************************\n");      
         }
-        MPI_Finalize();
-	exit(0); 
+	openmx_fatal_exit();
       }
 
       if (WANNUM<(innerNk[spin][k][1]-innerNk[spin][k][0])){
@@ -2414,8 +2407,7 @@ void Wannier(int Solver,
 	   printf("* Please check them and try again.\n");
 	   printf("**************************ERROR**************************\n");
         }
-        MPI_Finalize();
-	exit(0);
+	openmx_fatal_exit();
       }
     } /* spin */
   }/* kpt */
@@ -2460,11 +2452,11 @@ void Wannier(int Solver,
 
     if((fptmp=fopen(fname,"wt"))==NULL){
       printf("Error in opening %s for writing eigenvalues.\n",fname);
-      exit(0);
+      openmx_fatal_exit();
     }
     if((fptmp2=fopen(fname2,"wt"))==NULL){
       printf("Error in opening %s for writing eigenvalues.\n",fname2);
-      exit(0);
+      openmx_fatal_exit();
     }
 
     fprintf(fptmp,"Fermi level %lf\n",ChemP);
@@ -2539,7 +2531,7 @@ void Wannier(int Solver,
       //}
       if((fpwn90=fopen(fname4,"wt"))==NULL){
         printf("Error in opening %s for input file for wannier90.\n",fname4);
-        exit(0);
+        openmx_fatal_exit();
       }
      // i=0;
       fprintf(fpwn90, "num_bands %d\n", BANDNUM);
@@ -2840,7 +2832,7 @@ void Wannier(int Solver,
 	printf("******************************************************************\n");
 	printf("* Error in opening file %s for writing Mmn(k,b).\n",fname);
 	printf("******************************************************************\n");
-	exit(0);     
+	openmx_fatal_exit();
 
       }
 
@@ -2911,8 +2903,7 @@ void Wannier(int Solver,
         printf(" Error in opening file %s for reading Mmn(k,b). Please check it!\n",fname);
         printf("*****************************************************************\n");
       }
-      MPI_Finalize();
-      exit(0);
+      openmx_fatal_exit();
     }
 
     else{
@@ -2950,8 +2941,7 @@ void Wannier(int Solver,
 	  printf("******************************* ERROR ***************************************\n");
 	}
  
-        MPI_Finalize();
-	exit(0);
+	openmx_fatal_exit();
       }
     } 
 
@@ -3828,8 +3818,11 @@ void Wannier(int Solver,
         printf("**************************** WARNING ***************************** ---> SPRD\n");
       }
 
-      MPI_Finalize(); 
-      exit(0);
+      if (max_steps==0) {
+        MPI_Finalize();
+        exit(EXIT_SUCCESS);
+      }
+      openmx_fatal_exit();
     }
 
   }/* spin component */
@@ -5146,7 +5139,7 @@ void Getting_Uk(dcomplex ****Amnk, int spinsize, int kpt_num, int band_num, int 
 	free(dvt);
 	free(dz);
 	free(da);
-	exit(0);
+	openmx_fatal_exit();
       }else{
 	printf("!!!!!!!!!!!!!!!!!!!ERROR!!!!!!!!!!!!!!!!!!!!\n");
 	printf("! In subroutine Getting_Uk:                !\n");
@@ -5171,7 +5164,7 @@ void Getting_Uk(dcomplex ****Amnk, int spinsize, int kpt_num, int band_num, int 
 	free(dvt);
 	free(dz);
 	free(da);
-	exit(0);
+	openmx_fatal_exit();
       }
       ia=0;
       for(j=0;j<band_num;j++){
@@ -5467,7 +5460,7 @@ void Getting_Utilde(dcomplex ****Amnk, int spinsize, int kpt_num,
 	free(dvt);
 	free(dz);
 	free(da);
-	exit(0);
+	openmx_fatal_exit();
       }else{
 	printf("!!!!!!!!!!!!!!!!!!!ERROR!!!!!!!!!!!!!!!!!!!!\n");
 	printf("! In subroutine Getting_Utilde:                !\n");
@@ -5492,7 +5485,7 @@ void Getting_Utilde(dcomplex ****Amnk, int spinsize, int kpt_num,
 	free(dvt);
 	free(dz);
 	free(da);
-	exit(0);
+	openmx_fatal_exit();
       }
       ia=0;
       for(j=0;j<band_num;j++){
@@ -6454,15 +6447,13 @@ void Cal_Ukmatrix(dcomplex ***deltaW, dcomplex ***Ukmatrix, int kpt_num, int wan
       printf("Error in subroutine Cal_Ukmatrix when calling zheev\n");
       printf("with an illegal value for the %ith argument.\n", -info);
       printf("*********************** Error **********************\n");
-      MPI_Finalize();
-      exit(0); 
+      openmx_fatal_exit();
     }else if(info>0){
       printf("*********************** Error **********************\n");
       printf("Error in subroutine Cal_Ukmatrix when calling zheev\n");
       printf("which can not get convergence.\n");
       printf("*********************** Error **********************\n");
-      MPI_Finalize();
-      exit(0);
+      openmx_fatal_exit();
     }else{
       /*     printf("zheev success!\n"); */
     }
@@ -6618,6 +6609,39 @@ void Cal_Ukmatrix(dcomplex ***deltaW, dcomplex ***Ukmatrix, int kpt_num, int wan
 
 
 #pragma optimization_level 1
+/* Keep the one-based row interface used by the Fourier builders and
+   EigenBand_lapack. A single contiguous allocation per matrix lets
+   BLAS use the same workspace, including the two padding rows. */
+static dcomplex **wannier_square(int ld)
+{
+  dcomplex **rows=NULL,*data=NULL;
+  if (ld>0 && (size_t)ld<=((size_t)-1)/sizeof(*data)/(size_t)ld) {
+    rows=(dcomplex**)malloc(sizeof(*rows)*(size_t)ld);
+    data=(dcomplex*)calloc((size_t)ld*ld,sizeof(*data));
+  }
+  if (!rows || !data) {
+    fprintf(stderr,"EigenState_k: could not allocate %d x %d matrix.\n",ld,ld);
+    openmx_fatal_exit();
+  }
+  for (int i=0;i<ld;++i) rows[i]=data+(size_t)i*ld;
+  return rows;
+}
+
+static void wannier_collinear_solve(int n,int ld,dcomplex **S,dcomplex **H,
+                                    dcomplex **C,double *values,dcomplex **states)
+{
+  dcomplex one={1.0,0.0},zero={0.0,0.0};
+  /* S is transposed in C storage, so BLAS sees U diag(s^-1/2).
+     BLAS sees H^T, and the returned vectors are one row per state. */
+  F77_NAME(zgemm,ZGEMM)("T","N",&n,&n,&n,&one,&H[1][1],&ld,&S[1][1],&ld,&zero,&C[1][1],&ld);
+  F77_NAME(zgemm,ZGEMM)("C","N",&n,&n,&n,&one,&S[1][1],&ld,&C[1][1],&ld,&zero,&H[1][1],&ld);
+  for (int i=1;i<=n;++i)
+    for (int j=1;j<=n;++j) C[i][j]=H[j][i];
+  EigenBand_lapack(C,values,n,n,1);
+  F77_NAME(zgemm,ZGEMM)("N","T",&n,&n,&n,&one,&S[1][1],&ld,&C[1][1],&ld,&zero,&H[1][1],&ld);
+  for (int j=1;j<=n;++j) memcpy(&states[j][1],&H[j][1],sizeof(dcomplex)*(size_t)n);
+}
+
 void EigenState_k(double k1, double k2, double k3, int *MP, int spinsize, int SpinP_switch, 
                   int fsize, int fsize2, int fsize3,  dcomplex ***Wk1, double **EigenVal1, 
                   double ****fOLP, double *****fHks, double *****fiHks,
@@ -6703,24 +6727,10 @@ void EigenState_k(double k1, double k2, double k3, int *MP, int spinsize, int Sp
   ko = (double*)malloc(sizeof(double)*fsize3);
   M1 = (double*)malloc(sizeof(double)*fsize3);
 
-  S = (dcomplex**)malloc(sizeof(dcomplex*)*fsize3);
-  for (i=0; i<fsize3; i++){
-    S[i] = (dcomplex*)malloc(sizeof(dcomplex)*fsize3);
-    for (j=0; j<fsize3; j++){ S[i][j].r = 0.0; S[i][j].i = 0.0; }
-  }
+  S = wannier_square(fsize3);
+  H = wannier_square(fsize3);
+  C = wannier_square(fsize3);
 
-  H = (dcomplex**)malloc(sizeof(dcomplex*)*fsize3);
-  for (i=0; i<fsize3; i++){
-    H[i] = (dcomplex*)malloc(sizeof(dcomplex)*fsize3);
-    for (j=0; j<fsize3; j++){ H[i][j].r = 0.0; H[i][j].i = 0.0; }
-  }
-
-  C = (dcomplex**)malloc(sizeof(dcomplex*)*fsize3);
-  for (i=0; i<fsize3; i++){
-    C[i] = (dcomplex*)malloc(sizeof(dcomplex)*fsize3);
-    for (j=0; j<fsize3; j++){ C[i][j].r = 0.0; C[i][j].i = 0.0; }
-  }
-  
   /* 
      set kpoints, k1, k2 and k3 are fractional coordinates
      while kx, ky and kz are Cartesian coordinates
@@ -6739,8 +6749,7 @@ void EigenState_k(double k1, double k2, double k3, int *MP, int spinsize, int Sp
     if (ko[l]<OLP_eigen_cut){
       printf("found an overcomplete basis set\n");
 
-      MPI_Finalize(); 
-      exit(0); 
+      openmx_fatal_exit();
     }
   } 
 
@@ -6761,125 +6770,20 @@ void EigenState_k(double k1, double k2, double k3, int *MP, int spinsize, int Sp
     } 
   } 
 
+  /* The same orthonormalizing transform serves both spin channels. */
+  for (i1=1; i1<=fsize; ++i1) {
+    for (j1=i1+1; j1<=fsize; ++j1) {
+      Ctmp1=S[i1][j1];
+      S[i1][j1]=S[j1][i1];
+      S[j1][i1]=Ctmp1;
+    }
+  }
+
   for (spin=0; spin<spinsize; spin++){
-
-    /* transpose S */
-
-    for (i1=1; i1<=fsize; i1++){
-      for (j1=i1+1; j1<=fsize; j1++){
-	Ctmp1 = S[i1][j1];
-	Ctmp2 = S[j1][i1];
-	S[i1][j1] = Ctmp2;
-	S[j1][i1] = Ctmp1;
-      }
-    }
-
-    /****************************************************
-                          collinear 
-    ****************************************************/
-
     if (SpinP_switch==0 || SpinP_switch==1){
-
       Hamiltonian_Band_Wannier(fHks[spin],H,MP,k1,k2,k3,Total_NumOrbs);
-
-      /****************************************************
-                        M1 * U^t * H * U * M1
-      ****************************************************/
-
-      /* H * U * M1 */
-
-      for (j1=1; j1<=fsize; j1++){
-	for (i1=1; i1<=fsize; i1++){
-
-	  sumr = 0.0;
-	  sumi = 0.0;
-
-	  for (l=1; l<=fsize; l++){
-	    sumr += H[i1][l].r*S[j1][l].r - H[i1][l].i*S[j1][l].i;
-	    sumi += H[i1][l].r*S[j1][l].i + H[i1][l].i*S[j1][l].r;
-	  }
-
-	  C[j1][i1].r = sumr;
-	  C[j1][i1].i = sumi;
-	}
-      }     
-
-      /* M1 * U^+ H * U * M1 */
-
-      for (i1=1; i1<=fsize; i1++){
-	for (j1=1; j1<=fsize; j1++){
-	  sumr = 0.0;
-	  sumi = 0.0;
-	  for (l=1; l<=fsize; l++){
-	    sumr +=  S[i1][l].r*C[j1][l].r + S[i1][l].i*C[j1][l].i;
-	    sumi +=  S[i1][l].r*C[j1][l].i - S[i1][l].i*C[j1][l].r;
-	  }
-	  H[i1][j1].r = sumr;
-	  H[i1][j1].i = sumi;
-	  /*            printf("%10.5f ",sumr); */
-	}
-	/*              printf("\n"); */
-      } 
-
-      /* H to C */
-
-      for (i1=1; i1<=fsize; i1++){
-	for (j1=1; j1<=fsize; j1++){
-	  C[i1][j1] = H[i1][j1];
-	}
-      }
-
-      /* solve eigenvalue problem */
-
-      EigenBand_lapack(C,EigenVal1[spin],fsize,fsize,1);
-
-      /****************************************************
-	     transformation to the original eigenvectors.
-	     NOTE JRCAT-244p and JAIST-2122p 
-      ****************************************************/
-
-      /* transpose */
-      for (i1=1; i1<=fsize; i1++){
-	for (j1=i1+1; j1<=fsize; j1++){
-	  Ctmp1 = S[i1][j1];
-	  Ctmp2 = S[j1][i1];
-	  S[i1][j1] = Ctmp2;
-	  S[j1][i1] = Ctmp1;
-	}
-      }
-
-      /* transpose */
-      for (i1=1; i1<=fsize; i1++){
-	for (j1=i1+1; j1<=fsize; j1++){
-	  Ctmp1 = C[i1][j1];
-	  Ctmp2 = C[j1][i1];
-	  C[i1][j1] = Ctmp2;
-	  C[j1][i1] = Ctmp1;
-	}
-      }
-
-      /* calculate wave functions */
-
-      for (i1=1; i1<=fsize; i1++){
-	for (j1=1; j1<=fsize; j1++){
-	  sumr = 0.0;
-	  sumi = 0.0;
-	  for (l=1; l<=fsize; l++){
-	    sumr +=  S[i1][l].r*C[j1][l].r - S[i1][l].i*C[j1][l].i;
-	    sumi +=  S[i1][l].r*C[j1][l].i + S[i1][l].i*C[j1][l].r;
-	  }
-
-	  Wk1[spin][j1][i1].r = sumr;
-	  Wk1[spin][j1][i1].i = sumi;
-		
-	}
-      }
+      wannier_collinear_solve(fsize,fsize3,S,H,C,EigenVal1[spin],Wk1[spin]);
     }
-
-    /****************************************************
-                        non-collinear 
-    ****************************************************/
- 
     else if (SpinP_switch==3){
 
       Hamiltonian_Band_NC_Wannier(fHks,fiHks,H,MP,k1,k2,k3,Total_NumOrbs);
@@ -6978,22 +6882,9 @@ void EigenState_k(double k1, double k2, double k3, int *MP, int spinsize, int Sp
     }
   } /* spin */
 
-  /* free of array */
-  for (i=0; i<fsize3; i++){
-    free(C[i]);
-  }
-  free(C);
- 
-  for (i=0; i<fsize3; i++){
-    free(H[i]); 
-  }
-  free(H);
- 
-  for (i=0; i<fsize3; i++){
-    free(S[i]); 
-  }    
-  free(S);
-
+  free(C[0]); free(C);
+  free(H[0]); free(H);
+  free(S[0]); free(S);
   free(M1); 
   free(ko);
 
@@ -8510,8 +8401,7 @@ void Disentangling_Bands(dcomplex ****Uk, dcomplex *****Mmnkb_zero, int spinsize
             printf("* are frozen. While the WF number is %i.            \n",wan_num);
             printf("*********************** Error **********************\n");	    
          }
-         MPI_Finalize();
-	 exit(0);
+	 openmx_fatal_exit();
 	}
 	if(Mk<wan_num){
 	  Getting_Zmatrix(Utmp,k,wb,tot_bvector,Mmnkb,Udis,kplusb,band_num,wan_num,Mk,nbandwin,nbandfroz);
@@ -8539,8 +8429,7 @@ void Disentangling_Bands(dcomplex ****Uk, dcomplex *****Mmnkb_zero, int spinsize
             printf("* are frozen. While the WF number is %i.            \n",wan_num);
             printf("*********************** Error **********************\n");
           }
-          MPI_Finalize();
-	  exit(0);
+	  openmx_fatal_exit();
 	}
 	if(Mk==wan_num){
 	  /* all the bands are frozen, which contribution is considered when calculating the frozen part*/
@@ -8604,8 +8493,7 @@ void Disentangling_Bands(dcomplex ****Uk, dcomplex *****Mmnkb_zero, int spinsize
 	    printf("*************************** Error *************************\n");
             fflush(0);
           }
-          MPI_Finalize();
-	  exit(0);
+	  openmx_fatal_exit();
 	}else if(info>0){
           if (myid==Host_ID){
 	    printf("*************************** Error *************************\n");
@@ -8615,8 +8503,7 @@ void Disentangling_Bands(dcomplex ****Uk, dcomplex *****Mmnkb_zero, int spinsize
 	    printf("*************************** Error *************************\n");
             fflush(0);
           }
-          MPI_Finalize();
-	  exit(0);
+	  openmx_fatal_exit();
 	}
 
         else{
@@ -8788,8 +8675,7 @@ void Disentangling_Bands(dcomplex ****Uk, dcomplex *****Mmnkb_zero, int spinsize
 	  printf("subspace with an illegal value for the %ith argument.\n", -info);
 	  printf("*********************** Error **********************\n");
         }
-        MPI_Finalize();
-	exit(0);
+	openmx_fatal_exit();
       }else if(info>0){
         if (myid==Host_ID){
 	  printf("*********************** Error **********************\n");
@@ -8797,8 +8683,7 @@ void Disentangling_Bands(dcomplex ****Uk, dcomplex *****Mmnkb_zero, int spinsize
 	  printf("subspace which can not get convergence.\n");
 	  printf("*********************** Error **********************\n");
         }
-        MPI_Finalize();
-	exit(0);
+	openmx_fatal_exit();
       }else{
 	/*       printf("zheev success!\n"); */
         if(myid==Host_ID){
@@ -9365,13 +9250,13 @@ void Wannier_Interpolation(dcomplex ****Uk, double ***eigen, int spinsize, int S
 	     printf("Error in calling zheev to diagonalize H within optimized\n");
 	     printf("subspace with an illegal value for the %ith argument.\n", -info);
 	     printf("*********************** Error **********************\n");
-	     exit(0);
+	     openmx_fatal_exit();
 	   }else if(info>0){
 	     printf("*********************** Error **********************\n");
 	     printf("Error in calling zheev to diagonalize H within optimized\n");
 	     printf("subspace which can not get convergence.\n");
 	     printf("*********************** Error **********************\n");
-	     exit(0);
+	     openmx_fatal_exit();
 	   }else{
 	     /*       printf("zheev success!\n"); */
 	     fprintf(fpBand,"%d %lf %lf %lf\n", wan_num,kpath[0][k], kpath[1][k], kpath[2][k]);
@@ -9580,8 +9465,7 @@ void Wigner_Seitz_Vectors(double metric[3][3], double rtv[4][4], int knum_i,
       printf("Message: Please try to set Wannier.Kgrid has the similar ratio as above.\n");
       printf("************************************INFO*************************************\n");
     }
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 }/* Wigner_Seitz_Vectors */
 
@@ -9707,13 +9591,13 @@ void Udis_projector_frozen(dcomplex ****Uk,int ***Nk,int ***innerNk,int kpt_num,
 	printf("Error in Udis_projector_frozen when calling zheev\n");
 	printf("with an illegal value for the %ith argument.\n", -info);
 	printf("*********************** Error **********************\n");
-	exit(0);
+	openmx_fatal_exit();
       }else if(info>0){
 	printf("*********************** Error **********************\n");
 	printf("Error in Udis_projector_frozen when calling zheev\n");
 	printf("which can not get convergence.\n");
 	printf("*********************** Error **********************\n");
-	exit(0);
+	openmx_fatal_exit();
       }else{
 	for(i=0;i<Nkp;i++){
 	  if(dw[i]<-smallvalue || dw[i]>(1.0+smallvalue)){
@@ -9722,7 +9606,7 @@ void Udis_projector_frozen(dcomplex ****Uk,int ***Nk,int ***innerNk,int kpt_num,
 	    printf("Please check and try again.\n");
 	    printf("**************************** ERROR ****************************\n");
 	    fflush(0);
-	    exit(0);
+	    openmx_fatal_exit();
 	  }
 	}
       }
@@ -10246,8 +10130,7 @@ void OutData_WF(char *inputfile, int rnum, int **rvect, const OpenMXIoWannier *s
 	if (fabs(wmod)<1e-50){
 	  printf("The mode of Wannier Function is nearly zero. Please check the calculation.\n");
 
-	  MPI_Finalize(); 
-	  exit(0);
+	  openmx_fatal_exit();
 	}
 
 	wr=wr/wmod;

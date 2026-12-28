@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <time.h>
@@ -23,7 +24,7 @@ void outputfile1(const OpenMXChemicalPotentials *chemical, const OpenMXThermodyn
       fp = fopen(fname, "a");   
       if (fp==NULL){
         printf("error in outputfile1\n");
-        exit(0); 
+        openmx_fatal_exit();
       }
       else{
 
@@ -54,13 +55,12 @@ void outputfile1(const OpenMXChemicalPotentials *chemical, const OpenMXThermodyn
 
       fp = fopen(fname, "a");   
 
-      setvbuf(fp,buf,_IOFBF,fp_bsize);  /* setvbuf */
-
       if (fp==NULL){
         printf("error in outputfile1\n");
-        exit(0); 
+        openmx_fatal_exit();
       }
       else{
+        setvbuf(fp,buf,_IOFBF,fp_bsize);
 	
         fprintf(fp,"\n*******************************************************\n"); 
         fprintf(fp,"        Total energy (Hartree) at MD =%2d        \n",MD_iter);
@@ -229,14 +229,13 @@ void outputfile1(const OpenMXChemicalPotentials *chemical, const OpenMXThermodyn
 
       fp = fopen(fname, "a");   
 
-      setvbuf(fp,buf,_IOFBF,fp_bsize);  /* setvbuf */
-
       if (fp==NULL){
         printf("error in outputfile1\n");
-        exit(0); 
+        openmx_fatal_exit();
       }
 
       else{
+        setvbuf(fp,buf,_IOFBF,fp_bsize);
 
         if (orbitalOpt_iter==1){
           fprintf(fp,"\n***********************************************************\n");

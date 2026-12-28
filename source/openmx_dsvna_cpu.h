@@ -277,7 +277,7 @@ static void SetPro_DSVNA_CPU(OpenMXMemoryLog *memory_log, const OpenMXProjectorM
         for (LL=0; LL<=Lmax_Four_Int; LL++){
           for (m=-LL; m<=LL; m++){
             const size_t at = (size_t)LL*host.cy_stride+(size_t)(host.pad+LL-m);
-            ComplexSH(LL,m,theta,phi,SH,dSHt,dSHp);
+            OpenMX_TwoCenterSH(LL,m,theta,phi,SH,dSHt,dSHp);
             simd_cy[at] = SH[0];                      simd_cy[host.cy_length+at] = -SH[1];
             simd_cy[2*host.cy_length+at] = dSHt[0];   simd_cy[3*host.cy_length+at] = -dSHt[1];
             simd_cy[4*host.cy_length+at] = dSHp[0];   simd_cy[5*host.cy_length+at] = -dSHp[1];
@@ -408,7 +408,7 @@ static void SetPro_DSVNA_CPU(OpenMXMemoryLog *memory_log, const OpenMXProjectorM
         else
 	for(m=-LL; m<=LL; m++){
 
-	  ComplexSH(LL,m,theta,phi,SH,dSHt,dSHp);
+	  OpenMX_TwoCenterSH(LL,m,theta,phi,SH,dSHt,dSHp);
 
 	  SH[1]   = -SH[1];
 	  dSHt[1] = -dSHt[1];
@@ -537,11 +537,13 @@ static void SetPro_DSVNA_CPU(OpenMXMemoryLog *memory_log, const OpenMXProjectorM
         OpenMXVnaConvert convert;
         const size_t block_index = openmx_block_index(&DS_VNA->layout,Mc_AN,h_AN);
         convert.onsite = (h_AN==0);
-        convert.polar = (fabs(siT)<10e-14);
+        /* The axial SH table already contains the finite azimuthal limit. */
+        const double azimuth_scale = fabs(siT)<1.e-13 ? 1.0 : siT;
+        convert.polar = 0;
         convert.c1 = siT*coP; convert.c2 = coT*coP/r; convert.c4 = siT*siP; convert.c5 = coT*siP/r;
         convert.c7 = coT; convert.c8 = siT/r;
-        convert.c3 = convert.polar ? 0.0 : siP/siT/r;
-        convert.c6 = convert.polar ? 0.0 : coP/siT/r;
+        convert.c3 = siP/azimuth_scale/r;
+        convert.c6 = coP/azimuth_scale/r;
         convert.acc_stride = buffers.projector_capacity;
         convert.width = host.width; convert.ld = host.width;
         convert.out_stride = (size_t)DS_VNA->layout.shapes[2*block_index+1];
@@ -676,10 +678,10 @@ static void SetPro_DSVNA_CPU(OpenMXMemoryLog *memory_log, const OpenMXProjectorM
 		  if (fabs(siT)<10e-14){
 
 		    openmx_projector_block_row(DS_VNA,1,Mc_AN,h_AN,num0+L0+M0)[num1+L1+M1] =
-		      -8.0*(Type_DS_VNA)(siT*coP*CsumNLr.r + coT*coP/r*CsumNLt.r);
+		      -8.0*(Type_DS_VNA)(siT*coP*CsumNLr.r + coT*coP/r*CsumNLt.r - siP/r*CsumNLp.r);
 
 		    openmx_projector_block_row(DS_VNA,2,Mc_AN,h_AN,num0+L0+M0)[num1+L1+M1] =
-		      -8.0*(Type_DS_VNA)(siT*siP*CsumNLr.r + coT*siP/r*CsumNLt.r);
+		      -8.0*(Type_DS_VNA)(siT*siP*CsumNLr.r + coT*siP/r*CsumNLt.r + coP/r*CsumNLp.r);
 
 		    openmx_projector_block_row(DS_VNA,3,Mc_AN,h_AN,num0+L0+M0)[num1+L1+M1] =
 		      -8.0*(Type_DS_VNA)(coT*CsumNLr.r - siT/r*CsumNLt.r);

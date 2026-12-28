@@ -16,6 +16,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <time.h>
@@ -3574,7 +3575,7 @@ void Calc_NAO_Cluster(double *****CDM, const OpenMXElectronicViews *electronic){
 
       if (Num_NRB2 == 0 && Num_NRB3 == 0){
 	printf("\n ### STOP (Num_NRB2=0 & Num_NRB3=0) (ID=%d) \n",myid);
-	exit(0);
+	openmx_fatal_exit();
       }
 
       for (i=0; i<SizeMat; i++){

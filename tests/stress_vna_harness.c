@@ -49,9 +49,8 @@ static double product(int a,int b,int c,int i,int d,int e,int f,int j){
   return sum;
 }
 /* Scalar tensor algebra, deliberately independent of the output layout and
-   production accumulation loops. Preserve two inherited stress scalings
-   (symmetrization twice and damping twice); this ownership change does not
-   adjudicate their physical interpretation. Full-app stress is compared too. */
+   production accumulation loops. The strain prefactor, unlike the force,
+   accounts for the pair partner of the overlap derivative. */
 static void reference(int where,int h,int q,int i,int j,double force[3],double stress[3][3]){
   const int g=M2G[1],ig=neighbors[g][h],jg=neighbors[g][q],mj=F_G2M[jg];
   const double damp=dampingF(Spe_Atom_Cut1[WhatSpecies[ig]]+Spe_Atom_Cut1[WhatSpecies[jg]],distances[ig][rmi[1][h][q]]);
@@ -87,7 +86,7 @@ static void reference(int where,int h,int q,int i,int j,double force[3],double s
       if(q)force[a]-=product(0,Matomnum+1,rmi[1][0][h],i,a+1,Matomnum+1,rmi[1][0][q],j);
     }
   }
-  for(int a=0;a<3;a++){force[a]*=damp;for(int b=0;b<3;b++)stress[a][b]*=damp*damp;}
+  for(int a=0;a<3;a++){force[a]*=damp;for(int b=0;b<3;b++)stress[a][b]*=damp;}
   if((!h&&q)||(h&&!q)){
     const int k=h?h:q;double r=distances[g][k];
     const double ratio=r>=Spe_Atom_Cut1[WhatSpecies[ig]]+Spe_Atom_Cut1[WhatSpecies[jg]]?0:-.14*r*exp(-.07*r*r)/damp;
@@ -96,7 +95,7 @@ static void reference(int where,int h,int q,int i,int j,double force[3],double s
     for(int a=0;a<3;a++){
       const double dx=coords[ig][a+1]+atv[images[g][h]][a+1]-coords[jg][a+1]-atv[images[g][q]][a+1];
       const double term=p*ratio*dx/r*(h?-1:1);force[a]+=term;
-      if(!h)for(int b=0;b<3;b++)stress[a][b]+=term*(coords[ig][b+1]+atv[images[g][h]][b+1]-coords[jg][b+1]-atv[images[g][q]][b+1]);
+      if(!h)for(int b=0;b<3;b++)stress[a][b]+=.5*term*(coords[ig][b+1]+atv[images[g][h]][b+1]-coords[jg][b+1]-atv[images[g][q]][b+1]);
     }
   }
 }

@@ -20,7 +20,50 @@
 #define SXG_DEN_MIN 1.0e-14
 #endif
 
-void Inverse(int n, double **a, double **ia);
+/* A central difference along each grid vector gives G grad(n), with
+   the three grid vectors as rows of G. Use G^-1 for both the gradient
+   and the divergence of the potential. A Cartesian polynomial fit on
+   the 27 neighbours would depend on the orientation of a skew cell. */
+static void SXG_inverse_grid(const double gtv[4][4],double igtv[4][4])
+{
+  double detA;
+  detA =
+      gtv[1][1]*gtv[2][2]*gtv[3][3]
+	+ gtv[1][2]*gtv[2][3]*gtv[3][1]
+	+ gtv[1][3]*gtv[2][1]*gtv[3][2]
+	- gtv[1][3]*gtv[2][2]*gtv[3][1]
+	- gtv[1][2]*gtv[2][1]*gtv[3][3]
+	- gtv[1][1]*gtv[2][3]*gtv[3][2];
+
+  igtv[1][1] =  (gtv[2][2]*gtv[3][3] - gtv[2][3]*gtv[3][2])/detA;
+  igtv[2][1] = -(gtv[2][1]*gtv[3][3] - gtv[2][3]*gtv[3][1])/detA;
+  igtv[3][1] =  (gtv[2][1]*gtv[3][2] - gtv[2][2]*gtv[3][1])/detA;
+
+  igtv[1][2] = -(gtv[1][2]*gtv[3][3] - gtv[1][3]*gtv[3][2])/detA;
+  igtv[2][2] =  (gtv[1][1]*gtv[3][3] - gtv[1][3]*gtv[3][1])/detA;
+  igtv[3][2] = -(gtv[1][1]*gtv[3][2] - gtv[1][2]*gtv[3][1])/detA;
+
+  igtv[1][3] =  (gtv[1][2]*gtv[2][3] - gtv[1][3]*gtv[2][2])/detA;
+  igtv[2][3] = -(gtv[1][1]*gtv[2][3] - gtv[1][3]*gtv[2][1])/detA;
+  igtv[3][3] =  (gtv[1][1]*gtv[2][2] - gtv[1][2]*gtv[2][1])/detA;
+}
+
+/* Keep the accelerator/worker payload layout. Only the six axial
+   neighbours of slot 13 have nonzero weights (c varies fastest). */
+static void SXG_gradient_weights(const double gtv[4][4],double weights[27*27])
+{
+  const int stride[] = {9,3,1};
+  double inv[4][4];
+  SXG_inverse_grid(gtv,inv);
+  memset(weights,0,27*27*sizeof(*weights));
+  for (int d=0; d<3; ++d) {
+    double *row = weights + 27*stride[d];
+    for (int a=0; a<3; ++a) {
+      row[13+stride[a]] =  0.5*inv[d+1][a+1];
+      row[13-stride[a]] = -0.5*inv[d+1][a+1];
+    }
+  }
+}
 
 #if OPENMX_GPU_HIP
 /* ---------------------------------------------------------------------
@@ -59,48 +102,16 @@ static int Set_XC_Grid_GPU_Native(int XC_P_switch, double exx_alpha, double exx_
   const int Ng3 = Max_Grid_Index_D[3] - Min_Grid_Index_D[3] + 1;
   const int pcc = (PCC_switch == 1);
   const int rotate = (SpinP_switch == 3 && (XC_P_switch == 1 || XC_P_switch == 2));
-  double mat_storage[30][30], inv_storage[30][30];
-  double *Mat[30], *InvMat[30], inv[27 * 27];
+  double inv[27 * 27];
   double *dden_out[6], *dexc_out[6];
-  int i, i1, j1, k1, i2, j2, k2, p, q;
-  double x, y, z, x1, y1, z1;
+  int i;
 
   if (XC_P_switch<0 || XC_P_switch>3) return 0;
   if (dc_Type == 3 || dc_Type == 4) return 0;
   if (!SXG_gpu_enabled()) return 0;
   if (n <= 0) return 1;
 
-  /* the 27-point interpolation matrix of the host path */
-  for (i = 0; i < 30; i++) {
-    Mat[i] = mat_storage[i];
-    InvMat[i] = inv_storage[i];
-  }
-  p = 0;
-  for (i1 = -1; i1 <= 1; i1++) {
-    for (j1 = -1; j1 <= 1; j1++) {
-      for (k1 = -1; k1 <= 1; k1++) {
-        x = (double)i1 * gtv[1][1] + (double)j1 * gtv[2][1] + (double)k1 * gtv[3][1];
-        y = (double)i1 * gtv[1][2] + (double)j1 * gtv[2][2] + (double)k1 * gtv[3][2];
-        z = (double)i1 * gtv[1][3] + (double)j1 * gtv[2][3] + (double)k1 * gtv[3][3];
-        q = 0;
-        for (i2 = 0; i2 <= 2; i2++) {
-          x1 = pow(x, (double)i2);
-          for (j2 = 0; j2 <= 2; j2++) {
-            y1 = pow(y, (double)j2);
-            for (k2 = 0; k2 <= 2; k2++) {
-              z1 = pow(z, (double)k2);
-              Mat[p][q] = x1 * y1 * z1;
-              q++;
-            }
-          }
-        }
-        p++;
-      }
-    }
-  }
-  Inverse(26, Mat, InvMat);
-  for (p = 0; p < 27; p++)
-    for (q = 0; q < 27; q++) inv[p * 27 + q] = InvMat[p][q];
+  SXG_gradient_weights(gtv,inv);
 
   if (dDen_Grid != NULL)
     for (i = 0; i < 6; i++) dden_out[i] = dDen_Grid[i / 3][i % 3];
@@ -358,7 +369,7 @@ static int SXG_slab_worker(void *opaque, int worker, int phase)
   return 1;
   }
   if (phase == OPENMX_GPU_WORKER_EXECUTE) {
-  /* 1. dDen_Grid: the 27-point interpolation (dDen_Grid_calc_method 2) */
+  /* 1. dDen_Grid: the central differences along the grid vectors */
 #if OPENMX_GPU_HIP
 #pragma omp target teams distribute parallel for thread_limit(128) is_device_ptr(d_den0, d_den1, d_pcc0, d_pcc1, d_dden, d_inv)
 #else
@@ -849,11 +860,9 @@ static int Set_XC_Grid_GPU(int XC_P_switch, double exx_alpha, double exx_omega,
   const int Ng3 = Max_Grid_Index_D[3] - Min_Grid_Index_D[3] + 1;
   const int pcc = (PCC_switch == 1);
   const int rotate = (SpinP_switch == 3 && (XC_P_switch == 1 || XC_P_switch == 2));
-  double mat_storage[30][30], inv_storage[30][30];
-  double *Mat[30], *InvMat[30], inv[27 * 27];
+  double inv[27 * 27];
   SXG_Work work={0};
-  int i, i1, j1, k1, i2, j2, k2, p, q;
-  double x, y, z, x1, y1, z1;
+  int i;
 
 #if OPENMX_GPU_HIP
   if (XC_P_switch<0 || XC_P_switch>3) return 0;
@@ -871,38 +880,7 @@ static int Set_XC_Grid_GPU(int XC_P_switch, double exx_alpha, double exx_omega,
   if (dc_Type == 3 || dc_Type == 4) return 0;
   const int enabled=SXG_gpu_enabled();
 #endif
-  /* the 27-point interpolation matrix of the host path */
-  /* Fixed-size host scratch avoids 62 unchecked allocations per call. */
-  for (i = 0; i < 30; i++) {
-    Mat[i] = mat_storage[i];
-    InvMat[i] = inv_storage[i];
-  }
-  p = 0;
-  for (i1 = -1; i1 <= 1; i1++) {
-    for (j1 = -1; j1 <= 1; j1++) {
-      for (k1 = -1; k1 <= 1; k1++) {
-        x = (double)i1 * gtv[1][1] + (double)j1 * gtv[2][1] + (double)k1 * gtv[3][1];
-        y = (double)i1 * gtv[1][2] + (double)j1 * gtv[2][2] + (double)k1 * gtv[3][2];
-        z = (double)i1 * gtv[1][3] + (double)j1 * gtv[2][3] + (double)k1 * gtv[3][3];
-        q = 0;
-        for (i2 = 0; i2 <= 2; i2++) {
-          x1 = pow(x, (double)i2);
-          for (j2 = 0; j2 <= 2; j2++) {
-            y1 = pow(y, (double)j2);
-            for (k2 = 0; k2 <= 2; k2++) {
-              z1 = pow(z, (double)k2);
-              Mat[p][q] = x1 * y1 * z1;
-              q++;
-            }
-          }
-        }
-        p++;
-      }
-    }
-  }
-  Inverse(26, Mat, InvMat);
-  for (p = 0; p < 27; p++)
-    for (q = 0; q < 27; q++) inv[p * 27 + q] = InvMat[p][q];
+  SXG_gradient_weights(gtv,inv);
 
   work.XC_P_switch=XC_P_switch; work.pcc=pcc; work.rotate=rotate;
   work.exx_alpha=exx_alpha; work.exx_omega=exx_omega;
@@ -1017,18 +995,7 @@ void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch,
 
   double tmp0,tmp1;
   double cot,sit,sip,cop,phi,theta;
-  double detA,igtv[4][4];
-#if OPENMX_GPU_HIP
-  double **InvMat,**Mat;
-  double x,y,z,x1,y1,z1,sum0,sum1;
-  int p,q,dDen_Grid_calc_method;
-#else
-  double **InvMat,**Mat,fden0[30],fden1[30];
-  double up_x[30],up_y[30],up_z[30];
-  double dn_x[30],dn_y[30],dn_z[30];
-  double x,y,z,x1,y1,z1,sum0,sum1;
-  int p,q,inv_calc_flag,dDen_Grid_calc_method;
-#endif
+  double igtv[4][4];
   int numprocs,myid;
 
   /* for OpenMP */
@@ -1045,49 +1012,6 @@ void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch,
                  allocation of arrays
   ****************************************************/
   dDen_Grid_NULL_flag = 0;
-
-  if ( XC_switch==4 ){
-
-    Mat = (double**)malloc(sizeof(double*)*30);
-    for (i=0; i<30; i++){
-      Mat[i] = (double*)malloc(sizeof(double)*30);
-    }
-
-    InvMat = (double**)malloc(sizeof(double*)*30);
-    for (i=0; i<30; i++){
-      InvMat[i] = (double*)malloc(sizeof(double)*30);
-    }
-#if OPENMX_GPU_HIP
-    /* The 27-point interpolation matrix depends only on the grid cell, not
-       on MN.  Build it once per Set_XC_Grid call before the grid loops so the
-       loops themselves can be safely distributed across OpenMP threads. */
-    p = 0;
-    for (i1=-1; i1<=1; i1++){
-      for (j1=-1; j1<=1; j1++){
-        for (k1=-1; k1<=1; k1++){
-          x = (double)i1*gtv[1][1] + (double)j1*gtv[2][1] + (double)k1*gtv[3][1];
-          y = (double)i1*gtv[1][2] + (double)j1*gtv[2][2] + (double)k1*gtv[3][2];
-          z = (double)i1*gtv[1][3] + (double)j1*gtv[2][3] + (double)k1*gtv[3][3];
-
-          q = 0;
-          for (i2=0; i2<=2; i2++){
-            x1 = pow(x,(double)i2);
-            for (j2=0; j2<=2; j2++){
-              y1 = pow(y,(double)j2);
-              for (k2=0; k2<=2; k2++){
-                z1 = pow(z,(double)k2);
-                Mat[p][q] = x1*y1*z1;
-                q++;
-              }
-            }
-          }
-          p++;
-        }
-      }
-    }
-    Inverse(26,Mat,InvMat);
-#endif /* OPENMX_GPU_HIP */
-  }
 
   if ( XC_switch==4 && dDen_Grid==NULL){
 
@@ -1123,31 +1047,9 @@ void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch,
      calculate dDen_Grid
   ****************************************************/
 
-  dDen_Grid_calc_method = 2;
-
   if (XC_switch==4){
 
-    if (dDen_Grid_calc_method==1){
-
-      detA =
-          gtv[1][1]*gtv[2][2]*gtv[3][3]
-	+ gtv[1][2]*gtv[2][3]*gtv[3][1]
-	+ gtv[1][3]*gtv[2][1]*gtv[3][2]
-	- gtv[1][3]*gtv[2][2]*gtv[3][1]
-	- gtv[1][2]*gtv[2][1]*gtv[3][3]
-	- gtv[1][1]*gtv[2][3]*gtv[3][2];
-
-      igtv[1][1] =  (gtv[2][2]*gtv[3][3] - gtv[2][3]*gtv[3][2])/detA;
-      igtv[2][1] = -(gtv[2][1]*gtv[3][3] - gtv[2][3]*gtv[3][1])/detA;
-      igtv[3][1] =  (gtv[2][1]*gtv[3][2] - gtv[2][2]*gtv[3][1])/detA;
-
-      igtv[1][2] = -(gtv[1][2]*gtv[3][3] - gtv[1][3]*gtv[3][2])/detA;
-      igtv[2][2] =  (gtv[1][1]*gtv[3][3] - gtv[1][3]*gtv[3][1])/detA;
-      igtv[3][2] = -(gtv[1][1]*gtv[3][2] - gtv[1][2]*gtv[3][1])/detA;
-
-      igtv[1][3] =  (gtv[1][2]*gtv[2][3] - gtv[1][3]*gtv[2][2])/detA;
-      igtv[2][3] = -(gtv[1][1]*gtv[2][3] - gtv[1][3]*gtv[2][1])/detA;
-      igtv[3][3] =  (gtv[1][1]*gtv[2][2] - gtv[1][2]*gtv[2][1])/detA;
+    SXG_inverse_grid(gtv,igtv);
 
 #pragma omp parallel shared(My_NumGridD,Min_Grid_Index_D,Max_Grid_Index_D,igtv,dDen_Grid,PCCDensity_Grid_D,PCC_switch,Den0,Den1,Den2,Den3,den_min) private(OMPID,Nthrds,nmax,n,i,j,k,ri,ri1,ri2,i1,i2,j1,j2,k1,k2,MN,MN1,MN2,up_a,dn_a,up_b,dn_b,up_c,dn_c,Ng1,Ng2,Ng3)
       {
@@ -1270,227 +1172,6 @@ void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch,
 
       } /* #pragma omp parallel */
 
-    } // end of if (dDen_Grid_calc_method==1)
-
-    else if (dDen_Grid_calc_method==2){
-
-      /* calculation of dDen_Grid using an interpolation with 27 points */
-
-      Ng1 = Max_Grid_Index_D[1] - Min_Grid_Index_D[1] + 1;
-      Ng2 = Max_Grid_Index_D[2] - Min_Grid_Index_D[2] + 1;
-      Ng3 = Max_Grid_Index_D[3] - Min_Grid_Index_D[3] + 1;
-
-#if OPENMX_GPU_HIP
-      /* Each grid point writes a disjoint output element.  The old loop was
-         serial only because its 27-point scratch arrays and lazy inverse were
-         shared.  Keep the q accumulation order unchanged, but give every
-         OpenMP thread private scratch storage. */
-#pragma omp parallel
-      {
-        double fden0_local[27], fden1_local[27];
-
-#pragma omp for schedule(static)
-        for (int MN_local=0; MN_local<My_NumGridD; MN_local++){
-          if (den_min < (Den0[MN_local] + Den1[MN_local])){
-            int i_local = MN_local/(Ng2*Ng3);
-            int j_local = (MN_local-i_local*Ng2*Ng3)/Ng3;
-            int k_local = MN_local-i_local*Ng2*Ng3-j_local*Ng3;
-
-            if (i_local==0 || i_local==(Ng1-1) ||
-                j_local==0 || j_local==(Ng2-1) ||
-                k_local==0 || k_local==(Ng3-1)){
-              dDen_Grid[0][0][MN_local] = 0.0;
-              dDen_Grid[0][1][MN_local] = 0.0;
-              dDen_Grid[0][2][MN_local] = 0.0;
-              dDen_Grid[1][0][MN_local] = 0.0;
-              dDen_Grid[1][1][MN_local] = 0.0;
-              dDen_Grid[1][2][MN_local] = 0.0;
-            }
-            else {
-              int p_local = 0;
-              for (int di=-1; di<=1; di++){
-                for (int dj=-1; dj<=1; dj++){
-                  for (int dk=-1; dk<=1; dk++){
-                    int ni = i_local + di;
-                    int nj = j_local + dj;
-                    int nk = k_local + dk;
-                    int MN2_local = ni*Ng2*Ng3 + nj*Ng3 + nk;
-
-                    if (PCC_switch==0){
-                      fden0_local[p_local] = Den0[MN2_local];
-                      fden1_local[p_local] = Den1[MN2_local];
-                    }
-                    else if (PCC_switch==1) {
-                      fden0_local[p_local] = Den0[MN2_local] + PCCDensity_Grid_D[0][MN2_local];
-                      fden1_local[p_local] = Den1[MN2_local] + PCCDensity_Grid_D[1][MN2_local];
-                    }
-                    p_local++;
-                  }
-                }
-              }
-
-              for (int axis=0; axis<3; axis++){
-                const int row = (axis==0 ? 9 : (axis==1 ? 3 : 1));
-                double sum0_local = 0.0;
-                double sum1_local = 0.0;
-                for (int q_local=0; q_local<27; q_local++){
-                  sum0_local += InvMat[row][q_local]*fden0_local[q_local];
-                  sum1_local += InvMat[row][q_local]*fden1_local[q_local];
-                }
-                dDen_Grid[0][axis][MN_local] = sum0_local;
-                dDen_Grid[1][axis][MN_local] = sum1_local;
-              }
-            }
-          }
-          else {
-            dDen_Grid[0][0][MN_local] = 0.0;
-            dDen_Grid[0][1][MN_local] = 0.0;
-            dDen_Grid[0][2][MN_local] = 0.0;
-            dDen_Grid[1][0][MN_local] = 0.0;
-            dDen_Grid[1][1][MN_local] = 0.0;
-            dDen_Grid[1][2][MN_local] = 0.0;
-          }
-        }
-      }
-#else
-      inv_calc_flag = 0;
-
-      for (MN=0; MN<My_NumGridD; MN++){
-
-	if ( den_min<(Den0[MN]+Den1[MN]) ){
-
-	  i = MN/(Ng2*Ng3);
-	  j = (MN-i*Ng2*Ng3)/Ng3;
-	  k = MN - i*Ng2*Ng3 - j*Ng3;
-
-	  if ( i==0 || i==(Ng1-1) || j==0 || j==(Ng2-1) || k==0 || k==(Ng3-1) ){
-
-	    dDen_Grid[0][0][MN] = 0.0;
-	    dDen_Grid[0][1][MN] = 0.0;
-	    dDen_Grid[0][2][MN] = 0.0;
-	    dDen_Grid[1][0][MN] = 0.0;
-	    dDen_Grid[1][1][MN] = 0.0;
-	    dDen_Grid[1][2][MN] = 0.0;
-	  }
-
-	  else {
-
-	    if (inv_calc_flag==0){
-
-	      p = 0;
-	      for ( i1=-1; i1<=1; i1++ ){
-		for ( j1=-1; j1<=1; j1++ ){
-		  for ( k1=-1; k1<=1; k1++ ){
-
-		    x = (double)i1*gtv[1][1] + (double)j1*gtv[2][1] + (double)k1*gtv[3][1];
-		    y = (double)i1*gtv[1][2] + (double)j1*gtv[2][2] + (double)k1*gtv[3][2];
-		    z = (double)i1*gtv[1][3] + (double)j1*gtv[2][3] + (double)k1*gtv[3][3];
-
-		    q = 0;
-		    for ( i2=0; i2<=2; i2++ ){
-		      x1 = pow(x,(double)i2);
-		      for ( j2=0; j2<=2; j2++ ){
-			y1 = pow(y,(double)j2);
-			for ( k2=0; k2<=2; k2++ ){
-			  z1 = pow(z,(double)k2);
-
-			  Mat[p][q] = x1*y1*z1;
-			  q++;
-
-			} // k2
-		      } // j2
-		    } // i2
-
-		    p++;
-
-		  } // k1
-		} // j1
-	      } // i1
-
-	      Inverse( 26, Mat, InvMat );
-	      inv_calc_flag = 1;
-
-	    } // end of if (inv_calc_flag==0)
-
-	    p = 0;
-	    for ( i1=-1; i1<=1; i1++ ){
-	      for ( j1=-1; j1<=1; j1++ ){
-		for ( k1=-1; k1<=1; k1++ ){
-
-		  i2 = i + i1;
-		  j2 = j + j1;
-		  k2 = k + k1;
-
-		  MN2 = i2*Ng2*Ng3 + j2*Ng3 + k2;
-
-		  if (PCC_switch==0) {
-		    fden0[p] = Den0[MN2];
-		    fden1[p] = Den1[MN2];
-		  }
-		  else if (PCC_switch==1) {
-		    fden0[p] = Den0[MN2] + PCCDensity_Grid_D[0][MN2];
-		    fden1[p] = Den1[MN2] + PCCDensity_Grid_D[1][MN2];
-		  }
-
-		  p++;
-
-		} // k1
-	      } // j1
-	    } // i1
-
-	    /* derivative w.r.t. x */
-
-	    p = 9;
-	    sum0 = 0.0; sum1 = 0.0;
-	    for (q=0; q<27; q++){
-	      sum0 += InvMat[p][q]*fden0[q];
-	      sum1 += InvMat[p][q]*fden1[q];
-	    }
-
-	    dDen_Grid[0][0][MN] = sum0;
-	    dDen_Grid[1][0][MN] = sum1;
-
-	    /* derivative w.r.t. y */
-
-	    p = 3;
-	    sum0 = 0.0; sum1 = 0.0;
-	    for (q=0; q<27; q++){
-	      sum0 += InvMat[p][q]*fden0[q];
-	      sum1 += InvMat[p][q]*fden1[q];
-	    }
-
-	    dDen_Grid[0][1][MN] = sum0;
-	    dDen_Grid[1][1][MN] = sum1;
-
-	    /* derivative w.r.t. z */
-
-	    p = 1;
-	    sum0 = 0.0; sum1 = 0.0;
-	    for (q=0; q<27; q++){
-	      sum0 += InvMat[p][q]*fden0[q];
-	      sum1 += InvMat[p][q]*fden1[q];
-	    }
-
-	    dDen_Grid[0][2][MN] = sum0;
-	    dDen_Grid[1][2][MN] = sum1;
-
-	  } // else
-
-	} // if ( den_min<(Den0[MN]+Den1[MN]) )
-
-	else {
-
-	  dDen_Grid[0][0][MN] = 0.0;
-	  dDen_Grid[0][1][MN] = 0.0;
-	  dDen_Grid[0][2][MN] = 0.0;
-	  dDen_Grid[1][0][MN] = 0.0;
-	  dDen_Grid[1][1][MN] = 0.0;
-	  dDen_Grid[1][2][MN] = 0.0;
-	} // else
-
-      } // MN
-#endif /* OPENMX_GPU_HIP */
-    } // end of else if (dDen_Grid_calc_method==2)
 
   } /* if (XC_switch==4) */
 
@@ -1826,7 +1507,6 @@ void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch,
 
   if (XC_switch==4 && (XC_P_switch==1 || XC_P_switch==2)){
 
-    if (dDen_Grid_calc_method==1){
 
 #pragma omp parallel shared(Min_Grid_Index_D,Max_Grid_Index_D,My_NumGridD,XC_P_switch,Vxc0,Vxc1,Vxc2,Vxc3,igtv,dEXC_dGD,Den0,Den1,Den2,Den3,den_min) private(OMPID,Nthrds,nmax,i,j,k,ri,ri1,ri2,i1,i2,j1,j2,k1,k2,MN,MN1,MN2,up_x_a,up_y_a,up_z_a,dn_x_a,dn_y_a,dn_z_a,up_x_b,up_y_b,up_z_b,dn_x_b,dn_y_b,dn_z_b,up_x_c,up_y_c,up_z_c,dn_x_c,dn_y_c,dn_z_c,tmp0,tmp1,Ng1,Ng2,Ng3)
       {
@@ -1942,240 +1622,6 @@ void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch,
 
       } /* #pragma omp parallel */
 
-    } // end of if (dDen_Grid_calc_method==1)
-
-    else if (dDen_Grid_calc_method==2){
-
-      /* calculation of dDen_Grid using an interpolation with 27 points */
-
-      Ng1 = Max_Grid_Index_D[1] - Min_Grid_Index_D[1] + 1;
-      Ng2 = Max_Grid_Index_D[2] - Min_Grid_Index_D[2] + 1;
-      Ng3 = Max_Grid_Index_D[3] - Min_Grid_Index_D[3] + 1;
-
-#if OPENMX_GPU_HIP
-      /* The divergence at each interior grid point is independent.  Use
-         private 27-point vector scratch per thread and preserve the original
-         x, y, z and q accumulation order. */
-#pragma omp parallel
-      {
-        double up_x_local[27], up_y_local[27], up_z_local[27];
-        double dn_x_local[27], dn_y_local[27], dn_z_local[27];
-
-#pragma omp for schedule(static)
-        for (int MN_local=0; MN_local<My_NumGridD; MN_local++){
-          if (den_min < (Den0[MN_local] + Den1[MN_local])){
-            int i_local = MN_local/(Ng2*Ng3);
-            int j_local = (MN_local-i_local*Ng2*Ng3)/Ng3;
-            int k_local = MN_local-i_local*Ng2*Ng3-j_local*Ng3;
-
-            if (i_local<=1 || (Ng1-2)<=i_local ||
-                j_local<=1 || (Ng2-2)<=j_local ||
-                k_local<=1 || (Ng3-2)<=k_local){
-              Vxc0[MN_local] = 0.0;
-              Vxc1[MN_local] = 0.0;
-            }
-            else {
-              int p_local = 0;
-              for (int di=-1; di<=1; di++){
-                for (int dj=-1; dj<=1; dj++){
-                  for (int dk=-1; dk<=1; dk++){
-                    int ni = i_local + di;
-                    int nj = j_local + dj;
-                    int nk = k_local + dk;
-                    int MN2_local = ni*Ng2*Ng3 + nj*Ng3 + nk;
-
-                    up_x_local[p_local] = dEXC_dGD[0][0][MN2_local];
-                    up_y_local[p_local] = dEXC_dGD[0][1][MN2_local];
-                    up_z_local[p_local] = dEXC_dGD[0][2][MN2_local];
-                    dn_x_local[p_local] = dEXC_dGD[1][0][MN2_local];
-                    dn_y_local[p_local] = dEXC_dGD[1][1][MN2_local];
-                    dn_z_local[p_local] = dEXC_dGD[1][2][MN2_local];
-                    p_local++;
-                  }
-                }
-              }
-
-              double sum0_local = 0.0;
-              double sum1_local = 0.0;
-              for (int q_local=0; q_local<27; q_local++){
-                sum0_local += InvMat[9][q_local]*up_x_local[q_local];
-                sum1_local += InvMat[9][q_local]*dn_x_local[q_local];
-              }
-              for (int q_local=0; q_local<27; q_local++){
-                sum0_local += InvMat[3][q_local]*up_y_local[q_local];
-                sum1_local += InvMat[3][q_local]*dn_y_local[q_local];
-              }
-              for (int q_local=0; q_local<27; q_local++){
-                sum0_local += InvMat[1][q_local]*up_z_local[q_local];
-                sum1_local += InvMat[1][q_local]*dn_z_local[q_local];
-              }
-
-              if (XC_P_switch==1){
-                Vxc0[MN_local] -= sum0_local;
-                Vxc1[MN_local] -= sum1_local;
-              }
-              else if (XC_P_switch==2){
-                Vxc0[MN_local] += sum0_local;
-                Vxc1[MN_local] += sum1_local;
-              }
-            }
-          }
-          else {
-            dDen_Grid[0][0][MN_local] = 0.0;
-            dDen_Grid[0][1][MN_local] = 0.0;
-            dDen_Grid[0][2][MN_local] = 0.0;
-            dDen_Grid[1][0][MN_local] = 0.0;
-            dDen_Grid[1][1][MN_local] = 0.0;
-            dDen_Grid[1][2][MN_local] = 0.0;
-          }
-        }
-      }
-#else
-      inv_calc_flag = 0;
-
-      for (MN=0; MN<My_NumGridD; MN++){
-
-	if ( den_min<(Den0[MN]+Den1[MN]) ){
-
-	  i = MN/(Ng2*Ng3);
-	  j = (MN-i*Ng2*Ng3)/Ng3;
-	  k = MN - i*Ng2*Ng3 - j*Ng3;
-
-	  if ( i<=1 || (Ng1-2)<=i || j<=1 || (Ng2-2)<=j || k<=1 || (Ng3-2)<=k ){
-
-	    Vxc0[MN] = 0.0;
-	    Vxc1[MN] = 0.0;
-	  }
-
-	  else {
-
-	    if (inv_calc_flag==0){
-
-	      p = 0;
-	      for ( i1=-1; i1<=1; i1++ ){
-		for ( j1=-1; j1<=1; j1++ ){
-		  for ( k1=-1; k1<=1; k1++ ){
-
-		    x = (double)i1*gtv[1][1] + (double)j1*gtv[2][1] + (double)k1*gtv[3][1];
-		    y = (double)i1*gtv[1][2] + (double)j1*gtv[2][2] + (double)k1*gtv[3][2];
-		    z = (double)i1*gtv[1][3] + (double)j1*gtv[2][3] + (double)k1*gtv[3][3];
-
-		    q = 0;
-		    for ( i2=0; i2<=2; i2++ ){
-		      x1 = pow(x,(double)i2);
-		      for ( j2=0; j2<=2; j2++ ){
-			y1 = pow(y,(double)j2);
-			for ( k2=0; k2<=2; k2++ ){
-			  z1 = pow(z,(double)k2);
-
-			  Mat[p][q] = x1*y1*z1;
-			  q++;
-
-			} // k2
-		      } // j2
-		    } // i2
-
-		    p++;
-
-		  } // k1
-		} // j1
-	      } // i1
-
-	      Inverse( 26, Mat, InvMat );
-	      inv_calc_flag = 1;
-
-	    } // end of if (inv_calc_flag==0)
-
-	    p = 0;
-	    for ( i1=-1; i1<=1; i1++ ){
-	      for ( j1=-1; j1<=1; j1++ ){
-		for ( k1=-1; k1<=1; k1++ ){
-
-		  i2 = i + i1;
-		  j2 = j + j1;
-		  k2 = k + k1;
-
-		  MN2 = i2*Ng2*Ng3 + j2*Ng3 + k2;
-
-                  up_x[p] = dEXC_dGD[0][0][MN2];
-                  up_y[p] = dEXC_dGD[0][1][MN2];
-                  up_z[p] = dEXC_dGD[0][2][MN2];
-
-                  dn_x[p] = dEXC_dGD[1][0][MN2];
-                  dn_y[p] = dEXC_dGD[1][1][MN2];
-                  dn_z[p] = dEXC_dGD[1][2][MN2];
-
-		  p++;
-
-		} // k1
-	      } // j1
-	    } // i1
-
-            /****************************************/
-	    /* derivative of up_x and dn_x w.r.t. x */
-            /****************************************/
-
-	    sum0 = 0.0; sum1 = 0.0;
-
-	    p = 9;
-	    for (q=0; q<27; q++){
-	      sum0 += InvMat[p][q]*up_x[q];
-	      sum1 += InvMat[p][q]*dn_x[q];
-	    }
-
-            /****************************************/
-	    /* derivative of up_y and dn_y w.r.t. y */
-            /****************************************/
-
-	    p = 3;
-	    for (q=0; q<27; q++){
-	      sum0 += InvMat[p][q]*up_y[q];
-	      sum1 += InvMat[p][q]*dn_y[q];
-	    }
-
-            /****************************************/
-	    /* derivative of up_z and dn_z w.r.t. z */
-            /****************************************/
-
-	    p = 1;
-	    for (q=0; q<27; q++){
-	      sum0 += InvMat[p][q]*up_z[q];
-	      sum1 += InvMat[p][q]*dn_z[q];
-	    }
-
-            /* XC potential */
-
-            if (XC_P_switch==1){
-	      Vxc0[MN] -= sum0;
-	      Vxc1[MN] -= sum1;
-	    }
-
-            /* XC energy density - XC potential */
-
-	    else if (XC_P_switch==2){
-	      Vxc0[MN] += sum0;
-	      Vxc1[MN] += sum1;
-	    }
-
-	  } // else
-
-	} // if ( den_min<(Den0[MN]+Den1[MN]) )
-
-	else {
-
-	  dDen_Grid[0][0][MN] = 0.0;
-	  dDen_Grid[0][1][MN] = 0.0;
-	  dDen_Grid[0][2][MN] = 0.0;
-	  dDen_Grid[1][0][MN] = 0.0;
-	  dDen_Grid[1][1][MN] = 0.0;
-	  dDen_Grid[1][2][MN] = 0.0;
-
-	} // else
-
-      } // MN
-#endif /* OPENMX_GPU_HIP */
-
-    } // end of if (dDen_Grid_calc_method==2)
 
   } /* if (XC_switch==4 && XC_P_switch!=0) */
 
@@ -2241,19 +1687,6 @@ void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch,
                  freeing of arrays
   ****************************************************/
 
-  if ( XC_switch==4 ){
-
-    for (i=0; i<30; i++){
-      free(Mat[i]);
-    }
-    free(Mat);
-
-    for (i=0; i<30; i++){
-      free(InvMat[i]);
-    }
-    free(InvMat);
-  }
-
   if (dDen_Grid_NULL_flag==1){
 
     for (k=0; k<=1; k++){
@@ -2276,218 +1709,4 @@ void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch,
     free(dEXC_dGD);
   }
 
-}
-
-void Inverse(int n, double **a, double **ia)
-{
-  int method_flag=1;
-
-  if (method_flag==0){
-  const int order=n+1;
-
-  /****************************************************
-                  LU decomposition
-                      0 to n
-   NOTE:
-   This routine does not consider the reduction of rank
-  ****************************************************/
-
-  int i,j,k;
-  double w;
-  double *x,*y;
-  double **da;
-
-  /***************************************************
-    allocation of arrays:
-
-     x[order]
-     y[order]
-     da[order][order]
-  ***************************************************/
-
-  x = (double*)malloc(sizeof(double)*order);
-  y = (double*)malloc(sizeof(double)*order);
-  for (i=0; i<order; i++){
-    x[i] = 0.0;
-    y[i] = 0.0;
-  }
-
-  da = (double**)malloc(sizeof(double*)*order);
-  for (i=0; i<order; i++){
-    da[i] = (double*)malloc(sizeof(double)*order);
-    for (j=0; j<order; j++){
-      da[i][j] = 0.0;
-    }
-  }
-
-  /* start calc. */
-
-  if (n==-1){
-    for (i=0; i<order; i++){
-      for (j=0; j<order; j++){
-	a[i][j] = 0.0;
-      }
-    }
-  }
-  else{
-    for (i=0; i<=n; i++){
-      for (j=0; j<=n; j++){
-	da[i][j] = a[i][j];
-      }
-    }
-
-    /****************************************************
-                     LU factorization
-    ****************************************************/
-
-    for (k=0; k<=n-1; k++){
-      w = 1.0/a[k][k];
-      for (i=k+1; i<=n; i++){
-	a[i][k] = w*a[i][k];
-	for (j=k+1; j<=n; j++){
-	  a[i][j] = a[i][j] - a[i][k]*a[k][j];
-	}
-      }
-    }
-
-    for (k=0; k<=n; k++){
-
-      /****************************************************
-                             Ly = b
-      ****************************************************/
-
-      for (i=0; i<=n; i++){
-	if (i==k)
-	  y[i] = 1.0;
-	else
-	  y[i] = 0.0;
-	for (j=0; j<=i-1; j++){
-	  y[i] = y[i] - a[i][j]*y[j];
-	}
-      }
-
-      /****************************************************
-                             Ux = y
-      ****************************************************/
-
-      for (i=n; 0<=i; i--){
-	x[i] = y[i];
-	for (j=n; (i+1)<=j; j--){
-	  x[i] = x[i] - a[i][j]*x[j];
-	}
-	x[i] = x[i]/a[i][i];
-	ia[i][k] = x[i];
-      }
-    }
-
-    for (i=0; i<=n; i++){
-      for (j=0; j<=n; j++){
-	a[i][j] = da[i][j];
-      }
-    }
-  }
-
-  /***************************************************
-    freeing of arrays:
-
-     x[order]
-     y[order]
-     da[order][order]
-  ***************************************************/
-
-  free(x);
-  free(y);
-
-  for (i=0; i<order; i++){
-    free(da[i]);
-  }
-  free(da);
-
-  }
-
-  else if (method_flag==1){
-
-    int i,j,M,N,LDA,INFO;
-    int *IPIV,LWORK;
-    double *A,*WORK;
-
-    A = (double*)malloc(sizeof(double)*(n+2)*(n+2));
-    WORK = (double*)malloc(sizeof(double)*(n+2));
-    IPIV = (int*)malloc(sizeof(int)*(n+2));
-
-    for (i=0; i<=n; i++){
-      for (j=0; j<=n; j++){
-        A[i*(n+1)+j] = a[i][j];
-      }
-    }
-
-    M = n + 1;
-    N = M;
-    LDA = M;
-    LWORK = M;
-
-    F77_NAME(dgetrf,DGETRF)( &M, &N, A, &LDA, IPIV, &INFO);
-    F77_NAME(dgetri,DGETRI)( &N, A, &LDA, IPIV, WORK, &LWORK, &INFO);
-
-    for (i=0; i<=n; i++){
-      for (j=0; j<=n; j++){
-        ia[i][j] = A[i*(n+1)+j];
-      }
-    }
-
-    free(A);
-    free(WORK);
-    free(IPIV);
-  }
-
-  else if (method_flag==2){
-
-    int N,i,j,k;
-    double *A,*B,*ko;
-    double sum;
-
-    N = n + 1;
-
-    A = (double*)malloc(sizeof(double)*(N+2)*(N+2));
-    B = (double*)malloc(sizeof(double)*(N+2)*(N+2));
-    ko = (double*)malloc(sizeof(double)*(N+2));
-
-    for (i=0; i<N; i++){
-      for (j=0; j<N; j++){
-        A[j*N+i] = a[i][j];
-      }
-    }
-
-    Eigen_lapack3(A, ko, N, N);
-
-    for (i=0; i<N; i++){
-      ko[i] = 1.0/(ko[i]+1.0e-13);
-    }
-
-    for (i=0; i<N; i++){
-      for (j=0; j<N; j++){
-        B[i*N+j] = A[i*N+j]*ko[i];
-      }
-    }
-
-    for (i=0; i<N; i++){
-      for (j=0; j<N; j++){
-        ia[i][j] = 0.0;
-      }
-    }
-
-    for (i=0; i<N; i++){
-      for (j=0; j<N; j++){
-        sum = 0.0;
-	for (k=0; k<N; k++){
-	  sum += A[k*N+i]*B[k*N+j];
-	}
-        ia[i][j] = sum;
-      }
-    }
-
-    free(A);
-    free(B);
-    free(ko);
-  }
 }

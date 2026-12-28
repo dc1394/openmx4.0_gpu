@@ -11,6 +11,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -39,8 +40,7 @@ double Calc_LNAO( double ****OLP0, double *****Hks, double *****CDM)
 
   else if ( SpinP_switch==3 ){
     printf("The calculation of LNAO is not supported for the non-collinear calculation.\n");fflush(stdout);
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   return time0;

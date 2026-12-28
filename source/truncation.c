@@ -17,6 +17,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -1744,8 +1745,7 @@ void Estimate_Trn_System(int CpyCell, int TCpyCell)
     if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
       printf("\nFound unphysical bond length: check your structure!\n\n");
     }
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /*  MFNAN */
@@ -3361,7 +3361,8 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
 
   /* store Tmp_GridListAtom and Tmp_CellListAtom */
 
-  size_array = (int)(Max_GridN_Atom*ScaleSize);
+  /* Sorted arrays use slots 1..Nct, not 0..Nct-1. */
+  size_array = (int)(Max_GridN_Atom*ScaleSize)+1;
   TempGrid = (int*)malloc(sizeof(int)*size_array);
   TempCell = (int*)malloc(sizeof(int)*size_array);
 
@@ -3436,6 +3437,11 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
 	  r2 = dx*dx + dy*dy + dz*dz;
 	  if (r2<=CutR2){
 	    if (estimate_switch!=1){
+	      if (!TempGrid || !TempCell || Nct>=size_array-1) {
+                fprintf(stderr,"Grid list capacity exceeded on atom %d.\n",Gc_AN);
+                MPI_Abort(mpi_comm_level1,EXIT_FAILURE);
+                abort();
+              }
 	      TempGrid[Nct+1] = N;
 	      TempCell[Nct+1] = Rn;
 	    }
@@ -3448,8 +3454,7 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
     Np = (nmax[1]-nmin[1]+1)*(nmax[2]-nmin[2]+1)*(nmax[3]-nmin[3]+1)*3/2;
     if (Np<Nct){
       printf("Invalid access in truncation.c\n");
-      MPI_Finalize();
-      exit(0);
+      openmx_fatal_exit();
     }
 
     GridN_Atom[Gc_AN] = Nct;
@@ -5321,8 +5326,7 @@ void Set_Inf_SndRcv()
 
        if (po==2){
          if (MYID_MPI_COMM_WORLD==Host_ID ) printf("Technical error in truncation.c: error code 10.\n");
-         MPI_Finalize();
-         exit(0); 
+         openmx_fatal_exit();
        }
 
     }

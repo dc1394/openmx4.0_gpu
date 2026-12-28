@@ -35,15 +35,11 @@ void cartesian(View out,std::size_t base,std::size_t i,std::size_t j,
     return;
   }
   const double dr=sums[1].r,dt=sums[2].r,dp=sums[3].r;
-  if (std::fabs(g.sin_theta)<10e-14) {
-    element(out,base+1,i,j)=-scale*(g.sin_theta*g.cos_phi*dr+g.cos_theta*g.cos_phi/g.distance*dt);
-    element(out,base+2,i,j)=-scale*(g.sin_theta*g.sin_phi*dr+g.cos_theta*g.sin_phi/g.distance*dt);
-  } else {
-    element(out,base+1,i,j)=-scale*(g.sin_theta*g.cos_phi*dr+g.cos_theta*g.cos_phi/g.distance*dt
-        -g.sin_phi/g.sin_theta/g.distance*dp);
-    element(out,base+2,i,j)=-scale*(g.sin_theta*g.sin_phi*dr+g.cos_theta*g.sin_phi/g.distance*dt
-        +g.cos_phi/g.sin_theta/g.distance*dp);
-  }
+  const double azimuth_scale = std::fabs(g.sin_theta)<1.e-13 ? 1.0 : g.sin_theta;
+  element(out,base+1,i,j)=-scale*(g.sin_theta*g.cos_phi*dr+g.cos_theta*g.cos_phi/g.distance*dt
+      -g.sin_phi/azimuth_scale/g.distance*dp);
+  element(out,base+2,i,j)=-scale*(g.sin_theta*g.sin_phi*dr+g.cos_theta*g.sin_phi/g.distance*dt
+      +g.cos_phi/azimuth_scale/g.distance*dp);
   element(out,base+3,i,j)=-scale*(g.cos_theta*dr-g.sin_theta/g.distance*dt);
 }
 

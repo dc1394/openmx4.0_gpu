@@ -14,6 +14,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -33512,8 +33513,7 @@ void DFTD3vdW_init(OpenMXCoreContext *core, int MD_iter)
     iZ = Spe_WhatAtom[i];
     if(iZ<0 || iZ>94){
       printf("<DFTD3vdW_init> error in DFTD3vdw_init: DFTD3 only for atomic number supported 1 through 94.\n");fflush(stdout);
-      MPI_Finalize();
-      exit(0);
+      openmx_fatal_exit();
     }
     else{
       rcov_species[i] = rcov[iZ];

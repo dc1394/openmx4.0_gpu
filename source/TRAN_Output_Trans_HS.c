@@ -12,6 +12,7 @@
 ***********************************************************************/
 /* revised by Y. Xiao for Noncollinear NEGF calculations */
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <string.h>
 #include <mpi.h>
@@ -232,7 +233,7 @@ void  TRAN_Output_Trans_HS_Normal(
     if ( (fp=fopen(name,"w"))==NULL ) {
       printf("cannot open %s\n",name);fflush(stdout);
       printf("in TRAN_Output_Trans_HS\n");fflush(stdout);
-      exit(0);
+      openmx_fatal_exit();
     }
   }
 
@@ -794,7 +795,7 @@ void  TRAN_Output_Trans_HS_Direct(
     if ( (fp=fopen(name,"w"))==NULL ) {
       printf("cannot open %s\n",name);
       printf("in TRAN_Output_Trans_HS\n");
-      exit(0);
+      openmx_fatal_exit();
     }
   }
 

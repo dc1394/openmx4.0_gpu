@@ -72,11 +72,14 @@ double legacy_Gaunt(int,int,int,int,int,int);
 static double Gaunt(int a,int b,int c,int d,int e,int f){
   return legacy_Gaunt(a,b,c,d,e,f);
 }
+/* The synthetic angular fixture has no transverse polar term. */
+#define OpenMX_TwoCenterSH ComplexSH
 static void ComplexSH(int l,int m,double theta,double phi,double *v,double *dt,double *dp){
   if(l==0){assert(m==0);v[0]=1.0/sqrt(4.0*acos(-1.0));v[1]=dt[0]=dt[1]=dp[0]=dp[1]=0;return;}
   const double a=1+0.125*l+0.03125*m;
   v[0]=a*cos(m*phi)*cos(theta);v[1]=a*sin(m*phi)*cos(theta);
   dt[0]=-a*cos(m*phi)*sin(theta);dt[1]=-a*sin(m*phi)*sin(theta);
+  if(fabs(sin(theta))<1e-13){dp[0]=dp[1]=0;return;}
   dp[0]=-m*v[1];dp[1]=m*v[0];
 }
 '''

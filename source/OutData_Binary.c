@@ -13,6 +13,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -2336,7 +2337,7 @@ void out_OrbOpt(const OpenMXAtomicViews *atomic, char *inputfile, const OpenMXLo
         }
         else{
           printf("Could not open %s\n",fname2);
-          exit(0);
+          openmx_fatal_exit();
         }
 
       } /* if (myid==Host_ID) */

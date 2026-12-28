@@ -218,7 +218,7 @@ static void SetPro_VNA23_CPU(OpenMXMemoryLog *memory_log, const OpenMXDoubleBloc
         for (LL=0; LL<=Lmax_Four_Int; LL++){
           for (m=-LL; m<=LL; m++){
             dcomplex *entry = simd_sh+3*((size_t)LL*LL+LL+m);
-            ComplexSH(LL,m,theta,phi,SH,dSHt,dSHp);
+            OpenMX_TwoCenterSH(LL,m,theta,phi,SH,dSHt,dSHp);
             entry[0] = Complex(SH[0],SH[1]);
             entry[1] = Complex(dSHt[0],dSHt[1]);
             entry[2] = Complex(dSHp[0],dSHp[1]);
@@ -313,7 +313,7 @@ static void SetPro_VNA23_CPU(OpenMXMemoryLog *memory_log, const OpenMXDoubleBloc
 
 			  if ( (M1-m)==M0){
 
-			    ComplexSH(LL,m,theta,phi,SH,dSHt,dSHp);
+			    OpenMX_TwoCenterSH(LL,m,theta,phi,SH,dSHt,dSHp);
 			    CY  = Complex(SH[0],SH[1]);
 			    CYt = Complex(dSHt[0],dSHt[1]);
 			    CYp = Complex(dSHp[0],dSHp[1]);

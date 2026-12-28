@@ -11,6 +11,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -108,8 +109,7 @@ void CWF2W90(const OpenMXChemicalPotentials *chemical, int ***k_op, int *T_k_op,
 
   if (sizeof(dcomplex)!=(2*sizeof(double))){
     printf("Error 1: 'CWF2W90' does not work properly in your computational environment.\n");fflush(stdout);
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /****************************************************
@@ -2803,8 +2803,7 @@ void Set_bvector( int knum_i, int knum_j, int knum_k, int MAXSHELL )
     free(tmp_bvector);
     free(tmp_M_s);
 
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   tot_bvector=0;
@@ -2858,8 +2857,7 @@ void Set_bvector( int knum_i, int knum_j, int knum_k, int MAXSHELL )
 
     free(tmp_bvector);
     free(tmp_M_s);
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   else{ /*success in finding wb */
@@ -3099,8 +3097,7 @@ void Set_bvector( int knum_i, int knum_j, int knum_k, int MAXSHELL )
 
         error_counter++;
 
-        MPI_Finalize();
-        exit(0);	
+        openmx_fatal_exit();
       }
       kplusb[k][bindx]=kk;
     }
@@ -3279,8 +3276,7 @@ void Wigner_Seitz_Vectors(double metric[3][3], double rtv[4][4], int knum_i,
 
     error_counter++;
 
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 }/* Wigner_Seitz_Vectors */
 

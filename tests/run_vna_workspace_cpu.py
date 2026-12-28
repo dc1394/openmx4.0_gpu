@@ -75,6 +75,8 @@ static void xyz2spherical(double x,double y,double z,double a,double b,double c,
 static double Gaunt(int a,int b,int c,int d,int e,int f){
   assert(!(a||b||c||d||e||f));return 1.0/sqrt(4.0*acos(-1.0));
 }
+/* The synthetic angular fixture has no transverse polar term. */
+#define OpenMX_TwoCenterSH ComplexSH
 static void ComplexSH(int l,int m,double theta,double phi,double *v,double *dt,double *dp){
   assert(l==0&&m==0);(void)theta;(void)phi;v[0]=1.0/sqrt(4.0*acos(-1.0));v[1]=0;
   dt[0]=dt[1]=dp[0]=dp[1]=0;

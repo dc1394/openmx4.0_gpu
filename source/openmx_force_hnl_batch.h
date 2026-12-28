@@ -218,7 +218,7 @@ static int Force_HNL_BatchCase2(const OpenMXForceHnlBatchView *view,void *argume
 {
     ForceHnlBatchWork *work=(ForceHnlBatchWork*)arguments;
     ForceHNLGpuContext *g=work->g;
-    double *****CDM0=work->CDM0,*****HNL=work->electronic->HNL;
+    double *****CDM0=work->CDM0;
     double *forces=work->forces;
     const int first=work->first,last=work->last,nitems=(int)view->items;
     const size_t cdm_count=view->density_values;
@@ -226,10 +226,10 @@ static int Force_HNL_BatchCase2(const OpenMXForceHnlBatchView *view,void *argume
     const int SpinP_switch=input->spin;
     const int *M2G=input->local_to_global,*F_G2M=input->global_to_local;
     const int *WhatSpecies=input->species,*Spe_Total_CNO=input->orbitals,*FNAN=input->neighbor_count;
-    int *const *natn=input->neighbors,*const *ncn=input->cells;
+    int *const *natn=input->neighbors;
     int **const *RMI1=input->pair_index;
     const double *Spe_Atom_Cut1=input->cutoffs;
-    double *const *Dis=input->distances,*const *Gxyz=input->positions,*const *atv=input->translations;
+    double *const *Dis=input->distances,*const *Gxyz=input->positions;
     Force4BGpuItem *items=view->item;
     int *item_atom=view->atom;
     double *cdm_pref=view->density,*item_f=view->force;
@@ -324,8 +324,6 @@ static int Force_HNL_BatchCase2(const OpenMXForceHnlBatchView *view,void *argume
         int Gc_AN = M2G[mc];
         int Gh_AN = natn[Gc_AN][h_AN];
         int Gq_AN = natn[Gc_AN][q_AN];
-        int ian = items[p].ian;
-        int jan = items[p].jan;
         int kl = RMI1[mc][h_AN][q_AN];
         const double rcut = Spe_Atom_Cut1[WhatSpecies[Gh_AN]] + Spe_Atom_Cut1[WhatSpecies[Gq_AN]];
         const double dmp = dampingF(rcut, Dis[Gh_AN][kl]);
@@ -333,65 +331,7 @@ static int Force_HNL_BatchCase2(const OpenMXForceHnlBatchView *view,void *argume
         double fy = item_f[3 * (size_t)p + 1] * dmp;
         double fz = item_f[3 * (size_t)p + 2] * dmp;
 
-        if ((h_AN == 0 && q_AN != 0) || (h_AN != 0 && q_AN == 0)) {
-            const int kld = (h_AN == 0) ? q_AN : h_AN;
-            double r = Dis[Gc_AN][kld];
-            double tmp = 0.0;
-
-            if (r < rcut) {
-                tmp = deri_dampingF(rcut, r) / dmp;
-            }
-            if (r < 1.0e-10) {
-                r = 1.0e-10;
-            }
-
-            if (tmp != 0.0) {
-                const int Rni = ncn[Gc_AN][h_AN];
-                const int Rnj = ncn[Gc_AN][q_AN];
-                const double sgn = (h_AN == 0) ? 1.0 : -1.0;
-                const double dxv = sgn * tmp
-                    * ((Gxyz[Gh_AN][1] + atv[Rni][1]) - (Gxyz[Gq_AN][1] + atv[Rnj][1])) / r;
-                const double dyv = sgn * tmp
-                    * ((Gxyz[Gh_AN][2] + atv[Rni][2]) - (Gxyz[Gq_AN][2] + atv[Rnj][2])) / r;
-                const double dzv = sgn * tmp
-                    * ((Gxyz[Gh_AN][3] + atv[Rni][3]) - (Gxyz[Gq_AN][3] + atv[Rnj][3])) / r;
-                const int somax = (SpinP_switch == 0) ? 0 : 1;
-                const int Mh_AN = F_G2M[Gh_AN];
-                double pref;
-                double trace = 0.0;
-                int so, i, j;
-
-                if (solver_flat || q_AN == h_AN) {
-                    pref = (SpinP_switch == 0) ? 2.0 : 1.0;
-                } else {
-                    pref = (SpinP_switch == 0) ? 4.0 : 2.0;
-                }
-
-                for (so = 0; so <= somax; so++) {
-                    for (i = 0; i < ian; i++) {
-                        const double* c = CDM0[so][Mh_AN][kl][i];
-
-                        if (h_AN == 0) {
-                            const double* hrow = HNL[so][mc][kld][i];
-
-                            for (j = 0; j < jan; j++) {
-                                trace += c[j] * hrow[j];
-                            }
-                        } else {
-                            for (j = 0; j < jan; j++) {
-                                trace += c[j] * HNL[so][mc][kld][j][i];
-                            }
-                        }
-                    }
-                }
-                trace *= pref;
-
-                fx += trace * dxv;
-                fy += trace * dyv;
-                fz += trace * dzv;
-            }
-        }
-
+        /* Case 1 already included the full derivative of dampingF. */
         if (forces) {
             forces[3*(size_t)Gc_AN]+=fx;forces[3*(size_t)Gc_AN+1]+=fy;forces[3*(size_t)Gc_AN+2]+=fz;
         } else {

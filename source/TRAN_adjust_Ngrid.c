@@ -12,6 +12,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <mpi.h>
 #include "tran_prototypes.h"
@@ -30,7 +31,7 @@ void  TRAN_adjust_Ngrid( MPI_Comm comm1, int *Ngrid1,int *Ngrid2, int *Ngrid3)
     printf("TRAN> Ngrid?[0]=%d %d %d Ngrid?[1]=%d %d %d\n", 
 	   Ngrid1_e[0],Ngrid2_e[0], Ngrid3_e[0], 
 	   Ngrid1_e[1],Ngrid2_e[1], Ngrid3_e[1] );
-    exit(0);
+    openmx_fatal_exit();
   }
 
   if (myid==Host_ID){

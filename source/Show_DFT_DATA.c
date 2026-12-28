@@ -12,6 +12,7 @@
 ***********************************************************************/
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -91,8 +92,7 @@ void Show_DFT_DATA(char *argv[])
 
     if(( dp = opendir(dir) ) == NULL ){
       printf("could not find the directory '%s'\n",input_dir);
-      MPI_Finalize();
-      exit(0);
+      openmx_fatal_exit();
     }
 
     Num_DatFiles = 0;
@@ -111,8 +111,7 @@ void Show_DFT_DATA(char *argv[])
 
     if(( dp = opendir(dir) ) == NULL ){
       printf("could not find the directory '%s'\n",input_dir);
-      MPI_Finalize();
-      exit(0);
+      openmx_fatal_exit();
     }
 
     Num_DatFiles = 0;
@@ -158,8 +157,7 @@ void Show_DFT_DATA(char *argv[])
       }
 
       if (! input_last("Definition.of.Atomic.Species>")) {
-	MPI_Finalize();
-	exit(0);
+	openmx_fatal_exit();
       }
     }
 

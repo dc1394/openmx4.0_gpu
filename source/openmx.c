@@ -196,7 +196,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
     if (myid==Host_ID) printf("\nCould not find an input file.\n\n");
     openmx_core_finish(core);
     MPI_Finalize(); 
-    return 0;
+    return EXIT_FAILURE;
   } 
 
   /****************************************************
@@ -227,7 +227,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
     }
     openmx_core_finish(core);
     MPI_Finalize();
-    return 0;
+    return EXIT_FAILURE;
   }
 
   if ( po==1 ){
@@ -239,7 +239,7 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
       }
       openmx_core_finish(core);
       MPI_Finalize();
-      return 0;
+      return EXIT_FAILURE;
     }
   }
 
@@ -300,7 +300,9 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
     else if (strcmp(argv[2],"8")==0) force_flag = 8;
     else {
       printf("unsupported flag for -forcetest\n");
-      return 0;
+      openmx_core_finish(core);
+      MPI_Finalize();
+      return EXIT_FAILURE;
     }
 
     Force_test(argc,argv);
@@ -324,7 +326,9 @@ static int run_openmx(int argc, char *argv[], OpenMXCoreContext *core)
     else if (strcmp(argv[2],"8")==0) stress_flag = 8;
     else {
       printf("unsupported flag for -stresstest\n");
-      return 0;
+      openmx_core_finish(core);
+      MPI_Finalize();
+      return EXIT_FAILURE;
     }
 
     Stress_test(argc,argv);

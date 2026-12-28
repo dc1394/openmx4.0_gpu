@@ -52,8 +52,7 @@ void TRAN_Calc_Diagonalize(
   if (INFO != 0){
     printf("Zheev error in TRAN_Calc_Diagonalization. info = %d, \n", INFO);
     MPI_Abort(MPI_COMM_WORLD, 1);
-    MPI_Finalize();
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
   if (lscale == 1){

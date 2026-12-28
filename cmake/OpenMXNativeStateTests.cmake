@@ -15,6 +15,11 @@ function(openmx_add_native_state_tests)
     list(APPEND _environment "OPENMX_TEST_SANITIZERS=${OPENMX_CORE_SANITIZERS}")
   endif()
 
+  add_test(NAME native-numerical-regressions
+    COMMAND "${Python3_EXECUTABLE}" "${_repo}/tests/run_numerical_regressions.py")
+  set_tests_properties(native-numerical-regressions PROPERTIES
+    ENVIRONMENT "${_environment}" LABELS "core;unit;native-state")
+
   # Native overlap ownership is exercised with real OpenMP workers when the
   # selected compiler has a runtime. AppleClang needs libomp's include/link
   # options rather than a bare -fopenmp. Keep SERIAL builds usable without it;

@@ -12,6 +12,7 @@
     /* revised by Y. Xiao for Noncollinear NEGF calculations */
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -349,8 +350,7 @@ void OLD( MPI_Comm comm1, double TRAN_eV2Hartree,
 
   if ( 1.0e-8<fabs(tran_biasvoltage_e[1]) ){
     printf("\nThe integration scheme does not support the finite bias case.\n\n");
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /****************************************

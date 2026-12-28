@@ -14,6 +14,7 @@
 #define  measure_time   0
 
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <time.h>
@@ -939,8 +940,7 @@ double FFT_Density(OpenMXMemoryLog *memory_log, int den_flag,
 
   if (11<den_flag){
     printf("invalid den_flag for FFT_Density\n");
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /* allocation of arrays */

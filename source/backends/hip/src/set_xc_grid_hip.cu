@@ -27,7 +27,7 @@ namespace {
 constexpr double kDenMin = 1.0e-14;
 constexpr int kXcThreads = 128;
 
-/* 1. dDen_Grid: the 27-point interpolation (dDen_Grid_calc_method 2) */
+/* 1. dDen_Grid: the central differences along the grid vectors */
 __global__ __launch_bounds__(kXcThreads) void sxg_gradient(int n, int Ng1, int Ng2, int Ng3, int pcc,
                                                            const double *__restrict__ den0,
                                                            const double *__restrict__ den1,

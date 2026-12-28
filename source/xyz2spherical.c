@@ -37,7 +37,8 @@ void xyz2spherical(double x, double y, double z,
     else
       dum1 = dz/r;
 
-    theta = acos(dum1);
+    /* acos loses the entire transverse offset near the z axis. */
+    theta = fabs(dum1)>0.9999 ? atan2(r1,dz) : acos(dum1);
 
     if (Min_r<=r1){
 

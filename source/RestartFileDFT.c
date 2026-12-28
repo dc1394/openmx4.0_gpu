@@ -25,10 +25,13 @@
 #include "openmx_common.h"
 #include "openmx_restart_layout.h"
 #include <errno.h>
+#include <limits.h>
+#include <stdint.h>
+#include <sys/stat.h>
 #include "mpi.h"
 
 
-static int  Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic);
+static int  Input_HKS( int validate_only, double *Uele, double *****CH , const OpenMXElectronicViews *electronic);
 static void Output_HKS(int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic);
 static void Output_Charge_Density(int MD_iter, int depth);
 static int Input_Charge_Density(OpenMXMemoryLog *memory_log, int MD_iter, const double *extpln_coes, int depth);
@@ -37,7 +40,7 @@ static int Input_Charge_Density(OpenMXMemoryLog *memory_log, int MD_iter, const 
 int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double *****CntH, double *etime, const OpenMXElectronicViews *electronic, OpenMXCoreContext *core)
 {
   OpenMXMemoryLog *memory_log = openmx_core_memory_log(core);
-  int ret,ret1;
+  int ret;
   int numprocs,myid;
   const int depth=openmx_core_coordinate_history(core).charge.count;
   double Stime,Etime;
@@ -79,27 +82,21 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
       abort();
     }
 
-    /* read H */
-
-    if (Use_of_Collinear_Restart==0){
-
-      if      (Cnt_switch==0)  ret = Input_HKS(MD_iter, Uele, H, electronic);
-      else if (Cnt_switch==1)  ret = Input_HKS(MD_iter, Uele, CntH, electronic);
-
+    /* Do not replace the native H or imaginary spin-orbit terms unless
+       every rank has a complete density and matching Hamiltonian files. */
+    ret=Input_Charge_Density(memory_log,MD_iter,extpln_coes,depth);
+    if (ret && !Use_of_Collinear_Restart) {
+      double *****target=Cnt_switch ? CntH : H;
+      ret=Input_HKS(1,Uele,target,electronic);
+      MPI_Allreduce(MPI_IN_PLACE,&ret,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+      if (ret && !Input_HKS(0,Uele,target,electronic)) {
+        /* A file changed after validation. Partially restored H/DM cannot
+           be used as a fresh SCF state. */
+        fprintf(stderr,"Hamiltonian restart changed while reading on rank %d.\n",myid);
+        MPI_Abort(mpi_comm_level1,EXIT_FAILURE);
+        abort();
+      }
     }
-
-    /* read charge density */
-
-    ret1 = Input_Charge_Density(memory_log, MD_iter,extpln_coes,depth);
-
-    /* pohao 2017. 8. 25 */
-    if (Use_of_Collinear_Restart==0){
-      ret *= ret1; 
-    }
-    else if (Use_of_Collinear_Restart==1){
-      ret = ret1;
-    }
-
   }
 
   dtime(&Etime);
@@ -108,7 +105,7 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
   return ret;
 }
 
-int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic)
+int Input_HKS( int validate_only, double *Uele, double *****CH , const OpenMXElectronicViews *electronic)
 {
   double ******DM=electronic->DM;
   double *****HNL=electronic->HNL;
@@ -119,7 +116,7 @@ int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectroni
   int Gh_AN,pSCF,spin,Rn;
   int wan1,wan2,TNO1,TNO2;
   int h_AN0,Gh_AN0,Rn0,wan20,TNO20;
-  int i_vec[20],*p_vec,po;
+  int i_vec[20],*p_vec=NULL,po;
   int my_check,exit_flag;
   int pFNAN;
   int l1,l2,l3,l10,l20,l30;
@@ -135,6 +132,7 @@ int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectroni
 
   /* allocation of array */ 
   tmpvec = (double*)malloc(sizeof(double)*List_YOUSO[7]);
+  if (!tmpvec) return 0;
 
   /****************************************************
    List_YOUSO[23] spin poralized     1
@@ -167,18 +165,20 @@ int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectroni
        List_YOUSO[7]  max # of orbitals in an atom
       ****************************************************/
 
-      fread(i_vec,sizeof(int),10,fp);
-
+      p_vec=NULL;
+      if (fread(i_vec,sizeof(int),10,fp)!=10) goto invalid_hks;
       pFNAN = i_vec[8];
+      struct stat file;
+      if (pFNAN<0 || pFNAN>=INT_MAX/6 || TNO1<1 || TNO1>List_YOUSO[7] || i_vec[7]!=TNO1 ||
+          fstat(fileno(fp),&file)!=0 || file.st_size<0 ||
+          (uint64_t)(pFNAN+1)>(uint64_t)file.st_size/(6*sizeof(int))) goto invalid_hks;
 
       if ( i_vec[0]!=SpinP_switch   ||
            i_vec[1]!=List_YOUSO[23] || 
            i_vec[2]!=List_YOUSO[1]  ||
            i_vec[4]!=List_YOUSO[7]  ||
            i_vec[5]!=atomnum        ||
-           i_vec[6]!=wan1           ||
-           i_vec[7]!=TNO1           
-         )
+           i_vec[6]!=wan1 )
       {
 
         if ( core_hole_state_flag==0 ){
@@ -208,9 +208,29 @@ int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectroni
               read Gh_AN0, l10, l20, l30, wan20, TNO20
         ****************************************************/
 
-        p_vec = (int*)malloc(sizeof(int)*(pFNAN+1)*6);
-        fread(p_vec, sizeof(int), (pFNAN+1)*6, fp);
-        fread(Uele,sizeof(double),1,fp);
+        size_t metadata=6*(size_t)(pFNAN+1);
+        p_vec = (int*)malloc(sizeof(int)*metadata);
+        double energy;
+        if (!p_vec || fread(p_vec,sizeof(int),metadata,fp)!=metadata ||
+            fread(&energy,sizeof(double),1,fp)!=1 || !isfinite(energy)) goto invalid_hks;
+        /* Check the exact payload before writing into any live matrix.
+           A previous geometry may have a different neighbour list. */
+        const uint64_t planes=2*(1+SpinP_switch)+(SpinP_switch==3 ? 3 : 0);
+        uint64_t bytes=(10+metadata)*sizeof(int)+sizeof(double);
+        for (int k=0;k<=pFNAN;++k) {
+          int orbitals=p_vec[5*(pFNAN+1)+k];
+          if (orbitals<1 || orbitals>List_YOUSO[7]) goto invalid_hks;
+          uint64_t block=planes*sizeof(double)*(uint64_t)TNO1;
+          if ((uint64_t)orbitals>(UINT64_MAX-bytes)/block) goto invalid_hks;
+          bytes+=block*orbitals;
+        }
+        if (bytes!=(uint64_t)file.st_size) goto invalid_hks;
+        if (validate_only) {
+          free(p_vec);
+          fclose(fp);
+          continue;
+        }
+        *Uele=energy;
 
         /****************************************************
           store Hamiltonian to appropriate position while 
@@ -248,7 +268,7 @@ int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectroni
 		{
 
 		  for (i=0; i<TNO1; i++){
-		    fread(&CH[spin][Mc_AN][h_AN][i][0],sizeof(double),TNO2,fp);
+		    if (fread(&CH[spin][Mc_AN][h_AN][i][0],sizeof(double),TNO2,fp)!=(size_t)TNO2) goto invalid_hks;
 		  }
 
 		  /* add contribution of SO coupling */
@@ -272,7 +292,7 @@ int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectroni
 
             if (exit_flag==0){
 	      for (i=0; i<TNO1; i++){
-	        fread(&tmpvec[0],sizeof(double),TNO20,fp);
+	        if (fread(&tmpvec[0],sizeof(double),TNO20,fp)!=(size_t)TNO20) goto invalid_hks;
 	      }
             }
 
@@ -318,7 +338,7 @@ int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectroni
 		  {
 
 		    for (i=0; i<TNO1; i++){
-		      fread(&iHNL[spin][Mc_AN][h_AN][i][0],sizeof(double),TNO2,fp);
+		      if (fread(&iHNL[spin][Mc_AN][h_AN][i][0],sizeof(double),TNO2,fp)!=(size_t)TNO2) goto invalid_hks;
 		    }
 
                     /* add contribution of SO coupling */
@@ -342,7 +362,7 @@ int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectroni
 
 	      if (exit_flag==0){
 		for (i=0; i<TNO1; i++){
-		  fread(&tmpvec[0],sizeof(double),TNO20,fp);
+		  if (fread(&tmpvec[0],sizeof(double),TNO20,fp)!=(size_t)TNO20) goto invalid_hks;
 		}
 	      }
 
@@ -387,7 +407,7 @@ int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectroni
 		{
 
 		  for (i=0; i<TNO1; i++){
-		    fread(&DM[0][spin][Mc_AN][h_AN][i][0],sizeof(double),TNO2,fp);
+		    if (fread(&DM[0][spin][Mc_AN][h_AN][i][0],sizeof(double),TNO2,fp)!=(size_t)TNO2) goto invalid_hks;
 		  }
 
 		  exit_flag = 1;
@@ -401,7 +421,7 @@ int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectroni
 
             if (exit_flag==0){
 	      for (i=0; i<TNO1; i++){
-	        fread(&tmpvec[0],sizeof(double),TNO20,fp);
+	        if (fread(&tmpvec[0],sizeof(double),TNO20,fp)!=(size_t)TNO20) goto invalid_hks;
 	      }
             }
 
@@ -426,6 +446,13 @@ int Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectroni
   free(tmpvec);
 
   return my_check;
+
+invalid_hks:
+  fprintf(stderr,"Incomplete or incompatible Hamiltonian restart %s\n",fileHKS);
+  free(tmpvec);
+  free(p_vec);
+  fclose(fp);
+  return 0;
 }
 
 

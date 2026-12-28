@@ -30,6 +30,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "openmx_common.h"
+#include "openmx_basis_harmonics.h"
 #include "openmx_gpu_topology.h"
 #include "openmx_env.h"
 #if OPENMX_GPU_HIP
@@ -1860,9 +1861,9 @@ static void SetPro_DSVNA_capacity_kernel(size_t first,size_t count,const void *p
 
               if (fabs(siT)<10e-14){
                 outbuf[obase + (size_t)mn_max + oidx] =
-                  -8.0*(float)(siT*coP*sr_r + coT*coP/r*st_r);
+                  -8.0*(float)(siT*coP*sr_r + coT*coP/r*st_r - siP/r*sp_r);
                 outbuf[obase + 2*(size_t)mn_max + oidx] =
-                  -8.0*(float)(siT*siP*sr_r + coT*siP/r*st_r);
+                  -8.0*(float)(siT*siP*sr_r + coT*siP/r*st_r + coP/r*sp_r);
                 outbuf[obase + 3*(size_t)mn_max + oidx] =
                   -8.0*(float)(coT*sr_r - siT/r*st_r);
               }
@@ -2013,7 +2014,7 @@ static void SetPro_DSVNA_GpuRun_Part(Type_DS_VNA *****DS_VNA, int OneD_Nloop, co
           for (mh=-LLh; mh<=LLh; mh++){
             size_t off = ((size_t)pp*nsh + (size_t)LLh*LLh + (mh+LLh))*6;
 
-            ComplexSH(LLh,mh,theta,phi,SH,dSHt,dSHp);
+            OpenMX_TwoCenterSH(LLh,mh,theta,phi,SH,dSHt,dSHp);
             sh_tab[off+0] = SH[0];
             sh_tab[off+1] = -SH[1];
             sh_tab[off+2] = dSHt[0];
@@ -2723,9 +2724,9 @@ static void SetPro_VNA23_capacity_kernel(size_t first,size_t count,const void *p
 
               if (fabs(siT)<10e-14){
                 outbuf[obase + (size_t)mn_max + oidx] =
-                  -8.0*(siT*coP*sr_r + coT*coP/r*st_r);
+                  -8.0*(siT*coP*sr_r + coT*coP/r*st_r - siP/r*sp_r);
                 outbuf[obase + 2*(size_t)mn_max + oidx] =
-                  -8.0*(siT*siP*sr_r + coT*siP/r*st_r);
+                  -8.0*(siT*siP*sr_r + coT*siP/r*st_r + coP/r*sp_r);
                 outbuf[obase + 3*(size_t)mn_max + oidx] =
                   -8.0*(coT*sr_r - siT/r*st_r);
               }
@@ -2874,7 +2875,7 @@ static void SetPro_VNA23_GpuRun_Part(double *****HVNA23, int mirror, int OneD_Nl
           for (mh=-LLh; mh<=LLh; mh++){
             size_t off = ((size_t)pp*nsh + (size_t)LLh*LLh + (mh+LLh))*6;
 
-            ComplexSH(LLh,mh,theta,phi,SH,dSHt,dSHp);
+            OpenMX_TwoCenterSH(LLh,mh,theta,phi,SH,dSHt,dSHp);
             sh_tab[off+0] = SH[0];
             sh_tab[off+1] = SH[1];
             sh_tab[off+2] = dSHt[0];

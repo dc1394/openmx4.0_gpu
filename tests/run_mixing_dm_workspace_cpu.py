@@ -30,7 +30,8 @@ def main():
     for name, namespace in [('DIIS_Mixing_DM', 'diis'), ('ADIIS_Mixing_DM', 'adiis'), ('GR_Pulay_DM', 'gr')]:
         text = sources[name]
         generated += '\n' + function(text, name) + '\n'
-        generated += '\nnamespace ' + namespace + ' {\n' + function(text, 'Inverse') + '\n}\n'
+        solve = 'gr_pulay_weights' if namespace == 'gr' else 'Inverse'
+        generated += '\nnamespace ' + namespace + ' {\n' + function(text, solve) + '\n}\n'
         if namespace != 'adiis':
             body = function(text, name + '_Compute')
             field = 'diis_first' if namespace == 'diis' else 'gr_first'

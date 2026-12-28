@@ -834,7 +834,9 @@ void dHNL(const OpenMXAtomicViews *atomic, const OpenMXProjectorForceView *proje
 
     /* dQij/dx * H */
 
-    if ((h_AN == 0 && q_AN != 0) || (h_AN != 0 && q_AN == 0)) {
+    /* The orbital-centre pass owns the entire damping derivative.
+       The projector-centre pass only differentiates the overlaps. */
+    if (where_flag == 0 && ((h_AN == 0 && q_AN != 0) || (h_AN != 0 && q_AN == 0))) {
 
         if (h_AN == 0)
             kl = q_AN;

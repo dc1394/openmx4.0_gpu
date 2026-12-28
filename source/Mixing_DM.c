@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "openmx_failure.h"
 #include <stdlib.h>
 #include <math.h>
 #include <time.h>
@@ -178,8 +179,7 @@ double Mixing_DM(OpenMXMixingHistory *history, const OpenMXBandEnergies *energie
 
   else {
     printf("scf.Mixing.Type=%i is not supported.\n",mix->method);
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /* if SCF_iter0==1, then NormRD[0]=1 */

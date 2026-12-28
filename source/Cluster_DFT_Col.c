@@ -11,6 +11,7 @@
 
 #include "openmx_gpu_runtime.h"
 #include "mpi.h"
+#include "openmx_failure.h"
 #include "openmx_common.h"
 #include "openmx_env.h"
 #include "openmx_solver_workspace.h"
@@ -6538,8 +6539,7 @@ void Calc_XANES_Col(ClusterColState *state, const OpenMXAtomicViews *atomic,  in
 
   else{
     if (myid==Host_ID) printf("Could not find the xanes.gs.file: %s\n",operate);
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   /****************************************************
@@ -7081,7 +7081,8 @@ double Lapack_LU_Dinverse(ClusterColState *state, int n, double *A)
   F77_NAME(dgetrf,DGETRF)(&n,&n,A,&n,ipiv,&info);
 
   if ( info !=0 ) {
-    printf("dgetrf failed, info=%i, %s\n",info,thisprogram);
+    fprintf(stderr,"dgetrf failed, info=%i, %s\n",info,thisprogram);
+    openmx_fatal_exit();
   }
 
   /* calculation of determinant */
@@ -7112,7 +7113,8 @@ double Lapack_LU_Dinverse(ClusterColState *state, int n, double *A)
   F77_NAME(dgetri,DGETRI)(&n, A, &n, ipiv, work, &lwork, &info);
 
   if ( info !=0 ) {
-    printf("dgetrf failed, info=%i, %s\n",info,thisprogram);
+    fprintf(stderr,"dgetri failed, info=%i, %s\n",info,thisprogram);
+    openmx_fatal_exit();
   }
 
   openmx_core_native_free(state->resources,work); openmx_core_native_free(state->resources,ipiv);

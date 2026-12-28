@@ -411,7 +411,7 @@ static void SetNonlocal_CalcDSNL_CPU(const OpenMXAtomicViews *atomic, const Open
 
 	  for(m=-LL; m<=LL; m++){
 
-	    ComplexSH(LL,m,theta,phi,SH,dSHt,dSHp);
+	    OpenMX_TwoCenterSH(LL,m,theta,phi,SH,dSHt,dSHp);
 	    SH[1]   = -SH[1];
 	    dSHt[1] = -dSHt[1];
 	    dSHp[1] = -dSHp[1];
