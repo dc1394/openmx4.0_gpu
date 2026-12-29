@@ -1,6 +1,7 @@
 #include <openmx/scf/poles.h>
 #include <openmx/scf/chemical.h>
 #include <openmx/scf/mixing.h>
+#include <openmx/scf/screening.h>
 #include <math.h>
 #include <string.h>
 
@@ -19,6 +20,13 @@ static int solve(int n, double *a, double *b, double *w, double *work, void *use
 
 int main(void)
 {
+  OpenMXScfScreening response={0};
+  response.requested=1;
+  openmx_scf_screening_begin(&response,1,0,OPENMX_SCF_MIX_DIIS_K);
+  openmx_scf_screening_step(&response,3);
+  openmx_scf_screening_spectrum(&response,3,2.,0.,2.,1.,0.5,0.25,0.);
+  OpenMXScreenDecision decision=openmx_scf_screening_update(&response,1,0.,1.);
+  if (decision.reason!=OPENMX_SCREEN_APPLIED || fabs(decision.kappa2-4.*acos(-1.))>1.e-14) return 90;
   for (int m=0; m<8; ++m) {
     if (openmx_scf_mixes_density_matrix(m)!=(m==0 || m==1 || m==2 || m==6)) return 6;
     if (openmx_scf_mixes_density_grid(m)!=(m==3 || m==4)) return 7;

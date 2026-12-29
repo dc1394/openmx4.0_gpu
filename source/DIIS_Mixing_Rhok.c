@@ -155,6 +155,12 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
   size_Kerker_weight = My_NumGridB_CB;
   Kerker_weight = OpenMX_Solver_OverwriteReal(scratch,"rhok-DIIS_Mixing_Rhok_Normal-Kerker_weight",My_NumGridB_CB);
 
+  OpenMXScfScreening *screening=state->screening;
+  const int screen_pulay=screening->active && SCF_iter>=3 &&
+      mix->pulay_interval>0 && SCF_iter%mix->pulay_interval==0;
+  double *screen_g2=screen_pulay && !screening->non_fermi ?
+      OpenMX_Solver_OverwriteReal(scratch,"rhok-DIIS-screen-g2",My_NumGridB_CB) : NULL;
+
   /***********************************
             set Kerker_weight 
   ************************************/
@@ -192,6 +198,7 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
     else                          weight = (G2 + G02)/(G2 + G02p);
 
     Kerker_weight[k] = sqrt(weight);
+    if (screen_g2) screen_g2[k]=GN==0 ? 0.0 : G2;
 
   } /* k */
 
@@ -411,7 +418,20 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
         }
       } /* pSCF_iter */
 
-      /* Correction by optimized residual rho */
+      /* Screen only the optimized charge correction. Gram, Pulay
+         extrapolation, Kerker and the component limiter are unchanged. */
+      double kappa2=0.0;
+      if (screen_pulay) {
+        const double volume=openmx_scf_volume_from_reciprocal(&rtv[1][1],&rtv[2][1],&rtv[3][1]);
+        OpenMXScreenDecision decision=openmx_scf_screening_update(screening,spinmax,state->history->norm[0],volume);
+        kappa2=decision.kappa2;
+        if (screening->trace && myid==Host_ID)
+          printf("<SCF_screening> step=%d history=%d width=%.17g kappa2=%.17g dN_dmu=%.17g "
+                 "electron_error=%.17g tail=%.17g reason=%s\n",screening->step,SCF_iter,coef_OptRho,kappa2,
+                 screening->response.derivative,
+                 screening->response.electron_error,screening->response.tail,
+                 openmx_scf_screening_reason(decision.reason));
+      }
 
       for (spin=0; spin<spinmax; spin++){
 
@@ -422,8 +442,19 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
           else 
             weight = 1.0/Kerker_weight[k];
 
-          openmx_mix_row(re,0,spin)[k] += coef_OptRho*openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k]*weight;
-          openmx_mix_row(im,0,spin)[k] += coef_OptRho*openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k]*weight;
+          if (kappa2>0.0) {
+            const int other=spinmax==2 ? 1-spin : spin;
+            openmx_mix_row(re,0,spin)[k] += openmx_scf_screened_correction(screen_g2[k],kappa2,coef_OptRho,
+                openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k],
+                openmx_solver_real_matrix_row(&Re_OptRhok,other)[k],spinmax,weight);
+            openmx_mix_row(im,0,spin)[k] += openmx_scf_screened_correction(screen_g2[k],kappa2,coef_OptRho,
+                openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k],
+                openmx_solver_real_matrix_row(&Im_OptRhok,other)[k],spinmax,weight);
+          }
+          else {
+            openmx_mix_row(re,0,spin)[k] += coef_OptRho*openmx_solver_real_matrix_row(&Re_OptRhok,spin)[k]*weight;
+            openmx_mix_row(im,0,spin)[k] += coef_OptRho*openmx_solver_real_matrix_row(&Im_OptRhok,spin)[k]*weight;
+          }
 
 	  /* correction to large changing components */
 
@@ -1560,6 +1591,7 @@ OpenMXMixingRhokState *Mixing_Rhok_Bind_Resources(OpenMXCoreContext *core)
   }
   MixingRhokState *state=(MixingRhokState*)metadata;
   state->memory_log=openmx_core_memory_log(core);
+  state->screening=openmx_core_scf_screening(core);
   if (!state->initialized) {
     if(!openmx_core_mixing_history(core,&state->history,error,sizeof(error))) {
       fprintf(stderr,"OpenMX mixing history: %s\n",error);

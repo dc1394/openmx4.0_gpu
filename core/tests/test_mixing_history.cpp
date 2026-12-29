@@ -1,4 +1,5 @@
 #include <openmx_core_mixing.h>
+#include <openmx/scf/screening.h>
 #include <openmx_core_native_resources.h>
 #include "allocation_faults.hpp"
 #include <array>
@@ -45,6 +46,10 @@ void ownership() {
 void settings() {
   auto a=calculation(),b=calculation();
   auto* x=history(a.get());auto* y=history(b.get());
+  auto* sa=openmx_core_scf_screening(a.get());auto* sb=openmx_core_scf_screening(b.get());
+  require(!openmx_core_scf_screening(nullptr) && sa && sb && sa!=sb && !sa->requested && !sb->active,
+          "invalid initial screening state");
+  sa->requested=1;sa->response.step=7;sb->response.step=13;
   auto* ca=openmx_core_scf_control(a.get());auto* cb=openmx_core_scf_control(b.get());
   require(!openmx_core_scf_control(nullptr) && ca && cb && ca!=cb && !ca->max_iterations &&
           !ca->criterion && !cb->max_iterations && !cb->criterion,"SCF policy ownership");
@@ -70,6 +75,8 @@ void settings() {
           "invalid mixing layout was published");
   openmx_core_native_resources_clear(a.get());
   x=history(a.get());
+  require(openmx_core_scf_screening(a.get())==sa && !sa->requested && !sa->response.step &&
+          sb->response.step==13,"screening survived clear or crossed calculations");
   require(openmx_core_scf_control(a.get())==ca && !ca->max_iterations && !ca->criterion &&
           cb->max_iterations==12 && cb->criterion==1.e-9,"SCF control not reset independently");
   require(!x->settings.method && !x->settings.minimum_weight && !x->settings.maximum_weight && !x->settings.kerker_factor &&

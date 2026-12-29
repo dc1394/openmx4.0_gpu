@@ -17,6 +17,7 @@
 #include "dispersion_tables.hpp"
 #include "native_resources.hpp"
 #include <openmx_core_mixing.h>
+#include <openmx/scf/screening.h>
 #include <openmx/scf/gram.hpp>
 #include <openmx_core_energy.h>
 #include <openmx_core_dynamics.h>
@@ -79,6 +80,7 @@ struct OpenMXCoreContext {
   // it alive until all native states borrowing it have drained.
   OpenMXMixingHistory mixing_history{};
   OpenMXScfControl scf_control{};
+  OpenMXScfScreening scf_screening{};
   OpenMXBandEnergies band_energies{};
   OpenMXEnergyComponents energy_components{};
   OpenMXThermodynamicEnergies thermodynamic_energies{};

@@ -1339,6 +1339,45 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   input_int("scf.Mixing.History",&mix->history_length,5);
   input_int("scf.Mixing.StartPulay",&mix->pulay_start,6);
   input_int("scf.Mixing.EveryPulay",&mix->pulay_interval,1);
+
+  /* Only the manual thermal charge filter is available. Do not silently
+     substitute it for an experimental width controller or automatic policy. */
+  OpenMXScfScreening *screening = openmx_core_scf_screening(core);
+  {
+    char *modes[]={"off","mixing"}, *widths[]={"none"}, *spins[]={"shared"};
+    int values[]={0,1}, adaptive, charge, width, spin, automatic;
+    int selected=input_string2int("scf.Adaptive",&adaptive,2,modes,values);
+    if (selected<0 ||
+        input_logical("scf.Adaptive.ChargeScreening",&charge,0)<0 ||
+        input_logical("scf.Adaptive.Trace",&screening->trace,0)<0 ||
+        input_string2int("scf.Adaptive.Width",&width,1,widths,values)<0 ||
+        input_string2int("scf.Adaptive.SpinMix",&spin,1,spins,values)<0 ||
+        input_logical("scf.Adaptive.AutoPath",&automatic,0)<0 || automatic) {
+      if (myid==Host_ID)
+        fprintf(stderr,"Thermal charge screening requires scf.Adaptive off or mixing, "
+                "Width none, SpinMix shared and AutoPath off.\n");
+      goto input_failed;
+    }
+    /* An explicit off overrides a charge filter in a shared input file. */
+    screening->requested=charge && (!selected || adaptive);
+    if (screening->requested) {
+      /* Reject experimental decks that would otherwise silently change
+         the model, its strength, or where it may be applied. */
+      const char *unsupported[]={
+        "scf.Adaptive.Screening.FreeElectron","scf.Adaptive.Screening.Rule",
+        "scf.Adaptive.Screening.Scope","scf.Adaptive.Screening.Electrons",
+        "scf.Adaptive.Screening.Fixed","scf.Adaptive.Screening.Scale",
+        "scf.Adaptive.Screening.Cap","scf.Adaptive.Screening.Floor",
+        "scf.Adaptive.FixedWidths"
+      };
+      for (size_t j=0; j<sizeof(unsupported)/sizeof(*unsupported); ++j) {
+        if (input_find(unsupported[j])) {
+          if (myid==Host_ID) fprintf(stderr,"%s is unsupported with manual thermal screening.\n",unsupported[j]);
+          goto input_failed;
+        }
+      }
+    }
+  }
   int charge_depth;
   input_int("scf.ExtCharge.History",&charge_depth,3);
   if (charge_depth<1 || charge_depth>INT_MAX-3) goto input_failed;
@@ -3678,6 +3717,7 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   input_logical("empty.occupation.flag",&empty_occupation_flag,0); /* default=off */
   
   input_logical("empty.states.flag",&empty_states_flag,0);
+  screening->non_fermi=empty_occupation_flag || empty_states_flag;
   if (empty_occupation_flag && empty_states_flag) {
     if (myid==Host_ID) fprintf(stderr,"empty.occupation.flag and empty.states.flag are mutually exclusive.\n");
     goto input_failed;

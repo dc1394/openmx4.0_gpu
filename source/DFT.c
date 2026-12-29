@@ -676,6 +676,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     abort();
   }
   OpenMXScfControl *scf_control=openmx_core_scf_control(core);
+  OpenMXScfScreening *screening=openmx_core_scf_screening(core);
   const OpenMXIoOptical *optical = openmx_core_optical_settings(core);
   OpenMXMixingSettings *mix=&mixing_history->settings;
   const OpenMXDensityCacheHooks density_cache_hooks=OpenMX_ClusterNonCol_DensityHooks(solver_states.cluster_noncol);
@@ -916,6 +917,15 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
   openmx_fp32_begin_scf();
 
+  if (screening->requested) {
+    const int periodic_band=Solver==3 && !Cnt_switch && !GB_switch && !xanes_calc &&
+        !Exact_Exchange_Enabled(exact_exchange);
+    openmx_scf_screening_begin(screening,periodic_band,SpinP_switch,mix->method);
+    if (!screening->active && myid0==Host_ID)
+      printf("<SCF_screening> disabled: requires a nonmagnetic or collinear periodic "
+             "Band RMM-DIISK calculation without EXX, XANES or orbital optimization.\n");
+  }
+
   /****************************************************
             Start self consistent calculation
   ****************************************************/
@@ -924,6 +934,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     SCF_iter++;
     LSCF_iter++;
+    if (screening->active) openmx_scf_screening_step(screening,LSCF_iter);
 
     const int precision_usage = OpenMX_ScfPrecisionBeginStep(&scf_precision, SCF_iter, SCF_MAX, mpi_comm_level1);
     if (precision_usage && myid0==Host_ID && 2<=level_stdout){
@@ -2416,6 +2427,20 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     ************************************************************************/
 
   } while (po==0 && (SCF_iter<SCF_MAX || scf_precision.step==SCF_iter+1));
+
+  if (screening->active) {
+    if (myid0==Host_ID) {
+      unsigned long long updates=0;
+      for (int i=0; i<OPENMX_SCREEN_RESULT_COUNT; ++i) updates+=screening->counts[i];
+      printf("<SCF_screening> thermal updates=%llu applied=%llu",updates,
+             screening->counts[OPENMX_SCREEN_APPLIED]);
+      for (int i=1; i<OPENMX_SCREEN_RESULT_COUNT; ++i)
+        if (screening->counts[i])
+          printf(" %s=%llu",openmx_scf_screening_reason((OpenMXScreenResult)i),screening->counts[i]);
+      printf("\n");
+    }
+    screening->active=0;
+  }
   scf_convergence_flag = po!=0;
   openmx_fp32_enter_reference();
 

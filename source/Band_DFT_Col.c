@@ -278,6 +278,7 @@ struct OpenMXBandColState {
   OpenMXBandEnergies *energies; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
   const OpenMXScfControl *scf_control;
+  OpenMXScfScreening *screening;
 #if OPENMX_GPU_HIP
   OpenMXHamiltonianGpuState *hamiltonian_state; /* borrowed from this calculation */
   OpenMXHamiltonianCache *hamiltonian_cache; /* borrowed from this calculation */
@@ -402,6 +403,7 @@ OpenMXBandColState *Band_DFT_Col_Bind_Resources(OpenMXCoreContext *core)
     state->resources = owner;
     state->memory_log = openmx_core_memory_log(core);
     state->scf_control = openmx_core_scf_control(core);
+    state->screening = openmx_core_scf_screening(core);
 #if OPENMX_GPU_HIP
     state->hamiltonian_state = Set_Hamiltonian_GPU_Bind_Resources(core);
     state->hamiltonian_cache = Set_Hamiltonian_Cache_Bind_Resources(core);
@@ -6496,6 +6498,13 @@ diagonalize1:
              band energy in a finite temperature
     ****************************************************/
 
+    /* The adopted spectrum and the final chemical potential are already
+       replicated. Use precisely the occupations that enter Eele0 here,
+       without a second spectrum scan or any controller collectives. */
+    OpenMXScfScreening *screening=state->screening;
+    const int thermal=screening->active && !screening->non_fermi;
+    double thermal_count=0.0, thermal_slope=0.0, thermal_tail=0.0;
+
     Eele0[0] = 0.0;
     Eele0[1] = 0.0;
 
@@ -6514,9 +6523,20 @@ diagonalize1:
                     x = x_cut;
                 FermiF = FermiFunc(x, spin, l, &l, &x);
 
+                if (thermal) {
+                    thermal_count += FermiF * T_k_op[kloop];
+                    thermal_slope += FermiF * (1.0-FermiF) * T_k_op[kloop];
+                    if (l==MaxN && MaxN<n) thermal_tail=fmax(thermal_tail,FermiF);
+                }
                 Eele0[spin] += FermiF * EIGEN[spin][kloop][l] * (double)T_k_op[kloop];
             }
         }
+    }
+
+    if (thermal) {
+        const double factor=(SpinP_switch==0 ? 2.0 : 1.0)/sum_weights;
+        openmx_scf_screening_spectrum(screening,SCF_iter,Beta,state->chemical->chemical_potential,
+                                      factor,TZ-system_charge,thermal_count,thermal_slope,thermal_tail);
     }
 
     if (SpinP_switch == 0) {

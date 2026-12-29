@@ -8,6 +8,7 @@
 struct OpenMXMixingRhokState {
   OpenMXMemoryLog *memory_log;
   OpenMXMixingHistory *history; /* borrowed from this calculation */
+  OpenMXScfScreening *screening;
   OpenMXBandEnergies *energies; /* borrowed from this calculation */
   int initialized;
   int diis_first_normal,diis_first_negf;

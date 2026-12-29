@@ -121,6 +121,7 @@ extern "C" void openmx_core_native_resources_clear(OpenMXCoreContext* context) {
     context->native_resources.phase_needs={};
     context->mixing_history={};
     context->scf_control={};
+    context->scf_screening={};
     openmx_core_release_potential_history(context);
     openmx_core_release_dft_grid(context);
     context->dft_grid_used=false;

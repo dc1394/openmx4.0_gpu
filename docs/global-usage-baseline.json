@@ -1,10 +1,10 @@
 {
 "scope": "global-state usage of the C translation units of the NVIDIA build",
-"revision": "8432cc9e",
+"revision": "1bb32a30",
 "summary": {
 "translation units analysed": 278,
 "translation units not analysed": 0,
-"functions": 4108,
+"functions": 4109,
 "common-header objects (defined in openmx_globals.c)": 641,
 "common-header objects referenced by some function": 631,
 "common-header objects written by some function (direct or through)": 503,
@@ -3341,7 +3341,7 @@
 "DIIS_Mixing_Rhok_NEGF@source/DIIS_Mixing_Rhok.c->Ngrid3",
 "DIIS_Mixing_Rhok_NEGF@source/DIIS_Mixing_Rhok.c->mpi_comm_level1",
 "DIIS_Mixing_Rhok_NEGF@source/DIIS_Mixing_Rhok.c->rtv",
-"DIIS_Mixing_Rhok_Normal.omp_outlined.16@source/DIIS_Mixing_Rhok.c->My_NumGridB_CB",
+"DIIS_Mixing_Rhok_Normal.omp_outlined.17@source/DIIS_Mixing_Rhok.c->My_NumGridB_CB",
 "DIIS_Mixing_Rhok_Normal.omp_outlined@source/DIIS_Mixing_Rhok.c->My_NumGridB_CB",
 "DIIS_Mixing_Rhok_Normal@source/DIIS_Mixing_Rhok.c->Density_Grid_B",
 "DIIS_Mixing_Rhok_Normal@source/DIIS_Mixing_Rhok.c->My_NumGridB_AB",

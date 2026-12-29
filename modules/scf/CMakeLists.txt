@@ -10,7 +10,7 @@ if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYP
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-add_library(openmx_scf STATIC src/poles.cpp src/chemical.cpp src/charge.cpp)
+add_library(openmx_scf STATIC src/poles.cpp src/chemical.cpp src/charge.cpp src/screening.cpp)
 add_library(OpenMX::scf ALIAS openmx_scf)
 set_target_properties(openmx_scf PROPERTIES
   EXPORT_NAME scf POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF)
@@ -23,7 +23,7 @@ target_compile_options(openmx_scf PRIVATE
   "$<$<CXX_COMPILER_ID:IntelLLVM>:-Wall;-Wextra>"
   "$<$<CXX_COMPILER_ID:MSVC>:/W4>")
 # Match the accumulation order of the host restart path near the rank cutoff.
-set_property(SOURCE src/charge.cpp APPEND PROPERTY COMPILE_OPTIONS
+set_property(SOURCE src/charge.cpp src/screening.cpp APPEND PROPERTY COMPILE_OPTIONS
   "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>"
   "$<$<CXX_COMPILER_ID:IntelLLVM>:-fp-model=precise;-ffp-contract=off>")
 option(OPENMX_SCF_SANITIZERS "Instrument the scf library and its tests" OFF)
