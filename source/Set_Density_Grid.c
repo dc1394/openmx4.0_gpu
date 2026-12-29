@@ -104,16 +104,12 @@ double Set_Density_Grid(OpenMXMemoryLog *memory_log, OpenMXDensityGpuState *dens
   double Stime_atom, Etime_atom;
   double time0,time1,time2;
   int use_local_gpu = 0, stage_on_host = 0;
+  int local_ok = 0, local_any = 0, local_path = 0, local_failed = 0, failed_ranks = 0;
+  MPI_Request failed_request = MPI_REQUEST_NULL;
+  double sd_t0, sd_t1, sd_pre = 0.0, sd_quad = 0.0, sd_a2b = 0.0, sd_sup = 0.0, sd_b2d = 0.0;
 #if OPENMX_GPU_HIP
   int use_otf_gpu = 0;
-  int local_ok = 0, local_any = 0, local_path = 0, local_failed = 0, failed_ranks = 0;
-  MPI_Request failed_request = MPI_REQUEST_NULL;
-  double sd_t0,sd_t1,sd_pre=0.0,sd_quad=0.0,sd_a2b=0.0,sd_sup=0.0,sd_b2d=0.0;
-  static int sd_prof = -1;
   const char *sd_mode = "cpu";
-#else
-  int local_ok = 0, local_any = 0, local_path = 0, local_failed = 0, failed_ranks = 0;
-  MPI_Request failed_request = MPI_REQUEST_NULL;
 #endif
 
   MPI_Status stat;
@@ -132,86 +128,46 @@ double Set_Density_Grid(OpenMXMemoryLog *memory_log, OpenMXDensityGpuState *dens
   MPI_Comm_rank(mpi_comm_level1,&myid);
   dtime(&TStime);
 
-#if OPENMX_GPU_HIP
-  /* stage profile: OPENMX_BAND_PROFILE=1 prints one SETDENPROF line per rank
-     and call (pre = GPU-mode decision + allocation, quad = the atom-sphere
-     quadrature, a2b = the atom-to-B communication, sup = the superposition
-     into the B partition, b2d = the B-to-D copy and the rest; mode =
-     gpu-local for the CSR kernel, otf for the on-the-fly tiles, cpu for
-     the CPU loop).  The single-owner service returns before it. */
-  sd_t0 = TStime;
-  if (sd_prof < 0){
-
-    sd_prof = (openmx_env_flag_at(OPENMX_ENV_BAND_PROFILE, 0)) ? 1 : 0;
-  }
-
-  /* Preferred GPU mode: every rank integrates its own atoms on the device
-     -- the CSR kernel over its resident Set_Hamiltonian tables, or the
-     on-the-fly orbital tiles where it has none -- and the ordinary A-to-B
-     communication below distributes the result.  The all-rank on-the-fly
-     mode, the single-owner GPU service and the CPU/OpenMP loop remain as
-     fallbacks, in that order. */
-  {
-    int flags[2], reduced[2];
-    local_ok=Set_Density_Grid_GPU_Local_Prepare(density_state, atomic, Cnt_kind,Calc_CntOrbital_ON);
-    /* The preparation ends with the stage vote (collective): when the device
-       cannot hold the distributed quadrature in a few pieces on some rank,
-       every rank has declined it and takes the host SIMD quadrature below,
-       without the all-rank on-the-fly mode, the one-rank service or the
-       capacity recovery. */
-    stage_on_host = Set_Density_Grid_GPU_Local_StageOnHost(density_state);
-    if ((openmx_gpu_capacity_test_recovery() || openmx_gpu_workers_requested())) local_ok=0;
-#else
-  /* stage profile: OPENMX_BAND_PROFILE=1 prints one SETDENPROF line per rank
-     and call (pre = GPU-mode decision + allocation, quad = the atom-sphere
-     quadrature, a2b = the atom-to-B communication, sup = the superposition
-     into the B partition, b2d = the B-to-D copy and the rest) */
-  double sd_t0, sd_t1, sd_pre = 0.0, sd_quad = 0.0, sd_a2b = 0.0, sd_sup = 0.0, sd_b2d = 0.0;
+  /* OPENMX_BAND_PROFILE reports the decision, quadrature, A-to-B exchange,
+     superposition and B-to-D copy. The one-owner service returns earlier. */
   const int sd_prof = openmx_env_flag_at(OPENMX_ENV_BAND_PROFILE, 0);
   sd_t0 = TStime;
 
-  /* Preferred GPU mode: every rank evaluates its own atoms' density on the
-     device (sharing Set_Hamiltonian's tables) and the ordinary A-to-B
-     communication below distributes it.  Memory pressure keeps this
-     distributed path, with the CPU/OpenMP loop on ranks without workspace.
-     The single-owner service handles calls without a distributed path. */
+  /* Integrate each rank's own atoms when possible. Preparation ends with
+     a collective capacity vote. A host decision skips all GPU fallbacks. */
   {
-    int flags[2], reduced[2];
-
     local_ok = Set_Density_Grid_GPU_Local_Prepare(density_state, atomic, Cnt_kind,Calc_CntOrbital_ON);
-    /* The preparation ends with the stage vote (collective): when the device
-       cannot hold the distributed quadrature in a few pieces on some rank,
-       every rank has declined it and takes the host SIMD quadrature below,
-       without the one-rank service or the capacity recovery. */
     stage_on_host = Set_Density_Grid_GPU_Local_StageOnHost(density_state);
-    /* every rank capable (the minimum of ok) and any rank capable (that of -ok) */
-#endif /* OPENMX_GPU_HIP */
-    flags[0] = local_ok;
-    flags[1] = -local_ok;
+#if OPENMX_GPU_HIP
+    if (openmx_gpu_capacity_test_recovery() || openmx_gpu_workers_requested()) local_ok=0;
+    /* Count ready ranks and their paths in the same vote. An earlier API
+       call on a different communicator must never gate an MPI_Reduce. */
+    const int active = Matomnum>0 && local_ok;
+    const int tiled = active && Set_Density_Grid_GPU_Local_OnTheFly(density_state);
+    int flags[3] = {local_ok!=0, active-tiled, tiled}, reduced[3];
+    MPI_Allreduce(flags,reduced,3,MPI_INT,MPI_SUM,mpi_comm_level1);
+    use_local_gpu = reduced[0]==numprocs;
+    local_any = reduced[0]>0;
+#else
+    int flags[2] = {local_ok, -local_ok}, reduced[2];
     MPI_Allreduce(flags,reduced,2,MPI_INT,MPI_MIN,mpi_comm_level1);
     use_local_gpu = reduced[0];
     local_any = -reduced[1];
-
+#endif
+    if (use_local_gpu && myid==Host_ID && 2<=level_stdout &&
+        Set_Density_Grid_GPU_Local_FirstReport(density_state)){
 #if OPENMX_GPU_HIP
-    /* the first time on: every rank, as use_local_gpu is the agreed value */
-    if (use_local_gpu){
-      static int announced = 0;
-      if (!announced){
-        int kinds[2], kinds_sum[2] = {0,0};
-        kinds[0] = (0<Matomnum && !Set_Density_Grid_GPU_Local_OnTheFly(density_state)) ? 1 : 0;
-        kinds[1] = (0<Matomnum && Set_Density_Grid_GPU_Local_OnTheFly(density_state)) ? 1 : 0;
-        MPI_Reduce(kinds,kinds_sum,2,MPI_INT,MPI_SUM,Host_ID,mpi_comm_level1);
-        if (myid==Host_ID && 2 <= level_stdout){
-          printf("<Set_Density_Grid> distributed GPU quadrature: every rank integrates its own atoms "
-                 "(%d rank(s) on the resident tables, %s kernel; %d with on-the-fly tiles)\n",
-                 kinds_sum[0], openmx_grid_precision_df() ? "double-float" : "FP64", kinds_sum[1]);
-          fflush(stdout);
-        }
-        announced = 1;
-      }
+      printf("<Set_Density_Grid> distributed GPU quadrature: every rank integrates its own atoms "
+             "(%d rank(s) on the resident tables, %s kernel; %d with on-the-fly tiles)\n",
+             reduced[1], openmx_grid_precision_df() ? "double-float" : "FP64", reduced[2]);
+#else
+      printf("<Set_Density_Grid> distributed GPU quadrature: every rank integrates its own atoms\n");
+#endif
+      fflush(stdout);
     }
   }
 
+#if OPENMX_GPU_HIP
   /* the orbitals evaluated on the device batch by batch on every rank
      (Set_Hamiltonian.c) rather than the whole density on one owner */
   if (!use_local_gpu && !stage_on_host){
@@ -229,16 +185,6 @@ double Set_Density_Grid(OpenMXMemoryLog *memory_log, OpenMXDensityGpuState *dens
     /* Keep capable ranks on their local GPU path when neither all-rank
        route nor the single-owner service is available. */
 #else
-    if (use_local_gpu && myid==Host_ID && 2<=level_stdout){
-      static int announced = 0;
-      if (!announced){
-        printf("<Set_Density_Grid> distributed GPU quadrature: every rank integrates its own atoms\n");
-        fflush(stdout);
-        announced = 1;
-      }
-    }
-  }
-
   /* A single GPU-owner rank can construct the complete B partition and
      bypass the per-rank atom-density/A-to-B path below.  A return value of
      zero keeps the original CPU/OpenMP implementation as the fallback. */

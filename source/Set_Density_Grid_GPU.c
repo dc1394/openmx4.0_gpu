@@ -206,6 +206,7 @@ struct OpenMXDensityGpuState {
   struct OpenMXGpuPhaseNeeds *phase_needs;
   OpenMXHamiltonianGpuState *hamiltonian_state; /* borrowed from this calculation */
   int initialized;
+  int distributed_announced;
   SetDensityGpuCache cache;
   SDGLocalContext local;
   SDGCensus census;
@@ -2418,6 +2419,15 @@ int Set_Density_Grid_GPU_Local_Prepare(OpenMXDensityGpuState *density_state, con
 int Set_Density_Grid_GPU_Local_StageOnHost(OpenMXDensityGpuState *density_state)
 {
   return density_state->census.host;
+}
+
+/* Host rank only. Cache invalidation between SCF iterations does not
+   begin a new calculation. Never use this flag to gate a collective. */
+int Set_Density_Grid_GPU_Local_FirstReport(OpenMXDensityGpuState *density_state)
+{
+  if (density_state->distributed_announced) return 0;
+  density_state->distributed_announced = 1;
+  return 1;
 }
 
 #if OPENMX_GPU_HIP

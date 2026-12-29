@@ -28,7 +28,7 @@ def production(backend):
     names = ['SDG_malloc', 'SDG_acc_delete_if_present', 'SDG_delete_device', 'SDG_free_host',
              'SDG_local_delete_device', 'SDG_local_free', 'SDG_upload_device', 'SDG_local_upload',
              'Set_Density_Grid_GPU_Invalidate', 'Set_Density_Grid_GPU_EndCycle',
-             'SDG_Reset', 'Set_Density_Grid_GPU_Bind_Resources']
+             'SDG_Reset', 'Set_Density_Grid_GPU_Bind_Resources', 'Set_Density_Grid_GPU_Local_FirstReport']
     if backend == 'cuda':
         names += ['SDG_map', 'SDG_copyin', 'SDG_create', 'SDG_staging_free', 'SDG_staging_reserve']
     else:

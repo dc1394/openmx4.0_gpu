@@ -122,6 +122,9 @@ int main(){
     assert(sa!=sb);sa->last_path=7;sa->census.host=1;
     assert(Set_Density_Grid_GPU_Bind_Resources(a.get())==sa && sa->last_path==7);
     assert(sb->last_path==-1 && !sb->census.host);
+    assert(Set_Density_Grid_GPU_Local_FirstReport(sa));
+    assert(!Set_Density_Grid_GPU_Local_FirstReport(sa));
+    assert(Set_Density_Grid_GPU_Local_FirstReport(sb));
     geometry(sa);geometry(sb);
     device_id=2;omp_device_id=7;
 #if OPENMX_GPU_HIP
@@ -148,6 +151,7 @@ int main(){
     assert(sa->den_staging.pageable);
 #endif
     Set_Density_Grid_GPU_Invalidate(sa);
+    assert(!Set_Density_Grid_GPU_Local_FirstReport(sa));
     assert(!sa->local.ready && !sa->cache.ready && sb->cache.ready && count(1)==19);
 #if !OPENMX_GPU_HIP
     assert(sa->dm_staging.data==saved && saved[0]==.125);
@@ -160,6 +164,8 @@ int main(){
     else a.reset();
     assert(count(1)==19 && !count(2));
     if(a){sa=Set_Density_Grid_GPU_Bind_Resources(a.get());assert(sa->last_path==-1 && !sa->cache.ready);}
+    if(a)assert(Set_Density_Grid_GPU_Local_FirstReport(sa));
+    assert(!Set_Density_Grid_GPU_Local_FirstReport(sb));
     b.reset();a.reset();assert_empty();assert(device_id==9 && omp_device_id==10);
   }
   int cases=0;

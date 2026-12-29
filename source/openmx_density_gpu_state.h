@@ -13,6 +13,7 @@ typedef struct OpenMXDensityGpuState OpenMXDensityGpuState;
 OpenMXDensityGpuState *Set_Density_Grid_GPU_Bind_Resources(OpenMXCoreContext *core);
 void Set_Density_Grid_GPU_Invalidate(OpenMXDensityGpuState *density_state);
 void Set_Density_Grid_GPU_EndCycle(OpenMXDensityGpuState *density_state);
+int Set_Density_Grid_GPU_Local_FirstReport(OpenMXDensityGpuState *density_state);
 #if defined(OPENMX_GPU_HIP) && OPENMX_GPU_HIP
 void Set_Density_Grid_GPU_Release_Device_Caches(OpenMXDensityGpuState *density_state);
 /* OTF density borrows this calculation's Hamiltonian state internally. */

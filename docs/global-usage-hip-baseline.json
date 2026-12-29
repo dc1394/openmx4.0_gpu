@@ -4,14 +4,14 @@
 "summary": {
 "translation units analysed": 277,
 "translation units not analysed": 0,
-"functions": 4326,
+"functions": 4327,
 "common-header objects (defined in openmx_globals.c)": 641,
 "common-header objects referenced by some function": 631,
 "common-header objects written by some function (direct or through)": 503,
 "function-object edges (common header)": 11048,
 "objects with external linkage defined outside openmx_globals.c": 180,
 "file-scope statics": 296,
-"function-local statics": 74,
+"function-local statics": 72,
 "environment variables (names read, every unit)": 293,
 "functions calling getenv directly (outside openmx_env.c)": 0,
 "environment names missing from the registry": 0,
@@ -13165,20 +13165,6 @@
 "function": "SDG_exchange",
 "variable": "storage",
 "type": "%struct.SDGExchange zeroinitializer",
-"const": false
-},
-{
-"unit": "source/Set_Density_Grid.c",
-"function": "Set_Density_Grid",
-"variable": "announced",
-"type": "i32 0",
-"const": false
-},
-{
-"unit": "source/Set_Density_Grid.c",
-"function": "Set_Density_Grid",
-"variable": "sd_prof",
-"type": "i32 -1",
 "const": false
 },
 {
