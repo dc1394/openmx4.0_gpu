@@ -1,0 +1,30 @@
+{
+  "system": "InAsBulk",
+  "sha256": "f92aeeb9f838f391ca9bc76edd075712f9ff464540666e223c8240a80b6a5107",
+  "ranks": 4,
+  "small": true,
+  "seed": 1302718,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    },
+    "Ordinary": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    }
+  }
+}

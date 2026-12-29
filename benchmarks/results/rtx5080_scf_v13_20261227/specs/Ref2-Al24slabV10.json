@@ -1,0 +1,21 @@
+{
+  "system": "Al24slabV10",
+  "sha256": "09eb235b0009829fed3b0ffd59bad2bfabf8afc1129fa383a32a58ff566a34cd",
+  "ranks": 4,
+  "small": true,
+  "seed": 1302800,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-12"
+      },
+      "fp64": true
+    }
+  }
+}

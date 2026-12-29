@@ -115,4 +115,11 @@ static SetHamiltonianMatrixElementsCache *Set_Hamiltonian_Ensure_OpenACC_MatrixE
 static void Set_Hamiltonian_Prepare_OpenACC_MatrixElements(OpenMXHamiltonianGpuState *hamiltonian_state, SetHamiltonianMatrixElementsWork *work,
                                                             int Cnt_kind, int myid, const OpenMXElectronicViews *electronic);
 static int Set_Hamiltonian_Run_OpenACC_MatrixElements(OpenMXHamiltonianGpuState *hamiltonian_state, SetHamiltonianMatrixElementsWork *work);
+typedef struct {
+    size_t points;
+    double volume;
+    int verbosity;
+} SetHGridLayout;
+static int SetH_IntegralOnce(OpenMXHamiltonianGpuState *, SetHamiltonianMatrixElementsWork *,
+                             int, OpenMXGridCost *, int, SetHGridLayout);
 static void Set_Hamiltonian_Finish_OpenACC_MatrixElements(SetHamiltonianMatrixElementsWork *work, const OpenMXElectronicViews *electronic);

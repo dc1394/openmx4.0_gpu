@@ -1,0 +1,105 @@
+{
+  "system": "Fe64k2max360",
+  "sha256": "47ee0d3de1ef25b4d3dd507617afb678b65edcc9b83055f367c4d2b56611b93d",
+  "ranks": 8,
+  "small": false,
+  "seed": 1302301,
+  "rounds": [
+    "diag"
+  ],
+  "cases": {
+    "NS": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1,
+        "scf.Adaptive.Trace": "on"
+      },
+      "fp64": true
+    },
+    "K0S": {
+      "base": "K0S",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1,
+        "scf.Adaptive.Trace": "on"
+      },
+      "fp64": true
+    },
+    "K1S": {
+      "base": "K1S",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1,
+        "scf.Adaptive.Trace": "on"
+      },
+      "fp64": true
+    },
+    "K2RS": {
+      "base": "K2RS",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1,
+        "scf.Adaptive.Trace": "on"
+      },
+      "fp64": true
+    },
+    "K2S": {
+      "base": "K2S",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1,
+        "scf.Adaptive.Trace": "on"
+      },
+      "fp64": true
+    },
+    "Fixed20": {
+      "base": "K1S",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1,
+        "scf.Adaptive.FixedWidths": "0.20 0.20",
+        "scf.Adaptive.Trace": "on"
+      },
+      "fp64": true
+    },
+    "Fixed40": {
+      "base": "K1S",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1,
+        "scf.Adaptive.FixedWidths": "0.20 0.40",
+        "scf.Adaptive.Trace": "on"
+      },
+      "fp64": true
+    },
+    "Fixed80": {
+      "base": "K1S",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1,
+        "scf.Adaptive.FixedWidths": "0.20 0.80",
+        "scf.Adaptive.Trace": "on"
+      },
+      "fp64": true
+    },
+    "A2": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 2,
+        "scf.Adaptive.Trace": "on"
+      },
+      "fp64": true
+    },
+    "A1": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1,
+        "scf.Adaptive.Trace": "on"
+      },
+      "fp64": true
+    }
+  }
+}

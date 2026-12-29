@@ -15,6 +15,11 @@ target_link_libraries(openmx_io_basis_spec_tests PRIVATE OpenMX::io)
 add_test(NAME io-basis-spec COMMAND openmx_io_basis_spec_tests)
 set_tests_properties(io-basis-spec PROPERTIES LABELS "unit;io" TIMEOUT 30)
 
+add_executable(openmx_io_nc_tests test_nc_initialization.cpp)
+target_link_libraries(openmx_io_nc_tests PRIVATE OpenMX::io)
+add_test(NAME io-nc-initialization COMMAND openmx_io_nc_tests)
+set_tests_properties(io-nc-initialization PROPERTIES LABELS "unit;io" TIMEOUT 30)
+
 add_executable(openmx_io_c_tests test_c.c)
 target_link_libraries(openmx_io_c_tests PRIVATE OpenMX::io)
 set_target_properties(openmx_io_c_tests PROPERTIES LINKER_LANGUAGE CXX)

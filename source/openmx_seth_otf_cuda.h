@@ -782,7 +782,7 @@ static int Set_Hamiltonian_OnTheFly_MatrixElements(OpenMXHamiltonianGpuState *ha
                 if (!gathered_indices)
                     Set_Hamiltonian_OTF_GridIndices(bt->pair_count, d_NOLG, d_nolg_off, d_gla_off,
                                                    d_Nc, otf->d_mgla, d_MN, d_compact_Nc);
-                const int precision_mode = Grid_Precision_Kernel();
+                const int precision_mode = OpenMX_GridKernelMode(&hamiltonian_state->grid_study, OPENMX_SCF_GRID_H);
                 const int status = Set_Hamiltonian_Cuda_MatrixElements(bt->pair_count, spin_count, vpot_len, GridVol,
                     bt->max_no, bt->max_output_count, d_NO0, d_NO1, d_NOLG, d_MN,
                     bt->compact_orbs0 ? d_compact_Nc : d_Nc, d_h_off, d_nolg_off,
@@ -790,7 +790,7 @@ static int Set_Hamiltonian_OnTheFly_MatrixElements(OpenMXHamiltonianGpuState *ha
                 SETH_OTF_PROFILE_ADD(device_seconds);
                 if (status < 0) Set_Hamiltonian_abort("on-the-fly matrix elements", "unrecoverable CUDA failure", myid);
                 if (status == 0) {
-                    Grid_Precision_NoteKernel(precision_mode);
+                    OpenMX_GridNote(&hamiltonian_state->grid_study, OPENMX_SCF_GRID_H,precision_mode);
                     acc_memcpy_from_device(host_h, d_h, sizeof(double) * bt->total_h);
                     for (int q = 0; q < bt->pair_count; q++) {
                         const int Mc_AN = bt->pair_Mc_AN[q], h_AN = bt->pair_h_AN[q];

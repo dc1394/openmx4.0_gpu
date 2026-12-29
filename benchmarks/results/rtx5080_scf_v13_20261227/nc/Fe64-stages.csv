@@ -1,0 +1,5 @@
+mode,phase,steps,converged,min_norm,last_norm,gpu_solves,ordered,serial_olp,density_records,otf_records,otf_batches,ordered_batches,pair_launches
+C6,pre,33,True,5.9824001e-05,5.9824001e-05,33,0,0,0,0,0,0,0
+C6,nc,360,False,1.4552693e-05,0.000138037377,360,0,0,0,0,0,0,0
+F,pre,33,True,5.9824002e-05,5.9824002e-05,33,0,0,0,0,0,0,0
+F,nc,360,False,1.4856769e-05,0.000116289637,360,0,0,0,0,0,0,0

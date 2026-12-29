@@ -113,6 +113,10 @@ __pycache__/
 !/docs/CPP_LIBRARY_ARCHITECTURE.md
 !/docs/ADAPTIVE_SCF_V7.md
 !/docs/ADAPTIVE_SCF_V10.md
+!/docs/ADAPTIVE_SCF_V13.md
+!/benchmarks/results/rtx5080_scf_v13_20261227/*.md
+!/benchmarks/results/rtx5080_scf_v13_20261227/launch/*.md
+!/benchmarks/results/rtx5080_scf_v13_20261227/device/README.md
 !/benchmarks/results/rtx5080_scf_v7_20261224/*.md
 !/benchmarks/results/rtx5080_scf_v10_20261226/*.md
 !/modules/*/README.md

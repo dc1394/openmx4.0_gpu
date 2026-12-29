@@ -548,7 +548,9 @@ int openmx_eigen_refine_prepare(EigenRefineState *st, EigenRefineDevice *dev, co
     /* the caller's products that built a may still run on its streams
        (cuBLAS on a non-blocking stream is not ordered with the OpenACC
        kernels below) */
+    double tick=pb->trace_prepare ? MPI_Wtime() : 0;
     refine_check(cudaDeviceSynchronize(), "synchronize before the refined solve");
+    if (pb->trace_prepare) report->prior_wait_s=MPI_Wtime()-tick;
 
     /* symmetric or Hermitian from the lower triangle, the part every solve
        reads: the matrix comes from products and is so only to rounding */
@@ -608,15 +610,23 @@ int openmx_eigen_refine_prepare(EigenRefineState *st, EigenRefineDevice *dev, co
         double max_s = 0.0, max_r = 0.0;
         double *b1, *b2, *yb;
 
+        if (pb->trace_prepare) tick=MPI_Wtime();
         refine_check(cudaMemcpy(e0, st->lam, (size_t)n * sizeof(double), cudaMemcpyDeviceToHost), "download lam");
+        if (pb->trace_prepare) report->transfer_s=MPI_Wtime()-tick;
         if (!refine_blocks_ensure(st, dev, pb, report)) return 0;
         b1 = st->b1;
         b2 = st->b2;
         yb = (st->b3 != NULL) ? st->b3 : b1;
+        if (pb->trace_prepare) tick=MPI_Wtime();
         refine_check_blas(refine_gemm(dev, cplx, CUBLAS_OP_N, CUBLAS_OP_N, n, kc, n, a, n, x, n, 0.0, yb, n), "A X1");
         refine_check_blas(refine_gemm(dev, cplx, CUBLAS_OP_C, CUBLAS_OP_N, n, kc, n, x, n, yb, n, 0.0, b2, n), "X^H Y");
         refine_check_blas(refine_gemm(dev, cplx, CUBLAS_OP_C, CUBLAS_OP_N, n, kc, n, x, n, x, n, 0.0, b1, n), "X^H X1");
+        if (pb->trace_prepare) {
+            report->submit_s=MPI_Wtime()-tick;
+            tick=MPI_Wtime();
+        }
         refine_products_wait(dev);
+        if (pb->trace_prepare) report->product_wait_s=MPI_Wtime()-tick;
         if (pb->defaulted && openmx_gemmul8NativeCalls(cplx) != native0) {
             if (OPENMX_STDOUT_LEVEL(2)) {
                 printf("<eigen_refine_gpu> the refinement products fell back to plain cuBLAS FP64 (GEMMul8 workspace "
@@ -657,7 +667,9 @@ int openmx_eigen_refine_prepare(EigenRefineState *st, EigenRefineDevice *dev, co
             for (size_t i = 0; i < count; i++) x[i] = (double)af[i];
         }
         w = (float *)openmx_eigen_refine_host_malloc(dev, (size_t)n, sizeof(float), "FP32 eigenvalues");
+        if (pb->trace_prepare) tick=MPI_Wtime();
         refine_check(cudaMemcpy(w, wf, (size_t)n * sizeof(float), cudaMemcpyDeviceToHost), "download eigenvalues");
+        if (pb->trace_prepare) report->transfer_s=MPI_Wtime()-tick;
         for (int i = 0; i < n; i++) e0[i] = (double)w[i];
         openmx_core_native_free(dev->resources,w);
         for (int i = 0; i < n; i++) {

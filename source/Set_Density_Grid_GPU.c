@@ -72,6 +72,7 @@ static int acc_wait_all(void)
 #else
 #include "openmx_gpu_views.h"
 #include "grid_precision.h"
+#include "openmx_grid_study.h"
 #include "set_cuda_default_device_from_local_rank.h"
 #include <accel.h>
 #include <openacc.h>
@@ -203,6 +204,7 @@ typedef struct {
 #endif
 
 struct OpenMXDensityGpuState {
+  OpenMXGpuPhaseNeeds *phase_needs;
   OpenMXHamiltonianGpuState *hamiltonian_state; /* borrowed from this calculation */
   int initialized;
   SetDensityGpuCache cache;
@@ -537,6 +539,7 @@ OpenMXDensityGpuState *Set_Density_Grid_GPU_Bind_Resources(OpenMXCoreContext *co
   }
   OpenMXDensityGpuState *density_state = (OpenMXDensityGpuState *)metadata;
   if (!density_state->initialized) {
+    density_state->phase_needs = openmx_core_gpu_phase_needs(core);
     density_state->hamiltonian_state = Set_Hamiltonian_GPU_Bind_Resources(core);
     density_state->last_path = density_state->last_cpu = -1;
     density_state->last_workspace = density_state->last_failed = -1;
@@ -2241,7 +2244,7 @@ static int SDG_local_prepare(OpenMXDensityGpuState *density_state, const OpenMXA
    ranks sharing the device (openmx_gpu_ranks_per_device_noncollective,
    no communication), not of the node as in the NVIDIA version.  The
    CSR ranks' transient device need is published for compatibility
-   (OpenMX_GpuPhaseNeed_Register; this version's Set_Hamiltonian demotes
+   (this version's Set_Hamiltonian demotes
    its resident tables on the eigensolvers' memory failures instead of
    reading it). */
 #else
@@ -2277,7 +2280,7 @@ int Set_Density_Grid_GPU_Local_Prepare(OpenMXDensityGpuState *density_state, con
   if (scf_eigen_lib_flag != GPUSOLVER) {
     Set_Hamiltonian_OnTheFly_SetDensityRanks(density_state->hamiltonian_state, 0);
 #endif
-    OpenMX_GpuPhaseNeed_Register("density_grid_local", 0);
+    density_state->phase_needs->density_grid=0;
     memset(&density_state->census, 0, sizeof(density_state->census));
     return 0;
   }
@@ -2380,7 +2383,7 @@ int Set_Density_Grid_GPU_Local_Prepare(OpenMXDensityGpuState *density_state, con
     MPI_Allreduce(extremes, worst, 2, MPI_UNSIGNED_LONG_LONG, MPI_MAX, mpi_comm_level1);
   }
 #endif /* OPENMX_GPU_HIP */
-  OpenMX_GpuPhaseNeed_Register("density_grid_local", (size_t)totals[0]);
+  density_state->phase_needs->density_grid=(size_t)totals[0];
   density_state->census.atom_ranks = (int)totals[1];
   density_state->census.declined = (int)totals[2];
 #if OPENMX_GPU_HIP
@@ -2554,8 +2557,23 @@ typedef struct {
 #include "openmx_density_tiles_cuda.h"
 #endif /* OPENMX_GPU_HIP */
 
+typedef struct {
+  int atoms;
+  const int *points, *global_id;
+  MPI_Comm comm;
+} SDGLocalLayout;
+
+#if OPENMX_GPU_HIP
 int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic, double *****CDM, double ***Tmp_Den_Grid)
+#else
+static int SDG_local_integral(OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic,
+                              double *****CDM, double ***Tmp_Den_Grid, OpenMXGridStudy *study,
+                              int replay, OpenMXGridCost *cost, SDGLocalLayout layout)
+#endif
 {
+#if OPENMX_GPU_HIP
+  const SDGLocalLayout layout={Matomnum,GridN_Atom,M2G,MPI_COMM_NULL};
+#endif
   SDGLocalContext *c = &density_state->local;
   const int spin_count = c->spin_count;
   const int pair_count = c->t.pair_count;
@@ -2582,7 +2600,7 @@ int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const O
 #if OPENMX_GPU_HIP
   int Mc_AN, spin;
 
-  if (Matomnum == 0) return 1;
+  if (layout.atoms == 0) return 1;
   /* the on-the-fly tiles fill Tmp_Den_Grid themselves (and leave it as
      they found it when they fail) */
   if (c->otf) return Set_Density_Grid_OTF_Run(density_state->hamiltonian_state, atomic, c->cnt_kind, CDM, Tmp_Den_Grid);
@@ -2737,7 +2755,7 @@ int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const O
   size_t dm_total = 0;
   int Mc_AN, spin;
 
-  if (Matomnum == 0) return 1;
+  if (layout.atoms == 0) return 1;
   if (c->otf) {
     /* the on-the-fly mode: the packed density matrix and the density in
        transient host buffers, the tiles on the device */
@@ -2753,15 +2771,15 @@ int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const O
     ok = dm_otf != NULL && den_otf != NULL && n_out != 0;
     int myid = 0;
 
-    MPI_Comm_rank(mpi_comm_level1, &myid);
+    MPI_Comm_rank(layout.comm, &myid);
     if (ok) ok = SDG_pack_local_cdm(CDM, dm_otf, c->otf_dm_count, spin_count);
     if (ok) ok = Set_Hamiltonian_OnTheFly_Density(density_state->hamiltonian_state, atomic, c->cnt_kind, spin_count, dm_otf, c->otf_dm_count, den_otf, n_out,
                                                   c->otf_out_base, myid);
     if (ok) {
       for (spin = 0; spin < spin_count; spin++) {
-        for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+        for (Mc_AN = 1; Mc_AN <= layout.atoms; Mc_AN++) {
           size_t base = c->otf_out_base[Mc_AN];
-          size_t n = (size_t)GridN_Atom[M2G[Mc_AN]];
+          size_t n = (size_t)layout.points[layout.global_id[Mc_AN]];
 
           memcpy(Tmp_Den_Grid[spin][Mc_AN], den_otf + (size_t)spin * n_out + base, sizeof(double) * n);
         }
@@ -2789,13 +2807,20 @@ int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const O
     keep_resident = keep_resident && term_count != 0 && dm_count != 0;
     if (!keep_resident) SDG_local_delete_device(c);
     else if (!SDG_local_upload(c)) return 0;
-    if (c->device_resident) acc_update_device(dm, dm_count * sizeof(double));
+    if (c->device_resident) {
+      const double t=cost ? MPI_Wtime() : 0.0;
+      acc_update_device(dm, dm_count * sizeof(double));
+      if (cost) {
+        cost->h2d+=MPI_Wtime()-t;
+        cost->input+=dm_count*sizeof(double);
+      }
+    }
   }
 
   /* the FP32 stage of the grid integrals (grid_precision.h): the products
      and the short sums over the orbitals of a pair in FP32 from a float
      copy of the density matrix, the sum over the pairs in FP64 */
-  mode = Grid_Precision_Kernel();
+  mode = replay ? 0 : OpenMX_GridKernelMode(study,OPENMX_SCF_GRID_DENSITY);
   fp32 = (mode == 1);
   if (mode == 1 || mode == 2) {
     dmf = (float *)malloc(sizeof(float) * dm_count * (mode == 2 ? 2 : 1));
@@ -2816,12 +2841,19 @@ int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const O
     (output_count+1)*sizeof(uint32_t),term_count*sizeof(uint32_t),term_count*sizeof(uint32_t),
     dm_count*sizeof(double),dmf?dm_total*sizeof(float):0,(size_t)spin_count*output_count*sizeof(double)};
   int created[15]={0};
+  double t0=cost ? MPI_Wtime() : 0.0;
   for (int i=0;i<15;i++) {
     if (!map_bytes[i] || acc_deviceptr(map_host[i])) continue;
     if (!SDG_map(map_host[i],map_bytes[i],i!=14)) goto sdg_map_failure;
     created[i]=1;
   }
-  Grid_Precision_NoteKernel(mode);
+  if (cost) {
+    cost->mode=mode;
+    for (int i=0;i<14;i++) if (created[i]) cost->input+=map_bytes[i];
+    cost->h2d+=MPI_Wtime()-t0;
+    t0=MPI_Wtime();
+  }
+  if (!replay) OpenMX_GridNote(study,OPENMX_SCF_GRID_DENSITY,mode);
 
 #pragma acc data copyin(pair_NO0[0:pair_count], pair_NO1[0:pair_count],                            \
                         pair_h_offset[0:pair_count], pair_nolg_offset[0:pair_count],               \
@@ -3061,16 +3093,27 @@ int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const O
     }
     }
     /* copyout on an already-present mapping does not transfer its contents. */
+    if (cost) {
+      acc_wait_all();
+      cost->kernel+=MPI_Wtime()-t0;
+      t0=MPI_Wtime();
+    }
     acc_update_self(tmpden, (size_t)spin_count * output_count * sizeof(double));
+    if (cost) {
+      cost->d2h+=MPI_Wtime()-t0;
+      cost->output+=map_bytes[14];
+      cost->succeeded++;
+    }
   }
   for (int i=0;i<15;i++) if (created[i]) SDG_acc_delete_if_present(map_host[i],map_bytes[i]);
   free(dmf);
+  if (replay) return 1;
 #endif /* OPENMX_GPU_HIP */
 
   for (spin = 0; spin < spin_count; spin++) {
-    for (Mc_AN = 1; Mc_AN <= Matomnum; Mc_AN++) {
+    for (Mc_AN = 1; Mc_AN <= layout.atoms; Mc_AN++) {
       size_t base = c->atom_out_base[Mc_AN];
-      size_t n = (size_t)GridN_Atom[M2G[Mc_AN]];
+      size_t n = (size_t)layout.points[layout.global_id[Mc_AN]];
 
       memcpy(Tmp_Den_Grid[spin][Mc_AN], tmpden + (size_t)spin * output_count + base,
              sizeof(double) * n);
@@ -3084,3 +3127,28 @@ sdg_map_failure:
   return 0;
 #endif
 }
+
+#if !OPENMX_GPU_HIP
+int Set_Density_Grid_GPU_Local_Run(OpenMXDensityGpuState *density_state, const OpenMXAtomicViews *atomic,
+                                    double *****CDM, double ***Tmp_Den_Grid)
+{
+  const SDGLocalLayout layout={Matomnum,GridN_Atom,M2G,mpi_comm_level1};
+  OpenMXGridStudy *s=Set_Hamiltonian_GridStudy(density_state->hamiltonian_state);
+  SDGLocalContext *c=&density_state->local;
+  if (!s || !s->replay || c->otf || !c->ready || !c->output_count ||
+      !layout.atoms || OpenMX_GridKernelMode(s,OPENMX_SCF_GRID_DENSITY)!=2)
+    return SDG_local_integral(density_state,atomic,CDM,Tmp_Den_Grid,s,0,NULL,layout);
+
+  /* Replay the packed DM against the same CSR and orbitals. Only the
+     production pass writes back to the SCF grid, even on probe failure. */
+  size_t n=(size_t)c->spin_count*c->output_count;
+  double *reference=(double*)malloc(n*sizeof(double));
+  int valid=reference && SDG_local_integral(density_state,atomic,CDM,Tmp_Den_Grid,s,1,&s->d[1],layout);
+  if (valid) memcpy(reference,c->tmpden,n*sizeof(double));
+  int ok=SDG_local_integral(density_state,atomic,CDM,Tmp_Den_Grid,s,0,&s->d[0],layout);
+  if (ok && valid && s->d[0].mode==2 && s->d[0].succeeded && s->d[1].succeeded)
+    OpenMX_GridCompare(s,1,c->tmpden,reference,n);
+  free(reference);
+  return ok;
+}
+#endif

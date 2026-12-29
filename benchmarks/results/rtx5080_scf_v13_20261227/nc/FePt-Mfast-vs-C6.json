@@ -1,0 +1,33 @@
+{
+  "complete": true,
+  "ranks": 8,
+  "checkpoint_count": 0,
+  "signatures": 128,
+  "matched_checkpoint": null,
+  "matched_grid": false,
+  "physical_delta": {
+    "force": 0.0,
+    "stress": null,
+    "site_occupation": null,
+    "occupation_eigenvalue": null,
+    "energy_per_atom": 0.0,
+    "potential": 0.0,
+    "electrons": 0.0,
+    "total_spin": 0.0,
+    "local_spin": 0.0
+  },
+  "matched_initial": true,
+  "matched_density": true,
+  "pre_steps": [
+    17,
+    17
+  ],
+  "nc_steps": [
+    28,
+    28
+  ],
+  "pre_norm": 0.0,
+  "pre_band": 0.0,
+  "nc_norm": 0.0,
+  "nc_band": 0.0
+}

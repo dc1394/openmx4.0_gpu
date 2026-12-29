@@ -24,14 +24,16 @@
 /*  end stat section */
 #include "openmx_common.h"
 #include "openmx_restart_layout.h"
+#include "openmx_nc_stage.h"
 #include <errno.h>
 #include "mpi.h"
 
 
 static int  Input_HKS( int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic);
 static void Output_HKS(int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic);
-static void Output_Charge_Density(int MD_iter, int depth);
-static int Input_Charge_Density(OpenMXMemoryLog *memory_log, int MD_iter, const double *extpln_coes, int depth);
+static int Output_Charge_Density(int MD_iter, int depth);
+static int Input_Charge_Density(OpenMXMemoryLog *memory_log, int MD_iter, const double *extpln_coes,
+                                int depth, const OpenMXNCDensity *expected);
 
 
 int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double *****CntH, double *etime, const OpenMXElectronicViews *electronic, OpenMXCoreContext *core)
@@ -63,7 +65,7 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
 
     MPI_Barrier(mpi_comm_level1);
 
-    Output_Charge_Density(MD_iter,depth);
+    ret = Output_Charge_Density(MD_iter,depth);
   }
 
   /* read */
@@ -90,7 +92,7 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
 
     /* read charge density */
 
-    ret1 = Input_Charge_Density(memory_log, MD_iter,extpln_coes,depth);
+    ret1 = Input_Charge_Density(memory_log, MD_iter,extpln_coes,depth,NULL);
 
     /* pohao 2017. 8. 25 */
     if (Use_of_Collinear_Restart==0){
@@ -631,9 +633,10 @@ void Output_HKS(int MD_iter, double *Uele, double *****CH , const OpenMXElectron
 
 
 
-void Output_Charge_Density(int MD_iter, int depth)
+int Output_Charge_Density(int MD_iter, int depth)
 {
   int i,spin,BN;
+  int valid=1;
   int numprocs,myid;
   double *TmpRho;
   FILE *fp;
@@ -647,7 +650,8 @@ void Output_Charge_Density(int MD_iter, int depth)
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
   /* allocation of array */
-  TmpRho = (double*)malloc(sizeof(double)*My_NumGridB_AB); 
+  TmpRho = (double*)malloc(sizeof(double)*(My_NumGridB_AB ? My_NumGridB_AB : 1));
+  if (!TmpRho) return 0;
 
   /* save numprocs, Ngrid1, Ngrid2, and Ngrid3 */
 
@@ -656,10 +660,11 @@ void Output_Charge_Density(int MD_iter, int depth)
     sprintf(file_check,"%s%s_rst/%s.crst_check",filepath,filename,filename);
 
     if ((fp = fopen(file_check,"w")) != NULL){
-      fprintf(fp,"%d %d %d %d %d",numprocs,Ngrid1,Ngrid2,Ngrid3,SpinP_switch);
-      fclose(fp);
+      if (fprintf(fp,"%d %d %d %d %d",numprocs,Ngrid1,Ngrid2,Ngrid3,SpinP_switch)<0) valid=0;
+      if (fclose(fp)) valid=0;
     }
     else{
+      valid=0;
       printf("Failure of saving %s\n",file_check);
     }
   }
@@ -705,10 +710,11 @@ void Output_Charge_Density(int MD_iter, int depth)
 
     if ((fp = fopen(fileCD0,"wb")) != NULL){
 
-      fwrite(TmpRho,sizeof(double),My_NumGridB_AB,fp);
-      fclose(fp);
+      if (fwrite(TmpRho,sizeof(double),My_NumGridB_AB,fp)!=(size_t)My_NumGridB_AB) valid=0;
+      if (fclose(fp)) valid=0;
     }
     else{
+      valid=0;
       printf("Could not open a file %s\n",fileCD0);
     }
 
@@ -722,15 +728,17 @@ void Output_Charge_Density(int MD_iter, int depth)
 
   if ((fp = fopen(fileCD0,"wb")) != NULL){
 
-    fwrite(ADensity_Grid_B,sizeof(double),My_NumGridB_AB,fp);
-    fclose(fp);
+    if (fwrite(ADensity_Grid_B,sizeof(double),My_NumGridB_AB,fp)!=(size_t)My_NumGridB_AB) valid=0;
+    if (fclose(fp)) valid=0;
   }
   else{
+    valid=0;
     printf("Could not open a file %s\n",fileCD0);
   }
 	
   /* freeing of array */
   free(TmpRho);
+  return valid;
 }
 
 
@@ -740,7 +748,42 @@ void Output_Charge_Density(int MD_iter, int depth)
 
 
 
-int Input_Charge_Density(OpenMXMemoryLog *memory_log, int MD_iter, const double *extpln_coes, int depth)
+/* Verify both rank-local slabs against the differences at the actual write
+   point. Repeat the check on the buffers used by c2n to catch late changes. */
+int OpenMX_NC_Verify_File(const OpenMXNCGrid *grid, const OpenMXNCDensity *expected)
+{
+  const OpenMXNCLayout *layout=&grid->layout;
+  int marker[5];
+  char path[YOUSO10];
+  int len=snprintf(path,sizeof(path),"%s%s_rst/%s.crst_check",grid->path,grid->name,grid->name);
+  if (len<0 || (size_t)len>=sizeof path || openmx_restart_marker(path,marker)!=1 ||
+      marker[0]!=layout->ranks || marker[1]!=layout->grid[0] || marker[2]!=layout->grid[1] ||
+      marker[3]!=layout->grid[2] || marker[4]!=1 || layout->elements<0) return 0;
+  const size_t n=(size_t)layout->elements;
+  double *values=malloc((n?n:1)*sizeof(double));
+  int valid=values!=NULL;
+  for (int spin=0;valid && spin<2;spin++) {
+    len=snprintf(path,sizeof(path),"%s%s_rst/%s.crst%d_%d_0",
+                 grid->path,grid->name,grid->name,spin,layout->rank);
+    if (len<0 || (size_t)len>=sizeof path) { valid=0; break; }
+    FILE *fp=fopen(path,"rb");
+    valid=fp && fread(values,sizeof(double),n,fp)==n && fgetc(fp)==EOF && !ferror(fp)
+          && openmx_scf_nc_verify(expected,spin,values,n);
+    if (fp && fclose(fp)) valid=0;
+  }
+  free(values);
+  return valid;
+}
+
+int OpenMX_NC_Read_File(OpenMXMemoryLog *memory_log, const OpenMXNCDensity *expected)
+{
+  /* One fixed geometry and exactly one checkpoint. No MD extrapolation. */
+  const double identity=1.0;
+  return Input_Charge_Density(memory_log,1,&identity,1,expected);
+}
+
+int Input_Charge_Density(OpenMXMemoryLog *memory_log, int MD_iter, const double *extpln_coes,
+                         int depth, const OpenMXNCDensity *expected)
 {
   double phi[2],theta[2],si_sq,co_sq,sc, Qx; /*pohao*/
   double Re11,Re22,Re12,Im12;    /*pohao*/
@@ -787,6 +830,8 @@ int Input_Charge_Density(OpenMXMemoryLog *memory_log, int MD_iter, const double 
 
           valid=fread(tmp_array,sizeof(double),My_NumGridB_AB,fp)==(size_t)My_NumGridB_AB &&
                 fgetc(fp)==EOF && !ferror(fp);
+          if (valid && expected)
+            valid=openmx_scf_nc_verify(expected,spin,tmp_array,My_NumGridB_AB);
           fclose(fp);
           if (!valid) break;
 

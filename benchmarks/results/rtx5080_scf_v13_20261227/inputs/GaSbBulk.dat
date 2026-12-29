@@ -1,0 +1,44 @@
+System.Name probe
+level.of.stdout 2
+level.of.fileout 2
+Species.Number 2
+<Definition.of.Atomic.Species
+Ga Ga7.0-s2p2d1 Ga_PBE19
+Sb Sb7.0-s2p2d1 Sb_PBE19
+Definition.of.Atomic.Species>
+Atoms.Number 8
+Atoms.SpeciesAndCoordinates.Unit Ang
+<Atoms.SpeciesAndCoordinates
+1 Ga 0.025000000000 0.000000000000 0.000000000000 6.5 6.5
+2 Ga 3.047950000000 3.047950000000 0.000000000000 6.5 6.5
+3 Ga 3.047950000000 0.000000000000 3.047950000000 6.5 6.5
+4 Ga 0.000000000000 3.047950000000 3.047950000000 6.5 6.5
+5 Sb 1.523975000000 1.523975000000 1.523975000000 7.5 7.5
+6 Sb 4.571925000000 4.571925000000 1.523975000000 7.5 7.5
+7 Sb 4.571925000000 1.523975000000 4.571925000000 7.5 7.5
+8 Sb 1.523975000000 4.571925000000 4.571925000000 7.5 7.5
+Atoms.SpeciesAndCoordinates>
+Atoms.UnitVectors.Unit Ang
+<Atoms.UnitVectors
+6.095900000000 0 0
+0 6.095900000000 0
+0 0 6.095900000000
+Atoms.UnitVectors>
+scf.XcType GGA-PBE
+scf.SpinPolarization off
+scf.ElectronicTemperature 600
+scf.energycutoff 110
+scf.maxIter 90
+scf.EigenvalueSolver Band
+scf.Kgrid 2 2 2
+scf.Mixing.Type rmm-diisk
+scf.Init.Mixing.Weight 0.10
+scf.Min.Mixing.Weight 0.001
+scf.Max.Mixing.Weight 0.4
+scf.Mixing.History 7
+scf.Mixing.StartPulay 5
+scf.Mixing.EveryPulay 1
+scf.criterion 1.0e-10
+scf.stress.tensor on
+MD.Type Nomd
+MD.maxIter 1

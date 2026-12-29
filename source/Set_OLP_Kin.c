@@ -337,7 +337,19 @@ double Set_OLP_Kin(OpenMXMemoryLog *memory_log, const OpenMXRealHarmonicData *co
 
   /* OpenMP */
 
+#ifdef OPENMX_TEST_SCF_OPERATOR
+  /* The overlap stabilization uses a shared rand() stream. For matched
+     H,S captures also hold its assignment to orbital pairs fixed. Keep
+     the original amplitude, seed, order within a pair and total draws.
+     This affects only the initial two-centre integral loop. */
+  const char *serial_olp=getenv("SCF_TEST_V13_SERIAL_OLP");
+  const int ordered_olp=serial_olp && !strcmp(serial_olp,"1");
+  if (ordered_olp)
+    fprintf(stderr,"<nc_serial_olp> owner=%d pairs=%d\n",myid,OneD_Nloop);
+#pragma omp parallel if(!ordered_olp)
+#else
 #pragma omp parallel
+#endif
   {
 
 	    int Nloop;

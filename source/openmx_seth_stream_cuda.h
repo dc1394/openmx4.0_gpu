@@ -215,7 +215,7 @@ static int Set_Hamiltonian_Stream_MatrixElements(OpenMXHamiltonianGpuState *hami
         }
         {
             SETH_STREAM_PROFILE_ADD(pack_seconds);
-            const int precision_mode = Grid_Precision_Kernel();
+            const int precision_mode = OpenMX_GridKernelMode(&hamiltonian_state->grid_study, OPENMX_SCF_GRID_H);
             const int status = Set_Hamiltonian_Cuda_StreamRun(stream, cache.pair_count, spin_count, vpot_len,
                 GridVol, work.max_no, work.max_output_count, cache.total_h, cache.total_nolg,
                 cache.total_orbs0, cache.total_orbs1, cache.pair_NO0, cache.pair_NO1, cache.pair_NOLG,
@@ -225,7 +225,7 @@ static int Set_Hamiltonian_Stream_MatrixElements(OpenMXHamiltonianGpuState *hami
             SETH_STREAM_PROFILE_ADD(device_seconds);
             if (status < 0) Set_Hamiltonian_abort("stream matrix elements", "unrecoverable CUDA failure", myid);
             if (status == 0) {
-                Grid_Precision_NoteKernel(precision_mode);
+                OpenMX_GridNote(&hamiltonian_state->grid_study, OPENMX_SCF_GRID_H,precision_mode);
                 Set_Hamiltonian_Finish_OpenACC_MatrixElements(&work, electronic);
             }
             else {

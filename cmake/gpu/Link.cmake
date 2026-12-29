@@ -45,6 +45,14 @@ add_executable(openmx_gpu_application $<TARGET_OBJECTS:openmx_main> ${_object_fi
 set_target_properties(openmx_gpu_application PROPERTIES OUTPUT_NAME openmx
   RUNTIME_OUTPUT_DIRECTORY "${_native}")
 openmx_link_program(openmx_gpu_application)
+if(BUILD_TESTING)
+  add_executable(openmx_nc_chain EXCLUDE_FROM_ALL "${_native}/openmx.c" ${_object_files})
+  target_compile_definitions(openmx_nc_chain PRIVATE OPENMX_TEST_NC_CHAIN=1)
+  target_link_libraries(openmx_nc_chain PRIVATE openmx_compilation)
+  target_compile_options(openmx_nc_chain PRIVATE ${_accelerator} ${_warnings} -O3)
+  set_target_properties(openmx_nc_chain PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+  openmx_link_program(openmx_nc_chain)
+endif()
 if(_backend STREQUAL "CUDA")
   # nvc puts --enable-new-dtags after user flags. DT_RPATH is essential to
   # prevent LD_LIBRARY_PATH from loading an incompatible CUDA library.

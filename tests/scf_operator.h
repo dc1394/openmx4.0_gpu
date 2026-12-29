@@ -12,6 +12,46 @@ static void scf_test_copy(FILE *out, const void *ptr, size_t bytes)
     free(host);
 }
 
+/* V13 diagnostic. Keep A and the actual overlap map Z from the same solve
+   as the returned eigenvectors. This also handles k-dense and two-pass
+   callers without changing their prior basis or replacing any operator.
+   Each process can write only its own records in the trial directory. */
+static FILE *scf_test_begin_refinement(BandColState *state, const EigenRefineProblem *p,
+                                        const double *occupations)
+{
+    if (!getenv("SCF_TEST_V13_BASIS") || !state->adaptive ||
+        !state->adaptive->experiment.trace || state->test_kpoint!=0 || state->test_spin!=0) return NULL;
+    const int step=state->refine.scf_iter;
+    if (step!=5 && step!=6 && step!=12 && step!=17) return NULL;
+    if (p->n<=0 || p->maxn<1 || p->maxn>p->n || !p->cplx || !occupations ||
+        !state->gpusolver_ctx.d_S || cudaDeviceSynchronize()!=cudaSuccess) abort();
+    char path[128];
+    snprintf(path,sizeof path,"refined-%d-%d-%d.bin",state->basis_owner,step,state->test_pass);
+    FILE *f=fopen(path,"wbx");
+    const double header[]={13,p->n,p->maxn,state->adaptive->beta,state->refine_occ.mu,
+                            state->basis_owner,step,state->test_kpoint,state->test_spin,
+                            state->test_pass,p->warm};
+    if (!f || fwrite(header,sizeof header,1,f)!=1 ||
+        fwrite(occupations,sizeof(double),p->n,f)!=(size_t)p->n) abort();
+    size_t bytes=sizeof(dcomplex)*(size_t)p->n*p->n;
+    scf_test_copy(f,p->a,bytes);
+    scf_test_copy(f,state->gpusolver_ctx.d_S,bytes);
+    return f;
+}
+
+static void scf_test_end_refinement(FILE *f, const EigenRefineProblem *p,
+                                    const EigenRefineReport *report, int ok)
+{
+    const double status[]={ok,report->columns,report->products,report->corrections};
+    if (fwrite(status,sizeof status,1,f)!=1) abort();
+    if (ok==1) {
+        if (cudaDeviceSynchronize()!=cudaSuccess) abort();
+        scf_test_copy(f,p->w,sizeof(double)*(size_t)p->maxn);
+        scf_test_copy(f,p->a,sizeof(dcomplex)*(size_t)p->n*p->maxn);
+    }
+    if (fclose(f)) abort();
+}
+
 /* Diagonalizing the same overlap can change signs, phases and rotations
    within degenerate subspaces. Match the actual orthogonalizing map from
    the first step. Reject a different spectrum or multiple k points. */

@@ -144,6 +144,8 @@ static inline double OpenMX_AdaptivePulay(OpenMXAdaptiveScf *a, int history,
 #ifdef OPENMX_TEST_SCF_WIDTH
   keep_nominal=scf_width_hold(a->step);
 #endif
+  if (a->experiment.fixed_width[0] && (h.precondition || !(openmx_scf_screening_squared(a,&h)>0)))
+    keep_nominal=1;
   const double predict_start=profile ? MPI_Wtime() : 0;
   OpenMXScfPrediction p=openmx_scf_predict(a,history,rows,coefficients,nominal,keep_nominal,sums);
   if (profile) a->autopath.seconds[OPENMX_AUTOPATH_PREDICT]+=MPI_Wtime()-predict_start;
@@ -154,6 +156,14 @@ static inline double OpenMX_AdaptivePulay(OpenMXAdaptiveScf *a, int history,
     if (observe) OpenMX_AutoPathFinish(a,&update,&p,norm,nominal,p.alpha,spin->screening_squared);
   }
   if (a->verbose) {
+    if (a->experiment.fixed_width[0]) {
+      const double *requested=a->experiment.fixed_width;
+      const int capped=p.trial>=0 && (p.trial!=requested[0] || p.trial_m!=requested[1]);
+      printf("<scf_fixed> step=%d request=%.17g request_m=%.17g effective=%.17g effective_m=%.17g "
+             "released=%d capped=%d fallback=%d reject=%d charge_r=%.17g magnetic_r=%.17g\n",
+             a->step,requested[0],requested[1],p.alpha,p.alpha_m,p.released,capped,p.fallback,p.reasons,
+             sqrt(fmax(0.0,sums[OPENMX_R2])),p.residual_m);
+    }
     printf("<adaptive_scf> mix=%c step=%d response_of=%d solve=%d rows=%d alpha0=%.8g "
            "candidate=%.8g alpha=%.8g r=%.8e prior_q=%.8e q0=%.8e q=%.8e tau=%.8e "
            "oa=%d fp64=%d warm_start=%d nu_T=%.8e dN=%.3e sum_abs_c=%.5g "

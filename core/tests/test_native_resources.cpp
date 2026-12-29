@@ -45,6 +45,30 @@ void lifecycle() {
   }
   require(event_count==4 && events[2]==1 && events[3]==105,"context destruction did not own new group");
 }
+void phase_needs() {
+  auto first=context(),second=context();
+  auto* a=openmx_core_gpu_phase_needs(first.get());
+  auto* b=openmx_core_gpu_phase_needs(second.get());
+  require(a && b && a!=b && !openmx_core_gpu_phase_needs(nullptr),"shared GPU budget");
+  require(!openmx_gpu_phase_need_max(a) && !openmx_gpu_band_need_max(a),"stale initial budget");
+  a->band_col=512;
+  a->density_grid=1024;
+  b->band_noncol_ev=100;
+  require(openmx_gpu_phase_need_max(a)==1024 && openmx_gpu_band_need_max(a)==512 &&
+          openmx_gpu_phase_need_max(b)==100,"density or device isolation");
+  a->band_noncol_vec=2048;
+  a->band_noncol_dm=4096;
+  require(openmx_gpu_band_need_max(a)==4096 && openmx_gpu_phase_need_max(a)==4096,
+          "missing noncollinear density budget");
+  a->band_noncol_dm=0;
+  require(openmx_gpu_phase_need_max(a)==2048,"budget update cannot lower the maximum");
+  openmx_core_native_resources_clear(first.get());
+  require(openmx_gpu_phase_need_max(openmx_core_gpu_phase_needs(first.get()))==0 &&
+          openmx_gpu_band_need_max(b)==100,"stale or shared budget after stage switch");
+  openmx_core_finish(second.get());
+  require(openmx_gpu_phase_need_max(openmx_core_gpu_phase_needs(second.get()))==0,
+          "finish left an old band memory estimate");
+}
 void host() {
   auto c=context();auto* g=group(c.get());
   auto* a=static_cast<unsigned char*>(openmx_core_native_malloc(g,16,7,1));require(a,"host allocation");
@@ -243,6 +267,7 @@ int main(int argc,char** argv) {
   try {
     const std::string name=argc==2?argv[1]:"";
     if(name=="lifecycle")lifecycle();else if(name=="host")host();else if(name=="domains")domains();
+    else if(name=="phase-needs")phase_needs();
     else if(name=="ordering")ordering();else if(name=="state")state();else if(name=="invalid")invalid();
     else if(name=="allocation")allocation();else if(name=="concurrent")concurrent();
     else if(name=="owned-lifecycle")owned_lifecycle();else if(name=="owned-invalid")owned_invalid();

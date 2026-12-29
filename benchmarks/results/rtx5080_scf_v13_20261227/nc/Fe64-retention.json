@@ -1,0 +1,36 @@
+{
+  "checked": true,
+  "changed_operators": [
+    "nc-project-0-s.bin",
+    "nc-project-1-s.bin",
+    "nc-project-2-s.bin",
+    "nc-project-3-s.bin",
+    "nc-project-4-s.bin",
+    "nc-project-5-s.bin",
+    "nc-project-6-s.bin",
+    "nc-project-7-s.bin"
+  ],
+  "both_converged_with_N6": false,
+  "same_first_operator": false,
+  "identical_printed_trajectory": {
+    "norms": false,
+    "band": false
+  },
+  "fixed_operator_mu": -5.551115123125783e-17,
+  "fixed_operator_band": -1.4210854715202004e-14,
+  "fixed_operator_max_density": 1.860782668547329e-15,
+  "fixed_operator_max_edm": 2.214860362339312e-16,
+  "measured_mu": -2.7755575615628914e-16,
+  "measured_band": -1.0231815394945443e-12,
+  "last_iteration_differences": {
+    "force": 2.0995379999999998e-06,
+    "stress": null,
+    "site_occupation": null,
+    "occupation_eigenvalue": null,
+    "energy_per_atom": 7.219540520964074e-10,
+    "potential": 1.9755000413290702e-10,
+    "electrons": 0.0,
+    "total_spin": 8.200239655628982e-05,
+    "local_spin": 0.00010187670385291653
+  }
+}

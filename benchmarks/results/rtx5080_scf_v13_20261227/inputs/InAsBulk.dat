@@ -1,0 +1,44 @@
+System.Name probe
+level.of.stdout 2
+level.of.fileout 2
+Species.Number 2
+<Definition.of.Atomic.Species
+In In7.0-s2p2d1 In_PBE19
+As As7.0-s2p2d1 As_PBE19
+Definition.of.Atomic.Species>
+Atoms.Number 8
+Atoms.SpeciesAndCoordinates.Unit Ang
+<Atoms.SpeciesAndCoordinates
+1 In 0.025000000000 0.000000000000 0.000000000000 6.5 6.5
+2 In 3.029200000000 3.029200000000 0.000000000000 6.5 6.5
+3 In 3.029200000000 0.000000000000 3.029200000000 6.5 6.5
+4 In 0.000000000000 3.029200000000 3.029200000000 6.5 6.5
+5 As 1.514600000000 1.514600000000 1.514600000000 7.5 7.5
+6 As 4.543800000000 4.543800000000 1.514600000000 7.5 7.5
+7 As 4.543800000000 1.514600000000 4.543800000000 7.5 7.5
+8 As 1.514600000000 4.543800000000 4.543800000000 7.5 7.5
+Atoms.SpeciesAndCoordinates>
+Atoms.UnitVectors.Unit Ang
+<Atoms.UnitVectors
+6.058400000000 0 0
+0 6.058400000000 0
+0 0 6.058400000000
+Atoms.UnitVectors>
+scf.XcType GGA-PBE
+scf.SpinPolarization off
+scf.ElectronicTemperature 600
+scf.energycutoff 110
+scf.maxIter 90
+scf.EigenvalueSolver Band
+scf.Kgrid 2 2 2
+scf.Mixing.Type rmm-diisk
+scf.Init.Mixing.Weight 0.10
+scf.Min.Mixing.Weight 0.001
+scf.Max.Mixing.Weight 0.4
+scf.Mixing.History 7
+scf.Mixing.StartPulay 5
+scf.Mixing.EveryPulay 1
+scf.criterion 1.0e-10
+scf.stress.tensor on
+MD.Type Nomd
+MD.maxIter 1

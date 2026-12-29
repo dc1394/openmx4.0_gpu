@@ -1,0 +1,48 @@
+{
+  "system": "NaClBulk",
+  "sha256": "7f97813781ddcad10b7783dbc065812eb5586b531f3e39791bbc31f0c97a17c0",
+  "ranks": 4,
+  "small": true,
+  "seed": 1302517,
+  "rounds": [
+    "warm",
+    "t1",
+    "t2",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "FE": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 32
+      }
+    },
+    "Rule": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 32,
+        "scf.Adaptive.Screening.Rule": "on"
+      }
+    },
+    "Scoped": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 32,
+        "scf.Adaptive.Screening.Rule": "on",
+        "scf.Adaptive.Screening.Scope": "nonmetal"
+      }
+    }
+  }
+}

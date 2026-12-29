@@ -1,0 +1,47 @@
+{
+  "system": "Al24slabV10",
+  "sha256": "09eb235b0009829fed3b0ffd59bad2bfabf8afc1129fa383a32a58ff566a34cd",
+  "ranks": 4,
+  "small": true,
+  "seed": 1302400,
+  "rounds": [
+    "warm",
+    "t1",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "FE": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 72,
+        "scf.Adaptive.Screening.Floor": 0
+      }
+    },
+    "L05": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 72,
+        "scf.Adaptive.Screening.Floor": 0.05
+      }
+    },
+    "L15": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 72,
+        "scf.Adaptive.Screening.Floor": 0.15
+      }
+    }
+  }
+}

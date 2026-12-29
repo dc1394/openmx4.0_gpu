@@ -1,0 +1,23 @@
+{
+  "system": "InAsBulk",
+  "sha256": "f92aeeb9f838f391ca9bc76edd075712f9ff464540666e223c8240a80b6a5107",
+  "ranks": 4,
+  "small": true,
+  "seed": 1302918,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-13",
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 32
+      },
+      "fp64": true
+    }
+  }
+}

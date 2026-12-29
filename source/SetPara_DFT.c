@@ -51,7 +51,7 @@ static void Read_VPS_File(OpenMXCoreContext *core, const OpenMXNeutralGridMetada
 static int ReadPara_DFT(void *user, const OpenMXGaussRuleData *hartree_rule,
                         char *error, size_t error_capacity);
 static void Set_BasisPara();
-static void Check_InitDensity();
+static double Check_InitDensity(void);
 static void Inverse(int n, double **a, double **ia);
 static void output_structures();
 
@@ -126,7 +126,7 @@ void SetPara_DFT(OpenMXCoreContext *core)
   }
   const OpenMXAtomicViews atomic_views=OpenMX_AtomicTables(core);
   const OpenMXAtomicViews *atomic=&atomic_views;
-  Check_InitDensity();
+  openmx_core_nc_input(core)->electrons=Check_InitDensity();
 
   Set_Atom_Weight();
   Set_Atom_Symbol();
@@ -1367,7 +1367,7 @@ void Set_Atom_Symbol()
   strcpy(Atom_Symbol[103], "Lr");
 }
 
-void Check_InitDensity()
+static double Check_InitDensity(void)
 {
   int ct_AN,cwan,po,wan;
   double charge;
@@ -1405,6 +1405,7 @@ void Check_InitDensity()
     Total_Num_Electrons += Spe_Core_Charge[wan];
   }
   Total_Num_Electrons -= system_charge;
+  return Total_Num_Electrons;
 
 }
 

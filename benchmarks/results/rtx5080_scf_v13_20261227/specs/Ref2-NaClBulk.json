@@ -1,0 +1,21 @@
+{
+  "system": "NaClBulk",
+  "sha256": "7f97813781ddcad10b7783dbc065812eb5586b531f3e39791bbc31f0c97a17c0",
+  "ranks": 4,
+  "small": true,
+  "seed": 1302817,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-12"
+      },
+      "fp64": true
+    }
+  }
+}

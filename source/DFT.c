@@ -40,6 +40,7 @@
 #include "scf_checkpoint.h"
 #endif
 #include "openmx_io.h"
+#include "openmx_nc_stage.h"
 #include "openmx_core_unfolding.h"
 #include "openmx_optical.h"
 #include "mpi.h"
@@ -57,6 +58,7 @@
 #include <omp.h>
 #else
 #include "grid_precision.h"
+#include "openmx_grid_study.h"
 #include "set_cuda_default_device_from_local_rank.h"
 #include "set_openacc_device_from_local_rank.h"
 #include <openacc.h>
@@ -658,6 +660,9 @@ static double Transform_Mixing_Density(OpenMXMemoryLog *memory_log, const OpenMX
 
 double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *timings)
 {
+  const OpenMXNCInput *nc_input=openmx_core_nc_input(core);
+  OpenMXNCStage *nc=nc_input->stage;
+  int skip_postprocessing=0;
   OpenMXMemoryLog *memory_log = openmx_core_memory_log(core);
   DFTSolverWorkspace storage = {0};
   DFTSolverWorkspace *const ws = &storage;
@@ -964,10 +969,29 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   const int measure_scf=trace || profile_scf;
   long long product_totals[OPENMX_SCF_REFINE_COUNTS]={0};
   OpenMXScfTrend trend={0};
+  const OpenMXNCGrid nc_grid={
+    mpi_comm_level1,nc_input,
+    {nc ? nc->plan.generation : 0,myid0,numprocs0,{Ngrid1,Ngrid2,Ngrid3},
+     My_NumGridB_AB,atomnum,SpeciesNum,tv,Grid_Origin,WhatSpecies,nc_input->positions,
+     nc_input->names,nc_input->basis,nc_input->potentials,nc_input->data_path},
+    Density_Grid_B,ADensity_Grid_B,filepath,filename
+  };
+  if (experiment->nc_trace && myid0==Host_ID && SpinP_switch==3) {
+    for (int i=1;i<=atomnum;i++) {
+      const double m=nc_input->up[i]-nc_input->down[i];
+      const double theta=nc_input->theta[i],phi=nc_input->phi[i];
+      printf("<nc_initial> atom=%d x=%.17g y=%.17g z=%.17g\n",i,
+             m*sin(theta)*cos(phi),m*sin(theta)*sin(phi),m*cos(theta));
+    }
+  }
   int predicted_start=0;
   const int horizon=experiment->horizon && (Solver==2 || Solver==3) && !Cnt_switch &&
       !GB_switch && !xanes_calc && !Exact_Exchange_Enabled(exact_exchange) ? experiment->horizon : 0;
-  const int can_adapt=(adaptive->requested || trace) && Solver==3 && !Cnt_switch && !GB_switch &&
+  const int domain_ok=openmx_scf_scope_permits(&experiment->screening,SpinP_switch);
+  if (myid0==Host_ID && experiment->screening.scope && 2<=level_stdout)
+    printf("<scf_scope> domain=%d allowed=%d spin=%d model=%.17g\n",
+           experiment->screening.scope,domain_ok,SpinP_switch,experiment->screening.electrons);
+  const int can_adapt=domain_ok && (adaptive->requested || trace) && Solver==3 && !Cnt_switch && !GB_switch &&
                       !xanes_calc && !Exact_Exchange_Enabled(exact_exchange);
   const int confirm_residual=experiment->confirm_residual && can_adapt && !SpinP_switch &&
       !Hub_U_switch && mix->method==OPENMX_SCF_MIX_DIIS_K && !experiment->non_fermi;
@@ -986,11 +1010,50 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     }
   }
   openmx_scf_adaptive_begin(adaptive,mix->method,can_adapt,scf_control->criterion);
+  OpenMXNCProjection projection={0};
+  OpenMXNCBandTrial *nc_trial=&adaptive->nc_trial;
+  memset(nc_trial,0,sizeof *nc_trial);
+  if (experiment->nc_projected) {
+    int eligible=OPENMX_GPU_CUDA && !nc_input->distributed && MD_iter==1 && Solver==3 && SpinP_switch==3 &&
+       SO_switch==1 && !GB_switch && !Cnt_switch && !Constraint_NCS_switch &&
+       !Hub_U_switch && !scf_stress_flag && Scf_RestartFromFile==-1 &&
+       !openmx_fp32_requested() && !experiment->non_fermi && !adaptive->requested &&
+       !mix->control_temperature && mix->method==OPENMX_SCF_MIX_DIIS_K &&
+       mix->pulay_start>=3 && SCF_MAX>=6 && SCF_MAX<=360 && !Exact_Exchange_Enabled(exact_exchange);
+    MPI_Allreduce(MPI_IN_PLACE,&eligible,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+    if (eligible) {
+      projection.grid=&nc_grid;
+      projection.phase=OPENMX_NC_FIRST;
+      projection.rank=myid0;
+      projection.initial=*mixing_history;
+      nc_trial->monitor=1;
+    }
+    else if (myid0==Host_ID) printf("<nc_prediction> gate=unsupported direct=1\n");
+  }
+#if OPENMX_GPU_CUDA
+  /* Do not change the precision of the eigensolver, wavefunctions, or
+     cached orbitals. These overrides apply to the two quadratures only. */
+  OpenMXScfGridHistory grid_history={0};
+  OpenMXGridStudy *grid_study=Set_Hamiltonian_GridStudy(hamiltonian_state);
+  if (grid_study) memset(grid_study,0,sizeof *grid_study);
+  int grid_mode=experiment->grid_policy;
+  int study_grid=grid_mode || experiment->grid_replay || (trace && experiment->count_products);
+  if (study_grid) {
+    int ok=grid_study && Solver==3 && !Cnt_switch && !GB_switch && !xanes_calc &&
+        !Exact_Exchange_Enabled(exact_exchange) && mix->method==OPENMX_SCF_MIX_DIIS_K &&
+        !SpinP_switch && !Hub_U_switch && openmx_fp32_requested() && scf_eigen_lib_flag==GPUSOLVER &&
+        !openmx_env_flag_at(OPENMX_ENV_GRID_FP32,0);
+    MPI_Allreduce(MPI_IN_PLACE,&ok,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+    if (!ok) study_grid=grid_mode=0;
+  }
+  int grid_observed=0;
+#endif
   /* Only this path updates the thermal derivative and applies the
      charge-only correction at the same absolute SCF step. */
   if (experiment->autopath.mode || experiment->autopath.width || experiment->autopath.gain) {
     const OpenMXAutoPathOptions *p=&experiment->autopath;
-    const char *reason=Solver!=3 ? "requires periodic Band" :
+    const char *reason=!domain_ok ? "requires a declared nonmagnetic bulk metal and model electron count" :
+        Solver!=3 ? "requires periodic Band" :
         SpinP_switch!=0 && !(SpinP_switch==1 && !p->mode && p->width==OPENMX_WIDTH_NONE &&
             experiment->charge_screening && !experiment->screening.rule) ? "requires a nonmagnetic calculation" :
         mix->method!=OPENMX_SCF_MIX_DIIS_K ? "requires RMM-DIISK" :
@@ -1029,6 +1092,14 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     SCF_iter++;
     LSCF_iter++;
+    if (nc_trial->monitor) {
+      const int predict=projection.phase==OPENMX_NC_PREDICTING;
+      memset(nc_trial,0,sizeof *nc_trial);
+      nc_trial->step=SCF_iter;
+      nc_trial->monitor=1;
+      nc_trial->predict=predict;
+      nc_trial->capture=experiment->nc_projected==2 && SCF_iter<=2;
+    }
 
     const double decision_beta=Beta;
     const double decision_criterion=scf_control->criterion;
@@ -1049,7 +1120,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       adaptive->autopath.pulay_start=mix->pulay_start;
       adaptive->verbose=myid0==Host_ID && (trace || 2<=level_stdout);
     }
-    else if (experiment->keep || measure_scf || experiment->verify_update || experiment->count_products) {
+    else if (experiment->keep || measure_scf || experiment->verify_update || experiment->count_products ||
+             experiment->warm_policy) {
       adaptive->step=SCF_iter;
       /* A traced solver outside the response model still has per-step
          refinement counts. It never enters openmx_scf_adaptive_step. */
@@ -1059,6 +1131,14 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       }
     }
     if (precision_usage) adaptive->reference_from=SCF_iter;
+#if OPENMX_GPU_CUDA
+    if (study_grid) {
+      memset(grid_study,0,sizeof *grid_study);
+      grid_study->enabled=1;
+      grid_study->mask=openmx_scf_grid_mask(&grid_history,grid_mode,SCF_iter);
+      grid_study->replay=experiment->grid_replay && openmx_fp32_enabled();
+    }
+#endif
     if (experiment->keep && (experiment->trim_at ? experiment->trim_at==SCF_iter : precision_usage!=0))
       adaptive->trim_from=SCF_iter;
     if (trace && myid0==Host_ID)
@@ -1196,7 +1276,25 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       SucceedReadingDMfile = 0;
       if (Scf_RestartFromFile==1 && ((Cnt_switch==1 && Cnt_Now!=1) || Cnt_switch==0 ) ) {
 
-	My_SucceedReadingDMfile = RestartFileDFT("read",MD_iter,&energies->band,H,CntH,&etime, electronic,core);
+        if (nc && nc->final) {
+          const double start=MPI_Wtime();
+          My_SucceedReadingDMfile=OpenMX_NC_Restore(&nc_grid,memory_log);
+          etime=MPI_Wtime()-start;
+          if (!My_SucceedReadingDMfile) {
+            /* A fresh atomic density would silently turn this into a direct
+               run. All ranks have voted against the staged handoff. */
+            scf_convergence_flag=0;
+            skip_postprocessing=1;
+#if !OPENMX_GPU_HIP
+            Grid_Precision_EndCycle();
+            Set_Hamiltonian_OnTheFly_EndCycle(hamiltonian_state);
+            Set_Density_Grid_GPU_EndCycle(density_state);
+#endif
+            goto release_scf_workspaces;
+          }
+        } else {
+          My_SucceedReadingDMfile = RestartFileDFT("read",MD_iter,&energies->band,H,CntH,&etime, electronic,core);
+        }
 
         /* Calling RestartFileDFT overwrites HNL.
         Thus, we call Set_Nonlocal again, since HNL depends on basis functions. */
@@ -1209,7 +1307,10 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 		      1, MPI_INT, MPI_PROD, mpi_comm_level1);
 
         if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
-          if (SucceedReadingDMfile==1){
+          if (nc && nc->plan.memory) {
+            printf("<Restart>  Restored in-memory collinear density\n"); fflush(stdout);
+          }
+          else if (SucceedReadingDMfile==1){
             printf("<Restart>  Found restart files\n");          fflush(stdout);
 	  }
           else{
@@ -1239,6 +1340,9 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       /*****************************************************
        FFT of the initial density for k-space charge mixing
       *****************************************************/
+
+      if (experiment->nc_trace && SpinP_switch==3 && SCF_iter==1)
+        OpenMX_NC_Trace_Slab(&nc_grid,0);
 
       if ( openmx_scf_mixes_density_grid(mix->method) && SCF_iter==1) {
 
@@ -1893,7 +1997,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     }
     else {
 
-      if (SCF_iter==1)
+      if (SCF_iter==1 || (projection.phase!=OPENMX_NC_DIRECT && SCF_iter-SCF_iter_shift==1))
         dUele = 1.0;
       else
         dUele = fabs(energies->band - pUele);
@@ -1919,6 +2023,9 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 	 (dUele<scf_control->criterion && Cnt_switch==1 && Cnt_Now!=1)                     ||
 	 (dUele<scf_control->criterion && Cnt_switch==1 && Cnt_Now==1 && OrbOpt_end==1))
 	) po = 1;
+
+    if (projection.phase==OPENMX_NC_PREDICTING ||
+        (projection.phase==OPENMX_NC_FULL && SCF_iter<=projection.returned+1)) po=0;
 
     /* hybrid functional: an inner SCF from an exchange matrix that is still
        far from its fixed point may stop on a larger criterion than
@@ -2411,13 +2518,29 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
       step[OPENMX_TIME_DENSITY] += Set_Density_Grid(memory_log, density_state, OpenMX_Grid_Workspace(core), &density_cache_hooks, atomic, Cnt_kind,Calc_CntOrbital_ON,DM[0],Density_Grid_B, local_basis);
 
+      int axis_gate=OPENMX_NC_UNSUPPORTED;
+      if (SpinP_switch==3 && SCF_iter==1 && (experiment->nc_trace || nc_trial->monitor))
+        axis_gate=OpenMX_NC_Report_First_Grid(&nc_grid);
+      if (experiment->nc_trace && SpinP_switch==3 && SCF_iter<=3) {
+        OpenMX_NC_Trace_Slab(&nc_grid,SCF_iter);
+        double local[4]={0},global[4];
+        for (int s=0;s<4;s++)
+          for (int i=0;i<My_NumGridB_AB;i++) local[s]+=Density_Grid_B[s][i]*Density_Grid_B[s][i];
+        MPI_Reduce(local,global,4,MPI_DOUBLE,MPI_SUM,Host_ID,mpi_comm_level1);
+        if (myid0==Host_ID) printf("<nc_density> step=%d squared=%.17g,%.17g,%.17g,%.17g\n",
+                                    SCF_iter,global[0],global[1],global[2],global[3]);
+      }
+
       if (Solver==4) {
 	TRAN_Add_Density_Lead(memory_log, mpi_comm_level1,
 			      SpinP_switch, Ngrid1, Ngrid2, Ngrid3,
 			      My_NumGridB_AB, Density_Grid_B);
       }
 
-      step[OPENMX_TIME_FFT] += Transform_Mixing_Density(memory_log, &grid->density,0,Solver==4 && TRAN_Poisson_flag2!=2);
+      const int discard_nc=nc_trial->monitor &&
+          OpenMX_NC_Predict_Input(&projection,nc_trial,&grid->density,axis_gate);
+      if (!discard_nc)
+        step[OPENMX_TIME_FFT] += Transform_Mixing_Density(memory_log, &grid->density,0,Solver==4 && TRAN_Poisson_flag2!=2);
 
       if (SCF_iter==1){
 	if (Solver!=4 || TRAN_Poisson_flag2==2)  step[OPENMX_TIME_FFT] += FFT_Density(memory_log, 3,grid->atomic_real,grid->atomic_imag);
@@ -2439,14 +2562,16 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
         Norm1=norms[0]; Norm2=norms[1]; Norm3=norms[2]; Norm4=norms[3];
       }
 #endif
-      step[OPENMX_TIME_MIXING] += Mixing_DM(mixing_history, energies, mixing_dm, mixing_rhok, MD_iter,
-			 LSCF_iter-SCF_iter_shift,
-			 SCF_iter-SCF_iter_shift,
-			 SucceedReadingDMfile,grid,electronic);
+      if (!discard_nc)
+        step[OPENMX_TIME_MIXING] += Mixing_DM(mixing_history, energies, mixing_dm, mixing_rhok, MD_iter,
+                                              LSCF_iter-SCF_iter_shift, SCF_iter-SCF_iter_shift,
+                                              SucceedReadingDMfile,grid,electronic);
 
+      fft_charge_flag = nc_trial->monitor && OpenMX_NC_Predict_Output(
+          &projection,nc_trial,SCF_MAX-SCF_iter,mixing_history->norm[0],memory_log);
+      if (fft_charge_flag)
+        step[OPENMX_TIME_FFT] += Transform_Mixing_Density(memory_log,&grid->density,1,0);
       if (SpinP_switch==3) diagonalize_nc_density(Density_Grid_B);
-
-      fft_charge_flag = 0;
     }
 
     /**********************************************************
@@ -2604,7 +2729,58 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 
     Read_SCF_keywords(scf_control,mix);
     if (Cnt_switch==0) SCF_MAX = scf_control->max_iterations + exx_inner_start;
+    if (projection.switch_after_mix) {
+      OpenMX_NC_Switch(&projection,nc_trial,mixing_history,&grid->density,SCF_iter);
+      SCF_iter_shift=SCF_iter;
+      pUele=100.;
+      Norm1=Norm2=Norm3=Norm4=100.;
+      po=0;
+      Band_DFT_NonCol_RefineEndCycle(solver_states.band_noncol);
+    }
+    /* A mid-run edit may not terminate on an approximate density. */
+    if (projection.phase==OPENMX_NC_PREDICTING && SCF_MAX<SCF_iter+3)
+      SCF_MAX=SCF_iter+3;
+    if (projection.phase==OPENMX_NC_FULL && SCF_MAX<projection.returned+2)
+      SCF_MAX=projection.returned+2;
     const int stop_input=po;
+    if (experiment->warm_policy || trace) {
+      const double r2=mixing_history->norm[0];
+      adaptive->prior_r2=(!retried && original_shift==SCF_iter_shift &&
+          decision_beta==Beta && decision_criterion==scf_control->criterion &&
+          isfinite(r2) && r2>=0) ? r2 : -1.0;
+    }
+#if OPENMX_GPU_CUDA
+    if (study_grid) {
+      const double r2=mixing_history->norm[0];
+      int sample=openmx_scf_grid_sample(r2,!retried && original_shift==SCF_iter_shift &&
+          decision_beta==Beta && decision_criterion==scf_control->criterion &&
+          mix->method==OPENMX_SCF_MIX_DIIS_K && openmx_fp32_enabled());
+      if (grid_mode && grid_mode!=OPENMX_SCF_GRID_ALWAYS && !grid_history.first) {
+        MPI_Allreduce(MPI_IN_PLACE,&sample,1,MPI_INT,MPI_MIN,mpi_comm_level1);
+        openmx_scf_grid_advance(&grid_history,grid_mode,SCF_iter,sample);
+      }
+      grid_observed|=grid_study->observed;
+      if (trace) {
+        printf("<scf_grid> step=%d owner=%d policy=%d mask=%d observed=%d r2=%.17g sample=%d first=%d mixed=%d\n",
+               SCF_iter,myid0,grid_mode,grid_study->mask,grid_study->observed,r2,sample,grid_history.first,
+               openmx_fp32_enabled());
+        if (grid_study->replay) for (int k=0;k<2;++k) {
+          const OpenMXGridCost *c=k ? grid_study->d : grid_study->h;
+          printf("<grid_replay> step=%d owner=%d part=%c n=%.0f peak=%.17g err2=%.17g ref2=%.17g "
+                 "df=%d fp64=%d upload=%.9g kernel=%.9g download=%.9g in=%zu out=%zu "
+                 "upload64=%.9g kernel64=%.9g download64=%.9g in64=%zu out64=%zu "
+                 "tiles=%d centers=%d tile_bytes=%zu tile_upload=%.9g orbitals=%.9g\n",
+                 SCF_iter,myid0,k ? 'D':'H',grid_study->count[k],grid_study->peak[k],
+                 grid_study->err2[k],grid_study->ref2[k],c[0].succeeded,c[1].succeeded,
+                 c[0].h2d,c[0].kernel,c[0].d2h,c[0].input,c[0].output,
+                 c[1].h2d,c[1].kernel,c[1].d2h,c[1].input,c[1].output,
+                 k ? grid_study->density_tiles : 0,k ? grid_study->resident_centers : 0,
+                 k ? grid_study->tile_bytes : (size_t)0,k ? grid_study->tile_upload : 0.0,
+                 k ? grid_study->orbital_seconds : 0.0);
+        }
+      }
+    }
+#endif
     if (confirm_residual && scf_precision.step==SCF_iter+1) {
       const int unchanged=!retried && decision_beta==Beta && original_shift==SCF_iter_shift &&
           decision_criterion==scf_control->criterion && mix->method==OPENMX_SCF_MIX_DIIS_K;
@@ -2686,7 +2862,24 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     ************************************************************************/
 
   } while (po==0 && (SCF_iter<SCF_MAX || scf_precision.step==SCF_iter+1));
+#if OPENMX_GPU_CUDA
+  if (study_grid) {
+    int used=0;
+    MPI_Reduce(&grid_observed,&used,1,MPI_INT,MPI_BOR,Host_ID,mpi_comm_level1);
+    if (myid0==Host_ID && (trace || 2<=level_stdout))
+      printf("<scf_grid_end> policy=%d first=%d observed=%d\n",grid_mode,
+             grid_mode==OPENMX_SCF_GRID_ALWAYS ? 1 : grid_history.first,used);
+    memset(grid_study,0,sizeof *grid_study);
+  }
+#endif
   scf_convergence_flag = po!=0;
+  if (experiment->fixed_width[0]) {
+    long long limited=0;
+    MPI_Reduce(&adaptive->screening.limited_components,&limited,1,MPI_LONG_LONG_INT,MPI_SUM,Host_ID,mpi_comm_level1);
+    if (myid0==Host_ID && 2<=level_stdout) printf("<scf_fixed> limited_components=%lld\n",limited);
+  }
+  if (experiment->screening.floor && myid0==Host_ID && 2<=level_stdout)
+    printf("<scf_filter> floor=%.17g\n",experiment->screening.floor);
   /* Optional evidence for a timed run. Only one collective after the
      complete SCF, independent of the number of (possibly empty) k owners. */
   if (experiment->count_products) {
@@ -2722,7 +2915,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     Exact_Exchange_Report_Scf(exact_exchange, mpi_comm_level1, po, scf_control->max_iterations);
   }
 
-  if (myid0==Host_ID && (2<=level_stdout || (!scf_convergence_flag && 0<level_stdout))){
+  if (myid0==Host_ID && (experiment->nc_trace || 2<=level_stdout || (!scf_convergence_flag && 0<level_stdout))){
     printf("<DFT>  SCF %s after %d steps (limit %d), residual %.6e, scf.criterion %.6e",
            scf_convergence_flag ? "converged" : "unconverged", SCF_iter, SCF_MAX,
            sqrt(fabs(mixing_history->norm[0])), scf_control->criterion);
@@ -3580,10 +3773,19 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
        write a restart file if SpinP_switch!=3
   *****************************************************/
 
-  if (Scf_RestartToFile && SpinP_switch!=3){
-    RestartFileDFT("write",MD_iter,&energies->band,H,CntH,&etime, electronic,core);
+  int write_ok=0;
+  if (Scf_RestartToFile && SpinP_switch!=3 && (!nc || scf_convergence_flag)){
+    write_ok=RestartFileDFT("write",MD_iter,&energies->band,H,CntH,&etime, electronic,core);
     step[OPENMX_TIME_RESTART] += etime;
     MPI_Barrier(mpi_comm_level1);
+  }
+  if (nc) {
+    const double start=MPI_Wtime();
+    OpenMX_NC_Checkpoint(&nc_grid,write_ok || nc->plan.memory,SCF_iter,
+                         sqrt(fabs(mixing_history->norm[0])),scf_convergence_flag,2.*Total_SpinS);
+    step[OPENMX_TIME_RESTART]+=MPI_Wtime()-start;
+    skip_postprocessing=nc->failed || (!nc->final && nc->plan.density_only);
+    if (skip_postprocessing) goto release_scf_workspaces;
   }
 
   /****************************************************
@@ -3648,6 +3850,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
                calculation of forces
   ****************************************************/
 
+release_scf_workspaces:
+  openmx_scf_nc_discard(projection.saved);
 #if OPENMX_GPU_HIP
   Mixing_H_Release_GPU(mixing_h);
   Cluster_DFT_Col_Release_GPU_Solver(solver_states.cluster_col);
@@ -3695,7 +3899,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 #endif /* OPENMX_GPU_HIP */
 
   double exx_strain[9]={0.0};
-  if (!orbitalOpt_Force_Skip){
+  if (!skip_postprocessing && !orbitalOpt_Force_Skip){
     /* hybrid functional: dE_x/dtau of the last exchange matrix, which Force
        adds to the derivative of the total energy; NULL without one */
     double exx_begin, exx_end;
@@ -3741,6 +3945,12 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
   ****************************************************/
 
   mix->pulay_start = mix->configured_start;
+
+  if (skip_postprocessing) {
+    dtime(&TEtime);
+    time0=TEtime-TStime;
+    goto Last1;
+  }
 
   /****************************************************
      if the SCF iteration did not converge,
@@ -4271,6 +4481,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
           check if the calculation finished normally.
   *********************************************************/
 
+  if (skip_postprocessing) goto release_dft_grid;
   char nanchar[300];
 
   /* check NormRD */
@@ -4320,6 +4531,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
                       freeing of arrays
   *********************************************************/
 
+release_dft_grid:
   /* Separate the last Poisson use from grid release on all ranks. */
   MPI_Barrier(mpi_comm_level1);
   openmx_core_release_dft_grid(core);

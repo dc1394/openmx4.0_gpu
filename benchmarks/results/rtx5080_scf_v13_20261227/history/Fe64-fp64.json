@@ -1,0 +1,20 @@
+{
+  "system": "Fe64k2max360",
+  "sha256": "47ee0d3de1ef25b4d3dd507617afb678b65edcc9b83055f367c4d2b56611b93d",
+  "ranks": 8,
+  "small": false,
+  "seed": 1302201,
+  "rounds": [
+    "test"
+  ],
+  "cases": {
+    "fp64": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1
+      },
+      "fp64": true
+    }
+  }
+}

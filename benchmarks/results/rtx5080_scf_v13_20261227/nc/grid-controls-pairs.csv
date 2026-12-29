@@ -1,0 +1,13 @@
+case,repeat,steps,initial_equal,first_changed_grid,changed_records,norms_equal,band_equal,delta_force,delta_stress,delta_site_occupation,delta_occupation_eigenvalue,delta_energy_per_atom,delta_potential,delta_electrons,delta_total_spin,delta_local_spin
+default,1,22,True,,0,True,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+default,2,22,True,,0,True,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+default,3,22,True,,0,True,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+hostH,1,22,True,,0,True,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+hostH,2,22,True,,0,True,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+hostH,3,22,True,,0,True,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+hostD,1,22,True,,0,True,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+hostD,2,22,True,,0,True,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+hostD,3,22,True,,0,True,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+hostHD,1,22,True,,0,True,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+hostHD,2,22,True,,0,True,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+hostHD,3,22,True,,0,True,True,0.0,,,,0.0,0.0,0.0,0.0,0.0

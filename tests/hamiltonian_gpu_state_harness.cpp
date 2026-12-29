@@ -1,5 +1,8 @@
 #include "fixtures/native_resources/sdk_model.hpp"
 #include "openmx_hamiltonian_gpu_state.h"
+#if !OPENMX_GPU_HIP
+#include "openmx_grid_study.h"
+#endif
 #include "openmx_orbital_gpu_state.h"
 #include "openmx_env.h"
 #include <cassert>
@@ -230,6 +233,7 @@ int main(){try{
     geometry();
     {auto c=calculation();auto *s=Set_Hamiltonian_GPU_Bind_Resources(c.get());
         assert(s->orbital_state==Set_Orbitals_Grid_GPU_Bind_Resources(c.get()));
+        assert(s->phase_needs==openmx_core_gpu_phase_needs(c.get()));
         assert(!Set_Hamiltonian_MatrixElementsTables_Ready(s,0));openmx_core_finish(c.get());}
     assert(!queries && !live && !host_live);
     for(int cycle=0;cycle<8;cycle++){

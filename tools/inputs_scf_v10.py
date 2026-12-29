@@ -46,8 +46,8 @@ def cell(crystal):
     raise ValueError(crystal)
 
 
-def probe(crystal, repeats, temperature, k, defect=None):
-    primitive, basis, types = cell(crystal)
+def probe(crystal, repeats, temperature, k, defect=None, *, structure=None, species_table=SPECIES):
+    primitive, basis, types = cell(crystal) if structure is None else structure
     lattice = np.diag(repeats) @ primitive
     atoms = [(species, (offset+np.array(shift)) @ primitive)
              for offset in product(*map(range, repeats)) for shift, species in zip(basis, types)]
@@ -58,12 +58,12 @@ def probe(crystal, repeats, temperature, k, defect=None):
     text = ['System.Name probe', 'level.of.stdout 2', 'level.of.fileout 2',
             f'Species.Number {len(kinds)}', '<Definition.of.Atomic.Species']
     for name in kinds:
-        pao, vps, _, _ = SPECIES[name]
+        pao, vps, _, _ = species_table[name]
         text.append(f'{name} {pao}-s2p2d1 {vps}')
     text += ['Definition.of.Atomic.Species>', f'Atoms.Number {len(atoms)}',
              'Atoms.SpeciesAndCoordinates.Unit Ang', '<Atoms.SpeciesAndCoordinates']
     for i, (name, xyz) in enumerate(atoms, 1):
-        n = SPECIES[name][2]/2
+        n = species_table[name][2]/2
         text.append(f'{i} {name} '+ ' '.join(f'{x:.12f}' for x in xyz)+f' {n} {n}')
     text += ['Atoms.SpeciesAndCoordinates>', 'Atoms.UnitVectors.Unit Ang', '<Atoms.UnitVectors']
     text += [" ".join(f"{x:.12f}" if x else "0" for x in xyz) for xyz in lattice]
@@ -108,14 +108,14 @@ def kerker_factor(data):
     return round(float((1+2*delta/np.mean(lengths))/(2*min(lengths))), 12)
 
 
-def geometry(data):
+def geometry(data, *, species_table=SPECIES):
     volume, reciprocal = reciprocal_axes(data)
     atoms = [line.split() for line in data.split('<Atoms.SpeciesAndCoordinates\n')[1].split(
         'Atoms.SpeciesAndCoordinates>')[0].splitlines() if line.strip()]
-    n = sum(SPECIES[row[1]][2] for row in atoms)
-    mobile = sum(SPECIES[row[1]][3] for row in atoms)
+    n = sum(species_table[row[1]][2] for row in atoms)
+    mobile = sum(species_table[row[1]][3] for row in atoms)
     if len(atoms) != int(re.search(r'Atoms.Number\s+(\d+)', data)[1]) or any(
-            float(row[5])+float(row[6]) != SPECIES[row[1]][2] for row in atoms):
+            float(row[5])+float(row[6]) != species_table[row[1]][2] for row in atoms):
         raise ValueError('incorrect atom count or spin population')
     # ||i B|| >= sigma_min(B) ||i||. Enumerate every integer vector that
     # can improve the shortest axis, including combinations in skew cells.

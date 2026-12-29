@@ -471,7 +471,7 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
                     full_need += requirements[c];
                 }
                 if (publish_ok && full_need <= (unsigned long long)((size_t)-1)) {
-                    OpenMX_GpuPhaseNeed_Register("band_col", (size_t)full_need);
+                    state->phase_needs->band_col=(size_t)full_need;
                 }
             }
 

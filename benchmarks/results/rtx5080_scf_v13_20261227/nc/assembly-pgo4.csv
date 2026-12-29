@@ -1,0 +1,19 @@
+assembly,mode,control,pre,nc,first_change,changed,pre_norms_equal,residuals_equal,band_equal,strict_error,within_ok,cpu_records,local_records,otf_records,pair_launches,vs_auto_ok,vs_auto_force,vs_auto_stress,vs_auto_site_occupation,vs_auto_occupation_eigenvalue,vs_auto_energy_per_atom,vs_auto_potential,vs_auto_electrons,vs_auto_total_spin,vs_auto_local_spin
+auto,D,D,,22,,0,,True,True,,True,0,46,2,0,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+auto,D-D,D,,22,1,2,,True,True,grid signatures changed,True,0,92,2,0,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+auto,C6,C6,16,18,,0,,True,True,,True,0,72,4,0,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+auto,F,C6,16,18,1,2,True,True,True,grid signatures changed,True,0,72,2,0,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+auto,M,C6,16,18,1,2,True,True,True,grid signatures changed,True,0,72,2,0,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+auto,Ffast,C6,16,18,1,2,True,True,True,grid signatures changed,True,0,70,2,0,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+auto,Mfast,C6,16,18,1,2,True,True,True,grid signatures changed,True,0,70,2,0,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+auto,F-D,D,16,22,1,2,,True,True,grid signatures changed,True,0,114,2,0,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+auto,M-D,D,16,22,1,2,,True,True,grid signatures changed,True,0,114,2,0,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+pairs,D,D,,22,,0,,True,True,,True,0,46,2,178,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+pairs,D-D,D,,22,1,2,,True,True,grid signatures changed,True,0,92,2,178,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+pairs,C6,C6,16,18,,0,,True,True,,True,0,72,4,356,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+pairs,F,C6,16,18,1,2,True,True,True,grid signatures changed,True,0,72,2,178,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+pairs,M,C6,16,18,1,2,True,True,True,grid signatures changed,True,0,72,2,178,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+pairs,Ffast,C6,16,18,1,2,True,True,True,grid signatures changed,True,0,70,2,178,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+pairs,Mfast,C6,16,18,1,2,True,True,True,grid signatures changed,True,0,70,2,178,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+pairs,F-D,D,16,22,1,2,,True,True,grid signatures changed,True,0,114,2,178,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+pairs,M-D,D,16,22,1,2,,True,True,grid signatures changed,True,0,114,2,178,True,0.0,,,,0.0,0.0,0.0,0.0,0.0

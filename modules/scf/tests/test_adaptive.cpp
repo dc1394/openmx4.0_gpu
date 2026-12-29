@@ -138,6 +138,20 @@ void screening()
   require(!openmx_scf_screening_valid(&e),"nonfinite scale");
   near(k2(),0);
   e.scale=1;
+  e.floor=.15;
+  require(openmx_scf_screening_valid(&e),"bounded free-electron filter");
+  near(1/openmx_scf_bounded_divisor(0,100,.15),1); // G=0
+  near(1/openmx_scf_bounded_divisor(1,100,.15),.15);
+  near(1/openmx_scf_bounded_divisor(4,1,.15),.8);
+  near(openmx_scf_bounded_divisor(1,100,0),openmx_scf_charge_divisor(1,100));
+  e.free_electron=0;
+  require(!openmx_scf_screening_valid(&e),"floor outside free-electron mode");
+  e.free_electron=1;
+  for (double invalid : {-0.1,1.1,nan_value}) {
+    e.floor=invalid;
+    require(!openmx_scf_screening_valid(&e),"invalid filter floor");
+  }
+  e.floor=0;
   s.electrons=2;
   const double fe=openmx_scf_free_k2(2,1);
   near(fe,4/std::numbers::pi*std::cbrt(6*std::numbers::pi*std::numbers::pi));
@@ -148,6 +162,17 @@ void screening()
   near(k2(),2*fe);
   e.electrons=0;
   e.rule=1;
+  e.scope=OPENMX_SCOPE_BULK_METAL;
+  require(!openmx_scf_scope_permits(&e,0),"model electron count is mandatory in scoped mode");
+  e.electrons=1;
+  require(openmx_scf_scope_permits(&e,0),"registered bulk metal");
+  for (int spin : {1,3}) require(!openmx_scf_scope_permits(&e,spin),"spin exclusion");
+  for (int domain : {OPENMX_SCOPE_VACUUM,OPENMX_SCOPE_NONMETAL,OPENMX_SCOPE_UNKNOWN}) {
+    e.scope=domain;
+    require(!openmx_scf_scope_permits(&e,0),"scope exclusion");
+  }
+  e.scope=OPENMX_SCOPE_LEGACY;
+  e.electrons=0;
   near(k2(),0);
   a.autopath.pulay_start=5;
   a.autopath.iteration=4;
@@ -271,6 +296,26 @@ void split()
   t[OPENMX_SPLIT]=1;
   double* m=t.data()+OPENMX_MAGNETIC;
   m[OPENMX_R2]=4; m[OPENMX_U2]=4; m[OPENMX_UV]=2; m[OPENMX_V2]=1;
+  for (double width : {.2,.4,.8,1.2}) {
+    auto a=cycle(OPENMX_ADAPTIVE_MIXING);
+    a.experiment.spin_mix=OPENMX_SPIN_SPLIT;
+    a.experiment.fixed_width[0]=.2;
+    a.experiment.fixed_width[1]=width;
+    const auto fixed=predict(a,t);
+    require(!fixed.released && !fixed.fallback,"fixed width accepted");
+    near(fixed.alpha,.2); near(fixed.alpha_m,std::min(width,1.0));
+    next(a);
+    a.release_ratio=1;
+    const auto released=predict(a,t);
+    require(released.released,"release takes precedence over fixed width");
+    near(released.alpha,.8); near(released.alpha_m,.8);
+    next(a);
+    a.release_ratio=0;
+    a.electron_error=.1;
+    const auto unsafe=predict(a,t);
+    require(unsafe.fallback,"electron gate takes precedence over fixed width");
+    near(unsafe.alpha,.8); near(unsafe.alpha_m,.8);
+  }
   for (const auto choice : {OPENMX_SPIN_SPLIT,OPENMX_SPIN_EXTENDED}) {
     auto a=cycle(OPENMX_ADAPTIVE_SEQUENTIAL);
     a.experiment.spin_mix=choice;

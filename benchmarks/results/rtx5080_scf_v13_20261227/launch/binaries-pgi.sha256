@@ -1,0 +1,4 @@
+d52df68927f3796922f917d2d8ef61c15508e4b462d779b1c7af5a291c6743bf  bin/pgi/openmx
+bf2f659cf42d96339381be6e022bc0e4d8ed663edc8e346e71b9d3856738762c  bin/pgi/lib/libopenmx_core.so
+1ffe110c1bd9dbb83635c34fb6aa8fe87b0fcc5f0b681db7d5cc4e7a61cf8e7b  bin/pgi/lib/libopenmx_host_simd.so
+a4df0a8a95734153564d22e1d0e60c11dccfe15a23126e21d61a3e7bed5829c3  bin/pgi/openmx_nc_chain

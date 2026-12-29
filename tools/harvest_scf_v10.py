@@ -116,7 +116,7 @@ def rank_records(directory, n, env):
     return result
 
 
-def check_screening(row, opts, source):
+def check_screening(row, opts, source, *, describe=geometry):
     """Audit the frozen gate independently from the reported selected flag."""
     s = row.get('screening')
     if not s:
@@ -129,7 +129,7 @@ def check_screening(row, opts, source):
         # DNA does not have a simple registered species list. Check its
         # thermal criterion and vote count even when S_FE is not reconstructed.
         if row['system']!='DNA':
-            geom = geometry(source)
+            geom = describe(source)
             for k in ('S_FE','min_g2','free_k2'):
                 if not math.isclose(float(s[k]),geom[k],rel_tol=1e-7,abs_tol=1e-10):
                     raise ValueError(f'{row["system"]}: inconsistent {k} {s[k]} vs {geom[k]}')
@@ -151,7 +151,7 @@ def check_screening(row, opts, source):
             raise ValueError('fixed strength does not match the input')
 
 
-def extract(folder, spec, row, source, session):
+def extract(folder, spec, row, source, session, *, audit=check_screening):
     job = row['phase']+'-'+row['label']
     directory = folder/job
     for name in ('log','input.dat','probe.out'):
@@ -232,7 +232,7 @@ def extract(folder, spec, row, source, session):
         row['out_of_scope'] = True
     if row['mixing_type']!='rmm-diisk':
         raise ValueError(f'{directory}: not DIISK')
-    check_screening(row,opts,source)
+    audit(row,opts,source)
     if traced:
         for step in steps:
             if 'spin_norm' in step:
@@ -242,7 +242,7 @@ def extract(folder, spec, row, source, session):
     return steps
 
 
-def harvest(work, root, tag, source_dir=None):
+def harvest(work, root, tag, source_dir=None, *, audit=check_screening, extra=None):
     source_dir = source_dir or work/'inputs'
     folder = work/'runs'/tag
     meta = read_json(folder/'metadata.json')
@@ -259,7 +259,9 @@ def harvest(work, root, tag, source_dir=None):
         raise ValueError('missing MPS startup')
     timelines = {}
     for row in rows:
-        timeline = extract(folder, spec, row, source, tag)
+        timeline = extract(folder, spec, row, source, tag, audit=audit)
+        if extra is not None:
+            extra(folder/row['job'], row, timeline)
         timelines[row['job']] = timeline
     dest = root/'sessions'
     dest.mkdir(exist_ok=True)

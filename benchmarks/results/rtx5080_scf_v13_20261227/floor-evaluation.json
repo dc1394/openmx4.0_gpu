@@ -1,0 +1,35 @@
+[
+  {
+    "label": "FE",
+    "complete": true,
+    "bulk": -8,
+    "slab": [
+      0,
+      5,
+      18
+    ],
+    "passed": false
+  },
+  {
+    "label": "L05",
+    "complete": true,
+    "bulk": -8,
+    "slab": [
+      0,
+      4,
+      7
+    ],
+    "passed": false
+  },
+  {
+    "label": "L15",
+    "complete": true,
+    "bulk": -7,
+    "slab": [
+      -1,
+      0,
+      2
+    ],
+    "passed": true
+  }
+]

@@ -3200,6 +3200,7 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
   Cross_Product(gtv[2],gtv[3],tmp);
   GridV = Dot_Product(gtv[1],tmp);
   GridVol = fabs( GridV );
+  if (core) openmx_core_nc_input(core)->grid_volume=GridVol;
 
   length_gtv[1] = sqrt( Dot_Product(gtv[1], gtv[1]) );
   length_gtv[2] = sqrt( Dot_Product(gtv[2], gtv[2]) );

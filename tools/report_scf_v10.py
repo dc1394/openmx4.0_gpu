@@ -85,12 +85,12 @@ def manifest(path):
     return result
 
 
-def check_launch(tag, session, rows, binaries):
+def check_launch(tag, session, rows, binaries, *, variant=None, split_expected=None):
     """Verify the executable, linked core and rank configuration on the study host."""
     spec = session['spec']
     cpu = bool(spec.get('cpu'))
     old = tag.startswith(('Hist-', 'Tune-'))
-    variant = 'intel10' if cpu else 'path5' if old else 'v10b'
+    variant = variant or ('intel10' if cpu else 'path5' if old else 'v10b')
     prefix = 'bin/'+variant+'/'
     libraries = {key[len(prefix+'lib/'):]:value for key,value in binaries.items()
                  if key.startswith(prefix+'lib/')}
@@ -103,7 +103,9 @@ def check_launch(tag, session, rows, binaries):
     if any(env[k]!=v for k,v in [('OMP_NUM_THREADS','2'),('MKL_NUM_THREADS','1'),
                                  ('OPENBLAS_NUM_THREADS','1'),('OMP_DYNAMIC','FALSE')]):
         raise ValueError(f'{tag}: thread settings changed')
-    if (n==8 and split != tag.startswith(('Sweep-', 'Ref', 'Blind-','Panel-','Trace-','Replay-','Direction-')) or
+    if split_expected is None:
+        split_expected = tag.startswith(('Sweep-', 'Ref', 'Blind-','Panel-','Trace-','Replay-','Direction-'))
+    if (n==8 and split != split_expected or
             cpu and (n!=4 or env.get('MKL_DYNAMIC')!='FALSE')):
         raise ValueError(f'{tag}: unexpected CPU placement policy')
     if spec['small'] and any(env.get(k)!='1' for k in
@@ -129,12 +131,13 @@ def check_launch(tag, session, rows, binaries):
             raise ValueError(f'{tag}: k-point concurrency limit missing on a rank')
 
 
-def session_data(root):
+def session_data(root, *, resources=None, launch=check_launch):
     rows, steps, meta = [], {}, {}
     starts = set()
-    materials = manifest(root/'materials.sha256')
-    binaries = manifest(root/'binaries.sha256')
-    inputs = manifest(root/'probes.sha256')
+    if resources is None:
+        resources = tuple(manifest(root/name) for name in
+                          ('materials.sha256', 'binaries.sha256', 'probes.sha256'))
+    materials, binaries, inputs = resources
     system_hashes = {}
     for path in sorted((root/'sessions').glob('*.json.gz')):
         tag = path.name.split('.')[0]
@@ -149,7 +152,7 @@ def session_data(root):
                 inputs['inputs/'+system+'.dat']!=spec['sha256'] or
                 system_hashes.setdefault(system, spec['sha256'])!=spec['sha256']):
             raise ValueError(f'{tag}: altered settings, input, or limits')
-        check_launch(tag,session,archive['rows'],binaries)
+        launch(tag,session,archive['rows'],binaries)
         if 'replay_of' in spec:
             old=load(root/'specs'/(spec['replay_of']+'.json'))
             if (old['small'] or old.get('cpu') or

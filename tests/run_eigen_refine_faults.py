@@ -224,10 +224,12 @@ typedef struct {
     void *a,*x,*fp32; double *w; size_t region;
     double (*occupation)(double,int,void *); void *occupation_ctx;
     OpenMXScfTrial *trial;
+    int trace_prepare;
 } EigenRefineProblem;
 typedef struct {
     int persistent,columns,rr_clusters,rr_largest; double max_r,max_s,delta,chain;
     int fp32_solved,products,corrections;
+    double prior_wait_s,transfer_s,submit_s,product_wait_s;
 } EigenRefineReport;
 enum { CUBLAS_OP_N,CUBLAS_OP_C };
 static int gemm_calls, fault_call, fault_component, rr_fault, checks, synchronize_calls;

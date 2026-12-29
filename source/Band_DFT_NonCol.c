@@ -29,6 +29,9 @@
 #include "openmx_precision.h"
 #include "openmx_mgpu_runtime.h"
 #include "openmx_gpu_transform.h"
+#ifdef OPENMX_TEST_SCF_OPERATOR
+#include "scf_ordered_assembly.h"
+#endif
 #include "openmx_gpu_dm_collective.h"
 #include "openmx_gpu_workers.h"
 #include "openmx_host_simd.h"
@@ -95,6 +98,9 @@ typedef struct
 
 typedef struct
 {
+#ifdef OPENMX_TEST_SCF_OPERATOR
+    int                       ordered;
+#endif
     int                       valid;
     int                       n;
     int                       dense_count;
@@ -288,6 +294,7 @@ typedef struct {
 } BandNonColKOverlap;
 #endif /* OPENMX_GPU_HIP */
 struct OpenMXBandNonColState {
+  OpenMXGpuPhaseNeeds *phase_needs;
   OpenMXMemoryLog *memory_log;
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
   OpenMXBandEnergies *energies; /* borrowed from this calculation */
@@ -401,6 +408,7 @@ OpenMXBandNonColState *Band_DFT_NonCol_Bind_Resources(OpenMXCoreContext *core)
   }
   BandNonColState *state = (BandNonColState *)metadata;
   if (!state->initialized) {
+    state->phase_needs = openmx_core_gpu_phase_needs(core);
     state->resources = owner;
     state->memory_log = openmx_core_memory_log(core);
     state->scf_control = openmx_core_scf_control(core);
@@ -3089,7 +3097,7 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
             (void)BandNonCol_GpuTurnMemoryFits(SIZE_MAX,(size_t)common[1],(size_t)common[2],
                                               selected,&peak,&reserve);
             if (peak!=SIZE_MAX && peak<=SIZE_MAX-reserve)
-                OpenMX_GpuPhaseNeed_Register("band_noncol_vec",peak+reserve);
+                state->phase_needs->band_noncol_vec=peak+reserve;
         }
         else {
             int concurrent_ranks = (device_ranks<requested) ? device_ranks : requested;
@@ -3107,8 +3115,7 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
                                                &published_reserve);
             if (published_required!=SIZE_MAX &&
                 published_required<=SIZE_MAX-published_reserve){
-                OpenMX_GpuPhaseNeed_Register("band_noncol_vec",
-                                             published_required+published_reserve);
+                state->phase_needs->band_noncol_vec=published_required+published_reserve;
             }
 
             if (lacks_memory){
@@ -3203,16 +3210,14 @@ static int BandNonCol_AutoGpuTurnLimit(BandNonColState *state, int requested, in
                    (Set_Hamiltonian's resident tables) leave room for it. */
                 size_t full_required = 0U;
                 size_t full_reserve = 0U;
-                const char *const need_name[3] =
-                    {"band_noncol_ev","band_noncol_vec","band_noncol_dm"};
-                int mode_slot = (0<=turn_mode && turn_mode<3) ? turn_mode : 1;
-
                 (void)BandNonCol_GpuTurnMemoryFits(SIZE_MAX,(size_t)group_total,
                                                    required_bytes,cmax,
                                                    &full_required,&full_reserve);
                 if (full_required!=SIZE_MAX && full_required<=SIZE_MAX-full_reserve){
-                    OpenMX_GpuPhaseNeed_Register(need_name[mode_slot],
-                                                 full_required+full_reserve);
+                    const size_t need=full_required+full_reserve;
+                    if (turn_mode==0) state->phase_needs->band_noncol_ev=need;
+                    else if (turn_mode==2) state->phase_needs->band_noncol_dm=need;
+                    else state->phase_needs->band_noncol_vec=need;
                 }
             }
 
@@ -3532,7 +3537,7 @@ static int BandNonCol_NativeGpuDiagFits(BandNonColState *state, int n,int n2,int
             reserve=BandNonCol_RootDenseReserveBytes_Hip(total_bytes,required);
             if (required>free_bytes || reserve>free_bytes-required ||
                 fixed_all>free_bytes-required-reserve) local_fit=0;
-            else OpenMX_GpuPhaseNeed_Register("band_noncol_ev",required+reserve+fixed_all);
+            else state->phase_needs->band_noncol_ev=required+reserve+fixed_all;
             if (!local_fit){
                 int myid;
                 MPI_Comm_rank(mpi_comm_level1,&myid);
@@ -3775,6 +3780,10 @@ static void BandNonCol_ConstructCache_EnsureDenseDevice(BandNonColState *state)
 #if OPENMX_GPU_HIP
 #pragma omp target enter data map(to: entries[0 : dense_count])
 #else
+#ifdef OPENMX_TEST_SCF_OPERATOR
+        _Static_assert(sizeof(*entries)==3*sizeof(int),"unexpected noncollinear entry layout");
+        cache->ordered=scf_test_order_entries(entries,dense_count,3);
+#endif
 #pragma acc enter data copyin(entries[0 : dense_count])
 #endif
         /* only the device kernels read the entry table from here on (the
@@ -4036,6 +4045,13 @@ static void BandNonCol_DenseGpuTripleTransform(BandNonColState *state, int n, dc
 
 #pragma acc data copyin(M2[0 : h_count]) present(Ms[0 : matrix_count], entries[0 : dense_count], phase_r[0 : phase_count], phase_i[0 : phase_count])
     {
+#ifdef OPENMX_TEST_SCF_OPERATOR
+        if (cache->ordered) {
+            scf_test_ordered_scatter(n,dense_count,3,cpx_flag,acc_deviceptr(entries),
+                                     acc_deviceptr((void*)M2),acc_deviceptr(phase_r),
+                                     acc_deviceptr(phase_i),acc_deviceptr(Ms));
+        } else
+#endif
         if (!openmx_gpu_scatter(n,dense_count,3,acc_deviceptr((void*)(entries)),h_count,acc_deviceptr((void*)(M2)),phase_count,acc_deviceptr((void*)(phase_r)),acc_deviceptr((void*)(phase_i)),cpx_flag,acc_deviceptr((void*)(Ms)))) {
 if (!openmx_gpu_transform(OPENMX_GPU_ZERO,1,n,n,NULL,0,NULL,0,acc_deviceptr((void*)(Ms)),n,0,0.0)) {
 #pragma acc parallel loop
@@ -5906,6 +5922,83 @@ static void BandNonCol_KDenseRefinedSolveOneK(BandNonColState *state, int rebuil
     }
 }
 
+/* Matrix check requested only by the separate test driver. The original
+   k-dependent S is taken before its first diagonalization. H and C use
+   exactly the same k point on the first split solve, including SOC. */
+static void BandNonCol_ProjectionRecord(int k, const char *name, const void *data,
+                                         size_t width, size_t count)
+{
+    char path[96];
+    snprintf(path,sizeof path,"nc-project-%d-%s.bin",k,name);
+    FILE *f=fopen(path,"wbx");
+    if (!f) openmx_gpu_fatal("cannot create NC matrix check file",__FILE__,__LINE__);
+    int ok=fwrite(data,width,count,f)==count;
+    if (fclose(f)!=0 || !ok)
+        openmx_gpu_fatal("cannot save NC matrix check",__FILE__,__LINE__);
+}
+
+static void BandNonCol_ProjectionMatrix(int k, const char *name, dcomplex *a, int count)
+{
+#pragma acc update self(a[0:count])
+    BandNonCol_ProjectionRecord(k,name,a,sizeof *a,(size_t)count);
+}
+
+/* +z prediction only. The diagonal SOC blocks have already undergone
+   the same S^(-1/2) transformation as the full NC problem. Keep them
+   unchanged until the two spectra can be safely merged into MaxN slots.
+   The normal 2n assembly is still possible on every rejection. */
+static int BandNonCol_TrySpinProjection(BandNonColState *state, int n, int MaxN,
+                                        int kloop, double *ko, BandNonColRootDenseWorkspace *rdw)
+{
+    OpenMXNCBandTrial *trial=&state->adaptive->nc_trial;
+    const int n2=2*n, nn=n*n, n2n2=n2*n2;
+    dcomplex *up=rdw->work, *down=rdw->h12;
+    dcomplex *h11=rdw->h11, *h22=rdw->h22, *hs2=rdw->hs2;
+    OpenMXNCColumn *order=(OpenMXNCColumn*)openmx_core_native_malloc(
+        state->resources,(size_t)MaxN,sizeof(OpenMXNCColumn),0);
+    if (!order) return 0;
+    if (!acc_is_present(down,sizeof(dcomplex)*(size_t)nn)) {
+#pragma acc enter data create(down[0:nn])
+    }
+#pragma acc parallel loop present(up[0:nn],down[0:nn],h11[0:nn],h22[0:nn])
+    for (int i=0;i<nn;++i) {
+        up[i]=h11[i];
+        down[i]=h22[i];
+    }
+    BandNonCol_SymmetrizeDenseHermitian_OpenACC(n,up);
+    BandNonCol_SymmetrizeDenseHermitian_OpenACC(n,down);
+    BandNonCol_GpuSolver_DenseZheevx_Device(state,up,ko,n,n,"NC projection up",1);
+#pragma acc update self(ko[1:n])
+    memcpy(ko+n+1,ko+1,(size_t)n*sizeof(double));
+    BandNonCol_GpuSolver_DenseZheevx_Device(state,down,ko,n,n,"NC projection down",1);
+#pragma acc update self(ko[1:n])
+    /* A doublet crossing MaxN cannot be split: the existing downstream
+       EIGEN and DM buffers have fixed capacity. Fail closed on that k. */
+    const int kept=openmx_scf_nc_merge(n,MaxN,MaxN,ko+n+1,ko+1,1.e-10,order);
+    if (kept!=MaxN || !openmx_scf_nc_edges(trial,kept,order)) {
+        openmx_core_native_free(state->resources,order);
+        return 0;
+    }
+    if (!acc_is_present(hs2,sizeof(dcomplex)*(size_t)n2n2)) {
+#pragma acc enter data create(hs2[0:n2n2])
+    }
+#pragma acc parallel loop collapse(2) present(up[0:nn],down[0:nn],hs2[0:n2n2]) copyin(order[0:MaxN])
+    for (int j=0;j<MaxN;++j) {
+        for (int i=0;i<n;++i) {
+            const int src=i+n*order[j].column, dst=i+n2*j;
+            const dcomplex zero={0.,0.};
+            hs2[dst]  =order[j].spin==0 ? up[src] : zero;
+            hs2[dst+n]=order[j].spin==1 ? down[src] : zero;
+        }
+    }
+    for (int j=0;j<MaxN;++j) ko[j+1]=order[j].value;
+#pragma acc update device(ko[1:MaxN])
+    openmx_core_native_free(state->resources,order);
+    trial->kpoint=kloop;
+    trial->solved=1;
+    return 1;
+}
+
 /* The solve of one k-point; with refine, the first half of a refined one
    (returns 1 while the solve is pending), else the full solve (returns 0). */
 static int BandNonCol_RootDenseSolveOneK_FirstHalf(BandNonColState *state, int rebuild_overlap,
@@ -5929,6 +6022,7 @@ static int BandNonCol_RootDenseSolveOneK_FirstHalf(BandNonColState *state, int r
     int n2n2 = n2*n2;
     int i,j,l;
     dcomplex *active_S = rdw->s_all;
+    OpenMXNCBandTrial *trial=&state->adaptive->nc_trial;
 
 #pragma acc enter data create(ko[0 : n2 + 1])
 
@@ -5940,8 +6034,16 @@ static int BandNonCol_RootDenseSolveOneK_FirstHalf(BandNonColState *state, int r
         BandNonCol_ConstructDenseMsFromPacked(state, 0,m_olp,active_S,packed_order_GA,MP,k1,k2,k3,n,1);
 
         BandNonCol_SymmetrizeDenseHermitian_OpenACC(n,active_S);
+        if (trial->capture && trial->root && trial->step==1)
+            BandNonCol_ProjectionMatrix(kloop,"s",active_S,nn);
         BandNonCol_GpuSolver_DenseZheevx_Device(state, active_S,ko,n,n,
                                                "Band_DFT_NonCol root dense overlap",1);
+        if (trial->monitor) {
+#pragma acc update self(ko[1:n])
+            trial->overlap_ok=1;
+            for (int i=1;i<=n;++i)
+                if (!isfinite(ko[i]) || ko[i]<1.e-10) trial->overlap_ok=0;
+        }
 
 if (!openmx_gpu_transform(OPENMX_GPU_INVSQRT,0,1,n,(double*)acc_deviceptr((void*)(ko))+1,1,NULL,0,(double*)acc_deviceptr((void*)(ko))+1,1,0,1.0e-10)) {
 #pragma acc parallel loop present(ko[0 : n + 1])
@@ -5972,11 +6074,27 @@ if (!openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,1,n,n,acc_deviceptr((void*)(a
     BandNonCol_ConstructDenseMsFromPacked(state, 1,m_i22,rdw->work,packed_order_GA,MP,k1,k2,k3,n,1);
     BandNonCol_AddDense_OpenACC(n,rdw->h22,rdw->work);
 
-    BandNonCol_ConstructDenseMsFromPacked(state, 0,m_h12,rdw->h12,packed_order_GA,MP,k1,k2,k3,n,1);
-    BandNonCol_ConstructDenseMsFromPacked(state, 1,m_h12i,rdw->work,packed_order_GA,MP,k1,k2,k3,n,1);
-    BandNonCol_AddDense_OpenACC(n,rdw->h12,rdw->work);
-    BandNonCol_ConstructDenseMsFromPacked(state, 1,m_i12,rdw->work,packed_order_GA,MP,k1,k2,k3,n,1);
-    BandNonCol_AddDense_OpenACC(n,rdw->h12,rdw->work);
+    if (trial->monitor && !rebuild_overlap && trial->predict)
+        trial->overlap_ok=1; /* First solve already checked this cached S. */
+    const int attempt=trial->predict && trial->root && trial->overlap_ok && !refine && need_evec;
+    int projected=0;
+    if (attempt) {
+        if (trial->capture) {
+            BandNonCol_ProjectionMatrix(kloop,"h11",rdw->h11,nn);
+            BandNonCol_ProjectionMatrix(kloop,"h22",rdw->h22,nn);
+        }
+        BandNonCol_DenseTripleTransform_PresentOpenACC(state,n,rdw->h11,active_S,rdw->work);
+        BandNonCol_DenseTripleTransform_PresentOpenACC(state,n,rdw->h22,active_S,rdw->work);
+        projected=BandNonCol_TrySpinProjection(state,n,MaxN,kloop,ko,rdw);
+    }
+    if (!projected || trial->capture) {
+        BandNonCol_ConstructDenseMsFromPacked(state, 0,m_h12,rdw->h12,packed_order_GA,MP,k1,k2,k3,n,1);
+        BandNonCol_ConstructDenseMsFromPacked(state, 1,m_h12i,rdw->work,packed_order_GA,MP,k1,k2,k3,n,1);
+        BandNonCol_AddDense_OpenACC(n,rdw->h12,rdw->work);
+        BandNonCol_ConstructDenseMsFromPacked(state, 1,m_i12,rdw->work,packed_order_GA,MP,k1,k2,k3,n,1);
+        BandNonCol_AddDense_OpenACC(n,rdw->h12,rdw->work);
+        if (projected) BandNonCol_ProjectionMatrix(kloop,"h12",rdw->h12,nn);
+    }
 
     {
         dcomplex *h11 = rdw->h11;
@@ -5989,20 +6107,20 @@ if (!openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,1,n,n,acc_deviceptr((void*)(a
         /* The GEMMul8 workspace stays allocated across the turns of one
            concurrency group (the auto turn limit budgets for it) and is
            released in the group-end cleanup of each caller. */
-        BandNonCol_DenseTripleTransform_PresentOpenACC(state, n,h11,active_S,work);
-        BandNonCol_DenseTripleTransform_PresentOpenACC(state, n,h12,active_S,work);
-        BandNonCol_DenseTripleTransform_PresentOpenACC(state, n,h22,active_S,work);
+        if (!attempt) BandNonCol_DenseTripleTransform_PresentOpenACC(state,n,h11,active_S,work);
+        if (!projected) BandNonCol_DenseTripleTransform_PresentOpenACC(state,n,h12,active_S,work);
+        if (!attempt) BandNonCol_DenseTripleTransform_PresentOpenACC(state,n,h22,active_S,work);
 
 #pragma acc exit data delete(work[0 : nn])
-        BandNonCol_BuildDenseHs2_OpenACC(n,n2,h11,h22,h12,hs2);
+        if (!projected) BandNonCol_BuildDenseHs2_OpenACC(n,n2,h11,h22,h12,hs2);
 #pragma acc exit data delete(h11[0 : nn], h22[0 : nn], h12[0 : nn])
 
-        BandNonCol_SymmetrizeDenseHermitian_OpenACC(n2,hs2);
+        if (!projected) BandNonCol_SymmetrizeDenseHermitian_OpenACC(n2,hs2);
         if (refine && BandNonCol_RefinedPrepare(state, n2,MaxN,hs2,cs2,ko,kloop,EIGEN)){
             /* pending: hs2, active_S and ko stay present for the second half */
             return 1;
         }
-        BandNonCol_GpuSolver_DenseZheevx_Device(state, hs2,ko,n2,MaxN,
+        if (!projected) BandNonCol_GpuSolver_DenseZheevx_Device(state, hs2,ko,n2,MaxN,
                                                "Band_DFT_NonCol root dense Hamiltonian",
                                                need_evec || !BandNonCol_EigenvaluesOnlyNoVectors());
 
@@ -6020,6 +6138,12 @@ if (!openmx_gpu_transform(OPENMX_GPU_SCALE_COLUMNS,1,n,n,acc_deviceptr((void*)(a
         }
 
         BandNonCol_DenseWavefunctions_PresentOpenACC(state, n,n2,MaxN,hs2,active_S,cs2);
+        if (trial->capture && projected) {
+            /* The inverse transform stores C transposed; the leading
+               dimension stays 2n even when fewer columns were retained. */
+            BandNonCol_ProjectionMatrix(kloop,"ct",cs2,n2n2);
+            BandNonCol_ProjectionRecord(kloop,"e",ko+1,sizeof *ko,(size_t)MaxN);
+        }
 #pragma acc exit data delete(active_S[0 : nn])
 
         /* cs2 stays device-resident: the 16*n2*n2 host readback used to be
@@ -6812,6 +6936,20 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
   if (lumos<60.0) lumos = 200.0;
   MaxN = (TZ-system_charge) + (int)lumos;
   if (n2<MaxN) MaxN = n2;
+#ifdef OPENMX_TEST_SCF_OPERATOR
+  /* Tail sensitivity of the projected predictor only. Set the size before
+     allocating any per-solve buffers. The initial and resumed full NC
+     solves both use the regular cutoff, on every rank. */
+  if (state->adaptive->nc_trial.predict) {
+    const char *value=getenv("SCF_TEST_V13_NC_FULL");
+    int full=value && !strcmp(value,"1");
+    MPI_Bcast(&full,1,MPI_INT,Host_ID,mpi_comm_level1);
+    if (full) MaxN=n2;
+    if (myid0==Host_ID)
+      printf("<nc_retention> step=%d kept=%d available=%d\n",
+             state->adaptive->nc_trial.step,MaxN,n2);
+  }
+#endif
 
   /***********************************************
      allocation of arrays
@@ -7223,6 +7361,13 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
 	  use_k_dense_gpusolver = (scf_eigen_lib_flag==GPUSOLVER && all_knum!=1 &&
 	                          (openmx_mgpu_host_required() || Band_DFT_NonCol_GpuSwitchNum()<=n2) && strcasecmp(mode,"scf")==0 &&
 	                          state->gpu_dense_verdict);
+          if (state->adaptive->nc_trial.monitor) {
+            /* The trial has one pair of spectral tails per k owner. Do
+               not substitute a distributed or multi-k solve silently. */
+            state->adaptive->nc_trial.root=use_root_dense_gpusolver && numprocs0==T_knum &&
+                !state->mgpu_host_dense && !gpusolver2_flag &&
+                !strcasecmp(mode,"scf") && n2==2*n && MaxN>=4;
+          }
 	  if (use_k_dense_gpusolver){
 	    /* the refined eigensolver on the k-dense path (every rank) */
 	    BandNonCol_RefineBeginStep(state, SCF_iter, 0, openmx_eigen_refine_size_ok(n2), 0);
@@ -8810,6 +8955,11 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
       if (x_cut<=x)  x = x_cut;
       FermiF = FermiFunc_NC(x,l);
 
+      if (state->adaptive->nc_trial.solved && l>=MaxN-1) {
+          OpenMXNCBandTrial *trial=&state->adaptive->nc_trial;
+          if (!isfinite(FermiF)) trial->solved=0;
+          else trial->top=fmax(trial->top,FermiF);
+      }
       if (state->adaptive->mode) {
           adaptive_count += FermiF * T_k_op[kloop];
           adaptive_dn += FermiF * (1.0-FermiF) * T_k_op[kloop];
@@ -8821,6 +8971,22 @@ static double Band_DFT_NonCol_owned(BandNonColState *state, char *mode,
 
   Eele0[0] = Eele0[0]/sum_weights;
   state->energies->band = Eele0[0];
+  if (state->adaptive->nc_trial.solved) {
+      /* Check the two highest retained states of each spin in addition
+         to the two at the merged edge. Use the new common mu, no k weight. */
+      OpenMXNCBandTrial *trial=&state->adaptive->nc_trial;
+      for (int spin=0;spin<2;++spin) {
+          for (int j=0;j<2;++j) {
+              double arg=(trial->edge[spin][j]-state->chemical->chemical_potential)*Beta;
+              if (!isfinite(arg)) { trial->solved=0; continue; }
+              double occupation=1./(1.+exp(fmin(x_cut,fmax(-x_cut,arg))));
+              trial->top=fmax(trial->top,occupation);
+          }
+      }
+      trial->dimension=n;
+      trial->kept=MaxN;
+      trial->mu=state->chemical->chemical_potential;
+  }
   if (state->adaptive->mode) {
       const double factor=1.0 / sum_weights;
       openmx_scf_adaptive_spectrum(state->adaptive,Beta*factor*adaptive_dn,

@@ -1,0 +1,17 @@
+{
+  "system": "DNA",
+  "sha256": "bb7f4cae1bbe2984caccad075a5c129aae2cbbb981f3610593b6c706a662b7b9",
+  "ranks": 18,
+  "small": false,
+  "seed": 1305002,
+  "rounds": [
+    "test"
+  ],
+  "cases": {
+    "raw": {
+      "base": "A5",
+      "options": {}
+    }
+  },
+  "concurrent_k": 1
+}

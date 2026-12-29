@@ -493,6 +493,9 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
 
       /* Correction by optimized residual rho */
 
+      const double filter_floor=state->adaptive->experiment.screening.floor;
+      const int count_limits=state->adaptive->experiment.fixed_width[0]>0 && predict;
+      long long limits=0;
 #ifdef OPENMX_TEST_SCF_OPERATOR
       int precondition=1.0<state->history->norm[0];
       scf_test_pulay(state->adaptive,myid,re,im,&Re_OptRhok,&Im_OptRhok,alden[1],
@@ -512,7 +515,7 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
             weight = 1.0/Kerker_weight[k];
 
           const double charge=widths.screening_squared>0 ?
-              coef_OptRho/openmx_scf_charge_divisor(response_g2[k],widths.screening_squared) : coef_OptRho;
+              coef_OptRho/openmx_scf_bounded_divisor(response_g2[k],widths.screening_squared,filter_floor) : coef_OptRho;
           if (spinmax==2 && widths.magnetic_alpha!=charge) {
             /* Invert n=up+down, m=up-down on the immutable residuals
                before applying the native per-component safeguard. */
@@ -535,12 +538,15 @@ void DIIS_Mixing_Rhok_Normal(OpenMXSolverInvocation *scratch, MixingRhokState *s
           tmp1 = openmx_mix_row(im,0,spin)[k] - openmx_mix_row(im,1,spin)[k];
 
           if ( maxima_step<(fabs(tmp0)+fabs(tmp1)) ){
+            if (count_limits) ++limits;
             openmx_mix_row(re,0,spin)[k] = sgn(tmp0)*maxima_step + openmx_mix_row(re,1,spin)[k];
             openmx_mix_row(im,0,spin)[k] = sgn(tmp1)*maxima_step + openmx_mix_row(im,1,spin)[k];
           }
 
 	} /* k */
       } /* spin */
+
+      if (count_limits) state->adaptive->screening.limited_components+=limits;
 
       if (measure_time==1){ 
         dtime(&Etime1);

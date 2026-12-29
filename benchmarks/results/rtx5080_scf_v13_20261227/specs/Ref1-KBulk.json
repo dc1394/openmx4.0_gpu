@@ -1,0 +1,30 @@
+{
+  "system": "KBulk",
+  "sha256": "8cc9811569b0bafff0399064dffb489427df53d2c22c79b9e521a41b0cc0c36c",
+  "ranks": 4,
+  "small": true,
+  "seed": 1302705,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    },
+    "Ordinary": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-11"
+      },
+      "fp64": true
+    }
+  }
+}

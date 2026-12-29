@@ -91,6 +91,7 @@ typedef struct {
     EigenRefineOccupation occupation;
     void   *occupation_ctx;
     struct OpenMXScfTrial *trial; /* optional, borrowed for one finish only */
+    int trace_prepare;     /* host timings only on diagnostic runs */
 } EigenRefineProblem;
 
 typedef struct {
@@ -100,6 +101,7 @@ typedef struct {
     int    rr_clusters, rr_largest;
     int    fp32_solved;    /* an FP32 solve ran (not a warm start) */
     int    products, corrections; /* actual path and completed updates on success */
+    double prior_wait_s, transfer_s, submit_s, product_wait_s;
 } EigenRefineReport;
 
 /* Returns 0 when scf.fp32.enable is off, even with an environment override.

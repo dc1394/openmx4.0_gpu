@@ -1,0 +1,27 @@
+{
+  "checked": true,
+  "changed_operators": [],
+  "both_converged_with_N6": false,
+  "same_first_operator": true,
+  "identical_printed_trajectory": {
+    "norms": false,
+    "band": false
+  },
+  "fixed_operator_mu": 0.0,
+  "fixed_operator_band": 0.0,
+  "fixed_operator_max_density": 1.145987105371196e-16,
+  "fixed_operator_max_edm": 1.2683728450833603e-16,
+  "measured_mu": -2.7755575615628914e-16,
+  "measured_band": 0.0,
+  "last_iteration_differences": {
+    "force": 2.112751000000004e-06,
+    "stress": null,
+    "site_occupation": null,
+    "occupation_eigenvalue": null,
+    "energy_per_atom": 1.6306529460052843e-09,
+    "potential": 6.105899952313365e-10,
+    "electrons": 0.0,
+    "total_spin": 3.726708917761485e-05,
+    "local_spin": 7.270870511530234e-05
+  }
+}

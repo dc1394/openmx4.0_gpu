@@ -24,6 +24,7 @@
 extern int openmx_gpu_is_apu(void);
 #else
 #include "grid_precision.h"
+#include "openmx_grid_study.h"
 #include "orbs_grid_gpu.h"
 #endif
 #include "openmx_core_vna_matrix.h"
@@ -234,6 +235,7 @@ typedef struct {
 /* Retained matrix-element/OTF storage belongs to one calculation. The
    borrowed orbital view is never dereferenced by the owner's reset. */
 struct OpenMXHamiltonianGpuState {
+  OpenMXGpuPhaseNeeds *phase_needs;
   OpenMXOrbitalGpuState *orbital_state;
   int initialized;
   OpenMXGridDeviceAffinity affinity;
@@ -267,7 +269,13 @@ struct OpenMXHamiltonianGpuState {
   int test_call_index, retry_reports;
   int last_device_ranks, last_concurrent, me_nonresident;
   size_t me_workspace, stream_workspace;
+  OpenMXGridStudy grid_study;
 };
+
+OpenMXGridStudy *Set_Hamiltonian_GridStudy(OpenMXHamiltonianGpuState *state)
+{
+  return state ? &state->grid_study : NULL;
+}
 
 #define measure_time 0
 
@@ -2249,6 +2257,7 @@ OpenMXHamiltonianGpuState *Set_Hamiltonian_GPU_Bind_Resources(OpenMXCoreContext 
   }
   OpenMXHamiltonianGpuState *hamiltonian_state=(OpenMXHamiltonianGpuState *)metadata;
   if (!hamiltonian_state->initialized) {
+    hamiltonian_state->phase_needs=openmx_core_gpu_phase_needs(core);
     hamiltonian_state->orbital_state=Set_Orbitals_Grid_GPU_Bind_Resources(core);
 #if OPENMX_GPU_HIP
     hamiltonian_state->demote_enabled = 1;

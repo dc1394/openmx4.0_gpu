@@ -1,0 +1,24 @@
+{
+  "binary": "htrial1",
+  "files": {
+    "bin/htrial1/openmx": "8fe134ee47abde9155c58d54dfddbcce68a649c073e3661122e3211f2d773530",
+    "bin/htrial1/lib/libopenmx_core.so": "c338bc4a905d99e2883c2e5b4508b0cf66bc3ae2a8312c13af6476ebaa80675c",
+    "bin/htrial1/lib/libopenmx_host_simd.so": "1ffe110c1bd9dbb83635c34fb6aa8fe87b0fcc5f0b681db7d5cc4e7a61cf8e7b"
+  },
+  "trials": [
+    "Fe64-raw",
+    "Fe64-fp64",
+    "Fe64-fp32",
+    "DNA-raw",
+    "DNA-fp64",
+    "DNA-fp32"
+  ],
+  "specs": {
+    "Fe64-raw": "04ebaefb559615e4f36913411656507530cd06107ef81e94a6da86fe33bce837",
+    "Fe64-fp64": "9dbe9d9575bfa509d1663aede35a9fcf4baa953f08c9a89ddee864585c6ad17c",
+    "Fe64-fp32": "a4be8fbede14d800818f9d383c12b7b3dfd91a8c8306202df98528b2f06df292",
+    "DNA-raw": "88180d5d12ae9909e72554356098c8db75ccc72ac69964d8b4d55525211f96da",
+    "DNA-fp64": "7a983c52f6a725f08e1f052b93277e5b0b5576bfb290dcc23630ebff77f3a35e",
+    "DNA-fp32": "9027cd0ef51efb54f84261ecc4fe3b1cd9ddc34d520665960ba5bf23562c1810"
+  }
+}

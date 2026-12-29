@@ -1,0 +1,23 @@
+{
+  "system": "CuFilm",
+  "sha256": "e9a68b90c4788eaf8089086861a705460ee4b9535a67540e6b29f51ff0222cee",
+  "ranks": 4,
+  "small": true,
+  "seed": 1302914,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-13",
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 264
+      },
+      "fp64": true
+    }
+  }
+}

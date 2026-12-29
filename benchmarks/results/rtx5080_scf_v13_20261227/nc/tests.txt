@@ -1,0 +1,187 @@
+Intel OpenMX application, nc_density_mpi
+ranks=1 angles=5 rejected=11 max_abs=1.1102230246251565e-16 B2D=ok
+ranks=2 angles=5 rejected=11 max_abs=1.1102230246251565e-16 B2D=ok
+ranks=4 angles=5 rejected=11 max_abs=1.1102230246251565e-16 B2D=ok
+ranks=8 angles=5 rejected=11 max_abs=1.1102230246251565e-16 B2D=ok
+GCC Debug ASan/UBSan standalone modules
+io
+100% tests passed out of 35
+scf
+100% tests passed out of 31
+PASS refinement: 56 real/complex success and fallback-preservation checks
+
+Intel MPI 2x1, CPU pcc (regression only)
+H2O Utot max absolute difference 0.000e+00
+H2O forces max absolute difference 0.000e+00
+H2O initial UH0 absolute difference 0.000e+00 Ha
+Rejected scf.maxIter 1OO
+Rejected scf.ElectronicTemperature 3OO.0
+Rejected scf.Kgrid 4 4x 4
+Rejected MD.maxIter 99999999999
+Detected both unconverged steps at scf.maxIter=2
+diagnostic 14 SCF iterations, maximum force difference 0.0
+sequential 16 SCF iterations, maximum force difference 1.5299999982232304e-10
+Al4v3slab 21 SCF iterations, maximum force difference 5.599999999307548e-11
+Fe2h5U 45 SCF iterations, maximum force difference 1.3699999988625589e-10
+Si8 off 13 SCF iterations, skipped fits 0
+Si8 shadow 13 SCF iterations, skipped fits 0
+Si8 on 18 SCF iterations, skipped fits 14
+
+Registry check after adding DFT.c to GRID_FP32 readers
+PASS: environment registry (2287 checks)
+PASS: environment registry header in step with the readers
+PASS: environment-variable tables in step with the registry
+test_scf_regression.py Ran 4 tests in 0.001s OK
+test_scf_v10.py Ran 18 tests in 0.730s OK
+test_scf_v13.py Ran 8 tests in 0.379s OK
+test_suite_output.py Ran 45 tests in 0.630s OK
+
+Intel pcc tests/run_scf_v13_cpu.py --ranks 2, MKL and OMP 1
+   WARNING: vars.sh does not set up dependencies when invoked directly. Please perform environment setup for UMF before running DPC++ applications.
+ordinary 8 updates verified
+vacuum 8 updates verified
+nonmetal 8 updates verified
+unknown 8 updates verified
+bulk-metal 8 updates verified
+floor0.0 8 updates verified
+floor0.15 8 updates verified
+fixed0.2 8 updates verified
+fixed0.4 8 updates verified
+fixed0.8 8 updates verified
+
+pgc source, GCC, ASan/UBSan, SCF then IO, projected reference rerun
+100% tests passed out of 31
+100% tests passed out of 35
+all synthetic observables reproduced
+
+Intel pcf, explicit NC input and grid views
+100% tests passed out of 11
+ranks=1 angles=5 rejected=14 max_abs=1.1102230246251565e-16 B2D=ok
+ranks=2 angles=5 rejected=15 max_abs=1.1102230246251565e-16 B2D=ok
+ranks=4 angles=5 rejected=15 max_abs=1.1102230246251565e-16 B2D=ok
+ranks=8 angles=5 rejected=15 max_abs=1.1102230246251565e-16 B2D=ok
+D passed 22 -179.164732853164
+D-D passed 22 -179.164732853164
+C6 passed 18 -179.164732469132
+F passed 18 -179.164732469132
+M passed 18 -179.164732469132
+Ffast passed 18 -179.164732469132
+Mfast passed 18 -179.164732469132
+F-D passed 22 -179.164732853164
+M-D passed 22 -179.164732853164
+D passed 22 -179.077608808194
+projected unsupported, followed direct NC
+P passed 22 -179.077608808194
+limit-F correctly rejected
+limit-Mfast correctly rejected
+bad-transfer correctly rejected
+CUDA projection, Clang 21, audit_global_usage --check-no-new
+translation units analysed: 279
+translation units not analysed: 0
+functions: 4085
+common-header objects (defined in openmx_globals.c): 641
+common-header objects referenced by some function: 631
+common-header objects written by some function (direct or through): 503
+function-object edges (common header): 10997
+objects with external linkage defined outside openmx_globals.c: 180
+file-scope statics: 312
+function-local statics: 75
+environment variables (names read, every unit): 261
+functions calling getenv directly (outside openmx_env.c): 0
+environment names missing from the registry: 0
+non-C units (lexical): 21
+non-C identifiers matching common globals: 0
+PASS tests/test_scf_v10.py
+PASS tests/test_scf_v13.py
+PASS tests/test_scf_regression.py
+PASS tests/test_suite_output.py
+PASS tests/run_env_registry_cpu.py
+PASS tests/run_eigen_refine_faults.py
+PASS refinement: 56 real/complex success and fallback-preservation checks
+PASS tests/run_scf_water.py
+Ran 18 tests in 7.833s
+OK
+Ran 3 tests in 0.467s
+OK
+H2O Utot max absolute difference 0.000e+00
+H2O forces max absolute difference 0.000e+00
+H2O initial UH0 absolute difference 0.000e+00 Ha
+Rejected scf.maxIter 1OO
+Rejected scf.ElectronicTemperature 3OO.0
+Rejected scf.Kgrid 4 4x 4
+Rejected MD.maxIter 99999999999
+Detected both unconverged steps at scf.maxIter=2
+
+Intel pcf controls after introducing per-calculation NC views
+ordinary 8 updates verified
+vacuum 8 updates verified
+nonmetal 8 updates verified
+unknown 8 updates verified
+bulk-metal 8 updates verified
+floor0.0 8 updates verified
+floor0.15 8 updates verified
+fixed0.2 8 updates verified
+fixed0.4 8 updates verified
+fixed0.8 8 updates verified
+New common CPU pcf / CUDA pgd source snapshot, 54 paths, c927cf214f65 (raw patch SHA-256 prefix).
+
+Intel pcf run_scf_adaptive.py --ranks 2
+diagnostic 14 SCF iterations, maximum force difference 0.0
+sequential 16 SCF iterations, maximum force difference 1.5299999982232304e-10
+Al4v3slab 21 SCF iterations, maximum force difference 5.599999999307548e-11
+Fe2h5U 45 SCF iterations, maximum force difference 1.3699999988625589e-10
+Si8 off 13 SCF iterations, skipped fits 0
+Si8 shadow 13 SCF iterations, skipped fits 0
+Si8 on 18 SCF iterations, skipped fits 14
+
+Dec 28, 23:06 JST. CPU pcf, Intel MPI, GPU pgd.
+15 Python study design, acquisition, transfer, algebra and audit tests passed.
+16 Fe2 stage checks (F, M, Ffast, Mfast, 4 tests each) reproduced saved transfer and termination evidence.
+Signed-zero replay with the original Intel pcf diagnostic (4096 doubles).
+  +0.0 -> b93a0c83ce3b6325, one -0.0 -> 393a0c83ce3b6325.
+  Rebuilt pcg -> b93a0c83ce3b6325 in both cases. Smallest subnormal -> 5716eeff2b2b2324.
+  Infinity and NaN rejected before writing the diagnostic word.
+  CUDA pgd host function already treated the two zeros as equal.
+SCF standalone GCC ASan/UBSan repeated after adding the signed-zero regression, all 31 tests passed.
+Intel pcg / CUDA pgf built from the same archived source patch (raw SHA-256 starts with 6c533eb53c67).
+Dec 29. Phase ownership and repeated launches.
+  Intel pch, 13 native-resource and 11 mixing-history tests passed, including independent
+  owners and clearing the per-device requirements on both clear and finish.
+  1, 2, 4 and 8 MPI ranks x 5 angles. 59 invalid transfers rejected.
+  Largest density difference 1.1102230246251565e-16. B-to-D redistribution passed.
+  CUDA/HIP CPU-model density and Hamiltonian ownership tests passed with ASan/UBSan.
+  Density preparation passed 21 rounds on 4 MPI ranks and 14 rounds on 18 ranks.
+  Unified build tests 18/18. No duplicate backend C translation units.
+  NVIDIA global audit, 279 analysed with zero omissions, 310 file statics, no additions.
+  No HIP device or HIP compiler result inferred from these tests.
+
+29 December 2026 (JST), additional CUDA and host checks
+  Rebuilt pgo5 and pgi after moving the GPU memory requirements to the context.
+  Fe2 with ordered contributions and ordered OTF pairs passed all nine cases,
+  seven of them comparisons against D or C6. Native CUDA passed physical
+  tolerances in all seven comparisons but did not match the bitwise grid check.
+  Rebuilt pgo6 for matched overlap probes. pgj has all test flags disabled
+  and no experimental ordering, retention or history test labels in the binary.
+  Integral threading/cache test passed with the pch Intel CPU library.
+  144 grid, radial integral and VNA recovery cases passed.
+  tests/test_scf_v13.py passed 21/21 including corrupt/missing checkpoint and
+  complex operator cases. Re-reading all 109 primary sessions (712 trials)
+  into a separate directory reproduced 109/109 compressed files byte for byte.
+
+
+29 December 2026 (JST), final checks after the six live history runs
+  GCC Debug ASan/UBSan standalone io 35/35 and scf 32/32.
+  Intel core native-resource and mixing-history tests 24/24.
+  Python test_scf_regression 4/4, test_scf_v10 18/18, test_scf_v13 22/22
+  (including the live history sample checks), test_suite_output 45/45.
+  Verified the research plan digest and that all 23 archived patches apply
+  individually to 004c07e8d40c8b1544ea79653ba45ebf5211310a.
+  Validated the primary runs (109 starts and 712 records) and 25 references.
+  Reconstructed captured densities with one BLAS thread for both pairs of
+  retention runs. All 32 H/S files matched between the two serial OLP runs.
+  Compared C6 vs F with ordered assembly, ordered pairs and serial OLP.
+  Identical 16 checkpoint files, 2,985,984 grid components, 8 x 356 residual
+  records and 360 printed NC residuals and band energies. Both hit the limit.
+  All six live history checks converged and passed the physical tolerances.
+  Recomputed primary, NC and history reports from a separate copy of the
+  compact archive without the raw work directory. No differences.

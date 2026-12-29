@@ -15,6 +15,21 @@ OpenMXScfControl *openmx_core_scf_control(OpenMXCoreContext*);
 struct OpenMXAdaptiveScf;
 struct OpenMXAdaptiveScf *openmx_core_adaptive_scf(OpenMXCoreContext*);
 
+/* Input and grid owners publish these borrowed views once per calculation.
+   No address here may survive the release of the native resources. In
+   particular, the inter-stage checkpoint is owned by the caller of DFT. */
+struct OpenMXNCStage;
+typedef struct {
+  struct OpenMXNCStage *stage;
+  const double *up, *down, *theta, *phi;
+  char *const *names, *const *basis, *const *potentials;
+  double *const *positions;
+  const char *data_path;
+  double restart_theta, restart_phi, electrons, grid_volume;
+  int restart_spin, gpu, distributed, stage_compatible;
+} OpenMXNCInput;
+OpenMXNCInput *openmx_core_nc_input(OpenMXCoreContext*);
+
 /* Settings shared across the C, GPU and SCF mixing implementations.
    Only the active start is changed by restart acceleration and live
    keyword updates. The configured start is restored after the cycle. */

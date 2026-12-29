@@ -1,0 +1,10 @@
+assembly,mode,control,pre,nc,first_change,changed,pre_norms_equal,residuals_equal,band_equal,strict_error,within_ok,cpu_records,local_records,otf_records,pair_launches,vs_control_ok,vs_control_force,vs_control_stress,vs_control_site_occupation,vs_control_occupation_eigenvalue,vs_control_energy_per_atom,vs_control_potential,vs_control_electrons,vs_control_total_spin,vs_control_local_spin
+native,D,D,,22,,0,,True,True,,True,0,46,2,0,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+native,D-D,D,,22,1,6,,False,False,grid signatures changed,True,0,92,4,0,True,9.000000397718644e-12,,,,5.049116680311272e-11,1.8239992849444775e-11,0.0,1.529231271442452e-08,0.0
+native,C6,C6,16,18,,0,,True,True,,True,0,72,4,0,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+native,F,C6,16,18,0,8,False,False,False,pre-stage trajectory mismatch,True,0,72,4,0,True,0.0,,,,7.200640084192855e-11,1.7399970353437766e-12,0.0,0.0,0.0
+native,M,C6,16,18,0,8,False,False,False,pre-stage trajectory mismatch,True,0,72,4,0,True,0.0,,,,3.185078867318225e-10,2.0999868510784836e-13,0.0,0.0,0.0
+native,Ffast,C6,16,18,0,8,False,False,False,pre-stage trajectory mismatch,True,0,70,4,0,True,0.0,,,,3.650768576335395e-11,3.1999403127258574e-13,0.0,0.0,0.0
+native,Mfast,C6,16,18,0,8,False,False,False,pre-stage trajectory mismatch,True,0,70,4,0,True,0.0,,,,5.875051556358812e-10,4.0023540037736893e-14,0.0,0.0,0.0
+native,F-D,D,16,22,1,6,,False,False,grid signatures changed,True,0,114,6,0,True,3.3000000301819377e-11,,,,2.2450308279076125e-10,6.081998793483478e-11,0.0,4.000000337166972e-09,0.0
+native,M-D,D,16,22,1,6,,False,False,grid signatures changed,True,0,114,6,0,True,2.2999999474415667e-11,,,,1.6549961401324254e-10,4.164998901323713e-11,0.0,2.0000001840624317e-09,0.0

@@ -235,7 +235,7 @@
     X(GPU_WORKERS, "OPENMX_GPU_WORKERS", "int", "global", "auto", "Total_Energy_GPU.c,openmx_gpu_workers.c,openmx_gpu_workers.h", "") \
     X(GPU_WORKER_COPY, "OPENMX_GPU_WORKER_COPY", "flag", "global", "0", "openmx_gpu_views.cpp", "") \
     X(GPU_WORKER_OVERLAP, "OPENMX_GPU_WORKER_OVERLAP", "flag", "global", "auto", "openmx_gpu_workers.c", "") \
-    X(GRID_FP32, "OPENMX_GRID_FP32", "flag", "global", "0", "grid_precision.c", "default 0: Experimental: plain FP32 kernels while the previous step's NormRD is above OPENMX_GRID_FP32_UNTIL (1e-5), FP64 afterwards (OPENMX_GRID_FP32_RESTART...") \
+    X(GRID_FP32, "OPENMX_GRID_FP32", "flag", "global", "0", "DFT.c,grid_precision.c", "default 0: Experimental: plain FP32 kernels while the previous step's NormRD is above OPENMX_GRID_FP32_UNTIL (1e-5), FP64 afterwards (OPENMX_GRID_FP32_RESTART...") \
     X(GRID_FP32_RESTART, "OPENMX_GRID_FP32_RESTART", "flag", "global", "1", "grid_precision.c", "") \
     X(GRID_FP32_UNTIL, "OPENMX_GRID_FP32_UNTIL", "double", "global", "1e-5", "grid_precision.c", "") \
     X(GRID_PRECISION, "OPENMX_GRID_PRECISION", "string", "global", "df / fp64", "backends/hip/src/set_hamiltonian_hip.cu,grid_precision.c", "default df / fp64: The arithmetic of the grid-integral kernels (the dVH+Vxc+VNA matrix elements and the density): df = double-float, FP32 arithmetic with error-free t...") \

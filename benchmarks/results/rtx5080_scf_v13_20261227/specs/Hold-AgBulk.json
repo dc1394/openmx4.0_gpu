@@ -1,0 +1,48 @@
+{
+  "system": "AgBulk",
+  "sha256": "d31dd7dd6754be2be905fbe90a4c94446128e0371231a6d95b050eff8d225062",
+  "ranks": 4,
+  "small": true,
+  "seed": 1302508,
+  "rounds": [
+    "warm",
+    "t1",
+    "t2",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "FE": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 44
+      }
+    },
+    "Rule": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 44,
+        "scf.Adaptive.Screening.Rule": "on"
+      }
+    },
+    "Scoped": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 44,
+        "scf.Adaptive.Screening.Rule": "on",
+        "scf.Adaptive.Screening.Scope": "bulk-metal"
+      }
+    }
+  }
+}

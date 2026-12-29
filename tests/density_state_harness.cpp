@@ -112,6 +112,7 @@ int main(){
     auto c=calculation();auto *s=Set_Density_Grid_GPU_Bind_Resources(c.get());
     assert(s->last_path==-1 && s->last_cpu==-1 && s->last_workspace==-1 && s->last_failed==-1);
     assert(s->hamiltonian_state==Set_Hamiltonian_GPU_Bind_Resources(c.get()));
+    assert(s->phase_needs==openmx_core_gpu_phase_needs(c.get()));
     Set_Density_Grid_GPU_EndCycle(s);Set_Density_Grid_GPU_Invalidate(s);
     openmx_core_native_resources_clear(c.get());
   }

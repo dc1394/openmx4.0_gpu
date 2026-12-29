@@ -6,6 +6,16 @@ extern "C" {
 #endif
 
 typedef struct OpenMXNativeResources OpenMXNativeResources;
+/* Complete per-device budgets published by the MPI thread in bytes. A zero
+   entry means that this phase has not requested space in this calculation.
+   Geometry invalidation may retain these hints, native clear/finish may not. */
+typedef struct OpenMXGpuPhaseNeeds {
+    size_t band_col, band_noncol_ev, band_noncol_vec, band_noncol_dm, density_grid;
+} OpenMXGpuPhaseNeeds;
+OpenMXGpuPhaseNeeds *openmx_core_gpu_phase_needs(OpenMXCoreContext*);
+size_t openmx_gpu_band_need_max(const OpenMXGpuPhaseNeeds*);
+size_t openmx_gpu_phase_need_max(const OpenMXGpuPhaseNeeds*);
+
 typedef int (*OpenMXNativeResourceRelease)(void *value, int device);
 typedef void (*OpenMXNativeResourceReset)(void);
 typedef void (*OpenMXNativeStateReset)(OpenMXNativeResources *owner, void *state);

@@ -21,6 +21,10 @@
 #include "openmx_native_resources.h"
 #include "openmx_mgpu_runtime.h"
 #include "openmx_gpu_transform.h"
+#ifdef OPENMX_TEST_SCF_OPERATOR
+#define SCF_TEST_ORDERED_IMPLEMENTATION
+#include "scf_ordered_assembly.h"
+#endif
 #include "openmx_gpu_dm_collective.h"
 #include "openmx_gpu_workers.h"
 #include "tran_variables.h"
@@ -148,6 +152,7 @@ typedef struct
     double   *lam;         /* n eigenvalue estimates */
     int       valid;       /* basis and lam hold the latest refined solve */
     int       refined;     /* pass 1 of this step refined the k-point */
+    OpenMXScfBasisHistory history;
 } BandColKRefineSlot;
 
 typedef struct
@@ -206,6 +211,9 @@ typedef struct
 
 typedef struct
 {
+#ifdef OPENMX_TEST_SCF_OPERATOR
+    int                    ordered;
+#endif
     int                    valid;
     int                    n;
     int                    na_rows;
@@ -259,6 +267,7 @@ typedef struct
     double   *lam;         /* n eigenvalue estimates */
     int       valid;       /* basis and lam hold the latest refined solve */
     int       refined;     /* pass 1 of this step refined the k-point */
+    OpenMXScfBasisHistory history;
 } BandColKRefineSlot;
 
 typedef struct
@@ -272,6 +281,7 @@ typedef struct
 #endif /* OPENMX_GPU_HIP */
 
 struct OpenMXBandColState {
+  OpenMXGpuPhaseNeeds *phase_needs;
   OpenMXMemoryLog *memory_log;
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
   OpenMXBandEnergies *energies; /* borrowed from this calculation */
@@ -306,6 +316,11 @@ struct OpenMXBandColState {
   EigenRefineProblem refine_pb;
   EigenRefineDevice refine_dev;
   EigenRefineState refine_state;
+  OpenMXScfBasisHistory resident_history;
+  int basis_owner, basis_kpoints;
+#ifdef OPENMX_TEST_SCF_OPERATOR
+  int test_kpoint, test_spin, test_pass;
+#endif
   BandColRefineState refine;
   EigenRefineState kref_state;
   size_t kref_used;
@@ -399,6 +414,7 @@ OpenMXBandColState *Band_DFT_Col_Bind_Resources(OpenMXCoreContext *core)
   }
   BandColState *state = (BandColState *)metadata;
   if (!state->initialized) {
+    state->phase_needs = openmx_core_gpu_phase_needs(core);
     state->resources = owner;
     state->memory_log = openmx_core_memory_log(core);
     state->scf_control = openmx_core_scf_control(core);
@@ -550,6 +566,7 @@ static void BandCol_RefineDropBasis(BandColState *state)
     state->refine_x = NULL;
     state->refine_x_n = 0;
     state->refine_state.basis_valid = 0;
+    memset(&state->resident_history,0,sizeof state->resident_history);
     state->kref_state.basis_valid = 0;
 }
 
@@ -1068,7 +1085,7 @@ static int BandCol_NativeGpuDenseFits(BandColState *state, int n, int owns_dense
     if (per_rank!=SIZE_MAX && reserve<=SIZE_MAX-fixed_all &&
         (size_t)turns<=(SIZE_MAX-reserve-fixed_all)/per_rank){
         required=per_rank*(size_t)turns+reserve+fixed_all;
-        OpenMX_GpuPhaseNeed_Register("band_col",required);
+        state->phase_needs->band_col=required;
         has_budget=1;
     }
     /* A completed DM/density phase may still own hundreds of MiB. Reclaim
@@ -1393,6 +1410,10 @@ static void BandCol_ConstructCache_Ensure(BandColState *state, int *order_GA, in
            kernel, so it lives in device memory only; the host copy above is
            a build scratch and is released right here */
         size_t dense_bytes = sizeof(BandColConstructEntry) * (size_t)dense_count;
+#ifdef OPENMX_TEST_SCF_OPERATOR
+        _Static_assert(sizeof(*dense_host)==7*sizeof(int),"unexpected dense entry layout");
+        cache->ordered=scf_test_order_entries(dense_host,dense_count,7);
+#endif
 
         OpenMXGpuWait(OpenMX_Resource_GpuMalloc(state->resources,(void **)&cache->dense_entries_dev,dense_bytes));
         OpenMXGpuWait(OpenMXGpuMemcpy(cache->dense_entries_dev, dense_host, dense_bytes, OPENMX_GPU_COPY_HOST_TO_DEVICE));
@@ -2960,6 +2981,7 @@ static void BandCol_RefineBeginStep(BandColState *state, int SCF_iter, int possi
     if (SCF_iter == 1) {
         st->final_stage = 0;
         st->cycle_refined = 0;
+        memset(&state->resident_history,0,sizeof state->resident_history);
         state->refine_state.basis_valid = 0;   /* a new cycle may come with a new geometry */
         BandCol_KRefReset(state);
     }
@@ -3239,6 +3261,7 @@ static void BandCol_KRefSlotFree(BandColState *state, BandColKRefineSlot *slot, 
     openmx_core_native_free(state->resources,slot->lam);
     slot->basis = NULL;
     slot->lam = NULL;
+    memset(&slot->history,0,sizeof slot->history);
     slot->valid = 0;
 }
 
@@ -3304,8 +3327,22 @@ static int BandCol_FinishRefinement(BandColState *state, EigenRefineState *ks,
         sample=trial;
         sampled=BandCol_SampleOne(state,ks,dev,pb,f0,&sample,&sample_report);
     }
+#ifdef OPENMX_TEST_SCF_OPERATOR
+    FILE *matrix=scf_test_begin_refinement(state,pb,f0);
+#endif
     const double actual=trace ? MPI_Wtime() : 0;
     int ok=openmx_eigen_refine_finish(ks,dev,pb,f0,rep);
+#ifdef OPENMX_TEST_SCF_OPERATOR
+    if (matrix) scf_test_end_refinement(matrix,pb,rep,ok);
+#endif
+    if (trace) {
+        const int resident=ks==&state->refine_state;
+        printf("<basis_finish> step=%d owner=%d resident=%d pass=%d warm=%d n=%d columns=%d "
+               "products=%d corrections=%d ok=%d max_r=%.17g max_s=%.17g finish_s=%.9g\n",
+               state->refine.scf_iter,state->basis_owner,resident,resident || !weight ? 1 : 2,
+               pb->warm,pb->n,rep->columns,rep->products,rep->corrections,ok,
+               rep->max_r,rep->max_s,MPI_Wtime()-actual);
+    }
     if (ok!=1) BandCol_RefineFallback(state,0);
     else if (trace || (a && a->step && (a->experiment.profile || a->experiment.count_products))) {
         ++a->refine_counts[rep->products==5 ? OPENMX_SCF_REFINE_FIVE :
@@ -3359,6 +3396,8 @@ static void BandCol_MissingSecondPass(BandColState *state)
     }
 }
 
+#include "openmx_band_basis_policy.h"
+
 /* Forward transform done by the caller. On failure d_H still holds
    the Hermitian matrix. On success keep the basis for a possible restart. */
 static int BandCol_KDenseRefinedSolve(BandColState *state, int n, int maxn, double *ko, BandColKRefineSlot *slot, int warm_allowed,
@@ -3391,9 +3430,15 @@ static int BandCol_KDenseRefinedSolve(BandColState *state, int n, int maxn, doub
     pb.defaulted = st->defaulted;
     pb.occupation = BandCol_RefineFermi;
     pb.occupation_ctx = &state->refine_occ;
+    const int slot_number=(int)(slot-state->kref);
+    const int nk=state->basis_kpoints>0 ? state->basis_kpoints : 1;
+    BandColBasisAttempt attempt=BandCol_BasisBegin(state,&pb,&slot->history,
+        slot_number%nk,slot_number/nk,weight==0.0 ? 1 : 2,1);
     if (pb.warm) {
+        const double start=attempt.trace ? MPI_Wtime() : 0;
         OpenMXGpuWait(OpenMXGpuMemcpy(state->refine_x, slot->basis, sizeof(dcomplex) * nn, OPENMX_GPU_COPY_HOST_TO_DEVICE));
         OpenMXGpuWait(OpenMXGpuMemcpy(ks->lam, slot->lam, sizeof(double) * (size_t)n, OPENMX_GPU_COPY_HOST_TO_DEVICE));
+        if (attempt.trace) attempt.upload=MPI_Wtime()-start;
         ks->basis_valid = 1;
         ks->basis_n = n;
     }
@@ -3402,13 +3447,7 @@ static int BandCol_KDenseRefinedSolve(BandColState *state, int n, int maxn, doub
     }
     e0 = (double *)BandCol_MallocArray(state, (size_t)n, sizeof(double), "refinement eigenvalues");
     f0 = (double *)BandCol_MallocArray(state, (size_t)n, sizeof(double), "refinement occupations");
-    rc = openmx_eigen_refine_prepare(ks, dev, &pb, e0, &rep);
-    if (rc < 0) {
-        BandCol_RefineFallback(state,1);
-        pb.warm = 0;
-        ks->basis_valid = 0;
-        rc = openmx_eigen_refine_prepare(ks, dev, &pb, e0, &rep);
-    }
+    rc = BandCol_BasisPrepare(state,&attempt,ks,dev,&pb,e0,&rep);
     if (rc == 1) {
         state->refine_occ.mu = mu;
         for (int i = 0; i < n; i++) f0[i] = BandCol_RefineFermi(e0[i], i + 1, &state->refine_occ);
@@ -3428,8 +3467,13 @@ static int BandCol_KDenseRefinedSolve(BandColState *state, int n, int maxn, doub
     }
     OpenMXGpuWait(OpenMXGpuMemcpy(ko + 1, ctx->d_W, sizeof(double) * (size_t)maxn, OPENMX_GPU_COPY_DEVICE_TO_HOST));
     if (keep && BandCol_KRefSlotAllocate(state, slot, n)) {
+        const double start=attempt.trace ? MPI_Wtime() : 0;
         OpenMXGpuWait(OpenMXGpuMemcpy(slot->basis, state->refine_x, sizeof(dcomplex) * nn, OPENMX_GPU_COPY_DEVICE_TO_HOST));
         OpenMXGpuWait(OpenMXGpuMemcpy(slot->lam, ks->lam, sizeof(double) * (size_t)n, OPENMX_GPU_COPY_DEVICE_TO_HOST));
+        if (attempt.trace)
+            printf("<basis_save> step=%d owner=%d k=%d spin=%d pass=%d bytes=%zu download_s=%.9g\n",
+                   attempt.step,attempt.owner,attempt.kpoint,attempt.spin,attempt.pass,
+                   sizeof(dcomplex)*nn+sizeof(double)*(size_t)n,MPI_Wtime()-start);
         slot->valid = 1;
     }
     else {
@@ -3557,7 +3601,7 @@ static dcomplex *BandCol_KDenseRefinedPass2(BandColState *state, int n, int maxn
    it once the chemical potential is known), or, when the refinement is not
    possible, the device eigenvectors of an FP64 solve done instead. */
 #endif /* OPENMX_GPU_HIP */
-static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, const dcomplex *H_in, double *ko)
+static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, const dcomplex *H_in, double *ko, int kpoint, int spin)
 {
     BandColGpuSolverCtx *ctx = &state->gpusolver_ctx;
     BandColRefineState  *st = &state->refine;
@@ -3650,17 +3694,13 @@ static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, 
         pb->defaulted = st->defaulted;
         pb->occupation = BandCol_RefineFermi;
         pb->occupation_ctx = &state->refine_occ;
+        BandColBasisAttempt attempt=BandCol_BasisBegin(state,pb,&state->resident_history,kpoint,spin,1,0);
         if (3 <= level_stdout) {
             printf("<Band_DFT_Col> this rank's k-point: %s, %d refinement steps (OPENMX_EIGEN_REFINE)\n",
                    pb->warm ? "warm start from the previous vectors" : "FP32 eigensolver", pb->iterations);
             fflush(stdout);
         }
-        rc = openmx_eigen_refine_prepare(&state->refine_state, dev, pb, state->refine_e0, &rep);
-        if (rc < 0) {
-            BandCol_RefineFallback(state,1);
-            pb->warm = 0;
-            rc = openmx_eigen_refine_prepare(&state->refine_state, dev, pb, state->refine_e0, &rep);
-        }
+        rc = BandCol_BasisPrepare(state,&attempt,&state->refine_state,dev,pb,state->refine_e0,&rep);
         if (rc != 1 && st->persistent < rep.persistent) st->persistent = rep.persistent;
     }
     if (rc == 1) {
@@ -4033,6 +4073,24 @@ static void BandCol_DenseCollectExactExchange(BandColState *state, int n, int st
     Exact_Exchange_Collect_K(state->exact_exchange, spin, k1,k2,k3,weight_sum, n,states,stride,
                              evec, occupation);
 #else
+#ifdef OPENMX_TEST_SCF_OPERATOR
+    if (cache->ordered) {
+#pragma acc data copyin(phase_r[0:phase_count],phase_i[0:phase_count],H1[0:h_count])
+        {
+            scf_test_ordered_scatter(n,count,7,0,(const int*)entries,acc_deviceptr((void*)H1),
+                                     acc_deviceptr(phase_r),acc_deviceptr(phase_i),d_H);
+            if (need_s) {
+#pragma acc data copyin(S1[0:h_count])
+                {
+                    scf_test_ordered_scatter(n,count,7,0,(const int*)entries,acc_deviceptr((void*)S1),
+                                             acc_deviceptr(phase_r),acc_deviceptr(phase_i),d_S);
+                }
+            }
+        }
+        state->last_construct_on_device=1;
+        return;
+    }
+#endif
     OpenMXGpuWorkers construct_workers;
     openmx_gpu_workers_scope(&construct_workers,(size_t)n);
     if (construct_workers.count>1) {
@@ -5018,6 +5076,8 @@ static double Band_DFT_Col_owned(BandColState *state, int SCF_iter, int knum_i, 
             refine_fits = BandCol_RefineFits(state, refine_base, n, MaxN, turns,
                                              (all_knum == 1) ? owns_global_dense_rank : owns_dense_k_rank);
         }
+        state->basis_owner=myid0;
+        state->basis_kpoints=T_knum;
         BandCol_RefineBeginStep(state, SCF_iter, refine_fits && all_knum == 1 && total_turns <= turn_group,
                                 refine_fits && all_knum != 1, refine_fits && all_knum == 1 && turn_group < total_turns);
         if (state->refine.kdense || state->refine.staged) BandCol_KRefEnsure(state, total_turns, n);
@@ -5357,6 +5417,8 @@ diagonalize1:
        spin's pending/slot state; keep both spins on the FP64 path. */
     const int refine_possible = use_gpusolver_dense && !(SpinP_switch == 1 && numprocs0 == 1) &&
                                 openmx_eigen_refine_size_ok(n);
+    state->basis_owner=myid0;
+    state->basis_kpoints=T_knum;
     BandCol_RefineBeginStep(state, SCF_iter,
                             refine_possible &&
                             all_knum == 1 && ParDM_flag == 0 &&
@@ -5746,7 +5808,7 @@ diagonalize1:
                             evec_device = NULL;
                             if (!staged_pass1) {
                                 if (state->refine.last_refined) {
-                                    evec_device = BandCol_RefinedFirstHalf(state, n, MaxN, construct_on_device ? NULL : Hs, ko);
+                                    evec_device = BandCol_RefinedFirstHalf(state, n, MaxN, construct_on_device ? NULL : Hs, ko, kloop, spin);
                                 } else if (construct_on_device) {
                                     evec_device = BandCol_GpuSolver_SolveHamiltonianDeviceInput(state, n, MaxN, ko);
                                 } else {
@@ -5788,7 +5850,7 @@ diagonalize1:
                                warm start) now, the refinement once the chemical
                                potential of all k-points is known; NULL while
                                the solve is pending */
-                            evec_device = BandCol_RefinedFirstHalf(state, n, MaxN, construct_on_device ? NULL : Hs, ko);
+                            evec_device = BandCol_RefinedFirstHalf(state, n, MaxN, construct_on_device ? NULL : Hs, ko, kloop, spin);
                         } else if (construct_on_device) {
                             evec_device = BandCol_GpuSolver_SolveHamiltonianDeviceInput(state, n, MaxN, ko);
                         } else {

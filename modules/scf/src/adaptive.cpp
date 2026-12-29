@@ -130,13 +130,14 @@ void mode_sums(const OpenMXAdaptiveScf& a, const OpenMXScfResponseGrid& h,
     // The additional screen acts on the correction, not the extrapolant.
     // Evaluate 1-P directly to retain small changes in weakly screened cells.
     const double d2=std::norm(rbar)/(h.precondition ? w*w : 1.0);
-    const double fraction=screening_squared/(g2+screening_squared);
+    const double fraction=std::min(screening_squared/(g2+screening_squared),
+                                   1-a.experiment.screening.floor);
     report[OPENMX_DIRECTION_R2]+=d2;
     report[OPENMX_SUPPRESSED_R2]+=d2*fraction*fraction;
   }
   const auto u = scale * (rk - response * (xbar - xk));
   const double divisor = h.precondition ? w :
-      (mode==0 ? openmx_scf_charge_divisor(g2,screening_squared) : 1.0);
+      (mode==0 ? openmx_scf_bounded_divisor(g2,screening_squared,a.experiment.screening.floor) : 1.0);
   const auto v = (scale * response / divisor) * rbar;
   t[OPENMX_R2] += std::norm(scale * rk);
   t[OPENMX_U2] += std::norm(u);
@@ -166,6 +167,7 @@ extern "C" void openmx_scf_adaptive_begin(OpenMXAdaptiveScf* a, int method, int 
   const auto experiment = a->experiment;
   *a = {};
   a->experiment = experiment;
+  a->prior_r2 = -1;
   a->verbose = verbose;
   a->kernel = kernel;
   a->release_ratio = release_ratio;
@@ -283,7 +285,19 @@ extern "C" int openmx_scf_screening_valid(const OpenMXScfScreeningOptions* p)
   return p && p->scale>0 && p->fixed>=0 && p->cap>=0 && p->electrons>=0 &&
       std::isfinite(p->scale) && std::isfinite(p->fixed) && std::isfinite(p->cap) &&
       std::isfinite(p->electrons) && !(p->free_electron && p->fixed>0) &&
-      (!p->electrons || p->free_electron || p->rule);
+      (!p->electrons || p->free_electron || p->rule) &&
+      p->floor>=0 && p->floor<=1 && (!p->floor || p->free_electron) &&
+      (p->scope==OPENMX_SCOPE_LEGACY ||
+       (p->scope>=OPENMX_SCOPE_BULK_METAL && p->scope<=OPENMX_SCOPE_UNKNOWN &&
+        p->rule && p->free_electron));
+}
+
+extern "C" int openmx_scf_scope_permits(const OpenMXScfScreeningOptions* p, int spin)
+{
+  // The domain is an explicit declaration, never inferred from the SCF gap.
+  return p && (p->scope==OPENMX_SCOPE_LEGACY ||
+    (p->scope==OPENMX_SCOPE_BULK_METAL && !spin && p->rule && p->free_electron &&
+     p->electrons>0 && std::isfinite(p->electrons)));
 }
 
 extern "C" double openmx_scf_free_k2(double electrons, double volume)
@@ -432,6 +446,13 @@ OpenMXScfPrediction openmx::scf::predict(OpenMXAdaptiveScf* a, int history, int 
     p.candidate_m = std::clamp(m[OPENMX_UV]/m[OPENMX_V2],0.05,
         a->experiment.spin_mix==OPENMX_SPIN_EXTENDED ? 1.6 : 1.0);
   if (!split) p.candidate_m=p.candidate;
+  // Fixed controls replace only the proposed widths. Keep release, noise,
+  // prediction, coefficient and component safeguards on the actual proposal.
+  if (split && a->experiment.fixed_width[0]>0 && a->experiment.fixed_width[1]>0) {
+    p.candidate=std::clamp(a->experiment.fixed_width[0],0.05,1.0);
+    p.candidate_m=std::clamp(a->experiment.fixed_width[1],0.05,
+                             a->experiment.spin_mix==OPENMX_SPIN_EXTENDED ? 1.6 : 1.0);
+  }
   p.trial=p.candidate;
   p.trial_m=p.candidate_m;
   p.trial_prediction=q(p.trial,p.trial_m);

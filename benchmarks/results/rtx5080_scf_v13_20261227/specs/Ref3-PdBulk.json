@@ -1,0 +1,23 @@
+{
+  "system": "PdBulk",
+  "sha256": "fa6f0add3aa802447465b2f7dff6c9d273d693922dde6d646ce26f01861a07bf",
+  "ranks": 4,
+  "small": true,
+  "seed": 1302910,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-13",
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 40
+      },
+      "fp64": true
+    }
+  }
+}

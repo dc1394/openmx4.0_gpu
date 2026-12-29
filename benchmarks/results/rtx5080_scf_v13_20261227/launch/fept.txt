@@ -1,0 +1,12 @@
+2026-12-27 22:30 JST. FePt(17^3, 200 Ry, 300 K), functional validation only.
+Use 8 Intel MPI ranks x 1 thread, ELPA2, MKL single threaded. Separate physical cores 0..7.
+No GPU. Check D, C6 first without SOC then with SOC. Not a speed comparison.
+Seed 1304117. Start from a fresh directory on every launch, using the nc_b build.
+Pre-stage NS 1e-6, NC 1e-10, 200 steps. Record read evidence and first 3 density norms.
+OpenMX 4.0 work/FePt.dat geometry is cross-checked against work/FePt-NC-SCF.dat.
+850155dc5971e018ae27869ac074e48df904c782113f202b112ef82a6316f18d  bin/nc_b/openmx
+79d939d784c2f496a918c3dba46a378c2f792406329ccd6b95a9a4e3b851c71f  bin/nc_b/lib/libopenmx_core.so
+ac9a077f9735c0f89eca236df585709e3652152a26e808a8dc66fccc6e78a07a  bin/nc_b/lib/libopenmx_host_simd.so
+1cd65dc29302737c7cdf3aeade49ca925e1fe9a07e57286650dcac8eab6be0d3  tools/nc_scf_v13.py
+d6f973010abdb7029d855ae1babf8fefaf6cdd07bfad73794584c7fef7129c29  work/FePt.dat
+88ef4f6e95f8399d9f201b206500a3478c7b7329821fbd1d38832a46684aef7e  work/FePt-NC-SCF.dat

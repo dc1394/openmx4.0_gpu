@@ -15,6 +15,11 @@ extern "C" OpenMXAdaptiveScf* openmx_core_adaptive_scf(OpenMXCoreContext* contex
   return context ? &context->adaptive_scf : nullptr;
 }
 
+extern "C" OpenMXNCInput* openmx_core_nc_input(OpenMXCoreContext* context)
+{
+  return context ? &context->nc_input : nullptr;
+}
+
 extern "C" OpenMXScfControl* openmx_core_scf_control(OpenMXCoreContext* context)
 {
   return context ? &context->scf_control : nullptr;
@@ -141,6 +146,10 @@ extern "C" OpenMXDFTGrid* openmx_core_prepare_dft_grid(OpenMXCoreContext* contex
     auto data=std::make_unique<double[]>(scratch_rows*n+2*layout.plane);
     double* base=data.get();
     context->density_gram={};
+#ifdef OPENMX_TEST_SCF_HISTORY
+    if (slots && (spin_mode==0 || spin_mode==1))
+      context->density_gram.trial=openmx::test::DifferenceTrial::create(layout.depth,layout.spins,layout.width);
+#endif
     context->dft_grid={base,base+n,slots ? base+2*n : nullptr,slots ? base+3*n : nullptr,
                        layout.view(base+scratch_rows*n,context->density_gram),!context->dft_grid_used};
     context->dft_grid_storage=std::move(data);
@@ -194,6 +203,15 @@ extern "C" int openmx_core_reciprocal_gram(const OpenMXReciprocalHistory* histor
   }
   try {
     const auto count=slots*re.spins*re.points;
+#ifdef OPENMX_TEST_SCF_HISTORY
+    auto* trial=history->gram->trial.get();
+    if (trial) {
+      trial->prepare(*history,iteration,active);
+      // Changed past rows require a fresh Gram product. The control uses
+      // this same route so a cache difference cannot change the comparison.
+      fast=0;
+    }
+#endif
     const openmx::scf::ResidualColumns columns{slots,re.spins,re.points,
         {re.residuals,count},{im.residuals,count}};
     history->gram->matrix.compute(columns,iteration,active,fast!=0,{matrix,slots*slots},
@@ -204,6 +222,9 @@ extern "C" int openmx_core_reciprocal_gram(const OpenMXReciprocalHistory* histor
           if(!ops->sum(ops->context,local,reduced,length))
             throw std::runtime_error("reciprocal Gram reduction failed");
         });
+#ifdef OPENMX_TEST_SCF_HISTORY
+    if (trial) trial->record(matrix,slots);
+#endif
     if(error && capacity)*error='\0';
     return 1;
   } catch(const std::exception& e) {

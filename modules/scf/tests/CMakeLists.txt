@@ -11,6 +11,11 @@ set_target_properties(openmx_scf_c_tests PROPERTIES LINKER_LANGUAGE CXX)
 add_test(NAME scf-c-api COMMAND openmx_scf_c_tests)
 set_tests_properties(scf-c-api PROPERTIES LABELS "unit;scf" TIMEOUT 30)
 
+add_executable(openmx_scf_policy_tests test_scf_policy.cpp)
+target_link_libraries(openmx_scf_policy_tests PRIVATE OpenMX::scf)
+add_test(NAME scf-grid-basis-policy COMMAND openmx_scf_policy_tests)
+set_tests_properties(scf-grid-basis-policy PROPERTIES LABELS "unit;scf" TIMEOUT 30)
+
 # The library has no LAPACK link dependency. CI also checks a real LP64 service.
 option(OPENMX_SCF_TEST_LAPACK "Test the DSYGV adapter with an LP64 LAPACK library" OFF)
 if(OPENMX_SCF_TEST_LAPACK)
@@ -35,6 +40,16 @@ add_test(NAME scf-package-consumer COMMAND "${CMAKE_COMMAND}"
   "-DCXX=${CMAKE_CXX_COMPILER}" "-DCC=${CMAKE_C_COMPILER}"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/package_consumer.cmake")
 set_tests_properties(scf-package-consumer PROPERTIES LABELS "integration;scf" TIMEOUT 600)
+
+add_executable(openmx_scf_nc_prediction_tests test_nc_prediction.cpp)
+target_link_libraries(openmx_scf_nc_prediction_tests PRIVATE OpenMX::scf)
+add_test(NAME scf-nc-prediction COMMAND openmx_scf_nc_prediction_tests)
+set_tests_properties(scf-nc-prediction PROPERTIES LABELS "unit;scf" TIMEOUT 30)
+
+add_executable(openmx_scf_difference_tests test_difference_history.cpp)
+target_link_libraries(openmx_scf_difference_tests PRIVATE OpenMX::scf)
+add_test(NAME scf-difference-history COMMAND openmx_scf_difference_tests)
+set_tests_properties(scf-difference-history PROPERTIES LABELS "unit;scf" TIMEOUT 30)
 
 add_executable(openmx_scf_charge_tests test_charge.cpp)
 target_link_libraries(openmx_scf_charge_tests PRIVATE OpenMX::scf)

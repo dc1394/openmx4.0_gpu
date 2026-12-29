@@ -1,0 +1,104 @@
+{
+  "metals": [
+    {
+      "n": 10,
+      "fewer": 7,
+      "more": 1,
+      "tied": 2,
+      "missing": 0,
+      "p": 0.0703125,
+      "label": "FE",
+      "selected": 10,
+      "discriminates": false,
+      "upper_threshold": 5,
+      "valid": false,
+      "pass_A": false,
+      "comparable": true,
+      "pass_N6": false,
+      "four_products": [
+        "AgBulk",
+        "CaBulk",
+        "MoBulk",
+        "PdBulk",
+        "WBulk"
+      ]
+    },
+    {
+      "n": 10,
+      "fewer": 4,
+      "more": 0,
+      "tied": 6,
+      "missing": 0,
+      "p": 0.125,
+      "label": "Rule",
+      "selected": 4,
+      "discriminates": true,
+      "upper_threshold": 5,
+      "valid": false,
+      "pass_A": false,
+      "comparable": true,
+      "pass_N6": false,
+      "four_products": [
+        "AgBulk",
+        "CaBulk",
+        "MoBulk",
+        "PdBulk",
+        "WBulk"
+      ]
+    },
+    {
+      "n": 10,
+      "fewer": 4,
+      "more": 0,
+      "tied": 6,
+      "missing": 0,
+      "p": 0.125,
+      "label": "Scoped",
+      "selected": 4,
+      "discriminates": true,
+      "upper_threshold": 5,
+      "valid": false,
+      "pass_A": false,
+      "comparable": true,
+      "pass_N6": false,
+      "four_products": [
+        "AgBulk",
+        "CaBulk",
+        "MoBulk",
+        "PdBulk",
+        "WBulk"
+      ]
+    }
+  ],
+  "limits": [
+    {
+      "label": "Rule",
+      "at_risk": [
+        "AgFilm",
+        "CuFilm"
+      ],
+      "saved": [],
+      "missed": [],
+      "complete": false,
+      "comparable": true,
+      "protected_N6": false,
+      "protected": null
+    },
+    {
+      "label": "Scoped",
+      "at_risk": [
+        "AgFilm",
+        "CuFilm"
+      ],
+      "saved": [
+        "AgFilm",
+        "CuFilm"
+      ],
+      "missed": [],
+      "complete": false,
+      "comparable": true,
+      "protected_N6": true,
+      "protected": null
+    }
+  ]
+}

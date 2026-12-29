@@ -1,0 +1,40 @@
+Widths-D a88528aaca127413a30fa44bfad28fea640730ac27a3111bd9556d731c9aaa1e diag/0/Fixed80 diag/1/NS diag/2/A1 diag/3/K2RS diag/4/K0S diag/5/K2S diag/6/A2 diag/7/K1S diag/8/Fixed40 diag/9/Fixed20
+Widths-1 afe7802559134a773678518cf1c869d7bedd846d5d4ae95459af5a079568ac5f warm/0/K1S warm/1/A2 warm/2/Fixed20 warm/3/K0S warm/4/K2RS warm/5/NS warm/6/K2S warm/7/Fixed80 warm/8/Fixed40 t1/0/K1S t1/1/K2RS t1/2/K2S t1/3/Fixed80 t1/4/A2 t1/5/Fixed20 t1/6/K0S t1/7/NS t1/8/Fixed40
+Floor-Al24slabV10 5138291a09068476ca413292cf8811446ee9b0e43efaef0a9104db1e5c859cd4 warm/0/L15 warm/1/L05 warm/2/FE warm/3/A t1/0/L05 t1/1/A t1/2/L15 t1/3/FE diag/0/L05 diag/1/FE diag/2/A diag/3/L15
+Ref1-Al24slabV10 2a9d236652aba54b7669d27b84fcceae9513784b7b317bd14ab3274dc7af4f35 ref/0/Ordinary ref/1/Strict
+Floor-Al24slabV15 1e4d8e85cb5f0912a934de133039cadb370cd5cac18b54c86605701763a881bf warm/0/A warm/1/L15 warm/2/FE warm/3/L05 t1/0/FE t1/1/L05 t1/2/A t1/3/L15 diag/0/L15 diag/1/A diag/2/L05 diag/3/FE
+Floor-Al24slabV25 602837e0336aea0f57009afeb45168687428d3f1cff6b2cac3d74ef6df23c70c warm/0/L15 warm/1/L05 warm/2/FE warm/3/A t1/0/L15 t1/1/FE t1/2/A t1/3/L05 diag/0/A diag/1/L15 diag/2/FE diag/3/L05
+Ref1-Al24slabV25 c4dd958dce771ab3b341939060e40ccf6c486f35b56ea2da1fdd29200283da45 ref/0/Strict ref/1/Ordinary
+Floor-Al64k2T600 c04a29c6c8d961147aa456dee4b8f642639ab110c915eba712f49eb7c27d65f4 warm/0/FE warm/1/L15 warm/2/A warm/3/L05 t1/0/FE t1/1/A t1/2/L15 t1/3/L05 diag/0/FE diag/1/L05 diag/2/A diag/3/L15
+Hold-LiBulk f5f19ffc86023f12fe6191d8b2e6e35dcd5374777747eb92288482d33982e11d warm/0/FE warm/1/Rule warm/2/Scoped warm/3/A t1/0/Rule t1/1/FE t1/2/A t1/3/Scoped t2/0/Scoped t2/1/FE t2/2/Rule t2/3/A diag/0/Rule diag/1/Scoped diag/2/FE diag/3/A
+Ref1-LiBulk 6796ee5a800d06ff142079449ef8d81c54e16ec994f1bda66e8c1088a4954154 ref/0/Ordinary ref/1/Strict
+Hold-KBulk a7a0dfec9b75b1ed80bd7bea53756c0cfdbf938deb9b0685393cbcd3c38de989 warm/0/A warm/1/Scoped warm/2/FE warm/3/Rule t1/0/A t1/1/FE t1/2/Scoped t1/3/Rule t2/0/Rule t2/1/Scoped t2/2/A t2/3/FE diag/0/A diag/1/FE diag/2/Rule diag/3/Scoped
+Ref1-KBulk 241b6534586cb96930cf59af626ae34b6fa70d0777b867290a915f799e968e3f ref/0/Strict ref/1/Ordinary
+Hold-CaBulk 96f35f1f9f04451e34f28652c376a3cb8893b476123996b978083f10fa0df61c warm/0/Scoped warm/1/FE warm/2/A warm/3/Rule t1/0/Scoped t1/1/FE t1/2/Rule t1/3/A t2/0/Rule t2/1/FE t2/2/Scoped t2/3/A diag/0/FE diag/1/A diag/2/Scoped diag/3/Rule
+Ref1-CaBulk 94ccd8189009586fd2d0f0e9ca08ba390f9c2a8448a501df0981bd02655198b6 ref/0/Strict ref/1/Ordinary
+Hold-SrBulk 3179388f51bab8c72a72a1bf64ee65a9f999137b50ab2651ea878d30b2efff28 warm/0/FE warm/1/A warm/2/Scoped warm/3/Rule t1/0/A t1/1/Rule t1/2/FE t1/3/Scoped t2/0/FE t2/1/Rule t2/2/A t2/3/Scoped diag/0/Scoped diag/1/A diag/2/FE diag/3/Rule
+Ref1-SrBulk a354007418b16f2229f68d874294cfd9eff8048a2864ad2cde3dc83b81ef3b3f ref/0/Ordinary ref/1/Strict
+Hold-AgBulk 8ef04f81a229bbca4a382d3f2fa507850f2a95c9d9dc43e7e8008d8b1ebc9379 warm/0/FE warm/1/A warm/2/Rule warm/3/Scoped t1/0/Scoped t1/1/A t1/2/Rule t1/3/FE t2/0/FE t2/1/Scoped t2/2/A t2/3/Rule diag/0/FE diag/1/Rule diag/2/Scoped diag/3/A
+Ref1-AgBulk 33dfa00dcf9ca743941dc268f232dd090e2214a372c3f6887758a58be64121be ref/0/Strict ref/1/Ordinary
+Hold-AuBulk 660a5ae6bc2f3b58aa03583cf0d548a13eb6ac60865f0a87cd4324e1c3312792 warm/0/Rule warm/1/FE warm/2/Scoped warm/3/A t1/0/FE t1/1/Scoped t1/2/Rule t1/3/A t2/0/Scoped t2/1/FE t2/2/Rule t2/3/A diag/0/Rule diag/1/FE diag/2/A diag/3/Scoped
+Ref1-AuBulk cb1af02efa750e715bf3f73bc5c62ed03c7f075f7db0c952145df5c73e217c21 ref/0/Ordinary ref/1/Strict
+Hold-PdBulk 1b5c101be48624b1a9e66583253ed5c481fcc4d094135f45fb00ac74e72863a5 warm/0/A warm/1/FE warm/2/Scoped warm/3/Rule t1/0/FE t1/1/Scoped t1/2/A t1/3/Rule t2/0/FE t2/1/A t2/2/Scoped t2/3/Rule diag/0/Scoped diag/1/Rule diag/2/FE diag/3/A
+Ref1-PdBulk 8160f5e811f91bc8f45d342370ee48f027f01f0380f55fa3cace59706bcea873 ref/0/Strict ref/1/Ordinary
+Hold-PtBulk d957b79fdbff94c96ccda2bf3e7eb6fc7f9995d150dab02a5bf882ca14f62c9b warm/0/Scoped warm/1/Rule warm/2/A warm/3/FE t1/0/Rule t1/1/A t1/2/FE t1/3/Scoped t2/0/A t2/1/Rule t2/2/FE t2/3/Scoped diag/0/Scoped diag/1/A diag/2/FE diag/3/Rule
+Ref1-PtBulk e08deb11303ddd29ef9aff99e9d828dfc81236d968aa2b03b2c2cd1c43ef70fc ref/0/Ordinary ref/1/Strict
+Hold-MoBulk 9a8b0fc85ca74dabe600a4c20c182d610811742239b8b6389703354017b895f6 warm/0/A warm/1/Scoped warm/2/Rule warm/3/FE t1/0/Rule t1/1/Scoped t1/2/FE t1/3/A t2/0/Scoped t2/1/Rule t2/2/FE t2/3/A diag/0/A diag/1/Rule diag/2/Scoped diag/3/FE
+Ref1-MoBulk 5f913479ae51ab814fbe1a74f25352e444eb2c06c7195ed1fff097cc21e15729 ref/0/Strict ref/1/Ordinary
+Hold-WBulk 29b54f14eec4ddbafe9c6d822d33312b564ec51adeb45638db3a57e6e2152c34 warm/0/Scoped warm/1/A warm/2/FE warm/3/Rule t1/0/A t1/1/Scoped t1/2/FE t1/3/Rule t2/0/Rule t2/1/Scoped t2/2/A t2/3/FE diag/0/FE diag/1/Scoped diag/2/A diag/3/Rule
+Ref1-WBulk 0536e1516a8646221ca7d6af3ab001cff8beaea518e5a0bd7d22369c6edf82c1 ref/0/Strict ref/1/Ordinary
+Hold-CuFilm a53a25d23f67dbb71ee078cf175dd558aa503b3c18a338e302ad7e6f906f1b21 warm/0/A warm/1/FE warm/2/Scoped warm/3/Rule t1/0/Scoped t1/1/Rule t1/2/FE t1/3/A t2/0/Scoped t2/1/Rule t2/2/A t2/3/FE diag/0/A diag/1/Rule diag/2/FE diag/3/Scoped
+Ref1-CuFilm e4cc6ba662bba0fc4b8c3533144dbac9d862e7ef65ab0b842262571d06070670 ref/0/Strict ref/1/Ordinary
+Hold-AgFilm 66d9b7afc54aacde1203145490b15fd5b93d81d06a91a8e0c7d25a29cb2674c7 warm/0/Rule warm/1/FE warm/2/A warm/3/Scoped t1/0/Rule t1/1/FE t1/2/Scoped t1/3/A t2/0/Rule t2/1/FE t2/2/Scoped t2/3/A diag/0/Scoped diag/1/A diag/2/Rule diag/3/FE
+Ref1-AgFilm 5ebc434bf6b938c7426bf5c06b8fd3ae28852a47039ddeae7ee829ec10d89029 ref/0/Ordinary ref/1/Strict
+Hold-LiFBulk ec2ca4a444ebdff9f096a136ace99e57fe560cbc77aed19fa2472e77d54de035 warm/0/FE warm/1/A warm/2/Rule warm/3/Scoped t1/0/FE t1/1/Rule t1/2/A t1/3/Scoped t2/0/FE t2/1/Scoped t2/2/Rule t2/3/A diag/0/Rule diag/1/Scoped diag/2/A diag/3/FE
+Ref1-LiFBulk 35cd6a421f956ee278a8f196d8711e4b8b346eea6a13600e8ffcb6e47ff22b36 ref/0/Strict ref/1/Ordinary
+Hold-NaClBulk e713dbd800cbb94301f95f6d13824b5405426de2e9085c17ebf9fbfd1255994b warm/0/FE warm/1/Scoped warm/2/Rule warm/3/A t1/0/Scoped t1/1/Rule t1/2/A t1/3/FE t2/0/A t2/1/Scoped t2/2/Rule t2/3/FE diag/0/FE diag/1/A diag/2/Rule diag/3/Scoped
+Ref1-NaClBulk 42a1eacece7a2673e3d7469291690fca1d922fcc1f9c2e20df3730c050ea38e4 ref/0/Strict ref/1/Ordinary
+Hold-InAsBulk 6c8e27215fb381252b5ec56447333e62b8ff53c0d29e4099210b3af61eb5a0aa warm/0/FE warm/1/A warm/2/Scoped warm/3/Rule t1/0/A t1/1/Rule t1/2/FE t1/3/Scoped t2/0/Rule t2/1/FE t2/2/Scoped t2/3/A diag/0/Rule diag/1/A diag/2/Scoped diag/3/FE
+Ref1-InAsBulk e861641d5f5bc89f452b8ce70584645034118598a6add0ceff094763ddb9236c ref/0/Strict ref/1/Ordinary
+Hold-GaSbBulk cf123e96a50c9da6789af9fc577f4ea731a77236afe53a67659f45151a584ef3 warm/0/A warm/1/FE warm/2/Scoped warm/3/Rule t1/0/A t1/1/Rule t1/2/FE t1/3/Scoped t2/0/A t2/1/Scoped t2/2/FE t2/3/Rule diag/0/FE diag/1/Rule diag/2/A diag/3/Scoped
+Ref1-GaSbBulk c195d043b4f85f7d599be1f3793ca6cd597b57a0dec1b39726736cf3d3124721 ref/0/Ordinary ref/1/Strict

@@ -115,6 +115,7 @@
     "openmx_geometry_opt.c",
     "openmx_md_step.c",
     "RestartFileDFT.c",
+    "openmx_nc_stage.c",
     "Output_CompTime.c",
     "Merge_LogFile.c",
     "Make_FracCoord.c",

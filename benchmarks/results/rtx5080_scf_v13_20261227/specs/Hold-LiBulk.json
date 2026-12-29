@@ -1,0 +1,48 @@
+{
+  "system": "LiBulk",
+  "sha256": "8881b65516e20a9621893f864efdddddd34c5c7caffac9bc9f075e3070e9a43b",
+  "ranks": 4,
+  "small": true,
+  "seed": 1302504,
+  "rounds": [
+    "warm",
+    "t1",
+    "t2",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "FE": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 16
+      }
+    },
+    "Rule": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 16,
+        "scf.Adaptive.Screening.Rule": "on"
+      }
+    },
+    "Scoped": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 16,
+        "scf.Adaptive.Screening.Rule": "on",
+        "scf.Adaptive.Screening.Scope": "bulk-metal"
+      }
+    }
+  }
+}

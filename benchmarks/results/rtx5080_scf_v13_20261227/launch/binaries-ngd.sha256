@@ -1,0 +1,4 @@
+69aabfe98f305080b566673d537f513807c06aaa087e5e7f93aaeca69c8a22f5  bin/ngd/openmx
+993a74b7e88780fd45db3b12fe935e69f86af2139022c404ca49252774c68e02  bin/ngd/lib/libopenmx_core.so
+1ffe110c1bd9dbb83635c34fb6aa8fe87b0fcc5f0b681db7d5cc4e7a61cf8e7b  bin/ngd/lib/libopenmx_host_simd.so
+f6b9c062bfeab17df95037bac44141850d52e1232f5b0105034cf3fbda43fbde  bin/ngd/openmx_nc_chain

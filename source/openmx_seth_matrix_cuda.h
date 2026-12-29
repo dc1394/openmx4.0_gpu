@@ -219,6 +219,29 @@ static int SetH_Fallback_Distributed(int pair_count, int spin_count, size_t tota
 
 static int Set_Hamiltonian_Run_OpenACC_MatrixElements(OpenMXHamiltonianGpuState *hamiltonian_state, SetHamiltonianMatrixElementsWork *work)
 {
+    OpenMXGridStudy *s=&hamiltonian_state->grid_study;
+    const SetHGridLayout layout={(size_t)My_NumGridC,GridVol,level_stdout};
+    const int mode=OpenMX_GridKernelMode(s,OPENMX_SCF_GRID_H);
+    if (!s->replay || mode!=2 || !work->cache->total_h)
+        return SetH_IntegralOnce(hamiltonian_state,work,mode,NULL,0,layout);
+
+    /* Preserve the incoming H blocks. Both dispatches see the same V and
+       orbital tables. Only the production update is scattered into H. */
+    const size_t n=work->cache->total_h;
+    SetHamiltonianMatrixElementsWork reference=*work;
+    reference.hbuf=(double*)malloc(n*sizeof(double));
+    if (reference.hbuf) memcpy(reference.hbuf,work->hbuf,n*sizeof(double));
+    const int ok=SetH_IntegralOnce(hamiltonian_state,work,mode,&s->h[0],0,layout);
+    if (ok && reference.hbuf && SetH_IntegralOnce(hamiltonian_state,&reference,0,&s->h[1],1,layout) &&
+        s->h[0].succeeded && s->h[1].succeeded)
+        OpenMX_GridCompare(s,0,work->hbuf,reference.hbuf,n);
+    free(reference.hbuf);
+    return ok;
+}
+
+static int SetH_IntegralOnce(OpenMXHamiltonianGpuState *hamiltonian_state, SetHamiltonianMatrixElementsWork *work,
+                             int precision_mode, OpenMXGridCost *cost, int replay, SetHGridLayout layout)
+{
     SetHamiltonianMatrixElementsCache *cache = work->cache;
     const int spin_count = cache->spin_count;
     const int pair_count = cache->pair_count;
@@ -226,9 +249,9 @@ static int Set_Hamiltonian_Run_OpenACC_MatrixElements(OpenMXHamiltonianGpuState 
     const size_t total_nolg = cache->total_nolg;
     const size_t total_orbs0 = cache->total_orbs0;
     const size_t total_orbs1 = cache->total_orbs1;
-    const size_t vpot_len = (size_t)My_NumGridC;
+    const size_t vpot_len = layout.points;
     const size_t vpot_count = (size_t)spin_count * vpot_len;
-    const double grid_vol = GridVol;
+    const double grid_vol = layout.volume;
     int *pair_NO0 = cache->pair_NO0;
     int *pair_NO1 = cache->pair_NO1;
     int *pair_NOLG = cache->pair_NOLG;
@@ -262,7 +285,14 @@ static int Set_Hamiltonian_Run_OpenACC_MatrixElements(OpenMXHamiltonianGpuState 
         {orbs1buf, sizeof(*orbs1buf) * total_orbs1, 0},
         {vpotgrid, sizeof(*vpotgrid) * vpot_count, 0}
     };
+    double t0=cost ? MPI_Wtime() : 0.0;
     if (!SetH_MapBatch(maps, 13, 1)) return 0;
+    if (cost) {
+        cost->mode=precision_mode;
+        for (int i=0;i<13;i++) if (maps[i].created) cost->input+=maps[i].bytes;
+        cost->h2d+=MPI_Wtime()-t0;
+        t0=MPI_Wtime();
+    }
 
 #pragma acc data copy(hbuf[0:total_h])                                                                                      \
     copyin(pair_NO0[0:pair_count], pair_NO1[0:pair_count], pair_NOLG[0:pair_count],                                       \
@@ -274,14 +304,16 @@ static int Set_Hamiltonian_Run_OpenACC_MatrixElements(OpenMXHamiltonianGpuState 
         int cuda_status = 1;
 
         if (work->cuda_kernel_supported && Set_Hamiltonian_MatrixElements_CudaKernel_Enabled()) {
-            const int precision_mode = Grid_Precision_Kernel();
 #pragma acc host_data use_device(hbuf, pair_NO0, pair_NO1, pair_NOLG, nolg_MN, nolg_Nc, pair_h_offset,                    \
                                  pair_nolg_offset, pair_orbs0_offset, pair_orbs1_offset, orbs0buf, orbs1buf, vpotgrid)
             cuda_status = Set_Hamiltonian_Cuda_MatrixElements(
                 pair_count, spin_count, vpot_len, grid_vol, work->max_no, work->max_output_count,
                 pair_NO0, pair_NO1, pair_NOLG, nolg_MN, nolg_Nc, pair_h_offset, pair_nolg_offset,
                 pair_orbs0_offset, pair_orbs1_offset, orbs0buf, orbs1buf, vpotgrid, hbuf, precision_mode);
-            if (cuda_status == 0) Grid_Precision_NoteKernel(precision_mode);
+            if (!cuda_status) {
+                if (!replay) OpenMX_GridNote(&hamiltonian_state->grid_study,OPENMX_SCF_GRID_H,precision_mode);
+                if (cost) ++cost->succeeded;
+            }
             if (cuda_status < 0) {
                 char message[160];
                 snprintf(message, sizeof(message), "CUDA matrix-elements kernel failed with unrecoverable status %d", cuda_status);
@@ -293,7 +325,7 @@ static int Set_Hamiltonian_Run_OpenACC_MatrixElements(OpenMXHamiltonianGpuState 
                    restore them from the untouched host copy before redoing
                    this batch with the OpenACC kernel below. */
 
-                if (hamiltonian_state->retry_reports < 3 && 2 <= level_stdout) {
+                if (hamiltonian_state->retry_reports < 3 && 2 <= layout.verbosity) {
                     hamiltonian_state->retry_reports++;
                     fprintf(stderr,
                             "<Set_Hamiltonian> rank %d: CUDA matrix-elements kernel failed transiently; redoing this batch with the OpenACC kernel.\n",
@@ -345,9 +377,18 @@ static int Set_Hamiltonian_Run_OpenACC_MatrixElements(OpenMXHamiltonianGpuState 
         }
     }
 
+    if (cost) {
+        acc_wait_all();
+        cost->kernel+=MPI_Wtime()-t0;
+        t0=MPI_Wtime();
+    }
     if (cudaMemcpy(hbuf, acc_deviceptr(hbuf), sizeof(*hbuf) * total_h,
                    cudaMemcpyDeviceToHost) != cudaSuccess)
         Set_Hamiltonian_abort("Run_OpenACC_MatrixElements", "CUDA download failed", work->myid);
+    if (cost) {
+        cost->d2h+=MPI_Wtime()-t0;
+        cost->output+=sizeof(*hbuf)*total_h;
+    }
     SetH_UnmapBatch(maps, 13);
 
     if (SetH_ProfileEnabled()) {

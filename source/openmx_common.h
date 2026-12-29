@@ -2597,9 +2597,6 @@ double Set_Hamiltonian(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *h
 void Set_Hamiltonian_Set_OpenMP_Rank_Selected(int selected);
 int Set_Hamiltonian_OpenMP_Rank_Is_Selected(void);
 void Set_Hamiltonian_GpuSolver_SetMP(int *MP);
-void OpenMX_GpuPhaseNeed_Register(const char *phase, size_t group_bytes);
-size_t OpenMX_GpuPhaseNeed_Max(void);
-size_t OpenMX_GpuPhaseNeed_MaxPrefixed(const char *prefix);
 void Set_Hamiltonian_Invalidate_OpenMP_MatrixElements_Cache(OpenMXHamiltonianGpuState *hamiltonian_state);
 /* the end of the SCF cycle (DFT.c): the on-the-fly state of the grid
    integrals and the density's local-mode device buffers go before the
@@ -2617,12 +2614,6 @@ void Set_Hamiltonian_Set_OpenACC_Work_Rank_Selected(int selected);
 int Set_Hamiltonian_OpenACC_Work_Rank_Is_Selected(void);
 void Set_Hamiltonian_Invalidate_OpenACC_MatrixElements_Cache(OpenMXHamiltonianGpuState *hamiltonian_state);
 void Set_Hamiltonian_Release_OpenACC_DeviceCache(OpenMXHamiltonianGpuState *hamiltonian_state);
-#endif
-/* Release geometry-dependent GPU caches between inputs in a test suite. */
-#if !OPENMX_GPU_HIP
-void OpenMX_GpuPhaseNeed_Register(const char *phase, size_t group_bytes);
-size_t OpenMX_GpuPhaseNeed_Max(void);
-size_t OpenMX_GpuPhaseNeed_MaxPrefixed(const char *prefix);
 #endif
 
 /* Read-only view of Set_Hamiltonian's matrix-elements tables (the central

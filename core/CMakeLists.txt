@@ -94,6 +94,7 @@ if(OPENMX_CORE_SYCL_MKL)
 endif()
 
 option(OPENMX_CORE_SANITIZERS "Enable address/undefined sanitizers in host core code" OFF)
+option(OPENMX_TEST_SCF_HISTORY "Enable the test-only DIISK history reconstruction trial" OFF)
 option(OPENMX_CORE_FORCE_KOKKOS_MDSPAN "Use Kokkos/mdspan even if std::mdspan is available" OFF)
 
 # Scientific modules are independent libraries, also consumed by the legacy
@@ -141,6 +142,9 @@ target_include_directories(openmx_core PUBLIC
 target_link_libraries(openmx_core PUBLIC OpenMX::basis OpenMX::xc OpenMX::io OpenMX::exx OpenMX::scf Kokkos::kokkos Threads::Threads)
 install(FILES "${kokkos_SOURCE_DIR}/LICENSE" DESTINATION share/licenses/openmx_core RENAME Kokkos-LICENSE)
 target_compile_features(openmx_core PUBLIC cxx_std_20)
+if(OPENMX_TEST_SCF_HISTORY)
+  target_compile_definitions(openmx_core PRIVATE OPENMX_TEST_SCF_HISTORY=1)
+endif()
 if(OPENMX_CORE_FORCE_KOKKOS_MDSPAN)
   target_compile_definitions(openmx_core PUBLIC OPENMX_CORE_FORCE_KOKKOS_MDSPAN=1)
 endif()

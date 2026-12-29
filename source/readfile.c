@@ -17,6 +17,7 @@
 #include "mpi.h"
 #include "tran_prototypes.h"
 #include "openmx_restart_layout.h"
+#include "openmx_nc_stage.h"
 
 
 double readfile(char *argv[], OpenMXCoreContext *core, int *memory_fileout)
@@ -75,6 +76,17 @@ double readfile(char *argv[], OpenMXCoreContext *core, int *memory_fileout)
   ***************************************************************/
 
   TRAN_Check_Input(MPI_COMM_WORLD1, Solver);
+
+  /* A memory handoff is permitted only by the caller that owns the
+     preceding stage. No files are inspected on this path. */
+  OpenMXNCInput *input=openmx_core_nc_input(core);
+  input->positions=Gxyz;
+  if (input->stage && input->stage->final && input->stage->plan.memory) {
+    Scf_RestartFromFile=1;
+    Use_of_Collinear_Restart=1;
+    SpinP_switch_RestartFiles=1;
+  }
+  input->restart_spin=Use_of_Collinear_Restart ? SpinP_switch_RestartFiles : 0;
 
   dtime(&TEtime);
   time0 = TEtime - TStime;

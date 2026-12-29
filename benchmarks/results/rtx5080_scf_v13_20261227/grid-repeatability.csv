@@ -1,0 +1,3 @@
+system,old,new,old_steps,new_steps,peak_residual_change,identical_grid,both_valid,all_replayed,force,stress,site_occupation,occupation_eigenvalue,energy_per_atom,potential,electrons,total_spin,local_spin
+Al108k2T900,ReplayGrid-Al108k2T900,ReplayTiles-Al108k2T900,18,18,1.187999999999759e-09,False,True,True,1.0000000027804608e-12,0.0,,,0.0,0.0,0.0,0.0,0.0
+Cu64k2T450,ReplayGrid-Cu64k2T450,ReplayTiles-Cu64k2T450,30,30,5.683999999839262e-09,False,True,True,1.000000000001134e-12,0.0,,,1.4210854715202004e-14,0.0,0.0,0.0,0.0

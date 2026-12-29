@@ -350,6 +350,17 @@ if(OPENMX_BUILD_API)
     add_executable(openmx_host_overlap_mpi "${CMAKE_SOURCE_DIR}/tests/host_overlap_mpi.c")
     target_link_libraries(openmx_host_overlap_mpi PRIVATE openmx_api)
     set_target_properties(openmx_host_overlap_mpi PROPERTIES LINKER_LANGUAGE CXX BUILD_RPATH "${_cpu_runtime_dirs}")
+    add_executable(openmx_nc_density_mpi "${CMAKE_SOURCE_DIR}/tests/nc_density_mpi.c")
+    add_executable(openmx_nc_chain EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/source/openmx.c")
+    target_compile_definitions(openmx_nc_chain PRIVATE OPENMX_TEST_NC_CHAIN=1)
+    target_link_libraries(openmx_nc_chain PRIVATE openmx_api)
+    set_target_properties(openmx_nc_chain PROPERTIES LINKER_LANGUAGE CXX BUILD_RPATH "${_cpu_runtime_dirs}")
+    target_link_libraries(openmx_nc_density_mpi PRIVATE openmx_api)
+    set_target_properties(openmx_nc_density_mpi PROPERTIES LINKER_LANGUAGE CXX BUILD_RPATH "${_cpu_runtime_dirs}")
+    add_test(NAME cpu-nc-density-handoff COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2
+      ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:openmx_nc_density_mpi>" ${MPIEXEC_POSTFLAGS})
+    set_tests_properties(cpu-nc-density-handoff PROPERTIES LABELS "integration;cpu;mpi" PROCESSORS 2 TIMEOUT 60
+      ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1")
     add_test(NAME cpu-api-host-overlap COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2
       ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:openmx_host_overlap_mpi>" ${MPIEXEC_POSTFLAGS})
     set_tests_properties(cpu-api-host-overlap PROPERTIES LABELS "integration;cpu;mpi" PROCESSORS 2 TIMEOUT 120

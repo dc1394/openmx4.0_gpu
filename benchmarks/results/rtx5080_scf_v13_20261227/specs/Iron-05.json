@@ -1,0 +1,37 @@
+{
+  "system": "Fe64k2max360",
+  "sha256": "47ee0d3de1ef25b4d3dd507617afb678b65edcc9b83055f367c4d2b56611b93d",
+  "ranks": 8,
+  "small": false,
+  "seed": 1302205,
+  "rounds": [
+    "warm",
+    "t1"
+  ],
+  "cases": {
+    "A1": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1
+      },
+      "fp64": true
+    },
+    "NS": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1
+      },
+      "fp64": true
+    },
+    "K2S": {
+      "base": "K2S",
+      "options": {
+        "scf.Mixing.History": 12,
+        "scf.Mixing.EveryPulay": 1
+      },
+      "fp64": true
+    }
+  }
+}

@@ -49,6 +49,14 @@ void settings() {
   require(!openmx_core_scf_control(nullptr) && ca && cb && ca!=cb && !ca->max_iterations &&
           !ca->criterion && !cb->max_iterations && !cb->criterion,"SCF policy ownership");
   *ca={40,1.e-7};*cb={12,1.e-9};
+  auto *na=openmx_core_nc_input(a.get()), *nb=openmx_core_nc_input(b.get());
+  require(!openmx_core_nc_input(nullptr) && na && nb && na!=nb && !na->stage && !nb->up,
+          "NC views must start empty and belong to one calculation");
+  double occupations[2]={0.,7.};
+  na->up=occupations;
+  na->electrons=14.;
+  nb->down=occupations;
+  nb->grid_volume=0.25;
   char error[128];
   x->settings={.01,.45,1.1,7,6,0,1,1,0};
   y->settings={.02,.25,1.7,4,8,0,2,0,0};
@@ -69,6 +77,9 @@ void settings() {
           x->settings.method==1 && x->settings.configured_start==6 && x->density_slots==9 && x->reciprocal_slots==1,
           "invalid mixing layout was published");
   openmx_core_native_resources_clear(a.get());
+  require(openmx_core_nc_input(a.get())==na && !na->up && !na->electrons &&
+          nb->down==occupations && nb->grid_volume==0.25 && !nb->up,
+          "NC input leaked across calculations or survived teardown");
   x=history(a.get());
   require(openmx_core_scf_control(a.get())==ca && !ca->max_iterations && !ca->criterion &&
           cb->max_iterations==12 && cb->criterion==1.e-9,"SCF control not reset independently");

@@ -563,6 +563,23 @@ static void Set_Hamiltonian_OTF_DensityKernel(int pair_count, int spin_count, in
     }
  done:
     free(metadata);free(offsets);free(nc);
+#ifdef OPENMX_TEST_SCF_OPERATOR
+    /* Replay one pair per launch to isolate the order of atomic updates to
+       a shared density point. Keep the very same orbital tiles, DM, FP64
+       arithmetic, point kernel and output addresses. Offsets in a batch are
+       absolute, so only the per-pair metadata arrays advance. */
+    const char *ordered=getenv("SCF_TEST_V13_OTF_PAIRS");
+    if (!used && mode==0 && !compact_orbs0 && pair_count>1 && ordered && !strcmp(ordered,"1")) {
+        fprintf(stderr,"<nc_otf_pairs> rank=%d pairs=%d\n",myid,pair_count);
+        for (int p=0;p<pair_count;++p) {
+            Set_Hamiltonian_OTF_DensityPart(1,spin_count,max_no,max_nolg,
+                d_NO0+p,d_NO1+p,d_NOLG+p,d_h_off+p,d_nolg_off+p,d_orbs0_off+p,
+                d_orbs1_off+p,d_out_base+p,d_Nc,d_orbs0,d_orbs1,d_dm,d_dmf,d_dml,
+                d_tmpden,output_count,mode,compact_orbs0,0,output_count,myid);
+        }
+        return;
+    }
+#endif
     if (!used) Set_Hamiltonian_OTF_DensityPart(pair_count,spin_count,max_no,max_nolg,
         d_NO0,d_NO1,d_NOLG,d_h_off,d_nolg_off,d_orbs0_off,d_orbs1_off,d_out_base,d_Nc,
         d_orbs0,d_orbs1,d_dm,d_dmf,d_dml,d_tmpden,output_count,mode,compact_orbs0,0,output_count,myid);
@@ -578,7 +595,7 @@ int Set_Hamiltonian_OnTheFly_Density(OpenMXHamiltonianGpuState *hamiltonian_stat
 {
     const size_t alignment_slack = SETH_OTF_DEN_ALIGNMENT_SLACK;
     const int profile = SetH_ProfileEnabled();
-    const int mode = Grid_Precision_Kernel();
+    const int mode = OpenMX_GridKernelMode(&hamiltonian_state->grid_study, OPENMX_SCF_GRID_DENSITY);
     const int fp32 = (mode == 1);
     SetHOTFDensityPlan *den_plan = &hamiltonian_state->density_plan;
     int explicit_limit = 0, planned;
@@ -642,6 +659,10 @@ int Set_Hamiltonian_OnTheFly_Density(OpenMXHamiltonianGpuState *hamiltonian_stat
                                                &unused_orbs0, &unused_orbs1);
     if (pair_count <= 0 || unused_h != dm_count) return 0;
     SetHamiltonianOnTheFlyCache *otf = &hamiltonian_state->otf;
+    OpenMXGridStudy *study=&hamiltonian_state->grid_study;
+    const int compare=study->replay && mode==2;
+    double *reference=NULL, *d_reference=NULL;
+    double probe_start=0.0;
     if (profile) {
         dtime(&start);
         stamp = start;
@@ -672,7 +693,12 @@ int Set_Hamiltonian_OnTheFly_Density(OpenMXHamiltonianGpuState *hamiltonian_stat
             for (q = 0; q < dm_count; q++) dmf[dm_count + q] = (float)(dm[q] - (double)dmf[q]);
         }
         d_dmf = (float *)(void *)(arena + ((dm_bytes + 511) & ~(size_t)511) + ((den_bytes + 511) & ~(size_t)511));
+        if (compare) probe_start=MPI_Wtime();
         acc_memcpy_to_device(d_dmf, dmf, dmf_bytes);
+        if (compare) {
+            study->d[0].h2d+=MPI_Wtime()-probe_start;
+            study->d[0].input+=dmf_bytes;
+        }
         if (mode == 2) d_dml = d_dmf + dm_count;
     }
     /* the accumulator is zeroed on the device (uploading the zeros cost a
@@ -697,6 +723,27 @@ int Set_Hamiltonian_OnTheFly_Density(OpenMXHamiltonianGpuState *hamiltonian_stat
             acc_free(arena);
             if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
             return 0;
+        }
+        /* The DF density matrix and its FP64 source take the same number
+           of bytes. Keep a second accumulator only during the diagnostic,
+           after admission of the production arena. If there is no room,
+           leave the comparison missing and complete the normal update. */
+        if (compare && dm_count <= (SIZE_MAX-den_bytes)/sizeof(double)) {
+            size_t bytes=dm_count*sizeof(double);
+            reference=(double *)malloc(den_bytes);
+            if (reference) d_reference=(double *)acc_malloc(bytes+den_bytes);
+            if (d_reference) {
+                probe_start=MPI_Wtime();
+                acc_memcpy_to_device(d_reference,(void *)dm,bytes);
+                study->d[1].h2d+=MPI_Wtime()-probe_start;
+                study->d[1].input+=bytes;
+                if (cudaMemset(d_reference+dm_count,0,den_bytes)!=cudaSuccess) {
+                    openmx_gpu_consume_oom();
+                    memset(reference,0,den_bytes);
+                    acc_memcpy_to_device(d_reference+dm_count,reference,den_bytes);
+                    study->d[1].input+=den_bytes;
+                }
+            }
         }
         for (int b = 0; b < otf_plan->batch_count; b++) {
             const SetHOTFBatch *bt = &otf_plan->batch[b];
@@ -731,7 +778,15 @@ int Set_Hamiltonian_OnTheFly_Density(OpenMXHamiltonianGpuState *hamiltonian_stat
             else SETH_OTF_SUB(d_orbs0, float, bt->total_orbs0_tiles);
             SETH_OTF_SUB(d_orbs1, float, bt->total_orbs1);
             if (arena_bytes < pos) Set_Hamiltonian_abort("on-the-fly density", "batch exceeds its workspace", myid);
+            if (d_reference) probe_start=MPI_Wtime();
             acc_memcpy_to_device(dev, (void *)img, bt->image_bytes);
+            if (d_reference) {
+                study->tile_bytes+=bt->image_bytes;
+                study->tile_upload+=MPI_Wtime()-probe_start;
+                study->density_tiles++;
+                study->resident_centers+=use_resident_central;
+                probe_start=MPI_Wtime();
+            }
             SETH_OTF_PROFILE_ADD(pack_seconds);
             if (bt->compact_orbs0) {
                 const size_t goff = hamiltonian_state->otf.atom_gla_off[bt->pair_Mc_AN[0]];
@@ -767,17 +822,48 @@ int Set_Hamiltonian_OnTheFly_Density(OpenMXHamiltonianGpuState *hamiltonian_stat
                                          otf->d_gla, otf->d_cla, d_orbs1, NULL, NULL);
             acc_wait_all();
             SETH_OTF_PROFILE_ADD(eval_seconds);
+            if (d_reference) {
+                study->orbital_seconds+=MPI_Wtime()-probe_start;
+                probe_start=MPI_Wtime();
+            }
             Set_Hamiltonian_OTF_DensityKernel(bt->pair_count, spin_count, bt->max_no, bt->max_nolg, d_NO0, d_NO1, d_NOLG,
                                               d_h_off, d_nolg_off, d_orbs0_off, d_orbs1_off, d_out_base, d_Nc, d_orbs0,
                                               d_orbs1, d_dm, d_dmf, d_dml, d_tmpden, output_count, mode, bt->compact_orbs0);
             acc_wait_all();
+            if (d_reference) {
+                study->d[0].kernel+=MPI_Wtime()-probe_start;
+                /* Reuse this batch's actual device addresses before the next
+                   batch can overwrite the orbitals or compact join tables. */
+                probe_start=MPI_Wtime();
+                Set_Hamiltonian_OTF_DensityKernel(bt->pair_count, spin_count, bt->max_no, bt->max_nolg,
+                     d_NO0,d_NO1,d_NOLG,d_h_off,d_nolg_off,d_orbs0_off,d_orbs1_off,d_out_base,d_Nc,
+                     d_orbs0,d_orbs1,d_reference,NULL,NULL,d_reference+dm_count,output_count,0,bt->compact_orbs0);
+                acc_wait_all();
+                study->d[1].kernel+=MPI_Wtime()-probe_start;
+            }
             SETH_OTF_PROFILE_ADD(device_seconds);
             batch_count++;
         }
 #undef SETH_OTF_SUB
         if (!SETH_OTF_PlanCacheEnabled()) SETH_OTF_FreePlan(otf_plan);
     }
+    if (d_reference) probe_start=MPI_Wtime();
     acc_memcpy_from_device(tmpden, d_tmpden, den_bytes);
+    if (d_reference) {
+        study->d[0].d2h+=MPI_Wtime()-probe_start;
+        study->d[0].output+=den_bytes;
+        probe_start=MPI_Wtime();
+        acc_memcpy_from_device(reference,d_reference+dm_count,den_bytes);
+        study->d[1].d2h+=MPI_Wtime()-probe_start;
+        study->d[1].output+=den_bytes;
+        if (batch_count) {
+            study->d[0].succeeded++;
+            study->d[1].succeeded++;
+            OpenMX_GridCompare(study,1,tmpden,reference,den_bytes/sizeof(double));
+        }
+        acc_free(d_reference);
+    }
+    free(reference);
     free(dmf);
     acc_free(arena);
     if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
@@ -790,6 +876,6 @@ int Set_Hamiltonian_OnTheFly_Density(OpenMXHamiltonianGpuState *hamiltonian_stat
                 pack_seconds, eval_seconds, device_seconds, finish - start);
     }
 #undef SETH_OTF_PROFILE_ADD
-    if (batch_count) Grid_Precision_NoteKernel(mode);
+    if (batch_count) OpenMX_GridNote(&hamiltonian_state->grid_study, OPENMX_SCF_GRID_DENSITY,mode);
     return 1;
 }

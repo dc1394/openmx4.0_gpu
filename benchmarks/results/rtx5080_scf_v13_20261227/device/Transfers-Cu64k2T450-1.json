@@ -1,0 +1,17 @@
+{
+  "device": {
+    "processes": 8,
+    "expected": 8,
+    "all_processes": true
+  },
+  "host API": {
+    "processes": 8,
+    "expected": 8,
+    "all_processes": true
+  },
+  "MPI": {
+    "processes": 8,
+    "expected": 8,
+    "all_processes": true
+  }
+}

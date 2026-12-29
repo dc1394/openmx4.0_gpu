@@ -1,0 +1,47 @@
+{
+  "system": "Al64k2T600",
+  "sha256": "c31047cb571484c7d4ee3e98bc9fc5505ca23681d03e50258aaf496669992742",
+  "ranks": 8,
+  "small": false,
+  "seed": 1302403,
+  "rounds": [
+    "warm",
+    "t1",
+    "diag"
+  ],
+  "cases": {
+    "A": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15
+      }
+    },
+    "FE": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 192,
+        "scf.Adaptive.Screening.Floor": 0
+      }
+    },
+    "L05": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 192,
+        "scf.Adaptive.Screening.Floor": 0.05
+      }
+    },
+    "L15": {
+      "base": "NS",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.Adaptive.Screening.FreeElectron": "on",
+        "scf.Adaptive.Screening.Electrons": 192,
+        "scf.Adaptive.Screening.Floor": 0.15
+      }
+    }
+  }
+}

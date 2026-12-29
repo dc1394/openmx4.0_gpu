@@ -817,6 +817,19 @@ to `off` and requires explicit calibrated thresholds. Use `shadow` to record
 the proposed choice while keeping the configured mixer. The separate
 diagnostic, timing and density verification options are disabled by default.
 
+The [v13 experiments](docs/ADAPTIVE_SCF_V13.md) test charge screening,
+separate charge and spin mixing widths, grid precision and basis reuse.
+The [measurement record](benchmarks/results/rtx5080_scf_v13_20261227/RESULTS.md)
+separates convergence and accuracy checks from timing.
+
+[Quantum-VYVANSE](https://github.com/willgbryan/Quantum-VYVANSE/blob/1df600c21666b26a5bc2c8c36326599d7ab9f067/README.md#L212-L231)
+inspired two experimental ways to initialize a noncollinear calculation
+with spin–orbit coupling in one MPI job. `scf.NCInitialization staged`
+uses OpenMX's existing collinear-to-noncollinear (`c2n`) restart or an
+in-memory density transfer. `projected` tests a temporary spin projection
+on eligible CUDA band solves. Both require full noncollinear SCF iterations
+for the final solution. The default is `off`.
+
 ### Corrected precision option: NVIDIA verification (RTX 5080, 2026-11-09)
 
 The corrected `scf.fp32.enable off` was verified with **18 MPI ranks × 2

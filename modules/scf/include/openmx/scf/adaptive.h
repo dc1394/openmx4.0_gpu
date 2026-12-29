@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include "accuracy.h"
 #include "autopath.h"
+#include "scf_policy.h"
+#include "nc_prediction.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -71,27 +73,33 @@ typedef struct {
 
 /* All strengths refer to kappa squared in bohr^-2. Zero-initialized C
    clients retain unit scaling. The input reader requires a positive scale. */
+enum { OPENMX_SCOPE_LEGACY, OPENMX_SCOPE_BULK_METAL, OPENMX_SCOPE_VACUUM,
+       OPENMX_SCOPE_NONMETAL, OPENMX_SCOPE_UNKNOWN };
 typedef struct {
   double fixed, scale, cap, electrons;
-  int free_electron, rule;
+  int free_electron, rule, scope;
+  double floor; /* lower bound on the nonzero-G charge filter, not on kappa^2 */
 } OpenMXScfScreeningOptions;
 
 typedef struct {
   int decided, selected, evaluations, updates, applied;
   double electrons, thermal, free_k2, suppression, first_k2, last_k2;
+  long long limited_components;
 } OpenMXScfScreeningState;
 
 /* Optional interventions in an otherwise unmodified SCF cycle. keep is
    encoded as 1 + the number of older rows, so zero preserves all rows. */
 typedef struct {
-  int trace, confirm, keep, trim_at, selection, horizon;
+  int trace, confirm, keep, trim_at, selection, horizon, nc_trace, nc_projected;
   int spin_mix, fixed_range, constant_metric, orbital_interval, charge_screening;
   int non_fermi; /* user-imposed occupations invalidate thermal diagnostics */
   OpenMXAutoPathOptions autopath;
   OpenMXScfScreeningOptions screening;
   int confirm_residual;
   int profile, extra_bands, verify_update, count_products;
+  int grid_policy, warm_policy, grid_replay, warm_replay;
   double magnetic_prior;
+  double fixed_width[2]; /* charge and spin after extrapolation, both zero disables */
   double model[2][OPENMX_MODEL_SIZE];
 } OpenMXScfExperiment;
 
@@ -105,11 +113,13 @@ int openmx_scf_confirm_forecast(OpenMXScfTrend*, int horizon, int step, double a
 
 typedef struct OpenMXAdaptiveScf {
   OpenMXScfExperiment experiment;
+  OpenMXNCBandTrial nc_trial;
   OpenMXAutoPathState autopath;
   OpenMXScfScreeningState screening;
   OpenMXScfThermal thermal;
   int spectrum_step;
   int reference_from, trim_from;
+  double prior_r2; /* unrounded residual squared of the last committed step, -1 if unavailable */
   int requested, mode, verbose, mixing_only, method, step, last_mix, last_history, depth;
   int rejected, predictions, poor_predictions, force_fp64;
   int refine_counts[OPENMX_SCF_REFINE_COUNTS];
@@ -183,6 +193,7 @@ static inline int openmx_scf_split_spin(const OpenMXAdaptiveScf *a, const OpenMX
 /* Optional charge-only preconditioner for the nonmagnetic/collinear K mixer.
    A zero return leaves the native Pulay step intact. */
 int openmx_scf_screening_valid(const OpenMXScfScreeningOptions*);
+int openmx_scf_scope_permits(const OpenMXScfScreeningOptions*, int spin);
 double openmx_scf_free_k2(double electrons, double volume);
 int openmx_scf_screen_only(const OpenMXAdaptiveScf*);
 int openmx_scf_needs_spectrum(const OpenMXAdaptiveScf*);
@@ -191,6 +202,11 @@ double openmx_scf_screening_squared(const OpenMXAdaptiveScf*, const OpenMXScfRes
 static inline double openmx_scf_charge_divisor(double g2, double screening_squared)
 {
   return g2>0.0 && screening_squared>0.0 ? 1.0+screening_squared/g2 : 1.0;
+}
+static inline double openmx_scf_bounded_divisor(double g2, double screening_squared, double floor)
+{
+  const double divisor=openmx_scf_charge_divisor(g2,screening_squared);
+  return floor>0.0 && divisor>1.0/floor ? 1.0/floor : divisor;
 }
 /* keep_nominal permits calibration without changing the applied step. */
 OpenMXScfPrediction openmx_scf_predict(OpenMXAdaptiveScf*, int history, int rows,

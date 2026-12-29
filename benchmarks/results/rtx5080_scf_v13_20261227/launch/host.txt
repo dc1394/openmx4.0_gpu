@@ -1,0 +1,60 @@
+2026-12-27T21:56:53+09:00
+004c07e8d40c8b1544ea79653ba45ebf5211310a
+CPU CORE SOCKET
+  0    0      0
+  1    1      0
+  2    2      0
+  3    3      0
+  4    4      0
+  5    5      0
+  6    6      0
+  7    7      0
+  8    8      0
+  9    9      0
+ 10   10      0
+ 11   11      0
+ 12   12      0
+ 13   13      0
+ 14   14      0
+ 15   15      0
+ 16   16      0
+ 17   17      0
+ 18    0      0
+ 19    1      0
+ 20    2      0
+ 21    3      0
+ 22    4      0
+ 23    5      0
+ 24    6      0
+ 25    7      0
+ 26    8      0
+ 27    9      0
+ 28   10      0
+ 29   11      0
+ 30   12      0
+ 31   13      0
+ 32   14      0
+ 33   15      0
+ 34   16      0
+ 35   17      0
+name, uuid, memory.total [MiB], driver_version
+NVIDIA GeForce RTX 5080, GPU-61db03de-2065-7c2b-da60-a808f623cbab, 16303 MiB, 595.112.07
+Intel(R) MPI Library for Linux* OS, Version 2021.18.0 Build 20260327 (id: 821f207)
+Copyright 2003-2026, Intel Corporation.
+	libopenmx_core.so => /home/dc1394/openmx4.0_gpu/build/scf-v13-20261227/bin/intel10/lib/libopenmx_core.so (0x0000724880a00000)
+	libsvml.so => /home/dc1394/intel/oneapi/compiler/2026.0/lib/libsvml.so (0x000072487f200000)
+	libmkl_intel_lp64.so.3 => /home/dc1394/intel/oneapi/mkl/2026.0/lib/libmkl_intel_lp64.so.3 (0x000072487e000000)
+	libmkl_scalapack_lp64.so.2 => /home/dc1394/intel/oneapi/mkl/2026.0/lib/libmkl_scalapack_lp64.so.2 (0x000072487d800000)
+	libmkl_intel_thread.so.3 => /home/dc1394/intel/oneapi/mkl/2026.0/lib/libmkl_intel_thread.so.3 (0x000072487b000000)
+	libmkl_core.so.3 => /home/dc1394/intel/oneapi/mkl/2026.0/lib/libmkl_core.so.3 (0x0000724876800000)
+	libmkl_blacs_intelmpi_lp64.so.2 => /home/dc1394/intel/oneapi/mkl/2026.0/lib/libmkl_blacs_intelmpi_lp64.so.2 (0x0000724880c84000)
+	libmpicxx.so.12 => /home/dc1394/intel/oneapi/mpi/2021.18/lib/libmpicxx.so.12 (0x0000724876400000)
+	libmpifort.so.12 => /home/dc1394/intel/oneapi/mpi/2021.18/lib/libmpifort.so.12 (0x0000724875e00000)
+	libmpi.so.12 => /home/dc1394/intel/oneapi/mpi/2021.18/lib/libmpi.so.12 (0x000072486b800000)
+	libiomp5.so => /home/dc1394/intel/oneapi/compiler/2026.0/lib/libiomp5.so (0x000072486b200000)
+	libifport.so.5 => /home/dc1394/intel/oneapi/compiler/2026.0/lib/libifport.so.5 (0x000072487f0ed000)
+	libifcoremt.so.5 => /home/dc1394/intel/oneapi/compiler/2026.0/lib/libifcoremt.so.5 (0x000072487ae8d000)
+	libopenmx_host_simd.so => /home/dc1394/openmx4.0_gpu/build/scf-v13-20261227/bin/intel10/lib/libopenmx_host_simd.so (0x0000724876690000)
+	libirng.so => /home/dc1394/intel/oneapi/compiler/2026.0/lib/libirng.so (0x000072487df07000)
+	libimf.so => /home/dc1394/intel/oneapi/compiler/2026.0/lib/libimf.so (0x000072486a400000)
+	libintlc.so.5 => /home/dc1394/intel/oneapi/compiler/2026.0/lib/libintlc.so.5 (0x000072487f05c000)

@@ -1,0 +1,21 @@
+{
+  "system": "LiFBulk",
+  "sha256": "70c494fc3579f85c23bdd4a17010f0528575e279cf9828608b43d4fd0977f98e",
+  "ranks": 4,
+  "small": true,
+  "seed": 1302816,
+  "rounds": [
+    "ref"
+  ],
+  "cases": {
+    "Strict": {
+      "base": "A5",
+      "options": {
+        "scf.Mixing.History": 15,
+        "scf.maxIter": 180,
+        "scf.criterion": "1e-12"
+      },
+      "fp64": true
+    }
+  }
+}

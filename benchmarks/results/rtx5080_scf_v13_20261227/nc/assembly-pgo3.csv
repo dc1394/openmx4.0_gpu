@@ -1,0 +1,46 @@
+assembly,mode,control,pre,nc,first_change,changed,pre_norms_equal,residuals_equal,band_equal,strict_error,within_ok,cpu_records,local_records,otf_records,pair_launches,vs_unordered_ok,vs_unordered_force,vs_unordered_stress,vs_unordered_site_occupation,vs_unordered_occupation_eigenvalue,vs_unordered_energy_per_atom,vs_unordered_potential,vs_unordered_electrons,vs_unordered_total_spin,vs_unordered_local_spin
+unordered,D,D,,22,,0,,True,True,,True,,,,,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+unordered,D-D,D,,22,1,6,,False,False,grid signatures changed,True,,,,,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+unordered,C6,C6,16,18,,0,,True,True,,True,,,,,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+unordered,F,C6,16,18,0,8,False,False,False,pre-stage trajectory mismatch,True,,,,,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+unordered,M,C6,16,18,0,8,False,False,False,pre-stage trajectory mismatch,True,,,,,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+unordered,Ffast,C6,16,18,0,8,False,False,False,pre-stage trajectory mismatch,True,,,,,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+unordered,Mfast,C6,16,18,0,8,False,False,False,pre-stage trajectory mismatch,True,,,,,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+unordered,F-D,D,16,22,1,6,,False,False,grid signatures changed,True,,,,,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+unordered,M-D,D,16,22,1,6,,False,False,grid signatures changed,True,,,,,True,0.0,,,,0.0,0.0,0.0,0.0,0.0
+ordered,D,D,,22,,0,,True,True,,True,,,,,True,6.099999932257516e-11,,,,3.730065145646222e-10,1.1112000208868267e-10,0.0,1.678853290535929e-08,0.0
+ordered,D-D,D,,22,1,2,,True,True,grid signatures changed,True,,,,,True,1.5999999936067155e-11,,,,9.15036935111857e-11,2.833000500856997e-11,0.0,1.5390088641576324e-08,0.0
+ordered,C6,C6,16,18,,0,,True,True,,True,,,,,True,0.0,,,,6.650680006714538e-11,1.560002127476423e-12,0.0,0.0,0.0
+ordered,F,C6,16,18,1,2,True,True,True,grid signatures changed,True,,,,,True,0.0,,,,2.1998403099132702e-11,2.499944695699696e-13,0.0,0.0,0.0
+ordered,M,C6,16,18,1,2,True,True,True,grid signatures changed,True,,,,,True,0.0,,,,5.000799774279585e-11,1.3500034423685747e-12,0.0,0.0,0.0
+ordered,Ffast,C6,16,18,1,2,True,True,True,grid signatures changed,True,,,,,True,0.0,,,,2.9049829208815936e-10,4.999889391399392e-13,0.0,0.0,0.0
+ordered,Mfast,C6,16,18,1,2,True,True,True,grid signatures changed,True,,,,,True,0.0,,,,2.800959464366315e-11,1.0700051955581102e-12,0.0,0.0,0.0
+ordered,F-D,D,16,22,1,2,,True,True,grid signatures changed,True,,,,,True,4.0999999402491216e-11,,,,2.590070380392717e-10,7.537001578405977e-11,0.0,5.000000416489354e-09,0.0
+ordered,M-D,D,16,22,1,2,,True,True,grid signatures changed,True,,,,,True,1.9000000357760616e-11,,,,1.3299938927957555e-10,3.57199825273824e-11,0.0,1.539008849186348e-08,0.0
+hostd,D,D,,22,,0,,True,True,,True,46,0,0,,True,6.099999932257516e-11,,,,3.730065145646222e-10,1.1112000208868267e-10,0.0,1.678853290535929e-08,0.0
+hostd,D-D,D,,22,,0,,True,True,,True,92,0,0,,True,1.5999999936067155e-11,,,,9.15036935111857e-11,2.833000500856997e-11,0.0,1.5390088641576324e-08,0.0
+hostd,C6,C6,16,18,,0,,True,True,,True,72,0,0,,True,0.0,,,,6.650680006714538e-11,1.560002127476423e-12,0.0,0.0,0.0
+hostd,F,C6,16,18,,0,True,True,True,,True,72,0,0,,True,0.0,,,,2.1998403099132702e-11,2.499944695699696e-13,0.0,0.0,0.0
+hostd,M,C6,16,18,,0,True,True,True,,True,72,0,0,,True,0.0,,,,5.000799774279585e-11,1.3500034423685747e-12,0.0,0.0,0.0
+hostd,Ffast,C6,16,18,,0,True,True,True,,True,70,0,0,,True,0.0,,,,2.9049829208815936e-10,4.999889391399392e-13,0.0,0.0,0.0
+hostd,Mfast,C6,16,18,,0,True,True,True,,True,70,0,0,,True,0.0,,,,2.800959464366315e-11,1.0700051955581102e-12,0.0,0.0,0.0
+hostd,F-D,D,16,22,,0,,True,True,,True,114,0,0,,True,4.0999999402491216e-11,,,,2.590070380392717e-10,7.537001578405977e-11,0.0,5.000000416489354e-09,0.0
+hostd,M-D,D,16,22,,0,,True,True,,True,114,0,0,,True,1.9000000357760616e-11,,,,1.3299938927957555e-10,3.57199825273824e-11,0.0,1.539008849186348e-08,0.0
+csr,D,D,,22,,0,,True,True,,True,0,46,0,,True,6.099999932257516e-11,,,,3.730065145646222e-10,1.1112000208868267e-10,0.0,1.678853290535929e-08,0.0
+csr,D-D,D,,22,,0,,True,True,,True,0,92,0,,True,1.5999999936067155e-11,,,,9.15036935111857e-11,2.833000500856997e-11,0.0,1.5390088641576324e-08,0.0
+csr,C6,C6,16,18,,0,,True,True,,True,0,72,0,,True,0.0,,,,6.650680006714538e-11,1.560002127476423e-12,0.0,0.0,0.0
+csr,F,C6,16,18,,0,True,True,True,,True,0,72,0,,True,0.0,,,,2.1998403099132702e-11,2.499944695699696e-13,0.0,0.0,0.0
+csr,M,C6,16,18,,0,True,True,True,,True,0,72,0,,True,0.0,,,,5.000799774279585e-11,1.3500034423685747e-12,0.0,0.0,0.0
+csr,Ffast,C6,16,18,,0,True,True,True,,True,0,70,0,,True,0.0,,,,2.9049829208815936e-10,4.999889391399392e-13,0.0,0.0,0.0
+csr,Mfast,C6,16,18,,0,True,True,True,,True,0,70,0,,True,0.0,,,,2.800959464366315e-11,1.0700051955581102e-12,0.0,0.0,0.0
+csr,F-D,D,16,22,,0,,True,True,,True,0,114,0,,True,4.0999999402491216e-11,,,,2.590070380392717e-10,7.537001578405977e-11,0.0,5.000000416489354e-09,0.0
+csr,M-D,D,16,22,,0,,True,True,,True,0,114,0,,True,1.9000000357760616e-11,,,,1.3299938927957555e-10,3.57199825273824e-11,0.0,1.539008849186348e-08,0.0
+profile,D,D,,22,,0,,True,True,,True,0,46,2,,True,6.099999932257516e-11,,,,3.730065145646222e-10,1.1112000208868267e-10,0.0,1.678853290535929e-08,0.0
+profile,D-D,D,,22,1,2,,True,True,grid signatures changed,True,0,92,2,,True,1.5999999936067155e-11,,,,9.15036935111857e-11,2.833000500856997e-11,0.0,1.5390088641576324e-08,0.0
+profile,C6,C6,16,18,,0,,True,True,,True,0,72,4,,True,0.0,,,,6.650680006714538e-11,1.560002127476423e-12,0.0,0.0,0.0
+profile,F,C6,16,18,1,2,True,True,True,grid signatures changed,True,0,72,2,,True,0.0,,,,2.1998403099132702e-11,2.499944695699696e-13,0.0,0.0,0.0
+profile,M,C6,16,18,1,2,True,True,True,grid signatures changed,True,0,72,2,,True,0.0,,,,5.000799774279585e-11,1.3500034423685747e-12,0.0,0.0,0.0
+profile,Ffast,C6,16,18,1,2,True,True,True,grid signatures changed,True,0,70,2,,True,0.0,,,,2.9049829208815936e-10,4.999889391399392e-13,0.0,0.0,0.0
+profile,Mfast,C6,16,18,1,2,True,True,True,grid signatures changed,True,0,70,2,,True,0.0,,,,2.800959464366315e-11,1.0700051955581102e-12,0.0,0.0,0.0
+profile,F-D,D,16,22,1,2,,True,True,grid signatures changed,True,0,114,2,,True,4.0999999402491216e-11,,,,2.590070380392717e-10,7.537001578405977e-11,0.0,5.000000416489354e-09,0.0
+profile,M-D,D,16,22,1,2,,True,True,grid signatures changed,True,0,114,2,,True,1.9000000357760616e-11,,,,1.3299938927957555e-10,3.57199825273824e-11,0.0,1.539008849186348e-08,0.0

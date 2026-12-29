@@ -66,6 +66,15 @@ linker, as in [the example](examples/poles/CMakeLists.txt).
   A consecutive step can reuse the reduced block when the layout is unchanged
   and the active subspace stays the same size or grows by one. Replacing the
   grid also resets the cache, even when the new dimensions match.
+- [difference_history.hpp](include/openmx/scf/difference_history.hpp) stores
+  a window of one real component of a Pulay history for precision studies.
+  `DifferenceHistory<double>` keeps adjacent differences in double precision.
+  `DifferenceHistory<float>` scales each difference by its own peak magnitude
+  before storage. Both keep the newest row and reconstruct older rows in
+  double precision. Give each MPI partition and component its own instance.
+  A callback may read the scratch row only during the call. Clear the window
+  before a change of Hamiltonian, even if the new grid has the same shape.
+  The ordinary mixer keeps its original double precision storage.
 - [poles.hpp](include/openmx/scf/poles.hpp) provides the owning
   `openmx::scf::PoleExpansion`. Its zero-based read-only spans expire on
   destruction, move or assignment. Construction rejects invalid arguments

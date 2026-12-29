@@ -80,7 +80,17 @@ python3 tools/check_backend_drift.py
 `source/` と `source/backends/hip/src/` に同名の C ファイルがあれば失敗します。
 `tests/test_unified_build.py` で両ビルドが共有元を参照していることも確認します。
 
-## 現状（2026-12-20、`8b2110c1` を基にした第162段階）
+## 適応 SCF 第13版での GPU メモリ見積もりの移行
+
+2026年12月29日、`openmx_common.c` のファイルスコープ変数
+`OpenMX_GpuPhaseNeed_Name` と `OpenMX_GpuPhaseNeed_Bytes` を廃止した。
+バンド計算4経路と密度格子のメモリ見積もりは、計算コンテキスト内の
+`NativeResourceGroups::phase_needs` が所有する。同じ計算中は共有し、
+ネイティブ資源のクリアや計算の終了で次の入力に引き継がない。
+両監査ベースラインからこの2定義を除き、ファイルスコープの static の上限を
+CUDA 310、HIP 296 とした。下表は第162段階時点の集計を残している。
+
+## 第162段階の集計（2026-12-20、`8b2110c1`）
 
 共通ソースをビルドごとに集計しているため、両列の数値は合算しません。
 

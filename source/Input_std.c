@@ -1319,6 +1319,7 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     OpenMXScfExperiment *exp=&adaptive->experiment;
     int keep;
     input_logical("scf.Adaptive.Trace",&exp->trace,0);
+    input_logical("scf.NCInitialization.Trace",&exp->nc_trace,0);
     input_int("scf.Adaptive.ConfirmStart",&exp->confirm,0);
     input_int("scf.Adaptive.ConfirmHorizon",&exp->horizon,0);
     if (exp->horizon<0 || exp->horizon>3 || (exp->horizon && exp->confirm)) {
@@ -1345,16 +1346,22 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     input_double("scf.Adaptive.Screening.Fixed",&screen->fixed,0.0);
     input_double("scf.Adaptive.Screening.Scale",&screen->scale,1.0);
     input_double("scf.Adaptive.Screening.Cap",&screen->cap,0.0);
+    input_double("scf.Adaptive.Screening.Floor",&screen->floor,0.0);
     input_double("scf.Adaptive.Screening.Electrons",&screen->electrons,0.0);
     input_logical("scf.Adaptive.Screening.FreeElectron",&screen->free_electron,0);
     input_logical("scf.Adaptive.Screening.Rule",&screen->rule,0);
+    char *domains[]={"legacy","bulk-metal","vacuum","nonmetal","unknown"};
+    int domain_ids[]={OPENMX_SCOPE_LEGACY,OPENMX_SCOPE_BULK_METAL,OPENMX_SCOPE_VACUUM,
+                      OPENMX_SCOPE_NONMETAL,OPENMX_SCOPE_UNKNOWN};
+    input_string2int("scf.Adaptive.Screening.Scope",&screen->scope,5,domains,domain_ids);
     input_logical("scf.Adaptive.ConfirmResidual",&exp->confirm_residual,0);
     if (!openmx_scf_screening_valid(screen) ||
         (!exp->charge_screening && (screen->fixed || screen->scale!=1.0 || screen->cap ||
          screen->rule || screen->free_electron))) {
       if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.Screening requires ChargeScreening on, "
           "finite Scale > 0, Fixed, Cap and Electrons >= 0. FreeElectron excludes Fixed. "
-          "Electrons requires Rule or FreeElectron.\n");
+          "Electrons requires Rule or FreeElectron. Floor must be in [0,1] and requires FreeElectron. "
+          "An explicit domain requires Rule and FreeElectron.\n");
       goto input_failed;
     }
     if (exp->confirm_residual && (exp->confirm || exp->horizon)) {
@@ -1371,6 +1378,17 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     input_double("scf.Adaptive.AutoPath.S2",&am->s2,0.0);
     input_logical("scf.Adaptive.AutoPath.Single",&am->single,0);
     input_string2int("scf.Adaptive.Width",&am->width,4,times,time_ids);
+    double default_widths[2]={0,0};
+    input_doublev("scf.Adaptive.FixedWidths",2,exp->fixed_width,default_widths);
+    if ((exp->fixed_width[0] || exp->fixed_width[1]) &&
+        (!(exp->fixed_width[0]>0 && exp->fixed_width[1]>0 && isfinite(exp->fixed_width[0]) &&
+           isfinite(exp->fixed_width[1])) || SpinP_switch!=1 || !exp->spin_mix ||
+         !exp->charge_screening || screen->fixed || screen->free_electron || screen->rule ||
+         am->mode || am->width!=OPENMX_WIDTH_ALL || adaptive->requested!=OPENMX_ADAPTIVE_MIXING)) {
+      if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.FixedWidths requires two positive widths, "
+          "collinear spin, mixing, split or extended SpinMix, thermal ChargeScreening and Width all.\n");
+      goto input_failed;
+    }
     if (screen->rule && (am->mode || am->width!=OPENMX_WIDTH_NONE ||
         adaptive->requested!=OPENMX_ADAPTIVE_MIXING)) {
       if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.Screening.Rule requires scf.Adaptive mixing, "
@@ -1381,6 +1399,22 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     input_logical("scf.Adaptive.Profile",&exp->profile,0);
     input_logical("scf.Adaptive.VerifyUpdate",&exp->verify_update,0);
     input_logical("scf.Adaptive.CountProducts",&exp->count_products,0);
+    char *grid_policies[]={"current","hamiltonian","density","both","always"};
+    int grid_ids[]={OPENMX_SCF_GRID_DEFAULT,OPENMX_SCF_GRID_H,OPENMX_SCF_GRID_DENSITY,
+                    OPENMX_SCF_GRID_BOTH,OPENMX_SCF_GRID_ALWAYS};
+    input_string2int("scf.Adaptive.GridFP64",&exp->grid_policy,5,grid_policies,grid_ids);
+    char *warm_policies[]={"W1","W0","W2"};
+    int warm_ids[]={OPENMX_WARM_CURRENT,OPENMX_WARM_COLD,OPENMX_WARM_SELECT};
+    input_string2int("scf.Adaptive.BasisReuse",&exp->warm_policy,3,warm_policies,warm_ids);
+    input_logical("scf.Adaptive.GridReplay",&exp->grid_replay,0);
+    input_logical("scf.Adaptive.BasisReplay",&exp->warm_replay,0);
+    if (((exp->grid_replay || exp->warm_replay) && !exp->trace) ||
+        (exp->grid_replay && exp->grid_policy!=OPENMX_SCF_GRID_DEFAULT) ||
+        (exp->warm_replay && exp->warm_policy!=OPENMX_WARM_SELECT)) {
+      if (myid==Host_ID) fprintf(stderr,"GridReplay requires Trace and GridFP64 current. "
+                                         "BasisReplay requires Trace and BasisReuse W2.\n");
+      goto input_failed;
+    }
     input_int("scf.Adaptive.ExtraBands",&exp->extra_bands,0);
     if (!openmx_scf_autopath_valid(am)) {
       if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.AutoPath requires calibrated 0 < S1 < S2 < 1, "
@@ -1424,6 +1458,11 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
 
   int mixing_method;
   input_string2int("scf.Mixing.Type",&mixing_method,8,s_vec,i_vec);
+  if (openmx_core_adaptive_scf(core)->experiment.fixed_width[0] &&
+      (mixing_method!=OPENMX_SCF_MIX_DIIS_K || Solver!=3)) {
+    if (myid==Host_ID) fprintf(stderr,"scf.Adaptive.FixedWidths requires Band and RMM-DIISK.\n");
+    goto input_failed;
+  }
 
   if ( (mixing_method==OPENMX_SCF_MIX_DIIS_H || mixing_method==OPENMX_SCF_MIX_DIIS_V) && Cnt_switch==1 ){
     if (myid==Host_ID){ 
@@ -4837,7 +4876,23 @@ input_failed:
                    print out to std
   ****************************************************/
 
-  if (myid==Host_ID && MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){  
+  OpenMXNCInput *nc_input=openmx_core_nc_input(core);
+  nc_input->up=InitN_USpin;
+  nc_input->down=InitN_DSpin;
+  nc_input->theta=Angle0_Spin;
+  nc_input->phi=Angle1_Spin;
+  nc_input->names=SpeName;
+  nc_input->basis=SpeBasis;
+  nc_input->potentials=SpeVPS;
+  nc_input->data_path=DFT_DATA_PATH;
+  nc_input->restart_theta=Restart_Spin_Angle_Theta;
+  nc_input->restart_phi=Restart_Spin_Angle_Phi;
+  nc_input->gpu=openmx_gpu_run_enabled();
+  nc_input->distributed=gpusolver2_flag || gpusolver3_flag;
+  nc_input->stage_compatible=!Cnt_switch && !GB_switch && !Hub_U_switch &&
+      !Constraint_NCS_switch && !scf_stress_flag;
+
+  if (myid==Host_ID && MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
     printf("\n\n<Input_std>  Your input file was normally read.\n");
     printf("<Input_std>  The system includes %i species and %i atoms.\n",
             real_SpeciesNum,atomnum);

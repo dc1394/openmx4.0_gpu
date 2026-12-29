@@ -272,8 +272,8 @@ static SetHamiltonianGpuTurnPlan Set_Hamiltonian_CreateGpuTurnPlan(OpenMXHamilto
         /* [0]: the largest need of any registered GPU phase; [1]: the same
            restricted to the diagonalization planners.  The test hook counts
            as a diagonalization need so it exercises the same branches. */
-        local_needs[0] = (unsigned long long)OpenMX_GpuPhaseNeed_Max();
-        local_needs[1] = (unsigned long long)OpenMX_GpuPhaseNeed_MaxPrefixed("band_");
+        local_needs[0] = (unsigned long long)openmx_gpu_phase_need_max(hamiltonian_state->phase_needs);
+        local_needs[1] = (unsigned long long)openmx_gpu_band_need_max(hamiltonian_state->phase_needs);
         if (local_needs[0] < test_need) local_needs[0] = test_need;
         if (local_needs[1] < test_need) local_needs[1] = test_need;
 

@@ -1,5 +1,6 @@
 #include "native_resources.hpp"
 #include "calculation_context.hpp"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -105,6 +106,19 @@ extern "C" int openmx_core_native_resources(OpenMXCoreContext* context,const cha
     *out=context->native_resources.get(name,reset);
   });
 }
+extern "C" OpenMXGpuPhaseNeeds* openmx_core_gpu_phase_needs(OpenMXCoreContext* context) {
+  return context ? &context->native_resources.phase_needs : nullptr;
+}
+
+extern "C" size_t openmx_gpu_band_need_max(const OpenMXGpuPhaseNeeds* needs) {
+  return needs ? std::max({needs->band_col,needs->band_noncol_ev,
+                           needs->band_noncol_vec,needs->band_noncol_dm}) : 0;
+}
+
+extern "C" size_t openmx_gpu_phase_need_max(const OpenMXGpuPhaseNeeds* needs) {
+  return needs ? std::max(openmx_gpu_band_need_max(needs),needs->density_grid) : 0;
+}
+
 extern "C" void openmx_core_native_resources_clear(OpenMXCoreContext* context) {
   if(context) {
     // Detach before invoking any native callback. A callback can itself
@@ -113,11 +127,13 @@ extern "C" void openmx_core_native_resources_clear(OpenMXCoreContext* context) {
     try {
       std::lock_guard lock(context->native_resources.mutex);
       retired.swap(context->native_resources.groups);
+      context->native_resources.phase_needs={};
     } catch (...) {return;}
     retired.clear();
     context->mixing_history={};
     context->scf_control={};
     context->adaptive_scf={};
+    context->nc_input={};
     openmx_core_release_potential_history(context);
     openmx_core_release_dft_grid(context);
     context->dft_grid_used=false;

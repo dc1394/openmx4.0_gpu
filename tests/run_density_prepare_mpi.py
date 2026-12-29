@@ -47,6 +47,7 @@ prefix = r'''
 #define _POSIX_C_SOURCE 200809L
 #include <mpi.h>
 #include "openmx_env.h"
+#include "openmx_core_native_resources.h"
 typedef struct OpenMXAtomicViews OpenMXAtomicViews;
 typedef struct OpenMXDensityGpuState OpenMXDensityGpuState;
 typedef struct OpenMXHamiltonianGpuState OpenMXHamiltonianGpuState;
@@ -65,7 +66,6 @@ static int Matomnum=1, M2G[5]={0,1,2,3,4}, GridN_Atom[5]={0,2,2,2,2};
 static int rank_id, resident=1, fail_alloc, density_ranks;
 static int budget_grow, grow_ok=1, otf_available=1;
 static int Host_ID=0, level_stdout=2;
-static size_t registered_need;
 static int Grid_Precision_Kernel(void) { return 2; }
 static int split_calls, reduce_calls;
 static int test_split_type(MPI_Comm comm,int split,int key,MPI_Info info,MPI_Comm *out) {
@@ -90,7 +90,6 @@ static int acc_get_num_devices(int x) { (void)x; return 1; }
 static int acc_get_device_num(int x) { (void)x; return 0; }
 static int gpu_rank_device_usable(void) { return 1; }
 static int OpenMX_GpuMemGetInfo(size_t *f,size_t *t) { *f=*t=(size_t)16*1024*1024*1024; return 0; }
-static void OpenMX_GpuPhaseNeed_Register(const char *n,size_t b) { (void)n; registered_need=b; }
 static int Set_Hamiltonian_OnTheFly_DensityStage(OpenMXHamiltonianGpuState *hamiltonian_state,int ranks,size_t *need,size_t *budget) {
   (void)ranks; *need=128; *budget=1024; return 1;
 }
@@ -146,7 +145,9 @@ for name in names:
     parts.append(text)
 parts.append(r'''
 int main(int argc,char **argv) {
+  OpenMXGpuPhaseNeeds needs={0};
   OpenMXDensityGpuState storage={0};
+  storage.phase_needs=&needs;
   OpenMXDensityGpuState *density_state=&storage;
   density_state->last_path=density_state->last_cpu=-1;
   density_state->last_workspace=density_state->last_failed=-1;
@@ -173,7 +174,7 @@ int main(int argc,char **argv) {
       SDG_local_free(density_state); Matomnum=3;
       GridN_Atom[1]=GridN_Atom[2]=GridN_Atom[3]=INT_MAX;
     }
-    if(step==6) { scf_eigen_lib_flag=0; density_ranks=7; registered_need=1234; }
+    if(step==6) { scf_eigen_lib_flag=0; density_ranks=7; needs.density_grid=1234; }
     if(step<7) {
       expected_ok=!((step==2 && rank_id==3) || (step==3 && rank_id==1) ||
                     (step==5 && rank_id==1) || step==6);
@@ -225,7 +226,7 @@ int main(int argc,char **argv) {
     ok=Set_Density_Grid_GPU_Local_Prepare(density_state,NULL,cnt_kind,0);
     if(step==6 || step==15) {
       check(split_calls==splits_before && reduce_calls==reductions_before,"CPU path entered collectives");
-      check(density_ranks==0 && registered_need==0,"CPU path retained GPU budget hints");
+      check(density_ranks==0 && needs.density_grid==0,"CPU path retained GPU budget hints");
     }
     else {
       check(split_calls==splits_before+1 &&
@@ -241,7 +242,7 @@ int main(int argc,char **argv) {
     if(step==16 || step==20) check(density_state->local.ready && !density_state->local.otf,"final CSR density missing");
     if(step==0 || step==1) {
       check(density_ranks==1,"wrong OTF rank count");
-      check(registered_need==2*(7*sizeof(uint32_t)+3*sizeof(double)+2*sizeof(float)),
+      check(needs.density_grid==2*(7*sizeof(uint32_t)+3*sizeof(double)+2*sizeof(float)),
             "CSR phase hint omitted transient double-float image");
       if(rank_id==0 || rank_id==3) {
         check(density_state->local.ready && density_state->local.output_count==2,"CSR not ready");
@@ -272,7 +273,7 @@ env.setdefault("OMPI_CC", "gcc")
 with tempfile.TemporaryDirectory(prefix="openmx-density-mpi-") as tmp:
     cfile, binary = Path(tmp)/"check.c", Path(tmp)/"check"
     cfile.write_text("\n\n".join(parts))
-    subprocess.run(shlex.split(env.get("MPICC", "mpicc")) + ["-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-I"+str(ROOT/"source"), str(cfile), str(ROOT/"source/openmx_env.c"), "-o", str(binary)], env=env, check=True)
+    subprocess.run(shlex.split(env.get("MPICC", "mpicc")) + ["-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-I"+str(ROOT/"source"), "-I"+str(ROOT/"core/include"), str(cfile), str(ROOT/"source/openmx_env.c"), "-o", str(binary)], env=env, check=True)
     for ranks in (4, 18):
         result = subprocess.run(shlex.split(env.get("MPIEXEC", "mpirun")) +
                                 ["--oversubscribe", "--bind-to", "none", "-np", str(ranks), str(binary)],

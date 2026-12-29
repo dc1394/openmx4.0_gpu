@@ -10,7 +10,7 @@
 "common-header objects written by some function (direct or through)": 503,
 "function-object edges (common header)": 11001,
 "objects with external linkage defined outside openmx_globals.c": 180,
-"file-scope statics": 312,
+"file-scope statics": 310,
 "function-local statics": 75,
 "environment variables (names read, every unit)": 261,
 "functions calling getenv directly (outside openmx_env.c)": 0,
@@ -12889,18 +12889,6 @@
 "unit": "source/openmx_common.c",
 "name": "NBLK",
 "type": "i32 128",
-"const": false
-},
-{
-"unit": "source/openmx_common.c",
-"name": "OpenMX_GpuPhaseNeed_Bytes",
-"type": "[8 x i64] zeroinitializer",
-"const": false
-},
-{
-"unit": "source/openmx_common.c",
-"name": "OpenMX_GpuPhaseNeed_Name",
-"type": "[8 x [32 x i8]] zeroinitializer",
 "const": false
 },
 {

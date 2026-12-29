@@ -34,9 +34,15 @@
 #include <openmx/core/radial.hpp>
 #include <openmx/basis/quadrature.hpp>
 #include <openmx/basis/real_harmonics.hpp>
+#ifdef OPENMX_TEST_SCF_HISTORY
+#include "../tests/difference_trial.hpp"
+#endif
 
 struct OpenMXResidualGram {
   openmx::scf::ResidualGram matrix;
+#ifdef OPENMX_TEST_SCF_HISTORY
+  std::unique_ptr<openmx::test::DifferenceTrial> trial;
+#endif
 };
 
 // Private definition shared by C ABI modules. No implicit/default context.
@@ -81,6 +87,7 @@ struct OpenMXCoreContext {
   OpenMXMixingHistory mixing_history{};
   OpenMXScfControl scf_control{};
   OpenMXAdaptiveScf adaptive_scf{};
+  OpenMXNCInput nc_input{};
   OpenMXBandEnergies band_energies{};
   OpenMXEnergyComponents energy_components{};
   OpenMXThermodynamicEnergies thermodynamic_energies{};
