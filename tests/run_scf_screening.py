@@ -29,6 +29,29 @@ empty.occupation.orbitals>
 """
 
 
+def check_trace(log, lines, applied):
+    volume = float(re.search(r"Cell_Volume\s*=\s*(\S+)", log)[1])
+    previous = count = 0
+    for line in lines:
+        row = dict(field.split("=", 1) for field in line.split()[1:])
+        step = int(row["step"])
+        if step <= previous:
+            raise ValueError(f"repeated or out-of-order spectrum: {line}")
+        previous = step
+        k2 = float(row["kappa2"])
+        if row["reason"] == "applied":
+            expected = 4 * math.pi * float(row["dN_dmu"]) / volume
+            if not (0 < k2 < math.inf and math.isclose(k2, expected, rel_tol=1e-10)
+                    and abs(float(row["electron_error"])) <= 1e-8
+                    and 0 <= float(row["tail"]) <= 1e-9):
+                raise ValueError(f"invalid thermal response: {line}")
+            count += 1
+        elif k2 != 0:
+            raise ValueError(f"skipped update still has a filter: {line}")
+    if count != applied:
+        raise ValueError("trace and summary disagree on applied updates")
+
+
 def run(args, root, tag, extra, reject=None):
     path = root / tag
     path.mkdir()
@@ -61,6 +84,8 @@ def run(args, root, tag, extra, reject=None):
             raise ValueError(f"{tag}: filter never applied")
         if len(trace) != (int(summary[1]) if tag == "trace" else 0):
             raise ValueError(f"{tag}: missing or unsolicited trace")
+        if trace:
+            check_trace(log, trace, int(summary[2]))
     energy, atoms, forces, _ = read_output(path / "Al4.out", require_converged=True)
     uh0 = float(re.search(r"^\s*UH0\s*=\s*(\S+)", log, re.M)[1])
     norms = list(map(float, re.findall(r"NormRD\s*=\s*(\S+)", log)))
@@ -92,14 +117,18 @@ def main():
         off = run(args, root, "off", MANUAL.replace("Adaptive mixing", "Adaptive off"))
         compare(baseline, off, True)
         manual = run(args, root, "manual", MANUAL)
+        minimal = run(args, root, "minimal", "scf.Adaptive.ChargeScreening on\n")
         trace = run(args, root, "trace", MANUAL + "scf.Adaptive.Trace on\n")
         compare(baseline, manual, False)
+        compare(manual, minimal, True)
         compare(manual, trace, True)
         fixed = run(args, root, "fixed", NON_FERMI)
         compare(fixed, run(args, root, "non-fermi", MANUAL + NON_FERMI), True)
         for spin in ("split", "extended"):
-            run(args, root, spin, MANUAL.replace("shared", spin) + "scf.Adaptive.Trace on\n",
-                reject="Width none, SpinMix shared")
+            for trace_flag in ("off", "on"):
+                run(args, root, f"{spin}-{trace_flag}",
+                    MANUAL.replace("shared", spin) + f"scf.Adaptive.Trace {trace_flag}\n",
+                    reject="Width none, SpinMix shared")
         run(args, root, "auto", MANUAL.replace("AutoPath off", "AutoPath on"), reject="AutoPath off")
         run(args, root, "model", MANUAL + "scf.Adaptive.Screening.FreeElectron on\n",
             reject="unsupported with manual thermal screening")
