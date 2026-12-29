@@ -234,6 +234,7 @@ typedef struct {
 /* Retained matrix-element/OTF storage belongs to one calculation. The
    borrowed orbital view is never dereferenced by the owner's reset. */
 struct OpenMXHamiltonianGpuState {
+  struct OpenMXGpuPhaseNeeds *phase_needs;
   OpenMXOrbitalGpuState *orbital_state;
   int initialized;
   OpenMXGridDeviceAffinity affinity;
@@ -2249,6 +2250,7 @@ OpenMXHamiltonianGpuState *Set_Hamiltonian_GPU_Bind_Resources(OpenMXCoreContext 
   }
   OpenMXHamiltonianGpuState *hamiltonian_state=(OpenMXHamiltonianGpuState *)metadata;
   if (!hamiltonian_state->initialized) {
+    hamiltonian_state->phase_needs = openmx_core_gpu_phase_needs(core);
     hamiltonian_state->orbital_state=Set_Orbitals_Grid_GPU_Bind_Resources(core);
 #if OPENMX_GPU_HIP
     hamiltonian_state->demote_enabled = 1;

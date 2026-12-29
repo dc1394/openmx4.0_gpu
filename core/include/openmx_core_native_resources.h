@@ -1,9 +1,14 @@
 #ifndef OPENMX_CORE_NATIVE_RESOURCES_H
 #define OPENMX_CORE_NATIVE_RESOURCES_H
 #include "openmx_core.h"
+#include "openmx_core_gpu_phase_needs.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Shared only by phases of this calculation. Valid until destruction,
+   reset to zero by openmx_core_native_resources_clear and finish. */
+OpenMXGpuPhaseNeeds *openmx_core_gpu_phase_needs(OpenMXCoreContext*);
 
 typedef struct OpenMXNativeResources OpenMXNativeResources;
 typedef int (*OpenMXNativeResourceRelease)(void *value, int device);

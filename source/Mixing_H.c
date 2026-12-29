@@ -65,6 +65,7 @@ typedef struct {
 } MixH_IncState;
 
 struct OpenMXMixingHState {
+  struct OpenMXGpuPhaseNeeds *phase_needs;
   OpenMXChemicalPotentials *chemical; /* borrowed from this calculation */
   OpenMXNativeResources *resources; /* borrowed from this calculation */
   OpenMXMixingHistory *history; /* shared by this calculation's mixing methods */
@@ -2614,7 +2615,7 @@ static int MixH_GpuPreflight(MixingHState *state, int MD_iter, int myid)
        the band solver what it uses at the concurrency it selected in this
        step (only the k-point owners know): without it the solver would have
        to reduce that concurrency, or find no room even for one k-point. */
-    const size_t plan=OpenMX_GpuPhaseNeed_Plan();
+    const size_t plan=OpenMX_GpuPhaseNeed_Plan(state->phase_needs);
     unsigned long long keep=(unsigned long long)(reserve<plan ? plan : reserve),level_keep=0ULL;
     MPI_Allreduce(&keep,&level_keep,1,MPI_UNSIGNED_LONG_LONG,MPI_MAX,mpi_comm_level1);
     state->capacity_keep=(size_t)level_keep;
@@ -4575,6 +4576,7 @@ OpenMXMixingHState *Mixing_H_Bind_Resources(OpenMXCoreContext *core)
   }
   MixingHState *state=(MixingHState*)metadata;
   if (!state->initialized) {
+    state->phase_needs = openmx_core_gpu_phase_needs(core);
     state->resources=owner;
     if(!openmx_core_mixing_history(core,&state->history,error,sizeof(error))) {
       fprintf(stderr,"OpenMX mixing history: %s\n",error);

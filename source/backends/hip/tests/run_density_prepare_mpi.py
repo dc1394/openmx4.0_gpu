@@ -94,7 +94,8 @@ static int level_stdout=3, Host_ID=0, workspace_ok=1;
 static int Set_Density_Grid_OTF_Prepare(OpenMXHamiltonianGpuState *hamiltonian_state,const OpenMXAtomicViews *atomic,int k,size_t *need,size_t *avail) {
   (void)atomic; *need=1024; *avail=workspace_ok ? 2048 : 512; return k==0 && workspace_ok;
 }
-static size_t registered_need = 12345;
+#include "openmx_core_gpu_phase_needs.h"
+static OpenMXGpuPhaseNeeds needs;
 static int split_calls, reduce_calls;
 static int test_split_type(MPI_Comm comm,int split,int key,MPI_Info info,MPI_Comm *out) {
   split_calls++;
@@ -116,11 +117,11 @@ static int OpenMX_HostSimdStageOnHost(const char *name,size_t need,size_t budget
 static int hipGetDeviceCount(int *p) { *p=1; return 0; }
 static int hipGetDevice(int *p) { *p=0; return 0; }
 static int omp_get_num_devices(void) { return 1; }
+static int omp_get_default_device(void) { return 0; }
 static int openmx_gpu_is_apu(void) { return 0; }
 static int gpu_rank_device_usable(void) { return device_usable; }
 static int openmx_gpu_ranks_per_device_noncollective(void) { return 4; }
 static int OpenMX_GpuMemGetInfo(size_t *f,size_t *t) { *f=*t=(size_t)16*1024*1024*1024; return 0; }
-static void OpenMX_GpuPhaseNeed_Register(const char *n,size_t b) { (void)n; registered_need=b; }
 static int Set_Hamiltonian_MatrixElementsTables_Ready(OpenMXHamiltonianGpuState *hamiltonian_state,int k) { return k==0 && tables; }
 static int Set_Density_Grid_OTF_Possible(OpenMXHamiltonianGpuState *hamiltonian_state,const OpenMXAtomicViews *atomic,int k) { (void)atomic; otf_calls++; return k==0 && otf_possible; }
 static void check(int ok,const char *what) {
@@ -166,7 +167,7 @@ static void roles(void) {
 }
 
 int main(int argc,char **argv) {
-  OpenMXDensityGpuState storage={0};
+  OpenMXDensityGpuState storage={.phase_needs=&needs};
   OpenMXDensityGpuState *density_state=&storage;
   density_state->last_path=density_state->last_cpu=-1;
   density_state->last_workspace=density_state->last_failed=-1;
@@ -202,7 +203,7 @@ int main(int argc,char **argv) {
       GridN_Atom[1]=GridN_Atom[2]=GridN_Atom[3]=INT_MAX;
       expect_ok=0;
     }
-    if(step==7) { scf_eigen_lib_flag=0; registered_need=1234; expect_ok=0; }
+    if(step==7) { scf_eigen_lib_flag=0; OpenMX_GpuPhaseNeed_Register(&needs,"density_grid_local",1234); expect_ok=0; }
     if(step==8) {
       GridN_Atom[1]=GridN_Atom[2]=GridN_Atom[3]=2;
       if(rank_id==3) SDG_local_free(density_state);
@@ -221,7 +222,7 @@ int main(int argc,char **argv) {
     check(split_calls==splits_before,"no MPI_Comm_split_type");
     if(step==7 || step==15) {
       check(reduce_calls==reductions_before,"CPU path entered a collective");
-      check(registered_need==0,"CPU path kept a GPU phase need");
+      check(OpenMX_GpuPhaseNeed_MaxPrefixed(&needs,"density_grid_local")==0,"CPU path kept a GPU phase need");
     }
     else {
       check(reduce_calls==reductions_before+2,"census and host vote on every GPU rank");
@@ -265,7 +266,7 @@ int main(int argc,char **argv) {
       {
         unsigned long long mine = (density_state->local.ready && !density_state->local.otf) ? density_state->local.extra_bytes : 0, sum = 0;
         MPI_Allreduce(&mine,&sum,1,MPI_UNSIGNED_LONG_LONG,MPI_SUM,mpi_comm_level1);
-        check(registered_need==sum && sum>0,"published CSR need");
+        check(OpenMX_GpuPhaseNeed_MaxPrefixed(&needs,"density_grid_local")==sum && sum>0,"published CSR need");
       }
     }
     if(step==2 && rank_id==3) check(density_state->local.unavailable && !density_state->local.ready,"allocation failure marks the rank");
@@ -320,7 +321,7 @@ def main():
         cfile, binary = Path(tmp) / "check.c", Path(tmp) / "check"
         cfile.write_text("\n\n".join(parts))
         subprocess.run(shlex.split(args.mpicc) + ["-std=c11", "-O1", "-g", "-Wall", "-Wextra",
-                                                  "-Wno-unused-function", "-I"+str(ROOT/"source"), str(cfile), str(ROOT/"source/openmx_env.c"), "-o", str(binary)],
+                                                  "-Wno-unused-function", "-I"+str(ROOT/"source"), "-I"+str(ROOT/"core/include"), str(cfile), str(ROOT/"source/openmx_env.c"), "-o", str(binary)],
                        env=env, check=True)
         run = subprocess.run(shlex.split(args.mpirun) + ["--oversubscribe", "--bind-to", "none", "-np", "4", str(binary)],
                              env=env, timeout=60, check=True, capture_output=True, text=True)

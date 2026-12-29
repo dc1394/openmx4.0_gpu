@@ -52,11 +52,6 @@ static int openmx_eigen_refine_configure(int,int,int* ratio){*ratio=0;return pol
 static double openmx_eigen_refine_until(){return 1e-5;}
 static int BandCol_ReleaseDMDeviceWorkspace_HIP(){external_workspace_drains++;return 0;}
 static void openmx_gemmul8ReleaseWorkspaces(){external_workspace_drains++;}
-// The registered turn plan ends with the calculation's caches.
-size_t planned_bytes=0;
-static void OpenMX_GpuPhaseNeed_Register(const char* phase,size_t bytes){
-    check(!std::strcmp(phase,BAND_NONCOL?"plan_band_noncol":"plan_band_col"),"released another phase's need");planned_bytes=bytes;
-}
 static void openmx_gemmul8TrimWorkspaces(){external_workspace_drains++;}
 static void refine_check(int status,const char* message){check(status==0,message);}
 #define wait_cudafunc(status) refine_check(status,"CUDA operation")
@@ -185,7 +180,13 @@ int main(){try{
         check(!a->kref && !a->refine_x && !a->refine_state.basis_valid,"cycle end left warm bases live");
         check(a->k_overlap && openmx_core_native_resource_count(a->resources)>0,"cycle end lost retained overlap/solver cache");
         check(openmx_core_native_resource_count(b->resources)==count_b && b->kref && b->refine_state.basis_valid,"cycle end invalidated another calculation");
-        planned_bytes=4096;band_release(a);check(!planned_bytes,"run boundary kept the turn plan of a finished calculation");
+        const char* plan=BAND_NONCOL?"plan_band_noncol":"plan_band_col";
+        OpenMX_GpuPhaseNeed_Register(a->phase_needs,plan,4096);
+        OpenMX_GpuPhaseNeed_Register(b->phase_needs,plan,2048);
+        check(OpenMX_GpuPhaseNeed_Plan(a->phase_needs)==4096,"incorrect plan ownership");
+        band_release(a);
+        check(OpenMX_GpuPhaseNeed_Plan(b->phase_needs)==2048,"released another calculation's plan");
+        check(!OpenMX_GpuPhaseNeed_Plan(a->phase_needs),"run boundary kept the turn plan of a finished calculation");
         band_release(a);
 #if OPENMX_GPU_HIP && BAND_NONCOL
         check(!a->mi300a_build_cache && b->mi300a_build_cache,"build cache release crossed calculations or retained a stale pointer");

@@ -105,6 +105,9 @@ extern "C" int openmx_core_native_resources(OpenMXCoreContext* context,const cha
     *out=context->native_resources.get(name,reset);
   });
 }
+extern "C" OpenMXGpuPhaseNeeds* openmx_core_gpu_phase_needs(OpenMXCoreContext* context) {
+  return context ? &context->native_resources.phase_needs : nullptr;
+}
 extern "C" void openmx_core_native_resources_clear(OpenMXCoreContext* context) {
   if(context) {
     // Detach before invoking any native callback. A callback can itself
@@ -115,6 +118,7 @@ extern "C" void openmx_core_native_resources_clear(OpenMXCoreContext* context) {
       retired.swap(context->native_resources.groups);
     } catch (...) {return;}
     retired.clear();
+    context->native_resources.phase_needs={};
     context->mixing_history={};
     context->scf_control={};
     openmx_core_release_potential_history(context);

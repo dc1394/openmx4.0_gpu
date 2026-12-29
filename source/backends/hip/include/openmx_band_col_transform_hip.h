@@ -251,8 +251,8 @@ static int BandCol_RefineFits(BandColState *state, int base, int n, int maxn, in
             required = (extra + matrices) * (size_t)turns + reserve;
     }
     MPI_Allreduce(&local_fit, &fit, 1, MPI_INT, MPI_MIN, mpi_comm_level1);
-    if (fit && owns_dense && OpenMX_GpuPhaseNeed_MaxPrefixed("plan_band_col") < required)
-        OpenMX_GpuPhaseNeed_Register("plan_band_col", required);
+    if (fit && owns_dense && OpenMX_GpuPhaseNeed_MaxPrefixed(state->phase_needs, "plan_band_col") < required)
+        OpenMX_GpuPhaseNeed_Register(state->phase_needs, "plan_band_col", required);
     return fit;
 }
 

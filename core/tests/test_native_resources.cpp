@@ -45,6 +45,33 @@ void lifecycle() {
   }
   require(event_count==4 && events[2]==1 && events[3]==105,"context destruction did not own new group");
 }
+void phase_needs() {
+  auto first=context(), second=context();
+  auto *a=openmx_core_gpu_phase_needs(first.get());
+  auto *b=openmx_core_gpu_phase_needs(second.get());
+  require(a && b && a!=b && !openmx_core_gpu_phase_needs(nullptr),"phase table ownership");
+  require(!OpenMX_GpuPhaseNeed_Max(a) && !OpenMX_GpuPhaseNeed_Plan(b),"nonempty initial needs");
+  for (size_t peak : {9000U, 9U, 9000U}) {
+    OpenMX_GpuPhaseNeed_Register(a,"band_col",peak);
+    OpenMX_GpuPhaseNeed_Register(a,"density_grid_local",peak+1);
+    OpenMX_GpuPhaseNeed_Register(b,"band_noncol_ev",777);
+    OpenMX_GpuPhaseNeed_Register(a,"plan_band_col",peak+3);
+    OpenMX_GpuPhaseNeed_Register(b,"plan_band_noncol",555);
+    OpenMX_GpuPhaseNeed_Register(a,"plan_band_noncol",peak+2);
+    require(OpenMX_GpuPhaseNeed_Max(a)==peak+1 && OpenMX_GpuPhaseNeed_MaxPrefixed(a,"band_")==peak,
+            "selected plan counted as full need");
+    require(OpenMX_GpuPhaseNeed_Plan(a)==peak+3,"lost Col reservation");
+    OpenMX_GpuPhaseNeed_Register(a,"plan_band_col",0);
+    require(OpenMX_GpuPhaseNeed_Plan(a)==peak+2,"lost NC reservation");
+    openmx_core_native_resources_clear(first.get());
+    require(openmx_core_gpu_phase_needs(first.get())==a &&
+            !OpenMX_GpuPhaseNeed_Max(a) && !OpenMX_GpuPhaseNeed_Plan(a),"stale needs after clear");
+    require(OpenMX_GpuPhaseNeed_Max(b)==777 && OpenMX_GpuPhaseNeed_Plan(b)==555,
+            "cleared another calculation's needs");
+  }
+  openmx_core_finish(second.get());
+  require(!OpenMX_GpuPhaseNeed_Max(b) && !OpenMX_GpuPhaseNeed_Plan(b),"finish kept reservations");
+}
 void host() {
   auto c=context();auto* g=group(c.get());
   auto* a=static_cast<unsigned char*>(openmx_core_native_malloc(g,16,7,1));require(a,"host allocation");
@@ -242,7 +269,7 @@ void owned_unwind() {
 int main(int argc,char** argv) {
   try {
     const std::string name=argc==2?argv[1]:"";
-    if(name=="lifecycle")lifecycle();else if(name=="host")host();else if(name=="domains")domains();
+    if(name=="lifecycle")lifecycle();else if(name=="phase-needs")phase_needs();else if(name=="host")host();else if(name=="domains")domains();
     else if(name=="ordering")ordering();else if(name=="state")state();else if(name=="invalid")invalid();
     else if(name=="allocation")allocation();else if(name=="concurrent")concurrent();
     else if(name=="owned-lifecycle")owned_lifecycle();else if(name=="owned-invalid")owned_invalid();

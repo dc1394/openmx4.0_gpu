@@ -412,6 +412,7 @@ def main():
 typedef cuDoubleComplex dcomplex;
 typedef struct {
     OpenMXNativeResources *resources;
+    OpenMXGpuPhaseNeeds *phase_needs;
     int mgpu_host_dense;
     EigenRefineState refine_state;
     EigenRefineDevice refine_dev;
@@ -424,9 +425,6 @@ typedef struct {
 static BandNonColState fixture;
 static int boundary_releases;
 #define wait_cudafunc(status) refine_check(status,"cache cleanup")
-static void OpenMX_GpuPhaseNeed_Register(const char *phase,size_t bytes) {
-    CHECK(!strcmp(phase,"plan_band_noncol") && !bytes);
-}
 static void BandNonCol_KRefReset(BandNonColState *state) {}
 void openmx_eigen_refine_device_release(EigenRefineDevice *dev) { boundary_releases++; }
 static void BandNonCol_KOverlapReset(BandNonColState *state) {}
@@ -448,6 +446,7 @@ static void *device_buffer(void) {
 int main(void) {
     char error[256];OpenMXCoreContext *core=openmx_core_create_host(error,sizeof(error)); CHECK(core);
     CHECK(openmx_core_native_resources(core,"band-boundary",NULL,&resources,error,sizeof(error)));
+    fixture.phase_needs=openmx_core_gpu_phase_needs(core);
     fixture.resources=resources;
     for(int iteration=0;iteration<100;iteration++) {
         fixture.refine_state.resources=resources;
@@ -458,7 +457,9 @@ int main(void) {
         fixture.dm_occ_workspace.occ=hmalloc(8,sizeof(double),"occupation");
         fixture.dm_occ_workspace.eig_occ=hmalloc(8,sizeof(double),"weighted occupation");
         fixture.refine.iterations=8;fixture.refine.force_fp64=1;fixture.refine.kdense=1;
+        OpenMX_GpuPhaseNeed_Register(fixture.phase_needs,"plan_band_noncol",1024);
         BandNonCol_ReleaseCaches(&fixture);BandNonCol_ReleaseCaches(&fixture);
+        CHECK(!OpenMX_GpuPhaseNeed_Plan(fixture.phase_needs));
         CHECK(!openmx_core_native_resource_count(resources));
         CHECK(!fixture.refine_x_n && !fixture.refine_e0_n);
         CHECK(fixture.refine.iterations==-1 && !fixture.refine.force_fp64 && !fixture.refine.kdense);

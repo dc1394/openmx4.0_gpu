@@ -8,6 +8,7 @@
 struct NativeResourceGroups {
   struct Delete { void operator()(OpenMXNativeResources*) const noexcept; };
   using Group = std::unique_ptr<OpenMXNativeResources, Delete>;
+  OpenMXGpuPhaseNeeds phase_needs{};
   std::mutex mutex;
   std::map<std::string,Group,std::less<>> groups;
   OpenMXNativeResources* get(const char*,OpenMXNativeResourceReset);

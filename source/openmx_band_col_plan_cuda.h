@@ -547,7 +547,7 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
                 const size_t full_need = BandCol_SaturatingAdd(reserve, BandCol_SaturatingMul((size_t)cmax, declared));
 
                 if (full_need != SIZE_MAX) {
-                    OpenMX_GpuPhaseNeed_Register("band_col", full_need);
+                    OpenMX_GpuPhaseNeed_Register(state->phase_needs, "band_col", full_need);
                 }
             }
 
@@ -571,8 +571,8 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
             /* what the selected wave takes, for caches that stay on the
                device beside it (Mixing_H's residual history) */
             if (selected_peak <= (unsigned long long)(SIZE_MAX - reserve) &&
-                OpenMX_GpuPhaseNeed_MaxPrefixed("plan_band_col") < (size_t)selected_peak + reserve) {
-                OpenMX_GpuPhaseNeed_Register("plan_band_col", (size_t)selected_peak + reserve);
+                OpenMX_GpuPhaseNeed_MaxPrefixed(state->phase_needs, "plan_band_col") < (size_t)selected_peak + reserve) {
+                OpenMX_GpuPhaseNeed_Register(state->phase_needs, "plan_band_col", (size_t)selected_peak + reserve);
             }
 
             /* When every rank sharing the device fits at once, the turn

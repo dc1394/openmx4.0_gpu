@@ -58,6 +58,8 @@ static void openmx_core_native_free(OpenMXNativeResources *r,void *p) { (void)r;
 '''
 
 PLAN_COMMON = r'''
+#include "openmx_core_gpu_phase_needs.h"
+static OpenMXGpuPhaseNeeds needs;
 typedef struct { double r,i; } dcomplex;
 typedef int MPI_Comm;
 enum { MPI_COMM_NULL=-1, mpi_comm_level1=0, node_group=1, device_group=2, MPI_COMM_TYPE_SHARED=0, MPI_INFO_NULL=0,
@@ -110,6 +112,7 @@ static size_t openmx_eigen_refine_gemm_bytes(int cplx,int n,int m,int blocked) {
     (void)n;(void)m;CHECK(cplx);return blocked ? model.capped : model.full;
 }
 typedef struct {
+    OpenMXGpuPhaseNeeds *phase_needs;
     OpenMXNativeResources *resources;
     int mgpu_host_dense,refine_x_n,RefineWorkBytes_n,plan_blocked_products,plan_host_vectors,plan_verbose;
     size_t RefineWorkBytes_bytes;
@@ -117,6 +120,7 @@ typedef struct {
     int AutoGpuTurnLimit_last_limit[3],AutoGpuTurnLimit_last_device_ranks[3];
 } BandNonColState;
 typedef struct {
+    OpenMXGpuPhaseNeeds *phase_needs;
     OpenMXNativeResources *resources;
     int mgpu_host_dense,refine_x_n,RefineWorkBytes_n,plan_blocked_products,plan_verbose;
     size_t RefineWorkBytes_bytes;
@@ -188,22 +192,22 @@ static void random_model(int order,size_t scratch) {
 
 static void withdraw(void) {
     static const char *const names[]={"band_col","band_noncol_ev","band_noncol_vec","band_noncol_dm","plan_band_col","plan_band_noncol"};
-    for (size_t i=0;i<sizeof(names)/sizeof(*names);i++) OpenMX_GpuPhaseNeed_Register(names[i],0);
-    CHECK(!OpenMX_GpuPhaseNeed_Max() && !OpenMX_GpuPhaseNeed_Plan());
+    for (size_t i=0;i<sizeof(names)/sizeof(*names);i++) OpenMX_GpuPhaseNeed_Register(&needs, names[i],0);
+    CHECK(!OpenMX_GpuPhaseNeed_Max(&needs) && !OpenMX_GpuPhaseNeed_Plan(&needs));
 }
 
 static void compare(const char *solver,int trial,Plan want,int most,int turns,int got,int blocked,int host,int refined,size_t scratch) {
     /* every owner fits: all turns run as one group */
     const int group=(want.ranks==model.ranks && model.ranks<=most && want.ranks<turns) ? turns : want.ranks;
-    if (got!=group || blocked!=want.blocked || host!=want.host || OpenMX_GpuPhaseNeed_Plan()!=want.peak+reserve()) {
+    if (got!=group || blocked!=want.blocked || host!=want.host || OpenMX_GpuPhaseNeed_Plan(&needs)!=want.peak+reserve()) {
         fprintf(stderr,"%s trial %d: group %d (want %d), blocked %d (%d), host %d (%d), plan %zu (%zu); %d ranks, refined %d\n",
-                solver,trial,got,group,blocked,want.blocked,host,want.host,OpenMX_GpuPhaseNeed_Plan(),want.peak+reserve(),
+                solver,trial,got,group,blocked,want.blocked,host,want.host,OpenMX_GpuPhaseNeed_Plan(&needs),want.peak+reserve(),
                 model.ranks,refined);
         exit(2);
     }
     /* the full-concurrency need is separate from the plan */
-    CHECK(OpenMX_GpuPhaseNeed_Max()==OpenMX_GpuPhaseNeed_MaxPrefixed("band_"));
-    CHECK(OpenMX_GpuPhaseNeed_Max()==(size_t)(most<model.ranks ? most : model.ranks)*held_by_one(refined,0,0,scratch)+reserve());
+    CHECK(OpenMX_GpuPhaseNeed_Max(&needs)==OpenMX_GpuPhaseNeed_MaxPrefixed(&needs, "band_"));
+    CHECK(OpenMX_GpuPhaseNeed_Max(&needs)==(size_t)(most<model.ranks ? most : model.ranks)*held_by_one(refined,0,0,scratch)+reserve());
 }
 
 static int seen[2][2][2];   /* blocked, host, all owners at once */
@@ -212,7 +216,7 @@ static void noncollinear(void) {
     const int n2=4096;
     const size_t scratch=sizeof(dcomplex)*(size_t)n2*(size_t)n2;
     for (int trial=0;trial<40000;trial++) {
-        BandNonColState s={0};
+        BandNonColState s={.phase_needs=&needs};
         random_model(n2,scratch);withdraw();
         const int refined=(int)uniform(0,1),most=(int)uniform(1,24),turns=(int)uniform(1,30);
         const int mode=uniform(0,3) ? BANDNONCOL_GPU_TURN_EIGVECS : BANDNONCOL_GPU_TURN_EIGVALS;
@@ -240,7 +244,7 @@ static void collinear(void) {
     const size_t scratch=sizeof(dcomplex)*(size_t)n*(size_t)n;
     int reduced=0;
     for (int trial=0;trial<40000;trial++) {
-        BandColState s={0};
+        BandColState s={.phase_needs=&needs};
         random_model(n,scratch);withdraw();
         const int refined=(int)uniform(0,1),most=(int)uniform(1,24),turns=(int)uniform(1,30);
         const int fp64=!refined || uniform(0,1);          /* a refined call may diagonalize the overlap in FP64 */
@@ -271,13 +275,13 @@ static void collinear(void) {
    3698 MiB with the FP32 workspace beside the full product workspace. */
 static void reported_case(void) {
     const size_t scratch=sizeof(dcomplex)*(size_t)4672*(size_t)4672;
-    BandNonColState s={0};
+    BandNonColState s={.phase_needs=&needs};
     model.ranks=8;model.total=15830*MIB;model.free=9429*MIB;
     model.base=2412*MIB;model.fp64=671*MIB;model.capped=256*MIB;model.fp32=710*MIB;model.full=1259*MIB;model.blocks=scratch;
     withdraw();
     CHECK(BandNonCol_AutoGpuTurnLimit(&s,8,2336,4672,1500,1,BANDNONCOL_GPU_TURN_EIGVECS,1,0,8,scratch,1)==2);
     CHECK(!s.plan_blocked_products && !s.plan_host_vectors);
-    CHECK(OpenMX_GpuPhaseNeed_Plan()==2*2744*MIB+6*scratch+reserve());
+    CHECK(OpenMX_GpuPhaseNeed_Plan(&needs)==2*2744*MIB+6*scratch+reserve());
     /* with the vectors of the finished owners on the host a third one fits */
     model.free=9900*MIB;
     CHECK(BandNonCol_AutoGpuTurnLimit(&s,8,2336,4672,1500,1,BANDNONCOL_GPU_TURN_EIGVECS,1,0,8,scratch,1)==3);
@@ -441,21 +445,13 @@ int main(void) {
 '''
 
 
-def phase_registry():
-    common = (ROOT / 'source/openmx_common.c').read_text()
-    registry = common[common.index('#define OPENMX_GPU_PHASE_NEED_SLOTS'):]
-    last = function(registry, 'OpenMX_GpuPhaseNeed_MaxPrefixed')
-    return ('size_t OpenMX_GpuPhaseNeed_MaxPrefixed(const char *prefix);\n'
-            + registry[:registry.index(last) + len(last)])
-
-
 def planners():
     noncol = native_source(ROOT / 'source/Band_DFT_NonCol.c')
     col = native_source(ROOT / 'source/Band_DFT_Col.c')
     record = pod(col, 'BandColGpuUuidRecord')
     return '\n'.join([
         PREFIX, CUDA_PREFIX, PLAN_COMMON, PLAN_MODEL,
-        phase_registry(), record,
+        record,
         *re.findall(r'^#define BANDNONCOL_GPU_TURN_\w+ +\d+$', noncol, re.M),
         *(function(noncol, name) for name in (
             'BandNonCol_CheckedAdd', 'BandNonCol_CheckedMul', 'BandNonCol_MaxBytes',
@@ -469,8 +465,8 @@ def planners():
 
 HIP_MODEL = r'''
 typedef int hipError_t;
-typedef struct { int mgpu_host_dense,mi300a_k_enabled,mi300a_k_rank_limit,gpu_dense_refused; } BandNonColState;
-typedef struct { int mgpu_host_dense,refine_x_n; dcomplex *refine_x; void *density_state,*hamiltonian_state; } BandColState;
+typedef struct { OpenMXGpuPhaseNeeds *phase_needs; int mgpu_host_dense,mi300a_k_enabled,mi300a_k_rank_limit,gpu_dense_refused; } BandNonColState;
+typedef struct { OpenMXGpuPhaseNeeds *phase_needs; int mgpu_host_dense,refine_x_n; dcomplex *refine_x; void *density_state,*hamiltonian_state; } BandColState;
 static int BandCol_RefineIterations(BandColState *s) { return 1; }
 static size_t openmx_eigen_refine_fp32_work_bytes(int cplx,int n) { CHECK(cplx);return model.fp32; }
 enum { hipSuccess=0, MPI_MAX=2, Host_ID=0 };
@@ -493,35 +489,35 @@ static void openmx_hipsolver_release_workspace(void) {}
 HIP_HARNESS = r'''
 int main(void)
 {
-    BandColState c={0};
-    BandNonColState nc={0};
+    BandColState c={.phase_needs=&needs};
+    BandNonColState nc={.phase_needs=&needs};
     BandNonColHipPlan plan={0};
     model.total=10000*MIB;model.free=8000*MIB;model.ranks=4;model.base=1200*MIB;
     CHECK(BandCol_NativeGpuDenseFits(&c,1024,1));
-    CHECK(OpenMX_GpuPhaseNeed_Plan()==(1024+4*512+2*80)*MIB+2*1024*sizeof(double));
+    CHECK(OpenMX_GpuPhaseNeed_Plan(&needs)==(1024+4*512+2*80)*MIB+2*1024*sizeof(double));
     model.fp32=1800*MIB;
     CHECK(BandCol_RefineFits(&c,1,1024,256,2,1));
-    CHECK(OpenMX_GpuPhaseNeed_Plan()==(512+2*(1800+6*16))*MIB);
+    CHECK(OpenMX_GpuPhaseNeed_Plan(&needs)==(512+2*(1800+6*16))*MIB);
     CHECK(!BandCol_RefineFits(&c,1,1024,256,4,1));
-    CHECK(OpenMX_GpuPhaseNeed_Plan()==(512+2*(1800+6*16))*MIB);
-    OpenMX_GpuPhaseNeed_Register("plan_band_col",0);
+    CHECK(OpenMX_GpuPhaseNeed_Plan(&needs)==(512+2*(1800+6*16))*MIB);
+    OpenMX_GpuPhaseNeed_Register(&needs, "plan_band_col",0);
     CHECK(BandNonCol_NativeGpuDiagFits(&nc,512,1024,256,1,1,&plan));
-    BandNonCol_PublishHipPlan(&plan,1);
-    CHECK(OpenMX_GpuPhaseNeed_Plan()==(1200+1000+4*512)*MIB);
+    BandNonCol_PublishHipPlan(&nc,&plan,1);
+    CHECK(OpenMX_GpuPhaseNeed_Plan(&needs)==(1200+1000+4*512)*MIB);
     /* Four owners need 9600 MiB, two need 4800 MiB. Only the latter
        must remain free for the next solve after mixing. */
     int turns=BandNonCol_AutoGpuTurnLimit(&nc,4,512,1024,256,1,1,0);
     CHECK(turns==2);
-    BandNonCol_PublishHipPlan(&plan,turns);
-    CHECK(OpenMX_GpuPhaseNeed_Plan()==4800*MIB);
-    CHECK(OpenMX_GpuPhaseNeed_Max()==9600*MIB);
-    OpenMX_GpuPhaseNeed_Register("plan_band_noncol",0);
+    BandNonCol_PublishHipPlan(&nc,&plan,turns);
+    CHECK(OpenMX_GpuPhaseNeed_Plan(&needs)==4800*MIB);
+    CHECK(OpenMX_GpuPhaseNeed_Max(&needs)==9600*MIB);
+    OpenMX_GpuPhaseNeed_Register(&needs, "plan_band_noncol",0);
     plan=(BandNonColHipPlan){0};
     model.free=1;
     CHECK(!BandCol_NativeGpuDenseFits(&c,1024,1));
     CHECK(!BandNonCol_NativeGpuDiagFits(&nc,512,1024,256,1,1,&plan));
-    BandNonCol_PublishHipPlan(&plan,2);
-    CHECK(!OpenMX_GpuPhaseNeed_Plan());
+    BandNonCol_PublishHipPlan(&nc,&plan,2);
+    CHECK(!OpenMX_GpuPhaseNeed_Plan(&needs));
     puts("PASS HIP band memory reserved for mixing");
     return 0;
 }
@@ -532,7 +528,7 @@ def hip_planners():
     noncol = native_source(ROOT / 'source/Band_DFT_NonCol.c', 'hip')
     col = native_source(ROOT / 'source/Band_DFT_Col.c', 'hip')
     return '\n'.join([
-        PREFIX, PLAN_COMMON, HIP_MODEL, phase_registry(), pod(noncol, 'BandNonColHipPlan'),
+        PREFIX, PLAN_COMMON, HIP_MODEL, pod(noncol, 'BandNonColHipPlan'),
         *(function(col, name) for name in ('BandCol_GpuLibraryReserveBytes', 'BandCol_NativeGpuDenseFits',
                                           'BandCol_RefineFits')),
         *(function(noncol, name) for name in (
@@ -562,7 +558,7 @@ def main():
             source, program = Path(directory) / (name + '.c'), Path(directory) / name
             source.write_text(text)
             subprocess.run(compiler + ['-std=gnu11', '-O1', '-Wall', '-Wextra', '-Wno-unused-parameter',
-                '-Wno-unknown-pragmas', '-I' + str(ROOT / 'source'), str(source), str(ROOT / 'source/openmx_env.c'),
+                '-Wno-unknown-pragmas', '-I' + str(ROOT / 'source'), '-I' + str(ROOT / 'core/include'), str(source), str(ROOT / 'source/openmx_env.c'),
                 '-o', str(program)], check=True)
             subprocess.run([str(program)], check=True, env=environment, timeout=120)
 

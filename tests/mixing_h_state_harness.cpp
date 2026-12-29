@@ -25,14 +25,13 @@ int neighbors[3][2]={{0,0},{1,2},{2,1}};
 int* natn[]={neighbors[0],neighbors[1],neighbors[2]};
 bool capacity_ok=true;
 unsigned long long host_available=1ULL<<40;
-size_t gpu_available=size_t(8)<<30,band_plan=0;
+size_t gpu_available=size_t(8)<<30;
 int next_comm=1,live_comms=0,capacity_queries=0;
 constexpr int OPENMX_GPU_COPY_HOST_TO_DEVICE=0;
 static int OpenMXGpuGetLastError(){return 0;}
 static int OpenMXGpuDeviceSynchronize(){return 0;}
 static int OpenMXGpuMemcpy(void* to,const void* from,size_t bytes,int){std::memcpy(to,from,bytes);return 0;}
 static int OpenMX_GpuMemGetInfo(size_t* available,size_t* total){*available=gpu_available;*total=size_t(8)<<30;return 0;}
-static size_t OpenMX_GpuPhaseNeed_Plan(){return band_plan;}
 static int gpu_rank_device_usable(){return 1;}
 static unsigned long long openmx_host_mem_available(){return host_available;}
 static void acc_wait_all(){}
@@ -292,13 +291,14 @@ void admission(){
   Matomnum=2;SpinP_switch=3;capacity_ok=true;mode("1");
   for(const auto& c:cases){
     event_count=0;auto owner=calculation();auto* a=Mixing_H_Bind_Resources(owner.get());
-    band_plan=c.plan;gpu_available=c.available;
+    OpenMX_GpuPhaseNeed_Register(openmx_core_gpu_phase_needs(owner.get()),"plan_band_noncol",c.plan);
+    gpu_available=c.available;
     check(!openmx_env_set("OPENMX_MIXH_GPU_RESERVE_MB",c.reserve?c.reserve:"0"),"set mixing reserve");
     check(MixH_GpuPreflight(a,1,0)==1 && !a->host_ring==c.resident,
           "history admission ignored the memory the device has to keep free");
     clean(a);
   }
-  band_plan=0;gpu_available=8*GiB;check(!openmx_env_set("OPENMX_MIXH_GPU_RESERVE_MB","0"),"reset mixing reserve");
+  gpu_available=8*GiB;check(!openmx_env_set("OPENMX_MIXH_GPU_RESERVE_MB","0"),"reset mixing reserve");
 }
 void failures(){
   Matomnum=2;SpinP_switch=3;mode("1");

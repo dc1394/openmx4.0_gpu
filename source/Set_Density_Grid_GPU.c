@@ -203,6 +203,7 @@ typedef struct {
 #endif
 
 struct OpenMXDensityGpuState {
+  struct OpenMXGpuPhaseNeeds *phase_needs;
   OpenMXHamiltonianGpuState *hamiltonian_state; /* borrowed from this calculation */
   int initialized;
   SetDensityGpuCache cache;
@@ -537,6 +538,7 @@ OpenMXDensityGpuState *Set_Density_Grid_GPU_Bind_Resources(OpenMXCoreContext *co
   }
   OpenMXDensityGpuState *density_state = (OpenMXDensityGpuState *)metadata;
   if (!density_state->initialized) {
+    density_state->phase_needs = openmx_core_gpu_phase_needs(core);
     density_state->hamiltonian_state = Set_Hamiltonian_GPU_Bind_Resources(core);
     density_state->last_path = density_state->last_cpu = -1;
     density_state->last_workspace = density_state->last_failed = -1;
@@ -2277,7 +2279,7 @@ int Set_Density_Grid_GPU_Local_Prepare(OpenMXDensityGpuState *density_state, con
   if (scf_eigen_lib_flag != GPUSOLVER) {
     Set_Hamiltonian_OnTheFly_SetDensityRanks(density_state->hamiltonian_state, 0);
 #endif
-    OpenMX_GpuPhaseNeed_Register("density_grid_local", 0);
+    OpenMX_GpuPhaseNeed_Register(density_state->phase_needs, "density_grid_local", 0);
     memset(&density_state->census, 0, sizeof(density_state->census));
     return 0;
   }
@@ -2380,7 +2382,7 @@ int Set_Density_Grid_GPU_Local_Prepare(OpenMXDensityGpuState *density_state, con
     MPI_Allreduce(extremes, worst, 2, MPI_UNSIGNED_LONG_LONG, MPI_MAX, mpi_comm_level1);
   }
 #endif /* OPENMX_GPU_HIP */
-  OpenMX_GpuPhaseNeed_Register("density_grid_local", (size_t)totals[0]);
+  OpenMX_GpuPhaseNeed_Register(density_state->phase_needs, "density_grid_local", (size_t)totals[0]);
   density_state->census.atom_ranks = (int)totals[1];
   density_state->census.declined = (int)totals[2];
 #if OPENMX_GPU_HIP

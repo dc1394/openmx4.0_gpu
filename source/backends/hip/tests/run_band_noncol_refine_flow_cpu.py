@@ -153,11 +153,8 @@ static int openmx_gpu_local_size_noncollective(void) { return local_ranks; }
 static size_t free_device = (size_t)8 << 30;
 static int OpenMX_GpuMemGetInfo(size_t *free_bytes, size_t *total_bytes)
 { *free_bytes = free_device; *total_bytes = (size_t)16 << 30; return 0; }
-static size_t plan_bytes;
-static size_t OpenMX_GpuPhaseNeed_MaxPrefixed(const char *name)
-{ CHECK(strcmp(name, "plan_band_noncol") == 0); return plan_bytes; }
-static void OpenMX_GpuPhaseNeed_Register(const char *name, size_t bytes)
-{ CHECK(strcmp(name, "plan_band_noncol") == 0); plan_bytes = bytes; }
+#include "openmx_core_gpu_phase_needs.h"
+static OpenMXGpuPhaseNeeds needs;
 static int fp32_work_queries;
 
 static void BandNonCol_AbortWithMessage(const char *msg) { fprintf(stderr, "%s\n", msg); exit(3); }
@@ -396,7 +393,7 @@ int main(void)
         CHECK(BandNonCol_RefineFits(1, N2, MAXN, 4, 1) == 0);
         CHECK(BandNonCol_RefineFits(1, N2, MAXN, 0, 1) == 1);
         /* Neither a rejected wave nor a smaller one can replace this peak. */
-        CHECK(plan_bytes == free_device);
+        CHECK(OpenMX_GpuPhaseNeed_MaxPrefixed(&needs,"plan_band_noncol") == free_device);
         free_device = (size_t)8 << 30;
     }
     checks += 13;
@@ -608,9 +605,10 @@ typedef struct {
     int refine_e0_n;
     size_t RefineBasisLimit_limit;
     int RefineBasisLimit_checked;
+    OpenMXGpuPhaseNeeds *phase_needs;
 } BandNonColState;
 static OpenMXScfControl control={40,0};
-static BandNonColState fixture={.scf_control=&control};
+static BandNonColState fixture={.scf_control=&control,.phase_needs=&needs};
 static BandNonColState *state=&fixture;
 '''
     prefix = PREFIX.replace("static int BandNonCol_mgpu_host_dense=0;", "")
@@ -651,7 +649,7 @@ def main():
         binary = Path(directory) / "refine"
         source.write_text(make_harness())
         subprocess.run([*shlex.split(args.cc), *flags, "-std=c11", "-D_DEFAULT_SOURCE", str(source),
-                        "-I", str(ROOT / "source"), str(ROOT / "source/openmx_precision.c"), str(ROOT / "source/openmx_env.c"),
+                        "-I", str(ROOT / "source"), "-I", str(ROOT / "core/include"), str(ROOT / "source/openmx_precision.c"), str(ROOT / "source/openmx_env.c"),
                         "-o", str(binary), "-lm"], check=True)
         subprocess.run([str(binary)], check=True, stdout=subprocess.DEVNULL if os.environ.get("QUIET") else None)
 
