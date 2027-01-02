@@ -902,10 +902,13 @@ static int refine_rayleigh_ritz(EigenRefineDevice *dev, int cplx, const void *a,
 
 /* ------------------------------------------------------------------ */
 
-int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, const EigenRefineProblem *pb,
+/* Compute and check the candidate without modifying the matrix to be
+   used for a retry. The scratch, X and all n eigenvalues stay private
+   to this solve until its outputs have been written. */
+static int refine_candidate(EigenRefineState *st, EigenRefineDevice *dev, const EigenRefineProblem *pb,
                                const double *f0, EigenRefineReport *report)
 {
-    int const    cplx = pb->cplx, n = pb->n, maxn = pb->maxn, width = cplx ? 2 : 1;
+    int const    cplx = pb->cplx, n = pb->n, width = cplx ? 2 : 1;
     int const    kc = openmx_env_flag_at(OPENMX_ENV_EIGEN_REFINE_ALL, 0) ? n : pb->maxn;   /* diagnostic: refine every column */
     size_t const nk = (size_t)n * (size_t)kc;
     double      *a = (double *)pb->a;
@@ -1219,20 +1222,6 @@ int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, con
     if (rr_clusters && !refine_result_finite(width, x, lam, n, kc))
         return refine_nonfinite(st, pb, report);
 
-    {
-        size_t const count = (size_t)width * (size_t)n * (size_t)maxn;
-        double *w = pb->w;
-
-#pragma acc parallel loop deviceptr(a, x)
-        for (size_t i = 0; i < count; i++) a[i] = x[i];
-#pragma acc parallel loop deviceptr(w, lam)
-        for (int i = 0; i < maxn; i++) w[i] = lam[i];
-    }
-
-    refine_blocks_release(st);
-    st->basis_valid = 1;
-    st->basis_n = n;
-
     report->columns = kc;
     report->max_r = max_r;
     report->max_s = max_s;
@@ -1240,6 +1229,45 @@ int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, con
     report->chain = chain;
     report->rr_clusters = rr_clusters;
     report->rr_largest = rr_largest;
+    return 1;
+}
+
+/* Both OpenACC launches are synchronous. Only the requested panel goes
+   to the caller. The complementary eigenpairs remain in X and st->lam. */
+static void refine_write_output(const EigenRefineState *st, const EigenRefineProblem *pb)
+{
+    size_t const count = (pb->cplx ? 2u : 1u) * (size_t)pb->n * (size_t)pb->maxn;
+    int const maxn = pb->maxn;
+    double *a = (double *)pb->a, *x = (double *)pb->x;
+    double *w = pb->w, *lam = st->lam;
+
+#pragma acc parallel loop deviceptr(a, x)
+    for (size_t i = 0; i < count; i++) a[i] = x[i];
+#pragma acc parallel loop deviceptr(w, lam)
+    for (int i = 0; i < maxn; i++) w[i] = lam[i];
+}
+
+static void refine_publish_basis(EigenRefineState *st, int n)
+{
+    refine_blocks_release(st);
+    st->basis_n = n;
+    st->basis_valid = 1;
     openmx_fp32_note_use(OPENMX_FP32_USED);
+}
+
+int openmx_eigen_refine_finish(EigenRefineState *st, EigenRefineDevice *dev, const EigenRefineProblem *pb,
+                               const double *f0, EigenRefineReport *report)
+{
+    /* A warm prepare can have left the previous basis valid. Starting
+       the update consumes it, even on an early workspace failure. */
+    st->basis_valid = 0;
+    if (!refine_candidate(st, dev, pb, f0, report)) {
+        refine_blocks_release(st);
+        st->basis_n = 0;
+        st->delta_cold = 0.0;
+        return 0;
+    }
+    refine_write_output(st, pb);
+    refine_publish_basis(st, pb->n);
     return 1;
 }

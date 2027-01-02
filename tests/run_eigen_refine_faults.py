@@ -284,6 +284,25 @@ static double occupation(double e,int i,void *ctx) { return i==1?1.0:0.0; }
 '''
 
 REFINE_HARNESS = r'''
+/* Check output ownership independently of the eigenspectrum and RR.
+   An all-column update still returns only M states to its caller. */
+static void output_panel(int z, int m) {
+    const int n=7, width=z?2:1;
+    double a[98],x[98],lam[7],out[7];
+    for (int i=0;i<98;i++) { a[i]=-99; x[i]=i+0.125; }
+    for (int i=0;i<7;i++) { out[i]=-101; lam[i]=i+0.5; }
+    EigenRefineState st={0}; EigenRefineProblem pb={0};
+    st.lam=lam; st.products_ready=1;
+    pb.cplx=z; pb.n=n; pb.maxn=m; pb.a=a; pb.x=x; pb.w=out;
+    refine_write_output(&st,&pb);
+    CHECK(!st.basis_valid && st.products_ready);
+    for (int i=0;i<98;i++) CHECK(a[i]==(i<width*n*m?i+0.125:-99));
+    for (int i=0;i<7;i++) CHECK(out[i]==(i<m?i+0.5:-101) && lam[i]==i+0.5);
+    refine_publish_basis(&st,n);
+    CHECK(st.basis_valid && st.basis_n==n && !st.products_ready);
+    checks++;
+}
+
 static void prepare_disabled(int cplx,int warm) {
     double a[32],saved[32],x[32],e0[4];
     EigenRefineState st={0}; EigenRefineDevice dev={0};
@@ -309,7 +328,7 @@ static void one(int cplx,int fault) {
     int n=4,width=cplx?2:1;
     double a[32]={0},saved[32],x[32]={0},lam[4]={1,2,3,4},occ[4],f[4]={1,0,0,0},out[4];
     EigenRefineState st={0}; EigenRefineReport rep={0};
-    st.anorm=4.0;
+    st.anorm=4.0; st.basis_n=n; st.delta_cold=1e-5;
     EigenRefineDevice dev={0,hmalloc,NULL,resources};
     EigenRefineProblem pb={cplx,n,n,2,0,0,0,a,x,NULL,out,0,occupation,NULL};
     gemm_calls=0; fault_call=0; rr_fault=0; fault_component=0; fault_value=NAN;
@@ -334,11 +353,12 @@ static void one(int cplx,int fault) {
     int ok=openmx_eigen_refine_finish(&st,&dev,&pb,f,&rep);
     CHECK(ok==(fault==0)); CHECK(!st.own && !st.b1 && !st.b2);
     if(fault) {
-        CHECK(!st.basis_valid && rep.persistent==(fault==8?2:1));
+        CHECK(!st.basis_valid && !st.basis_n && !st.products_ready && st.delta_cold==0.0);
+        CHECK(rep.persistent==(fault==8?2:1));
         CHECK(!memcmp(a,saved,sizeof(a)));
         for(int i=0;i<n;i++) CHECK(out[i]==-999);
     } else {
-        CHECK(st.basis_valid);
+        CHECK(st.basis_valid && st.basis_n==n && !st.products_ready);
         for(int i=0;i<n;i++) CHECK(fabs(out[i]-(i+1))<1e-14);
     }
 #ifdef TEST_NATIVE_RESOURCES
@@ -365,6 +385,7 @@ int main(void) {
     }
 #endif
     for(int c=0;c<=1;c++) for(int w=0;w<=1;w++) prepare_disabled(c,w);
+    for(int z=0;z<2;z++) for(int m=1;m<=7;m++) output_panel(z,m);
     for(int c=0;c<=1;c++) for(int f=0;f<=8;f++) one(c,f);
 #ifdef TEST_NATIVE_RESOURCES
     CHECK(!openmx_core_native_resource_count(resources));
@@ -393,7 +414,8 @@ def main():
              ("openmx_solver_emulated", "openmx_solver_retry", "openmx_solver_both_modes")) + RETRY_HARNESS,
         "refine": REFINE_PREFIX + allocation + "\n".join(function(refine, name) for name in
              ("refine_blocks_release", "openmx_eigen_refine_state_release", "refine_maxima", "refine_nonfinite", "refine_result_finite",
-              "openmx_eigen_refine_prepare", "openmx_eigen_refine_finish")) + REFINE_HARNESS,
+              "openmx_eigen_refine_prepare", "refine_candidate", "refine_write_output",
+              "refine_publish_basis", "openmx_eigen_refine_finish")) + REFINE_HARNESS,
     }
     if args.core_library:
         hip = (root / "source/backends/hip/src/eigen_refine_gpu.cu").read_text()
