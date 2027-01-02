@@ -13644,6 +13644,9 @@
 "source/Total_Energy.c",
 "source/truncation.c"
 ],
+"OPENMX_BAND_RECT_BACK": [
+"source/Band_DFT_Col.c"
+],
 "OPENMX_BAND_REFINE_BASIS_MB": [
 "source/Band_DFT_Col.c",
 "source/Band_DFT_NonCol.c"

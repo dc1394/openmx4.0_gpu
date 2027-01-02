@@ -4,9 +4,9 @@
 #ifndef OPENMX_BAND_BACK_CUDA_H
 #define OPENMX_BAND_BACK_CUDA_H
 
-static inline int openmx_band_back_rows(int n, int maxn, int panel_only)
+static inline int openmx_band_back_rows(int n, int maxn, int panel_only, int enabled)
 {
-    return (panel_only && maxn > 0 && maxn < n) ? maxn : n;
+    return (enabled && panel_only && maxn > 0 && maxn < n) ? maxn : n;
 }
 
 static inline cublasStatus_t openmx_band_back_product(cublasHandle_t handle, int n, int rows,

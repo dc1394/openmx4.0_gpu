@@ -441,6 +441,12 @@ OpenMXBandColState *Band_DFT_Col_Bind_Resources(OpenMXCoreContext *core)
   return state;
 }
 
+/* S2: use the same rank-zero setting for CUDA and the one-pass CPU solve. */
+static int BandCol_RectangularBackEnabled(void)
+{
+    return openmx_env_flag_at(OPENMX_ENV_BAND_RECT_BACK, 1);
+}
+
 #if OPENMX_GPU_HIP
 #define measure_time 0
 #else
@@ -2970,7 +2976,7 @@ static void *BandCol_MallocArray(BandColState *state, size_t count, size_t elem_
 static void BandCol_GpuSolver_BackTransformDevice_Cuda(BandColState *state, int n, int maxn, int panel_only)
 {
     BandColGpuSolverCtx *ctx = &state->gpusolver_ctx;
-    const int rows = openmx_band_back_rows(n, maxn, panel_only);
+    const int rows = openmx_band_back_rows(n, maxn, panel_only, BandCol_RectangularBackEnabled());
     double prof_t0 = 0.0;
 
     BANDCOL_PROF_T0(prof_t0);
@@ -5971,11 +5977,12 @@ diagonalize1:
                     // #pragma acc update self(Ss[0 : na_rows * na_cols], Hs[0 : na_rows * na_cols], Cs[0 : na_rows * na_cols])
 #endif
 
-                    /* ELPA solves for MaxN states. The is2/ie2 distribution
-                       below sends exactly those rows, with the original descH. */
+                    /* is2/ie2 always sends MaxN states. A full product for
+                       comparison changes neither the layout nor the MPI ranges. */
+                    int back_rows = BandCol_RectangularBackEnabled() ? MaxN : n;
                     BandCol_ZeroComplex(Hs, (size_t)na_rows * (size_t)na_cols);
                     F77_NAME(pzgemm, PZGEMM)
-                    ("T", "T", &MaxN, &n, &n, &alpha, Cs, &ONE, &ONE, descS, Ss, &ONE, &ONE, descC, &beta, Hs, &ONE, &ONE,
+                    ("T", "T", &back_rows, &n, &n, &alpha, Cs, &ONE, &ONE, descS, Ss, &ONE, &ONE, descC, &beta, Hs, &ONE, &ONE,
                      descH);
                     Cblacs_barrier(ictxt2, "A");
                 }

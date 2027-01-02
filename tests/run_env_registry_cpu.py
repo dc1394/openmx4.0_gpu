@@ -65,6 +65,9 @@ int main(void) {
     CHECK(same(entries[OPENMX_ENV_MPS].kind, "tool") && same(entries[OPENMX_ENV_MPS].scope, "tool"));   /* the NVIDIA Docker entrypoint's */
     /* the default column: a literal fallback, a resolved macro, the reader of another name, a documented text */
     CHECK(same(entries[OPENMX_ENV_BAND_PROFILE].dflt, "0"));
+    CHECK(same(entries[OPENMX_ENV_BAND_RECT_BACK].kind, "flag"));
+    CHECK(same(entries[OPENMX_ENV_BAND_RECT_BACK].scope, "global"));
+    CHECK(same(entries[OPENMX_ENV_BAND_RECT_BACK].dflt, "1"));
     CHECK(same(entries[OPENMX_ENV_BAND_GPU_SWITCH_NUM].dflt, "800"));
     CHECK(same(entries[OPENMX_ENV_CLUSTER_GEMMUL8_TURN_RELEASE].dflt, "1"));
     CHECK(same(entries[OPENMX_ENV_FORCE4B_CASE1_STREAM].dflt, "auto"));
@@ -73,6 +76,7 @@ int main(void) {
     CHECK(openmx_env_id("OPENMX_NO_SUCH_SETTING") == -1 && openmx_env_id(NULL) == -1);
     /* before the snapshot: live, by name and by id */
     CHECK(!openmx_env_initialized());
+    CHECK(openmx_env_flag_at(OPENMX_ENV_BAND_RECT_BACK, 1) == 1);
     unsetenv("OPENMX_GPU");
     CHECK(openmx_env_get("OPENMX_GPU") == NULL && openmx_env_at(OPENMX_ENV_GPU) == NULL);
     CHECK(openmx_env_flag_at(OPENMX_ENV_GPU, 7) == 7);
@@ -121,6 +125,7 @@ int main(void) {
     /* the snapshot: registered names freeze, unregistered ones stay live */
     set("OPENMX_GPU", "0");
     set("OPENMX_BAND_PROFILE", "1");
+    set("OPENMX_BAND_RECT_BACK", "0");
     set("OPENMX_SETHAM_STREAM_MB", "300");
     set("OPENMX_TYPO_SETTING", "1");
     set("OPENMX_MPS", "0");                          /* a tool name: registered, so not reported */
@@ -132,6 +137,8 @@ int main(void) {
     openmx_env_init();
     CHECK(openmx_env_initialized());
     openmx_env_init();   /* idempotent */
+    set("OPENMX_BAND_RECT_BACK", "1");
+    CHECK(openmx_env_flag_at(OPENMX_ENV_BAND_RECT_BACK, 1) == 0);
     CHECK(same(openmx_env_at(OPENMX_ENV_GPU), "0") && same(openmx_env_get("OPENMX_GPU"), "0"));
     CHECK(openmx_env_flag_at(OPENMX_ENV_BAND_PROFILE, 0) == 1 && openmx_env_long_at(OPENMX_ENV_SETHAM_STREAM_MB, 0) == 300);
     CHECK(openmx_env_at(OPENMX_ENV_CLUSTER_PROFILE) == NULL && openmx_env_flag_at(OPENMX_ENV_CLUSTER_PROFILE, 7) == 7);
@@ -190,7 +197,8 @@ int main(void) {
         const char *previous = openmx_env_at(OPENMX_ENV_GPU);
         int changed = openmx_env_unpack(packed, length);
         CHECK(same(previous,"1"));
-        CHECK(changed == 3);
+        CHECK(changed == 4);
+        CHECK(openmx_env_flag_at(OPENMX_ENV_BAND_RECT_BACK, 1) == 0 && same(getenv("OPENMX_BAND_RECT_BACK"), "0"));
         CHECK(same(openmx_env_at(OPENMX_ENV_GPU), "0") && same(getenv("OPENMX_GPU"), "0"));
         CHECK(openmx_env_flag_at(OPENMX_ENV_BAND_PROFILE, 0) == 1 && same(getenv("OPENMX_BAND_PROFILE"), "1"));
         CHECK(openmx_env_at(OPENMX_ENV_CLUSTER_PROFILE) == NULL && getenv("OPENMX_CLUSTER_PROFILE") == NULL);

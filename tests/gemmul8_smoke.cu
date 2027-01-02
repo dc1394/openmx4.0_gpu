@@ -121,10 +121,10 @@ static void band_back_cases(cublasHandle_t handle)
         openmx_gemmul8SetEnabled(!native);
         if (!native) setenv("OPENMX_GEMMUL8_FASTMODE_Z",scaling,1);
         for (const auto& width : widths) {
-            for (int panel:{0,1}) {
+            for (int panel:{0,1}) for (int enabled:{0,1}) {
                 ++cases;
-                const int rows=openmx_band_back_rows(n,width.maxn,panel);
-                const int want=panel ? width.panel_rows : n;
+                const int rows=openmx_band_back_rows(n,width.maxn,panel,enabled);
+                const int want=enabled && panel ? width.panel_rows : n;
                 if (rows!=want) { std::fprintf(stderr,"Unexpected Band panel width %d (%d expected)\n",rows,want); std::exit(7); }
                 std::fill(c.begin(),c.end(),guard);
                 check(cudaMemcpy(dc,c.data(),bytes,cudaMemcpyHostToDevice));

@@ -551,12 +551,14 @@ a GPU eigensolver. This is convenient for CPU-vs-GPU comparisons with the
 same input file.
 
 During nonmagnetic and collinear Band SCF, the CUDA dense solver and the
-distributed CPU solver always back-transform only the eigenstates the
-density matrix needs (S2). For `MaxN` requested states and a basis of
-size `n`, the product computes `MaxN` rows of the transposed result
-and preserves the matrix layout. Requests for all eigenvectors still
-receive the full matrix. S2 has no runtime switch and works with both
-native FP64 and GEMMul8 on CUDA.
+one-pass distributed CPU solver back-transform only the eigenstates the
+density matrix needs (S2) by default. For `MaxN` requested states in a
+basis of size `n`, the product computes `MaxN` rows of the transposed
+result and preserves the matrix layout. Set `OPENMX_BAND_RECT_BACK=0`
+to compute all `n` rows for comparison. Set it to `1` or leave it unset
+to enable S2. Requests for all eigenvectors always receive the full
+matrix. The switch covers both native FP64 and GEMMul8 on CUDA and
+leaves the two-pass CPU and HIP GPU algorithms unchanged.
 
 With `Band.dispersion on` and `scf.eigen.lib gpusolver`, CUDA and HIP run the post-SCF band dispersion with one MPI rank per GPU. They solve repeated k-points once and preserve the input path order in `.Band` and `.LNO.Band`. Both backends include exact exchange for collinear HSE06 and PBE0 band calculations. If a GPU cannot complete its work, the ranks recompute the path on the CPU. With host SIMD enabled, `OPENMX_HOST_SIMD_PREFER=Band_DFT_kpath` selects the CPU band calculation while allowing GPU SCF.
 

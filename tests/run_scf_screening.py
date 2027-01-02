@@ -53,14 +53,19 @@ def check_trace(log, lines, applied):
         raise ValueError("trace and summary disagree on applied updates")
 
 
-def run(args, root, tag, extra, *, expect="applied", traced=False, data=AL4, ranks=None, reject=None):
+def run(args, root, tag, extra, *, expect="applied", traced=False, data=AL4, ranks=None, reject=None,
+        rect_back=None):
     path = root / tag
     path.mkdir()
     (path / "input.dat").write_text("DATA.PATH ../DFT_DATA19\n" + data + extra)
     command = ["mpiexec", "-n", str(args.ranks if ranks is None else ranks),
                str(args.binary.resolve()), "input.dat", "-nt", "1"]
-    job = subprocess.run(command, cwd=path, env=dict(os.environ, OMP_NUM_THREADS="1",
-                         OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1"), timeout=120,
+    env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
+    if rect_back is None:
+        env.pop("OPENMX_BAND_RECT_BACK", None)
+    else:
+        env["OPENMX_BAND_RECT_BACK"] = rect_back
+    job = subprocess.run(command, cwd=path, env=env, timeout=120,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     log = job.stdout
     if reject:
@@ -144,10 +149,13 @@ def main():
         # first pass must supply the same density from the shortened panel.
         if args.ranks >= 2:
             panel = AL4.replace("s2p2d1", "s3p3d2f1").replace("Kgrid 3 3 3", "Kgrid 1 1 3")
-            # Use grid VNA in both runs to keep the single-rank force calculation small.
+            # Use grid VNA in all runs to keep the single-rank force calculation small.
             panel += "scf.ProExpn.VNA off\n"
             serial = run(args, root, "panel-serial", "", data=panel, ranks=1)
-            compare(serial, run(args, root, "panel-distributed", "", data=panel), False)
+            distributed = run(args, root, "panel-distributed", "", data=panel)
+            compare(serial, distributed, False)
+            compare(distributed, run(args, root, "panel-on", "", data=panel, rect_back="1"), True)
+            compare(distributed, run(args, root, "panel-full", "", data=panel, rect_back="0"), False)
 
         for spin in ("split", "extended"):
             for trace_flag in ("off", "on"):
