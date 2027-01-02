@@ -158,7 +158,6 @@
     "leakdetect.h",
     "lebedev_euler_xyz.c",
     "malloc_multidimarray.c",
-    "md2axsf.c",
     "mimic_read_scfout.h",
     "mimic_sse.h",
     "mpao.c",
@@ -494,7 +493,6 @@
     "leakdetect.h": "9e089b06060b03dfeda1622cd6ace60e9754df7743f49ae74ecdb25f51660131",
     "lebedev_euler_xyz.c": "f42035a00902f03a6b5b89d5bf3ae87ed120183029a93502a54678c105d7c928",
     "malloc_multidimarray.c": "2d814433d3ff729220383ac4cc424abc5611bfe496bc9f0ecf94c3ba68b6ad99",
-    "md2axsf.c": "ddf8cfab2e9eb2798af7d84556c32a6506429e2388752b9091d97330e8574c5a",
     "mimic_read_scfout.h": "9dea4fba13a29bac91bdfca0b2cc867f6bd62510d1dbc5480bb6e2b58df91433",
     "mimic_sse.h": "60f491c556235f331ae3c6eb754e687fdc9b2c3c712022510277271bf418991e",
     "mpao.c": "e53f5bceb2d77e4a034a3cefaf4c1ad29d390d17772a376c723de20311593a66",
@@ -1049,7 +1047,8 @@
     "polB.c",
     "Z2FH.c",
     "openmx_conversion.h",
-    "openmx_cube.h"
+    "openmx_cube.h",
+    "md2axsf.c"
   ],
   "integrated_overrides": {
     "openmx_api_mpi.f90": "src/openmx_api_mpi.f90",

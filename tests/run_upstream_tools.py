@@ -106,6 +106,25 @@ def main():
         # XSF order is x-fastest, with periodic closure in each dimension.
         assert list(map(float, data.split()[15:])) == [1, 1, 3, 3, 1, 1, 2, 2, 4, 4, 2, 2, 1, 1, 3, 3, 1, 1]
 
+        # The header line of a .md frame ends with scf_conv= since OpenMX 4.0,
+        # with the cell in older files and NEB images. Thirty temperature
+        # groups (NVT_VS4) make it longer than the line buffer of md2axsf.
+        lattice = 'Cell_Vectors= 10.00000  0.00000  0.00000  0.00000 11.00000  0.00000  0.00000  0.00000 12.00000 '
+        groups = ''.join(f'Temperature[{i}]=  300.000 ' for i in range(1, 31))
+        heights = (0.1, 0.2, 0.3, 0.4)
+        for start, end in (('', ' scf_conv=1'), (groups, ' scf_conv=0'), ('', '')):
+            (root / 'run.md').write_text(''.join(
+                f'2 \ntime=    0.000 (fs) Energy= -17.20000 (Hartree) {start}{lattice}{end}\n'
+                f'   O    0.00000  0.00000 {z:8.5f}' + '  0.50000' * 10 + '\n'
+                f'   H    0.00000  0.75000 {-z:8.5f}' + '  0.50000' * 10 + '\n' for z in heights))
+            run('md2axsf', 'run.md', 'run.axsf', success=True)
+            header, *frames = (root / 'run.axsf').read_text().split('PRIMVEC')
+            assert header.split() == ['ANIMSTEPS', '4', 'CRYSTAL']
+            for number, (frame, z) in enumerate(zip(frames, heights, strict=True), 1):
+                vectors, atoms = (list(map(float, part.split())) for part in frame.split('PRIMCOORD'))
+                assert vectors == [number, 10, 0, 0, 0, 11, 0, 0, 0, 12]
+                assert atoms == [number, 2, 1, 8, 0, 0, z, 1, 0, 0.75, -z]
+
         vector = root / 'spin.xsf.bin'
         vector.write_bytes(comments + b''.join(struct.pack('=3d', *axis) for axis in cell)
                            + struct.pack('=ii4s9d', 1, 1, b'H', 0., 0., 0., 1., 1., 1., 2., 3., 4.))

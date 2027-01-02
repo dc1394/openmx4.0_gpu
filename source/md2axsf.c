@@ -43,7 +43,8 @@ int main(int argc, char *argv[])
 
     nline = 0;
     while (fgets(read_str, strsize, fp1)!=NULL){
-      nline++;
+      /* A long line arrives in several pieces. */
+      if (strchr(read_str,'\n')!=NULL || feof(fp1)) nline++;
     }
 
     fclose(fp1);
@@ -109,6 +110,9 @@ int main(int argc, char *argv[])
 	fscanf(fp1,"%lf",&tv[3][1]); 
 	fscanf(fp1,"%lf",&tv[3][2]); 
 	fscanf(fp1,"%lf",&tv[3][3]); 
+
+	/* skip the rest of the line: OpenMX 4.0 added scf_conv= */
+	fscanf(fp1,"%*[^\n]");
 
         fprintf(fp0,"PRIMVEC %d\n",ns);
 
