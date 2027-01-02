@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the manual thermal filter with an actual distributed Band SCF."""
+"""Check thermal charge screening and the Band eigenvector panel with distributed SCF."""
 import argparse
 import math
 import os
@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from compare_gpu_suites import read_output
 
+AL4 = (ROOT / "tests/data/Al4_screening.dat").read_text()
 MANUAL = """scf.Adaptive mixing
 scf.Adaptive.Width none
 scf.Adaptive.SpinMix shared
@@ -52,12 +53,12 @@ def check_trace(log, lines, applied):
         raise ValueError("trace and summary disagree on applied updates")
 
 
-def run(args, root, tag, extra, reject=None):
+def run(args, root, tag, extra, *, expect="applied", traced=False, data=AL4, ranks=None, reject=None):
     path = root / tag
     path.mkdir()
-    data = (ROOT / "tests/data/Al4_screening.dat").read_text()
     (path / "input.dat").write_text("DATA.PATH ../DFT_DATA19\n" + data + extra)
-    command = ["mpiexec", "-n", str(args.ranks), str(args.binary.resolve()), "input.dat", "-nt", "1"]
+    command = ["mpiexec", "-n", str(args.ranks if ranks is None else ranks),
+               str(args.binary.resolve()), "input.dat", "-nt", "1"]
     job = subprocess.run(command, cwd=path, env=dict(os.environ, OMP_NUM_THREADS="1",
                          OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1"), timeout=120,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
@@ -71,18 +72,21 @@ def run(args, root, tag, extra, reject=None):
         raise RuntimeError(f"{tag}: SCF failed\n{log[-1600:]}")
     summary = re.search(r"<SCF_screening> thermal updates=(\d+) applied=(\d+)(.*)", log)
     trace = re.findall(r"<SCF_screening> step=.*", log)
-    if tag in ("baseline", "off", "fixed"):
+    if expect == "silent":
         if "<SCF_screening>" in log:
-            raise ValueError(f"{tag}: disabled filter ran")
+            raise ValueError(f"{tag}: unexpected screening output")
+    elif expect == "unavailable":
+        if "<SCF_screening> disabled:" not in log or summary or trace:
+            raise ValueError(f"{tag}: expected only the unsupported-path diagnostic")
     else:
         if not summary or int(summary[1]) == 0:
             raise ValueError(f"{tag}: missing filter counters")
-        if tag == "non-fermi":
+        if expect == "non-fermi":
             if int(summary[2]) or f"non_fermi={summary[1]}" not in summary[3]:
                 raise ValueError(f"non-Fermi occupation used a thermal response: {summary[0]}")
         elif not 0 < int(summary[2]) <= int(summary[1]):
             raise ValueError(f"{tag}: filter never applied")
-        if len(trace) != (int(summary[1]) if tag == "trace" else 0):
+        if len(trace) != (int(summary[1]) if traced else 0):
             raise ValueError(f"{tag}: missing or unsolicited trace")
         if trace:
             check_trace(log, trace, int(summary[2]))
@@ -102,7 +106,7 @@ def compare(a, b, same_path):
         raise ValueError(f"physical mismatch: E/atom={energy}, F={force}, UH0={a[2]-b[2]}")
     if same_path and (len(a[3]) != len(b[3]) or
                       any(not math.isclose(x, y, rel_tol=1e-8, abs_tol=1e-10) for x, y in zip(a[3], b[3]))):
-        raise ValueError("off or trace changed the SCF trajectory")
+        raise ValueError("equivalent screening settings gave different SCF trajectories")
 
 
 def main():
@@ -113,17 +117,38 @@ def main():
     with tempfile.TemporaryDirectory(prefix="openmx-screening-") as directory:
         root = Path(directory)
         (root / "DFT_DATA19").symlink_to(ROOT / "DFT_DATA19", target_is_directory=True)
-        baseline = run(args, root, "baseline", "")
-        off = run(args, root, "off", MANUAL.replace("Adaptive mixing", "Adaptive off"))
-        compare(baseline, off, True)
-        manual = run(args, root, "manual", MANUAL)
-        minimal = run(args, root, "minimal", "scf.Adaptive.ChargeScreening on\n")
-        trace = run(args, root, "trace", MANUAL + "scf.Adaptive.Trace on\n")
-        compare(baseline, manual, False)
-        compare(manual, minimal, True)
-        compare(manual, trace, True)
-        fixed = run(args, root, "fixed", NON_FERMI)
-        compare(fixed, run(args, root, "non-fermi", MANUAL + NON_FERMI), True)
+        default = run(args, root, "default", "")
+        charge_on = "scf.Adaptive.ChargeScreening on\n"
+        charge_off = "scf.Adaptive.ChargeScreening off\n"
+        compare(default, run(args, root, "manual", MANUAL), True)
+        compare(default, run(args, root, "minimal", charge_on), True)
+        compare(default, run(args, root, "mixing", "scf.Adaptive mixing\n"), True)
+        compare(default, run(args, root, "trace", "scf.Adaptive.Trace on\n", traced=True), True)
+
+        off = run(args, root, "off", charge_off, expect="silent")
+        compare(default, off, False)
+        for tag, settings in (("master-off", "scf.Adaptive off\n"),
+                              ("master-overrides", "scf.Adaptive off\n" + charge_on),
+                              ("charge-overrides", "scf.Adaptive mixing\n" + charge_off)):
+            compare(off, run(args, root, tag, settings, expect="silent"), True)
+
+        fixed = run(args, root, "fixed", charge_off + NON_FERMI, expect="silent")
+        compare(fixed, run(args, root, "non-fermi", NON_FERMI, expect="non-fermi"), True)
+        # Other mixers stay silent by default. An explicit request explains why it is inactive.
+        diish = AL4.replace("rmm-diisk", "rmm-diish")
+        other = run(args, root, "other", "", data=diish, expect="silent")
+        compare(other, run(args, root, "other-on", charge_on, data=diish, expect="unavailable"), True)
+
+        # Two inequivalent k points, 106 states in a basis of 116. One rank
+        # uses the two-pass solve. With one or more ranks per k point, the
+        # first pass must supply the same density from the shortened panel.
+        if args.ranks >= 2:
+            panel = AL4.replace("s2p2d1", "s3p3d2f1").replace("Kgrid 3 3 3", "Kgrid 1 1 3")
+            # Use grid VNA in both runs to keep the single-rank force calculation small.
+            panel += "scf.ProExpn.VNA off\n"
+            serial = run(args, root, "panel-serial", "", data=panel, ranks=1)
+            compare(serial, run(args, root, "panel-distributed", "", data=panel), False)
+
         for spin in ("split", "extended"):
             for trace_flag in ("off", "on"):
                 run(args, root, f"{spin}-{trace_flag}",

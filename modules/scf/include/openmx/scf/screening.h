@@ -27,6 +27,14 @@ typedef struct {
   double derivative, electron_error, tail, mu;
 } OpenMXThermalResponse;
 
+/* Both nonzero requests use the same filter. Only an explicit request
+   warrants a diagnostic when the calculation is outside its domain. */
+enum {
+  OPENMX_SCREEN_OFF = 0,
+  OPENMX_SCREEN_EXPLICIT = 1,
+  OPENMX_SCREEN_DEFAULT = 2
+};
+
 typedef struct OpenMXScfScreening {
   int requested, trace, non_fermi;
   int active, step, last_update;

@@ -22,6 +22,9 @@ extern "C" void openmx_gemmul8ReleasePrepared();
 extern "C" void openmx_gemmul8ReleaseWorkspaces();
 extern "C" size_t openmx_gemmul8ZWorkspaceSize(int,int,int);
 extern "C" long long openmx_gemmul8NativeCalls(int);
+extern "C" void openmx_gemmul8SetEnabled(int);
+
+#include "../source/openmx_band_back_cuda.h"
 
 void check(cudaError_t status) { if (status != cudaSuccess) { fprintf(stderr,"CUDA: %s\n",cudaGetErrorString(status)); exit(2); } }
 void check(cublasStatus_t status) { if (status != CUBLAS_STATUS_SUCCESS) { fprintf(stderr,"cuBLAS: %d\n",int(status)); exit(2); } }
@@ -85,6 +88,79 @@ template<class T> double run(cublasHandle_t handle,cublasOperation_t ta,cublasOp
     return worst;
 }
 
+/* Exercise the actual CUDA Band product with the leading dimensions used
+   by the solver. A wrong conjugation, stride or full-matrix write must fail. */
+static void band_back_cases(cublasHandle_t handle)
+{
+    using Z = cuDoubleComplex;
+    constexpr int n=127;
+    const size_t bytes=sizeof(Z)*n*n;
+    const Z guard=make_cuDoubleComplex(11.25,-17.5);
+    std::vector<Z> q(n*n),x(n*n),c(n*n);
+    for (int i=0; i<n*n; ++i) {
+        q[i]=make_cuDoubleComplex(std::sin(0.07*i),std::cos(0.09*i));
+        x[i]=make_cuDoubleComplex(std::cos(0.17*i),std::sin(0.23*i));
+    }
+    std::vector<std::complex<long double>> expected(n*n);
+    for (int j=0;j<n;++j)
+        for (int i=0;i<n;++i)
+            for (int k=0;k<n;++k)
+                expected[i+n*j]+=wide(q[k+n*i])*wide(x[j+n*k]);
+
+    Z *dq,*dx,*dc;
+    check(cudaMalloc(&dq,bytes)); check(cudaMalloc(&dx,bytes)); check(cudaMalloc(&dc,bytes));
+    check(cudaMemcpy(dq,q.data(),bytes,cudaMemcpyHostToDevice));
+    check(cudaMemcpy(dx,x.data(),bytes,cudaMemcpyHostToDevice));
+    double worst=0, worst_element=0;
+    int cases=0;
+    constexpr struct { int maxn, panel_rows; } widths[] = {
+        {-1,n}, {0,n}, {1,1}, {32,32}, {37,37}, {n-1,n-1}, {n,n}, {n+1,n}
+    };
+    for (const char *scaling : {"native","0","1"}) {
+        const bool native=std::strcmp(scaling,"native")==0;
+        openmx_gemmul8SetEnabled(!native);
+        if (!native) setenv("OPENMX_GEMMUL8_FASTMODE_Z",scaling,1);
+        for (const auto& width : widths) {
+            for (int panel:{0,1}) {
+                ++cases;
+                const int rows=openmx_band_back_rows(n,width.maxn,panel);
+                const int want=panel ? width.panel_rows : n;
+                if (rows!=want) { std::fprintf(stderr,"Unexpected Band panel width %d (%d expected)\n",rows,want); std::exit(7); }
+                std::fill(c.begin(),c.end(),guard);
+                check(cudaMemcpy(dc,c.data(),bytes,cudaMemcpyHostToDevice));
+                const long long before=openmx_gemmul8NativeCalls(1);
+                check(openmx_band_back_product(handle,n,rows,dq,dx,dc));
+                check(cudaMemcpy(c.data(),dc,bytes,cudaMemcpyDeviceToHost));
+                if (openmx_gemmul8NativeCalls(1)-before!=native) {
+                    std::fprintf(stderr,"Unexpected Band GEMM path for m=%d, scaling=%s\n",rows,scaling);
+                    std::exit(7);
+                }
+                long double diff=0,ref=0,peak_diff=0,peak_ref=1;
+                for (int j=0;j<n;++j) for (int i=0;i<n;++i) {
+                    const int p=i+n*j;
+                    if (i<rows) {
+                        diff+=std::norm(wide(c[p])-expected[p]);
+                        ref+=std::norm(expected[p]);
+                        peak_diff=std::max(peak_diff,std::abs(wide(c[p])-expected[p]));
+                        peak_ref=std::max(peak_ref,std::abs(expected[p]));
+                    } else if (std::memcmp(&c[p],&guard,sizeof(Z))) {
+                        std::fprintf(stderr,"Band product touched guard at (%d,%d), m=%d\n",i,j,rows);
+                        std::exit(7);
+                    }
+                }
+                const double err=std::sqrt(diff/ref), scaled=peak_diff/peak_ref;
+                if (!(scaled<=1.e-12)) { std::fprintf(stderr,"Band max error %.3e, m=%d\n",scaled,rows); std::exit(7); }
+                worst_element=std::max(worst_element,scaled);
+                if (!(err<=1.e-12)) { std::fprintf(stderr,"Band residual %.3e, m=%d\n",err,rows); std::exit(7); }
+                worst=std::max(worst,err);
+            }
+        }
+    }
+    openmx_gemmul8SetEnabled(-1);
+    check(cudaFree(dc)); check(cudaFree(dx)); check(cudaFree(dq));
+    std::printf("PASS: %d Band back transforms, native and GEMMul8 (accurate/fast), guards intact, max relative Frobenius error %.3e, max scaled entry %.3e\n",cases,worst,worst_element);
+}
+
 int main(int argc, char **argv) {
     const bool large_n=argc==2 && std::strcmp(argv[1],"--large-n")==0;
     if (argc!=1 && !large_n) { fprintf(stderr,"Usage: %s [--large-n]\n",argv[0]); return 1; }
@@ -114,6 +190,7 @@ int main(int argc, char **argv) {
         printf("PASS: 4 real/complex large-N GEMMs (%d columns), fast/accurate, no fallback; max relative error %.3e\n",columns,worst);
         return 0;
     }
+    band_back_cases(handle);
     for(const char *fast:{"0","1"}) {
         setenv("OPENMX_GEMMUL8_FASTMODE_D",fast,1); setenv("OPENMX_GEMMUL8_FASTMODE_Z",fast,1);
         for(auto ta:{CUBLAS_OP_N,CUBLAS_OP_T,CUBLAS_OP_C}) for(auto tb:{CUBLAS_OP_N,CUBLAS_OP_T,CUBLAS_OP_C}) {

@@ -1340,15 +1340,15 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   input_int("scf.Mixing.StartPulay",&mix->pulay_start,6);
   input_int("scf.Mixing.EveryPulay",&mix->pulay_interval,1);
 
-  /* Only the manual thermal charge filter is available. Do not silently
+  /* Only the thermal charge filter is available. Do not silently
      substitute it for an experimental width controller or automatic policy. */
   OpenMXScfScreening *screening = openmx_core_scf_screening(core);
   {
     char *modes[]={"off","mixing"}, *widths[]={"none"}, *spins[]={"shared"};
     int values[]={0,1}, adaptive, charge, width, spin, automatic;
     int selected=input_string2int("scf.Adaptive",&adaptive,2,modes,values);
-    if (selected<0 ||
-        input_logical("scf.Adaptive.ChargeScreening",&charge,0)<0 ||
+    int charge_selected=input_logical("scf.Adaptive.ChargeScreening",&charge,1);
+    if (selected<0 || charge_selected<0 ||
         input_logical("scf.Adaptive.Trace",&screening->trace,0)<0 ||
         input_string2int("scf.Adaptive.Width",&width,1,widths,values)<0 ||
         input_string2int("scf.Adaptive.SpinMix",&spin,1,spins,values)<0 ||
@@ -1358,8 +1358,12 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
                 "Width none, SpinMix shared and AutoPath off.\n");
       goto input_failed;
     }
-    /* An explicit off overrides a charge filter in a shared input file. */
-    screening->requested=charge && (!selected || adaptive);
+    /* A missing master key uses the default filter. Either explicit off
+       takes precedence, including in a shared input file. */
+    if (!charge || (selected && !adaptive))
+      screening->requested=OPENMX_SCREEN_OFF;
+    else
+      screening->requested=(selected || charge_selected) ? OPENMX_SCREEN_EXPLICIT : OPENMX_SCREEN_DEFAULT;
     if (screening->requested) {
       /* Reject experimental decks that would otherwise silently change
          the model, its strength, or where it may be applied. */

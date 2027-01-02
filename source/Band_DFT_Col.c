@@ -2965,18 +2965,18 @@ static void *BandCol_MallocArray(BandColState *state, size_t count, size_t elem_
     return ptr;
 }
 
-/* C = (vectors in d_H)^T S^T to d_tmp, basis-major with stride n */
-static void BandCol_GpuSolver_BackTransformDevice_Cuda(BandColState *state, int n)
+#include "openmx_band_back_cuda.h"
+
+static void BandCol_GpuSolver_BackTransformDevice_Cuda(BandColState *state, int n, int maxn, int panel_only)
 {
     BandColGpuSolverCtx *ctx = &state->gpusolver_ctx;
-    cuDoubleComplex      alpha = make_cuDoubleComplex(1.0, 0.0);
-    cuDoubleComplex      beta  = make_cuDoubleComplex(0.0, 0.0);
-    double               prof_t0 = 0.0;
+    const int rows = openmx_band_back_rows(n, maxn, panel_only);
+    double prof_t0 = 0.0;
 
     BANDCOL_PROF_T0(prof_t0);
-    OpenMXBlasWait(openmx_gemmul8Zgemm(ctx->cublas, CUBLAS_OP_T, CUBLAS_OP_T, n, n, n, &alpha,
-                                         (cuDoubleComplex *)ctx->d_H, n, (cuDoubleComplex *)ctx->d_S, n, &beta,
-                                         (cuDoubleComplex *)ctx->d_tmp, n));
+    OpenMXBlasWait(openmx_band_back_product(ctx->cublas, n, rows,
+                                          (const cuDoubleComplex *)ctx->d_H, (const cuDoubleComplex *)ctx->d_S,
+                                          (cuDoubleComplex *)ctx->d_tmp));
     BANDCOL_PROF_ADD(gemm_back, prof_t0);
 }
 
@@ -3456,7 +3456,7 @@ static dcomplex *BandCol_KDenseRefinedPass2(BandColState *state, int n, int maxn
         BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_H, n, maxn, ko + 1, 1);
     }
     BANDCOL_PROF_ADD(syevdx, prof_t0);
-    BandCol_GpuSolver_BackTransformDevice_Cuda(state, n);
+    BandCol_GpuSolver_BackTransformDevice_Cuda(state, n, maxn, 1);
     return ctx->d_tmp;
 }
 
@@ -3574,7 +3574,7 @@ static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, 
     BANDCOL_PROF_T0(prof_t0);
     BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_H, n, maxn, ko + 1, 1);
     BANDCOL_PROF_ADD(syevdx, prof_t0);
-    BandCol_GpuSolver_BackTransformDevice_Cuda(state, n);
+    BandCol_GpuSolver_BackTransformDevice_Cuda(state, n, maxn, 1);
     return ctx->d_tmp;
 }
 
@@ -3667,7 +3667,7 @@ static void BandCol_AfterDenseSolve_Hip(BandColState *state, dcomplex *evec_devi
         BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_H, n, maxn, ko + 1, 1);
     }
     BANDCOL_PROF_ADD(syevdx, prof_t0);
-    BandCol_GpuSolver_BackTransformDevice_Cuda(state, n);
+    BandCol_GpuSolver_BackTransformDevice_Cuda(state, n, maxn, 1);
     return ctx->d_tmp;
 #endif /* OPENMX_GPU_HIP */
 }
@@ -3788,7 +3788,7 @@ static dcomplex *BandCol_GpuSolver_SolveHamiltonianImpl(BandColState *state, int
         return NULL;
     }
 
-    BandCol_GpuSolver_BackTransformDevice_Cuda(state, n);
+    BandCol_GpuSolver_BackTransformDevice_Cuda(state, n, maxn, C_out == NULL);
 
     if (C_out != NULL) {
         wait_cudafunc(cudaMemcpy(C_out, ctx->d_tmp, matrix_bytes, cudaMemcpyDeviceToHost));
@@ -5971,9 +5971,11 @@ diagonalize1:
                     // #pragma acc update self(Ss[0 : na_rows * na_cols], Hs[0 : na_rows * na_cols], Cs[0 : na_rows * na_cols])
 #endif
 
+                    /* ELPA solves for MaxN states. The is2/ie2 distribution
+                       below sends exactly those rows, with the original descH. */
                     BandCol_ZeroComplex(Hs, (size_t)na_rows * (size_t)na_cols);
                     F77_NAME(pzgemm, PZGEMM)
-                    ("T", "T", &n, &n, &n, &alpha, Cs, &ONE, &ONE, descS, Ss, &ONE, &ONE, descC, &beta, Hs, &ONE, &ONE,
+                    ("T", "T", &MaxN, &n, &n, &alpha, Cs, &ONE, &ONE, descS, Ss, &ONE, &ONE, descC, &beta, Hs, &ONE, &ONE,
                      descH);
                     Cblacs_barrier(ictxt2, "A");
                 }
@@ -6754,7 +6756,7 @@ diagonalize1:
                         if(dm_owner && !dense_dm_host){
 
                         if (BandCol_GpuPersistentDecide(state)) {
-                            /* d_tmp keeps the full basis-major matrix, stride n */
+                            /* Only the leading MaxN entries per basis function are valid, stride n */
                             evec_device = BandCol_GpuSolver_DeviceEigenvectors(state);
                             evec_stride = n;
                         } else {

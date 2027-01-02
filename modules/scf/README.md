@@ -32,8 +32,12 @@ linker, as in [the example](examples/poles/CMakeLists.txt).
 ## Numerical contract
 
 - [screening.h](include/openmx/scf/screening.h) provides a C interface to
-  the thermal charge filter. Each owner starts a cycle and marks the absolute
-  SCF step before solving. Supply the weighted sums of $f$ and $f(1-f)$
+  the thermal charge filter. The application sets `requested` to
+  `OPENMX_SCREEN_DEFAULT` when no switch is given, `OPENMX_SCREEN_EXPLICIT`
+  for an explicit request or `OPENMX_SCREEN_OFF` to disable screening.
+  The two enabled modes use the same eligibility and numerical checks.
+  Each owner starts a cycle and marks the absolute SCF step before solving.
+  Supply the weighted sums of $f$ and $f(1-f)$
   from the adopted Band occupations, together with spin degeneracy divided
   by the total k-point weight. Pass zero for the endpoint occupation when
   the spectrum is complete. The update consumes the response once per step.

@@ -921,7 +921,8 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
     const int periodic_band=Solver==3 && !Cnt_switch && !GB_switch && !xanes_calc &&
         !Exact_Exchange_Enabled(exact_exchange);
     openmx_scf_screening_begin(screening,periodic_band,SpinP_switch,mix->method);
-    if (!screening->active && myid0==Host_ID)
+    if (!screening->active && myid0==Host_ID &&
+        (screening->requested==OPENMX_SCREEN_EXPLICIT || screening->trace))
       printf("<SCF_screening> disabled: requires a nonmagnetic or collinear periodic "
              "Band RMM-DIISK calculation without EXX, XANES or orbital optimization.\n");
   }

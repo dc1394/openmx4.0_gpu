@@ -550,6 +550,14 @@ The default `gpusolver` selects ELPA2 when no usable GPU is available. Set
 a GPU eigensolver. This is convenient for CPU-vs-GPU comparisons with the
 same input file.
 
+During nonmagnetic and collinear Band SCF, the CUDA dense solver and the
+distributed CPU solver always back-transform only the eigenstates the
+density matrix needs (S2). For `MaxN` requested states and a basis of
+size `n`, the product computes `MaxN` rows of the transposed result
+and preserves the matrix layout. Requests for all eigenvectors still
+receive the full matrix. S2 has no runtime switch and works with both
+native FP64 and GEMMul8 on CUDA.
+
 With `Band.dispersion on` and `scf.eigen.lib gpusolver`, CUDA and HIP run the post-SCF band dispersion with one MPI rank per GPU. They solve repeated k-points once and preserve the input path order in `.Band` and `.LNO.Band`. Both backends include exact exchange for collinear HSE06 and PBE0 band calculations. If a GPU cannot complete its work, the ranks recompute the path on the CPU. With host SIMD enabled, `OPENMX_HOST_SIMD_PREFER=Band_DFT_kpath` selects the CPU band calculation while allowing GPU SCF.
 
 The CPU band calculation shares packed real-space matrices once and distributes distinct k-points across MPI ranks and OpenMP threads. Bloch matrix assembly uses the host ISA selected by `OPENMX_HOST_SIMD`, including AVX2 and AVX-512. Each worker reuses its FP64 LAPACK workspace. It uses a Cholesky reduction when the overlap permits it and applies the spectral overlap correction when needed. In a CPU run, `OPENMX_HOST_SIMD=legacy` selects the original band calculation.
@@ -727,29 +735,27 @@ The experimental paper implementation has been removed. See
 [matrix products](doc/mgpu_gemm.txt), and
 [capacity-path validation](doc/mgpu_capacity_validation.txt).
 
-## Optional thermal charge screening for Band RMM-DIISK
+## Thermal charge screening for Band RMM-DIISK
 
-For a periodic metal, try the following settings with the existing
-`scf.EigenvalueSolver Band` calculation. The filter is **off by default**.
-It is available for nonmagnetic and collinear spin calculations on both
-CPU and GPU builds.
+Thermal charge screening is **on by default** for periodic nonmagnetic
+and collinear spin calculations using `scf.EigenvalueSolver Band` and
+`scf.Mixing.Type rmm-diisk`, on both CPU and GPU. Existing inputs with
+these settings automatically use the filter. Other mixing methods,
+noncollinear spins, spin spirals, orbital optimization, XANES and exact
+exchange keep their previous behavior.
+
+To reproduce the previous unscreened update, add this line to the input.
 
 ```text
-scf.Mixing.Type                rmm-diisk
-scf.Mixing.EveryPulay          1
-scf.Adaptive                   mixing
-scf.Adaptive.Width             none
-scf.Adaptive.SpinMix           shared
-scf.Adaptive.ChargeScreening   on
-scf.Adaptive.AutoPath          off
+scf.Adaptive.ChargeScreening   off
 ```
 
-Only `scf.Adaptive.ChargeScreening on` is needed if the solver and mixing
-method are already set. An explicit `scf.Adaptive off` overrides it. The
-Pulay interval and history length stay under user control. The only
-supported width, spin and automatic selection settings are the ones shown
-above. The filter is inactive for noncollinear spins, spin spirals, orbital
-optimization, XANES and exact exchange.
+An explicit `scf.Adaptive off` also disables the filter, even when
+`scf.Adaptive.ChargeScreening on` is present. Conversely,
+`scf.Adaptive mixing` respects `scf.Adaptive.ChargeScreening off`.
+The Pulay interval and history length stay under user control.
+The supported settings for the other controls are `scf.Adaptive.Width none`,
+`scf.Adaptive.SpinMix shared` and `scf.Adaptive.AutoPath off`.
 
 After Pulay extrapolation, the filter multiplies the **charge correction**
 at nonzero reciprocal vectors by $G^2/(G^2+\kappa^2)$, where

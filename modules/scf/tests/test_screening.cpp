@@ -19,7 +19,7 @@ void close(double value, double expected) {
 
 OpenMXScfScreening cycle(int trace=0, int spin=0) {
   OpenMXScfScreening s{};
-  s.requested=1;
+  s.requested=OPENMX_SCREEN_EXPLICIT;
   s.trace=trace;
   openmx_scf_screening_begin(&s,1,spin,OPENMX_SCF_MIX_DIIS_K);
   require(s.active && s.trace==trace,"manual setting lost");
@@ -29,16 +29,15 @@ OpenMXScfScreening cycle(int trace=0, int spin=0) {
   return s;
 }
 
-void domain() {
+void domain(int request) {
   OpenMXScfScreening s{};
-  openmx_scf_screening_begin(&s,1,0,OPENMX_SCF_MIX_DIIS_K);
-  require(!s.active,"screening enabled by default");
-  s.requested=1;
+  s.requested=request;
   for (int band : {0,1}) {
     for (int spin : {0,1,3}) {
       for (int method=0;method<=OPENMX_SCF_MIX_DIIS_V;++method) {
         openmx_scf_screening_begin(&s,band,spin,method);
-        const bool allowed=band && spin<=1 && method==OPENMX_SCF_MIX_DIIS_K;
+        require(s.requested==request,"cycle changed the screening policy");
+        const bool allowed=request!=OPENMX_SCREEN_OFF && band && spin<=1 && method==OPENMX_SCF_MIX_DIIS_K;
         require(s.active==allowed,"unsupported solver, spin or mixing method");
         if (!allowed) {
           openmx_scf_screening_step(&s,5);
@@ -139,8 +138,10 @@ void correction() {
 int main(int argc, char** argv) {
   try {
     const std::string_view name=argc>1 ? argv[1] : "";
-    if (name=="domain") domain();
-    else if (name=="gates") gates();
+    if (name=="domain") {
+      for (int request : {OPENMX_SCREEN_OFF,OPENMX_SCREEN_DEFAULT,OPENMX_SCREEN_EXPLICIT})
+        domain(request);
+    } else if (name=="gates") gates();
     else if (name=="ownership") ownership();
     else if (name=="correction") correction();
     else return 2;
