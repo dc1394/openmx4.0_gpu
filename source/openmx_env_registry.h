@@ -95,6 +95,7 @@
     X(BAND_NONCOL_PACKED_CACHE, "OPENMX_BAND_NONCOL_PACKED_CACHE", "flag", "global", "1", "Band_DFT_NonCol.c", "Reuse packed Hamiltonian/overlap data for noncollinear bands when available.") \
     X(BAND_NONCOL_PACK_CACHE_MB, "OPENMX_BAND_NONCOL_PACK_CACHE_MB", "double", "global", "128", "Band_DFT_NonCol.c", "") \
     X(BAND_PROFILE, "OPENMX_BAND_PROFILE", "flag", "global", "0", "Band_DFT_Col.c,Cluster_DFT_Col.c,Force.c,Set_Density_Grid.c,Set_Hamiltonian.c,Set_Nonlocal.c,Set_OLP_Kin.c,Set_Vpot.c,Total_Energy.c,truncation.c", "default 0: Performance counters; also gates the per-rank stage lines SETHPROF (Set_Hamiltonian), SETHOTFPROF / SETHOTFDENPROF (the on-the-fly batches: pack, e...") \
+    X(BAND_RECT_BACK, "OPENMX_BAND_RECT_BACK", "flag", "global", "0", "Band_DFT_Col.c", "") \
     X(BAND_REFINE_BASIS_MB, "OPENMX_BAND_REFINE_BASIS_MB", "double", "global", "1024", "Band_DFT_Col.c,Band_DFT_NonCol.c", "") \
     X(BAND_SYEVDX_NOVECTOR, "OPENMX_BAND_SYEVDX_NOVECTOR", "flag", "global", "1", "Band_DFT_NonCol.c,openmx_band_col_plan_cuda.h", "default 1: Solve the eigenvalues-only first pass with NOVECTOR (0 restores the old behavior)") \
     X(BUILD_JOBS, "OPENMX_BUILD_JOBS", "tool", "tool", "", "build/tools", "CMake: parallel jobs for bundled dependencies") \
