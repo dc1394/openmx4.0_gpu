@@ -1,5 +1,9 @@
 # openmx4.0_gpu
 
+**Research branch - unified v3.** The CUDA Band and grid experiments
+are opt-in. See the [RTX 5080 measurements and verification instructions](benchmarks/results/rtx5080_unified_v3_20261230/README.md)
+for the tested revisions, numerical tolerances and 80 paired timing comparisons.
+
 Alongside GPU acceleration, this fork includes [extended lanthanide
 pseudopotentials and PAO basis sets](#extended-lanthanide-pseudopotentials-and-pao)
 in `DFT_DATA19`: additional datasets absent from upstream OpenMX 4.0, plus

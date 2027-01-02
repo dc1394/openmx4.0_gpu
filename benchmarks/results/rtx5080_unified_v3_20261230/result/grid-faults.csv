@@ -1,0 +1,6 @@
+id,case,dE,dF,shadow_ranks,loss_xc,loss_otf,xc_path,participants,complete_before,gpu_after,committed,cpu,elements,bits,nonzero,peak
+fields-restartBoth-Si216B-auto,Si216B,5.002220859751105e-12,6.200000000001736e-11,0,1,1,cpu,18,17,17,161,883,,,,
+fields-restartH-Si216B-auto,Si216B,1.0231815394945443e-12,1.000000000239362e-12,0,0,1,,,,,161,883,,,,
+fields-restartXC-Si216B-auto,Si216B,1.2960299500264227e-11,4.700000000023858e-11,0,1,0,cpu,18,17,17,,,,,,
+fields-shadow-FeBCC-auto,FeBCC,1.8985701899509877e-11,0.0,18,0,0,,,,,,,311040,0,0,0
+fields-shadow-Si216B-auto,Si216B,1.1937117960769683e-11,4.100000000049648e-11,18,0,0,,,,,,,7122348,0,0,0

@@ -1,0 +1,52 @@
+RTX 5080 recheck on 2027-01-02, source b5b0ef73bf7d39760e57ef55b44def3cbe27ac63
+The following are the final test lines, with compilation and progress output omitted.
+
+run_env_registry_cpu.py
+PASS: environment registry (2323 checks)
+PASS: environment registry header in step with the readers
+PASS: environment-variable tables in step with the registry
+
+run_band_turn_plan_cpu.py
+PASS band turn plans: 80000 modelled devices, full/capped products, waiting eigenvectors, resident bases
+PASS HIP band memory reserved for mixing
+PASS refinement workspaces: shared and own device, one-stage fallback, bounded wait for the FP64 workspace
+PASS: 22176 schedules, 25 bidirectional invalidations, 8 readiness masks
+PASS: 131072 owner budgets, zero and byte boundaries, DNA 711875760 bytes
+
+run_eigen_refine_faults.py --sanitize
+PASS cuSOLVER retry: 125 fault/control checks
+PASS refinement ownership: 1000 state lifecycles and callback scratch released
+PASS refinement: 68 real/complex success and fallback-preservation checks
+PASS HIP refinement ownership: 1000 state lifecycles
+PASS native band boundary: 100 cases, policy/aliases reset before solver teardown
+
+run_setham_otf_plan_cpu.py
+PASS: 24 cached OTF plans, double-buffer layouts and interrupted commits, multibatch DM offsets, images, geometry invalidation, pinned/pageable cleanup, Eu-sized compact chunks, 18-rank physical budgets/growth, impossible-budget fallback
+
+run_hamiltonian_gpu_state_cpu.py
+PASS: Hamiltonian CUDA 8 dual contexts, same/different devices, real core clear/finish/destroy, isolated tables/plans, failures and restored bindings
+PASS: Hamiltonian HIP 8 dual contexts, same/different devices, real core clear/finish/destroy, isolated tables/plans, failures and restored bindings
+
+run_xc_grid_output_alias.py
+PASS: XC deferred publication, thin/empty slab guards, distinct outputs, scalar/pair aliases, optional outputs, slab offsets and guards
+
+run_gemmul8_smoke.sh
+PASS: 16 fast complex forward products, max relative 2.824e-12, default restored bitwise
+PASS: 96 Band back transforms, native and GEMMul8, guards intact, max relative Frobenius error 4.515e-15, max scaled entry 7.188e-15
+PASS: 39 real/complex GEMMs, fast/accurate scaling, N/T/C, padded leading dimensions, K blocking; max relative error 3.702e-13
+PASS: 72 prepared real/complex GEMMs, both sides, N/T/C, fast/accurate, version invalidation; 48 preparations, 24 reuses, no fallback; max relative error 2.512e-15
+
+run_eigen_refine_guards_gpu.py
+PASS: 132 OpenACC output and input-preservation checks
+PASS: 365 actual OpenACC real/complex refinement reduction checks
+
+run_band_basis_transfer_gpu.py (BAND_TRANSFER_SANITIZE=1)
+PASS: 48 actual CUDA basis/eigenvalue transfers, invalid identities, in-flight disposal and partial enqueue
+========= ERROR SUMMARY: 0 errors
+
+run_setham_point_chunks_gpu.sh (SETPOINT_SANITIZE=1)
+PASS: actual CUDA/OpenACC worker rollback, publication barriers and dynamic teams
+PASS: 44 split reductions (16 non-bitwise), max delta 1.110e-16, max FP64/DF vs long double 1.244e-15
+PASS: 66 bitwise matrix checks, 1/2/3/5 batches, shared tiles and interrupted pipeline teardown
+PASS: 78 full/chunk FP64/DF density and matrix cases; spins 1/2/4, orbitals 1/16/17/32/41/48, repeated original indices, padding, accumulated chunks, heterogeneous pairs, empty overlaps and 96 guarded output-range checks; max scaled error 6.343e-14
+========= ERROR SUMMARY: 0 errors

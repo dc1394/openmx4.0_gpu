@@ -1,0 +1,24 @@
+{
+ "id": "inspect-Si1000-mix",
+ "parent": 3372101,
+ "job": 3372105,
+ "old_watchdog_s": 5450,
+ "updated_watchdog_s": 16600,
+ "reason": "This fixed 13,000-dimensional input used the CPU eigensolver due to GPU capacity; driver waiting only. Never used in timed pairs.",
+ "started": [
+  1798692097.4366167,
+  971901909457328
+ ],
+ "driver_wait_paused": [
+  1798692097.438386,
+  971901911221946
+ ],
+ "mpiexec_exited": [
+  1798693035.463234,
+  972839936067583
+ ],
+ "driver_wait_resumed": [
+  1798693035.4721339,
+  972839944967348
+ ]
+}

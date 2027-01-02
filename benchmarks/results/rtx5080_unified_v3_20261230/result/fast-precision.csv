@@ -1,0 +1,5 @@
+id,want,off,ordinary,enabled_steps,F_low,F_default,F_native,F_low_split,F_high_split,back,other_Z,low_time,all_f_time,activation_complete,confirmation
+trackRef-Si384B-R,0,True,28,0,0,0,116,0,0,58,0,0.0,140.708833812,True,0
+trackBase-Si384B-auto,0,False,23,0,0,104,0,0,92,52,710,0.0,6.10490448,True,2
+trackOff-Si384B-auto,12,True,23,0,0,96,0,0,4,48,0,0.0,5.043818853,True,0
+track12-Si384B-auto,12,False,23,23,92,12,0,92,0,52,713,3.5077143630000003,4.063671962,True,2

@@ -1,0 +1,94 @@
+{
+ "strict": [
+  [
+   93,
+   true
+  ],
+  [
+   76,
+   true
+  ],
+  [
+   77,
+   true
+  ],
+  [
+   68,
+   true
+  ],
+  [
+   143,
+   true
+  ]
+ ],
+ "strict_match": true,
+ "data": {
+  "endpoints.csv": {
+   "bytes": true,
+   "same_dataframe": true,
+   "rows": 25,
+   "original_rows": 25
+  },
+  "forward_transform_model_error_trace.csv": {
+   "bytes": true,
+   "same_dataframe": true,
+   "rows": 54,
+   "original_rows": 54
+  },
+  "forward_transform_model_scf.csv": {
+   "bytes": true,
+   "same_dataframe": true,
+   "rows": 39,
+   "original_rows": 39
+  },
+  "forward_transform_model_single_shot.csv": {
+   "bytes": true,
+   "same_dataframe": true,
+   "rows": 14,
+   "original_rows": 14
+  },
+  "history.csv": {
+   "bytes": true,
+   "same_dataframe": true,
+   "rows": 645,
+   "original_rows": 645
+  },
+  "orders.csv": {
+   "bytes": true,
+   "same_dataframe": true,
+   "rows": 100,
+   "original_rows": 100
+  }
+ },
+ "same_D_FP64": 5,
+ "summary_match": true,
+ "overturned": [
+  {
+   "case": "G5",
+   "variant": "F15",
+   "steps": 31,
+   "signed_du": -8.162714948412031e-11,
+   "signed_du_replay": -1.7064394342014566e-10
+  },
+  {
+   "case": "G5",
+   "variant": "D8",
+   "steps": 25,
+   "signed_du": -1.2562395568238571e-11,
+   "signed_du_replay": -2.7182522899238393e-10
+  }
+ ],
+ "run_log_wo_times": true,
+ "failure_modes": [
+  [
+   "G5",
+   "F15",
+   31
+  ],
+  [
+   "G5",
+   "D8",
+   25
+  ]
+ ]
+}

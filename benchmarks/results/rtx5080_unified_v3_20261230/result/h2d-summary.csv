@@ -1,0 +1,8 @@
+id,tag,flags,reserved,detail,synchronize,acc,count,sent,executing,overlap,enqueue_ms,return_ms,gpu_ms,copy_ms,lag_ms
+bare-simplecopies-r9-a1,basis,"(0, 0, 0, 0)",0,0,0,0,21,21,21,85.5933118796139,1.149801,1.174333,1.189411,9.177462,0.038649
+trace-simplecopies-r9-a2,diagbasis,"(0, 1, 0, 1)",0,1,0,1,21,21,0,0.0,1.188717,1.212718,9.161626,9.151898,7.972314
+trace-simplecopies-r9-a1,diagbasis,"(0, 1, 1, 1)",0,1,1,1,21,0,0,0.0,9.370755,9.396327,9.443622,9.135748,0.025924
+bare-queuedSimplecopies-r9-a1,queued,"(1, 0, 0, 0)",1,0,0,0,21,21,21,96.32911658302584,0.056408,0.079271,0.097632,9.173237,0.039846
+bare-queuedSimplecopies-r9-a2,queued,"(1, 0, 0, 1)",1,0,0,1,21,21,21,97.11632625345989,0.054571,0.077819,0.178273,9.169551,0.124076
+trace-queuedSimplecopies-r9-a3,diagqueued,"(1, 1, 0, 0)",1,1,0,0,21,21,0,0.0,0.10934,0.13214,9.139668,9.129299,9.035257
+trace-queuedSimplecopies-r9-a1,diagqueued,"(1, 1, 0, 1)",1,1,0,1,21,21,0,0.0,0.100184,0.124352,9.143603,9.135827,9.043499

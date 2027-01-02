@@ -1,0 +1,2 @@
+cand,ref,step,actual,blocks,spin,P_rel,P_rel_packed,edm_stored_rel,EDM_ref_norm,pre_force,overlap_rel,max_abs,trace,TrSP_diff
+track12-Si384B-auto,trackBase-Si384B-auto,1,"[1, 1]",33408,0,2.475230653370184e-11,2.475230653370184e-11,,6.762993826969178,"[False, False]",8.071508933491158e-13,5.208056208516609e-12,"[1535.9999999999634, 1535.999999999964]",6.821210263296962e-13

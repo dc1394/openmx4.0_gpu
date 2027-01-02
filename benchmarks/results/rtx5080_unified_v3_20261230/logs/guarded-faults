@@ -1,0 +1,3 @@
+========= COMPUTE-SANITIZER
+PASS: 48 actual CUDA basis/eigenvalue transfers, invalid identities, in-flight disposal and partial enqueue
+========= ERROR SUMMARY: 0 errors

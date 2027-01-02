@@ -1,0 +1,13 @@
+"~/openmx4.0_gpu/build/unified-v3-20261230/trial-realgrid/source/openmx_gpu_workers.c", line 367: warning: variable "success" was set but never used [set_but_not_used]
+          for (int i=0;i<pool->count;i++) {
+          ^
+
+Remark: individual warnings can be suppressed with "--diag_suppress <warning-name>"
+
+========= COMPUTE-SANITIZER
+PASS: actual CUDA/OpenACC worker rollback, publication barriers and dynamic teams
+PASS: 44 split reductions (11 non-bitwise), max delta 1.110e-16, max FP64/DF vs long double 1.244e-15
+PASS: 66 bitwise matrix checks, 1/2/3/5 batches, shared tiles and interrupted pipeline teardown
+OPENMX_SETDEN_FP64_SPLIT_SPIN=auto (max_no > 32 and spins > 1)
+PASS: 78 full/chunk FP64/DF density and matrix cases; spins 1/2/4, orbitals 1/16/17/32/41/48, repeated original indices, padding, accumulated chunks, heterogeneous pairs, empty overlaps and 96 guarded output-range checks; max scaled error 6.343e-14
+========= ERROR SUMMARY: 0 errors

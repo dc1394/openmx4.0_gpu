@@ -1,0 +1,40 @@
+2026-12-30T21:59:20+09:00
+Linux 6.8.0-155-generic x86_64 GNU/Linux
+<host>
+~/intel/oneapi/compiler/2026.0/bin/icx
+~/intel/oneapi/compiler/2026.0/bin/ifx
+Intel(R) oneAPI DPC++/C++ Compiler 2026.0.0 (2026.0.0.20260331)
+Target: x86_64-unknown-linux-gnu
+Thread model: posix
+InstalledDir: ~/intel/oneapi/compiler/2026.0/bin/compiler
+Configuration file: ~/intel/oneapi/compiler/2026.0/bin/compiler/../icx.cfg
+Intel(R) MPI Library for Linux* OS, Version 2021.18.0 Build 20260327 (id: 821f207)
+Copyright 2003-2026, Intel Corporation.
+cf3fce550c15b37941cb7bfe726c9a3c4390ae72242d8b73a6e033fc2a730eb8  ~/openmx4.0_gpu/build/scf-main-20261229/bin/intel-screen/openmx
+df738f1e1ee15190eade335509972de664596e9202e5acb352893b8ce0bf93c7  ~/intel/oneapi/compiler/2026.0/lib/libifcoremt.so.5
+8d89fe3392326716fa439e9c493ab54aefe2723ce73d44c8409cd5cdafa44e41  ~/intel/oneapi/compiler/2026.0/lib/libifport.so.5
+31f0ab1dcce74417de63e5c6876b5bb078c15efea4c49ca9afc233abbe80fda8  ~/intel/oneapi/compiler/2026.0/lib/libimf.so
+2722b7aba08edf1d37c45b8f90070c87b499404b0888bd1b4150f34e123ef120  ~/intel/oneapi/compiler/2026.0/lib/libintlc.so.5
+19cd02fbb18d948db4c4936afc5e07929ef16d676f72d0e76e9e853e665b5146  ~/intel/oneapi/compiler/2026.0/lib/libiomp5.so
+a1ac0424b50897bac9dc65cf09fb95882aaa08c4683a800ea7a06779dff2217e  ~/intel/oneapi/compiler/2026.0/lib/libirng.so
+db2799d501167c9526268c54bfa505834ae3aad5cf047cd5a6dcd5a0f99c6353  ~/intel/oneapi/compiler/2026.0/lib/libsvml.so
+93b6eeb4b123ba8328e980dcc3214ccb8c4343f823092574ffe62d49887924e6  ~/intel/oneapi/mkl/2026.0/lib/libmkl_blacs_intelmpi_lp64.so.2
+4dbf719a3fa0d9331fe03ad8a80a2959bb30a92a605877f0ee5b3eb4b4371cc7  ~/intel/oneapi/mkl/2026.0/lib/libmkl_core.so.3
+4a3018e930c139843cb617fcb6b567f484f7b7758f498c51efe1865ccf422a77  ~/intel/oneapi/mkl/2026.0/lib/libmkl_intel_lp64.so.3
+b85038e08ca9a852a1d9d7f110591ce483fba1836ebf0ef1aa4877a37b78a87d  ~/intel/oneapi/mkl/2026.0/lib/libmkl_scalapack_lp64.so.2
+9fe03c3fe6426757e321b23e0a8555606fc2ed37a84bce84d2ffe9e62104bf0f  ~/intel/oneapi/mkl/2026.0/lib/libmkl_sequential.so.3
+5abc6334a074f2ca24a966669aaf70c8907fe2d9414389698737c36bbf8cabdd  ~/intel/oneapi/mpi/2021.18/lib/libmpi.so.12
+4777924cb2b7394ad36a1c6491c0e5dc4aaa063553f0ef4f27e910e8a0c4f23f  ~/intel/oneapi/mpi/2021.18/lib/libmpicxx.so.12
+dd756ea87a74afd860dd5e7a936a3b774591f97fe931b7af94080689859d2b34  ~/intel/oneapi/mpi/2021.18/lib/libmpifort.so.12
+5049774e45a3f3ac5bd8fca22e40d9c76164e6a3dd7b719460f89499eb41bc8f  ~/openmx4.0_gpu/build/scf-main-20261229/bin/intel-screen/lib/libopenmx_core.so
+ac9a077f9735c0f89eca236df585709e3652152a26e808a8dc66fccc6e78a07a  ~/openmx4.0_gpu/build/scf-main-20261229/bin/intel-screen/lib/libopenmx_host_simd.so
+f71b2e91eeb83b69f3ab1b68cb85e1092fcf7c722782f26c4621e6b4d1e0c978  /lib64/ld-linux-x86-64.so.2
+18840a43bdeaf17ca5ff5d8f05c1faf72eba59697d0f272594fd35aa6d3a8e8a  /usr/lib/x86_64-linux-gnu/libc.so.6
+455c4f8c3dd06592f4df04e95f8463e136952a8fba254b884769290fdbe80534  /usr/lib/x86_64-linux-gnu/libdl.so.2
+96c052980c61f341ed58c5286b8c4f14d798ddfd83bd72a2e80a4a8262b0a76f  /usr/lib/x86_64-linux-gnu/libgcc_s.so.1
+9741a2484ff6349e54c4ad74eae707c59f8e3e8b1cc690154b0100bb04dc0bf4  /usr/lib/x86_64-linux-gnu/libm.so.6
+675c84b191b4ea58c04d7b2d46a773bc34f14ee21f26a7e13c1c102e7f57c0db  /usr/lib/x86_64-linux-gnu/libpthread.so.0
+fb99cddd3c9c88431eb028a766c55604daab8223a327e4b1970e99f9dd9dc384  /usr/lib/x86_64-linux-gnu/librt.so.1
+a0a19f42e7000e42d63823b037626f771c2ee79be75869aed9bb16b011cc70e1  /usr/lib/x86_64-linux-gnu/libstdc++.so.6
+9c2c9b0ba8648a94df0c6c47fe239e5a9c56a372
+9c2c9b0ba8648a94df0c6c47fe239e5a9c56a372

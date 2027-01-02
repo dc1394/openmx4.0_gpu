@@ -1,0 +1,211 @@
+[
+ {
+  "id": "pairM00A-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM00B-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM01A-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM01B-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM02B-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM02A-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM03A-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM03B-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM04B-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM04A-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM05A-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM05B-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM06B-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM06A-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM07A-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM07B-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM08B-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM08A-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM09A-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM09B-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM10B-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM10A-FeBCC-auto",
+  "name": "FeBCC",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ }
+]

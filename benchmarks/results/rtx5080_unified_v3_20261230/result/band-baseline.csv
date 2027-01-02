@@ -1,0 +1,4 @@
+id,system,n,M,staged,steps,S2_possible,S2_rows_fraction,F_count,B_count,splitF,splitB,s1_X_SCF,s1_X_bytes,s1_F_count,s1_F_s,X_transfers,X_bytes,H_bytes,Q_upload_bytes,Q_download_bytes,budget_samples,min_allowed_MiB,max_allowed_MiB,min_owner_share_estimate_MiB,need_MiB,budget_ok,valid,slots,Tdiag,attempts,rejected,accepted,fp32_solve,failed
+p1-Si216B-auto,Si216B,2808,604,0,25,50,0.2150997150997151,100,50,100,50,0,0,0,0,48,6055575552,0,0,0,0,,,,120.33489990234375,0,0,0,82.546,42,17,25,19,0
+p1-Si384B-auto,Si384B,4992,1075,0,25,50,0.2153445512820513,100,50,100,50,0,0,0,0,48,19138609152,0,0,0,0,,,,380.2880859375,0,0,0,166.575,42,14,28,16,0
+p1-DNA650-auto,DNA650,6670,1554,132,138,276,0.23298350824587707,1080,276,1080,276,132,93960556800,264,40.327905489,538,382960451200,0,0,0,528,164.5933837890625,165.54827880859375,1024.0,678.8976287841797,0,0,528,1339.59,0,0,0,528,0

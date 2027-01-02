@@ -1,0 +1,177 @@
+series,i,arm,uid,band,h,cpu_dense
+pairN-Si384B,0,A,pairN00A-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,0,B,pairN00B-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,1,A,pairN01A-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,1,B,pairN01B-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,2,A,pairN02A-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,2,B,pairN02B-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,3,A,pairN03A-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,3,B,pairN03B-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,4,A,pairN04A-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,4,B,pairN04B-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,5,A,pairN05A-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,5,B,pairN05B-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,6,A,pairN06A-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,6,B,pairN06B-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,7,A,pairN07A-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,7,B,pairN07B-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,8,A,pairN08A-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,8,B,pairN08B-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,9,A,pairN09A-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,9,B,pairN09B-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,10,A,pairN10A-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si384B,10,B,pairN10B-Si384B-FP,1回目 2,1回目 5,False
+pairN-Si216B,0,A,pairN00A-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,0,B,pairN00B-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,1,A,pairN01A-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,1,B,pairN01B-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,2,A,pairN02A-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,2,B,pairN02B-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,3,A,pairN03A-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,3,B,pairN03B-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,4,A,pairN04A-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,4,B,pairN04B-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,5,A,pairN05A-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,5,B,pairN05B-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,6,A,pairN06A-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,6,B,pairN06B-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,7,A,pairN07A-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,7,B,pairN07B-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,8,A,pairN08A-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,8,B,pairN08B-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,9,A,pairN09A-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,9,B,pairN09B-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,10,A,pairN10A-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairN-Si216B,10,B,pairN10B-Si216B-FP,1回目 2,1回目 10→2回目 9,False
+pairM-Si384B,0,A,pairM00A-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,0,B,pairM00B-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,1,A,pairM01A-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,1,B,pairM01B-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,2,A,pairM02A-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,2,B,pairM02B-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,3,A,pairM03A-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,3,B,pairM03B-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,4,A,pairM04A-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,4,B,pairM04B-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,5,A,pairM05A-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,5,B,pairM05B-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,6,A,pairM06A-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,6,B,pairM06B-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,7,A,pairM07A-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,7,B,pairM07B-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,8,A,pairM08A-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,8,B,pairM08B-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,9,A,pairM09A-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,9,B,pairM09B-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,10,A,pairM10A-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si384B,10,B,pairM10B-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairM-Si216B,0,A,pairM00A-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,0,B,pairM00B-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,1,A,pairM01A-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,1,B,pairM01B-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,2,A,pairM02A-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,2,B,pairM02B-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,3,A,pairM03A-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,3,B,pairM03B-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,4,A,pairM04A-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,4,B,pairM04B-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,5,A,pairM05A-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,5,B,pairM05B-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,6,A,pairM06A-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,6,B,pairM06B-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,7,A,pairM07A-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,7,B,pairM07B-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,8,A,pairM08A-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,8,B,pairM08B-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,9,A,pairM09A-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,9,B,pairM09B-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,10,A,pairM10A-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si216B,10,B,pairM10B-Si216B-auto,1回目 2,1回目 10→2回目 9,False
+pairM-Si512C,0,A,pairM00A-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,0,B,pairM00B-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,1,A,pairM01A-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,1,B,pairM01B-Si512C-auto,—,1回目 3,False
+pairM-Si512C,2,A,pairM02A-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,2,B,pairM02B-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,3,A,pairM03A-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,3,B,pairM03B-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,4,A,pairM04A-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,4,B,pairM04B-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,5,A,pairM05A-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,5,B,pairM05B-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,6,A,pairM06A-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,6,B,pairM06B-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,7,A,pairM07A-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,7,B,pairM07B-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,8,A,pairM08A-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,8,B,pairM08B-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,9,A,pairM09A-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,9,B,pairM09B-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,10,A,pairM10A-Si512C-auto,—,1回目 4→2回目 3,False
+pairM-Si512C,10,B,pairM10B-Si512C-auto,—,1回目 3,False
+pairM-Si216NC,0,A,pairM00A-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,0,B,pairM00B-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,1,A,pairM01A-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,1,B,pairM01B-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,2,A,pairM02A-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,2,B,pairM02B-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,3,A,pairM03A-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,3,B,pairM03B-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,4,A,pairM04A-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,4,B,pairM04B-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,5,A,pairM05A-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,5,B,pairM05B-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,6,A,pairM06A-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,6,B,pairM06B-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,7,A,pairM07A-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,7,B,pairM07B-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,8,A,pairM08A-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,8,B,pairM08B-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,9,A,pairM09A-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,9,B,pairM09B-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,10,A,pairM10A-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-Si216NC,10,B,pairM10B-Si216NC-auto,—,1回目 6→2回目 3,False
+pairM-FeBCC,0,A,pairM00A-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,0,B,pairM00B-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,1,A,pairM01A-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,1,B,pairM01B-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,2,A,pairM02A-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,2,B,pairM02B-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,3,A,pairM03A-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,3,B,pairM03B-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,4,A,pairM04A-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,4,B,pairM04B-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,5,A,pairM05A-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,5,B,pairM05B-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,6,A,pairM06A-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,6,B,pairM06B-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,7,A,pairM07A-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,7,B,pairM07B-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,8,A,pairM08A-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,8,B,pairM08B-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,9,A,pairM09A-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,9,B,pairM09B-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,10,A,pairM10A-FeBCC-auto,—,1回目 2,True
+pairM-FeBCC,10,B,pairM10B-FeBCC-auto,—,1回目 2,True
+pairF-Si384B,0,A,pairF00A-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,0,B,pairF00B-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,1,A,pairF01A-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,1,B,pairF01B-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,2,A,pairF02A-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,2,B,pairF02B-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,3,A,pairF03A-Si384B-auto,1回目 1→2回目 2→24回目 1,1回目 5→3回目 4→25回目 5,False
+pairF-Si384B,3,B,pairF03B-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,4,A,pairF04A-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,4,B,pairF04B-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,5,A,pairF05A-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,5,B,pairF05B-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,6,A,pairF06A-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,6,B,pairF06B-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,7,A,pairF07A-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,7,B,pairF07B-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,8,A,pairF08A-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,8,B,pairF08B-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,9,A,pairF09A-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,9,B,pairF09B-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,10,A,pairF10A-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False
+pairF-Si384B,10,B,pairF10B-Si384B-auto,1回目 1→2回目 2→25回目 1,1回目 5→3回目 4→26回目 5,False

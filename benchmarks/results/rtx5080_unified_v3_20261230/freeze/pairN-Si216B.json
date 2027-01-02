@@ -1,0 +1,200 @@
+[
+ {
+  "id": "pairN00A-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairN00B-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1
+  }
+ },
+ {
+  "id": "pairN01A-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairN01B-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1
+  }
+ },
+ {
+  "id": "pairN02B-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1
+  }
+ },
+ {
+  "id": "pairN02A-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairN03A-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairN03B-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1
+  }
+ },
+ {
+  "id": "pairN04B-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1
+  }
+ },
+ {
+  "id": "pairN04A-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairN05A-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairN05B-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1
+  }
+ },
+ {
+  "id": "pairN06B-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1
+  }
+ },
+ {
+  "id": "pairN06A-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairN07A-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairN07B-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1
+  }
+ },
+ {
+  "id": "pairN08B-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1
+  }
+ },
+ {
+  "id": "pairN08A-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairN09A-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairN09B-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1
+  }
+ },
+ {
+  "id": "pairN10B-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1
+  }
+ },
+ {
+  "id": "pairN10A-Si216B-FP",
+  "name": "Si216B",
+  "config": "FP",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ }
+]

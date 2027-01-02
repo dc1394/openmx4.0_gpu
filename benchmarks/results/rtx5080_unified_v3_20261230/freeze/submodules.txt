@@ -1,0 +1,2 @@
+ d8d390125964c7f1c60d5f1e0e5d9656e5614852 source/third_party/GEMMul8 (v3.5.7)
+ d69d34f078baee4fa38a035634017404cce3e09a source/third_party/fftw3 (fftw-3.3.11)

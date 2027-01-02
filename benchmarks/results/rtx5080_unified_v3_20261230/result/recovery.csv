@@ -1,0 +1,3 @@
+test,base,system,steps,steps0,cnv,steps_matched,same_input,start64,start64_0,dE,dF,dMu,dN,dSpin,dSite,dStress,impl_energy_force,R_energy_force
+cpuAfterInit-Si216B-auto,control-Si216B-FP,Si216B,22,22,True,True,False,,,5.150013748789206e-10,2.5200000000002105e-10,2.2030002821971095e-11,0.0,0.0,0.0,,True,False
+cpuAfterInit-Si216B-auto,untouched-Si216B-auto,Si216B,22,25,True,False,True,,23,8.159304343280382e-10,3.290000000001454e-09,1.0059994504096892e-11,0.0,0.0,0.0,,True,False

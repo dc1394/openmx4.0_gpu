@@ -1,0 +1,6 @@
+PASS band turn plans: 80000 modelled devices, full/capped products, waiting eigenvectors, resident bases
+Band_DFT_Col: GPU device is shared by 4 rank(s), has 0.000 MiB free (10000.000 MiB total), but 3232.016 MiB is required for the dense GPU diagonalization (512.000 MiB library reserve per rank); switching to CPU path.
+Band_DFT_NonCol: GPU device is shared by 4 rank(s), has 0.000 MiB free (10000.000 MiB total), but 4248.000 MiB is required for the dense GPU diagonalization (512.000 MiB library reserve per rank); switching to CPU path.
+PASS HIP band memory reserved for mixing
+PASS refinement workspaces: shared and own device, one-stage fallback, bounded wait for the FP64 workspace
+PASS: 22176 schedules, 25 bidirectional invalidations, 8 readiness masks

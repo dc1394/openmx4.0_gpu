@@ -1,0 +1,108 @@
+{
+  "manifests": 28,
+  "paths": 1775,
+  "tracked_hashes": 6,
+  "basis_hashes": 44,
+  "complete": 516,
+  "unconverged": [
+    "ref1-DNA650-R",
+    "ref2-DNA650-R",
+    "ref3-DNA650-R",
+    "same12-DNA650-auto",
+    "inspect-Co4Angles-mix"
+  ],
+  "types": {
+    "diagnostics": 188,
+    "baseline": 92,
+    "implementation": 57,
+    "recovery": 1,
+    "timed": 178
+  },
+  "executables": 18,
+  "first": "2026-12-30T22:00:47+0900",
+  "last": "2027-01-01T21:36:14+09:00",
+  "pairs": [
+    {
+      "label": "pairN-Si384B",
+      "runs": 22,
+      "comparisons": 44,
+      "speed": 1.1215125218541409,
+      "gain": 0.10834688536069503,
+      "maxE": 2.0463630789890885e-12,
+      "maxF": 5.000000000349777e-12,
+      "same_steps": 10
+    },
+    {
+      "label": "pairN-Si216B",
+      "runs": 22,
+      "comparisons": 44,
+      "speed": 1.0646719684113255,
+      "gain": 0.0607434432798844,
+      "maxE": 5.35919753019698e-10,
+      "maxF": 1.87000000001562e-10,
+      "same_steps": 10
+    },
+    {
+      "label": "pairM-Si384B",
+      "runs": 22,
+      "comparisons": 44,
+      "speed": 1.0172407960940435,
+      "gain": 0.01694839943065851,
+      "maxE": 1.2960299500264227e-11,
+      "maxF": 3.000000000718086e-12,
+      "same_steps": 10
+    },
+    {
+      "label": "pairM-Si216B",
+      "runs": 22,
+      "comparisons": 44,
+      "speed": 1.0076430175848399,
+      "gain": 0.007584929152790576,
+      "maxE": 2.2964741219766438e-11,
+      "maxF": 8.399999999977761e-11,
+      "same_steps": 10
+    },
+    {
+      "label": "pairM-Si512C",
+      "runs": 22,
+      "comparisons": 44,
+      "speed": 1.0022434906470448,
+      "gain": 0.0022382017251882935,
+      "maxE": 5.002220859751105e-12,
+      "maxF": 1.0000000000276037e-12,
+      "same_steps": 10
+    },
+    {
+      "label": "pairM-Si216NC",
+      "runs": 22,
+      "comparisons": 44,
+      "speed": 0.9994669399448126,
+      "gain": -0.0005337413530374091,
+      "maxE": 1.0231815394945443e-12,
+      "maxF": 1.0000000010863949e-12,
+      "same_steps": 10
+    },
+    {
+      "label": "pairM-FeBCC",
+      "runs": 22,
+      "comparisons": 44,
+      "speed": 1.0044056737893503,
+      "gain": 0.004378952995843344,
+      "maxE": 2.1998403099132702e-11,
+      "maxF": 0.0,
+      "same_steps": 7
+    },
+    {
+      "label": "pairF-Si384B",
+      "runs": 22,
+      "comparisons": 66,
+      "speed": 1.0112372077998308,
+      "gain": 0.011111090135575818,
+      "maxE": 2.114575181622058e-11,
+      "maxF": 1.1000000000091882e-11,
+      "same_steps": 9
+    }
+  ],
+  "snapshot_files": 37600,
+  "snapshot_bytes": 189281189306
+}

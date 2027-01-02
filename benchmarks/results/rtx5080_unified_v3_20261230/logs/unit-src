@@ -1,0 +1,9 @@
+CUDA runtime 13050, cuBLAS 131100
+Band fixed-X pass=0 left=0 relative Frobenius error 2.659e-15
+Band fixed-X pass=0 left=1 relative Frobenius error 6.183e-16
+Band fixed-X pass=1 left=0 relative Frobenius error 2.654e-15
+Band fixed-X pass=1 left=1 relative Frobenius error 6.184e-16
+PASS: 96 Band back transforms, native and GEMMul8, guards intact, max relative Frobenius error 4.515e-15, max scaled entry 7.188e-15
+PASS: 39 real/complex GEMMs, fast/accurate scaling, N/T/C, padded leading dimensions, K blocking; max relative error 3.702e-13
+<openmx_gemmul8> forward transform: mode=gemmul8 moduli=15 scaling=fast reuse=1 unblocked=1; calls 36 + 36, prepared 48, reused 24, capacity fallbacks 0, retained 3.6 MiB, wall 0.000000 + 0.000000 s
+PASS: 72 prepared real/complex GEMMs, both sides, N/T/C, fast/accurate, version invalidation; 48 preparations, 24 reuses, no fallback; max relative error 2.512e-15

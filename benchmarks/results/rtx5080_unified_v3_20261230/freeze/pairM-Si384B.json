@@ -1,0 +1,211 @@
+[
+ {
+  "id": "pairM00A-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM00B-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM01A-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM01B-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM02B-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM02A-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM03A-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM03B-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM04B-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM04A-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM05A-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM05B-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM06B-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM06A-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM07A-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM07B-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM08B-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM08A-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM09A-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ },
+ {
+  "id": "pairM09B-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM10B-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "bands",
+  "kind": "timed",
+  "envx": {
+   "OPENMX_BAND_RECT_BACK": 1,
+   "OPENMX_BAND_GEMM_UNBLOCKED": 1
+  }
+ },
+ {
+  "id": "pairM10A-Si384B-auto",
+  "name": "Si384B",
+  "config": "auto",
+  "binary": "main",
+  "kind": "timed",
+  "envx": {}
+ }
+]

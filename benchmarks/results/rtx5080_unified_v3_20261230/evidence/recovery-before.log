@@ -1,0 +1,9 @@
+gpu_rank_device_usable: cudaSetDevice(0) failed on this rank; using host paths.
+gpu_rank_device_usable: cudaSetDevice(0) failed on this rank; using host paths.
+gpu_rank_device_usable: cudaSetDevice(0) failed on this rank; using host paths.
+<DFT> GPUSOLVER requested, but GPU initialization failed on 3 of 18 MPI ranks; using ELPA2.
+<DFT>   cudaSetDevice failed: CUDA-capable device(s) is/are busy or unavailable (error 46).
+<DFT>  SCF converged after 22 steps (limit 100), residual 2.360674e-07, scf.criterion 1.000000e-08, |delta Uele| 3.083869e-09, scf.fp32.enable=on, no mixed-step confirmation triggered
+MPI_ABORT was invoked on rank 9 in communicator MPI_COMM_WORLD
+  Errorcode: 1
+NOTE: invoking MPI_ABORT causes Open MPI to kill all MPI processes.

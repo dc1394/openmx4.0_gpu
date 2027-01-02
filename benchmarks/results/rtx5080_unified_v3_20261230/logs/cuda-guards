@@ -1,0 +1,2 @@
+GPU: NVIDIA GeForce RTX 5080 (sm_120)
+PASS: 365 actual OpenACC real/complex refinement reduction checks

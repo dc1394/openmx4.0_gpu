@@ -1,0 +1,6 @@
+file,trials,rows
+precision.csv.gz,188,123462
+residual.csv.gz,28,168
+shapes.csv.gz,177,6039
+steps.csv.gz,188,6984
+summary.jsonl.gz,188,188

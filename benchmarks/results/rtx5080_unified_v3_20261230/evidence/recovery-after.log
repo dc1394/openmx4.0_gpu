@@ -1,0 +1,9 @@
+gpu_rank_device_usable: cudaSetDevice(0) failed on this rank; using host paths.
+gpu_rank_device_usable: cudaSetDevice(0) failed on this rank; using host paths.
+gpu_rank_device_usable: cudaSetDevice(0) failed on this rank; using host paths.
+<DFT> GPUSOLVER requested, but GPU initialization failed on 3 of 18 MPI ranks; using ELPA2.
+<DFT>   cudaSetDevice failed: CUDA-capable device(s) is/are busy or unavailable (error 46).
+<DFT>  SCF converged after 22 steps (limit 100), residual 2.384885e-07, scf.criterion 1.000000e-08, |delta Uele| 2.795900e-09, scf.fp32.enable=on, no mixed-step confirmation triggered
+  Utot  =    -887.375418907365
+   Total Computational Time =    15      182.941          0      183.798
+The calculation was normally finished.

@@ -1,0 +1,10 @@
+{
+ "zip_sha256": "7684233a1b40d637fe68878fc11f194fe85aa06759aaf172c46ef252c94c10b4",
+ "row_counts": {
+  "NS52": 52,
+  "explore4": 24,
+  "full12": 24
+ },
+ "observed_launches": 208,
+ "passed": true
+}
