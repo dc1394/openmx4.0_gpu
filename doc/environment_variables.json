@@ -787,6 +787,14 @@
   {
    "group": "setham",
    "names": [
+    "OPENMX_XC_POISSON_ASYNC"
+   ],
+   "en": "Opt in to concurrent local CUDA PBE and host Poisson work on ordinary SCF steps after the first. Requires two OpenMP threads per MPI rank. The main thread performs all communication. Off by default.",
+   "ja": "通常SCFの第2反復以降で局所PBEのCUDA計算とPoisson計算を並行して実行する。1ランクあたりOpenMPが2スレッド以上の場合に使用。通信は主スレッドで行う。既定は無効。"
+  },
+  {
+   "group": "setham",
+   "names": [
     "OPENMX_XC_GRID_GPU"
    ],
    "en": "GGA-PBE, HSE06 and PBE0 use FP64 device kernels for the exchange-correlation grid in Set_XC_Grid. With HIP, the stress calculation also evaluates the density gradients and the semilocal exchange-correlation gradient derivatives on the device (<code>XC_P_switch=3</code>). LDA, LDA+U cFLL (dc_Type 3/4), CUDA stress and GPU workspace failures use the host loops. On the RTX 5080 (18 ranks, sidia333 non-collinear cluster), the host loops took 0.36 s per step per rank and the GPU kernels took a few milliseconds. Set_Vpot per step 0.35 s to 0.18 s (the rest is the grid redistribution), Set_Hamiltonian 24.9 s to 20.2 s, D 117.1 s to 111.1 s; 1 rank, the whole grid: 2.38 s to 0.21 s per step. Utot agrees with the host evaluation to 1e-12 Ha (the device library's pow / exp / log differ from glibc in the last bits). <b>0</b> = host loops",
@@ -1494,6 +1502,14 @@
    },
    "en": "Workspace of the streamed pair batches per rank (MiB, at least 8).",
    "ja": "ストリーミングする対バッチのランクあたり作業領域（MiB、最小 8）。"
+  },
+  {
+   "group": "setham",
+   "names": [
+    "OPENMX_SETHAM_OTF_DB"
+   ],
+   "en": "CUDA on-the-fly matrix elements. 0 is synchronous (default), 1 overlaps copies for independent pinned batches with integration, 2 uses the same partition synchronously. Split pairs and unsupported layouts stay synchronous.",
+   "ja": "CUDAの軌道逐次評価による行列要素計算。0 は同期（既定）、1 は独立したページ固定済みバッチの転送と積分を重ね、2 は同じ分割で同期実行する。原子対の分割や未対応の配置では同期実行する。"
   },
   {
    "group": "setham",

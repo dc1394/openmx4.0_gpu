@@ -2581,6 +2581,7 @@ double Poisson_ESM(OpenMXMemoryLog *memory_log, int fft_charge_flag,
 
  /**  ESM end  **/
 
+struct OpenMXXcPending;
 double Set_Hamiltonian(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridWorkspace *grid, OpenMXMixingVState *mixing_v, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, char *mode,
                        int MD_iter,
                        int SCF_iter,
@@ -2592,7 +2593,7 @@ double Set_Hamiltonian(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *h
                        double *****HNL,
                        double *****CDM,
 		       double *****H, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis,
-                       double exx_alpha, double exx_omega);
+                       double exx_alpha, double exx_omega, struct OpenMXXcPending *xc_pending);
 #if OPENMX_GPU_HIP
 void Set_Hamiltonian_Set_OpenMP_Rank_Selected(int selected);
 int Set_Hamiltonian_OpenMP_Rank_Is_Selected(void);
@@ -2694,7 +2695,7 @@ void Set_Vpot(OpenMXMemoryLog *memory_log, OpenMXMixingVState *mixing_v,const Op
               int SCF_iter0,
               int TRAN_Poisson_flag2,
               int XC_P_switch,
-              double exx_alpha, double exx_omega);
+              double exx_alpha, double exx_omega, struct OpenMXXcPending *xc_pending);
 void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch, 
                  double exx_alpha, double exx_omega,
                  double *Den0, double *Den1, 

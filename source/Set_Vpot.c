@@ -19,6 +19,7 @@
 #include <math.h>
 #include <time.h>
 #include "openmx_common.h"
+#include "openmx_xc_overlap.h"
 #include "openmx_mixing_v_internal.h"
 #include "openmx_env.h"
 #include "mpi.h"
@@ -41,7 +42,7 @@ void Set_Vpot(OpenMXMemoryLog *memory_log, OpenMXMixingVState *mixing_v,const Op
               int SCF_iter0,
               int TRAN_Poisson_flag2,
               int XC_P_switch,
-              double exx_alpha, double exx_omega)
+              double exx_alpha, double exx_omega, struct OpenMXXcPending *xc_pending)
 {
   /****************************************************
         XC_P_switch:
@@ -96,7 +97,7 @@ void Set_Vpot(OpenMXMemoryLog *memory_log, OpenMXMixingVState *mixing_v,const Op
                        Vxc on grid
   ****************************************************/
 
-  Set_XC_Grid(SCF_iter,XC_P_switch,XC_switch,
+  openmx_xc_evaluate(xc_pending, SCF_iter,XC_P_switch,XC_switch,
 	      exx_alpha, exx_omega,
 	      Density_Grid_D[0],Density_Grid_D[1],
 	      Density_Grid_D[2],Density_Grid_D[3],

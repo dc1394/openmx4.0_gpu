@@ -18,6 +18,8 @@ end = source.index("  if (work->dden != NULL)", start)
 code = r'''
 #include <assert.h>
 #include <stdio.h>
+#include <limits.h>
+#include "openmx_xc_overlap.h"
 static int XC_P_switch=1;
 #include <string.h>
 static void acc_memcpy_from_device(void *out,const void *in,size_t bytes) {
@@ -58,7 +60,27 @@ int main(void) {
     assert(!memcmp(target+3,up,sizeof(up)));
     for(int i=0;i<8;i++) if(i<3 || i>=6) assert(target[i]==9);
   }
-  puts("PASS: XC distinct outputs, scalar/pair aliases, optional outputs, slab offsets and guards");
+  {
+    const double snapshot[6]={1,2,3,4,5,6};
+    double shared[7]={10,20,30,40,50,60,70};
+    openmx_xc_publish(0,3,snapshot,shared,shared+3);
+    assert(shared[0]==10 && shared[3]==40);
+    openmx_xc_publish(1,0,NULL,NULL,NULL);
+    assert(!openmx_xc_slab_fits(0,0,1,1));
+    assert(!openmx_xc_slab_fits(1,INT_MAX,INT_MAX,INT_MAX));
+    assert(!openmx_xc_slab_fits(8,2,2,3));
+    for(int planes=1;planes<=3;planes++) {
+      int n=2*planes;
+      assert(openmx_xc_slab_fits(n,planes,2,1));
+    }
+    openmx_xc_publish(1,3,snapshot,shared,shared+3);
+    assert(!memcmp(shared,snapshot,sizeof(snapshot)) && shared[6]==70);
+    openmx_xc_publish(1,3,snapshot,shared,shared);
+    assert(!memcmp(shared,snapshot+3,3*sizeof(double)));
+    openmx_xc_publish(1,3,snapshot,shared,shared+1);
+    assert(shared[0]==1 && !memcmp(shared+1,snapshot+3,3*sizeof(double)));
+  }
+  puts("PASS: XC deferred publication, thin/empty slab guards, distinct outputs, scalar/pair aliases, optional outputs, slab offsets and guards");
   return 0;
 }
 '''
@@ -66,5 +88,5 @@ with tempfile.TemporaryDirectory(prefix="openmx-xc-alias-") as tmp:
     cfile, exe = Path(tmp) / "check.c", Path(tmp) / "check"
     cfile.write_text(code)
     subprocess.run(shlex.split(os.environ.get("CC", "cc")) +
-                   ["-std=c11", "-O1", "-Wall", "-Wextra", str(cfile), "-o", str(exe)], check=True)
+                   ["-std=c11", "-O1", "-Wall", "-Wextra", "-I"+str(root / "source"), str(cfile), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)

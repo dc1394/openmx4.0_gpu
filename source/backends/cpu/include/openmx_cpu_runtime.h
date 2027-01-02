@@ -91,6 +91,7 @@ static inline void openmx_cpu_evaluate(int unused,...) { (void)unused; }
 #define cudaStreamWaitEvent(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
 #define cudaStreamIsCapturing(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
 #define cudaEventCreateWithFlags(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
+#define cudaEventSynchronize(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
 #define cudaEventRecord(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaErrorNoDevice)
 #define cudaEventDestroy(...) (openmx_cpu_evaluate(0, __VA_ARGS__), cudaSuccess)
 

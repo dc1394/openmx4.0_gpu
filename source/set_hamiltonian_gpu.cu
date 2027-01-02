@@ -12,6 +12,7 @@
 #include <new>
 #include "openmx_gpu_workers.h"
 #include "openmx_gpu_views.h"
+#include "openmx_seth_pipeline_cuda.h"
 
 #include "openmx_stdout_level.h"
 
@@ -762,7 +763,7 @@ static int Set_Hamiltonian_Cuda_MatrixElements_Single(
     const float *orbs1buf,
     const double *vpotgrid,
     double *hbuf,
-    int mode)
+    int mode, cudaStream_t stream = nullptr)
 {
     int device = 0;
     int max_shared = 0;
@@ -812,13 +813,13 @@ static int Set_Hamiltonian_Cuda_MatrixElements_Single(
         if (requested_split > 0) split = static_cast<int>(std::min(64L, requested_split));
         if (blocks_y > 65535 || static_cast<std::size_t>(split) * spin_count > 65535) return 1;
         const dim3 tiled_grid(pair_count, static_cast<unsigned>(blocks_y), split * spin_count);
-        matrix_elements_kernel_fp64_tiled<<<tiled_grid, threads, shared_size(grid_tile)>>>(
+        matrix_elements_kernel_fp64_tiled<<<tiled_grid, threads, shared_size(grid_tile), stream>>>(
             spin_count, vpot_len, grid_vol, max_no, grid_tile,
             pair_NO0, pair_NO1, pair_NOLG, nolg_MN, nolg_Nc, pair_h_offset, pair_nolg_offset,
             pair_orbs0_offset, pair_orbs1_offset, orbs0buf, orbs1buf, vpotgrid, hbuf);
     }
     else if (mode == 1)
-        matrix_elements_kernel<1><<<grid, block, shared_size(grid_tile)>>>(
+        matrix_elements_kernel<1><<<grid, block, shared_size(grid_tile), stream>>>(
             pair_count, spin_count, vpot_len, grid_vol, max_no, grid_tile,
             pair_NO0, pair_NO1, pair_NOLG, nolg_MN, nolg_Nc, pair_h_offset, pair_nolg_offset,
             pair_orbs0_offset, pair_orbs1_offset, orbs0buf, orbs1buf, vpotgrid, hbuf);
@@ -831,19 +832,19 @@ static int Set_Hamiltonian_Cuda_MatrixElements_Single(
         const int split = static_cast<int>(requested_split > 0 ? std::min(64L, requested_split) : 4);
         const dim3 grid2(static_cast<unsigned>(pair_count),
                          static_cast<unsigned>((max_tiles + kThreads - 1) / kThreads), static_cast<unsigned>(split));
-        matrix_elements_kernel_df2<<<grid2, block, shared_size(grid_tile)>>>(
+        matrix_elements_kernel_df2<<<grid2, block, shared_size(grid_tile), stream>>>(
             pair_count, spin_count, vpot_len, grid_vol, max_no, grid_tile,
             pair_NO0, pair_NO1, pair_NOLG, nolg_MN, nolg_Nc, pair_h_offset, pair_nolg_offset,
             pair_orbs0_offset, pair_orbs1_offset, orbs0buf, orbs1buf, vpotgrid, hbuf);
     }
     else
-        matrix_elements_kernel<0><<<grid, block, shared_size(grid_tile)>>>(
+        matrix_elements_kernel<0><<<grid, block, shared_size(grid_tile), stream>>>(
             pair_count, spin_count, vpot_len, grid_vol, max_no, grid_tile,
             pair_NO0, pair_NO1, pair_NOLG, nolg_MN, nolg_Nc, pair_h_offset, pair_nolg_offset,
             pair_orbs0_offset, pair_orbs1_offset, orbs0buf, orbs1buf, vpotgrid, hbuf);
 
     cudaError_t status = cudaGetLastError();
-    if (status == cudaSuccess) status = cudaDeviceSynchronize();
+    if (status == cudaSuccess && !stream) status = cudaDeviceSynchronize();
     if (status == cudaSuccess) return 0;
 
     /* The kernel may have run partially, so the device H blocks are suspect
@@ -864,6 +865,19 @@ static int Set_Hamiltonian_Cuda_MatrixElements_Single(
     }
     openmx_gpu_consume_oom();
     return -static_cast<int>(status);
+}
+
+extern "C" int openmx_seth_launch_matrix(cudaStream_t stream, int pair_count, int spin_count, size_t vpot_len,
+    double grid_vol, int max_no, int max_output_count,
+    const int *pair_NO0, const int *pair_NO1, const int *pair_NOLG, const int *nolg_MN, const int *nolg_Nc,
+    const size_t *pair_h_offset, const size_t *pair_nolg_offset,
+    const size_t *pair_orbs0_offset, const size_t *pair_orbs1_offset, const float *orbs0buf,
+    const float *orbs1buf, const double *vpotgrid, double *hbuf, int mode)
+{
+    if (!stream) return 1;
+    return Set_Hamiltonian_Cuda_MatrixElements_Single(pair_count, spin_count, vpot_len, grid_vol, max_no, max_output_count,
+        pair_NO0, pair_NO1, pair_NOLG, nolg_MN, nolg_Nc, pair_h_offset, pair_nolg_offset, pair_orbs0_offset,
+        pair_orbs1_offset, orbs0buf, orbs1buf, vpotgrid, hbuf, mode, stream);
 }
 
 namespace {

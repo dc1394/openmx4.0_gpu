@@ -97,7 +97,7 @@
     X(BAND_NONCOL_PACKED_CACHE, "OPENMX_BAND_NONCOL_PACKED_CACHE", "flag", "global", "1", "Band_DFT_NonCol.c", "Reuse packed Hamiltonian/overlap data for noncollinear bands when available.") \
     X(BAND_NONCOL_PACK_CACHE_MB, "OPENMX_BAND_NONCOL_PACK_CACHE_MB", "double", "global", "128", "Band_DFT_NonCol.c", "") \
     X(BAND_PASS_REUSE, "OPENMX_BAND_PASS_REUSE", "int", "global", "0", "Band_DFT_Col.c", "") \
-    X(BAND_PROFILE, "OPENMX_BAND_PROFILE", "flag", "global", "0", "Band_DFT_Col.c,Cluster_DFT_Col.c,Force.c,Set_Density_Grid.c,Set_Hamiltonian.c,Set_Nonlocal.c,Set_OLP_Kin.c,Set_Vpot.c,Total_Energy.c,truncation.c", "default 0: Performance counters; also gates the per-rank stage lines SETHPROF (Set_Hamiltonian), SETHOTFPROF / SETHOTFDENPROF (the on-the-fly batches: pack, e...") \
+    X(BAND_PROFILE, "OPENMX_BAND_PROFILE", "flag", "global", "0", "Band_DFT_Col.c,Cluster_DFT_Col.c,Force.c,Set_Density_Grid.c,Set_Hamiltonian.c,Set_Nonlocal.c,Set_OLP_Kin.c,Set_Vpot.c,Set_XC_Grid.c,Total_Energy.c,truncation.c", "default 0: Performance counters; also gates the per-rank stage lines SETHPROF (Set_Hamiltonian), SETHOTFPROF / SETHOTFDENPROF (the on-the-fly batches: pack, e...") \
     X(BAND_RECT_BACK, "OPENMX_BAND_RECT_BACK", "flag", "global", "0", "Band_DFT_Col.c,openmx_band_col_plan_cuda.h", "") \
     X(BAND_REFINE_BASIS_MB, "OPENMX_BAND_REFINE_BASIS_MB", "double", "global", "1024", "Band_DFT_Col.c,Band_DFT_NonCol.c,openmx_band_col_plan_cuda.h", "") \
     X(BAND_SYEVDX_NOVECTOR, "OPENMX_BAND_SYEVDX_NOVECTOR", "flag", "global", "1", "Band_DFT_NonCol.c,openmx_band_col_plan_cuda.h", "default 1: Solve the eigenvalues-only first pass with NOVECTOR (0 restores the old behavior)") \
@@ -352,6 +352,7 @@
     X(SETHAM_ONTHEFLY_MB, "OPENMX_SETHAM_ONTHEFLY_MB", "mib", "global", "128", "backends/hip/include/openmx_seth_otf_hip.h,openmx_seth_otf_cuda.h", "") \
     X(SETHAM_ONTHEFLY_PINNED_MB, "OPENMX_SETHAM_ONTHEFLY_PINNED_MB", "mib", "global", "1024", "backends/hip/include/openmx_seth_otf_hip.h", "Pinned host-memory cap in MiB for on-demand Hamiltonian staging.") \
     X(SETHAM_ONTHEFLY_PLAN_CACHE, "OPENMX_SETHAM_ONTHEFLY_PLAN_CACHE", "flag", "global", "1", "backends/hip/include/openmx_seth_otf_hip.h,openmx_seth_otf_cuda.h", "default 1: The on-the-fly paths keep a plan per rank: the batches (which pairs, their offsets), the pair descriptors and the per-point index lists (Nc, and th...") \
+    X(SETHAM_OTF_DB, "OPENMX_SETHAM_OTF_DB", "int", "global", "0", "openmx_seth_otf_cuda.h", "") \
     X(SETHAM_SIMD, "OPENMX_SETHAM_SIMD", "string", "global", "", "Set_Hamiltonian.c,openmx_grid_assembly.c", "") \
     X(SETHAM_SIMD_TRACE, "OPENMX_SETHAM_SIMD_TRACE", "flag", "global", "", "openmx_grid_assembly.c", "") \
     X(SETHAM_STREAMING, "OPENMX_SETHAM_STREAMING", "int", "global", "1", "Set_Hamiltonian.c,openmx_seth_stream_cuda.h", "default 1: Streamed pair batches (256 MiB workspace per rank, OPENMX_SETHAM_STREAM_MB) when the device holds a single whole-rank allocation; 2 streams wheneve...") \
@@ -372,6 +373,7 @@
     X(UCELL_OLG_GPU, "OPENMX_UCELL_OLG_GPU", "flag", "global", "1", "truncation.c", "") \
     X(UCELL_OLG_GPU_VERBOSE, "OPENMX_UCELL_OLG_GPU_VERBOSE", "flag", "global", "0", "truncation.c", "") \
     X(XC_GRID_GPU, "OPENMX_XC_GRID_GPU", "flag", "global", "1", "Set_XC_Grid.c", "default 1: The GGA-PBE exchange-correlation potential on the grid (Set_XC_Grid, called by Set_Vpot every SCF step and by Total_Energy / Force) is evaluated on...") \
+    X(XC_POISSON_ASYNC, "OPENMX_XC_POISSON_ASYNC", "flag", "global", "0", "DFT.c", "") \
     X(ZHEEVD_SELFTEST, "OPENMX_ZHEEVD_SELFTEST", "flag", "global", "0", "Band_DFT_Col.c,DFT.c,Input_std.c,openmx.c", "") \
     X(EXT_PMI_LOCAL_RANK, "PMI_LOCAL_RANK", "int", "local", "", "backends/cpu/device.c,backends/hip/src/set_hip_default_device_from_local_rank.c,set_cuda_default_device_from_local_rank.c", "PMI: node-local rank") \
     X(EXT_PMI_LOCAL_SIZE, "PMI_LOCAL_SIZE", "int", "local", "", "backends/cpu/device.c,backends/hip/src/set_hip_default_device_from_local_rank.c,set_cuda_default_device_from_local_rank.c", "PMI: ranks on this node") \

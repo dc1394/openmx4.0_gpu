@@ -16,7 +16,7 @@ import re
 UNAVAILABLE_STATUS = {
     'Set_Hamiltonian_Cuda_Density_Range', 'Set_Hamiltonian_Cuda_Density_FP64_Range',
     'Set_Hamiltonian_Cuda_Density', 'Set_Hamiltonian_Cuda_Density_FP64',
-    'Set_Hamiltonian_Cuda_MatrixElements', 'Set_Hamiltonian_Cuda_StreamRun',
+    'Set_Hamiltonian_Cuda_MatrixElements', 'Set_Hamiltonian_Cuda_StreamRun', 'openmx_seth_launch_matrix',
     'openmx_mgpuRefineProject', 'openmx_mgpuRefineUpdate',
 }
 UNAVAILABLE_ZERO = {

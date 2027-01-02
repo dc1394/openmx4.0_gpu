@@ -2,6 +2,8 @@
    The oracle is independent long-double arithmetic.  In particular, a
    chunk's local orbital row must never replace the original density index. */
 #include <cuda_runtime.h>
+#include <cstring>
+#include "openmx_seth_pipeline_cuda.h"
 #include <algorithm>
 #include <cmath>
 #include <chrono>
@@ -373,11 +375,133 @@ static void benchmark_density(int no, int spins, int repeats)
                 no, spins, pairs, points, repeats, elapsed[0], elapsed[1], elapsed[1] / elapsed[0]);
 }
 
+#include "openmx_env.h"
+#include <string>
+#include <cfloat>
+
+/* Pinned H panels, two device images, one shared pair, and all precision
+   branches. Interrupting after a launch must drain both copies before free. */
+static void pipeline_test()
+{
+    constexpr int n = 17, other = 13, length = 273, spins = 2, m = spins*n*other;
+    constexpr int elements = 9 + m + 15;
+    const std::size_t bytes = sizeof(double)*elements;
+    Device<int> no0({n}), no1({other}), count({length});
+    Device<std::size_t> hoff({9}), offset({0});
+    std::vector<int> points(length);
+    std::vector<float> ao(n*length), bo(other*length);
+    std::vector<double> v(length*spins);
+    for (int i=0; i<length; i++) points[i]=i;
+    for (int i=0; i<n*length; i++) ao[i]=sample(i+47);
+    for (int i=0; i<other*length; i++) bo[i]=sample(i+99);
+    for (int i=0; i<length*spins; i++) v[i]=sample(5*i+11);
+    Device<int> grid(points);
+    Device<float> a(ao), b(bo);
+    Device<double> pot(v);
+    const std::vector<double> empty(elements);
+    Device<double> p0(empty), p1(empty), serial(empty);
+    double *device[2]={p0.p,p1.p}, *pinned[2]={};
+    for (auto &ptr:pinned) check(cudaMallocHost(reinterpret_cast<void **>(&ptr),bytes));
+
+    int checked=0, split_checks=0, unequal=0;
+    double max_delta=0.0, oracle_delta=0.0;
+    const char *keys[2]={"OPENMX_SETHAM_FP64_SPLIT","OPENMX_SETHAM_MATEL_SPLIT"};
+    std::string old[2]; bool had[2];
+    for (int k=0;k<2;k++) {
+        const char *value=openmx_env_get(keys[k]);
+        had[k]=value!=nullptr;
+        if (value) old[k]=value;
+    }
+    for (int split:{1,4}) for (int mode:{0,1,2}) {
+        if (split==4 && mode==1) continue;
+        for (auto key:keys) if (openmx_env_set(key,split==1?"1":"4")) std::exit(12);
+        auto fail = [&](int reason) {
+            std::fprintf(stderr, "CUDA Hamiltonian pipeline test failed, arithmetic=%d check=%d\n", mode, reason);
+            std::exit(reason);
+        };
+        std::vector<std::vector<double>> input(5,empty), expected(5,empty);
+        for (int i=0;i<5;i++) {
+            for (int j=0;j<elements;j++) input[i][j]=sample(j+77*i);
+            check(cudaMemcpy(serial.p,input[i].data(),bytes,cudaMemcpyHostToDevice));
+            if (Set_Hamiltonian_Cuda_MatrixElements(1,spins,length,0.071238947,n,m,
+                    no0.p,no1.p,count.p,grid.p,grid.p,hoff.p,offset.p,offset.p,offset.p,
+                    a.p,b.p,pot.p,serial.p,mode)) fail(2);
+            check(cudaMemcpy(expected[i].data(),serial.p,bytes,cudaMemcpyDeviceToHost));
+            if (!std::memcmp(input[i].data(),expected[i].data(),bytes)) fail(3);
+            if (std::memcmp(input[i].data(),expected[i].data(),9*sizeof(double)) ||
+                std::memcmp(input[i].data()+9+m,expected[i].data()+9+m,15*sizeof(double))) fail(4);
+        }
+        /* A split kernel reduces independently scheduled blocks by
+           atomicAdd. Only a single split guarantees the same addition order. */
+        std::vector<long double> increment(m);
+        if (mode!=1)
+            for (int sp=0;sp<spins;sp++) for (int i=0;i<n;i++) for (int j=0;j<other;j++)
+                for (int g=0;g<length;g++)
+                    increment[(sp*n+i)*other+j] += static_cast<long double>(0.071238947)*v[sp*length+g]*
+                                                  ao[g*n+i]*bo[g*other+j];
+        auto verify=[&](int b) {
+            const double *got=pinned[b&1];
+            const auto &ref=expected[b];
+            const bool exact=std::memcmp(got,ref.data(),bytes)==0;
+            if (split==1) {
+                if (!exact) fail(6);
+                checked++;
+            } else {
+                if (!exact) unequal++;
+                split_checks++;
+            }
+            if (std::memcmp(got,input[b].data(),9*sizeof(double)) ||
+                std::memcmp(got+9+m,input[b].data()+9+m,15*sizeof(double))) fail(11);
+            for (int i=0;i<m;i++) {
+                const double delta=std::fabs(got[9+i]-ref[9+i]);
+                if (!std::isfinite(delta) || delta>32*DBL_EPSILON) fail(13);
+                max_delta=std::max(max_delta,delta);
+                if (mode!=1) {
+                    const long double truth=input[b][9+i]+increment[i];
+                    const long double error=std::max(std::fabs(got[9+i]-truth),std::fabs(ref[9+i]-truth));
+                    if (error>2e-12L) fail(14);
+                    oracle_delta=std::max(oracle_delta,static_cast<double>(error));
+                }
+            }
+        };
+        for (int batches:{1,2,3,5}) for (int discard:{0,1}) {
+            SetHOTFPipeline q;
+            if (SETH_PipeOpen(&q)!=1) fail(5);
+            auto consume=[&](int i) {
+                if (!SETH_PipeReady(&q,i)) fail(15);
+                verify(i);
+            };
+            for (int i=0;i<batches;i++) {
+                if (i>=2) consume(i-2);
+                const int t=i&1;
+                std::memcpy(pinned[t],input[i].data(),bytes);
+                if (!SETH_PipeUpload(&q,i,device[t],pinned[t],bytes)) fail(7);
+                if (openmx_seth_launch_matrix(q.compute,1,spins,length,0.071238947,n,m,
+                         no0.p,no1.p,count.p,grid.p,grid.p,hoff.p,offset.p,offset.p,offset.p,
+                         a.p,b.p,pot.p,device[t],mode)) fail(8);
+                if (!SETH_PipeReadback(&q,i,pinned[t],device[t],bytes)) fail(9);
+            }
+            if (!discard) for (int i=std::max(0,batches-2);i<batches;i++) consume(i);
+            if (!SETH_PipeClose(&q)) fail(10);
+            if (discard) for (int i=std::max(0,batches-2);i<batches;i++) {
+                verify(i);
+            }
+        }
+    }
+    for (int k=0;k<2;k++)
+        if (had[k] ? openmx_env_set(keys[k],old[k].c_str()) : openmx_env_unset(keys[k])) std::exit(16);
+    for (auto ptr:pinned) check(cudaFreeHost(ptr));
+    std::printf("PASS: %d split reductions (%d non-bitwise), max delta %.3e, max FP64/DF vs long double %.3e\n",
+                split_checks,unequal,max_delta,oracle_delta);
+    std::printf("PASS: %d bitwise matrix checks, 1/2/3/5 batches, shared tiles and interrupted pipeline teardown\n",checked);
+}
+
 int main()
 {
     check(cudaSetDevice(0));
     openmx_gpu_test_use_visible_pool();
     openmx_gpu_test_worker_failures();
+    pipeline_test();
     std::printf("OPENMX_SETDEN_FP64_SPLIT_SPIN=%s\n", std::getenv("OPENMX_SETDEN_FP64_SPLIT_SPIN") ?
                 std::getenv("OPENMX_SETDEN_FP64_SPLIT_SPIN") : "auto (max_no > 32 and spins > 1)");
     double worst = 0;

@@ -95,7 +95,7 @@ parts = [prefix, typedef("SetHamiltonianOnTheFlyCache"), typedef("SetHOTFBatch")
          "struct OpenMXHamiltonianGpuState { int affinity; SetHamiltonianOnTheFlyCache otf; SetHOTFPlan plans[2]; SetHOTFDensityPlan density_plan; }; static OpenMXHamiltonianGpuState state, *hamiltonian_state=&state;"]
 for name in ["SETH_OTF_DEN_RESERVE_BYTES", "SETH_OTF_DEN_RUNTIME_SLACK", "SETH_OTF_DEN_ALIGNMENT_SLACK", "SETH_OTF_DEN_GROW_QUANTUM"]:
     parts.append(re.search(r"^#define " + name + r"[^\n]*", source, re.M).group(0))
-for name in ["SETH_OTF_PairCost", "SETH_OTF_CompactCost", "SETH_OTF_DensityLimitBytes", "SETH_OTF_DensityFixedBytes", "SETH_OTF_DensityBoundWorkspace", "SETH_OTF_DensityPairBytes", "Set_Hamiltonian_OnTheFly_DensityBudget", "Set_Hamiltonian_OnTheFly_DensityGrow", "SETH_OTF_FreePlan", "SETH_OTF_FreePlans", "SETH_OTF_GetPlan", "SETH_OTF_ReleaseCentral", "Set_Hamiltonian_OTF_Release", "Set_Hamiltonian_OTF_GridIndices", "Set_Hamiltonian_Invalidate_OpenACC_MatrixElements_Cache"]:
+for name in ["SETH_OTF_PairCost", "SETH_OTF_CompactCost", "SETH_OTF_DensityLimitBytes", "SETH_OTF_DensityFixedBytes", "SETH_OTF_DensityBoundWorkspace", "SETH_OTF_DensityPairBytes", "Set_Hamiltonian_OnTheFly_DensityBudget", "Set_Hamiltonian_OnTheFly_DensityGrow", "SETH_OTF_FreePlan", "SETH_OTF_FreePlans", "SETH_OTF_GetPlan", "SETH_OTF_PlaneStride", "SETH_OTF_MoveH", "SETH_OTF_ReleaseCentral", "Set_Hamiltonian_OTF_Release", "Set_Hamiltonian_OTF_GridIndices", "Set_Hamiltonian_Invalidate_OpenACC_MatrixElements_Cache"]:
     body = function(name).replace("free(", "release(")
     # Device-release stub already accounts for its allocation.
     body = body.replace("acc_release(", "acc_free(")
@@ -147,6 +147,64 @@ int main(void) {
       int before=alloc_count;
       check(SETH_OTF_GetPlan(kind,0,spins,20000,out_base,0)==p,"cache identity");
       check(alloc_count==before,"cache rebuild without changes");
+      if (!kind) {
+        check(p->planes==1 && !SETH_OTF_PlaneStride(p,20000),"serial layout");
+        setenv("OPENMX_SETHAM_OTF_DB","1",1);
+        p=SETH_OTF_GetPlan(kind,0,spins,20000,out_base,0);
+        check(p->planes==2 && p->batch_count>=3 && alloc_count>before,"double buffer invalidates cache");
+        const size_t stride=SETH_OTF_PlaneStride(p,20000);
+        check(pageable ? !stride : stride && stride%512==0,"aligned pinned images only");
+        if (!pageable) {
+          int batches=p->batch_count;
+          check(!SETH_OTF_PlaneStride(p,2*stride-1),"insufficient workspace");
+          p->batch_count=1; check(!SETH_OTF_PlaneStride(p,20000),"one batch"); p->batch_count=batches;
+          p->batch[1].first_nolg=1; check(!SETH_OTF_PlaneStride(p,20000),"split point"); p->batch[1].first_nolg=0;
+          p->batch[1].compact_orbs0=1; check(!SETH_OTF_PlaneStride(p,20000),"compact pair"); p->batch[1].compact_orbs0=0;
+          p->batch[1].first--; check(!SETH_OTF_PlaneStride(p,20000),"overlapping pairs"); p->batch[1].first++;
+          const size_t save=p->batch[0].total_nolg;
+          p->batch[0].total_nolg=SIZE_MAX; check(!SETH_OTF_PlaneStride(p,20000),"size overflow"); p->batch[0].total_nolg=save;
+          double data[4][4][3][7][7], *lines[4][4][3][7], **pair[4][4][3], ***mc[4][4], ****H[4];
+          for(int s=0;s<spins;s++) {
+            H[s]=mc[s];
+            for(int a=1;a<=3;a++) {
+              mc[s][a]=pair[s][a];
+              for(int j=0;j<3;j++) {
+                pair[s][a][j]=lines[s][a][j];
+                for(int i=0;i<7;i++) lines[s][a][j][i]=data[s][a][j][i];
+              }
+            }
+          }
+          /* All possible interruptions, including both boundaries. A batch
+             may have finished on the device but not yet committed to H. */
+          for(int stop=0;stop<=batches;stop++) {
+            for(int s=0;s<spins;s++) for(int a=1;a<=3;a++) for(int j=0;j<3;j++)
+              for(int i=0;i<7;i++) for(int l=0;l<7;l++) data[s][a][j][i][l]=s*10000+a*1000+j*100+i*10+l;
+            for(int b=0;b<batches;b++) {
+              SetHOTFBatch *t=&p->batch[b];
+              SETH_OTF_MoveH(t,H,spins,1);
+              double *values=(double *)(t->image+t->off_h_data);
+              for(size_t i=0;i<t->total_h;i++) values[i]+=0.25;
+              if(b<stop) SETH_OTF_MoveH(t,H,spins,0);
+            }
+            int first=stop==batches?p->pair_count:p->batch[stop].first;
+            for(int q=first;q<p->pair_count;q++) {
+              int a=p->mc_table[q], j=p->h_table[q];
+              for(int s=0;s<spins;s++) for(int i=0;i<Spe_Total_NO[a];i++) for(int l=0;l<Spe_Total_NO[natn[a][j]];l++)
+                H[s][a][j][i][l]+=0.25;
+            }
+            for(int s=0;s<spins;s++) for(int a=1;a<=3;a++) for(int j=0;j<3;j++)
+              for(int i=0;i<7;i++) for(int l=0;l<7;l++) {
+                int active=i<Spe_Total_NO[a] && l<Spe_Total_NO[natn[a][j]];
+                check(data[s][a][j][i][l]==s*10000+a*1000+j*100+i*10+l+active*0.25,"OTF exactly one commit");
+              }
+          }
+        }
+        before=alloc_count;
+        setenv("OPENMX_SETHAM_OTF_DB","2",1);
+        check(SETH_OTF_GetPlan(kind,0,spins,20000,out_base,0)==p && alloc_count==before,"same partition control");
+        unsetenv("OPENMX_SETHAM_OTF_DB");
+        check(SETH_OTF_GetPlan(kind,0,spins,20000,out_base,0)->planes==1 && alloc_count>before,"return to one plane");
+      }
       cases++;
     }
     Set_Hamiltonian_Invalidate_OpenACC_MatrixElements_Cache();
@@ -271,7 +329,7 @@ int main(void) {
   for(int b=0;b<p->batch_count;b++) check(p->batch[b].pair_count==0 && !p->batch[b].image,"CPU fallback placeholder");
   check(SETH_OTF_GetPlan(1,0,1,1,out_base,0)==NULL,"oversized density rejection");
   Set_Hamiltonian_Invalidate_OpenACC_MatrixElements_Cache(); check(live_alloc==0,"fallback cleanup");
-  printf("PASS: %d cached OTF plans, multibatch DM offsets, images, geometry invalidation, pinned/pageable cleanup, Eu-sized compact chunks, 18-rank physical budgets/growth, impossible-budget fallback\n",cases);
+  printf("PASS: %d cached OTF plans, double-buffer layouts and interrupted commits, multibatch DM offsets, images, geometry invalidation, pinned/pageable cleanup, Eu-sized compact chunks, 18-rank physical budgets/growth, impossible-budget fallback\n",cases);
   return 0;
 }
 ''')

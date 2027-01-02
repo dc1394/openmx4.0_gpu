@@ -199,6 +199,7 @@ typedef struct {
     int kind;                 /* 0 = matrix elements, 1 = density */
     int cnt_kind, matomnum, spin_count;
     int resident_central;
+    int planes;  /* capacity layout, including the synchronous two-plane control */
     size_t payload_bytes;
     int pair_count, batch_count;
     int *mc_table, *h_table;
@@ -375,7 +376,7 @@ void Set_Hamiltonian_GpuSolver_SetMP(int *MP)
 double Set_Hamiltonian(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridWorkspace *grid, OpenMXMixingVState *mixing_v, const OpenMXAtomicViews *atomic, const OpenMXVnaMatrixViews *vna, char * mode, int MD_iter, int SCF_iter, int SCF_iter0, int TRAN_Poisson_flag2,
                        int SucceedReadingDMfile, int Cnt_kind, double ***** H0, double ***** HNL, double ***** CDM,
                        double ***** H, const OpenMXElectronicViews *electronic, const OpenMXLocalBasisViews *local_basis,
-                       double exx_alpha, double exx_omega)
+                       double exx_alpha, double exx_omega, struct OpenMXXcPending *xc_pending)
 {
   double *****CntH=electronic->CntH;
   double *****CntOLP=electronic->CntOLP;
@@ -618,7 +619,7 @@ double Set_Hamiltonian(OpenMXMemoryLog *memory_log, OpenMXHamiltonianGpuState *h
 
     XC_P_switch = 1;
     SETH_PROF_T0(prof_t0);
-    Set_Vpot(memory_log, mixing_v, atomic, MD_iter, SCF_iter, SCF_iter0, TRAN_Poisson_flag2, XC_P_switch, exx_alpha, exx_omega);
+    Set_Vpot(memory_log, mixing_v, atomic, MD_iter, SCF_iter, SCF_iter0, TRAN_Poisson_flag2, XC_P_switch, exx_alpha, exx_omega, xc_pending);
     SETH_PROF_ADD(vpot, prof_t0);
 #if OPENMX_GPU_HIP
     if (trace_timing) dtime(&trace_vpot_end);

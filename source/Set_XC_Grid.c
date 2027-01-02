@@ -4,6 +4,7 @@
 #include <math.h>
 #include <time.h>
 #include "openmx_common.h"
+#include "openmx_xc_overlap.h"
 #include "openmx_xc.h"
 #include "openmx_env.h"
 #include "openmx_gpu_workers.h"
@@ -849,7 +850,19 @@ static void SXG_commit(void *opaque,size_t first,size_t last,const void *result,
     for (int i=0;i<6;i++,r+=n) memcpy(w->dexc[i/3][i%3]+base,r,n*sizeof(double));
 }
 
-static int Set_XC_Grid_GPU(int XC_P_switch, double exx_alpha, double exx_omega,
+#if OPENMX_GPU_CUDA
+struct OpenMXXcPending {
+  SXG_Work local;
+  double inv[27*27];
+  double *buffer;
+  int device, ran, done;
+  int n, trace;
+  double started, ended;
+};
+
+#endif
+
+static int Set_XC_Grid_GPU(struct OpenMXXcPending *early, int XC_P_switch, double exx_alpha, double exx_omega,
                            double *Den0, double *Den1, double *Den2, double *Den3,
                            double *Vxc0, double *Vxc1, double *Vxc2, double *Vxc3,
                            double ***dDen_Grid, double ***dEXC_dGD)
@@ -894,18 +907,102 @@ static int Set_XC_Grid_GPU(int XC_P_switch, double exx_alpha, double exx_omega,
 #if OPENMX_GPU_HIP
   int done=native_done || n<=0 ? 1 : usable && SXG_execute(&work);
 #else
+#if OPENMX_GPU_CUDA
+  /* A job belongs to this invocation only. Reject stale or mismatched
+     inputs before using its temporary, including spin averaging. */
+  const int prepared = early && early->ran && early->n == n && XC_P_switch == 1 && !rotate &&
+      early->local.pcc == pcc && early->local.Ng1 == Ng1 && early->local.Ng2 == Ng2 && early->local.Ng3 == Ng3 &&
+      early->local.den[0] == Den0 && early->local.den[1] == Den1 && !dDen_Grid && !dEXC_dGD &&
+      early->local.exx_alpha == exx_alpha && early->local.exx_omega == exx_omega &&
+      (!pcc || (early->local.pcc_den[0] == work.pcc_den[0] && early->local.pcc_den[1] == work.pcc_den[1]));
+  if (prepared) work = early->local;
+  int done = prepared ? early->done : (n<=0 || (usable && SXG_execute(&work)));
+#else
   int done=n<=0 ? 1 : usable && SXG_execute(&work);
+#endif
 #endif
   static const OpenMXGpuCollectiveOps ops={SXG_pack,SXG_remote,SXG_commit};
   /* Every rank participates, including disabled/empty/completed ranks. */
-  return openmx_gpu_collective_retry(mpi_comm_level1,&ops,&work,n>0?(size_t)Ng1:0,
-                                    done?1:borrow?0:-1,borrow && usable,"XC-grid");
+  const int complete = openmx_gpu_collective_retry(mpi_comm_level1,&ops,&work,n>0?(size_t)Ng1:0,
+                                                        done?1:borrow?0:-1,borrow && usable,"XC-grid");
+#if OPENMX_GPU_CUDA
+  if (prepared) openmx_xc_publish(complete,n,early->buffer,Vxc0,Vxc1);
+  if (early && early->trace) {
+    fprintf(stderr,"XCOVERLAP n=%d prepared=%d local=%d resolved=%d t0=%.9f t1=%.9f\n",
+            n,prepared,done,complete,early->started,early->ended);
+  }
+#endif
+  return complete;
 }
+
+#if OPENMX_GPU_CUDA
+struct OpenMXXcPending *openmx_xc_begin(int scf_iter, double exx_alpha, double exx_omega)
+{
+  if (scf_iter < 2 || XC_switch != 4 || exx_alpha != 0.0 || SpinP_switch < 0 || SpinP_switch > 1 ||
+      dc_Type == 3 || dc_Type == 4 || !SXG_gpu_enabled() || omp_get_max_threads() < 2 || omp_in_parallel())
+    return NULL;
+
+  const int n = My_NumGridD;
+  const int n1 = Max_Grid_Index_D[1] - Min_Grid_Index_D[1] + 1;
+  const int n2 = Max_Grid_Index_D[2] - Min_Grid_Index_D[2] + 1;
+  const int n3 = Max_Grid_Index_D[3] - Min_Grid_Index_D[3] + 1;
+  /* Empty slabs and failed reservations still participate via the normal
+     Set_XC_Grid_GPU path on the main thread. */
+  if (!openmx_xc_slab_fits(n,n1,n2,n3)) return NULL;
+  int device;
+  if (OpenMXGpuGetDevice(&device) != OPENMX_GPU_SUCCESS || device < 0) return NULL;
+  struct OpenMXXcPending *p = calloc(1, sizeof(*p));
+  if (!p) return NULL;
+  p->buffer = malloc((size_t)n*2*sizeof(double));
+  if (!p->buffer) { free(p); return NULL; }
+  p->n = n;
+  p->device = device;
+  p->trace = openmx_env_flag_at(OPENMX_ENV_BAND_PROFILE, 0);
+  SXG_Work *w = &p->local;
+  SXG_gradient_weights(gtv,p->inv);
+  w->inv = p->inv;
+  w->XC_P_switch = 1;
+  w->pcc = PCC_switch == 1;
+  w->exx_alpha = exx_alpha;
+  w->exx_omega = exx_omega;
+  w->Ng1 = w->last = n1;
+  w->Ng2 = n2;
+  w->Ng3 = n3;
+  for (int i = 0; i < 2; i++) {
+    w->den[i] = Density_Grid_D[i];
+    if (w->pcc) w->pcc_den[i] = PCCDensity_Grid_D[i];
+    w->vxc[i] = p->buffer + (size_t)i*n;
+  }
+  return p;
+}
+
+/* Only the local OpenACC calculation is asynchronous. The existing
+   two-layer stencil, device admission and release remain in SXG_execute.
+   Never call MPI from this thread. */
+void openmx_xc_local(struct OpenMXXcPending *p)
+{
+  if (p->trace) p->started = omp_get_wtime();
+  p->ran = 1;
+  const acc_device_t kind = acc_get_device_type();
+  const int old_acc = acc_get_device_num(kind);
+  int old_cuda = -1;
+  (void)OpenMXGpuGetDevice(&old_cuda);
+  if (OpenMXGpuSetDevice(p->device) == OPENMX_GPU_SUCCESS) {
+    acc_set_device_num(p->device,acc_device_nvidia);
+    p->done = SXG_execute(&p->local);
+    p->local.slabs = NULL;  /* local to SXG_execute */
+    if (old_acc >= 0) acc_set_device_num(old_acc,kind);
+    if (old_cuda >= 0) (void)OpenMXGpuSetDevice(old_cuda);
+  }
+  if (p->trace) p->ended = omp_get_wtime();
+}
+#endif
+
 
 /* input argument "SCF_iter" was added by S.Ryee for LDA+U.
  * This was added so that spin-density XC energy is ignored
  * for SCF_iter>=2 when cFLL or cAMF LDA+U scheme is used. */
-void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch,
+void openmx_xc_evaluate(struct OpenMXXcPending *early, int SCF_iter, int XC_P_switch, int XC_switch,
                  double exx_alpha, double exx_omega,
                  double *Den0, double *Den1,
                  double *Den2, double *Den3,
@@ -1005,8 +1102,16 @@ void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch,
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
-  if (XC_switch==4 && Set_XC_Grid_GPU(XC_P_switch, exx_alpha, exx_omega, Den0, Den1, Den2, Den3, Vxc0, Vxc1, Vxc2, Vxc3,
-                                      dDen_Grid, dEXC_dGD)) return;
+  const int complete = XC_switch==4 && Set_XC_Grid_GPU(early, XC_P_switch, exx_alpha, exx_omega,
+                                                       Den0, Den1, Den2, Den3, Vxc0, Vxc1, Vxc2, Vxc3,
+                                                       dDen_Grid, dEXC_dGD);
+#if OPENMX_GPU_CUDA
+  if (early) {
+    free(early->buffer);
+    free(early);
+  }
+#endif
+  if (complete) return;
 
   /****************************************************
                  allocation of arrays
@@ -1709,4 +1814,17 @@ void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch,
     free(dEXC_dGD);
   }
 
+}
+
+void Set_XC_Grid(int SCF_iter, int XC_P_switch, int XC_switch,
+                 double exx_alpha, double exx_omega,
+                 double *Den0, double *Den1,
+                 double *Den2, double *Den3,
+                 double *Vxc0, double *Vxc1,
+                 double *Vxc2, double *Vxc3,
+                 double ***dEXC_dGD,
+                 double ***dDen_Grid)
+{
+  openmx_xc_evaluate(NULL, SCF_iter, XC_P_switch, XC_switch, exx_alpha, exx_omega,
+                     Den0, Den1, Den2, Den3, Vxc0, Vxc1, Vxc2, Vxc3, dEXC_dGD, dDen_Grid);
 }

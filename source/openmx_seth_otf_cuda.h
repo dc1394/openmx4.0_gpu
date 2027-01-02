@@ -195,12 +195,14 @@ static SetHOTFPlan *SETH_OTF_GetPlan(OpenMXHamiltonianGpuState *hamiltonian_stat
     OpenMX_GridDeviceCapture(&hamiltonian_state->affinity);
 
     SetHOTFPlan *plan = &hamiltonian_state->plans[kind];
+    const long layout = kind == 0 ? openmx_env_long_at(OPENMX_ENV_SETHAM_OTF_DB, 0) : 0;
+    const int planes = (layout == 1 || layout == 2) ? 2 : 1;
     const int resident_central = hamiltonian_state->otf.d_orbs0 != NULL;
     int pair_count = 0, batch_cap = 16, first_nolg = 0;
     size_t density_h_base = 0;
     size_t unused_h, unused_nolg, unused_orbs0, unused_orbs1;
 
-    if (plan->ready && plan->cnt_kind == Cnt_kind && plan->matomnum == Matomnum &&
+    if (plan->ready && plan->planes == planes && plan->cnt_kind == Cnt_kind && plan->matomnum == Matomnum &&
         plan->spin_count == spin_count && plan->payload_bytes == payload_bytes &&
         plan->resident_central == resident_central) return plan;
     SETH_OTF_FreePlan(plan);
@@ -208,6 +210,7 @@ static SetHOTFPlan *SETH_OTF_GetPlan(OpenMXHamiltonianGpuState *hamiltonian_stat
                                                &unused_orbs0, &unused_orbs1);
     if (pair_count <= 0) return NULL;
     plan->kind = kind;
+    plan->planes = planes;
     plan->cnt_kind = Cnt_kind;
     plan->matomnum = Matomnum;
     plan->spin_count = spin_count;
@@ -239,6 +242,15 @@ static SetHOTFPlan *SETH_OTF_GetPlan(OpenMXHamiltonianGpuState *hamiltonian_stat
             if (resident_central) {
                 cost.bytes -= cost.orbs0 * sizeof(float);
                 cost.orbs0 = 0;
+            }
+            if (planes == 2) {
+                /* Only the second packed image is extra. The 16 alignment
+                   slots per pair and the arena slack cover rounding. Check
+                   the final layout against the actual workspace as well. */
+                Set_Hamiltonian_add_array_bytes(&cost.bytes, cost.nolg, sizeof(int), "second OTF indices", myid);
+                Set_Hamiltonian_add_array_bytes(&cost.bytes, cost.hcount, sizeof(double), "second OTF H", myid);
+                Set_Hamiltonian_add_array_bytes(&cost.bytes, 1, 3 * sizeof(int) + 5 * sizeof(size_t) + sizeof(SOG_GpuPair),
+                                                 "second OTF descriptor", myid);
             }
             if (payload_bytes - bytes < cost.bytes) break;
             bytes += cost.bytes;
@@ -551,6 +563,59 @@ static void Set_Hamiltonian_OTF_GridIndices(int pair_count, const int *d_NOLG, c
     }
 }
 
+#include "openmx_seth_pipeline_cuda.h"
+
+/* Validate the actual geometry before any H block can be updated. There
+   must be a partition of complete pairs. Page-faulting inputs, split
+   pairs and missing workspace all use the synchronous implementation. */
+static size_t SETH_OTF_PlaneStride(const SetHOTFPlan *plan, size_t bytes)
+{
+    if (!plan || plan->kind != 0 || plan->planes != 2 || plan->batch_count < 2) return 0;
+    size_t stride = 0, scratch = 0;
+    int next = 0;
+    for (int b = 0; b < plan->batch_count; b++) {
+        const SetHOTFBatch *bt = &plan->batch[b];
+        if (!bt->image || bt->image_pageable || bt->compact_orbs0 || bt->first_nolg ||
+            bt->first != next || bt->last <= next || bt->last > plan->pair_count ||
+            bt->last - next != bt->pair_count || !bt->image_bytes || bt->image_bytes > SIZE_MAX - 511) return 0;
+        next = bt->last;
+        size_t const image = (bt->image_bytes + 511) & ~(size_t)511;
+        if (image > stride) stride = image;
+        size_t used = 0;
+        /* Include central tiles only when there is no persistent copy. */
+        const size_t items[] = {bt->total_nolg, plan->resident_central ? 0 : bt->total_orbs0_tiles, bt->total_orbs1};
+        const size_t widths[] = {sizeof(int), sizeof(float), sizeof(float)};
+        for (int t = 0; t < 3; t++) {
+            if (used > SIZE_MAX - 511) return 0;
+            used = (used + 511) & ~(size_t)511;
+            if (used > bytes || items[t] > (bytes - used) / widths[t]) return 0;
+            used += items[t] * widths[t];
+        }
+        if (used > scratch) scratch = used;
+    }
+    return next == plan->pair_count && stride <= (bytes - scratch) / 2 ? stride : 0;
+}
+
+static void SETH_OTF_MoveH(const SetHOTFBatch *bt, double *****H, int spins, int to_image)
+{
+    const int *no0 = (const int *)(const void *)(bt->image + bt->off_NO0);
+    const int *no1 = (const int *)(const void *)(bt->image + bt->off_NO1);
+    const size_t *off = (const size_t *)(const void *)(bt->image + bt->off_h_off);
+    double *image = (double *)(void *)(bt->image + bt->off_h_data);
+    for (int q = 0; q < bt->pair_count; q++) {
+        const int mc = bt->pair_Mc_AN[q], h = bt->pair_h_AN[q];
+        for (int s = 0; s < spins; s++)
+            for (int i = 0; i < no0[q]; i++) {
+                double *row = H[s][mc][h][i];
+                double *packed = image + off[q] + ((size_t)s * no0[q] + i) * no1[q];
+                size_t bytes = sizeof(double) * (size_t)no1[q];
+                if (to_image) memcpy(packed, row, bytes);
+                else memcpy(row, packed, bytes);
+            }
+    }
+}
+
+
 static int Set_Hamiltonian_OnTheFly_MatrixElements(OpenMXHamiltonianGpuState *hamiltonian_state, OpenMXGridWorkspace *grid, const OpenMXAtomicViews *atomic,
                                                     const SetHamiltonianGpuTurnPlan *plan,
                                                     int Cnt_kind, int myid, const OpenMXElectronicViews *electronic)
@@ -681,11 +746,33 @@ static int Set_Hamiltonian_OnTheFly_MatrixElements(OpenMXHamiltonianGpuState *ha
             if (cudaDeviceSynchronize() == cudaSuccess) acc_clear_freelists();
             return 0;
         }
+        const size_t origin = (vpot_bytes + 512 + 511) & ~(size_t)511;
+        int pipeline = 0, committed = 0, stopped = 0, pending_mode[2] = {0, 0};
+        size_t stride = 0;
+        SetHOTFPipeline pipe;
+        if (otf_plan->planes == 2 && openmx_env_long_at(OPENMX_ENV_SETHAM_OTF_DB, 0) == 1 && origin < arena_bytes) {
+            OpenMXGpuWorkers workers;
+            openmx_gpu_workers_local(&workers, OPENMX_GPU_WORKERS_MAX);
+            if (workers.count == 1 && openmx_gpu_worker_device() < 0)
+                stride = SETH_OTF_PlaneStride(otf_plan, arena_bytes - origin);
+            if (stride) pipeline = SETH_PipeOpen(&pipe);
+            if (pipeline < 0) Set_Hamiltonian_abort("on-the-fly matrix elements", "CUDA pipeline initialization failed", myid);
+        }
         for (int b = 0; b < otf_plan->batch_count; b++) {
+            /* A plane cannot be reused until its previous result has been
+               committed. No write to H occurs from a GPU callback. */
+            if (pipeline && b >= 2) {
+                if (committed != b - 2) Set_Hamiltonian_abort("on-the-fly matrix elements", "invalid commit order", myid);
+                if (!SETH_PipeReady(&pipe, committed)) { stopped = 1; break; }
+                SETH_OTF_MoveH(&otf_plan->batch[committed], H, spin_count, 0);
+                Grid_Precision_NoteKernel(pending_mode[committed & 1]);
+                committed++;
+                SETH_OTF_PROFILE_ADD(unpack_seconds);
+            }
             const SetHOTFBatch *bt = &otf_plan->batch[b];
             const unsigned char *img = bt->image;
-            const int *pair_NO0, *pair_NO1;
-            const size_t *pair_h_offset, *pair_orbs0_offset;
+            const int *pair_NO0;
+            const size_t *pair_orbs0_offset;
             unsigned char *dev;
             size_t pos;
             int *d_NO0, *d_NO1, *d_NOLG, *d_Nc, *d_MN, *d_compact_Nc = NULL;
@@ -705,12 +792,10 @@ static int Set_Hamiltonian_OnTheFly_MatrixElements(OpenMXHamiltonianGpuState *ha
                 continue;
             }
             pair_NO0 = (const int *)(const void *)(img + bt->off_NO0);
-            pair_NO1 = (const int *)(const void *)(img + bt->off_NO1);
-            pair_h_offset = (const size_t *)(const void *)(img + bt->off_h_off);
             pair_orbs0_offset = (const size_t *)(const void *)(img + bt->off_orbs0_off);
             /* The batch image is followed by the grid indices and orbital tiles. */
-            pos = (vpot_bytes + 512 + 511) & ~(size_t)511;
-            dev = arena + pos;
+            pos = origin;
+            dev = arena + pos + (pipeline ? (size_t)(b & 1) * stride : 0);
             d_NO0 = (int *)(void *)(dev + bt->off_NO0);
             d_NO1 = (int *)(void *)(dev + bt->off_NO1);
             d_NOLG = (int *)(void *)(dev + bt->off_NOLG);
@@ -721,7 +806,7 @@ static int Set_Hamiltonian_OnTheFly_MatrixElements(OpenMXHamiltonianGpuState *ha
             d_gla_off = (size_t *)(void *)(dev + bt->off_gla_off);
             d_pairs = (SOG_GpuPair *)(void *)(dev + bt->off_pairs);
             d_Nc = (int *)(void *)(dev + bt->off_Nc);
-            pos += bt->image_bytes;
+            pos += pipeline ? 2 * stride : bt->image_bytes;
             SETH_OTF_SUB(d_MN, int, bt->total_nolg);
             if (bt->compact_orbs0) SETH_OTF_SUB(d_compact_Nc, int, bt->total_nolg);
             const int use_resident_central = otf_plan->resident_central && !bt->compact_orbs0;
@@ -731,17 +816,13 @@ static int Set_Hamiltonian_OnTheFly_MatrixElements(OpenMXHamiltonianGpuState *ha
             d_h = (double *)(void *)(dev + bt->off_h_data);
             double *host_h = (double *)(void *)(bt->image + bt->off_h_data);
             if (arena_bytes < pos) Set_Hamiltonian_abort("on-the-fly matrix elements", "batch exceeds its workspace", myid);
-            /* The kernel accumulates onto the current H blocks. */
-            for (int q = 0; q < bt->pair_count; q++) {
-                const int Mc_AN = bt->pair_Mc_AN[q], h_AN = bt->pair_h_AN[q];
-                const int NO0 = pair_NO0[q], NO1 = pair_NO1[q];
-                const size_t mat_size = (size_t)NO0 * (size_t)NO1, h_off = pair_h_offset[q];
-                for (int spin = 0; spin < spin_count; spin++)
-                    for (int i = 0; i < NO0; i++)
-                        memcpy(host_h + h_off + (size_t)spin * mat_size + (size_t)i * (size_t)NO1,
-                               H[spin][Mc_AN][h_AN][i], sizeof(double) * (size_t)NO1);
+            /* Each batch owns distinct H blocks when pipelining. */
+            SETH_OTF_MoveH(bt, H, spin_count, 1);
+            if (pipeline) {
+                if (!SETH_PipeUpload(&pipe, b, dev, bt->image, bt->image_bytes)) { stopped = 1; break; }
+            } else {
+                acc_memcpy_to_device(dev, bt->image, bt->image_bytes);
             }
-            acc_memcpy_to_device(dev, bt->image, bt->image_bytes);
             SETH_OTF_PROFILE_ADD(pack_seconds);
             /* the orbital tiles: the central atoms' spheres, the neighbours at the overlap points */
             if (bt->compact_orbs0) {
@@ -783,25 +864,28 @@ static int Set_Hamiltonian_OnTheFly_MatrixElements(OpenMXHamiltonianGpuState *ha
                     Set_Hamiltonian_OTF_GridIndices(bt->pair_count, d_NOLG, d_nolg_off, d_gla_off,
                                                    d_Nc, otf->d_mgla, d_MN, d_compact_Nc);
                 const int precision_mode = Grid_Precision_Kernel();
-                const int status = Set_Hamiltonian_Cuda_MatrixElements(bt->pair_count, spin_count, vpot_len, GridVol,
+                const int status = pipeline ?
+                    openmx_seth_launch_matrix(pipe.compute, bt->pair_count, spin_count, vpot_len, GridVol,
+                    bt->max_no, bt->max_output_count, d_NO0, d_NO1, d_NOLG, d_MN,
+                    bt->compact_orbs0 ? d_compact_Nc : d_Nc, d_h_off, d_nolg_off,
+                    d_orbs0_off, d_orbs1_off, d_orbs0, d_orbs1, d_vpot, d_h, precision_mode) :
+                    Set_Hamiltonian_Cuda_MatrixElements(bt->pair_count, spin_count, vpot_len, GridVol,
                     bt->max_no, bt->max_output_count, d_NO0, d_NO1, d_NOLG, d_MN,
                     bt->compact_orbs0 ? d_compact_Nc : d_Nc, d_h_off, d_nolg_off,
                     d_orbs0_off, d_orbs1_off, d_orbs0, d_orbs1, d_vpot, d_h, precision_mode);
                 SETH_OTF_PROFILE_ADD(device_seconds);
                 if (status < 0) Set_Hamiltonian_abort("on-the-fly matrix elements", "unrecoverable CUDA failure", myid);
-                if (status == 0) {
+                if (pipeline) {
+                    if (status || !SETH_PipeReadback(&pipe, b, host_h, d_h, sizeof(double) * bt->total_h)) {
+                        stopped = 1;
+                        break;
+                    }
+                    pending_mode[b & 1] = precision_mode;
+                }
+                else if (status == 0) {
                     Grid_Precision_NoteKernel(precision_mode);
                     acc_memcpy_from_device(host_h, d_h, sizeof(double) * bt->total_h);
-                    for (int q = 0; q < bt->pair_count; q++) {
-                        const int Mc_AN = bt->pair_Mc_AN[q], h_AN = bt->pair_h_AN[q];
-                        const int NO0 = pair_NO0[q], NO1 = pair_NO1[q];
-                        const size_t mat_size = (size_t)NO0 * (size_t)NO1, h_off = pair_h_offset[q];
-                        for (int spin = 0; spin < spin_count; spin++)
-                            for (int i = 0; i < NO0; i++)
-                                memcpy(H[spin][Mc_AN][h_AN][i],
-                                       host_h + h_off + (size_t)spin * mat_size + (size_t)i * (size_t)NO1,
-                                       sizeof(double) * (size_t)NO1);
-                    }
+                    SETH_OTF_MoveH(bt, H, spin_count, 0);
                 }
                 else {
                     /* the batch failed on the device and committed nothing:
@@ -823,6 +907,29 @@ static int Set_Hamiltonian_OnTheFly_MatrixElements(OpenMXHamiltonianGpuState *ha
             }
             SETH_OTF_PROFILE_ADD(unpack_seconds);
             batch_count++;
+        }
+        if (pipeline) {
+            while (!stopped && committed < otf_plan->batch_count) {
+                if (!SETH_PipeReady(&pipe, committed)) { stopped = 1; break; }
+                SETH_OTF_MoveH(&otf_plan->batch[committed], H, spin_count, 0);
+                Grid_Precision_NoteKernel(pending_mode[committed & 1]);
+                committed++;
+            }
+            if (!SETH_PipeClose(&pipe))
+                Set_Hamiltonian_abort("on-the-fly matrix elements", "could not drain the CUDA pipeline", myid);
+            SETH_OTF_PROFILE_ADD(unpack_seconds);
+            if (stopped) {
+                /* Everything after the committed prefix still has its
+                   original host H. Do not rerun a partially applied batch. */
+                if (committed >= otf_plan->batch_count || cudaDeviceSynchronize() != cudaSuccess)
+                    Set_Hamiltonian_abort("on-the-fly matrix elements", "unrecoverable transfer failure", myid);
+                const int first = otf_plan->batch[committed].first;
+                cpu_pairs = otf_plan->pair_count - first;
+                SetH_host_ranges(grid, Cnt_kind, electronic, cpu_pairs, otf_plan->mc_table + first,
+                                 otf_plan->h_table + first, NULL, NULL, myid);
+                batch_count = committed;
+                SETH_OTF_PROFILE_ADD(cpu_seconds);
+            }
         }
 #undef SETH_OTF_SUB
         if (!SETH_OTF_PlanCacheEnabled()) SETH_OTF_FreePlan(otf_plan);

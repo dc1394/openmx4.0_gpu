@@ -19,6 +19,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "openmx_common.h"
+#include "openmx_xc_overlap.h"
 #include "openmx_core_poles.h"
 #include "openmx_gpu_topology.h"
 #include "openmx_mgpu_band_plan.h"
@@ -1165,7 +1166,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 				    TRAN_Poisson_flag2,
                                     SucceedReadingDMfile,Cnt_kind,H0,HNL,DM[0],H, electronic, local_basis,
                                     Exact_Exchange_Semilocal_Alpha(exact_exchange),
-                                    Exact_Exchange_Semilocal_Omega(exact_exchange));
+                                    Exact_Exchange_Semilocal_Omega(exact_exchange), NULL);
 
 	}
 
@@ -1201,7 +1202,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
                                   TRAN_Poisson_flag2,
                                   SucceedReadingDMfile,Cnt_kind,H0,HNL,DM[0],H, electronic, local_basis,
                                   Exact_Exchange_Semilocal_Alpha(exact_exchange),
-                                  Exact_Exchange_Semilocal_Omega(exact_exchange));
+                                  Exact_Exchange_Semilocal_Omega(exact_exchange), NULL);
 #if OPENMX_GPU_HIP
 	{
 	  extern void openmx_gpu_zheevd_selftest(const char *label);
@@ -1250,8 +1251,31 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
       else if (Cnt_switch==1)                             Cnt_kind = 1;
       else                                                Cnt_kind = 0;
 
+      struct OpenMXXcPending *xc_pending = NULL;
       if (Solver!=4 && ESM_switch==0){
-	step[OPENMX_TIME_POISSON] += Poisson(memory_log, fft_charge_flag,grid->potential_real,grid->potential_imag);
+#if OPENMX_GPU_CUDA
+        if (!core_hole_state_flag && !xanes_calc && !xmcd_calc &&
+            SCF_iter > 1 && openmx_env_flag_at(OPENMX_ENV_XC_POISSON_ASYNC, 0))
+          xc_pending = openmx_xc_begin(SCF_iter, Exact_Exchange_Semilocal_Alpha(exact_exchange),
+                                       Exact_Exchange_Semilocal_Omega(exact_exchange));
+        if (xc_pending) {
+          /* Keep the MPI caller on the initial thread. Use only two
+             threads from the existing team. The implicit join comes
+             before Eff_Hub_Pot, including a failed local XC launch. */
+          double elapsed = 0.0;
+#pragma omp parallel num_threads(2) shared(xc_pending,elapsed)
+          {
+            if (omp_get_thread_num() == 0)
+              elapsed = Poisson(memory_log, fft_charge_flag,grid->potential_real,grid->potential_imag);
+            else
+              openmx_xc_local(xc_pending);
+          }
+          step[OPENMX_TIME_POISSON] += elapsed;
+        } else
+#endif
+        {
+          step[OPENMX_TIME_POISSON] += Poisson(memory_log, fft_charge_flag,grid->potential_real,grid->potential_imag);
+        }
       }
       else if (Solver!=4 && ESM_switch!=0){
         step[OPENMX_TIME_POISSON] += Poisson_ESM(memory_log, fft_charge_flag,grid->potential_real,grid->potential_imag); /* added by Ohwaki */
@@ -1272,7 +1296,7 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
                                 TRAN_Poisson_flag2,
                                 SucceedReadingDMfile,Cnt_kind,H0,HNL,DM[0],H, electronic, local_basis,
                                 Exact_Exchange_Semilocal_Alpha(exact_exchange),
-                                Exact_Exchange_Semilocal_Omega(exact_exchange));
+                                Exact_Exchange_Semilocal_Omega(exact_exchange), xc_pending);
 
       if (Cnt_switch==1 && Cnt_Now==1){
 	Contract_Hamiltonian(H,CntH,OLP,CntOLP, local_basis);
