@@ -372,6 +372,8 @@ struct OpenMXBandColState {
   int RefineWorkBytes_n;
   size_t RefineWorkBytes_bytes;
   /* the turn plan (BandCol_AutoGpuTurnLimit), alike on every rank */
+  int plan_forward_full;       /* the selected wave can accommodate the entire forward product */
+  int plan_back_rows;          /* 0 for capped, otherwise the exact output range budgeted */
   int plan_blocked_products;   /* the refinement's products keep to the capped GEMMul8 workspace */
   int plan_verbose;            /* report a solve that has to leave the plan */
 #endif
@@ -1200,6 +1202,7 @@ static int BandCol_HipDenseFits(BandColState *state, int n,int owns_dense)
     return fit;
 }
 #else
+size_t openmx_gemmul8UnblockedWorkspaceSize(int is_complex, int m, int n, int k);
 #include "openmx_band_col_plan_cuda.h"
 #endif /* OPENMX_GPU_HIP */
 
@@ -2967,6 +2970,52 @@ static void *BandCol_MallocArray(BandColState *state, size_t count, size_t elem_
 
 #include "openmx_band_back_cuda.h"
 
+/* cuSOLVER scratch is not live across either transform. When planning
+   reuses those bytes, finish any preceding use and actually free them.
+   The next solve allocates the required size through its normal path. */
+static void BandCol_BeginTransform(BandColState *state)
+{
+    BandColGpuSolverCtx *ctx = &state->gpusolver_ctx;
+    if (ctx->d_work != NULL) {
+        wait_cudafunc(cudaDeviceSynchronize());
+        wait_cudafunc(OpenMX_Resource_GpuFree(state->resources, ctx->d_work));
+        ctx->d_work = NULL;
+        ctx->d_work_bytes = 0;
+    }
+}
+
+/* CUDA Band has no prepared-X residue cache. Do not use the Cluster
+   precision/reuse settings for these k-point matrices. */
+static void BandCol_DropTransformScratch(BandColGpuSolverCtx *ctx)
+{
+    cudaStream_t stream;
+    OpenMXBlasWait(cublasGetStream(ctx->cublas, &stream));
+    wait_cudafunc(cudaStreamSynchronize(stream));
+    openmx_gemmul8TrimWorkspaces();
+}
+
+static void BandCol_ForwardProducts(BandColState *state, int n)
+{
+    BandColGpuSolverCtx *ctx = &state->gpusolver_ctx;
+    cuDoubleComplex *h = (cuDoubleComplex *)ctx->d_H;
+    cuDoubleComplex *x = (cuDoubleComplex *)ctx->d_S;
+    cuDoubleComplex *tmp = (cuDoubleComplex *)ctx->d_tmp;
+
+    if (state->plan_forward_full) {
+        BandCol_BeginTransform(state);
+        OpenMXBlasWait(openmx_gemmul8ZgemmFixedBand(ctx->cublas, 0, n, x, h, tmp));
+        OpenMXBlasWait(openmx_gemmul8ZgemmFixedBand(ctx->cublas, 1, n, x, tmp, h));
+        BandCol_DropTransformScratch(ctx);
+    } else {
+        const cuDoubleComplex alpha = make_cuDoubleComplex(1.0, 0.0);
+        const cuDoubleComplex beta = make_cuDoubleComplex(0.0, 0.0);
+        OpenMXBlasWait(openmx_gemmul8Zgemm(ctx->cublas, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, &alpha,
+                                          h, n, x, n, &beta, tmp, n));
+        OpenMXBlasWait(openmx_gemmul8Zgemm(ctx->cublas, CUBLAS_OP_C, CUBLAS_OP_N, n, n, n, &alpha,
+                                          x, n, tmp, n, &beta, h, n));
+    }
+}
+
 static void BandCol_GpuSolver_BackTransformDevice_Cuda(BandColState *state, int n, int maxn, int panel_only)
 {
     BandColGpuSolverCtx *ctx = &state->gpusolver_ctx;
@@ -2975,9 +3024,12 @@ static void BandCol_GpuSolver_BackTransformDevice_Cuda(BandColState *state, int 
     double prof_t0 = 0.0;
 
     BANDCOL_PROF_T0(prof_t0);
-    OpenMXBlasWait(openmx_band_back_product(ctx->cublas, n, rows,
+    const int unblocked = state->plan_back_rows == rows;
+    if (unblocked) BandCol_BeginTransform(state);
+    OpenMXBlasWait(openmx_band_back_product(ctx->cublas, n, rows, unblocked,
                                           (const cuDoubleComplex *)ctx->d_H, (const cuDoubleComplex *)ctx->d_S,
                                           (cuDoubleComplex *)ctx->d_tmp));
+    if (unblocked) BandCol_DropTransformScratch(ctx);
     BANDCOL_PROF_ADD(gemm_back, prof_t0);
 }
 
@@ -3083,8 +3135,6 @@ static dcomplex *BandCol_GpuSolver_BackTransformDevice_Hip(BandColState *state, 
 
 /* the module's view of the solver context */
 #else
-    cuDoubleComplex      alpha = make_cuDoubleComplex(1.0, 0.0);
-    cuDoubleComplex      beta  = make_cuDoubleComplex(0.0, 0.0);
     double               prof_t0 = 0.0;
 
     if (!(ctx->transformed_s_valid && ctx->transformed_s_dim == n)) {
@@ -3094,12 +3144,7 @@ static dcomplex *BandCol_GpuSolver_BackTransformDevice_Hip(BandColState *state, 
     if (H_in != NULL) {
         wait_cudafunc(cudaMemcpy(ctx->d_H, H_in, sizeof(dcomplex) * (size_t)n * (size_t)n, cudaMemcpyHostToDevice));
     }
-    OpenMXBlasWait(openmx_gemmul8Zgemm(ctx->cublas, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, &alpha,
-                                         (cuDoubleComplex *)ctx->d_H, n, (cuDoubleComplex *)ctx->d_S, n, &beta,
-                                         (cuDoubleComplex *)ctx->d_tmp, n));
-    OpenMXBlasWait(openmx_gemmul8Zgemm(ctx->cublas, CUBLAS_OP_C, CUBLAS_OP_N, n, n, n, &alpha,
-                                         (cuDoubleComplex *)ctx->d_S, n, (cuDoubleComplex *)ctx->d_tmp, n, &beta,
-                                         (cuDoubleComplex *)ctx->d_H, n));
+    BandCol_ForwardProducts(state, n);
     BANDCOL_PROF_ADD(gemm_fwd, prof_t0);
 }
 
@@ -3481,8 +3526,6 @@ static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, 
 
     BandCol_GpuSolver_ForwardTransformDevice(state, n, H_in);
 #else
-    cuDoubleComplex      alpha = make_cuDoubleComplex(1.0, 0.0);
-    cuDoubleComplex      beta  = make_cuDoubleComplex(0.0, 0.0);
     size_t const         nn = (size_t)n * (size_t)n;
     double               prof_t0 = 0.0;
     int                  rc = 1;
@@ -3494,12 +3537,7 @@ static dcomplex *BandCol_RefinedFirstHalf(BandColState *state, int n, int maxn, 
     if (H_in != NULL) {
         wait_cudafunc(cudaMemcpy(ctx->d_H, H_in, sizeof(dcomplex) * nn, cudaMemcpyHostToDevice));
     }
-    OpenMXBlasWait(openmx_gemmul8Zgemm(ctx->cublas, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, &alpha,
-                                         (cuDoubleComplex *)ctx->d_H, n, (cuDoubleComplex *)ctx->d_S, n, &beta,
-                                         (cuDoubleComplex *)ctx->d_tmp, n));
-    OpenMXBlasWait(openmx_gemmul8Zgemm(ctx->cublas, CUBLAS_OP_C, CUBLAS_OP_N, n, n, n, &alpha,
-                                         (cuDoubleComplex *)ctx->d_S, n, (cuDoubleComplex *)ctx->d_tmp, n, &beta,
-                                         (cuDoubleComplex *)ctx->d_H, n));
+    BandCol_ForwardProducts(state, n);
     BANDCOL_PROF_ADD(gemm_fwd, prof_t0);
 #endif /* OPENMX_GPU_HIP */
     st->pending = 0;
@@ -3704,8 +3742,6 @@ static dcomplex *BandCol_GpuSolver_SolveHamiltonianImpl(BandColState *state, int
     }
     BandColGpuSolverCtx * ctx = &state->gpusolver_ctx;
     size_t               matrix_bytes;
-    cuDoubleComplex      alpha = make_cuDoubleComplex(1.0, 0.0);
-    cuDoubleComplex      beta  = make_cuDoubleComplex(0.0, 0.0);
     double               prof_t0 = 0.0;
     const int            want_vectors = build_eigenvectors || !BandCol_EigenvaluesOnlyNoVectors();
 #endif
@@ -3770,13 +3806,7 @@ static dcomplex *BandCol_GpuSolver_SolveHamiltonianImpl(BandColState *state, int
         wait_cudafunc(cudaMemcpy(ctx->d_H, H_in, matrix_bytes, cudaMemcpyHostToDevice));
     }
 
-    OpenMXBlasWait(openmx_gemmul8Zgemm(ctx->cublas, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, &alpha,
-                                         (cuDoubleComplex *)ctx->d_H, n, (cuDoubleComplex *)ctx->d_S, n, &beta,
-                                         (cuDoubleComplex *)ctx->d_tmp, n));
-
-    OpenMXBlasWait(openmx_gemmul8Zgemm(ctx->cublas, CUBLAS_OP_C, CUBLAS_OP_N, n, n, n, &alpha,
-                                         (cuDoubleComplex *)ctx->d_S, n, (cuDoubleComplex *)ctx->d_tmp, n, &beta,
-                                         (cuDoubleComplex *)ctx->d_H, n));
+    BandCol_ForwardProducts(state, n);
 
     BANDCOL_PROF_ADD(gemm_fwd, prof_t0);
     BANDCOL_PROF_T0(prof_t0);

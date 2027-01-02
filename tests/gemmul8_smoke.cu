@@ -14,6 +14,7 @@
 
 extern "C" cublasStatus_t openmx_gemmul8Dgemm(cublasHandle_t,cublasOperation_t,cublasOperation_t,int,int,int,const double*,const double*,int,const double*,int,const double*,double*,int);
 extern "C" cublasStatus_t openmx_gemmul8Zgemm(cublasHandle_t,cublasOperation_t,cublasOperation_t,int,int,int,const cuDoubleComplex*,const cuDoubleComplex*,int,const cuDoubleComplex*,int,const cuDoubleComplex*,cuDoubleComplex*,int);
+extern "C" cublasStatus_t openmx_gemmul8ZgemmUnblocked(cublasHandle_t,cublasOperation_t,cublasOperation_t,int,int,int,const cuDoubleComplex*,const cuDoubleComplex*,int,const cuDoubleComplex*,int,const cuDoubleComplex*,cuDoubleComplex*,int);
 extern "C" cublasStatus_t openmx_gemmul8DgemmFixed(cublasHandle_t,int,cublasOperation_t,int,int,int,const double*,int,const double*,int,double*,int,int,unsigned long long);
 extern "C" cublasStatus_t openmx_gemmul8ZgemmFixed(cublasHandle_t,int,cublasOperation_t,int,int,int,const cuDoubleComplex*,int,const cuDoubleComplex*,int,cuDoubleComplex*,int,int,unsigned long long);
 extern "C" void openmx_gemmul8SetForwardStage(int,int,int,int,int);
@@ -114,7 +115,7 @@ static double band_back_cases(cublasHandle_t handle)
     double worst=0, worst_element=0;
     for (int gemmul:{0,1}) {
         openmx_gemmul8SetEnabled(gemmul);
-        for (int maxn:{0,1,37,n-1,n,n+1}) {
+        for (int unblocked:{0,1}) for (int maxn:{0,1,37,n-1,n,n+1}) {
             for (int panel:{0,1}) for (int enabled:{0,1}) {
                 const int rows=openmx_band_back_rows(n,maxn,panel,enabled);
                 const int want=panel && enabled && (maxn==1 || maxn==37 || maxn==n-1) ? maxn : n;
@@ -122,7 +123,7 @@ static double band_back_cases(cublasHandle_t handle)
                 std::fill(c.begin(),c.end(),guard);
                 check(cudaMemcpy(dc,c.data(),bytes,cudaMemcpyHostToDevice));
                 const long long before=openmx_gemmul8NativeCalls(1);
-                check(openmx_band_back_product(handle,n,rows,dq,dx,dc));
+                check(openmx_band_back_product(handle,n,rows,unblocked,dq,dx,dc));
                 check(cudaMemcpy(c.data(),dc,bytes,cudaMemcpyDeviceToHost));
                 if (openmx_gemmul8NativeCalls(1)-before!=1-gemmul) {
                     std::fprintf(stderr,"Unexpected Band GEMM path for m=%d, GEMMul8=%d\n",rows,gemmul);
@@ -149,9 +150,40 @@ static double band_back_cases(cublasHandle_t handle)
             }
         }
     }
+    // A deliberately conflicting Cluster mode must neither change the
+    // precision nor retain the operands of another k point.
+    openmx_gemmul8SetForwardStage(2,8,1,1,1);
+    for (int pass=0;pass<2;pass++) {
+        x[pass].x+=0.8;
+        check(cudaMemcpy(dx,x.data(),bytes,cudaMemcpyHostToDevice));
+        for (int left:{0,1}) {
+            check(openmx_gemmul8ZgemmFixedBand(handle,left,n,dx,dq,dc));
+            check(cudaMemcpy(c.data(),dc,bytes,cudaMemcpyDeviceToHost));
+            long double diff=0,ref=0;
+            for (int j=0;j<n;++j) for (int i=0;i<n;++i) {
+                std::complex<long double> value=0;
+                for (int k=0;k<n;++k)
+                    value+=left?std::conj(wide(x[k+i*n]))*wide(q[k+n*j]):wide(q[i+k*n])*wide(x[k+n*j]);
+                ref+=std::norm(value);
+                diff+=std::norm(wide(c[i+n*j])-value);
+            }
+            const double error=std::sqrt(diff/ref);
+            if (!(error<=1.e-12)) { std::fprintf(stderr,"Band forward residual %.3e\n",error); std::exit(7); }
+            std::printf("Band fixed-X pass=%d left=%d relative Frobenius error %.3e\n",pass,left,error);
+            worst=std::max(worst,error);
+        }
+    }
+    long long counts[5]{};
+    double timing[2]{};
+    if (openmx_gemmul8ForwardCounters(counts,timing) ||
+        counts[0] || counts[1] || counts[2] || counts[3] || counts[4] || timing[0] || timing[1]) {
+        std::fprintf(stderr,"Band product polluted the Cluster counters or cache\n");
+        std::exit(7);
+    }
+    openmx_gemmul8SetForwardStage(0,15,0,0,1);
     openmx_gemmul8SetEnabled(-1);
     check(cudaFree(dc)); check(cudaFree(dx)); check(cudaFree(dq));
-    std::printf("PASS: 48 Band back transforms, native and GEMMul8, guards intact, max relative Frobenius error %.3e, max scaled entry %.3e\n",worst,worst_element);
+    std::printf("PASS: 96 Band back transforms, native and GEMMul8, guards intact, max relative Frobenius error %.3e, max scaled entry %.3e\n",worst,worst_element);
     return worst;
 }
 

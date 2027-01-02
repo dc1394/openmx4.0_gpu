@@ -91,6 +91,10 @@ static int OpenMX_GpuMemGetInfo(size_t *f,size_t *t) { *f=model.free;*t=model.to
 PLAN_MODEL = r'''
 struct cudaDeviceProp { struct { char bytes[16]; } uuid; };
 static int level_stdout=0;
+static size_t openmx_gemmul8UnblockedWorkspaceSize(int z,int m,int n,int k) {
+    CHECK(z && n==model.order && k==n);
+    return model.capped+(size_t)m*100u;
+}
 static size_t openmx_cusolver_zheev_hidden_bytes(int64_t n) { CHECK(n==model.order);return model.undeclared; }
 static int MPI_Comm_split(int c,int color,int k,int *out) { (void)c;(void)k;CHECK(0<color);*out=device_group;return 0; }
 static int MPI_Allgather(const void *in,int count,int type,void *out,int count2,int type2,int c) {
@@ -122,7 +126,7 @@ typedef struct {
 typedef struct {
     OpenMXGpuPhaseNeeds *phase_needs;
     OpenMXNativeResources *resources;
-    int mgpu_host_dense,refine_x_n,RefineWorkBytes_n,plan_blocked_products,plan_verbose;
+    int mgpu_host_dense,refine_x_n,RefineWorkBytes_n,plan_blocked_products,plan_verbose,plan_forward_full,plan_back_rows;
     size_t RefineWorkBytes_bytes;
     dcomplex *refine_x;
     int AutoGpuTurnLimit_last_limit,AutoGpuTurnLimit_last_device_ranks;
@@ -253,9 +257,27 @@ static void collinear(void) {
         const Plan want=preferred(most<model.ranks ? most : model.ranks,refined,fp64 ? model.undeclared : 0,0,scratch,room);
         const int got=BandCol_AutoGpuTurnLimit(&s,most,n,n/3,1,1,0,turns,refined,fp64);
         compare("collinear",trial,want,most,turns,got,s.plan_blocked_products,0,refined,scratch);
+        CHECK(!s.plan_forward_full && !s.plan_back_rows);
+        CHECK(!openmx_env_set("OPENMX_BAND_RECT_BACK","1"));
+        CHECK(!openmx_env_set("OPENMX_BAND_GEMM_UNBLOCKED","1"));
+        const int again=BandCol_AutoGpuTurnLimit(&s,most,n,n/3,1,1,0,turns,refined,fp64);
+        CHECK(got==again);
+        CHECK(s.plan_back_rows==0 || s.plan_back_rows==n/3);
+        CHECK(!s.plan_forward_full || s.plan_back_rows);
+        CHECK(!openmx_env_set("OPENMX_BAND_GEMM_UNBLOCKED","0"));
         reduced+=want.blocked;
     }
     CHECK(reduced);
+    CHECK(BandCol_TransformAllowance(41,5,100,20,8,2)==36);
+    CHECK(BandCol_TransformAllowance(42,5,100,20,8,2)==SIZE_MAX);
+    CHECK(BandCol_TransformAllowance(41,5,100,101,0,1)==SIZE_MAX);
+    CHECK(BandCol_TransformAllowance(41,5,100,99,2,1)==SIZE_MAX);
+    CHECK(BandCol_TransformAllowance(41,5,100,20,8,0)==SIZE_MAX);
+    CHECK(BandCol_TransformAllowance(5,5,100,20,8,1)==0);
+    CHECK(BandCol_TransformAllowance(49,50,100,100,0,2)==0);
+    CHECK(BandCol_TransformAllowance(51,50,100,100,0,2)==SIZE_MAX);
+    CHECK(BandCol_TransformAllowance(48,50,100,95,0,2)==SIZE_MAX);
+    CHECK(BandCol_TransformAllowance(SIZE_MAX,5,SIZE_MAX,0,0,1)==SIZE_MAX);
     /* ranks with different needs, largest first */
     for (int trial=0;trial<20000;trial++) {
         unsigned long long need[12],peak=1,sum=0,next=uniform(1,100000);
@@ -459,7 +481,7 @@ def planners():
             'BandNonCol_RefineExtraBytes', 'BandNonCol_AutoGpuTurnLimit')),
         *(function(col, name) for name in (
             'BandCol_SaturatingAdd', 'BandCol_SaturatingMul', 'BandCol_MaxSize', 'BandCol_RefineExtraBytes',
-            'BandCol_GpuReserveBytes', 'BandCol_CompareUllDesc', 'BandCol_LargestFittingWave', 'BandCol_AutoGpuTurnLimit')),
+            'BandCol_GpuReserveBytes', 'BandCol_CompareUllDesc', 'BandCol_LargestFittingWave', 'BandCol_TransformAllowance', 'BandCol_AutoGpuTurnLimit')),
         PLAN_HARNESS])
 
 

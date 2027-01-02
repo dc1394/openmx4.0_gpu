@@ -386,10 +386,24 @@ static int BandCol_LargestFittingWave(const unsigned long long *requirements, in
 
 /* refined: the call may use the refined eigensolver; fp64: this rank solves in
    FP64, the Hamiltonian or an overlap matrix */
+/* The transform borrows scratch from the solver, never its matrices,
+   basis or hidden allocations. Return the *additional* bytes per owner,
+   or SIZE_MAX if the full product would reduce the wave or the reserve. */
+static size_t BandCol_TransformAllowance(size_t full, size_t covered,
+                                         size_t room, size_t peak, size_t reserve, int owners)
+{
+    if (owners <= 0 || !full || full == SIZE_MAX) return SIZE_MAX;
+    if (peak > room || reserve > room - peak || covered > peak / (size_t)owners) return SIZE_MAX;
+    if (full <= covered) return 0;
+    return (full - covered <= (room - peak - reserve) / (size_t)owners) ? full - covered : SIZE_MAX;
+}
+
 static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, int maxn,
                                     int size_H1, int owns_dense_rank, int myid0,
                                     int total_turns, int refined, int fp64)
 {
+    state->plan_forward_full = 0;
+    state->plan_back_rows = 0;
     if (state->mgpu_host_dense) return 1;
     state->plan_verbose = (2 <= level_stdout);
     BandColGpuUuidRecord local_uuid;
@@ -407,7 +421,11 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
     size_t required[2] = {0U, 0U};
     size_t declared = 0U;
     int local_blocked = 0;
-    int plan[2], common[2];
+    const int transform_requested = openmx_env_flag_at(OPENMX_ENV_BAND_GEMM_UNBLOCKED, 0);
+    int local_forward = owns_dense_rank ? 0 : 1;
+    int local_back_rows = owns_dense_rank ? 0 : n;
+    int plan[4], common[4];
+    unsigned long long local_min[3] = {0U, 0U, 0U}, group_min[3] = {0U, 0U, 0U};
 
     memset(&local_uuid, 0, sizeof(local_uuid));
     MPI_Comm_split_type(mpi_comm_level1, MPI_COMM_TYPE_SHARED, 0,
@@ -435,6 +453,15 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
             for (int blocked = 1; 0 <= blocked; blocked--) {
                 const size_t extra = refined ? BandCol_RefineExtraBytes(state, n, maxn, blocked) : 0U;
 
+                if (transform_requested) {
+                    const size_t work = BandCol_MaxSize(BandCol_QueryGpuSolverWorkBytes(state, n, n),
+                                                         BandCol_QueryGpuSolverWorkBytes(state, n, maxn));
+                    const size_t capped = openmx_gemmul8ZWorkspaceSize(n, n, n);
+                    /* The shared solver scratch is released before a full transform.
+                       Keep the FP64 solver's hidden bytes charged even here. */
+                    local_min[1 + blocked] = BandCol_SaturatingAdd(BandCol_SaturatingAdd(work, capped),
+                                                                  extra > undeclared ? extra - undeclared : 0U);
+                }
                 declared = BandCol_SaturatingAdd(base, extra);
                 required[blocked] = BandCol_SaturatingAdd(base, BandCol_MaxSize(extra, undeclared));
             }
@@ -507,8 +534,12 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
                       device_comm);
         MPI_Allreduce(&local_free, &group_free, 1, MPI_UNSIGNED_LONG_LONG,
                       MPI_MIN, device_comm);
-        MPI_Allreduce(&local_total, &group_total, 1, MPI_UNSIGNED_LONG_LONG,
-                      MPI_MIN, device_comm);
+        /* A wave can mix owners at different phases. Only reclaim the
+           smallest reusable amount, independently for each active owner.
+           Reuse the total-memory collective, even on heterogeneous nodes. */
+        local_min[0] = local_total;
+        MPI_Allreduce(local_min, group_min, 3, MPI_UNSIGNED_LONG_LONG, MPI_MIN, device_comm);
+        group_total = group_min[0];
         MPI_Allreduce(&local_held, &group_held, 1, MPI_UNSIGNED_LONG_LONG,
                       MPI_SUM, device_comm);
 
@@ -557,6 +588,22 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
                 local_blocked = blocked;
             }
 
+            if (transform_requested && selected_limit > 0 && room <= SIZE_MAX && selected_peak <= SIZE_MAX) {
+                const size_t capped = openmx_gemmul8ZWorkspaceSize(n, n, n);
+                const size_t square = openmx_gemmul8UnblockedWorkspaceSize(1, n, n, n);
+                const int panel = openmx_env_flag_at(OPENMX_ENV_BAND_RECT_BACK, 0) && maxn > 0 && maxn < n;
+                const int rows = panel ? maxn : n;
+                const size_t back = panel ? openmx_gemmul8UnblockedWorkspaceSize(1, rows, n, n) : square;
+                const size_t covered = (size_t)group_min[1 + local_blocked];
+                const size_t f = BandCol_TransformAllowance(square, covered, (size_t)room,
+                                                            (size_t)selected_peak, reserve, selected_limit);
+                const size_t b = BandCol_TransformAllowance(back, covered, (size_t)room,
+                                                            (size_t)selected_peak, reserve, selected_limit);
+                local_forward = square > capped && f != SIZE_MAX;
+                local_back_rows = back > capped && b != SIZE_MAX ? rows : 0;
+                selected_peak += (unsigned long long)selected_limit *
+                                 BandCol_MaxSize(local_forward ? f : 0U, local_back_rows ? b : 0U);
+            }
             if (selected_limit == 0) {
                 selected_limit = 1;
                 selected_peak = requirements[1][0];
@@ -622,7 +669,13 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
 
     plan[0] = local_limit;
     plan[1] = -local_blocked;
-    MPI_Allreduce(plan, common, 2, MPI_INT, MPI_MIN, mpi_comm_level1);
+    plan[2] = transform_requested ? local_forward : 0;
+    plan[3] = transform_requested ? local_back_rows : 0;
+    MPI_Allreduce(plan, common, 4, MPI_INT, MPI_MIN, mpi_comm_level1);
+    if (transform_requested) {
+        state->plan_forward_full = common[2];
+        state->plan_back_rows = common[3];
+    }
     global_limit = common[0];
     state->plan_blocked_products = -common[1];
     return global_limit;

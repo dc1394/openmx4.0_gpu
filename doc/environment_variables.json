@@ -1285,6 +1285,14 @@
   {
    "group": "band",
    "names": [
+    "OPENMX_BAND_GEMM_UNBLOCKED"
+   ],
+   "en": "Try unsplit collinear Band transforms on CUDA when the owner wave and memory reserve fit. Keeps the Z GEMM precision and falls back to the capped product on allocation failure. Disabled by default.",
+   "ja": "CUDA のコリニア Band で、同時担当数と予約容量を変えずに収まる順変換・逆変換の分割を省く。複素数積の精度を維持し、確保に失敗したら上限付きの積に戻る。既定は無効。"
+  },
+  {
+   "group": "band",
+   "names": [
     "OPENMX_BAND_REFINE_BASIS_MB"
    ],
    "en": "Host budget (MiB per rank) of the refined eigensolver's warm-start basis kept per k-point slot (collinear and noncollinear band); 0 disables the warm-start cache.",

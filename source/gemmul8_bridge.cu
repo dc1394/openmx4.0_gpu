@@ -981,7 +981,7 @@ cublasStatus_t native_gemm(cublasHandle_t handle, cublasOperation_t transa, cubl
 
 /* C = op_x(X) V (x_is_left) or C = V op_x(X) with the precision stage of
    the forward transform */
-template <typename T>
+template <typename T, bool Band = false>
 cublasStatus_t forward_gemm(cublasHandle_t handle, bool x_is_left, cublasOperation_t op_x, int m, int n, int k,
                             const T *X, int ldx, const T *V, int ldv, T *C, int ldc, int x_id,
                             unsigned long long x_version, const void *owner = nullptr)
@@ -993,7 +993,7 @@ cublasStatus_t forward_gemm(cublasHandle_t handle, bool x_is_left, cublasOperati
     const T *const          A = x_is_left ? X : V;
     const T *const          B = x_is_left ? V : X;
     const int               lda = x_is_left ? ldx : ldv, ldb = x_is_left ? ldv : ldx;
-    ForwardStage            stage = forward_stage();
+    ForwardStage            stage = Band ? ForwardStage{} : forward_stage();
     /* Tile buffers are reused for different slices. Their pointer and the
        parent's X version do not identify their contents; never retain a
        prepared X across tile uploads. Single-device reuse is unchanged. */
@@ -1001,7 +1001,9 @@ cublasStatus_t forward_gemm(cublasHandle_t handle, bool x_is_left, cublasOperati
 
     if (m <= 0 || n <= 0 || k <= 0) return CUBLAS_STATUS_SUCCESS;
 
-    const bool timing = openmx_env_flag_at(OPENMX_ENV_GEMMUL8_FORWARD_TIMING, 0) != 0;
+    /* Cluster reports the retained X, counters and settings together.
+       Band is measured by its solver and must not alter that report. */
+    const bool timing = !Band && openmx_env_flag_at(OPENMX_ENV_GEMMUL8_FORWARD_TIMING, 0) != 0;
     cudaStream_t      stream = nullptr;
     cublasStatus_t    status = cublasGetStream(handle, &stream);
     if (status != CUBLAS_STATUS_SUCCESS) return status;
@@ -1009,6 +1011,7 @@ cublasStatus_t forward_gemm(cublasHandle_t handle, bool x_is_left, cublasOperati
     const auto start = std::chrono::steady_clock::now();
 
     const auto finish_product = [&](cublasStatus_t status) -> cublasStatus_t {
+        if constexpr (Band) return status;
         if (status != CUBLAS_STATUS_SUCCESS) return status;
 
         if (timing && cudaStreamSynchronize(stream) != cudaSuccess) return CUBLAS_STATUS_INTERNAL_ERROR;
@@ -1128,8 +1131,10 @@ cublasStatus_t forward_gemm(cublasHandle_t handle, bool x_is_left, cublasOperati
                 done = true;
             } else if (status == CUBLAS_STATUS_ALLOC_FAILED) {
                 /* no room for the full workspace either: blocked path below */
-                std::lock_guard<std::mutex> lock(g_workspace_mutex);
-                ++g_forward_counters.capacity_fallbacks;
+                if constexpr (!Band) {
+                    std::lock_guard<std::mutex> lock(g_workspace_mutex);
+                    ++g_forward_counters.capacity_fallbacks;
+                }
             } else {
                 return status;
             }
@@ -1250,6 +1255,20 @@ extern "C" void openmx_gemmul8ReleasePreparedOwner(const void *owner)
         if (it->first.owner == owner) it = g_prepared.erase(it);
         else ++it;
     }
+}
+
+/* Band has an independent lifetime per k point. Pass the default stage
+   by value so no Cluster settings or prepared operands can leak into it.
+   Allocation failure uses the same capped call as the legacy solver. */
+extern "C" cublasStatus_t openmx_gemmul8ZgemmFixedBand(cublasHandle_t handle, int left, int n,
+                                                        const cuDoubleComplex *x, const cuDoubleComplex *input,
+                                                        cuDoubleComplex *output)
+try
+{
+    return forward_gemm<cuDoubleComplex, true>(handle, left != 0, left ? CUBLAS_OP_C : CUBLAS_OP_N,
+                                         n, n, n, x, n, input, n, output, n, 0, 0);
+} catch (...) {
+    return CUBLAS_STATUS_INTERNAL_ERROR;
 }
 
 extern "C" cublasStatus_t openmx_gemmul8ZgemmFixed(cublasHandle_t handle, int x_is_left, cublasOperation_t op_x,

@@ -73,6 +73,7 @@
     X(BAND_COL_OVERLAP_CACHE_MB, "OPENMX_BAND_COL_OVERLAP_CACHE_MB", "double", "global", "512", "Band_DFT_Col.c", "") \
     X(BAND_GEMMUL8_BACKTRANSFORM, "OPENMX_BAND_GEMMUL8_BACKTRANSFORM", "flag", "global", "1", "Band_DFT_Col.c", "Use GEMMul8 for the collinear band eigenvector back-transform.") \
     X(BAND_GEMMUL8_TURN_RELEASE, "OPENMX_BAND_GEMMUL8_TURN_RELEASE", "flag", "global", "", "Band_DFT_Col.c,Band_DFT_NonCol.c,Divide_Conquer_LNO.c,backends/hip/include/openmx_cluster_col_dense_hip.h,backends/hip/include/openmx_cluster_nc_dense_hip.h,openmx_band_col_plan_cuda.h,openmx_cluster_col_dense_cuda.h,openmx_cluster_nc_cache_cuda.h", "default 1: Per-turn GEMMul8 workspace release (0 keeps them)") \
+    X(BAND_GEMM_UNBLOCKED, "OPENMX_BAND_GEMM_UNBLOCKED", "flag", "global", "0", "openmx_band_col_plan_cuda.h", "") \
     X(BAND_GPU_CACHED_TURN_GROUP, "OPENMX_BAND_GPU_CACHED_TURN_GROUP", "int", "global", "", "Band_DFT_Col.c", "GPU turn-group size after SCF iteration 1; defaults to the normal turn group, clamped to 1..1024.") \
     X(BAND_GPU_DIAG, "OPENMX_BAND_GPU_DIAG", "flag", "global", "", "Band_DFT_Col.c,Band_DFT_NonCol.c,openmx_band_col_plan_cuda.h", "default auto: 1 = force the dense GPU path ignoring the fits verdict; 0 = always ELPA/ScaLAPACK (§5.6)") \
     X(BAND_GPU_DIAG_RESERVE_MB, "OPENMX_BAND_GPU_DIAG_RESERVE_MB", "mib", "global", "", "Band_DFT_Col.c", "Additional band eigensolver memory guard in MiB.") \
@@ -95,7 +96,7 @@
     X(BAND_NONCOL_PACKED_CACHE, "OPENMX_BAND_NONCOL_PACKED_CACHE", "flag", "global", "1", "Band_DFT_NonCol.c", "Reuse packed Hamiltonian/overlap data for noncollinear bands when available.") \
     X(BAND_NONCOL_PACK_CACHE_MB, "OPENMX_BAND_NONCOL_PACK_CACHE_MB", "double", "global", "128", "Band_DFT_NonCol.c", "") \
     X(BAND_PROFILE, "OPENMX_BAND_PROFILE", "flag", "global", "0", "Band_DFT_Col.c,Cluster_DFT_Col.c,Force.c,Set_Density_Grid.c,Set_Hamiltonian.c,Set_Nonlocal.c,Set_OLP_Kin.c,Set_Vpot.c,Total_Energy.c,truncation.c", "default 0: Performance counters; also gates the per-rank stage lines SETHPROF (Set_Hamiltonian), SETHOTFPROF / SETHOTFDENPROF (the on-the-fly batches: pack, e...") \
-    X(BAND_RECT_BACK, "OPENMX_BAND_RECT_BACK", "flag", "global", "0", "Band_DFT_Col.c", "") \
+    X(BAND_RECT_BACK, "OPENMX_BAND_RECT_BACK", "flag", "global", "0", "Band_DFT_Col.c,openmx_band_col_plan_cuda.h", "") \
     X(BAND_REFINE_BASIS_MB, "OPENMX_BAND_REFINE_BASIS_MB", "double", "global", "1024", "Band_DFT_Col.c,Band_DFT_NonCol.c", "") \
     X(BAND_SYEVDX_NOVECTOR, "OPENMX_BAND_SYEVDX_NOVECTOR", "flag", "global", "1", "Band_DFT_NonCol.c,openmx_band_col_plan_cuda.h", "default 1: Solve the eigenvalues-only first pass with NOVECTOR (0 restores the old behavior)") \
     X(BUILD_JOBS, "OPENMX_BUILD_JOBS", "tool", "tool", "", "build/tools", "CMake: parallel jobs for bundled dependencies") \
