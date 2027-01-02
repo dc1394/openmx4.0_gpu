@@ -13,6 +13,7 @@
 
 #include <stdio.h>
 #include "openmx_failure.h"
+#include "openmx_transport_grid.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -54,16 +55,15 @@ void TRAN_Set_IntegPath( MPI_Comm comm1,
 void CF( MPI_Comm comm1, double TRAN_eV2Hartree,
          double kBvalue, double Electronic_Temperature )
 {
-  int i,p,po,k;
+  int i,p,k;
   int side,side0,side1;
   double beta,R;
   double Dx,Sx,xs,xe;
-  double Av_ChemP;
   double x0,x1,f0,f1;
   double tmpx0,tmpx1,x;
   char *s_vec[20];
   FILE *fp;
-  char file[100];
+  char file[YOUSO10];
   int myid;
 
   MPI_Comm_rank(comm1,&myid);
@@ -96,29 +96,14 @@ void CF( MPI_Comm comm1, double TRAN_eV2Hartree,
     side0 = Order_Lead_Side[0];
     side1 = Order_Lead_Side[1];
 
-    Av_ChemP = 0.5*(ChemP_e[side0] + ChemP_e[side1]);
-    x = Av_ChemP;   
-
-    po = 0;
-    do {
-
-      f0 = 1.0/(1.0+exp((x-ChemP_e[side0])*beta));
-      f1 = 1.0/(1.0+exp((x-ChemP_e[side1])*beta));
-
-      if ( fabs(f1-f0)<Tran_bias_neq_cutoff ){
-
-        po = 1;
-        x1 = x; 
-      };
-
-      x += Tran_bias_neq_energy_step*0.1;
-
-    } while (po==0);
-
-    x0 = Av_ChemP - (x1 - Av_ChemP);
+    if (!openmx_current_window(ChemP_e,beta,Tran_bias_neq_energy_step,Tran_bias_neq_cutoff,
+                               &x0,&x1,&Tran_bias_neq_num_energy_step) ||
+        Tran_bias_neq_num_energy_step>INT_MAX-tran_num_poles-11) {
+      if (myid==Host_ID) fprintf(stderr,"Cannot resolve the NEGF.bias.neq integration grid.\n");
+      openmx_fatal_exit();
+    }
     Tran_bias_neq_lower_bound = x0;
     Tran_bias_neq_upper_bound = x1;
-    Tran_bias_neq_num_energy_step = (x1-x0)/(double)Tran_bias_neq_energy_step;
 
     if (myid==Host_ID){
       printf("\n");
@@ -171,10 +156,11 @@ void CF( MPI_Comm comm1, double TRAN_eV2Hartree,
 	fprintf(fp,"  energy step:           %15.12f (eV)\n",Tran_bias_neq_energy_step*TRAN_eV2Hartree);
 	fprintf(fp,"  number of steps:           %3d     \n",Tran_bias_neq_num_energy_step);
 
-	fclose(fp);
+	if (ferror(fp) || fclose(fp)!=0) openmx_fatal_exit();
       }
       else{
-	printf("Failure of saving the NEGF data file.\n");
+	fprintf(stderr,"Failure of saving the NEGF data file.\n");
+        openmx_fatal_exit();
       }
 
     }            
@@ -198,6 +184,7 @@ void CF( MPI_Comm comm1, double TRAN_eV2Hartree,
   tran_omega_scf = (dcomplex*)malloc(sizeof(dcomplex)*(tran_omega_n_scf+10));
   tran_omega_weight_scf = (dcomplex*)malloc(sizeof(dcomplex)*(tran_omega_n_scf+10));
   tran_integ_method_scf = (int*)malloc(sizeof(int)*(tran_omega_n_scf+10));
+  if (!tran_omega_scf || !tran_omega_weight_scf || !tran_integ_method_scf) openmx_fatal_exit();
 
   if (!zero_cfrac(tran_num_poles,tran_omega_scf,tran_omega_weight_scf)) {
     MPI_Abort(comm1,1);

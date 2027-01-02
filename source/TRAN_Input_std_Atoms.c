@@ -17,12 +17,11 @@
 #include <math.h>
 
 #include "Inputtools.h"
+#include "openmx_io.h"
 #include "openmx_common.h"
 #include <mpi.h>
 #include "tran_prototypes.h"
 #include "tran_variables.h"
-
-#define MAXBUF 1024
 
 int OrbPol2int(char OrbPol[YOUSO10]);
 
@@ -32,17 +31,14 @@ int TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
   int idim=1;
   int myid;
 
-  FILE *fp;
   char *s_vec[20];
   int i_vec[20];
-  double r_vec[20];
 
-  int i,j,spe,spe_e; 
+  int i,j;
   char Species[YOUSO10];
   double GO_XR,GO_YR,GO_ZR;
   double GO_XL,GO_YL,GO_ZL;
   char OrbPol[YOUSO10];
-  char buf[MAXBUF];
 /* revised by Y. Xiao for Noncollinear NEGF calculations */
   double mx,my,mz,tmp,S_coordinate[3];
 /*until here by Y. Xiao for Noncollinear NEGF calculations */
@@ -109,124 +105,114 @@ int TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
   input_string2int("Atoms.SpeciesAndCoordinates.Unit",
 		   &coordinates_unit,2,s_vec,i_vec);
 
-  /* center */
-  if ( (fp=input_find("<Atoms.SpeciesAndCoordinates")) != NULL ) {
-    for (i=1; i<=Catomnum; i++){
-
-      if (!fgets(buf,MAXBUF,fp)) return 0;
-      /* spin non-collinear */
-      if (SpinP_switch==3){
-
-	if (sscanf(buf,"%i %499s %lf %lf %lf %lf %lf %lf %lf %lf %lf %d %499s",
-	       &j, Species,
-	       &Gxyz[Latomnum+i][1],&Gxyz[Latomnum+i][2],&Gxyz[Latomnum+i][3],
-	       &InitN_USpin[Latomnum+i],&InitN_DSpin[Latomnum+i],
-	       &Angle0_Spin[Latomnum+i], &Angle1_Spin[Latomnum+i],
-	       &Angle0_Orbital[Latomnum+i], &Angle1_Orbital[Latomnum+i],
-	       &Constraint_SpinAngle[Latomnum+i],
-	       OrbPol )<(12+(Hub_U_switch==1))) return 0;
-
-	if (fabs(Angle0_Spin[Latomnum+i])<1.0e-10){
-	  Angle0_Spin[Latomnum+i] = Angle0_Spin[Latomnum+i] + rnd(1.0e-5);
-	}
-
-	Angle0_Spin[Latomnum+i] = PI*Angle0_Spin[Latomnum+i]/180.0;
-	Angle1_Spin[Latomnum+i] = PI*Angle1_Spin[Latomnum+i]/180.0;
-	InitAngle0_Spin[Latomnum+i] = Angle0_Spin[Latomnum+i];
-	InitAngle1_Spin[Latomnum+i] = Angle1_Spin[Latomnum+i];
-
-	if (fabs(Angle0_Orbital[Latomnum+i])<1.0e-10){
-	  Angle0_Orbital[Latomnum+i] = Angle0_Orbital[Latomnum+i] + rnd(1.0e-5);
-	}
-
-	Angle0_Orbital[Latomnum+i] = PI*Angle0_Orbital[Latomnum+i]/180.0;
-	Angle1_Orbital[Latomnum+i] = PI*Angle1_Orbital[Latomnum+i]/180.0;
-	InitAngle0_Orbital[Latomnum+i] = Angle0_Orbital[Latomnum+i];
-	InitAngle1_Orbital[Latomnum+i] = Angle1_Orbital[Latomnum+i];
-
-	/*check whether the Euler angle measured from the direction (1,0) is used*/
-
-	if ( (InitN_USpin[Latomnum+i]-InitN_DSpin[Latomnum+i]) < 0.0){
-
-	  mx = -sin(InitAngle0_Spin[Latomnum+i])*cos(InitAngle1_Spin[Latomnum+i]);
-	  my = -sin(InitAngle0_Spin[Latomnum+i])*sin(InitAngle1_Spin[Latomnum+i]);
-	  mz = -cos(InitAngle0_Spin[Latomnum+i]);
-
-	  xyz2spherical(mx,my,mz,0.0,0.0,0.0,S_coordinate);
-
-	  Angle0_Spin[Latomnum+i] = S_coordinate[1];
-	  Angle1_Spin[Latomnum+i] = S_coordinate[2];
-	  InitAngle0_Spin[Latomnum+i] = Angle0_Spin[Latomnum+i];
-	  InitAngle1_Spin[Latomnum+i] = Angle1_Spin[Latomnum+i];
-
-	  tmp = InitN_USpin[Latomnum+i];
-	  InitN_USpin[Latomnum+i] = InitN_DSpin[Latomnum+i];
-	  InitN_DSpin[Latomnum+i] = tmp;
-
-	  mx = -sin(InitAngle0_Orbital[Latomnum+i])*cos(InitAngle1_Orbital[Latomnum+i]);
-	  my = -sin(InitAngle0_Orbital[Latomnum+i])*sin(InitAngle1_Orbital[Latomnum+i]);
-	  mz = -cos(InitAngle0_Orbital[Latomnum+i]);
-
-	  xyz2spherical(mx,my,mz,0.0,0.0,0.0,S_coordinate);
-
-	  Angle0_Orbital[Latomnum+i] = S_coordinate[1];
-	  Angle1_Orbital[Latomnum+i] = S_coordinate[2];
-	  InitAngle0_Orbital[Latomnum+i] = Angle0_Orbital[Latomnum+i];
-	  InitAngle1_Orbital[Latomnum+i] = Angle1_Orbital[Latomnum+i];
-
-	}  /* if ( (InitN_USpin[i]-InitN_DSpin[i]) < 0.0)  */
-      } /* if (SpinP_switch == 3) */
-
-      /* spin collinear */
-      else {
-
-	if (sscanf(buf,"%i %499s %lf %lf %lf %lf %lf %499s",
-	       &j,Species,
-	       &Gxyz[Latomnum+i][1],
-	       &Gxyz[Latomnum+i][2],
-	       &Gxyz[Latomnum+i][3],
-	       &InitN_USpin[Latomnum+i],
-	       &InitN_DSpin[Latomnum+i], 
-	       OrbPol)<(7+(Hub_U_switch==1))) return 0;
-
+  /* The input numbers each region from one. The combined atom arrays
+     are ordered left, center, right. Keep the original input order for
+     the small random perturbations of zero noncollinear angles. */
+  const char *blocks[3] = {"Atoms.SpeciesAndCoordinates",
+                           "LeftLeadAtoms.SpeciesAndCoordinates",
+                           "RightLeadAtoms.SpeciesAndCoordinates"};
+  const int counts[3] = {Catomnum, Latomnum, Ratomnum};
+  const int offsets[3] = {Latomnum, 0, Latomnum+Catomnum};
+  const int nc = SpinP_switch==3;
+  const int required = (nc ? 12 : 7) + (Hub_U_switch==1);
+  char message[200];
+  for (int region=0; region<(TRAN_SCF_skip==2 ? 1 : 3); ++region) {
+    OpenMXAtomDefinition *atoms = calloc((size_t)counts[region], sizeof *atoms);
+    if (!atoms) return 0;
+    if (openmx_io_read_atom_block(input_keyword_files(), blocks[region], counts[region],
+                                  nc, atoms, message, sizeof message)!=1) {
+      if (myid==Host_ID) {
+        if (*message) fprintf(stderr,"%s",message);
+        else fprintf(stderr,"Missing or unreadable <%s block.\n",blocks[region]);
       }
-
-      WhatSpecies[Latomnum+i] = Species2int(Species);
-      if (WhatSpecies[Latomnum+i]<0) return 0;
-      TRAN_region[Latomnum+i]= 1;
-      TRAN_Original_Id[Latomnum+i]= j;
-
-      if (Hub_U_switch==1 && (OrbPol_flag[Latomnum+i] = OrbPol2int(OrbPol))<0) return 0;
-
-      if (i!=j){
-
-        if (myid==Host_ID){
-	  printf("Error of sequential number %i in <Atoms.SpeciesAndCoordinates\n",j);
-        }
+      free(atoms);
+      return 0;
+    }
+    for (i=1; i<=counts[region]; ++i) {
+      const int a = offsets[region]+i;
+      const OpenMXAtomDefinition *record = &atoms[i-1];
+      if (record->index!=i || record->fields<required) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid row %d in <%s.\n",i,blocks[region]);
+        free(atoms);
         return 0;
       }
+      snprintf(Species,sizeof Species,"%s",record->species);
+      snprintf(OrbPol,sizeof OrbPol,"%s",record->orbital_polarization);
+      WhatSpecies[a] = Species2int(Species);
+      if (WhatSpecies[a]<0 || (Hub_U_switch==1 && (OrbPol_flag[a]=OrbPol2int(OrbPol))<0)) {
+        free(atoms);
+        return 0;
+      }
+      TRAN_region[a] = region+1;
+      TRAN_Original_Id[a] = i;
+      for (j=1; j<=3; ++j) Gxyz[a][j] = record->position[j-1];
+      InitN_USpin[a] = record->spin[0];
+      InitN_DSpin[a] = record->spin[1];
+      if (nc) {
+        Angle0_Spin[a] = record->spin_angle[0];
+        Angle1_Spin[a] = record->spin_angle[1];
+        Angle0_Orbital[a] = record->orbital_angle[0];
+        Angle1_Orbital[a] = record->orbital_angle[1];
+        Constraint_SpinAngle[a] = record->constraint;
+        if (fabs(Angle0_Spin[a])<1.0e-10){
+          Angle0_Spin[a] = Angle0_Spin[a] + rnd(1.0e-5);
+        }
 
-      if (2<=level_stdout && myid==Host_ID){
-	printf("<Input_std>  ct_AN=%2d WhatSpecies=%2d USpin=%7.4f DSpin=%7.4f\n",
-	       Latomnum+i,WhatSpecies[Latomnum+i],InitN_USpin[Latomnum+i],InitN_DSpin[Latomnum+i]);
+        Angle0_Spin[a] = PI*Angle0_Spin[a]/180.0;
+        Angle1_Spin[a] = PI*Angle1_Spin[a]/180.0;
+        InitAngle0_Spin[a] = Angle0_Spin[a];
+        InitAngle1_Spin[a] = Angle1_Spin[a];
+
+        if (fabs(Angle0_Orbital[a])<1.0e-10){
+          Angle0_Orbital[a] = Angle0_Orbital[a] + rnd(1.0e-5);
+        }
+
+        Angle0_Orbital[a] = PI*Angle0_Orbital[a]/180.0;
+        Angle1_Orbital[a] = PI*Angle1_Orbital[a]/180.0;
+        InitAngle0_Orbital[a] = Angle0_Orbital[a];
+        InitAngle1_Orbital[a] = Angle1_Orbital[a];
+
+        /* Use the majority-spin direction as the reference. */
+        if ( (InitN_USpin[a]-InitN_DSpin[a]) < 0.0){
+
+          mx = -sin(InitAngle0_Spin[a])*cos(InitAngle1_Spin[a]);
+          my = -sin(InitAngle0_Spin[a])*sin(InitAngle1_Spin[a]);
+          mz = -cos(InitAngle0_Spin[a]);
+
+          xyz2spherical(mx,my,mz,0.0,0.0,0.0,S_coordinate);
+
+          Angle0_Spin[a] = S_coordinate[1];
+          Angle1_Spin[a] = S_coordinate[2];
+          InitAngle0_Spin[a] = Angle0_Spin[a];
+          InitAngle1_Spin[a] = Angle1_Spin[a];
+
+          tmp = InitN_USpin[a];
+          InitN_USpin[a] = InitN_DSpin[a];
+          InitN_DSpin[a] = tmp;
+
+          mx = -sin(InitAngle0_Orbital[a])*cos(InitAngle1_Orbital[a]);
+          my = -sin(InitAngle0_Orbital[a])*sin(InitAngle1_Orbital[a]);
+          mz = -cos(InitAngle0_Orbital[a]);
+
+          xyz2spherical(mx,my,mz,0.0,0.0,0.0,S_coordinate);
+
+          Angle0_Orbital[a] = S_coordinate[1];
+          Angle1_Orbital[a] = S_coordinate[2];
+          InitAngle0_Orbital[a] = Angle0_Orbital[a];
+          InitAngle1_Orbital[a] = Angle1_Orbital[a];
+        }
+      }
+      if (2<=level_stdout && myid==Host_ID) {
+        if (region==0) printf("<Input_std>  ct_AN=%2d ",a);
+        else printf("<Input_std> %c_AN=%2d T_AN=%2d ",region==1 ? 'L':'R',i,a);
+        printf("WhatSpecies=%2d USpin=%7.4f DSpin=%7.4f\n",WhatSpecies[a],InitN_USpin[a],InitN_DSpin[a]);
       }
     }
-
-    ungetc('\n',fp);
-
-    if (!input_last("Atoms.SpeciesAndCoordinates>")) {
-      /* format error */
-      if (myid==Host_ID){
-        printf("Format error for Atoms.SpeciesAndCoordinates\n");
-      }
-      return 0;
- 
-    }
+    free(atoms);
   }
 
   if (TRAN_SCF_skip==2){
-
-
+    double cell[3][3];
     scf_fixed_origin[0] = 1.0e+9;
     scf_fixed_origin[1] = 1.0e+9;
     scf_fixed_origin[2] = 1.0e+9;
@@ -234,271 +220,15 @@ int TRAN_Input_std_Atoms(  MPI_Comm comm1, int Solver )
     s_vec[0]="Ang"; s_vec[1]="AU";
     i_vec[0]=0;  i_vec[1]=1;
     input_string2int("Atoms.UnitVectors.Unit",&unitvector_unit,2,s_vec,i_vec);
-
-    if ( (fp=input_find("<Atoms.Unitvectors")) != NULL ) {
-
-      for (i=1; i<=3; i++){
-        if (fscanf(fp,"%lf %lf %lf",&tv[i][1],&tv[i][2],&tv[i][3])!=3) return 0;
-      }
-      if ( ! input_last("Atoms.Unitvectors>") ) {
-        /* format error */
-        printf("Format error for Atoms.Unitvectors\n");
-        return 0;
-      }
-
-      /* Ang to AU */
-
-      if (unitvector_unit==0){
-        for (i=1; i<=3; i++){
-          tv[i][1] = tv[i][1]/BohrR;
-          tv[i][2] = tv[i][2]/BohrR;
-          tv[i][3] = tv[i][3]/BohrR;
-        }
-      }
+    if (openmx_io_read_unit_vectors(input_keyword_files(), cell, message, sizeof message)!=1) {
+      if (myid==Host_ID) fprintf(stderr,"%s",*message ? message : "Missing Atoms.UnitVectors for periodic NEGF.\n");
+      return 0;
     }
-
+    for (i=1; i<=3; ++i)
+      for (j=1; j<=3; ++j)
+        tv[i][j] = unitvector_unit==0 ? cell[i-1][j-1]/BohrR : cell[i-1][j-1];
   }
   else {
-
-    /* left lead */
-
-    if ( (fp=input_find("<LeftLeadAtoms.SpeciesAndCoordinates")) != NULL ) {
-
-      for (i=1; i<=Latomnum; i++){
-
-	if (!fgets(buf,MAXBUF,fp)) return 0;
-
-        /* revised by Y. Xiao for Noncollinear NEGF calculations */
-        /* spin non-collinear */
-        if (SpinP_switch==3){
-
-          if (sscanf(buf,"%i %499s %lf %lf %lf %lf %lf %lf %lf %lf %lf %d %499s",
-                 &j, Species,
-                 &Gxyz[i][1],&Gxyz[i][2],&Gxyz[i][3],
-                 &InitN_USpin[i],&InitN_DSpin[i],
-                 &Angle0_Spin[i], &Angle1_Spin[i],
-                 &Angle0_Orbital[i], &Angle1_Orbital[i],
-                 &Constraint_SpinAngle[i],
-                 OrbPol )<(12+(Hub_U_switch==1))) return 0;
-
-          if (fabs(Angle0_Spin[i])<1.0e-10){
-            Angle0_Spin[i] = Angle0_Spin[i] + rnd(1.0e-5);
-          }
-
-          Angle0_Spin[i] = PI*Angle0_Spin[i]/180.0;
-          Angle1_Spin[i] = PI*Angle1_Spin[i]/180.0;
-          InitAngle0_Spin[i] = Angle0_Spin[i];
-          InitAngle1_Spin[i] = Angle1_Spin[i];
-
-          if (fabs(Angle0_Orbital[i])<1.0e-10){
-            Angle0_Orbital[i] = Angle0_Orbital[i] + rnd(1.0e-5);
-          }
-
-          Angle0_Orbital[i] = PI*Angle0_Orbital[i]/180.0;
-          Angle1_Orbital[i] = PI*Angle1_Orbital[i]/180.0;
-          InitAngle0_Orbital[i] = Angle0_Orbital[i];
-          InitAngle1_Orbital[i] = Angle1_Orbital[i];
-
-	  /*check whether the Euler angle measured from the direction (1,0) is used*/
-	  if ( (InitN_USpin[i]-InitN_DSpin[i]) < 0.0){
-            
-            mx = -sin(InitAngle0_Spin[i])*cos(InitAngle1_Spin[i]);
-            my = -sin(InitAngle0_Spin[i])*sin(InitAngle1_Spin[i]);
-            mz = -cos(InitAngle0_Spin[i]);
-
-            xyz2spherical(mx,my,mz,0.0,0.0,0.0,S_coordinate);
-
-            Angle0_Spin[i] = S_coordinate[1];
-            Angle1_Spin[i] = S_coordinate[2];
-            InitAngle0_Spin[i] = Angle0_Spin[i];
-            InitAngle1_Spin[i] = Angle1_Spin[i];
-
-            tmp = InitN_USpin[i];
-            InitN_USpin[i] = InitN_DSpin[i];
-            InitN_DSpin[i] = tmp;
-
-            mx = -sin(InitAngle0_Orbital[i])*cos(InitAngle1_Orbital[i]);
-            my = -sin(InitAngle0_Orbital[i])*sin(InitAngle1_Orbital[i]);
-            mz = -cos(InitAngle0_Orbital[i]);
-
-            xyz2spherical(mx,my,mz,0.0,0.0,0.0,S_coordinate);
-
-            Angle0_Orbital[i] = S_coordinate[1];
-            Angle1_Orbital[i] = S_coordinate[2];
-            InitAngle0_Orbital[i] = Angle0_Orbital[i];
-            InitAngle1_Orbital[i] = Angle1_Orbital[i];
-
-	  }  /* if ( (InitN_USpin[i]-InitN_DSpin[i]) < 0.0)  */  
-	} /* if (SpinP_switch == 3) */
-
-	/* spin collinear */
-	else {
-
-	  if (sscanf(buf,"%i %499s %lf %lf %lf %lf %lf %499s",&j,Species,
-		 &Gxyz[i][1],&Gxyz[i][2],&Gxyz[i][3],
-		 &InitN_USpin[i],&InitN_DSpin[i], OrbPol)<(7+(Hub_U_switch==1))) return 0;
-
-	}
-
-	WhatSpecies[i] = Species2int(Species);
-	if (WhatSpecies[i]<0) return 0;
-	TRAN_region[i]=2;
-	TRAN_Original_Id[i]=j;
-
-	if (Hub_U_switch==1 && (OrbPol_flag[i] = OrbPol2int(OrbPol))<0) return 0;
-
-	/* check the consistency of basis set */
-
-	spe   = WhatSpecies[i];
-	spe_e = WhatSpecies_e[0][i];
-
-	if (i!=j){
-
-	  if (myid==Host_ID){
-	    printf("Error of sequential number %i in <LeftLeadAtoms.SpeciesAndCoordinates\n",j);
-	  }
-	  return 0;
-	}
-
-	if (2<=level_stdout && myid==Host_ID){
-
-	  printf("<Input_std> L_AN=%2d T_AN=%2d WhatSpecies=%2d USpin=%7.4f DSpin=%7.4f\n",
-		 i,i,
-		 WhatSpecies[i],
-		 InitN_USpin[i],
-		 InitN_DSpin[i]);
-	}
-      }
-
-      ungetc('\n',fp);
-
-      if (!input_last("LeftLeadAtoms.SpeciesAndCoordinates>")) {
-	/* format error */
-
-	if (myid==Host_ID){
-	  printf("Format error for LeftLeadAtoms.SpeciesAndCoordinates\n");
-	}
-	return 0;
-      }
-    }
-
-    /* right */
-
-    if ( (fp=input_find("<RightLeadAtoms.SpeciesAndCoordinates")) != NULL ) {
-
-      for (i=1; i<=Ratomnum; i++){
-
-	if (!fgets(buf,MAXBUF,fp)) return 0;
-        /* spin non-collinear */
-        if (SpinP_switch==3){
-
-          if (sscanf(buf,"%i %499s %lf %lf %lf %lf %lf %lf %lf %lf %lf %d %499s",
-                 &j, Species,
-                 &Gxyz[Catomnum+Latomnum+i][1],&Gxyz[Catomnum+Latomnum+i][2],&Gxyz[Catomnum+Latomnum+i][3],
-                 &InitN_USpin[Catomnum+Latomnum+i],&InitN_DSpin[Catomnum+Latomnum+i],
-                 &Angle0_Spin[Catomnum+Latomnum+i], &Angle1_Spin[Catomnum+Latomnum+i],
-                 &Angle0_Orbital[Catomnum+Latomnum+i], &Angle1_Orbital[Catomnum+Latomnum+i],
-                 &Constraint_SpinAngle[Catomnum+Latomnum+i],
-                 OrbPol )<(12+(Hub_U_switch==1))) return 0;
-
-          if (fabs(Angle0_Spin[Catomnum+Latomnum+i])<1.0e-10){
-            Angle0_Spin[Catomnum+Latomnum+i] = Angle0_Spin[Catomnum+Latomnum+i] + rnd(1.0e-5);
-          }
-
-          Angle0_Spin[Catomnum+Latomnum+i] = PI*Angle0_Spin[Catomnum+Latomnum+i]/180.0;
-          Angle1_Spin[Catomnum+Latomnum+i] = PI*Angle1_Spin[Catomnum+Latomnum+i]/180.0;
-          InitAngle0_Spin[Catomnum+Latomnum+i] = Angle0_Spin[Catomnum+Latomnum+i];
-          InitAngle1_Spin[Catomnum+Latomnum+i] = Angle1_Spin[Catomnum+Latomnum+i];
-
-          if (fabs(Angle0_Orbital[Catomnum+Latomnum+i])<1.0e-10){
-            Angle0_Orbital[Catomnum+Latomnum+i] = Angle0_Orbital[Catomnum+Latomnum+i] + rnd(1.0e-5);
-          }
-
-          Angle0_Orbital[Catomnum+Latomnum+i] = PI*Angle0_Orbital[Catomnum+Latomnum+i]/180.0;
-          Angle1_Orbital[Catomnum+Latomnum+i] = PI*Angle1_Orbital[Catomnum+Latomnum+i]/180.0;
-          InitAngle0_Orbital[Catomnum+Latomnum+i] = Angle0_Orbital[Catomnum+Latomnum+i];
-          InitAngle1_Orbital[Catomnum+Latomnum+i] = Angle1_Orbital[Catomnum+Latomnum+i];
-
-	  /*check whether the Euler angle measured from the direction (1,0) is used*/
-	  if ( (InitN_USpin[Catomnum+Latomnum+i]-InitN_DSpin[Catomnum+Latomnum+i]) < 0.0){
-
-            mx = -sin(InitAngle0_Spin[Catomnum+Latomnum+i])*cos(InitAngle1_Spin[Catomnum+Latomnum+i]);
-            my = -sin(InitAngle0_Spin[Catomnum+Latomnum+i])*sin(InitAngle1_Spin[Catomnum+Latomnum+i]);
-            mz = -cos(InitAngle0_Spin[Catomnum+Latomnum+i]);
-
-            xyz2spherical(mx,my,mz,0.0,0.0,0.0,S_coordinate);
-
-            Angle0_Spin[Catomnum+Latomnum+i] = S_coordinate[1];
-            Angle1_Spin[Catomnum+Latomnum+i] = S_coordinate[2];
-            InitAngle0_Spin[Catomnum+Latomnum+i] = Angle0_Spin[Catomnum+Latomnum+i];
-            InitAngle1_Spin[Catomnum+Latomnum+i] = Angle1_Spin[Catomnum+Latomnum+i];
-
-            tmp = InitN_USpin[Catomnum+Latomnum+i];
-            InitN_USpin[Catomnum+Latomnum+i] = InitN_DSpin[Catomnum+Latomnum+i];
-            InitN_DSpin[Catomnum+Latomnum+i] = tmp;
-
-            mx = -sin(InitAngle0_Orbital[Catomnum+Latomnum+i])*cos(InitAngle1_Orbital[Catomnum+Latomnum+i]);
-            my = -sin(InitAngle0_Orbital[Catomnum+Latomnum+i])*sin(InitAngle1_Orbital[Catomnum+Latomnum+i]);
-            mz = -cos(InitAngle0_Orbital[Catomnum+Latomnum+i]);
-
-            xyz2spherical(mx,my,mz,0.0,0.0,0.0,S_coordinate);
-
-            Angle0_Orbital[Catomnum+Latomnum+i] = S_coordinate[1];
-            Angle1_Orbital[Catomnum+Latomnum+i] = S_coordinate[2];
-            InitAngle0_Orbital[Catomnum+Latomnum+i] = Angle0_Orbital[Catomnum+Latomnum+i];
-            InitAngle1_Orbital[Catomnum+Latomnum+i] = Angle1_Orbital[Catomnum+Latomnum+i];
-
-	  }  /* if ( (InitN_USpin[i]-InitN_DSpin[i]) < 0.0)  */
-	} /* if (SpinP_switch == 3) */
-
-	/* spin collinear */
-	else {
-	  if (sscanf(buf,"%i %499s %lf %lf %lf %lf %lf %499s",
-		 &j,Species,
-		 &Gxyz[Catomnum+Latomnum+i][1],
-		 &Gxyz[Catomnum+Latomnum+i][2],
-		 &Gxyz[Catomnum+Latomnum+i][3],
-		 &InitN_USpin[Catomnum+Latomnum+i],
-		 &InitN_DSpin[Catomnum+Latomnum+i], OrbPol)<(7+(Hub_U_switch==1))) return 0;
-
-	}
-
-	WhatSpecies[Catomnum+Latomnum+i] = Species2int(Species);
-	if (WhatSpecies[Catomnum+Latomnum+i]<0) return 0;
-
-	TRAN_region[Catomnum+Latomnum+i]= 3;
-	TRAN_Original_Id[Catomnum+Latomnum+i]= j;
-
-	if (Hub_U_switch==1 && (OrbPol_flag[Catomnum+Latomnum+i] = OrbPol2int(OrbPol))<0) return 0;
-
-	if (i!=j){
-	  if (myid==Host_ID){
-	    printf("Error of sequential number %i in <RightLeadAtoms.SpeciesAndCoordinates\n",j);
-	  }
-	  return 0;
-	}
-
-	if (2<=level_stdout && myid==Host_ID){
-	  printf("<Input_std> R_AN=%2d T_AN=%2d WhatSpecies=%2d USpin=%7.4f DSpin=%7.4f\n",
-		 i,Catomnum+Latomnum+i,
-		 WhatSpecies[Catomnum+Latomnum+i],
-		 InitN_USpin[Catomnum+Latomnum+i],
-		 InitN_DSpin[Catomnum+Latomnum+i]);
-	}
-      }
-
-      ungetc('\n',fp);
-
-      if (!input_last("RightLeadAtoms.SpeciesAndCoordinates>")) {
-	/* format error */
-
-	if (myid==Host_ID){
-	  printf("Format error for RightLeadAtoms.SpeciesAndCoordinates\n");
-	}
-	return 0;
-
-      }
-    }
 
     /* unit conversion for atomic coordinates */
 

@@ -74,6 +74,13 @@ public:
   bool last(std::string_view key);
   std::optional<std::vector<std::string>> block(std::string_view name);
 
+  // Zero columns means a flat list which may wrap across lines. Otherwise
+  // each row starts with its one-based index. Publish the values in row-major
+  // order only after reading the exact number of entries and the closing tag.
+  Lookup integer_block(std::string_view name, std::span<int> values, std::size_t columns = 0);
+  // Exactly columns finite reals per row, with no leading row number.
+  Lookup real_block(std::string_view name, std::span<double> values, std::size_t columns);
+
   // Closes the stream early (the destructor does it otherwise); fclose's result, EOF when already closed.
   int close() noexcept;
 
@@ -87,6 +94,8 @@ public:
   static bool choose(std::string_view text, int& value, std::span<const Choice> choices) noexcept;
 
 private:
+  template<class T>
+  Lookup numeric_block(std::string_view name, std::span<T> values, std::size_t columns, bool numbered);
   struct OptionalInput {};
   KeywordFile(const std::string& path, std::FILE* diagnostics, OptionalInput);
   struct Line;

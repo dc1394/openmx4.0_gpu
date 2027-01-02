@@ -212,7 +212,7 @@ void  TRAN_Output_Trans_HS_Normal(
   int h_AN,Gh_AN,Hwan,tno1,tno0,Cwan;
   int wanA,wanB,tnoA,tnoB; 
   double *v1;
-  char name[100];
+  char name[YOUSO10];
   int numprocs,myid,tag=999,ID;
   MPI_Status status;
   MPI_Request request;
@@ -228,9 +228,10 @@ void  TRAN_Output_Trans_HS_Normal(
 
     /* work only myid==0 */
 
-    sprintf(name,"%s%s.%s",filepath,filename,fname);
+    if (snprintf(name,sizeof(name),"%s%s.%s",filepath,filename,fname)>=(int)sizeof(name))
+      openmx_fatal_exit();
 
-    if ( (fp=fopen(name,"w"))==NULL ) {
+    if ( (fp=fopen(name,"wb"))==NULL ) {
       printf("cannot open %s\n",name);fflush(stdout);
       printf("in TRAN_Output_Trans_HS\n");fflush(stdout);
       openmx_fatal_exit();
@@ -724,7 +725,7 @@ void  TRAN_Output_Trans_HS_Normal(
   **********************************************/
 
   if (myid==Host_ID){
-    fclose(fp);
+    if (ferror(fp) || fclose(fp)!=0) openmx_fatal_exit();
   }
 
 }
@@ -774,7 +775,7 @@ void  TRAN_Output_Trans_HS_Direct(
   int h_AN,Gh_AN,Hwan,tno1,tno0,Cwan;
   int wanA,wanB,tnoA,tnoB; 
   double *v1;
-  char name[100];
+  char name[YOUSO10];
   int numprocs,myid,tag=999,ID;
   MPI_Status status;
   MPI_Request request;
@@ -790,9 +791,10 @@ void  TRAN_Output_Trans_HS_Direct(
 
     /* work only myid==0 */
 
-    sprintf(name,"%s%s.%s",filepath,filename,fname);
+    if (snprintf(name,sizeof(name),"%s%s.%s",filepath,filename,fname)>=(int)sizeof(name))
+      openmx_fatal_exit();
 
-    if ( (fp=fopen(name,"w"))==NULL ) {
+    if ( (fp=fopen(name,"wb"))==NULL ) {
       printf("cannot open %s\n",name);
       printf("in TRAN_Output_Trans_HS\n");
       openmx_fatal_exit();
@@ -1472,7 +1474,7 @@ void  TRAN_Output_Trans_HS_Direct(
   **********************************************/
 
   if (myid==Host_ID){
-    fclose(fp);
+    if (ferror(fp) || fclose(fp)!=0) openmx_fatal_exit();
   }
 
 }

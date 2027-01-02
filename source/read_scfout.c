@@ -18,6 +18,7 @@
 #include <string.h>
 #include "read_scfout.h"
 #include "mpi.h"
+#include "openmx_failure.h"
 
 #define MAX_LINE_SIZE 256
 #define fp_bsize         1048576     /* buffer size for setvbuf */
@@ -33,7 +34,10 @@ void free_scfout();
 #define LATEST_VERSION 3
 #define FREAD(POINTER, SIZE, NUMBER, FILE_POINTER)\
   do {\
-    fread(POINTER, SIZE, NUMBER, FILE_POINTER);\
+    if (fread(POINTER, SIZE, NUMBER, FILE_POINTER)!=(size_t)(NUMBER)){\
+      fprintf(stderr,"Incomplete SCFOUT record at line %d.\n",__LINE__);\
+      openmx_fatal_exit();\
+    }\
     if (conversionSwitch){\
       int dATA;\
       for (dATA=0; dATA<NUMBER; dATA++){\
@@ -79,7 +83,7 @@ void read_scfout(char *argv[])
 
   else {
     printf("Failure of reading the scfout file (%s).\n",argv[1]);fflush(stdout);
-    MPI_Abort(MPI_COMM_WORLD, 1);
+    openmx_fatal_exit();
   }
 
 }
@@ -104,7 +108,10 @@ void Input( FILE *fp )
     version (added by N. Yamaguchi)
    ****************************************************/
 
-  fread(i_vec,sizeof(int),6,fp);
+  if (fread(i_vec,sizeof(int),6,fp)!=6) {
+    fprintf(stderr,"Incomplete SCFOUT header.\n");
+    openmx_fatal_exit();
+  }
 
   /* Disabled by N. Yamaguchi
    * atomnum      = i_vec[0];
@@ -117,7 +124,7 @@ void Input( FILE *fp )
 
   /* Added by N. Yamaguchi ***/
   int conversionSwitch;
-  if (i_vec[1]==0 && i_vec[1]<0 || i_vec[1]>(LATEST_VERSION)*4+3){
+  if (i_vec[1]<0 || i_vec[1]>(LATEST_VERSION)*4+3){
     conversionSwitch=1;
     int i;
     for (i=0; i<6; i++){
@@ -129,9 +136,9 @@ void Input( FILE *fp )
 	out[j]=in[sizeof(int)-j-1];
       }
     }
-    if (i_vec[1]==0 && i_vec[1]<0 || i_vec[1]>(LATEST_VERSION)*4+3){
+    if (i_vec[1]<0 || i_vec[1]>(LATEST_VERSION)*4+3){
       puts("Error: Mismatch of the endianness");fflush(stdout);
-      MPI_Abort(MPI_COMM_WORLD, 1);
+      openmx_fatal_exit();
     }
   } else {
     conversionSwitch=0;
@@ -168,10 +175,9 @@ void Input( FILE *fp )
   if (version!=SCFOUT_VERSION){
     if (myid==0){
       printf("The file format of the SCFOUT file:  %d\n", version);
-      printf("The vesion is not supported by the current read_scfout\n");
+      printf("The version is not supported by the current read_scfout\n");
     } 
-    MPI_Finalize();
-    exit(0);
+    openmx_fatal_exit();
   }
 
   if (myid==0){

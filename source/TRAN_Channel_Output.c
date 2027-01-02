@@ -175,7 +175,7 @@ void TRAN_Output_ChannelLCAO(
   char *Name_Angular[Supported_MaxL + 1][2 * (Supported_MaxL + 1) + 1];
   char *Name_Multiple[20];
   FILE *fp_EV;
-  char fname[100];
+  char fname[YOUSO10];
   double sumeval;
 
   /*
@@ -212,7 +212,7 @@ void TRAN_Output_ChannelLCAO(
   for (i = 0; i < NUM_c; i++){
     fprintf(fp_EV, "%5d  %25.15e \n", i, eval[i]);
   }
-  fclose(fp_EV);
+  if (ferror(fp_EV) || fclose(fp_EV)!=0) openmx_fatal_exit();
 
   /*
     LCAO Coefficients of each channel
@@ -394,7 +394,7 @@ void TRAN_Output_ChannelLCAO(
 
   } /* for (i = 1; i <= num1; i++) */
 
-  fclose(fp_EV);
+  if (ferror(fp_EV) || fclose(fp_EV)!=0) openmx_fatal_exit();
 
 } /* void TRAN_Output_ChannelLCAO */
 
@@ -524,7 +524,7 @@ void TRAN_Output_ChannelCube(
         fsync(fd);
       }
 
-      fclose(fp);
+      if (ferror(fp) || fclose(fp)!=0) openmx_fatal_exit();
     }
     else{
       printf("Failure of saving MOs\n");
@@ -555,7 +555,7 @@ void TRAN_Output_ChannelCube(
         fsync(fd);
       }
 
-      fclose(fp);
+      if (ferror(fp) || fclose(fp)!=0) openmx_fatal_exit();
     }
     else{
       printf("Failure of saving MOs\n");
@@ -610,7 +610,7 @@ void TRAN_Output_eigentrans_sum(
           }
         }/*for (iw = 0; iw < TRAN_Channel_Nenergy; iw++)*/
       }/**/
-      fclose(fp);
+      if (ferror(fp) || fclose(fp)!=0) openmx_fatal_exit();
     }
     else {
       printf("Failure of saving MOs\n");

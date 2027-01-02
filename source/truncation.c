@@ -1151,31 +1151,21 @@ double truncation(int MD_iter,int UCell_flag,OpenMXCoreContext *core)
       PCCDensity_Grid_D[0][i] = 0.0; PCCDensity_Grid_D[1][i] = 0.0;
     }
 
-    if (SpinP_switch==3){ /* spin non-collinear */
-      Density_Grid_D = (double**)malloc(sizeof(double*)*4);
-      for (k=0; k<=3; k++){
-        Density_Grid_D[k] = (double*)malloc(sizeof(double)*My_NumGridD);
-        for (i=0; i<My_NumGridD; i++) Density_Grid_D[k][i] = 0.0;
-      }
-    }
-    else{
-      Density_Grid_D = (double**)malloc(sizeof(double*)*2);
-      for (k=0; k<=1; k++){
-        Density_Grid_D[k] = (double*)malloc(sizeof(double)*My_NumGridD);
-        for (i=0; i<My_NumGridD; i++) Density_Grid_D[k][i] = 0.0;
-      }
-    }
-
-    if (SpinP_switch==3){ /* spin non-collinear */
-      Vxc_Grid_D = (double**)malloc(sizeof(double*)*4);
-      for (k=0; k<=3; k++){
+    /* Set_XC_Grid always receives four pointers for each field. The
+       transverse components are absent for unpolarized and collinear
+       calculations. Keep those pointer slots valid and explicitly null. */
+    Density_Grid_D = (double**)malloc(4*sizeof(*Density_Grid_D));
+    Vxc_Grid_D = (double**)malloc(4*sizeof(*Vxc_Grid_D));
+    if (!Density_Grid_D || !Vxc_Grid_D) openmx_fatal_exit();
+    for (k=0; k<4; ++k) {
+      if (k<2 || SpinP_switch==3) {
+        Density_Grid_D[k] = (double*)calloc(My_NumGridD,sizeof(double));
         Vxc_Grid_D[k] = (double*)malloc(sizeof(double)*My_NumGridD);
+        if (My_NumGridD && (!Density_Grid_D[k] || !Vxc_Grid_D[k])) openmx_fatal_exit();
       }
-    }
-    else{
-      Vxc_Grid_D = (double**)malloc(sizeof(double*)*2);
-      for (k=0; k<=1; k++){
-        Vxc_Grid_D[k] = (double*)malloc(sizeof(double)*My_NumGridD);
+      else {
+        Density_Grid_D[k] = NULL;
+        Vxc_Grid_D[k] = NULL;
       }
     }
 
@@ -2748,6 +2738,27 @@ static int UCellBox_OLG_GPU(OpenMXCoreContext *core,int MD_iter,int estimate_swi
   return 1;
 }
 
+/* Only the host writes the unit-cell report. A local failure cannot wait
+   for other ranks to reach MPI_Finalize. */
+static FILE *open_cell_report(const char *path, const char *mode)
+{
+  FILE *file=fopen(path,mode);
+  if (!file) {
+    perror(path);
+    openmx_fatal_exit();
+  }
+  return file;
+}
+
+static void close_cell_report(FILE *file, const char *path)
+{
+  int failed=ferror(file);
+  if (fclose(file) || failed) {
+    fprintf(stderr,"Failed to write %s\n",path);
+    openmx_fatal_exit();
+  }
+}
+
 void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int CpyCell)
 {
   OpenMXMemoryLog *memory_log = openmx_core_memory_log(core);
@@ -2783,7 +2794,6 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
   double Stime_atom, Etime_atom;
   char file_UCell[YOUSO10];
   FILE *fp;
-  char buf[fp_bsize];          /* setvbuf */
   /* for OpenMP */
   int OMPID,Nthrds,Nprocs;
 
@@ -2971,11 +2981,9 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
             output informations on grids to a file
         ***********************************************/
 
-        sprintf(file_UCell,"%s%s.UCell",filepath,filename);
-        fp = fopen(file_UCell, "w");
-        setvbuf(fp,buf,_IOFBF,fp_bsize);  /* setvbuf */
-
-        if (fp!=NULL && estimate_switch==0){
+        if (estimate_switch==0){
+          sprintf(file_UCell,"%s%s.UCell",filepath,filename);
+          fp = open_cell_report(file_UCell, "w");
           fprintf(fp,"\n\n***********************************************************\n");
           fprintf(fp,"***********************************************************\n\n");
           fprintf(fp,"  Required cutoff energy (Ryd) for 3D-grids = %7.4f\n",Grid_Ecut);
@@ -2989,7 +2997,7 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
           fprintf(fp,"  Num.Grid3. %5d\n",Ngrid3);
           fprintf(fp,"\n\n");
 
-          fclose(fp);
+          close_cell_report(fp,file_UCell);
         }
       }
     }
@@ -3244,11 +3252,9 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
         output informations on grids to a file
     ***********************************************/
 
-    sprintf(file_UCell,"%s%s.UCell",filepath,filename);
-    fp = fopen(file_UCell, "a");
-    setvbuf(fp,buf,_IOFBF,fp_bsize);  /* setvbuf */
-
-    if (fp!=NULL && estimate_switch==0){
+    if (estimate_switch==0){
+      sprintf(file_UCell,"%s%s.UCell",filepath,filename);
+      fp = open_cell_report(file_UCell, "a");
 
       fprintf(fp,"  Cell_Volume = %19.12f (Bohr^3)\n",Cell_Volume);
       fprintf(fp,"  GridVol     = %19.12f (Bohr^3)\n",GridVol);
@@ -3264,7 +3270,7 @@ void UCell_Box(OpenMXCoreContext *core, int MD_iter, int estimate_switch, int Cp
       fprintf(fp,"\n***********************************************************\n");
       fprintf(fp,"***********************************************************\n\n");
 
-      fclose(fp);
+      close_cell_report(fp,file_UCell);
     }
   }
 

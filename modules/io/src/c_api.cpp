@@ -3,6 +3,7 @@
 
 #include <cstring>
 #include <new>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -163,6 +164,41 @@ extern "C" int openmx_io_intv(OpenMXKeywordFiles* files, const char* key, int co
   } catch (...) {
     return -1;
   }
+}
+
+extern "C" int openmx_io_int_list(OpenMXKeywordFiles* files, const char* name, int count, int* values)
+{
+  auto* file = top(files);
+  if (!file || !name || count < 0 || (count && !values)) return -1;
+  try {
+    return code(file->integer_block(name, {values, static_cast<std::size_t>(count)}));
+  } catch (...) { return -1; }
+}
+
+extern "C" int openmx_io_indexed_ints(OpenMXKeywordFiles* files, const char* name, int count,
+                                      int columns, int* values)
+{
+  auto* file = top(files);
+  if (!file || !name || count < 0 || columns < 1 || (count && !values)) return -1;
+  try {
+    const auto n = static_cast<std::size_t>(count);
+    const auto width = static_cast<std::size_t>(columns);
+    if (n > std::numeric_limits<std::size_t>::max()/sizeof(int)/width) return -1;
+    return code(file->integer_block(name, {values, n*width}, width));
+  } catch (...) { return -1; }
+}
+
+extern "C" int openmx_io_real_rows(OpenMXKeywordFiles* files, const char* name, int count,
+                                   int columns, double* values)
+{
+  auto* file = top(files);
+  if (!file || !name || count < 0 || columns < 1 || (count && !values)) return -1;
+  try {
+    const auto n = static_cast<std::size_t>(count);
+    const auto width = static_cast<std::size_t>(columns);
+    if (n > std::numeric_limits<std::size_t>::max()/sizeof(double)/width) return -1;
+    return code(file->real_block(name, {values, n*width}, width));
+  } catch (...) { return -1; }
 }
 
 extern "C" FILE* openmx_io_find(OpenMXKeywordFiles* files, const char* key)

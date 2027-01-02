@@ -45,8 +45,9 @@ int main() {
     same_counts(parsed("X-s123p45d6g7"), 123, 45, 6, 0, 7, 4);
     same_counts(parsed("Kr10.0-s1"), 1, 0, 0, 0, 0, 0);
     same_counts(parsed("Y-s2s3"), 3, 0, 0, 0, 0, 0);          // a repeated letter: the last count wins
-    same_counts(parsed("Z-"), 0, 0, 0, 0, 0, -1);             // no counts at all
-    same_counts(parsed("Z-sp"), 0, 0, 0, 0, 0, -1);           // letters without digits
+    same_counts(parsed("Z-s0p1"), 0, 1, 0, 0, 0, 1);
+    for (const char* text : {"H6.0-", "-s1", "Z-sp", "Z-sp1", "Z-s1p", "Z-s0p0", "H6.0-2s2p1"})
+      rejected(text, false, "Format error");
     require(parsed("a.b_c-s1").name == "a.b_c", "the name is everything before the dash");
     // contraction: primitive>contracted per letter
     s = parsed("Si7.0-s3>2p2>1d1>1", true);
@@ -69,7 +70,9 @@ int main() {
     rejected("Si7.0-S2", false, "Format error");              // letters are lower case
     rejected("Si7.0-s1>2", true, "contracted orbitals are larger");
     rejected("Si7.0-s2p1", true, "contracted orbitals are larger");   // contraction without '>' gives zero primitives
-    require(parsed("Si7.0-s2>", true).primitive[0] == 2 && parsed("Si7.0-s2>", true).contracted[0] == 0, "'>' without a contracted count");
+    for (const char* text : {"Si7.0-s2>", "Si7.0-s2>p2>1", "Si7.0-s2>0"})
+      rejected(text, true, "Format error");
+    require(parsed("Si7.0-s2>0p2>1",true).contracted[1] == 1, "nonempty contracted basis");
     require(parse_basis_spec("", false) == std::nullopt, "empty text");
     // C interface
     char name[16], message[200];

@@ -89,7 +89,7 @@ void Jij_cluster(int argc, char *argv[], MPI_Comm comm1)
 
     }
     MPI_Finalize();
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
   /*************************************************************************

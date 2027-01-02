@@ -1083,6 +1083,15 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
 	MPI_Allreduce(&My_SucceedReadingDMfile, &SucceedReadingDMfile,
 		      1, MPI_INT, MPI_PROD, mpi_comm_level1);
 
+        /* For pp the input reader limits the SCF to a single step. A fresh
+           density there produces plausible but unrelated postprocessing.
+           c2n likewise explicitly requests the saved collinear density. */
+        if (!SucceedReadingDMfile && !Scf_RestartToFile) {
+          if (MYID_MPI_COMM_WORLD==Host_ID)
+            fprintf(stderr,"scf.restart pp and c2n require complete, compatible restart files.\n");
+          openmx_fatal_exit();
+        }
+
         if (MYID_MPI_COMM_WORLD==Host_ID && 0<level_stdout){
           if (SucceedReadingDMfile==1){
             printf("<Restart>  Found restart files\n");          fflush(stdout);
@@ -1222,9 +1231,10 @@ double DFT(int MD_iter, int Cnt_Now, OpenMXCoreContext *core, OpenMXTimings *tim
         if (SO_switch==1) Contract_iHNL(iHNL,iCntHNL, local_basis);
       }
 
-      /* switch a restart flag on for proceeding MD steps */
+      /* c2n reads the collinear seed once and never writes NC slabs. Do
+         not demand that the old seed be an NC checkpoint at step two. */
       if (MD_switch!=0 && Scf_RestartFromFile!=-1){
-        Scf_RestartFromFile = 1;
+        Scf_RestartFromFile = Scf_RestartToFile;
         Use_of_Collinear_Restart = 0;
       }
 

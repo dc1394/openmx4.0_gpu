@@ -10,6 +10,7 @@
 #include <complex.h>
 
 #include "read_scfout.h"
+#include "openmx_failure.h"
 #include "Tools_BandCalc.h"
 #include "lapack_prototypes.h"
 #include "f77func.h"
@@ -484,6 +485,10 @@ void lapack_dstevx2(INTEGER N, INTEGER EVmax, double *D, double *E, double *W, d
   WORK = (double*)malloc(sizeof(double)*5*N);
   IWORK = (INTEGER*)malloc(sizeof(INTEGER)*5*N);
   IFAIL = (INTEGER*)malloc(sizeof(INTEGER)*N);
+  if (!Z || !WORK || !IWORK || !IFAIL) {
+    fprintf(stderr,"Could not allocate DSTEVX workspace.\n");
+    openmx_fatal_exit();
+  }
 
   if (ev_flag){
     F77_NAME(dstevx,DSTEVX)( JOBZV, RANGE, &N,  D, E, &VL, &VU, &IL, &IU, &ABSTOL,
@@ -492,6 +497,12 @@ void lapack_dstevx2(INTEGER N, INTEGER EVmax, double *D, double *E, double *W, d
   else{
     F77_NAME(dstevx,DSTEVX)( JOBZN, RANGE, &N,  D, E, &VL, &VU, &IL, &IU, &ABSTOL,
 	&M, W, Z, &LDZ, WORK, IWORK, IFAIL, &INFO );
+  }
+
+  if (INFO!=0 || M!=EVmax) {
+    fprintf(stderr,"DSTEVX failed (INFO=%lld, found %lld of %lld eigenvalues).\n",
+            (long long)INFO,(long long)M,(long long)EVmax);
+    openmx_fatal_exit();
   }
 
   /* store eigenvectors */
@@ -508,16 +519,6 @@ void lapack_dstevx2(INTEGER N, INTEGER EVmax, double *D, double *E, double *W, d
   /* shift ko by 1 */
   for (i=EVmax; i>=1; i--){
     W[i]= W[i-1];
-  }
-
-  if (INFO>0) {
-    /*
-       printf("\n error in dstevx_, info=%d\n\n",INFO);
-     */
-  }
-  if (INFO<0) {
-    printf("info=%d in dstevx_\n",INFO);
-    exit(0);
   }
 
   free(Z);

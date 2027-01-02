@@ -121,35 +121,35 @@ int main(int argc, char *argv[])
   if ( po_c==0 && po_s==0 && po_l==0 ){
     if (argc!=2){
       printf("Invalid argument\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     }  
   }
 
   if (po_c==1 && po_s==0){
     if (argc!=4){
       printf("Invalid argument\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     }  
   }
 
   if (po_c==0 && po_s==1){
     if (argc!=5){
       printf("Invalid argument\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     }  
   }
 
   if (po_c==1 && po_s==1){
     if (argc!=7){
       printf("Invalid argument\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     }  
   }
 
   if (po_l==1){
     if (argc!=3){
       printf("Invalid argument\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     }  
   }
 
@@ -171,16 +171,16 @@ int main(int argc, char *argv[])
 
     if (scale1<0.0){
       printf("1st scale factor is negative.\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     } 
     if (scale2<0.0){
       printf("2nd scale factor is negative.\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     } 
 
     if (scale2<=scale1){
       printf("2nd scale factor should be larger than 1st.\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     } 
   }
 
@@ -325,7 +325,7 @@ void LESP(char *file)
     }
     else{
       printf("Failure: linear dependent\n" ); 
-      exit(0); 
+      exit(EXIT_FAILURE);
     }
 
     printf("\n");    
@@ -372,7 +372,7 @@ void LESP(char *file)
   }
   else{
     printf("Failure of reading LESP file.\n\n");
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
 }
@@ -525,7 +525,7 @@ void calc_esp()
     }
     else{
       printf("Failure: linear dependent\n" ); 
-      exit(0); 
+      exit(EXIT_FAILURE);
     }
 
     printf("\n");    
@@ -582,7 +582,7 @@ void calc_esp()
     }
     else{
       printf("Failure: linear dependent\n" ); 
-      exit(0); 
+      exit(EXIT_FAILURE);
     }
 
     printf("\n");    
@@ -881,7 +881,7 @@ void read_vhart(char *file)
   }
   else{
     printf("Failure of reading vhart file.\n");
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
 }
@@ -947,7 +947,7 @@ void read_vna(char *file)
   }
   else{
     printf("Failure of reading vna file.\n");
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 }
 
@@ -980,7 +980,7 @@ void read_input(char *file)
     input_close();
   }
   else {
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
   /****************************************************

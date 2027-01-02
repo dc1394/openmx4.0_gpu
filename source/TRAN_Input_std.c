@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "Inputtools.h"
+#include "openmx_transport_grid.h"
 #include <mpi.h>
 #include "tran_prototypes.h"
 #include "tran_variables.h"
@@ -63,6 +64,10 @@ int TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
   input_logical("NEGF.Output.for.TranMain",&TRAN_output_TranMain,0);
 
   if ( Solver!=4 ) { return 1; }
+  if (!(Electronic_Temperature>0.0) || !isfinite(1.0/kBvalue/Electronic_Temperature)) {
+    if (myid==Host_ID) fprintf(stderr,"NEGF requires a positive scf.ElectronicTemperature.\n");
+    return 0;
+  }
 
   /**** show transport credit ****/
   TRAN_Credit(comm1);
@@ -236,22 +241,17 @@ int TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
   TRAN_TKspace_grid2 = i_vec[0];
   TRAN_TKspace_grid3 = i_vec[1];
 
-  if (TRAN_TKspace_grid2<=0){
-
-    if (myid==Host_ID){
-      printf("NEGF.tran.Kgrid should be over 1\n");
-    }
-
+  if (TRAN_TKspace_grid2<=0 || TRAN_TKspace_grid3<=0 ||
+      TRAN_TKspace_grid2>INT_MAX/TRAN_TKspace_grid3) {
+    if (myid==Host_ID) fprintf(stderr,"Invalid NEGF.tran.Kgrid.\n");
     return 0;
-  } 
-  if (TRAN_TKspace_grid3<=0){
-
-    if (myid==Host_ID){
-      printf("NEGF.tran.Kgrid should be over 1\n");
-    }
-
-    return 0;
-  } 
+  }
+  if (TRAN_analysis) {
+    OpenMXTransportGrid grid;
+    if (!openmx_read_transmission_grid(&grid,TRAN_eV2Hartree,SpinP_switch==3 ? 10 : 5,0,myid)) return 0;
+    free(grid.kpoint);
+    free(grid.energy);
+  }
 
   /**** source and drain bias voltage ****/
 
@@ -355,6 +355,11 @@ int TRAN_Input_std(const OpenMXChemicalPotentials *chemical,
   Tran_bias_neq_energy_step /= TRAN_eV2Hartree; 
 
   input_double("NEGF.bias.neq.cutoff", &Tran_bias_neq_cutoff, 1.0e-8);  /* dimensionless */
+  if (tran_bias_apply && TRAN_integration==0 &&
+      (!(Tran_bias_neq_cutoff>0) || !(Tran_bias_neq_energy_step>0))) {
+    if (myid==Host_ID) fprintf(stderr,"NEGF.bias.neq.cutoff and NEGF.bias.neq.energy.step must be positive.\n");
+    return 0;
+  }
 
   /********************************************************
      contour integration based on a continued 

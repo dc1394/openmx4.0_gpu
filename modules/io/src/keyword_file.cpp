@@ -1,6 +1,7 @@
 #include "number.hpp"
 #include <openmx/io/keyword_file.hpp>
 
+#include <algorithm>
 #include <cerrno>
 #include <cctype>
 #include <cmath>
@@ -318,6 +319,65 @@ std::optional<std::vector<std::string>> KeywordFile::block(std::string_view name
     lines.push_back(line);
   }
   return std::nullopt;
+}
+
+Lookup KeywordFile::integer_block(std::string_view name, std::span<int> values, std::size_t columns)
+{
+  return numeric_block(name, values, columns, columns != 0);
+}
+
+Lookup KeywordFile::real_block(std::string_view name, std::span<double> values, std::size_t columns)
+{
+  if (!columns) throw std::invalid_argument("empty real row");
+  return numeric_block(name, values, columns, false);
+}
+
+template<class T>
+Lookup KeywordFile::numeric_block(std::string_view name, std::span<T> values, std::size_t columns, bool numbered)
+{
+  if (columns && values.size()%columns) throw std::invalid_argument("incomplete numeric row");
+  if (!find("<" + std::string(name))) return Lookup::missing;
+  const std::string closing = std::string(name) + ">";
+  std::vector<T> pending;
+  std::string line;
+  auto invalid = [&]() {
+    const auto row = columns ? pending.size()/columns : pending.size();
+    fail("Invalid " + std::string(name) + " at entry " + std::to_string(row+1) + ".\n");
+    return Lookup::invalid;
+  };
+  while (read_line(stream_, line)) {
+    std::string_view rest(line);
+    if (matches(scan_token(rest), closing)) {
+      if (pending.size() != values.size()) return invalid();
+      std::copy(pending.begin(), pending.end(), values.begin());
+      return Lookup::found;
+    }
+    // fscanf("%d") accepts a numeric prefix and can wrap a large integer
+    // into a valid index. Parse complete tokens within the current row.
+    auto next = [&]() {
+      const auto token = scan_token(rest);
+      if (token.empty() || token.starts_with('#')) return std::string_view{};
+      rest.remove_prefix(static_cast<std::size_t>(token.data() - rest.data()) + token.size());
+      return token;
+    };
+    auto token = next();
+    if (token.empty()) continue;
+    if (numbered) {
+      int index;
+      if (!detail::decimal(token, index) || index < 1 ||
+          static_cast<std::size_t>(index) != pending.size()/columns + 1) return invalid();
+      token = next();
+    }
+    const auto start = pending.size();
+    while (!token.empty()) {
+      T x;
+      if (pending.size() >= values.size() || !detail::decimal(token, x)) return invalid();
+      pending.push_back(x);
+      token = next();
+    }
+    if (columns && pending.size()-start != columns) return invalid();
+  }
+  return invalid();
 }
 
 KeywordFiles::KeywordFiles(int capacity, std::FILE* diagnostics)

@@ -28,6 +28,11 @@ typedef struct {
 int openmx_io_read_atom_definitions(OpenMXKeywordFiles* files, int count, int noncollinear,
                                     OpenMXAtomDefinition* atoms, char* message, size_t message_capacity);
 
+/* Same format for named blocks such as LeftLeadAtoms.SpeciesAndCoordinates.
+   Pass the name without the surrounding angle brackets. */
+int openmx_io_read_atom_block(OpenMXKeywordFiles* files, const char* name, int count, int noncollinear,
+                              OpenMXAtomDefinition* atoms, char* message, size_t message_capacity);
+
 #ifdef __cplusplus
 }
 #endif

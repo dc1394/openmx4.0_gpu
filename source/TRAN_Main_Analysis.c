@@ -21,9 +21,11 @@
 #include <time.h>
 #include <string.h>
 #include "Inputtools.h"
+#include "openmx_transport_grid.h"
 #include "mpi.h"
 #include "openmx_comm_worlds.h"
 #include "tran_prototypes.h"
+#include "openmx_transport_archive.h"
 
 #define eV2Hartree    27.2113845                
 #define kB            0.00008617251324000000   /* eV/K  */          
@@ -47,21 +49,15 @@ static int periodic_flag;
 
 /* the center region */
 
-static double ChemP;
 static double *****OLP;
 static double *****H;
 static double *****H0;
 static int atomnum;
-static int SpeciesNum;
 static int *WhatSpecies;
-static int *Spe_Total_CNO;
 static int *FNAN;
 static int **natn;
 static int **ncn;
 static int **atv_ijk;
-static int Max_FSNAN;
-static double ScaleSize;
-static int TCpyCell;
 static int *TRAN_region;
 static int *TRAN_Original_Id;
 
@@ -78,9 +74,6 @@ static int *FNAN_e[2];
 static int **natn_e[2];
 static int **ncn_e[2];
 static int **atv_ijk_e[2];
-static int Max_FSNAN_e[2];
-static double ScaleSize_e[2];
-static int TCpyCell_e[2];
 
 /* k-dependent matrices */
 
@@ -103,17 +96,12 @@ static int tran_surfgreen_iteration_max;
 static double tran_surfgreen_eps;
 
 static int Tran_current_num_step;
-static double Tran_current_energy_step,Tran_current_cutoff;
+static double Tran_current_energy_step;
 static double Tran_current_lower_bound,Tran_current_im_energy;
 
-static int SCF_tran_bias_apply;
 static int tran_transmission_on;
 static double tran_transmission_energyrange[3];
 static int tran_transmission_energydiv;
-static int tran_interpolate;
-static char interpolate_filename1[YOUSO10];
-static char interpolate_filename2[YOUSO10];
-static double interpolate_c1,interpolate_c2;
 static int TRAN_TKspace_grid2,TRAN_TKspace_grid3;
 static double ***current;
 static int Order_Lead_Side[2];
@@ -121,9 +109,8 @@ static int Order_Lead_Side[2];
 static int tran_bias_apply;
 static double tran_biasvoltage_e[2];
 
-static char filepath[100];
-static char filename[100];
-static char tranbfilename[100];
+static char filepath[YOUSO10];
+static char filename[YOUSO10];
 
 /* S MitsuakiKAWAMURA */
 
@@ -134,7 +121,7 @@ static int TRAN_OffDiagonalCurrent;
 static int TRAN_Channel_Num;
 static int TRAN_Channel_Nkpoint;
 static int TRAN_Channel_Nenergy;
-static double **TRAN_Channel_kpoint;
+static double *TRAN_Channel_kpoint;
 static double *TRAN_Channel_energy;
 
 /* Current Density */
@@ -143,7 +130,6 @@ static double ****JLocSym, ***JLocASym, ***RhoNL, ****Jmat;
 
 #define BUFSIZE 200
 /* E MitsuakiKAWAMURA */
-static void MTRAN_Read_Tran_HS(MPI_Comm comm1, char *filepath, char *filename, char *ext );
 
 static void MTRAN_Transmission(
                         MPI_Comm comm1,
@@ -339,12 +325,6 @@ static void MTRAN_Input(
 		 );
 
 
-static void MTRAN_Input_Sys(
-                     int argc,char *file, char *filepath, char *filename,
-                     int *tran_interpolate, 
-                     char *interpolate_filename1,
-                     char *interpolate_filename2,
-                     char *tranbfilename);
 
 static void MTRAN_Set_MP(
         int job, 
@@ -426,7 +406,7 @@ void TRAN_Main_Analysis(const OpenMXAtomicViews *atomic,  MPI_Comm comm1,
   int myworld1, myworld2, parallel_mode, num_kloop0;
   int myid0,numprocs0,myid1,myid2,numprocs1,numprocs2;
   /* E MitsuakiKAWAMURA */
-  int ID, myid_tmp, numprocs_tmp, T_knum;
+  int ID, myid_tmp, numprocs_tmp, T_knum=0;
   int **op_flag,*T_op_flag,*T_k_ID;
   double *T_KGrids2,*T_KGrids3;
   int *T_IGrids2,*T_IGrids3;
@@ -443,7 +423,8 @@ void TRAN_Main_Analysis(const OpenMXAtomicViews *atomic,  MPI_Comm comm1,
   /* E MitsuakiKAWAMURA */
   double k2, k3, tmp;
   MPI_Comm comm_tmp;
-  char fnameout[100];
+  char fnameout[YOUSO10];
+  OpenMXTranb archive;
 
   MPI_Comm_size(comm1,&numprocs0);
   MPI_Comm_rank(comm1,&myid0);
@@ -472,13 +453,39 @@ void TRAN_Main_Analysis(const OpenMXAtomicViews *atomic,  MPI_Comm comm1,
                    read system
   **********************************************/
 
-  MTRAN_Input_Sys(argc,argv[1],filepath,filename,&tran_interpolate,interpolate_filename1,interpolate_filename2,tranbfilename);
+  openmx_tranb_from_input(&archive,argv[1],filepath,filename,0,myid0==Host_ID,eV2Hartree);
 
-  /**********************************************
-                 read tranb file
-  **********************************************/
-
-  MTRAN_Read_Tran_HS(comm1, filepath, tranbfilename, "tranb" );
+  /* The analysis borrows these views until openmx_tranb_release. */
+  SpinP_switch=archive.spin;
+  TRAN_region=archive.region;
+  TRAN_Original_Id=archive.original;
+  periodic_flag=TRAN_region[1]==6;
+  const OpenMXTranbRegion *center=&archive.part[0];
+  NUM_c=center->dimension;
+  atomnum=center->atoms;
+  WhatSpecies=center->type;
+  FNAN=center->neighbors;
+  natn=center->atom;
+  ncn=center->cell;
+  atv_ijk=center->translation;
+  OLP=center->overlap;
+  H=center->hamiltonian;
+  H0=center->kinetic;
+  for (int side=0; side<2; ++side) {
+    const OpenMXTranbRegion *lead=&archive.part[side+1];
+    ChemP_e[side]=archive.mu[side+1];
+    NUM_e[side]=lead->dimension;
+    atomnum_e[side]=lead->atoms;
+    SpeciesNum_e[side]=lead->species;
+    WhatSpecies_e[side]=lead->type;
+    Spe_Total_CNO_e[side]=lead->orbitals;
+    FNAN_e[side]=lead->neighbors;
+    natn_e[side]=lead->atom;
+    ncn_e[side]=lead->cell;
+    atv_ijk_e[side]=lead->translation;
+    OLP_e[side]=lead->overlap;
+    H_e[side]=lead->hamiltonian;
+  }
 
   /**********************************************
                  read input file
@@ -974,7 +981,7 @@ void TRAN_Main_Analysis(const OpenMXAtomicViews *atomic,  MPI_Comm comm1,
     Compute & Output Current density
   *********************************************/
 
-  if (TRAN_CurrentDensity == 1){
+  if (tran_transmission_on && TRAN_CurrentDensity == 1){
 
     if (myid0 == Host_ID) printf("\nCurrentdensity:  file\n\n"); fflush(stdout);
 
@@ -1025,36 +1032,38 @@ void TRAN_Main_Analysis(const OpenMXAtomicViews *atomic,  MPI_Comm comm1,
 
   } /*if (TRAN_CurrentDensity == 1)*/
 
-  for (k = 0; k < SpinP_switch + 1; k++){
-    for (iside = 0; iside < 3; iside++){
+  if (tran_transmission_on) {
+    for (k = 0; k < SpinP_switch + 1; k++){
+      for (iside = 0; iside < 3; iside++){
+        for (i = 0; i < NUM_c; i++){
+          free(JLocSym[k][iside][i]);
+        } /* for (i = 0; i < NUM_c; i++) */
+        free(JLocSym[k][iside]);
+      } /* for (iside = 0; iside < 3; iside++) */
+      free(JLocSym[k]);
+
+      for (iside = 0; iside < 2; iside++){
+        for (i = 0; i < NUM_c; i++){
+          free(Jmat[k][iside][i]);
+        } /* for (i = 0; i < NUM_c; i++) */
+        free(Jmat[k][iside]);
+      } /* for (iside = 0; iside < 2; iside++) */
+      free(Jmat[k]);
+
       for (i = 0; i < NUM_c; i++){
-        free(JLocSym[k][iside][i]);
+        free(JLocASym[k][i]);
+        free(RhoNL[k][i]);
       } /* for (i = 0; i < NUM_c; i++) */
-      free(JLocSym[k][iside]);
-    } /* for (iside = 0; iside < 3; iside++) */
-    free(JLocSym[k]);
+      free(JLocASym[k]);
+      free(RhoNL[k]);
 
-    for (iside = 0; iside < 2; iside++){
-      for (i = 0; i < NUM_c; i++){
-        free(Jmat[k][iside][i]);
-      } /* for (i = 0; i < NUM_c; i++) */
-      free(Jmat[k][iside]);
-    } /* for (iside = 0; iside < 2; iside++) */
-    free(Jmat[k]);
+    } /* for (k = 0; k < SpinP_switch + 1; k++) */
 
-    for (i = 0; i < NUM_c; i++){
-      free(JLocASym[k][i]);
-      free(RhoNL[k][i]);
-    } /* for (i = 0; i < NUM_c; i++) */
-    free(JLocASym[k]);
-    free(RhoNL[k]);
-
-  } /* for (k = 0; k < SpinP_switch + 1; k++) */
-
-  free(JLocSym);
-  free(Jmat);
-  free(JLocASym);
-  free(RhoNL);
+    free(JLocSym);
+    free(Jmat);
+    free(JLocASym);
+    free(RhoNL);
+  }
 
   /*E MitsuakiKAWAMURA2*/
 
@@ -1063,7 +1072,7 @@ void TRAN_Main_Analysis(const OpenMXAtomicViews *atomic,  MPI_Comm comm1,
             Start EigenChannel Analysis
   *********************************************/
 
-  if (TRAN_Channel_Nenergy * TRAN_Channel_Nkpoint <= 0) TRAN_Channel = 0;
+  if (TRAN_Channel_Nenergy<=0 || TRAN_Channel_Nkpoint<=0) TRAN_Channel = 0;
 
   if (TRAN_Channel == 1){
 
@@ -1105,29 +1114,10 @@ void TRAN_Main_Analysis(const OpenMXAtomicViews *atomic,  MPI_Comm comm1,
 
     /* Set k parallelization mode*/
 
-    free(T_k_ID);
-    T_k_ID = (int*)malloc(sizeof(int)*TRAN_Channel_Nkpoint);
-
     if (numprocs0<TRAN_Channel_Nkpoint){
 
       /* set parallel_mode */
       parallel_mode = 0;
-
-      /* allocation of kloop to ID */
-
-      for (ID = 0; ID<numprocs0; ID++){
-
-        tmp = (double)TRAN_Channel_Nkpoint / (double)numprocs0;
-        S_knum = (int)((double)ID*(tmp + 1.0e-12));
-        E_knum = (int)((double)(ID + 1)*(tmp + 1.0e-12)) - 1;
-        if (ID == (numprocs0 - 1)) E_knum = TRAN_Channel_Nkpoint - 1;
-        if (E_knum<0)          E_knum = 0;
-
-        for (k = S_knum; k <= E_knum; k++){
-          /* ID in the first level world */
-          T_k_ID[k] = ID;
-        }
-      }
 
       /* find own informations */
 
@@ -1162,21 +1152,14 @@ void TRAN_Main_Analysis(const OpenMXAtomicViews *atomic,  MPI_Comm comm1,
 
       S_knum = myworld2;
 
-      /* allocate k-points into processors */
-
-      for (k = 0; k<TRAN_Channel_Nkpoint; k++){
-        /* ID in the first level world */
-        T_k_ID[k] = Comm_World_StartID2[k];
-      }
-
     } /* else if (numprocs0>=TRAN_Channel_Nkpoint) */
 
     for (kloop0 = 0; kloop0 < num_kloop0; kloop0++){
 
       kloop = kloop0 + S_knum;
 
-      k2 = TRAN_Channel_kpoint[kloop][0];
-      k3 = TRAN_Channel_kpoint[kloop][1];
+      k2 = TRAN_Channel_kpoint[2*(size_t)kloop];
+      k3 = TRAN_Channel_kpoint[2*(size_t)kloop+1];
 
       if (parallel_mode){
         comm_tmp = MPI_CommWD2[myworld2];
@@ -1253,7 +1236,7 @@ void TRAN_Main_Analysis(const OpenMXAtomicViews *atomic,  MPI_Comm comm1,
         TRAN_Channel_energy,
         TRAN_Channel_Num,
         kloop,
-        TRAN_Channel_kpoint[kloop],
+        TRAN_Channel_kpoint+2*(size_t)kloop,
         EChannel[kloop],
         eigentrans[kloop],
         eigentrans_sum[kloop]
@@ -1305,7 +1288,7 @@ void TRAN_Main_Analysis(const OpenMXAtomicViews *atomic,  MPI_Comm comm1,
               k,
               i,
               NUM_c,
-              TRAN_Channel_kpoint[kloop],
+              TRAN_Channel_kpoint+2*(size_t)kloop,
               EChannel[kloop][iw][k][i],
               MP,
               eigentrans[kloop][iw][k][i],
@@ -1391,857 +1374,8 @@ void TRAN_Main_Analysis(const OpenMXAtomicViews *atomic,  MPI_Comm comm1,
   }
 
   MTRAN_Free_All();
-
-  /* MPI_Finalize() and exit(0) should not be done here
-     Mistuaki Kawamura
-
-  MPI_Finalize();
-  exit(0);
-  */
-
-  /*
-  if (TRAN_SCF_skip==1 && TRAN_analysis==1){
-    MPI_Finalize();
-    exit(0);
-  }
-  */
-
-
+  openmx_tranb_release(&archive);
 }
-
-
-
-
-
-
-void MTRAN_Read_Tran_HS(MPI_Comm comm1, char *filepath, char *filename, char *ext ) 
-{
-  FILE *fp;
-  int iv[20];
-  double v[20];
-  double vtmp[50];
-  int i,j,k,id;
-  int Gc_AN,Cwan,tno0,tno1;
-  int h_AN,Gh_AN,Hwan;
-  int iside,spin;
-  int size1;
-  int *ia_vec;
-  char fname[300];
-  int inconsistency;
-  int numprocs0,myid0;
-
-  MPI_Comm_size(comm1,&numprocs0);
-  MPI_Comm_rank(comm1,&myid0);
-
-  if (tran_interpolate==0){
-    sprintf(fname,"%s%s.%s",filepath,filename,ext);
-  }
-  else if (tran_interpolate==1){
-    sprintf(fname,"%s%s",filepath,interpolate_filename1);
-  }
-
-  /**********************************************
-       read the first Hamiltonian regardless
-         of performing the interpolation 
-  **********************************************/
-
-  if (  (fp=fopen(fname,"r"))==NULL ) {
-    printf("cannot open %s\n",fname);
-    printf("in MTRAN_Read_Tran_HS\n");
-    openmx_fatal_exit();
-  }
-
-  /* SpinP_switch, NUM_c, and NUM_e */
-
-  i=0;
-  fread(iv, sizeof(int),4,fp);
-  SpinP_switch = iv[i++];
-  NUM_c    = iv[i++];
-  NUM_e[0] = iv[i++];
-  NUM_e[1] = iv[i++];
-
-  if (PrintLevel){
-    printf("spin=%d NUM_c=%d NUM_e=%d %d\n", SpinP_switch, NUM_c, NUM_e[0], NUM_e[1]);
-  }
-
-  /* chemical potential */
-
-  i=0;
-  fread(v,sizeof(double),3,fp);
-  ChemP     = v[i++]; 
-  ChemP_e[0]= v[i++];
-  ChemP_e[1]= v[i++];
-
-  if (myid0==0 && tran_interpolate==0){
-    printf("\n");fflush(stdout);
-    printf("Chemical potentials used in the SCF calculation\n");  fflush(stdout);
-    printf("  Left lead:  %15.12f (eV)\n",ChemP_e[0]*eV2Hartree);fflush(stdout);
-    printf("  Right lead: %15.12f (eV)\n",ChemP_e[1]*eV2Hartree);fflush(stdout);
-  }
-
-  /* SCF_tran_bias_apply */
-
-  fread(iv, sizeof(int),1,fp);
-  SCF_tran_bias_apply = iv[0];
-
-  /* the number of atoms */
-
-  i=0;
-  fread(iv, sizeof(int),3,fp);
-  atomnum      = iv[i++];
-  atomnum_e[0] = iv[i++];
-  atomnum_e[1] = iv[i++];
-
-  if (PrintLevel){
-    printf("atomnum=%d atomnum_e=%d %d\n", atomnum, atomnum_e[0], atomnum_e[1]);
-  }
-
-  /* the number of species */
-
-  i=0;
-  fread(iv, sizeof(int),3,fp);
-  SpeciesNum      = iv[i++];
-  SpeciesNum_e[0] = iv[i++];
-  SpeciesNum_e[1] = iv[i++];
-
-  if (PrintLevel){
-    printf("SpeciesNum=%d SpeciesNum_e=%d %d\n",SpeciesNum, SpeciesNum_e[0], SpeciesNum_e[1]);
-  }
-
-  /* TCpyCell */
-
-  i=0;
-  fread(iv, sizeof(int),3,fp);
-  TCpyCell      = iv[i++];
-  TCpyCell_e[0] = iv[i++];
-  TCpyCell_e[1] = iv[i++];
-
-  if (PrintLevel){
-    printf("TCpyCell=%d TCpyCell_e=%d %d\n",TCpyCell, TCpyCell_e[0], TCpyCell_e[1]);
-  }
-
-  /* TRAN_region */
-
-  TRAN_region = (int*)malloc(sizeof(int)*(atomnum+1));
-  fread(TRAN_region,sizeof(int),atomnum+1,fp);
-
-  if (TRAN_region[1]==6) periodic_flag = 1;
-  else                   periodic_flag = 0; 
-
-  /* TRAN_Original_Id */
-
-  TRAN_Original_Id = (int*)malloc(sizeof(int)*(atomnum+1));
-  fread(TRAN_Original_Id,sizeof(int),atomnum+1,fp);
-
-  /**********************************************
-       informations of the central region
-  **********************************************/
-
-  WhatSpecies = (int*)malloc(sizeof(int)*(atomnum+1));
-  fread(WhatSpecies,   sizeof(int), atomnum+1,  fp);
-
-  if (PrintLevel){
-    for (i=0; i<=atomnum; i++) {
-      printf("i=%2d WhatSpecies=%2d\n",i,WhatSpecies[i]);
-    }
-  }
-
-  Spe_Total_CNO = (int*)malloc(sizeof(int)*(SpeciesNum));
-  fread(Spe_Total_CNO, sizeof(int), SpeciesNum, fp);
-
-  FNAN = (int*)malloc(sizeof(int)*(atomnum+1));
-  fread(FNAN,sizeof(int), atomnum+1,fp);
-
-  if (PrintLevel){
-    for (i=0; i<=atomnum; i++) {
-      printf("i=%2d FNAN=%2d\n",i,FNAN[i]);
-    }   
-  }
-  
-  fread(&Max_FSNAN,sizeof(int),1,fp);
-  fread(&ScaleSize,sizeof(double),1,fp);
-
-  if (PrintLevel){
-    printf("Max_FSNAN=%2d ScaleSize=%10.5f\n",Max_FSNAN,ScaleSize);
-  }
-
-  size1=(int)(Max_FSNAN*ScaleSize) + 1;
-
-  natn = (int**)malloc(sizeof(int*)*(atomnum+1));
-  for (i=0; i<=(atomnum); i++) {
-    natn[i] = (int*)malloc(sizeof(int)*size1);
-  }
-  for (i=0; i<=(atomnum); i++) {
-    fread(natn[i],sizeof(int),size1,fp);
-  }
-
-  if (PrintLevel){
-    for (i=0; i<=(atomnum); i++) {
-      for (j=0; j<size1; j++) {
-	printf("i=%3d j=%3d  natn=%2d\n",i,j,natn[i][j]);   
-      }
-    }
-  }
-
-  ncn = (int**)malloc(sizeof(int*)*(atomnum+1));
-  for (i=0; i<=(atomnum); i++) {
-    ncn[i] = (int*)malloc(sizeof(int)*size1);
-  }
-  for (i=0; i<=(atomnum); i++) {
-    fread(ncn[i],sizeof(int),size1,fp);
-  }
-
-  if (PrintLevel){
-    for (i=0; i<=(atomnum); i++) {
-      for (j=0; j<size1; j++) {
-	printf("i=%3d j=%3d  ncn=%2d\n",i,j,natn[i][j]);   
-      }
-    }
-  }
-
-  size1=(TCpyCell+1)*4;
-  ia_vec=(int*)malloc(sizeof(int)*size1);
-  fread(ia_vec,sizeof(int),size1,fp);
-
-  atv_ijk = (int**)malloc(sizeof(int*)*(TCpyCell+1));
-  for (i=0; i<(TCpyCell+1); i++) {
-    atv_ijk[i] = (int*)malloc(sizeof(int)*4);
-  }
-
-  id=0;
-  for (i=0; i<(TCpyCell+1); i++) {
-    for (j=0; j<=3; j++) {
-      atv_ijk[i][j] = ia_vec[id++];
-    }
-
-    if (PrintLevel){
-      printf("atv_ijk %3d   %2d %2d %2d\n",i,atv_ijk[i][1],atv_ijk[i][2],atv_ijk[i][3]);
-    }
-
-  }
-  free(ia_vec);
-
-  /* OLP */
-
-  OLP = (double*****)malloc(sizeof(double****)*4);
-  for (k=0; k<4; k++) {
-
-    OLP[k] = (double****)malloc(sizeof(double***)*(atomnum+1));
-
-    FNAN[0] = 0;
-    for (Gc_AN=0; Gc_AN<=(atomnum); Gc_AN++){
-
-      if (Gc_AN==0){
-	tno0 = 1;
-      }
-      else{
-	Cwan = WhatSpecies[Gc_AN];
-	tno0 = Spe_Total_CNO[Cwan];
-      }
-
-      OLP[k][Gc_AN] = (double***)malloc(sizeof(double**)*(FNAN[Gc_AN]+1));
-
-      for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-
-	if (Gc_AN==0){
-	  tno1 = 1;
-	}
-	else {
-	  Gh_AN = natn[Gc_AN][h_AN];
-	  Hwan = WhatSpecies[Gh_AN];
-	  tno1 = Spe_Total_CNO[Hwan];
-	}
-
-	OLP[k][Gc_AN][h_AN] = (double**)malloc(sizeof(double*)*tno0);
-
-	for (i=0; i<tno0; i++){
-	  OLP[k][Gc_AN][h_AN][i] = (double*)malloc(sizeof(double)*tno1);
-
-	  if (Gc_AN!=0){
-	    fread(OLP[k][Gc_AN][h_AN][i],sizeof(double), tno1, fp); 
-
-	    /*
-	      for (j=0; j<tno1; j++){
-	      printf("k=%2d Gc_AN=%2d h_AN=%2d i=%2d j=%2d OLP=%15.12f\n",
-	      k,Gc_AN,h_AN,i,j,OLP[k][Gc_AN][h_AN][i][j]);
-	      }        
-	    */
-
-	  }
-	}
-      }
-    }
-  }
-
-  /* H */
-
-  H = (double*****)malloc(sizeof(double****)*(SpinP_switch+1));
-  for (k=0; k<(SpinP_switch+1); k++) {
-
-    H[k] = (double****)malloc(sizeof(double***)*(atomnum+1));
-
-    FNAN[0] = 0;
-    for (Gc_AN=0; Gc_AN<=atomnum; Gc_AN++){
-
-      if (Gc_AN==0){
-	tno0 = 1;
-      }
-      else{
-	Cwan = WhatSpecies[Gc_AN];
-	tno0 = Spe_Total_CNO[Cwan];
-      }
-
-      H[k][Gc_AN] = (double***)malloc(sizeof(double**)*(FNAN[Gc_AN]+1));
-
-      for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-
-	if (Gc_AN==0){
-	  tno1 = 1;
-	}
-	else {
-	  Gh_AN = natn[Gc_AN][h_AN];
-	  Hwan = WhatSpecies[Gh_AN];
-	  tno1 = Spe_Total_CNO[Hwan];
-	}
-
-	H[k][Gc_AN][h_AN] = (double**)malloc(sizeof(double*)*tno0);
-
-	for (i=0; i<tno0; i++){
-	  H[k][Gc_AN][h_AN][i] = (double*)malloc(sizeof(double)*tno1);
-	  if (Gc_AN!=0){
-	    fread(H[k][Gc_AN][h_AN][i],sizeof(double),tno1,fp); 
-	  }
-	}
-      }
-    }
-  }
-
-  /* H0 (matrix elements for kinetic energy) */
-
-  H0 = (double*****)malloc(sizeof(double****)*4);
-  for (k=0; k<4; k++) {
-
-    H0[k] = (double****)malloc(sizeof(double***)*(atomnum+1));
-
-    FNAN[0] = 0;
-    for (Gc_AN=0; Gc_AN<=(atomnum); Gc_AN++){
-
-      if (Gc_AN==0){
-	tno0 = 1;
-      }
-      else{
-	Cwan = WhatSpecies[Gc_AN];
-	tno0 = Spe_Total_CNO[Cwan];
-      }
-
-      H0[k][Gc_AN] = (double***)malloc(sizeof(double**)*(FNAN[Gc_AN]+1));
-
-      for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-
-	if (Gc_AN==0){
-	  tno1 = 1;
-	}
-	else {
-	  Gh_AN = natn[Gc_AN][h_AN];
-	  Hwan = WhatSpecies[Gh_AN];
-	  tno1 = Spe_Total_CNO[Hwan];
-	}
-
-	H0[k][Gc_AN][h_AN] = (double**)malloc(sizeof(double*)*tno0);
-
-	for (i=0; i<tno0; i++){
-	  H0[k][Gc_AN][h_AN][i] = (double*)malloc(sizeof(double)*tno1);
-
-	  if (Gc_AN!=0){
-	    fread(H0[k][Gc_AN][h_AN][i],sizeof(double), tno1, fp); 
-
-            /*
-	    for (j=0; j<tno1; j++){
-	      printf("k=%2d Gc_AN=%2d h_AN=%2d i=%2d j=%2d H0=%15.12f\n",
-		     k,Gc_AN,h_AN,i,j,H0[k][Gc_AN][h_AN][i][j]);
-	    }        
-	    */
-
-	  }
-	}
-      }
-    }
-  }
-
-  /**********************************************
-              informations of leads
-  **********************************************/
-
-  for (iside=0; iside<=1; iside++) {
-
-    WhatSpecies_e[iside] = (int*)malloc(sizeof(int)*(atomnum_e[iside]+1));
-    fread(WhatSpecies_e[iside],   sizeof(int), atomnum_e[iside]+1,  fp);
-
-    if (PrintLevel){
-      for (i=0; i<=atomnum_e[iside]; i++) {
-	printf("iside=%2d i=%2d WhatSpecies_e=%2d\n",iside,i,WhatSpecies_e[iside][i]);
-      }
-    }
-
-    Spe_Total_CNO_e[iside] = (int*)malloc(sizeof(int)*SpeciesNum_e[iside]);
-    fread(Spe_Total_CNO_e[iside], sizeof(int), SpeciesNum_e[iside], fp);
-
-    FNAN_e[iside] = (int*)malloc(sizeof(int)*(atomnum_e[iside]+1));
-    fread(FNAN_e[iside],          sizeof(int), atomnum_e[iside]+1,  fp);
-
-    fread(&Max_FSNAN_e[iside],    sizeof(int), 1,                   fp);
-    fread(&ScaleSize_e[iside],    sizeof(double),1,                 fp);
-
-    size1=(int)(Max_FSNAN_e[iside]*ScaleSize_e[iside]) + 1;
-
-    natn_e[iside] = (int**)malloc(sizeof(int*)*(atomnum_e[iside]+1));
-    for (i=0; i<=atomnum_e[iside]; i++) {
-      natn_e[iside][i] = (int*)malloc(sizeof(int)*size1);
-    }
-    for (i=0; i<=atomnum_e[iside]; i++) {
-      fread(natn_e[iside][i],sizeof(int),size1,fp);
-    }
-
-    ncn_e[iside] = (int**)malloc(sizeof(int*)*(atomnum_e[iside]+1));
-    for (i=0; i<=atomnum_e[iside]; i++) {
-      ncn_e[iside][i] = (int*)malloc(sizeof(int)*size1);
-    }
-    for (i=0; i<=atomnum_e[iside]; i++) {
-      fread(ncn_e[iside][i],sizeof(int),size1,fp);
-    }
-
-    size1=(TCpyCell_e[iside]+1)*4;
-    ia_vec=(int*)malloc(sizeof(int)*size1);
-    fread(ia_vec,sizeof(int),size1,fp);
-
-    atv_ijk_e[iside] = (int**)malloc(sizeof(int*)*(TCpyCell_e[iside]+1));
-    for (i=0; i<(TCpyCell_e[iside]+1); i++) {
-      atv_ijk_e[iside][i] = (int*)malloc(sizeof(int)*4);
-    }
-
-    id=0;
-    for (i=0; i<(TCpyCell_e[iside]+1); i++) {
-      for (j=0; j<=3; j++) {
-	atv_ijk_e[iside][i][j] = ia_vec[id++];
-      }
-    }
-    free(ia_vec);
-
-    /* overlap matrix */
-
-    OLP_e[iside] = (double*****)malloc(sizeof(double****)*4);
-    for (k=0; k<4; k++) {
-
-      OLP_e[iside][k] = (double****)malloc(sizeof(double***)*(atomnum_e[iside]+1));
-
-      FNAN_e[iside][0] = 0;
-      for (Gc_AN=0; Gc_AN<=atomnum_e[iside]; Gc_AN++){
-
-	if (Gc_AN==0){
-	  tno0 = 1;
-	}
-	else{
-	  Cwan = WhatSpecies_e[iside][Gc_AN];
-	  Cwan = WhatSpecies_e[iside][Gc_AN];
-	  tno0 = Spe_Total_CNO_e[iside][Cwan];
-	}
-
-	OLP_e[iside][k][Gc_AN] = (double***)malloc(sizeof(double**)*(FNAN_e[iside][Gc_AN]+1));
-
-	for (h_AN=0; h_AN<=FNAN_e[iside][Gc_AN]; h_AN++){
-
-	  if (Gc_AN==0){
-	    tno1 = 1;
-	  }
-	  else{
-	    Gh_AN = natn_e[iside][Gc_AN][h_AN];
-	    Hwan = WhatSpecies_e[iside][Gh_AN];
-	    tno1 = Spe_Total_CNO_e[iside][Hwan];
-	  }
-
-	  OLP_e[iside][k][Gc_AN][h_AN] = (double**)malloc(sizeof(double*)*tno0);
-
-	  for (i=0; i<tno0; i++){
-	    OLP_e[iside][k][Gc_AN][h_AN][i] = (double*)malloc(sizeof(double)*tno1);
-	    if (Gc_AN!=0){
-	      fread(OLP_e[iside][k][Gc_AN][h_AN][i],sizeof(double),tno1,fp); 
-	    }
-	  }
-	}
-      }
-    }
-
-    /* Hamiltonian matrix */
-
-    H_e[iside] = (double*****)malloc(sizeof(double****)*(SpinP_switch+1));
-    for (k=0; k<(SpinP_switch+1); k++) {
-
-      H_e[iside][k] = (double****)malloc(sizeof(double***)*(atomnum_e[iside]+1));
-
-      FNAN_e[iside][0] = 0;
-      for (Gc_AN=0; Gc_AN<=atomnum_e[iside]; Gc_AN++){
-
-	if (Gc_AN==0){
-	  tno0 = 1;
-	}
-	else{
-	  Cwan = WhatSpecies_e[iside][Gc_AN];
-	  tno0 = Spe_Total_CNO_e[iside][Cwan];
-	}
-
-	H_e[iside][k][Gc_AN] = (double***)malloc(sizeof(double**)*(FNAN_e[iside][Gc_AN]+1));
-
-	for (h_AN=0; h_AN<=FNAN_e[iside][Gc_AN]; h_AN++){
-
-	  if (Gc_AN==0){
-	    tno1 = 1;
-	  }
-	  else{ 
-	    Gh_AN = natn_e[iside][Gc_AN][h_AN];
-	    Hwan = WhatSpecies_e[iside][Gh_AN];
-	    tno1 = Spe_Total_CNO_e[iside][Hwan];
-	  }
-
-	  H_e[iside][k][Gc_AN][h_AN] = (double**)malloc(sizeof(double*)*tno0);
-
-	  for (i=0; i<tno0; i++){
-	    H_e[iside][k][Gc_AN][h_AN][i] = (double*)malloc(sizeof(double)*tno1);
-	    if (Gc_AN!=0){
-	      fread(H_e[iside][k][Gc_AN][h_AN][i],sizeof(double),tno1,fp); 
-	    }
-	  }
-	}
-      }
-    }
-
-  }
-
-  /**********************************************
-              close the file pointer
-  **********************************************/
-
-  fclose(fp);
-
-  /************************************************************
-            interpolation of the bias voltage effect
-  ************************************************************/
-
-  if (tran_interpolate==1){
-
-    inconsistency = 0; 
-
-    sprintf(fname,"%s%s",filepath,interpolate_filename2);
-
-    if (  (fp=fopen(fname,"r"))==NULL ) {
-      printf("cannot open %s\n",fname);
-      printf("in MTRAN_Read_Tran_HS\n");
-      openmx_fatal_exit();
-    }
-
-    /* SpinP_switch, NUM_c, and NUM_e */
-
-    i=0;
-    fread(iv, sizeof(int),4,fp);
-
-    if (iv[i++]!=SpinP_switch) inconsistency++; 
-    if (iv[i++]!=NUM_c)        inconsistency++; 
-    if (iv[i++]!=NUM_e[0])     inconsistency++; 
-    if (iv[i++]!=NUM_e[1])     inconsistency++; 
-
-    /* chemical potential */
-
-    i=0;
-    fread(v,sizeof(double),3,fp);
-     
-    if (myid0==0){
-      printf("The interpolation method is used to take account of the bias voltage.\n");
-      printf("  Coefficients for the interpolation %10.6f %10.6f\n\n",interpolate_c1,interpolate_c2);  fflush(stdout);
-
-      printf("               First SCF calc.   Second SCF calc.  Interporated\n");fflush(stdout);
-      printf("  Left lead:  %15.12f   %15.12f   %15.12f (eV)\n",  
-             ChemP_e[0]*eV2Hartree,
-             v[1]*eV2Hartree,
-	     (interpolate_c1*ChemP_e[0] + interpolate_c2*v[1])*eV2Hartree);fflush(stdout);
-
-      printf("  Right lead: %15.12f   %15.12f   %15.12f (eV)\n",
-             ChemP_e[1]*eV2Hartree,
-             v[2]*eV2Hartree,
-             (interpolate_c1*ChemP_e[1] + interpolate_c2*v[2])*eV2Hartree);fflush(stdout);
-
-    }     
-
-    ChemP = interpolate_c1*ChemP + interpolate_c2*v[i++];
-    ChemP_e[0] = interpolate_c1*ChemP_e[0] + interpolate_c2*v[i++];
-    ChemP_e[1] = interpolate_c1*ChemP_e[1] + interpolate_c2*v[i++];
-
-    /* SCF_tran_bias_apply */
-
-    fread(iv, sizeof(int),1,fp);
-    SCF_tran_bias_apply = iv[0];
-
-    /* the number of atoms */
-
-    i=0;
-    fread(iv, sizeof(int),3,fp);
-
-    if (iv[i++]!=atomnum)      inconsistency++; 
-    if (iv[i++]!=atomnum_e[0]) inconsistency++; 
-    if (iv[i++]!=atomnum_e[1]) inconsistency++; 
-
-    /* the number of species */
-
-    i=0;
-    fread(iv, sizeof(int),3,fp);
-
-    if (iv[i++]!=SpeciesNum)        inconsistency++; 
-    if (iv[i++]!=SpeciesNum_e[0])   inconsistency++; 
-    if (iv[i++]!=SpeciesNum_e[1])   inconsistency++; 
-
-    /* TCpyCell */
-
-    i=0;
-    fread(iv, sizeof(int),3,fp);
-
-    if (iv[i++]!=TCpyCell)        inconsistency++; 
-    if (iv[i++]!=TCpyCell_e[0])   inconsistency++; 
-    if (iv[i++]!=TCpyCell_e[1])   inconsistency++; 
-
-    /* TRAN_region */
-
-    TRAN_region = (int*)malloc(sizeof(int)*(atomnum+1));
-    fread(TRAN_region,sizeof(int),atomnum+1,fp);
-
-    /* TRAN_Original_Id */
-
-    TRAN_Original_Id = (int*)malloc(sizeof(int)*(atomnum+1));
-    fread(TRAN_Original_Id,sizeof(int),atomnum+1,fp);
-
-    /**********************************************
-       informations of the central region
-    **********************************************/
-
-    WhatSpecies = (int*)malloc(sizeof(int)*(atomnum+1));
-    fread(WhatSpecies,   sizeof(int), atomnum+1,  fp);
-
-    Spe_Total_CNO = (int*)malloc(sizeof(int)*(SpeciesNum));
-    fread(Spe_Total_CNO, sizeof(int), SpeciesNum, fp);
-
-    FNAN = (int*)malloc(sizeof(int)*(atomnum+1));
-    fread(FNAN,sizeof(int), atomnum+1,fp);
-  
-    fread(&Max_FSNAN,sizeof(int),1,fp);
-    fread(&ScaleSize,sizeof(double),1,fp);
-
-    size1=(int)(Max_FSNAN*ScaleSize) + 1;
-
-    natn = (int**)malloc(sizeof(int*)*(atomnum+1));
-    for (i=0; i<=(atomnum); i++) {
-      natn[i] = (int*)malloc(sizeof(int)*size1);
-    }
-    for (i=0; i<=(atomnum); i++) {
-      fread(natn[i],sizeof(int),size1,fp);
-    }
-
-    ncn = (int**)malloc(sizeof(int*)*(atomnum+1));
-    for (i=0; i<=(atomnum); i++) {
-      ncn[i] = (int*)malloc(sizeof(int)*size1);
-    }
-    for (i=0; i<=(atomnum); i++) {
-      fread(ncn[i],sizeof(int),size1,fp);
-    }
-
-    size1=(TCpyCell+1)*4;
-    ia_vec=(int*)malloc(sizeof(int)*size1);
-    fread(ia_vec,sizeof(int),size1,fp);
-
-    atv_ijk = (int**)malloc(sizeof(int*)*(TCpyCell+1));
-    for (i=0; i<(TCpyCell+1); i++) {
-      atv_ijk[i] = (int*)malloc(sizeof(int)*4);
-    }
-
-    id=0;
-    for (i=0; i<(TCpyCell+1); i++) {
-      for (j=0; j<=3; j++) {
-	atv_ijk[i][j] = ia_vec[id++];
-      }
-    }
-    free(ia_vec);
-
-    /* OLP */
-
-    for (k=0; k<4; k++) {
-
-      for (Gc_AN=1; Gc_AN<=(atomnum); Gc_AN++){
-
-        Cwan = WhatSpecies[Gc_AN];
-	tno0 = Spe_Total_CNO[Cwan];
-
-	for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-
-	  Gh_AN = natn[Gc_AN][h_AN];
-	  Hwan = WhatSpecies[Gh_AN];
-	  tno1 = Spe_Total_CNO[Hwan];
-
-	  for (i=0; i<tno0; i++){
-            fread(OLP[k][Gc_AN][h_AN][i],sizeof(double), tno1, fp); 
-	  }
-	}
-      }
-    }
-
-    /* H */
-
-    for (k=0; k<(SpinP_switch+1); k++) {
-
-      for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
-
-	Cwan = WhatSpecies[Gc_AN];
-	tno0 = Spe_Total_CNO[Cwan];
-
-	for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-
-	  Gh_AN = natn[Gc_AN][h_AN];
-	  Hwan = WhatSpecies[Gh_AN];
-	  tno1 = Spe_Total_CNO[Hwan];
-
-	  for (i=0; i<tno0; i++){
-
-	    fread(&vtmp[0],sizeof(double),tno1,fp); 
-
-            for (j=0; j<tno1; j++){
-              H[k][Gc_AN][h_AN][i][j] = interpolate_c1*H[k][Gc_AN][h_AN][i][j] + interpolate_c2*vtmp[j];
-            }
-	  }
-	}
-      }
-    }
-
-    /**********************************************
-              informations of leads
-    **********************************************/
-
-    for (iside=0; iside<=1; iside++) {
-
-      WhatSpecies_e[iside] = (int*)malloc(sizeof(int)*(atomnum_e[iside]+1));
-      fread(WhatSpecies_e[iside],   sizeof(int), atomnum_e[iside]+1,  fp);
-
-      Spe_Total_CNO_e[iside] = (int*)malloc(sizeof(int)*SpeciesNum_e[iside]);
-      fread(Spe_Total_CNO_e[iside], sizeof(int), SpeciesNum_e[iside], fp);
-
-      FNAN_e[iside] = (int*)malloc(sizeof(int)*(atomnum_e[iside]+1));
-      fread(FNAN_e[iside],          sizeof(int), atomnum_e[iside]+1,  fp);
-
-      fread(&Max_FSNAN_e[iside],    sizeof(int), 1,                   fp);
-      fread(&ScaleSize_e[iside],    sizeof(double),1,                 fp);
-
-      size1=(int)(Max_FSNAN_e[iside]*ScaleSize_e[iside]) + 1;
-
-      natn_e[iside] = (int**)malloc(sizeof(int*)*(atomnum_e[iside]+1));
-      for (i=0; i<=atomnum_e[iside]; i++) {
-	natn_e[iside][i] = (int*)malloc(sizeof(int)*size1);
-      }
-      for (i=0; i<=atomnum_e[iside]; i++) {
-	fread(natn_e[iside][i],sizeof(int),size1,fp);
-      }
-
-      ncn_e[iside] = (int**)malloc(sizeof(int*)*(atomnum_e[iside]+1));
-      for (i=0; i<=atomnum_e[iside]; i++) {
-	ncn_e[iside][i] = (int*)malloc(sizeof(int)*size1);
-      }
-      for (i=0; i<=atomnum_e[iside]; i++) {
-	fread(ncn_e[iside][i],sizeof(int),size1,fp);
-      }
-
-      size1=(TCpyCell_e[iside]+1)*4;
-      ia_vec=(int*)malloc(sizeof(int)*size1);
-      fread(ia_vec,sizeof(int),size1,fp);
-
-      atv_ijk_e[iside] = (int**)malloc(sizeof(int*)*(TCpyCell_e[iside]+1));
-      for (i=0; i<(TCpyCell_e[iside]+1); i++) {
-	atv_ijk_e[iside][i] = (int*)malloc(sizeof(int)*4);
-      }
-
-      id=0;
-      for (i=0; i<(TCpyCell_e[iside]+1); i++) {
-	for (j=0; j<=3; j++) {
-	  atv_ijk_e[iside][i][j] = ia_vec[id++];
-	}
-      }
-      free(ia_vec);
-
-      /* overlap matrix */
-
-      for (k=0; k<4; k++) {
-	for (Gc_AN=1; Gc_AN<=atomnum_e[iside]; Gc_AN++){
-
-	  Cwan = WhatSpecies_e[iside][Gc_AN];
-	  Cwan = WhatSpecies_e[iside][Gc_AN];
-	  tno0 = Spe_Total_CNO_e[iside][Cwan];
-
-	  for (h_AN=0; h_AN<=FNAN_e[iside][Gc_AN]; h_AN++){
-
-	    Gh_AN = natn_e[iside][Gc_AN][h_AN];
-	    Hwan = WhatSpecies_e[iside][Gh_AN];
-	    tno1 = Spe_Total_CNO_e[iside][Hwan];
-
-	    for (i=0; i<tno0; i++){
-	      fread(OLP_e[iside][k][Gc_AN][h_AN][i],sizeof(double),tno1,fp); 
-	    }
-	  }
-	}
-      }
-
-      /* Hamiltonian matrix */
-
-      for (k=0; k<(SpinP_switch+1); k++) {
-
-	for (Gc_AN=1; Gc_AN<=atomnum_e[iside]; Gc_AN++){
-
-	  Cwan = WhatSpecies_e[iside][Gc_AN];
-	  tno0 = Spe_Total_CNO_e[iside][Cwan];
-
-	  for (h_AN=0; h_AN<=FNAN_e[iside][Gc_AN]; h_AN++){
-
-	    Gh_AN = natn_e[iside][Gc_AN][h_AN];
-	    Hwan = WhatSpecies_e[iside][Gh_AN];
-	    tno1 = Spe_Total_CNO_e[iside][Hwan];
-
-	    for (i=0; i<tno0; i++){
-
-	      fread(&vtmp[0],sizeof(double),tno1,fp); 
-
-              for (j=0; j<tno1; j++){
-                H_e[iside][k][Gc_AN][h_AN][i][j] = interpolate_c1*H_e[iside][k][Gc_AN][h_AN][i][j] + interpolate_c2*vtmp[j];
- 	      }
-	    }
-	  }
-	}
-      }
-
-    } /* iside */
-
-
-    if (inconsistency!=0){
-      printf("found some inconsistency in two files %s %s\n",interpolate_filename1,interpolate_filename2);
-      openmx_fatal_exit();
-    }
-
-  } /* if (tran_interpolate==1) */
-
-
-}
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 void MTRAN_Transmission(MPI_Comm comm1,
@@ -2811,7 +1945,7 @@ void MTRAN_Output_Transmission(
 
   } /* iw */
 
-  fclose(fp);
+  if (ferror(fp) || fclose(fp)!=0) openmx_fatal_exit();
 }
 
 
@@ -2923,7 +2057,7 @@ void MTRAN_Output_Current(
 
   fprintf(fp,"\n\n");
 
-  fclose(fp);
+  if (ferror(fp) || fclose(fp)!=0) openmx_fatal_exit();
 }
 
 
@@ -2945,17 +2079,29 @@ void MTRAN_Output_Conductance(
         dcomplex ****tran_transmission
         )
 {
-  int spin,k,i2,i3,iw,iw0,iw1;
-  int po,ii2,ii3,ID;
-  double k2,k3,Av_ChemP;
+  int spin,k,i2,i3,iw0;
+  int ii2,ii3,ID;
+  double k2,k3;
   double ***conductance;
-  double w0,w1=0.0,e0,e1;
-  double wm,wn,cond[2];
+  double wm,cond[2];
   int myid;
   FILE *fp;
 
   MPI_Comm_rank(comm1,&myid);
-  if (myid==Host_ID)  printf("  %s\n",fname);
+  if (!openmx_conductance_interval(tran_transmission_energyrange,tran_transmission_energydiv,
+                                   ChemP_e,&iw0,&wm)) {
+    if (myid==Host_ID) {
+      fprintf(stderr,"Conductance unavailable: mean chemical potential outside NEGF.tran.energyrange.\n");
+      /* Do not leave a numeric result from an earlier run at this path. */
+      fp=fopen(fname,"w");
+      if (!fp || fprintf(fp,"# Conductance unavailable outside the transmission energy range.\n")<0 ||
+          fclose(fp)!=0) openmx_fatal_exit();
+    }
+    return;
+  }
+  const int iw1=iw0+1;
+  const double wn=1.0-wm;
+  if (myid==Host_ID) printf("  %s\n",fname);
 
   /***********************************************
                 allocation of arrays
@@ -2975,35 +2121,6 @@ void MTRAN_Output_Conductance(
   /***********************************************
    find the conductance at each spin and k-point
   ***********************************************/
-
-  Av_ChemP = 0.50*(ChemP_e[0] + ChemP_e[1]);
-
-  po = 0; 
-
-  for (iw=0; iw<tran_transmission_energydiv; iw++){
-
-    /* The zero energy is the chemical potential of the left lead. */
-
-    w0 = w1;
-    w1 = tran_transmission_energyrange[0] + ChemP_e[0] - ChemP_e[0]
-      + 
-      (tran_transmission_energyrange[1]-tran_transmission_energyrange[0])*
-      (double)iw/(tran_transmission_energydiv-1);
-
-    /* find iw0 which is the index near the average chemical potential */
-
-    if (Av_ChemP<(w1+ChemP_e[0]) && po==0){
-
-      po  = 1;
-      iw0 = iw - 1;
-      iw1 = iw;
-      e0  = w0 + ChemP_e[0];
-      e1  = w1 + ChemP_e[0];
-    }         
-  }
-
-  wm = (Av_ChemP - e0)/(e1-e0);
-  wn = (e1 - Av_ChemP)/(e1-e0);
 
   /* calculate the conductance by a linear interpolation */
 
@@ -3109,7 +2226,7 @@ void MTRAN_Output_Conductance(
       }
     }
 
-    fclose(fp);
+    if (ferror(fp) || fclose(fp)!=0) openmx_fatal_exit();
   }
 
   /***********************************************
@@ -3151,20 +2268,10 @@ void MTRAN_Input(MPI_Comm comm1,
 		 dcomplex ****(*tran_transmission)
 		 )
 {
-  int i,i2,i3,k,po;
-  int side0,side1;
-  double r_vec[20];
-  int i_vec[20];
-  int i_vec2[20];
+  int i,i2,i3,myid;
+  int i_vec[20],i_vec2[20];
   char *s_vec[20];
-  double Beta,f0,f1;
-  double x,x0,x1,tmpx0,tmpx1;
-  double Av_ChemP;
-  int myid;
-  /* S MitsuakiKAWAMURA */
-  char buf[BUFSIZE] = "";
-  FILE *fp;
-  /* E MitsuakiKAWAMURA*/
+  OpenMXTransportGrid grid;
 
   MPI_Comm_rank(comm1,&myid);
 
@@ -3181,68 +2288,42 @@ void MTRAN_Input(MPI_Comm comm1,
   /* chage the unit from K to a.u. */
   *E_Temp = *E_Temp/eV2Hartree;
 
-  Beta = 1.0/kB/(*E_Temp);
-
-  input_int(   "NEGF.Surfgreen.iterationmax", tran_surfgreen_iteration_max, 600);
-  input_double("NEGF.Surfgreen.convergeeps", tran_surfgreen_eps, 1.0e-12);
-
-  /****  k-points parallel to the layer, which are used for the transmission calc. ****/
+  input_int("NEGF.Surfgreen.iterationmax",tran_surfgreen_iteration_max,600);
+  input_double("NEGF.Surfgreen.convergeeps",tran_surfgreen_eps,1.0e-12);
 
   i_vec2[0]=1;
   i_vec2[1]=1;
   input_intv("NEGF.scf.Kgrid",2,i_vec,i_vec2);
+  input_intv("NEGF.tran.Kgrid",2,i_vec2,i_vec);
+  *TRAN_TKspace_grid2=i_vec2[0];
+  *TRAN_TKspace_grid3=i_vec2[1];
 
-  i_vec2[0]=i_vec[0]; /* NEGF.scf.Kgrid is used as default value for NEGF.tran.Kgrid. */
-  i_vec2[1]=i_vec[1];
-  input_intv("NEGF.tran.Kgrid",2,i_vec,i_vec2);
-  *TRAN_TKspace_grid2 = i_vec[0];
-  *TRAN_TKspace_grid3 = i_vec[1];
-
-  if (*TRAN_TKspace_grid2<=0){
-    printf("NEGF.tran.Kgrid should be over 1\n");
-    MPI_Finalize();
-    exit(1);
-  } 
-
-  if (*TRAN_TKspace_grid3<=0){
-    printf("NEGF.tran.Kgrid should be over 1\n");
-    MPI_Finalize();
-    exit(1);
-  } 
-
-  input_logical("NEGF.tran.on",tran_transmission_on,1);  /* default=on */
-
-  if (tran_transmission_on) {
-    i=0;
-    r_vec[i++] = -10.0;
-    r_vec[i++] =  10.0;
-    r_vec[i++] = 1.0e-3;
-    input_doublev("NEGF.tran.energyrange",i, tran_transmission_energyrange, r_vec); /* in eV */
-    if (!(tran_transmission_energyrange[2]>0) || !isfinite(tran_transmission_energyrange[2])) {
-      fprintf(stderr,"NEGF.tran.energyrange requires a finite positive imaginary part.\n");
-      MPI_Abort(MPI_COMM_WORLD,EXIT_FAILURE);
-      abort();
-    }
-    /* change the unit from eV to Hartree */
-    tran_transmission_energyrange[0] /= eV2Hartree;
-    tran_transmission_energyrange[1] /= eV2Hartree;
-    tran_transmission_energyrange[2] /= eV2Hartree;
-
-    input_int("NEGF.tran.energydiv",tran_transmission_energydiv,200);
-
+  if (input_errorCount() || !(*E_Temp>0) || *tran_surfgreen_iteration_max<=1 ||
+      !(*tran_surfgreen_eps>0) || i_vec2[0]<=0 || i_vec2[1]<=0 || i_vec2[0]>INT_MAX/i_vec2[1]) {
+    if (myid==0) fprintf(stderr,"Invalid NEGF temperature, surface Green function settings or Kgrid.\n");
+    openmx_fatal_exit();
+  }
+  if (!openmx_read_transmission_grid(&grid,eV2Hartree,5,NUM_c,myid)) openmx_fatal_exit();
+  *tran_transmission_on=grid.enabled;
+  *tran_transmission_energydiv=grid.points;
+  for (i=0; i<3; ++i) tran_transmission_energyrange[i]=grid.range[i];
+  if (*tran_transmission_on) {
     *tran_transmission = (dcomplex****)malloc(sizeof(dcomplex***)*(*TRAN_TKspace_grid2));
+    if (!*tran_transmission) openmx_fatal_exit();
     for (i2=0; i2<(*TRAN_TKspace_grid2); i2++){
       (*tran_transmission)[i2] = (dcomplex***)malloc(sizeof(dcomplex**)*(*TRAN_TKspace_grid3));
+      if (!(*tran_transmission)[i2]) openmx_fatal_exit();
       for (i3=0; i3<(*TRAN_TKspace_grid3); i3++){
 	(*tran_transmission)[i2][i3] = (dcomplex**)malloc(sizeof(dcomplex*)*3);
+	if (!(*tran_transmission)[i2][i3]) openmx_fatal_exit();
 	for (i=0; i<3; i++) {
 	  (*tran_transmission)[i2][i3][i] = (dcomplex*)malloc(sizeof(dcomplex)*(*tran_transmission_energydiv));
+	  if (!(*tran_transmission)[i2][i3][i]) openmx_fatal_exit();
 	}
       }
     }
   }
   else {
-    tran_transmission_energydiv=0;
     *tran_transmission=NULL;
   }
 
@@ -3280,175 +2361,44 @@ void MTRAN_Input(MPI_Comm comm1,
     Order_Lead_Side[1] = 0;
   }
 
-  input_double("NEGF.current.energy.step", &Tran_current_energy_step, 0.01);  /* in eV */
-  if (Tran_current_energy_step<0.0) {
-    printf("NEGF.bias.neq.energy.step should be positive.\n");
-    MPI_Finalize();
-    exit(1);
-  }
-
-  /* change the unit from eV to Hartree */
-  Tran_current_energy_step /= eV2Hartree; 
-
-  input_double("NEGF.current.im.energy", &Tran_current_im_energy, tran_transmission_energyrange[2]*eV2Hartree); /* in eV */
-
-  /* change the unit from eV to Hartree */
-  Tran_current_im_energy /= eV2Hartree;  
-
-  input_double("NEGF.current.cutoff", &Tran_current_cutoff, 1.0e-8);  /* dimensionless */
-
-  side0 = Order_Lead_Side[0];
-  side1 = Order_Lead_Side[1];
-
-  Av_ChemP = 0.5*(ChemP_e[side0] + ChemP_e[side1]);
-  x = Av_ChemP;   
-
-  po = 0;
-  do {
-
-    f0 = 1.0/(1.0+exp((x-ChemP_e[side0])*Beta));
-    f1 = 1.0/(1.0+exp((x-ChemP_e[side1])*Beta));
-
-    if ( fabs(f1-f0)<Tran_current_cutoff ){
-
-      po = 1;
-      x1 = x; 
-    };
-
-    x += Tran_current_energy_step*0.1;
-
-  } while (po==0);
-
-  x0 = Av_ChemP - (x1 - Av_ChemP);   
-  Tran_current_lower_bound = x0;    
-  Tran_current_num_step = (int)((x1-x0)/(double)Tran_current_energy_step);
-
-  if (Tran_current_num_step<10 && myid==0){
-    printf("NEGF.current.energy.step %8.4e seems to be large for the calculation of current in the bias voltage %8.4e\n",
-	   Tran_current_energy_step*eV2Hartree,(ChemP_e[side1]-ChemP_e[side0])*eV2Hartree);
-    printf("The recommended Tran.current.energy.step is %8.4e (eV).\n",
-	   (x1-x0)/50.0*eV2Hartree);
-  } 
-
-  /* S MitsuakiKAWAMURA */
-
-  /********************************************************
-  Parameters for the Transmission EigenChannel
-  *********************************************************/
-
-  /* Check Whether eigenchannel is computed or not */
-
-  input_logical("NEGF.tran.channel", &TRAN_Channel, 1);
-
-  if (TRAN_Channel == 1){
-
-    /* The number of k points where eigchannels are computed */
-
-    input_int("NEGF.Channel.Nkpoint", &TRAN_Channel_Nkpoint, 1);
-    if (TRAN_Channel_Nkpoint < 1){
-      printf("NEGF.Channel.Nkpoint must be >= 1 \n");
-      MPI_Finalize();
-      exit(1);
+  if (grid.enabled) {
+    const double beta=1.0/kB/(*E_Temp);
+    double upper;
+    Tran_current_energy_step=grid.step;
+    Tran_current_im_energy=grid.imaginary;
+    if (!openmx_current_window(ChemP_e,beta,grid.step,grid.cutoff,
+                               &Tran_current_lower_bound,&upper,&Tran_current_num_step)) {
+      if (myid==0) fprintf(stderr,"Cannot resolve the NEGF current window. Check NEGF.current.energy.step and cutoff.\n");
+      openmx_fatal_exit();
     }
-
-    /* Allocate and read k points where eigenchannel are computed */
-
-    TRAN_Channel_kpoint = (double**)malloc(sizeof(double*)*TRAN_Channel_Nkpoint);
-    for (i = 0; i < TRAN_Channel_Nkpoint; i++){
-      TRAN_Channel_kpoint[i] = (double*)malloc(sizeof(double) * 2);
-    } /* for (i = 0; i<(TRAN_Channel_Nkpoint + 1); i++) */
-
-    if ( (fp=input_find("<NEGF.Channel.kpoint")) != NULL ) {
-      for (i = 0; i < TRAN_Channel_Nkpoint - 1; i++){
-        fgets(buf, BUFSIZE, fp);
-        sscanf(buf, "%lf %lf",
-          &TRAN_Channel_kpoint[i][0], &TRAN_Channel_kpoint[i][1]);
-      } /* for (i = 0; i<TRAN_Channel_Nkpoint; i++) */
-      fscanf(fp, "%lf %lf",
-        &TRAN_Channel_kpoint[i][0], &TRAN_Channel_kpoint[i][1]);
-
-      if (!input_last("NEGF.Channel.kpoint>")) {
-        /* format error */
-        printf("Format error for NEGF.Channel.kpoint\n");
-        MPI_Finalize();
-        exit(1);
-      } /* if (!input_last("NEGE.Channel.kpoint>")) */
-
-      /* k points are read as the fractional coordinate */
-    } /* if (fp = input_find("<NEGF.Channel.kpoint")) */
-    else if (TRAN_Channel_Nkpoint == 1){
-      /* In default, the first k point is 0.0 0.0 */
-      TRAN_Channel_kpoint[0][0] = 0.0;
-      TRAN_Channel_kpoint[0][1] = 0.0;
-    } /* (TRAN_Channel_Nkpoint == 1) */
-    else if (TRAN_Channel_Nkpoint > 1){
-      printf("NEGF.Channel.Nkpoint > 1 and NEGF.Channel.kpoint is NOT found \n");
-      MPI_Finalize();
-      exit(1);
-    } /* else if (TRAN_Channel_Nkpoint > 1) */
-
-    if (myid == Host_ID) for (i = 0; i < TRAN_Channel_Nkpoint; i++)
-      printf("  TRAN_Channel_kpoint %2d  %10.6f  %10.6f\n",
-      i, TRAN_Channel_kpoint[i][0], TRAN_Channel_kpoint[i][1]);
-
-    /* The number of energy where eigenchannels are computed */
-
-    input_int("NEGF.Channel.Nenergy", &TRAN_Channel_Nenergy, 1);
-    if (TRAN_Channel_Nenergy < 1){
-      printf("NEGF.Channel.Nenergy must be >= 1 \n");
-      MPI_Finalize();
-      exit(1);
-    }
-
-    /* Allocate and read energies where eigenchannels are computed */
-
-    TRAN_Channel_energy = (double*)malloc(sizeof(double)*(TRAN_Channel_Nenergy));
-
-    if ( (fp=input_find("<NEGF.Channel.Energy")) != NULL ){
-      for (i = 0; i<TRAN_Channel_Nenergy - 1; i++){
-        fgets(buf, BUFSIZE, fp);
-        sscanf(buf, "%lf", &TRAN_Channel_energy[i]);
-      } /* for (i = 0; i<TRAN_Channel_Nenergy; i++) */
-      fscanf(fp, "%lf", &TRAN_Channel_energy[i]);
-
-      if (!input_last("NEGF.Channel.Energy>")){
-        /* format error */
-        printf("Format error for NEGF.Channel.energy\n");
-        MPI_Finalize();
-        exit(1);
-      } /* if (!input_last("NEGE.Channel.energy>")) */
-
-    } /* if (fp = input_find("<NEGF.Channel.Energy")) */
-    else if (TRAN_Channel_Nenergy == 1){
-      /* In default, the first energy is 0.0 (E_F of the left lead) */
-      TRAN_Channel_energy[0] = 0.0;
-    } /* else if (TRAN_Channel_Nenergy == 1) */
-    else if (TRAN_Channel_Nenergy > 1){
-      printf("NEGF.Channel.Nenergy > 1 and NEGF.Channel.energy is NOT found \n");
-      MPI_Finalize();
-      exit(1);
-    } /* else if (TRAN_Channel_Nenergy > 1) */
-
-    for (i = 0; i < TRAN_Channel_Nenergy; i++){
-      if (myid == Host_ID)
-        printf("  TRAN_Channel_energy %2d  %10.6f eV\n", i, TRAN_Channel_energy[i]);
-      TRAN_Channel_energy[i] /= eV2Hartree;
-    }
-
-    /* The number of eigenchannel-cube file */
-
-    input_int("NEGF.Channel.Num", &TRAN_Channel_Num, 5);
-    if (myid == Host_ID)
-      printf("  TRAN_Channel_Num %d \n", TRAN_Channel_Num);
-    if (TRAN_Channel_Num < 0){
-      printf("NEGF.Channel.Num must be >= 0 \n");
-      MPI_Finalize();
-      exit(1);
+    if (myid==0) {
+      if (Tran_current_num_step<10 && upper>Tran_current_lower_bound) {
+        printf("NEGF.current.energy.step %8.4e eV gives fewer than 10 steps for the current.\n",grid.step*eV2Hartree);
+        printf("The recommended NEGF.current.energy.step is %8.4e eV.\n",
+               (upper-Tran_current_lower_bound)*eV2Hartree/50.0);
+      }
+      printf("\nParameters for the calculation of the current\n");
+      printf("  lower bound:     %15.12f (eV)\n",Tran_current_lower_bound*eV2Hartree);
+      printf("  upper bound:     %15.12f (eV)\n",upper*eV2Hartree);
+      printf("  energy step:     %15.12f (eV)\n",grid.step*eV2Hartree);
+      printf("  imaginary energy %15.12f (eV)\n",grid.imaginary*eV2Hartree);
+      printf("  number of steps: %3d\n",Tran_current_num_step);
     }
   }
-  /***********************************************************************
-     Current density calculation flag
-  ***********************************************************************/
+
+  TRAN_Channel=grid.channels;
+  TRAN_Channel_Num=grid.count;
+  TRAN_Channel_Nkpoint=grid.nk;
+  TRAN_Channel_Nenergy=grid.ne;
+  TRAN_Channel_kpoint=grid.kpoint;
+  TRAN_Channel_energy=grid.energy;
+  if (TRAN_Channel && myid==Host_ID) {
+    for (i=0; i<grid.nk; ++i)
+      printf("  TRAN_Channel_kpoint %2d  %10.6f  %10.6f\n",i,grid.kpoint[2*(size_t)i],grid.kpoint[2*(size_t)i+1]);
+    for (i=0; i<grid.ne; ++i)
+      printf("  TRAN_Channel_energy %2d  %10.6f eV\n",i,grid.energy[i]*eV2Hartree);
+    printf("  TRAN_Channel_Num %d\n",grid.count);
+  }
 
   input_logical("NEGF.tran.CurrentDensity", &TRAN_CurrentDensity, 1);
   input_logical("NEGF.OffDiagonalCurrent", &TRAN_OffDiagonalCurrent, 0);
@@ -3458,62 +2408,9 @@ void MTRAN_Input(MPI_Comm comm1,
       printf("Since NEGF.OffDiagonalCurrent is on, NEGF.tran.CurrentDensity is automatically set to on.\n");
   }
 
-  /* E MitsuakiKAWAMURA */
-  /* print information */
-
-  if (myid==0){
-    printf("\n");
-    printf("Parameters for the calculation of the current\n");
-    printf("  lower bound:     %15.12f (eV)\n",x0*eV2Hartree);
-    printf("  upper bound:     %15.12f (eV)\n",x1*eV2Hartree);
-    printf("  energy step:     %15.12f (eV)\n",Tran_current_energy_step*eV2Hartree);
-    printf("  imaginary energy %15.12f (eV)\n",Tran_current_im_energy*eV2Hartree);
-    printf("  number of steps: %3d         \n",Tran_current_num_step);
-  }            
-
+  if (input_errorCount()) openmx_fatal_exit();
   input_close();
 
-}
-
-
-void MTRAN_Input_Sys(int argc,char *file, char *filepath, char *filename,
-                     int *tran_interpolate, 
-                     char *interpolate_filename1,
-                     char *interpolate_filename2, 
-                     char *tranbfilename)
-{
-  double r_vec[20];
-  double r_vec1[20];
-
-  if (input_open(file)==0){
-    openmx_fatal_exit();
-  }
-
-  input_string("System.CurrrentDirectory",filepath,"./");
-  input_string("System.Name",filename,"default");
-
-  /* check whether the interpolation is made or not */
-  input_logical("NEGF.tran.interpolate",tran_interpolate,0);  /* default=off */
-  input_string("NEGF.tran.interpolate.file1",interpolate_filename1,"file1.tranb1");
-  input_string("NEGF.tran.interpolate.file2",interpolate_filename2,"file2.tranb2");
-
-  r_vec[0] = 1.0; r_vec[1] = 0.0;
-  input_doublev("NEGF.tran.interpolate.coes",2, r_vec1, r_vec);
-  interpolate_c1 = r_vec1[0];
-  interpolate_c2 = r_vec1[1];
-
-  if (1.0e-9<fabs(r_vec1[0]+r_vec1[1]-1.0)){
-    printf("The sum of coefficients for the interpolation should be unity.\n");
-    openmx_fatal_exit();
-  }
-
-  /* specify a tranb file */
-
-  input_string("NEGF.tranb.file",tranbfilename,filename);
-
-  /* input_close */
-
-  input_close();
 }
 
 
@@ -4252,9 +3149,7 @@ void MTRAN_Allocate_HS(int NUM_c,
 /*S MitsuakiKawaMura*/
 static void MTRAN_Free_All()
 {
-  int i, j, k, spin, i2, i3;
-  int Gc_AN, Cwan, tno0;
-  int h_AN;
+  int i, spin, i2, i3;
   int iside;
   /*
   Malloc in MTRAN_Allocate_HS
@@ -4303,134 +3198,9 @@ static void MTRAN_Free_All()
   }
 
   if (TRAN_Channel == 1) {
-    for (i = 0; i < TRAN_Channel_Nkpoint; i++) {
-      free(TRAN_Channel_kpoint[i]);
-    } /* for (i = 0; i<(TRAN_Channel_Nkpoint + 1); i++) */
     free(TRAN_Channel_kpoint);
 
     free(TRAN_Channel_energy);
   }
-
-  /*
-  Malloc in MTRAN_Read_Tran_HS
-  */
-  for (k = 0; k<4; k++) {
-
-    FNAN[0] = 0;
-    for (Gc_AN = 0; Gc_AN <= (atomnum); Gc_AN++) {
-
-      if (Gc_AN == 0) {
-        tno0 = 1;
-      }
-      else {
-        Cwan = WhatSpecies[Gc_AN];
-        tno0 = Spe_Total_CNO[Cwan];
-      }
-
-      for (h_AN = 0; h_AN <= FNAN[Gc_AN]; h_AN++) {
-
-        for (i = 0; i < tno0; i++) {
-          free(OLP[k][Gc_AN][h_AN][i]);
-          if (k <= SpinP_switch) free(H[k][Gc_AN][h_AN][i]);
-          free(H0[k][Gc_AN][h_AN][i]);
-        }
-        free(OLP[k][Gc_AN][h_AN]);
-        if (k <= SpinP_switch) free(H[k][Gc_AN][h_AN]);
-        free(H0[k][Gc_AN][h_AN]);
-      }
-      free(OLP[k][Gc_AN]);
-      if (k <= SpinP_switch) free(H[k][Gc_AN]);
-      free(H0[k][Gc_AN]);
-    }
-    free(OLP[k]);
-    if (k <= SpinP_switch) free(H[k]);
-    free(H0[k]);
-  }
-  free(OLP);
-  free(H);
-  free(H0);
-
-  for (i = 0; i <= (atomnum); i++) {
-    free(natn[i]);
-    free(ncn[i]);
-  }
-  free(natn);
-  free(ncn);
-
-  for (i=0; i<(TCpyCell+1); i++) {
-    free(atv_ijk[i]);
-  }
-  free(atv_ijk);
-
-  free(TRAN_region);
-  free(TRAN_Original_Id);
-  free(WhatSpecies);
-  free(Spe_Total_CNO);
-  free(FNAN);
-
-  /**********************************************
-             informations of leads
-  **********************************************/
-
-  for (iside=0; iside<=1; iside++) {
-
-    for (k = 0; k<4; k++) {
-
-      FNAN_e[iside][0] = 0;
-      for (Gc_AN = 0; Gc_AN <= atomnum_e[iside]; Gc_AN++) {
-
-        if (Gc_AN == 0) {
-          tno0 = 1;
-        }
-        else {
-          Cwan = WhatSpecies_e[iside][Gc_AN];
-          Cwan = WhatSpecies_e[iside][Gc_AN];
-          tno0 = Spe_Total_CNO_e[iside][Cwan];
-        }
-
-        for (h_AN = 0; h_AN <= FNAN_e[iside][Gc_AN]; h_AN++) {
-
-           for (i = 0; i<tno0; i++) {
-            free(OLP_e[iside][k][Gc_AN][h_AN][i]);
-            if (k <= SpinP_switch) free(H_e[iside][k][Gc_AN][h_AN][i]);
-          }
-          free(OLP_e[iside][k][Gc_AN][h_AN]);
-          if (k <= SpinP_switch) free(H_e[iside][k][Gc_AN][h_AN]);
-        }
-        free(OLP_e[iside][k][Gc_AN]);
-        if (k <= SpinP_switch) free(H_e[iside][k][Gc_AN]);
-      }
-      free(OLP_e[iside][k]);
-      if (k <= SpinP_switch) free(H_e[iside][k]);
-    }
-
-    free(OLP_e[iside]);
-    free(H_e[iside]);
-  }
-
-  for (iside = 0; iside <= 1; iside++) {
-
-    for (i = 0; i <= atomnum_e[iside]; i++) {
-      free(natn_e[iside][i]);
-      free(ncn_e[iside][i]);
-    }
-
-    free(natn_e[iside]);
-    free(ncn_e[iside]);
- 
-    free(WhatSpecies_e[iside]);
-    free(Spe_Total_CNO_e[iside]);
-    free(FNAN_e[iside]);
-  }
-
-  for (iside = 0; iside <= 1; iside++) {
-    for (i=0; i<(TCpyCell_e[iside]+1); i++) {
-      free(atv_ijk_e[iside][i]);
-    }
-    free(atv_ijk_e[iside]);
-  }
-
 }
 /*E MitsuakiKawamura*/
-
-

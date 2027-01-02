@@ -30,6 +30,18 @@ int main(void)
         "Dos.Erange -10.0 10.0\n"
         "Pair.Key  alpha beta\n"
         "bad.int  seven\n"
+        "<CWF.MO.Selection\n 1 2 # selected\n 2 0\nCWF.MO.Selection>\n"
+        "<orderN.FNAN+SNAN\n 1 3 +2\n 2 4 1\norderN.FNAN+SNAN>\n"
+        "<CWF.fileout.cube\n 1 2\n # wrapped list\n 3\nCWF.fileout.cube>\n"
+        "<suffix\n 1 2\n 2 1oops\nsuffix>\n"
+        "<overflow\n 1 4294967298\noverflow>\n"
+        "<short\n 1\n 2 2 1\nshort>\n"
+        "<duplicate\n 1 2\n 1 0\nduplicate>\n"
+        "<kpoints\n +0.1 2e-3 # first\n -.1 0\nkpoints>\n"
+        "<badk\n 1\n 2 3 4\nbadk>\n"
+        "<nan\n 0 nan\nnan>\n"
+        "<suffix\n 0.1e1x\nsuffix>\n"
+        "<unclosed\n 1\n"
         "<Definition.of.Atomic.Species\n"
         " H  H5.0-s2p1  H_PBE19\n"
         "Definition.of.Atomic.Species>\n", out);
@@ -68,6 +80,29 @@ int main(void)
   CHECK(fscanf(block, "%15s %15s %63s", first, second, text) == 3 && strcmp(second, "H5.0-s2p1") == 0);
   CHECK(openmx_io_last(files, "Definition.of.Atomic.Species>") == 1);
   CHECK(openmx_io_find(files, "<Missing.Block") == NULL);
+
+  /* A bad last row must not publish even the first row. */
+  int a[4]={-1,-1,-1,-1};
+  CHECK(openmx_io_int_list(files,"CWF.fileout.cube",3,a)==1 && a[0]==1 && a[1]==2 && a[2]==3);
+  CHECK(openmx_io_indexed_ints(files,"cwf.mo.selection",2,1,a)==1 && a[0]==2 && a[1]==0);
+  CHECK(openmx_io_indexed_ints(files,"orderN.FNAN+SNAN",2,2,a)==1);
+  CHECK(a[0]==3 && a[1]==2 && a[2]==4 && a[3]==1);
+  CHECK(openmx_io_indexed_ints(files,"missing",2,2,a)==0);
+  CHECK(openmx_io_indexed_ints(files,"suffix",2,1,a)==-1);
+  CHECK(openmx_io_indexed_ints(files,"duplicate",2,1,a)==-1);
+  CHECK(openmx_io_indexed_ints(files,"short",2,1,a)==-1);
+  CHECK(openmx_io_indexed_ints(files,"orderN.FNAN+SNAN",1,2,a)==-1);
+  CHECK(openmx_io_int_list(files,"unclosed",1,a)==-1);
+  CHECK(openmx_io_int_list(files,"overflow",2,a)==-1);
+  CHECK(openmx_io_int_list(files,"CWF.fileout.cube",2,a)==-1);
+  double kpoints[4]={0};
+  CHECK(openmx_io_real_rows(files,"Kpoints",2,2,kpoints)==1);
+  CHECK(openmx_io_real_rows(files,"badk",2,2,kpoints)==-1);
+  CHECK(openmx_io_real_rows(files,"nan",1,2,kpoints)==-1);
+  CHECK(openmx_io_real_rows(files,"suffix",1,1,kpoints)==-1);
+  CHECK(openmx_io_real_rows(files,"missing",1,1,kpoints)==0);
+  CHECK(kpoints[0]==0.1 && kpoints[1]==0.002 && kpoints[2]==-0.1 && kpoints[3]==0);
+  CHECK(a[0]==3 && a[1]==2 && a[2]==4 && a[3]==1);
 
   CHECK(openmx_io_cmpstring("Yes", &flag, 2, defaults, xc_values) == 0);
   CHECK(openmx_io_cmpstring("GGA-pbe", &kind, 3, xc_names, xc_values) == 1 && kind == 4);

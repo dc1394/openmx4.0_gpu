@@ -10,6 +10,8 @@
 #endif
 #include <ctype.h>
 #include <limits.h>
+#include <float.h>
+#include <unistd.h>
 #include "openmx_common.h"
 #include "openmx_core_poles.h"
 #include "openmx_env.h"
@@ -51,6 +53,39 @@ static void Set_In_First_Cell();
 /* hmweng */
 static int Analyze_Wannier_Projectors(int p, const char *ctmp,
                                       const OpenMXWannierProjectors *projectors);
+
+/* The reciprocal lattice depends on the signed volume. Reject linear
+   dependence independently of the units and handedness of the input. */
+static int valid_lattice(double vectors[4][4])
+{
+  double normal[4], scale=1.0;
+  Cross_Product(vectors[2],vectors[3],normal);
+  const double volume=Dot_Product(vectors[1],normal);
+  for (int i=1; i<=3; ++i)
+    scale *= hypot(vectors[i][1],hypot(vectors[i][2],vectors[i][3]));
+  return isfinite(volume) && isfinite(scale) && fabs(volume)>8.0*DBL_EPSILON*scale;
+}
+
+/* Both COHP and LNBO read two atom indices and a signed cell translation.
+   Check all records before allocating the solver-specific tables. */
+static int *read_atom_pairs(OpenMXKeywordFiles *files, const char *name, int count, int atoms)
+{
+  if (count<1 || count>INT_MAX/5) return NULL;
+  int *pairs=malloc((size_t)count*5*sizeof *pairs);
+  if (!pairs || openmx_io_indexed_ints(files,name,count,5,pairs)!=1) {
+    free(pairs);
+    return NULL;
+  }
+  for (int i=0; i<count; ++i) {
+    const int *row=pairs+5*i;
+    if (row[0]<1 || row[0]>atoms || row[1]<1 || row[1]>atoms) {
+      free(pairs);
+      return NULL;
+    }
+  }
+  return pairs;
+}
+
 int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
 {
   int opened=0,parsed=0;
@@ -137,7 +172,6 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   double CWF_disentangling_Erange_Bottom=0.0,CWF_disentangling_Erange_Top=0.0;
   int ESM_wall_switch=0;                   /* ESM.wall.switch */
   double ESM_buffer_range=0.0;             /* ESM.buffer.range */
-  int empty_states_atom=0;                 /* atom named by <empty.states.orbitals */
 
   MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
@@ -173,6 +207,15 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     if (myid==Host_ID) fprintf(stderr,"Invalid or overlong system path or name.\n");
     goto input_failed;
   }
+  /* The trailing slash also rules out an ordinary file as the directory.
+     Check before creating restart caches or starting collective grid work. */
+  if (access(filepath,W_OK|X_OK)!=0) {
+    if (myid==Host_ID) {
+      fprintf(stderr,"Cannot use System.CurrentDirectory (System.CurrrentDirectory) ");
+      perror(filepath);
+    }
+    goto input_failed;
+  }
   input_int("level.of.stdout", &level_stdout,1);
   input_int("level.of.fileout",&level_fileout,1);
   input_logical("memory.usage.fileout",memory_fileout,0); /* default=off */
@@ -204,6 +247,10 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   /* for cutoff energy */
   
   input_double("scf.energycutoff",&Grid_Ecut,(double)220.0);
+  if (!isfinite(Grid_Ecut) || Grid_Ecut<=0.0) {
+    if (myid==Host_ID) fprintf(stderr,"scf.energycutoff must be finite and positive.\n");
+    goto input_failed;
+  }
   input_logical("scf.MPI.tuned.grids",&MPI_tunedgrid_flag,0);
 
   /* for fixed Ngrids */
@@ -340,26 +387,17 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   *************************************************************/ 
 
   {
-    /* the io package reads the block (name, basis, VPS, optional mass per
-       line); an absent block leaves the species untouched as before */
+    /* Every species needs a name, basis and VPS before constructing tables. */
     char message[200];
     int status = openmx_io_read_species_definitions(input_keyword_files(), SpeciesNum,
                                                     SpeName, SpeBasis, SpeVPS, Spe_AtomicMass,
                                                     YOUSO10, message, sizeof(message));
-    if (status<0){
-      /* format error */
-
-      po++;
-
-      if (myid==Host_ID){
-        printf("%s", message);
-      }
+    if (status<=0){
+      if (myid==Host_ID) fprintf(stderr,"%s",status<0 ? message : "Missing Definition.of.Atomic.Species block.\n");
       goto input_failed;
     }
-    else if (0<status){
-      for (i=0; i<SpeciesNum; i++){
-        if (!SpeciesString2int(i)) goto input_failed;
-      }
+    for (i=0; i<SpeciesNum; i++){
+      if (!SpeciesString2int(i)) goto input_failed;
     }
   }
 
@@ -1753,23 +1791,14 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
 
     if ( (fp=input_find("<Atoms.Unitvectors")) != NULL ) {
 
-      /* the io package reads the nine numbers (a malformed block leaves tv) */
-      double cell[3][3];
+      double lattice[3][3];
       char message[200];
-      int status = openmx_io_read_unit_vectors(input_keyword_files(), cell, message, sizeof(message));
-
-      if (status<0){
-        /* format error */
-        printf("%s", message);
-        po++;
+      if (openmx_io_read_unit_vectors(input_keyword_files(), lattice, message, sizeof message)!=1){
+        if (myid==Host_ID) fprintf(stderr,"%s",*message ? message : "Invalid Atoms.UnitVectors.\n");
+        goto input_failed;
       }
-      else if (0<status){
-        for (i=1; i<=3; i++){
-          tv[i][1] = cell[i-1][0];
-          tv[i][2] = cell[i-1][1];
-          tv[i][3] = cell[i-1][2];
-        }
-      }
+      for (i=1; i<=3; i++)
+        for (j=1; j<=3; j++) tv[i][j] = lattice[i-1][j-1];
 
       /* Ang to AU */
       if (unitvector_unit==0){
@@ -1888,7 +1917,11 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
       for (i=1; i<=atomnum; i++){
         for (k=1; k<=3; k++){
 
-          itmp = (int)Gxyz[i][k]; 
+          if (!isfinite(Gxyz[i][k]) || fabs(Gxyz[i][k])>=INT_MAX) {
+            if (myid==Host_ID) fprintf(stderr,"Invalid fractional coordinate for atom %d.\n",i);
+            goto input_failed;
+          }
+          itmp = (int)Gxyz[i][k];
 
           if (1.0<Gxyz[i][k]){
 
@@ -2007,6 +2040,11 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     if (!TRAN_Input_std_Atoms(mpi_comm_level1, Solver)) goto input_failed;
   }
 
+  if (!valid_lattice(tv)) {
+    if (myid==Host_ID) fprintf(stderr,"Invalid Atoms.UnitVectors: the unit cell is singular or non-finite.\n");
+    goto input_failed;
+  }
+
   /****************************************************
                    Energy decomposition
   ****************************************************/
@@ -2057,6 +2095,13 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     input_doublev("CWF.disentangling.smearing.kBT",2,r_vec2,r_vec);
     CWF_disentangling_smearing_kBT0 = r_vec2[0]/eV2Hartree;
     CWF_disentangling_smearing_kBT1 = r_vec2[1]/eV2Hartree;
+    if (CWF_Calc && (CWF_disentangling_Erange[1]<CWF_disentangling_Erange[0] ||
+                     !(CWF_disentangling_smearing_kBT0>0.0) || !(CWF_disentangling_smearing_kBT1>0.0) ||
+                     !isfinite(1.0/CWF_disentangling_smearing_kBT0) ||
+                     !isfinite(1.0/CWF_disentangling_smearing_kBT1))) {
+      if (myid==Host_ID) fprintf(stderr,"The CWF Fermi window requires ordered edges and positive smearing kBT.\n");
+      goto input_failed;
+    }
 
     input_double("CWF.disentangling.smearing.bound",&CWF_disentangling_smearing_bound,(double)1.0e-10);
   }
@@ -2116,16 +2161,19 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
 
     int *tmp_array=calloc((size_t)atomnum+1,sizeof(int));
     if (!tmp_array) goto input_failed;
-    fp=input_find("<CWF.MO.Grouped.Atoms");
+    if (openmx_io_indexed_ints(input_keyword_files(),"CWF.MO.Grouped.Atoms",
+                               atomnum,1,tmp_array+1)!=1) {
+      if (myid==Host_ID) fprintf(stderr,"CWF.MO.Grouped.Atoms requires one numbered row per atom.\n");
+      free(tmp_array);
+      goto input_failed;
+    }
     for (i=1; i<=atomnum; ++i) {
-      if (!fp || fscanf(fp,"%d %d",&j,&tmp_array[i])!=2 || i!=j ||
-          tmp_array[i]<1 || tmp_array[i]>atomnum) {
+      if (tmp_array[i]<1 || tmp_array[i]>atomnum) {
         if (myid==Host_ID) fprintf(stderr,"Invalid CWF.MO.Grouped.Atoms row %d\n",i);
         free(tmp_array);
         goto input_failed;
       }
     }
-    if (!input_last("CWF.MO.Grouped.Atoms>")) { free(tmp_array); goto input_failed; }
     int *tmp_flag=calloc((size_t)atomnum+1,sizeof(int));
     if (!tmp_flag) { free(tmp_array); goto input_failed; }
 
@@ -2144,80 +2192,55 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
         free(tmp_array); free(tmp_flag); goto input_failed;
       }
     }
-    CWF_Grouped_Atoms_EachNum = (int*)malloc(sizeof(int)*Num_CWF_Grouped_Atoms);
-    for (i=0; i<Num_CWF_Grouped_Atoms; i++){
-      CWF_Grouped_Atoms_EachNum[i] = tmp_flag[i];
+    /* Each group selects columns of its own square eigenvector matrix.
+       A global count below the band window does not guarantee this fits. */
+    const int groups=Num_CWF_Grouped_Atoms;
+    int *selection=malloc((size_t)groups*sizeof(*selection));
+    if (!selection || openmx_io_indexed_ints(input_keyword_files(),"CWF.MO.Selection",
+                                              groups,1,selection)!=1) {
+      if (myid==Host_ID) fprintf(stderr,"CWF.MO.Selection requires one numbered row per group.\n");
+      free(selection); free(tmp_flag); free(tmp_array);
+      goto input_failed;
     }
-
-    CWF_Grouped_Atoms = (int**)malloc(sizeof(int*)*Num_CWF_Grouped_Atoms);
-    for (i=0; i<Num_CWF_Grouped_Atoms; i++){
-      CWF_Grouped_Atoms[i] = (int*)malloc(sizeof(int)*CWF_Grouped_Atoms_EachNum[i]);
+    int **members=calloc((size_t)groups,sizeof(*members));
+    int *counts=calloc((size_t)groups,sizeof(*counts));
+    int ok=members && counts;
+    for (i=0; ok && i<groups; ++i) {
+      members[i]=malloc((size_t)tmp_flag[i]*sizeof(int));
+      ok=members[i]!=NULL;
     }
-
-    for (i=0; i<atomnum; i++){ tmp_flag[i] = 0; } 
-    for (i=1; i<=atomnum; i++){  
-      k = tmp_array[i] - 1;
-      CWF_Grouped_Atoms[k][tmp_flag[k]] = i;
-      tmp_flag[k]++;
+    for (i=1; ok && i<=atomnum; ++i) {
+      const int group=tmp_array[i]-1;
+      members[group][counts[group]++]=i;
     }
-
-    /* free arrays */
     free(tmp_array);
     free(tmp_flag);
 
-    Num_CWF_MOs_Group = (int*)malloc(sizeof(int)*Num_CWF_Grouped_Atoms);
-    for (i=0; i<Num_CWF_Grouped_Atoms; i++) Num_CWF_MOs_Group[i] = 0;
-
-    /*
-    for (i=0; i<Num_CWF_Grouped_Atoms; i++){
-      for (j=0; j<CWF_Grouped_Atoms_EachNum[i]; j++){
-        printf("ABC1 i=%2d j=%2d CWF_Grouped_Atoms=%2d\n",i,j,CWF_Grouped_Atoms[i][j]);
+    for (i=0; ok && i<groups; ++i) {
+      /* Spe_Total_CNO is populated later by Set_BasisPara. Count the
+         same shells here, with twice as many spinor rows for NC. */
+      long long dimension=0;
+      for (j=0; j<counts[i] && dimension<=INT_MAX; ++j) {
+        const int species=WhatSpecies[members[i][j]];
+        const int *basis=Cnt_switch ? species_tables.contracted_basis_rows[species]
+                                    : species_tables.basis_rows[species];
+        for (l=0; l<=species_tables.basis_lmax[species]; ++l) dimension+=(2LL*l+1)*basis[l];
+      }
+      if (SpinP_switch==3) dimension*=2;
+      if (selection[i]<0 || selection[i]>dimension || dimension>INT_MAX) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid CWF.MO.Selection for group %d (count %d, dimension %lld).\n",
+                                   i+1,selection[i],dimension);
+        ok=0;
       }
     }
-    goto input_failed;
-    */
-
-  } /* end of if ( CWF_Calc==1 && CWF_Guiding_Orbital==3 ) */
-
-  if ( CWF_Calc==1 && CWF_Guiding_Orbital==3 ){
-
-    int num,ar[10]; 
-    char *token,*token2,copychar[100];
-    char *saveptr1, *saveptr2;
-
-    if ( (fp=input_find("<CWF.MO.Selection")) != NULL ) {
-
-      for (i=0; i<Num_CWF_Grouped_Atoms; i++){
-
-	fscanf(fp,"%d %d",&j,&num);
-
-        if ((i+1)!=j){
-          if (myid==Host_ID){
-  	    printf("Format error for CWF.MO.Selection: Group %d\n",i+1);
-	  }
-	  po++;
-	} 
-
-        if (num<0){
-          if (myid==Host_ID){
-  	    printf("The number of guiding functions should not be negative\n");
-	  }
-	  po++;
-	}
-
-        Num_CWF_MOs_Group[i] = num;
-
-      } // i
-
-      if ( ! input_last("CWF.MO.Selection>") ) {
-	/* format error */
-        if (myid==Host_ID){
-  	  printf("Format error for CWF.MO.Selection\n");
-	}
-	po++;
-      }
-
-    } /* end of if (fp=input_find("<CWF.MO.Selection")) */
+    if (!ok) {
+      if (members) for (i=0; i<groups; ++i) free(members[i]);
+      free(members); free(counts); free(selection);
+      goto input_failed;
+    }
+    CWF_Grouped_Atoms=members;
+    CWF_Grouped_Atoms_EachNum=counts;
+    Num_CWF_MOs_Group=selection;
   }
 
   input_logical("CWF.Wannier90.fileout",&cwf2w90_output_flag,0);
@@ -2287,9 +2310,9 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   i_vec2[0]=0;  i_vec2[1]=0;  i_vec2[2]=0;
   input_intv("CWF.Plot.SuperCells",3,CWF_Plot_SuperCells,i_vec2);
 
-  if (    Kspace_grid1<(2*CWF_Plot_SuperCells[0]+1)
-       || Kspace_grid2<(2*CWF_Plot_SuperCells[1]+1)
-       || Kspace_grid3<(2*CWF_Plot_SuperCells[2]+1)){
+  if (CWF_Plot_SuperCells[0]<0 || CWF_Plot_SuperCells[0]>(Kspace_grid1-1)/2 ||
+      CWF_Plot_SuperCells[1]<0 || CWF_Plot_SuperCells[1]>(Kspace_grid2-1)/2 ||
+      CWF_Plot_SuperCells[2]<0 || CWF_Plot_SuperCells[2]>(Kspace_grid3-1)/2) {
 
     if (myid==Host_ID){
       printf("Error for CWF: the following condition should be satisfied\n");
@@ -2309,25 +2332,24 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   if (CWF_fileout_flag==1) {
     const int mo = CWF_Guiding_Orbital==3;
     const int limit = mo ? Num_CWF_Grouped_Atoms : atomnum;
-    fp=input_find("<CWF.fileout.cube");
-    if (!fp || CWF_fileout_Num<=0 || CWF_fileout_Num>limit) {
+    if (CWF_fileout_Num<=0 || CWF_fileout_Num>limit) {
       if (myid==Host_ID) fprintf(stderr,"CWF.fileout.flag requires CWF.fileout.Num in 1..%d and a CWF.fileout.cube block.\n",limit);
       goto input_failed;
     }
     int *indices = (int*)malloc(sizeof(*indices)*(size_t)CWF_fileout_Num);
-    if (!indices) goto input_failed;
+    if (!indices || openmx_io_int_list(input_keyword_files(),"CWF.fileout.cube",
+                                       CWF_fileout_Num,indices)!=1) {
+      if (myid==Host_ID) fprintf(stderr,"CWF.fileout.cube requires %d indices.\n",CWF_fileout_Num);
+      free(indices);
+      goto input_failed;
+    }
     for (i=0; i<CWF_fileout_Num; ++i) {
-      int index;
-      if (fscanf(fp,"%d",&index)!=1 || index<1 || index>limit) {
+      if (indices[i]<1 || indices[i]>limit) {
         if (myid==Host_ID) fprintf(stderr,"Invalid CWF.fileout.cube index %d.\n",i+1);
         free(indices);
         goto input_failed;
       }
-      indices[i]=mo ? index-1 : index;
-    }
-    if (!input_last("CWF.fileout.cube>")) {
-      free(indices);
-      goto input_failed;
+      if (mo) --indices[i];
     }
     if (mo) CWF_file_MOs=indices;
     else CWF_file_Atoms=indices;
@@ -2359,66 +2381,24 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
 
   if ( CWF_Calc==1 ){
 
-    int spinsize,wan;
-
-    if (SpinP_switch==0 || SpinP_switch==1){
-
-      spinsize = 2;
-
-      if ( CWF_Guiding_Orbital==1 || CWF_Guiding_Orbital==2 ){
-	TNum_CWFs = 0;
-	for (i=1; i<=atomnum; i++){
-	  wan = WhatSpecies[i];
-	  TNum_CWFs += CWF_Num_predefined[wan];
-	}
-      }
-
-      else if (CWF_Guiding_Orbital==3){
-
-	int gidx;
-
-	TNum_CWFs = 0;
-	for (gidx=0; gidx<Num_CWF_Grouped_Atoms; gidx++){
-	  TNum_CWFs += Num_CWF_MOs_Group[gidx];
-	}
-      }
-
-      else if (CWF_Guiding_Orbital==4){
-        /* TNum_CWFs is set tempory */
-        /* TNum_CWFs will be reset in SetPara_DFT.c */
-	TNum_CWFs = 30*atomnum;
-      }
+    const int spinsize=SpinP_switch==3 ? 1 : 2;
+    long long total=0;
+    if (CWF_Guiding_Orbital==1 || CWF_Guiding_Orbital==2) {
+      for (i=1; i<=atomnum; ++i) total+=CWF_Num_predefined[WhatSpecies[i]];
+      if (SpinP_switch==3) total*=2;
     }
-
-    else if (SpinP_switch==3){
-
-      spinsize = 1;
-
-      if ( CWF_Guiding_Orbital==1 || CWF_Guiding_Orbital==2 ){
-
-	TNum_CWFs = 0;
-	for (i=1; i<=atomnum; i++){
-	  wan = WhatSpecies[i];
-	  TNum_CWFs += 2*CWF_Num_predefined[wan];
-	}
-      }
-
-      else if (CWF_Guiding_Orbital==3){
-
-	int gidx;
-
-	TNum_CWFs = 0;
-	for (gidx=0; gidx<Num_CWF_Grouped_Atoms; gidx++){
-	  TNum_CWFs += Num_CWF_MOs_Group[gidx];
-	}
-      }
-
-      else if (CWF_Guiding_Orbital==4){
-        /* TNum_CWFs is set tempory */
-        /* TNum_CWFs will be reset in SetPara_DFT.c */
-	TNum_CWFs = 30*atomnum;
-      }
+    else if (CWF_Guiding_Orbital==3) {
+      /* Individual groups may have zero MOs, for example Rb in Rb3C60. */
+      for (i=0; i<Num_CWF_Grouped_Atoms; ++i) total+=Num_CWF_MOs_Group[i];
     }
+    else if (CWF_Guiding_Orbital==4) {
+      total=30LL*atomnum; /* reset by SetPara_DFT */
+    }
+    if (total<=0 || total>INT_MAX) {
+      if (myid==Host_ID) fprintf(stderr,"Invalid total number of CWF guiding orbitals (%lld).\n",total);
+      goto input_failed;
+    }
+    TNum_CWFs=(int)total;
 
     OpenMXCWFObservables *cwf_values=NULL;
     char cwf_error[256];
@@ -3106,6 +3086,12 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     Scf_RestartToFile = 0;   /* no-updating restart files */
   }
   else if (Scf_RestartFromFile==3){
+    /* The first orbital-optimization step builds a new basis and skips
+       the H/DM reader. A one-step postprocess cannot use this path. */
+    if (Cnt_switch) {
+      if (myid==Host_ID) fprintf(stderr,"scf.restart pp requires orbitalOpt.Method off.\n");
+      goto input_failed;
+    }
     if (hybrid_functional!=0 && Exact_Exchange_Local_Solver(Solver)){
       if (myid==Host_ID) fprintf(stderr,"Hybrid local solvers need SCF; scf.restart=pp cannot rebuild exact exchange.\n");
       goto input_failed;
@@ -3185,13 +3171,15 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
        if ( (fp=input_find("<Band.kpath.UnitCell")) != NULL ) {   
           Band_kPathUnit=1;
           for (i=1;i<=3;i++) {
-            fscanf(fp,"%lf %lf %lf",&Band_UnitCell[i][1],
-                      &Band_UnitCell[i][2],&Band_UnitCell[i][3]);
+            if (fscanf(fp,"%lf %lf %lf",&Band_UnitCell[i][1],
+                       &Band_UnitCell[i][2],&Band_UnitCell[i][3])!=3) {
+              if (myid==Host_ID) fprintf(stderr,"Invalid Band.kpath.UnitCell row %d.\n",i);
+              goto input_failed;
+            }
           }
-          if ( ! input_last("Band.kpath.UnitCell>") ) {
-          /* format error */
-           printf("Format error near Band.kpath.UnitCell>\n");
-           po++;
+          if (!input_last("Band.kpath.UnitCell>") || !valid_lattice(Band_UnitCell)) {
+            if (myid==Host_ID) fprintf(stderr,"Invalid Band.kpath.UnitCell.\n");
+            goto input_failed;
           }
 
           if (myid==Host_ID){
@@ -3285,6 +3273,10 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     List_YOUSO[15] = Ngrid_NormK + 2;
 
   input_double("1DFFT.EnergyCutoff",&ecutoff1dfft,(double)3600.0);
+  if (!isfinite(ecutoff1dfft) || ecutoff1dfft<=0.0) {
+    if (myid==Host_ID) fprintf(stderr,"1DFFT.EnergyCutoff must be finite and positive.\n");
+    goto input_failed;
+  }
   PAO_Nkmax=sqrt(ecutoff1dfft);
 
   input_int("1DFFT.NumGridR",&OneD_Grid,900);
@@ -3381,29 +3373,24 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
       if (myid==Host_ID) fprintf(stderr,"orderN.FNAN+SNAN is not available for this solver.\n");
       goto input_failed;
     }
-    orderN_FNAN_SNAN_flag = 1;
-
-    for (i=1; i<=atomnum; i++){
-      if (fscanf(fp,"%i %i %i",&j,&orderN_FNAN[i],&orderN_SNAN[i])!=3 ||
-          i!=j || orderN_FNAN[i]<0 || orderN_SNAN[i]<0) {
-        if (myid==Host_ID){
-          printf("Format error for orderN.FNAN+SNAN\n");
-	}
-
-        goto input_failed;
-      }
-    }
-
-    if (! input_last("orderN.FNAN+SNAN>")) {
-      /* format error */
-
-      po++;
-
-      if (myid==Host_ID){
-        printf("Format error for orderN.FNAN+SNAN\n");
-      }
+    int *rows=malloc((size_t)atomnum*2*sizeof *rows);
+    if (!rows || openmx_io_indexed_ints(input_keyword_files(),"orderN.FNAN+SNAN",atomnum,2,rows)!=1) {
+      if (myid==Host_ID) fprintf(stderr,"Format error for orderN.FNAN+SNAN\n");
+      free(rows);
       goto input_failed;
     }
+    for (i=1; i<=atomnum; ++i) {
+      const int first=rows[2*(size_t)(i-1)], second=rows[2*(size_t)(i-1)+1];
+      if (first<0 || second<0 || first>INT_MAX-second) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid orderN.FNAN+SNAN counts at atom %d.\n",i);
+        free(rows);
+        goto input_failed;
+      }
+      orderN_FNAN[i]=first;
+      orderN_SNAN[i]=second;
+    }
+    free(rows);
+    orderN_FNAN_SNAN_flag = 1;
   }
 
   /* end Krylov */
@@ -3540,29 +3527,24 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     input_double("NAO.threshold",&NAO_Occ_or_Ryd,0.85);
 
     input_int("NBO.Num.CenterAtoms",&Num_NBO_FCenter,1);
-    if (Num_NBO_FCenter<0){
-      printf("NBO.Num.CenterAtoms must be positive.\n");
-      po++;
+    if (Num_NBO_FCenter<0 || Num_NBO_FCenter>atomnum || (NBO_switch==2 && Num_NBO_FCenter==0)) {
+      if (myid==Host_ID) fprintf(stderr,"Invalid NBO.Num.CenterAtoms.\n");
+      goto input_failed;
     }
-
-    if (Num_NBO_FCenter>atomnum){
-      printf("NBO ERROR: NBO.Num.CenterAtoms should be less than the total number of atoms.");
-      po++;
-    }
-
     Allocate_Arrays(11);
 
-    if ( (fp=input_find("<NBO.CenterAtoms")) != NULL ) {
-      for (i=0; i<Num_NBO_FCenter; i++){
-	fscanf(fp,"%d",&NBO_FCenter[i]);
-	if (NBO_FCenter[i] <= 0 || NBO_FCenter[i] > atomnum){
-	  printf ("NBO ERROR: Index of center atom is wrong.");
-	  po++;
-	}
-
-	if (0<=level_stdout && myid == Host_ID){
-	  printf("<Input_std>  NBO_Center %d : %d \n",i,NBO_FCenter[i]);
-	}
+    /* Only the Krylov analysis requires explicit centers. */
+    if (NBO_switch==2 || input_find("<NBO.CenterAtoms")) {
+      if (openmx_io_int_list(input_keyword_files(),"NBO.CenterAtoms",Num_NBO_FCenter,NBO_FCenter)!=1) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid or missing NBO.CenterAtoms.\n");
+        goto input_failed;
+      }
+      for (i=0; i<Num_NBO_FCenter; ++i) {
+        if (NBO_FCenter[i]<1 || NBO_FCenter[i]>atomnum) {
+          if (myid==Host_ID) fprintf(stderr,"Invalid index in NBO.CenterAtoms.\n");
+          goto input_failed;
+        }
+        if (0<=level_stdout && myid==Host_ID) printf("<Input_std>  NBO_Center %d : %d\n",i,NBO_FCenter[i]);
       }
     }
 
@@ -3571,9 +3553,18 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
 
     input_logical("NBO.SmallCell.Switch",&NBO_SmallCell_Switch,0);
 
-    if ( (fp=input_find("<NBO.SmallCell")) != NULL ) {
+    fp=input_find("<NBO.SmallCell");
+    if (!fp && NBO_SmallCell_Switch) {
+      if (myid==Host_ID) fprintf(stderr,"Missing NBO.SmallCell.\n");
+      goto input_failed;
+    }
+    if (fp) {
       for (i=1; i<=3; i++){
-	fscanf(fp,"%lf %lf",&NBO_SmallCellFrac[i][1],&NBO_SmallCellFrac[i][2]);
+        if (fscanf(fp,"%lf %lf",&NBO_SmallCellFrac[i][1],&NBO_SmallCellFrac[i][2])!=2 ||
+            !isfinite(NBO_SmallCellFrac[i][1]) || !isfinite(NBO_SmallCellFrac[i][2])) {
+          if (myid==Host_ID) fprintf(stderr,"Invalid NBO.SmallCell row %d.\n",i);
+          goto input_failed;
+        }
 
 	if (1<=level_stdout && myid == Host_ID){
 	  printf("<Input_std>  NBO_SmallCell %10.6f %10.6f \n",
@@ -3728,29 +3719,44 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
   }
   if (empty_occupation_flag) {
     input_int("empty.occupation.num",&empty_occupation_num,0);
-    fp=input_find("<empty.occupation.orbitals");
-    if (!fp || empty_occupation_num<=0) goto input_failed;
+    if (empty_occupation_num<=0 || empty_occupation_num>INT_MAX/2) goto input_failed;
+    int *rows=malloc((size_t)empty_occupation_num*2*sizeof *rows);
+    if (!rows || openmx_io_int_list(input_keyword_files(),"empty.occupation.orbitals",
+                                    2*empty_occupation_num,rows)!=1) {
+      if (myid==Host_ID) fprintf(stderr,"Invalid or missing empty.occupation.orbitals.\n");
+      free(rows);
+      goto input_failed;
+    }
     empty_occupation_spin=malloc(sizeof(int)*(size_t)empty_occupation_num);
     empty_occupation_orbital=malloc(sizeof(int)*(size_t)empty_occupation_num);
-    if (!empty_occupation_spin || !empty_occupation_orbital) goto input_failed;
-    for (i=0; i<empty_occupation_num; i++) {
-      if (fscanf(fp,"%d %d",&empty_occupation_spin[i],&empty_occupation_orbital[i])!=2 ||
-          empty_occupation_spin[i]<0 || empty_occupation_spin[i]>1 ||
-          empty_occupation_orbital[i]<1) goto input_failed;
+    if (!empty_occupation_spin || !empty_occupation_orbital) { free(rows); goto input_failed; }
+    for (i=0; i<empty_occupation_num; ++i) {
+      if (rows[2*i]<0 || rows[2*i]>1 || rows[2*i+1]<1) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid empty.occupation.orbitals row %d.\n",i+1);
+        free(rows);
+        goto input_failed;
+      }
+      empty_occupation_spin[i]=rows[2*i];
+      empty_occupation_orbital[i]=rows[2*i+1];
     }
-    if (!input_last("empty.occupation.orbitals>")) goto input_failed;
+    free(rows);
   }
 
   /* Validate the complete record before indexing species or shells. */
   if (empty_states_flag) {
-    char orbital[YOUSO10], *end;
+    char atom_text[YOUSO10], orbital[YOUSO10], *end;
     const char *shells="spdfg", *shell;
     int l0;
     long index;
     fp=input_find("<empty.states.orbitals");
-    if (!fp || fscanf(fp,"%d %499s %499s",&empty_states_atom,Species,orbital)!=3 ||
-        !input_last("empty.states.orbitals>") || empty_states_atom<1 || empty_states_atom>atomnum ||
-        (i=WhatSpecies[empty_states_atom])<0 || i>=SpeciesNum || !SEQ(Species,SpeName[i]) ||
+    if (!fp || fscanf(fp,"%499s %499s %499s",atom_text,Species,orbital)!=3 ||
+        !input_last("empty.states.orbitals>")) {
+      if (myid==Host_ID) fprintf(stderr,"Invalid or missing empty.states.orbitals.\n");
+      goto input_failed;
+    }
+    index=strtol(atom_text,&end,10);
+    if (*end || index<1 || index>atomnum ||
+        (i=WhatSpecies[index])<0 || i>=SpeciesNum || !SEQ(Species,SpeName[i]) ||
         !(shell=strchr(shells,orbital[0])) || !isdigit((unsigned char)orbital[1])) {
       if (myid==Host_ID) fprintf(stderr,"Invalid atom, species or orbital in empty.states.orbitals.\n");
       goto input_failed;
@@ -3950,21 +3956,22 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
       po++;
     }
 
-    Allocate_Arrays(12);
-
-    if ( (fp=input_find("<COHP.pairs")) != NULL ) {
-
-      for (i=0; i<COHP_num_pairs; i++){
-         fscanf(fp,"%d %d %d %d %d %d",&j,&COHP_AtomA[i],&COHP_AtomB[i],&COHP_CellB1[i],&COHP_CellB2[i],&COHP_CellB3[i]);
-      }
- 
-      if ( ! input_last("COHP.pairs>") ) {
-	/* format error */
-	if (myid==Host_ID) printf("Format error for COHP.pairs\n");
-	po++;
-      }
+    int *pairs=read_atom_pairs(input_keyword_files(),"COHP.pairs",COHP_num_pairs,atomnum);
+    if (!pairs) {
+      if (myid==Host_ID) fprintf(stderr,"Invalid or missing COHP.pairs.\n");
+      goto input_failed;
     }
-  } 
+    Allocate_Arrays(12);
+    for (i=0; i<COHP_num_pairs; ++i) {
+      const int *row=pairs+5*i;
+      COHP_AtomA[i]=row[0];
+      COHP_AtomB[i]=row[1];
+      COHP_CellB1[i]=row[2];
+      COHP_CellB2[i]=row[3];
+      COHP_CellB3[i]=row[4];
+    }
+    free(pairs);
+  }
 
   /**************************************************
      LNAO (Localized Natural Atomic Orbital)
@@ -3981,20 +3988,14 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
     if (LNAO_num<=0 || LNAO_num>atomnum) goto input_failed;
     Allocate_Arrays(13);
 
-    if ( (fp=input_find("<LNAO.Atoms")) != NULL ) {
-
-      for (i=0; i<LNAO_num; i++){
-        fscanf(fp,"%d %d",&j,&LNAO_Atoms[i]);
-        if ((i+1)!=j){
-     	  printf("Format error for LNAO.Atoms. Check the serial number.\n");
-  	  po++;
-        }  
-      }
- 
-      if ( ! input_last("LNAO.Atoms>") ) {
-	/* format error */
-	printf("Format error for LNAO.Atoms\n");
-	po++;
+    if (openmx_io_indexed_ints(input_keyword_files(),"LNAO.Atoms",LNAO_num,1,LNAO_Atoms)!=1) {
+      if (myid==Host_ID) fprintf(stderr,"Invalid or missing LNAO.Atoms.\n");
+      goto input_failed;
+    }
+    for (i=0; i<LNAO_num; ++i) {
+      if (LNAO_Atoms[i]<1 || LNAO_Atoms[i]>atomnum) {
+        if (myid==Host_ID) fprintf(stderr,"Invalid atom in LNAO.Atoms row %d.\n",i+1);
+        goto input_failed;
       }
     }
   }
@@ -4006,25 +4007,14 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
 
   if (LNBO_calc_flag==1){
 
-    if (LNBO_num<=0) goto input_failed;
-    Allocate_Arrays(14);
-
-    if ( (fp=input_find("<LNBO.Atoms")) != NULL ) {
-
-      for (i=0; i<LNBO_num; i++){
-        fscanf(fp,"%d %d %d %d %d %d",&j,&LNBO_Atoms[i][0],&LNBO_Atoms[i][1],&LNBO_Atoms[i][2],&LNBO_Atoms[i][3],&LNBO_Atoms[i][4]);
-        if ((i+1)!=j){
-     	  printf("Format error for LNBO.Atoms. Check the serial number.\n");
-  	  po++;
-        }  
-      }
- 
-      if ( ! input_last("LNBO.Atoms>") ) {
-	/* format error */
-	printf("Format error for LNBO.Atoms\n");
-	po++;
-      }
+    int *pairs=read_atom_pairs(input_keyword_files(),"LNBO.Atoms",LNBO_num,atomnum);
+    if (!pairs) {
+      if (myid==Host_ID) fprintf(stderr,"Invalid or missing LNBO.Atoms.\n");
+      goto input_failed;
     }
+    Allocate_Arrays(14);
+    for (i=0; i<LNBO_num; ++i) memcpy(LNBO_Atoms[i],pairs+5*i,5*sizeof *pairs);
+    free(pairs);
 
     if (SpinP_switch==3){
 
@@ -4158,7 +4148,7 @@ int Input_std(char *file, OpenMXCoreContext *core, int *memory_fileout)
 
               if (2<=level_stdout) printf(" %10.5f -> ",projectors.position[i][k]);
 
-	      if (!isfinite(projectors.position[i][k]) || fabs(projectors.position[i][k])>INT_MAX) goto input_failed;
+	      if (!isfinite(projectors.position[i][k]) || fabs(projectors.position[i][k])>=INT_MAX) goto input_failed;
               itmp = (int)projectors.position[i][k];
 	      if (1.0<projectors.position[i][k]){
 		projectors.position[i][k] = projectors.position[i][k] - (double)itmp;
@@ -5352,7 +5342,7 @@ static int SpeciesString2int(int p)
     Spe_Num_Basis[p][l] = spec.primitive[l];
     if (Cnt_switch==1) Spe_Num_CBasis[p][l] = spec.contracted[l];
   }
-  if (0<=spec.max_l) Spe_MaxL_Basis[p] = spec.max_l;
+  Spe_MaxL_Basis[p] = spec.max_l;
 
   for (l=0; l<5; l++){
     if (2<=level_stdout && Cnt_switch==0 && myid==Host_ID){

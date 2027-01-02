@@ -34,7 +34,7 @@ std::optional<BasisSpec> parse_basis_spec(std::string_view spec, bool allow_cont
   // The original reader's two diagnostics.
   static constexpr const char* format_error = "Format error in Definition of Atomic Species\n";
   const std::size_t dash = spec.find('-');
-  if (dash == std::string_view::npos) return fail(error, format_error);
+  if (dash == std::string_view::npos || dash == 0) return fail(error, format_error);
 
   BasisSpec result;
   result.name = std::string(spec.substr(0, dash));
@@ -46,16 +46,20 @@ std::optional<BasisSpec> parse_basis_spec(std::string_view spec, bool allow_cont
   std::size_t digits = 0;       // digits read since the letter or the last '>'
   int value = 0;        // their value
   bool after_arrow = false;
-  auto finish_pending = [&]() {
-    // digits that follow a letter without '>' are the contracted count of
-    // the original reader (which then rejects them against zero primitives)
-    if (digits && allow_contraction && !after_arrow) result.contracted[l] = value;
+  auto finish_shell = [&]() {
+    if (!digits) return false;
+    if (allow_contraction) {
+      // Preserve the original diagnostic for a missing primitive count.
+      if (!after_arrow) result.primitive[l] = 0;
+      result.contracted[l] = value;
+    } else result.primitive[l] = value;
+    return true;
   };
   for (std::size_t i = dash + 1; i < spec.size(); ++i) {
     const char c = spec[i];
     const int next = angular_index(c);
     if (next >= 0) {
-      if (l >= 0) finish_pending();
+      if (l >= 0 && !finish_shell()) return fail(error, format_error);
       l = next;
       digits = 0;
       value = 0;
@@ -77,13 +81,13 @@ std::optional<BasisSpec> parse_basis_spec(std::string_view spec, bool allow_cont
     if (value>(std::numeric_limits<int>::max()-(c-'0'))/10) return fail(error, format_error);
     value = 10 * value + (c - '0');
     ++digits;
-    if (!allow_contraction) result.primitive[l] = value;
-    else if (after_arrow) result.contracted[l] = value;
   }
-  if (l >= 0) finish_pending();
+  if (l < 0 || !finish_shell()) return fail(error, format_error);
 
+  bool has_contracted = false;
   for (int m = 0; m < 5; ++m) {
     if (result.primitive[m] != 0) result.max_l = m;
+    if (result.contracted[m] != 0) has_contracted = true;
     if (result.primitive[m] < result.contracted[m]) {
       char text[160];
       std::snprintf(text, sizeof text,
@@ -92,6 +96,7 @@ std::optional<BasisSpec> parse_basis_spec(std::string_view spec, bool allow_cont
       return fail(error, text);
     }
   }
+  if (result.max_l < 0 || (allow_contraction && !has_contracted)) return fail(error, format_error);
   return result;
 }
 

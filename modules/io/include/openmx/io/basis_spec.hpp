@@ -9,7 +9,8 @@
 // digits.  A specification without '-', a letter other than s p d f g, a
 // non-digit after a letter, a fourth digit, '>' when contraction is not
 // allowed, and a contracted count above the primitive one are errors.
-// Letters may repeat; the last count wins, as in the original reader.
+// The PAO name and every count are required. At least one basis function
+// must remain after contraction. Repeated letters use the last count.
 
 #include <optional>
 #include <string>
@@ -21,7 +22,7 @@ struct BasisSpec {
   std::string name;        // the characters before '-'
   int primitive[5];        // per l = s p d f g
   int contracted[5];       // per l; zero unless given after '>'
-  int max_l;               // highest l with primitives, -1 when none
+  int max_l;               // highest l with primitives
   bool contraction;        // whether any '>' appeared
 };
 

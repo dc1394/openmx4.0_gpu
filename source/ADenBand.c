@@ -40,7 +40,7 @@ int main(int argc, char *argv[]){
   char *s_vec[20];         // input variable
   double r_vec[20];        // input variable
 
-  char fname[256], fname_1[256], fname_aMulP[256], fname_out[256];
+  char fname_1[256], fname_aMulP[256], fname_out[256];
   char fname_plot[256];
 
   int iR, iG, iB;
@@ -59,10 +59,9 @@ int main(int argc, char *argv[]){
   // check argv 
   if (argc==1){
     printf("\nCould not find an input file.\n\n");
-    exit(0);
+    exit(EXIT_FAILURE);
   }
-  sprintf(fname,"%s",argv[1]);
-  input_open(fname);
+  if (!input_open(argv[1])) return EXIT_FAILURE;
   input_string("Filename.atomMulP",fname_aMulP,"default");
   input_string("Filename.xyzdata",fname_out,"default");
 
@@ -73,7 +72,7 @@ int main(int argc, char *argv[]){
   s_vec[4]="TriMesh";
   s_vec[5]="MulPonly";
   i_vec[0]=1;  i_vec[1]=2;  i_vec[2]=3;   i_vec[3]=4;   i_vec[4]=5;  i_vec[5]=6;
-  i = input_string2int("Calc.Type", &Calc_Type, 6, s_vec, i_vec);
+  if (input_string2int("Calc.Type", &Calc_Type, 6, s_vec, i_vec)<0) return EXIT_FAILURE;
   printf("\nStart \"%s\" Calculation (%d).  \n", s_vec[Calc_Type-1], Calc_Type); 
 
   r_vec[0]=1.0; r_vec[1]=1.0; r_vec[2]=1.0;
@@ -138,14 +137,13 @@ int main(int argc, char *argv[]){
   }//if(Nkpath>0)
 
   input_close();
-  if (i < 0)  exit(0);
 
   // ### Get Calculation Data ##############################
   if((fp = fopen(fname_aMulP,"r")) != NULL){ 
     printf("\nInput filename is \"%s\"  \n\n", fname_aMulP);
   }else{
     printf("Cannot open MulP File. \"%s\" is not found.\n" ,fname_aMulP);
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
   fscanf(fp,"%d", &Data_size);
@@ -232,6 +230,7 @@ int main(int argc, char *argv[]){
   strcat(fname_1,".MulPop");
 
   fp1 = fopen(fname_1,"w");
+  if (!fp1) { perror(fname_1); return EXIT_FAILURE; }
   fprintf(fp1,"# kx[Ang-1]   ky[Ang-1]   kz[Ang-1]   Eig[eV]     Num_Ele     Spin_x      Spin_y      Spin_z  \n");
 
   for(l=l_min;l<=l_max;l++){
@@ -240,6 +239,7 @@ int main(int argc, char *argv[]){
     name_Nband(fname_1,"_",l);
 
     fp = fopen(fname_1,"w");
+    if (!fp) { perror(fname_1); return EXIT_FAILURE; }
     fprintf(fp,"# kx[Ang-1]   ky[Ang-1]   kz[Ang-1]   Eig[eV]     Num_Ele     Spin_x      Spin_y      Spin_z  \n");
 
     k = 0;
@@ -297,6 +297,7 @@ int main(int argc, char *argv[]){
     strcat(fname_1,".MulPop_D");
 
     fp1 = fopen(fname_1,"w");
+    if (!fp1) { perror(fname_1); return EXIT_FAILURE; }
     fprintf(fp1,"# kx[Ang-1]   ky[Ang-1]   kz[Ang-1]   Eig[eV]     Num_Ele     Spin_x      Spin_y      Spin_z      line-k  \n");
 
 
@@ -355,6 +356,7 @@ int main(int argc, char *argv[]){
     strcpy(fname_plot,fname_out);
     strcat(fname_plot,".GNUADenB");
     fp1 = fopen(fname_plot,"w");
+    if (!fp1) { perror(fname_plot); return EXIT_FAILURE; }
     fprintf(fp1,"se para\n");
     fprintf(fp1,"se si ra 1\n");
     fprintf(fp1,"se yl 'E-E_F (eV)'\n");
@@ -397,6 +399,7 @@ int main(int argc, char *argv[]){
 	d0 = ((double)i)*0.02;    d1 = ((double)i+ADen_Scale)*0.02;
       }
       fp = fopen(fname_1,"w");
+      if (!fp) { perror(fname_1); return EXIT_FAILURE; }
       fprintf(fp,"# k-line     Eig[eV]     Num_Ele     Spin_x      Spin_y      Spin_z  \n");
       k = 0;
       for(j=0;j<BandAden_size;j++){

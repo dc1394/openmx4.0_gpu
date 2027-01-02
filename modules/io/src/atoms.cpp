@@ -26,16 +26,14 @@ bool integer(const std::string& token, int& value) noexcept
   return true;
 }
 
-}  // namespace
-
-std::optional<std::vector<AtomDefinition>> read_atom_definitions(KeywordFile& file, int expected, bool noncollinear,
-                                                                 std::string* error)
+std::optional<std::vector<AtomDefinition>> read_atom_block(KeywordFile& file, const char* name,
+                                                            int expected, bool noncollinear, std::string* error)
 {
-  static constexpr const char* format_error = "Format error for Atoms.SpeciesAndCoordinates\n";
+  const std::string format_error = "Format error for " + std::string(name) + "\n";
   if (error) error->clear();
-  const std::optional<std::vector<std::string>> lines = file.block("Atoms.SpeciesAndCoordinates");
+  const auto lines = file.block(name);
   if (!lines) {
-    if (file.find("<Atoms.SpeciesAndCoordinates") && error) *error = format_error;
+    if (file.find("<" + std::string(name)) && error) *error = format_error;
     return std::nullopt;
   }
   if (expected < 0 || static_cast<int>(lines->size()) != expected) {
@@ -87,18 +85,33 @@ std::optional<std::vector<AtomDefinition>> read_atom_definitions(KeywordFile& fi
   return atoms;
 }
 
+}  // namespace
+
+std::optional<std::vector<AtomDefinition>> read_atom_definitions(KeywordFile& file, int expected, bool noncollinear,
+                                                                 std::string* error)
+{
+  return read_atom_block(file, "Atoms.SpeciesAndCoordinates", expected, noncollinear, error);
+}
+
 }  // namespace openmx::io
 
 extern "C" int openmx_io_read_atom_definitions(OpenMXKeywordFiles* files, int count, int noncollinear,
                                                OpenMXAtomDefinition* atoms, char* message, size_t message_capacity)
 {
+  return openmx_io_read_atom_block(files, "Atoms.SpeciesAndCoordinates", count, noncollinear,
+                                   atoms, message, message_capacity);
+}
+
+extern "C" int openmx_io_read_atom_block(OpenMXKeywordFiles* files, const char* name, int count, int noncollinear,
+                                        OpenMXAtomDefinition* atoms, char* message, size_t message_capacity)
+{
   if (message && message_capacity) message[0] = '\0';
-  if (!files || count < 0 || (count > 0 && !atoms)) return -1;
+  if (!files || !name || !*name || count < 0 || (count > 0 && !atoms)) return -1;
   openmx::io::KeywordFile* file = openmx_io_keyword_files_current(files);
   if (!file) return -1;
   try {
     std::string error;
-    const auto parsed = openmx::io::read_atom_definitions(*file, count, noncollinear != 0, &error);
+    const auto parsed = openmx::io::read_atom_block(*file, name, count, noncollinear != 0, &error);
     if (!parsed) {
       if (error.empty()) return 0;
       if (message && message_capacity) std::snprintf(message, message_capacity, "%s", error.c_str());

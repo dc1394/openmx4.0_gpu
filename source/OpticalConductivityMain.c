@@ -56,8 +56,9 @@ void file_read(char *fileopt,char *fileeig)
    FILE *fp;
    int NJ;
 
-   input_open(fileopt);
+   if (!input_open(fileopt)) exit(EXIT_FAILURE);
    input_int("nspin",&nspin,0);
+   if (nspin<0 || nspin>3) { fprintf(stderr,"Invalid nspin.\n"); exit(EXIT_FAILURE); }
 
    iemin0=(int*)malloc(sizeof(int)*(nspin+1));
    iemax0=(int*)malloc(sizeof(int)*(nspin+1));
@@ -78,6 +79,7 @@ void file_read(char *fileopt,char *fileeig)
    printf(" # freqmax=%lf\n",freqmax);
 
    input_int("N", &NJ,0);
+   if (NJ<1) { fprintf(stderr,"Missing or invalid N.\n"); exit(EXIT_FAILURE); }
    for (spin=0;spin<=nspin;spin++) {
 
 #if 0
@@ -130,13 +132,16 @@ void file_read(char *fileopt,char *fileeig)
       if (fp=input_find(buf) ) {
         for (ia=0;ia<=iemax0[spin]-iemin0[spin];ia++) {
          for (ib=0;ib<=iemax0[spin]-iemin0[spin];ib++) { 
-           fscanf(fp,"%le",&Jij[spin][ia][ib][iaxes]);
+           if (fscanf(fp,"%le",&Jij[spin][ia][ib][iaxes])!=1) {
+             fprintf(stderr,"Incomplete matrix in %s.\n",buf);
+             exit(EXIT_FAILURE);
+           }
          }
         }
       }  /* if fp=input_find() */
       else {
         printf("can not find the keyword %s\n",buf);
-        exit(0);
+        exit(EXIT_FAILURE);
       }
     }  /* for iaxes */
 
@@ -146,13 +151,22 @@ void file_read(char *fileopt,char *fileeig)
 
    /**************************************************/
 
-  input_open(fileeig);
+  if (!input_open(fileeig)) exit(EXIT_FAILURE);
   sprintf(buf,"<Eigenvalues");
-  if (fp=input_find(buf) ) {
-    for (spin=0; spin<=nspin; spin++) {
-      fscanf(fp,"%d %d %d",&i1,&i1,&i1); /* dummy */
-      for (ie=iemin0[spin];ie<=iemax0[spin];ie++) {
-        fscanf(fp,"%lf",&eig[spin][ie-iemin0[spin]]);
+  fp=input_find(buf);
+  if (!fp) {
+    fprintf(stderr,"Missing <Eigenvalues block.\n");
+    exit(EXIT_FAILURE);
+  }
+  for (spin=0; spin<=nspin; spin++) {
+    if (fscanf(fp,"%d %d %d",&i1,&i2,&i3)!=3) {
+      fprintf(stderr,"Incomplete <Eigenvalues header.\n");
+      exit(EXIT_FAILURE);
+    }
+    for (ie=iemin0[spin];ie<=iemax0[spin];ie++) {
+      if (fscanf(fp,"%lf",&eig[spin][ie-iemin0[spin]])!=1) {
+        fprintf(stderr,"Incomplete <Eigenvalues block.\n");
+        exit(EXIT_FAILURE);
       }
     }
   }
@@ -197,11 +211,11 @@ void calc_opticalconductivity(char *fileout)
 
   if ( (fp=fopen(fileout,"w"))==NULL ) {
 
-    setvbuf(fp,buf,_IOFBF,fp_bsize);  /* setvbuf */
     printf("can not open a file %s\n",fileout);
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
+  setvbuf(fp,buf,_IOFBF,fp_bsize);
   pi2 = sqrt(PI);
   /* allocate */
 
@@ -291,7 +305,10 @@ void calc_opticalconductivity(char *fileout)
     }
   }
 
-  fclose(fp);
+  if (ferror(fp) || fclose(fp)!=0) {
+    fprintf(stderr,"Failed to write %s.\n",fileout);
+    exit(EXIT_FAILURE);
+  }
 #endif 
 
 }
@@ -304,7 +321,7 @@ int main(int argc, char **argv)
 
   if (argc<4 )  {
     printf("usage :  thisprogram file.optical file.Dos.val file.opticaloutput\n");
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
   file_read(argv[1],argv[2]);

@@ -69,7 +69,7 @@ int main(int argc, char *argv[])
     printf("    -d mdbl 2.2  a mean deviation between bond lengths\n");
     printf("                 2.2 (Ang) means a cutoff bond length which\n");
     printf("                 can be taken into account in the calculation\n\n");
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
   po_d = 0;
@@ -80,6 +80,10 @@ int main(int argc, char *argv[])
     }
   }
 
+  if (!po_d || d_i+1>=argc) {
+    fprintf(stderr,"Missing -d option or method.\n");
+    return EXIT_FAILURE;
+  }
   if (strcmp(argv[d_i+1],"rmsd")==0){
     anal_switch = 1;
     if (argc!=5){
@@ -91,7 +95,7 @@ int main(int argc, char *argv[])
       printf("    -d mdbl      a mean deviation between bond lengths\n\n");
       printf("                 2.2 (Ang) means a cutoff bond length which\n");
       printf("                 can be taken into account in the calculation\n\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     }
   }  
   else if (strcmp(argv[d_i+1],"md")==0){
@@ -105,13 +109,13 @@ int main(int argc, char *argv[])
       printf("    -d mdbl      a mean deviation between bond lengths\n\n");
       printf("                 2.2 (Ang) means a cutoff bond length which\n");
       printf("                 can be taken into account in the calculation\n\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     }
   }  
   else if (strcmp(argv[d_i+1],"mdbl")==0){
     anal_switch = 3;
 
-    if (argc!=6){
+    if (argc!=6 || d_i+2>=argc){
       printf("Usage:\n");
       printf("  ./diff_geo file1.xyz file2.xyz -d mdbl 2.2\n\n");
       printf("   option\n");    
@@ -120,19 +124,19 @@ int main(int argc, char *argv[])
       printf("    -d mdbl      a mean deviation between bond lengths\n\n");
       printf("                 2.2 (Ang) means a cutoff bond length which\n");
       printf("                 can be taken into account in the calculation\n\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     }
 
     BL0 = atof(argv[d_i+2]); 
     if (BL0<0.0){
       printf("Cutoff bond length is negative.\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     }
   }  
 
   else{
     printf("  This option is not supported.\n");
-    exit(0);
+    exit(EXIT_FAILURE);
   }  
 
   sprintf(file1,"%s",argv[1]);  
@@ -470,7 +474,7 @@ void read_xyzfiles(char file1[100], char file2[100])
   }
   else{
     printf("Failure of reading %s\n",file1);
-    exit(0);
+    exit(EXIT_FAILURE);
   }
   
   /* read the second file */
@@ -497,7 +501,7 @@ void read_xyzfiles(char file1[100], char file2[100])
   }
   else{
     printf("Failure of reading %s\n",file2);
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
   if (atomnum1!=atomnum2){

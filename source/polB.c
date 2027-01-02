@@ -22,6 +22,7 @@
 #include <sys/time.h> 
 #include "mpi.h"
 #include "read_scfout.h"
+#include "openmx_failure.h"
 #include "lapack_prototypes.h"
 #include "f77func.h"
 
@@ -2172,9 +2173,19 @@ void lapack_dstevx2(INTEGER N, double *D, double *E, double *W, dcomplex **ev)
   WORK = (double*)malloc(sizeof(double)*5*N);
   IWORK = (INTEGER*)malloc(sizeof(INTEGER)*5*N);
   IFAIL = (INTEGER*)malloc(sizeof(INTEGER)*N);
+  if (!Z || !WORK || !IWORK || !IFAIL) {
+    fprintf(stderr,"Could not allocate DSTEVX workspace.\n");
+    openmx_fatal_exit();
+  }
 
   F77_NAME(dstevx,DSTEVX)( JOBZ, RANGE, &N,  D, E, &VL, &VU, &IL, &IU, &ABSTOL,
            &M, W, Z, &LDZ, WORK, IWORK, IFAIL, &INFO );
+
+  if (INFO!=0 || M!=N) {
+    fprintf(stderr,"DSTEVX failed (INFO=%lld, found %lld of %lld eigenvalues).\n",
+            (long long)INFO,(long long)M,(long long)N);
+    openmx_fatal_exit();
+  }
 
   /* store eigenvectors */
 
@@ -2188,14 +2199,6 @@ void lapack_dstevx2(INTEGER N, double *D, double *E, double *W, dcomplex **ev)
   /* shift ko by 1 */
   for (i=N; i>=1; i--){
     W[i]= W[i-1];
-  }
-
-  if (INFO>0) {
-    printf("\n error in dstevx_, info=%d\n\n",INFO);
-  }
-  if (INFO<0) {
-    printf("info=%d in dstevx_\n",INFO);
-    exit(0);
   }
 
   free(Z);

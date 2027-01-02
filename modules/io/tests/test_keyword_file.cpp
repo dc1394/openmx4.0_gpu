@@ -460,7 +460,13 @@ void atoms() {
     " 1  O  0.000 0.000 0.000  3.0 3.0\n"
     " 2  H  0.757 0.586 0.000  0.5 0.5  on\n"
     " 3  H -0.757 0.586 1e-3   0.5\n"              // a short line: the down charge is missing
-    "Atoms.SpeciesAndCoordinates>\n");
+    "Atoms.SpeciesAndCoordinates>\n"
+    "<LeftLeadAtoms.SpeciesAndCoordinates\n"
+    " 1 H 1.25 0 0 0.5 0.5\n"
+    "LeftLeadAtoms.SpeciesAndCoordinates>\n"
+    "<RightLeadAtoms.SpeciesAndCoordinates\n"
+    " 1 H 2.25 0 0 0.5 0.5xxx\n"
+    "RightLeadAtoms.SpeciesAndCoordinates>\n");
   const std::string noncollinear = dir.write("nc.dat",
     "<Atoms.SpeciesAndCoordinates\n"
     " 1 Mn 0.0 0.0 0.0 8.0 5.0 90.0 0.0 90.0 0.0 1 off\n"
@@ -506,6 +512,11 @@ void atoms() {
   require(c[1].fields == 8 && std::string(c[1].orbital_polarization) == "on" && c[2].spin[1] == 0.0 && c[0].index == 1, "C records");
   require(openmx_io_read_atom_definitions(lib, 1, 0, c, message, sizeof message) == -1 && std::string(message) == "Format error for Atoms.SpeciesAndCoordinates\n", "C count mismatch");
   require(openmx_io_read_atom_definitions(nullptr, 3, 0, c, message, sizeof message) == -1, "C null stack");
+  require(openmx_io_read_atom_block(lib, "LeftLeadAtoms.SpeciesAndCoordinates", 1, 0, c, message, sizeof message) == 1
+          && c[0].fields == 7 && c[0].index == 1 && c[0].position[0] == 1.25, "left lead");
+  require(openmx_io_read_atom_block(lib, "RightLeadAtoms.SpeciesAndCoordinates", 1, 0, c, message, sizeof message) == -1
+          && std::string(message) == "Format error for RightLeadAtoms.SpeciesAndCoordinates\n", "invalid lead charge");
+  require(openmx_io_read_atom_block(lib, "Missing", 1, 0, c, message, sizeof message) == 0 && !message[0], "missing lead");
   openmx_io_keyword_files_destroy(lib);
   std::fprintf(stderr, "PASS io atoms\n");
 }

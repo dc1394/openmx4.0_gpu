@@ -24,6 +24,7 @@ Log of jx.c:
 //#include <assert.h>
 
 #include "mpi.h"
+#include "openmx_failure.h"
 #include <omp.h>
 #include "lapack_prototypes.h"
 #include "f77func.h"
@@ -77,12 +78,12 @@ int main(int argc, char *argv[])
   if (argc<=1){
     if (myid==0) printf("\n  scfout file is not found.\n\n");
     MPI_Finalize();
-    exit(0);
+    exit(EXIT_FAILURE);
   }
   else if (argc<=2){
     if (myid==0) printf("\n  config file is not found.\n\n");
     MPI_Finalize();
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
   read_scfout(argv);
@@ -162,9 +163,7 @@ int main(int argc, char *argv[])
       printf("   Number of k-grids: %i %i %i \n", num_Kgrid[0], num_Kgrid[1], num_Kgrid[2]);
       if ( num_Kgrid[0]<=0 || num_Kgrid[1]<=0 || num_Kgrid[2]<=0 ){
         printf("\n   ERROR: invalid number of k-grids\n");
-        MPI_Abort(comm1,0);
-        MPI_Finalize();
-        exit(0);
+        openmx_fatal_exit();
       }
     }
     if (flag_periodic_sum == 1 ){

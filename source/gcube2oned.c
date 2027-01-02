@@ -7,7 +7,7 @@
 
       Usage:
 
-         ./gcube2oned input.cube 
+         ./gcube2oned input.cube axis_number
 
   Log of gcube2onede.c:
 
@@ -15,159 +15,51 @@
 
 ***********************************************************************/
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <math.h>
-#include <string.h>
+#include "openmx_cube.h"
 
-#define fp_bsize         1048576     /* buffer size for setvbuf */
-#define Hartree2eV      27.2113845                
-#define BohrR           0.529177249              /* Angstrom       */
-
-int main(int argc, char *argv[]) 
+static int project(FILE *in, int axis)
 {
-  int i,j,itmp,n1,n2,n3,po,axis;
-  int atomnum1,atomnum2;
-  int Ngrid1_1,Ngrid1_2,Ngrid1_3;
-  int Ngrid2_1,Ngrid2_2,Ngrid2_3;
-  double **Gxyz1,**Gxyz2;
-  double ***CubeData1,***CubeData2;
-  double Grid_Origin1[4];
-  double Grid_Origin2[4];
-  double gtv1[4][4],gtv2[4][4];
-  double dtmp,step;
-  char ctmp[100];
-  char buf[1000],buf2[1000],*c;
-  FILE *fp1,*fp2;
-  char fp_buf[fp_bsize];          /* setvbuf */
-
-  if (argc!=3){
-    printf("Usage:\n");
-    printf("  ./gcube2oned input.cube axis_number\n");
-    exit(0);
+  OpenMXCube cube;
+  if (!openmx_cube_header(in,0,&cube,NULL,"")) return 0;
+  for (int i=0; i<cube.atoms; ++i) {
+    double atom[5];
+    if (!openmx_cube_atom(in,0,atom)) return 0;
   }
-
-  axis = atoi(argv[2]); 
-
-  /*******************************************
-               read the first file 
-  *******************************************/
-
-  if ((fp1 = fopen(argv[1],"r")) != NULL){
-
-    setvbuf(fp1,fp_buf,_IOFBF,fp_bsize);  /* setvbuf */
-
-    /* scanf cube tile */
-
-    fscanf(fp1,"%s",ctmp);
-    fscanf(fp1,"%s",ctmp);
-    fscanf(fp1,"%d",&atomnum1);
-    fscanf(fp1,"%lf %lf %lf",&Grid_Origin1[1],&Grid_Origin1[2],&Grid_Origin1[3]);
-    fscanf(fp1,"%d",&Ngrid1_1);
-    fscanf(fp1,"%lf %lf %lf",&gtv1[1][1],&gtv1[1][2],&gtv1[1][3]);
-    fscanf(fp1,"%d",&Ngrid1_2);
-    fscanf(fp1,"%lf %lf %lf",&gtv1[2][1],&gtv1[2][2],&gtv1[2][3]);
-    fscanf(fp1,"%d",&Ngrid1_3);
-    fscanf(fp1,"%lf %lf %lf",&gtv1[3][1],&gtv1[3][2],&gtv1[3][3]);
-
-    /* allocation of arrays */
-
-    Gxyz1 = (double**)malloc(sizeof(double*)*(atomnum1+1)); 
-    for (i=0; i<(atomnum1+1); i++){
-      Gxyz1[i] = (double*)malloc(sizeof(double)*4); 
-    }
-
-    CubeData1 = (double***)malloc(sizeof(double**)*Ngrid1_1); 
-    for (i=0; i<Ngrid1_1; i++){
-      CubeData1[i] = (double**)malloc(sizeof(double*)*Ngrid1_2); 
-      for (j=0; j<Ngrid1_2; j++){
-        CubeData1[i][j] = (double*)malloc(sizeof(double)*Ngrid1_3); 
+  /* Accumulate one sum per plane. Preserve the original order of all
+     summands within a plane for each of the three projections. */
+  double *sum=calloc((size_t)cube.n[axis],sizeof(double));
+  if (!sum) return 0;
+  int pos[3];
+  for (pos[0]=0; pos[0]<cube.n[0]; ++pos[0]) {
+    for (pos[1]=0; pos[1]<cube.n[1]; ++pos[1]) {
+      for (pos[2]=0; pos[2]<cube.n[2]; ++pos[2]) {
+        double x;
+        if (fscanf(in,"%lf",&x)!=1 || !isfinite(sum[pos[axis]]+=x)) {
+          free(sum);
+          return 0;
+        }
       }
     }
-
-    /* scanf xyz coordinates */
-
-    for (i=1; i<=atomnum1; i++){
-      fscanf(fp1,"%lf %lf %lf %lf %lf",&Gxyz1[i][0],&dtmp,&Gxyz1[i][1],&Gxyz1[i][2],&Gxyz1[i][3]);
-    }
-
-    /* scanf cube data */
-
-    for (n1=0; n1<Ngrid1_1; n1++){
-      for (n2=0; n2<Ngrid1_2; n2++){
-        for (n3=0; n3<Ngrid1_3; n3++){
-          fscanf(fp1,"%lf",&CubeData1[n1][n2][n3]);
-	}
-      }
-    }
-
-    fclose(fp1);
   }
-  else{
-    printf("error in scanfing %s\n",argv[1]);
-  }
-
-  /*******************************************
-                make a file 
-  *******************************************/
-
-  step = BohrR*sqrt(gtv1[axis][1]*gtv1[axis][1]+gtv1[axis][2]*gtv1[axis][2]+gtv1[axis][3]*gtv1[axis][3]);
-
-  if (axis==1){
-
-    for (n1=0; n1<Ngrid1_1; n1++){
-      double sum = 0.0;
-      for (n2=0; n2<Ngrid1_2; n2++){
-	for (n3=0; n3<Ngrid1_3; n3++){
-	  sum += CubeData1[n1][n2][n3];
-	}
-      }
-      printf("%5d %18.15f %18.15f\n",n1,step*(double)n1,sum/(double)(n2*n3));
-    }
-  }
-
-  else if (axis==2){
-
-    for (n2=0; n2<Ngrid1_2; n2++){
-      double sum = 0.0;
-      for (n1=0; n1<Ngrid1_1; n1++){
-	for (n3=0; n3<Ngrid1_3; n3++){
-	  sum += CubeData1[n1][n2][n3];
-	}
-      }
-      printf("%5d %18.15f %18.15f\n",n1,step*(double)n2,sum/(double)(n1*n3));
-    }
-  }
-
-  else if (axis==3){
-
-    for (n3=0; n3<Ngrid1_3; n3++){
-      double sum = 0.0;
-      for (n1=0; n1<Ngrid1_1; n1++){
-	for (n2=0; n2<Ngrid1_2; n2++){
-	  sum += CubeData1[n1][n2][n3];
-	}
-      }
-      printf("%5d %18.15f %18.15f\n",n1,step*(double)n3,sum/(double)(n1*n2));
-    }
-  }
-
-  /* freeing of arrays */
-
-  for (i=0; i<(atomnum1+1); i++){
-    free(Gxyz1[i]);
-  }
-  free(Gxyz1);
-
-  for (i=0; i<Ngrid1_1; i++){
-    for (j=0; j<Ngrid1_2; j++){
-      free(CubeData1[i][j]);
-    }
-    free(CubeData1[i]);
-  }
-  free(CubeData1);
+  int ok=openmx_cube_end(in,0);
+  const double *v=cube.step[axis];
+  const double step=0.529177249*sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
+  const double area=(double)(cube.points/cube.n[axis]);
+  for (int i=0; ok && i<cube.n[axis]; ++i)
+    ok=printf("%5d %18.15f %18.15f\n",i,step*i,sum[i]/area)>0;
+  free(sum);
+  return ok && fflush(stdout)==0;
 }
 
-
-
-
+int main(int argc, char **argv)
+{
+  if (argc!=3 || strlen(argv[2])!=1 || argv[2][0]<'1' || argv[2][0]>'3') {
+    fprintf(stderr,"Usage: %s input.cube axis_number (1, 2 or 3)\n",argv[0]);
+    return EXIT_FAILURE;
+  }
+  FILE *in=fopen(argv[1],"r");
+  int ok=in && project(in,argv[2][0]-'1');
+  if (in && fclose(in)!=0) ok=0;
+  if (!ok) fprintf(stderr,"Cannot project %s. Check cube data and output.\n",argv[1]);
+  return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}

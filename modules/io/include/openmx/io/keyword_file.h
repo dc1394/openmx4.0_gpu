@@ -53,6 +53,17 @@ int openmx_io_doublev(OpenMXKeywordFiles* files, const char* key, int count,
 int openmx_io_intv(OpenMXKeywordFiles* files, const char* key, int count,
                    int* values, const int* fallback);
 
+/* Pass the name without angle brackets. Both functions leave all output
+   unchanged on a missing (0) or malformed (-1) block. Lists may wrap.
+   Numbered rows contain index 1..count followed by columns integers.
+   The caller provides a row-major count x columns output buffer. */
+int openmx_io_int_list(OpenMXKeywordFiles* files, const char* name, int count, int* values);
+int openmx_io_indexed_ints(OpenMXKeywordFiles* files, const char* name, int count, int columns,
+                          int* values);
+/* Unnumbered rows of finite real values. The output is unchanged on error. */
+int openmx_io_real_rows(OpenMXKeywordFiles* files, const char* name, int count, int columns,
+                       double* values);
+
 /* The top file's stream positioned after the line whose first token is key,
    or NULL when absent (or nothing is open). */
 FILE* openmx_io_find(OpenMXKeywordFiles* files, const char* key);

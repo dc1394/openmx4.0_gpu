@@ -27,8 +27,8 @@
 #include <errno.h>
 #include <limits.h>
 #include <stdint.h>
-#include <sys/stat.h>
 #include "mpi.h"
+#include "openmx_failure.h"
 
 
 static int  Input_HKS( int validate_only, double *Uele, double *****CH , const OpenMXElectronicViews *electronic);
@@ -103,6 +103,21 @@ int RestartFileDFT(char *mode, int MD_iter, double *Uele, double *****H, double 
   *etime = Etime - Stime;
 
   return ret;
+}
+
+/* A correct size does not make a checkpoint usable. Inspect H, iHNL and
+   DM before publishing any rows, including rows owned by other ranks.
+   Keep the scratch size independent of the basis and neighbourhood. */
+static int valid_hks_payload(FILE *fp, uint64_t values)
+{
+  double block[4096];
+  while (values) {
+    const size_t n=values>4096 ? 4096 : (size_t)values;
+    if (fread(block,sizeof(*block),n,fp)!=n) return 0;
+    for (size_t i=0; i<n; ++i) if (!isfinite(block[i])) return 0;
+    values-=n;
+  }
+  return fgetc(fp)==EOF && !ferror(fp);
 }
 
 int Input_HKS( int validate_only, double *Uele, double *****CH , const OpenMXElectronicViews *electronic)
@@ -216,16 +231,18 @@ int Input_HKS( int validate_only, double *Uele, double *****CH , const OpenMXEle
         /* Check the exact payload before writing into any live matrix.
            A previous geometry may have a different neighbour list. */
         const uint64_t planes=2*(1+SpinP_switch)+(SpinP_switch==3 ? 3 : 0);
-        uint64_t bytes=(10+metadata)*sizeof(int)+sizeof(double);
+        const uint64_t header=(10+metadata)*sizeof(int)+sizeof(double);
+        uint64_t bytes=header;
         for (int k=0;k<=pFNAN;++k) {
           int orbitals=p_vec[5*(pFNAN+1)+k];
-          if (orbitals<1 || orbitals>List_YOUSO[7]) goto invalid_hks;
+          if (p_vec[k]<1 || p_vec[k]>atomnum || orbitals<1 || orbitals>List_YOUSO[7]) goto invalid_hks;
           uint64_t block=planes*sizeof(double)*(uint64_t)TNO1;
           if ((uint64_t)orbitals>(UINT64_MAX-bytes)/block) goto invalid_hks;
           bytes+=block*orbitals;
         }
         if (bytes!=(uint64_t)file.st_size) goto invalid_hks;
         if (validate_only) {
+          if (!valid_hks_payload(fp,(bytes-header)/sizeof(double))) goto invalid_hks;
           free(p_vec);
           fclose(fp);
           continue;
@@ -448,7 +465,7 @@ int Input_HKS( int validate_only, double *Uele, double *****CH , const OpenMXEle
   return my_check;
 
 invalid_hks:
-  fprintf(stderr,"Incomplete or incompatible Hamiltonian restart %s\n",fileHKS);
+  fprintf(stderr,"Incomplete, non-finite or incompatible Hamiltonian restart %s\n",fileHKS);
   free(tmpvec);
   free(p_vec);
   fclose(fp);
@@ -459,22 +476,51 @@ invalid_hks:
 
 
 
+/* A failed writer must not publish a success marker or leave the other
+   ranks waiting in the next checkpoint barrier. */
+static void restart_write_error(const char *path)
+{
+  fprintf(stderr,"Failed to save restart file %s.\n",path);
+  openmx_fatal_exit();
+}
+
+static void restart_close(FILE *fp, const char *path)
+{
+  int failed=ferror(fp);
+  if (fclose(fp)!=0 || failed) restart_write_error(path);
+}
+
+static void write_slab(const char *path, const double *data, size_t count)
+{
+  FILE *fp=fopen(path,"wb");
+  if (!fp || (count && fwrite(data,sizeof(*data),count,fp)!=count)) restart_write_error(path);
+  restart_close(fp,path);
+}
+
+static void write_hks_planes(FILE *fp, const char *path, double *****matrix,
+                             int spins, int local, int rows, int neighbours, const int *width)
+{
+  for (int spin=0; spin<spins; ++spin) {
+    for (int h=0; h<neighbours; ++h) {
+      const size_t n=width[h];
+      for (int i=0; i<rows; ++i) {
+        if (fwrite(matrix[spin][local][h][i],sizeof(double),n,fp)!=n) restart_write_error(path);
+      }
+    }
+  }
+}
+
 void Output_HKS(int MD_iter, double *Uele, double *****CH , const OpenMXElectronicViews *electronic)
 {
   double ******DM=electronic->DM;
   double *****iHNL=electronic->iHNL;
 
-  int Mc_AN,Gc_AN,h_AN,i,j,can,Gh_AN;
-  int wan1,wan2,TNO1,TNO2,spin,Rn,po;
-  int i_vec[20],*p_vec;
-  int numprocs,myid;
-  char operate[1000];
-  char fileHKS[YOUSO10];
+  int Mc_AN,Gc_AN,h_AN,Gh_AN,wan1,TNO1,Rn;
+  int myid;
+  char operate[YOUSO10],fileHKS[YOUSO10];
   FILE *fp;
-  char buf[fp_bsize];          /* setvbuf */
+  char buf[fp_bsize];
 
-  /* MPI */
-  MPI_Comm_size(mpi_comm_level1,&numprocs);
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
   /* delete if there are */
@@ -483,12 +529,16 @@ void Output_HKS(int MD_iter, double *Uele, double *****CH , const OpenMXElectron
 
     if (MD_iter==1){
       sprintf(operate,"%s%s_rst",filepath,filename);
-      mkdir(operate,0775); 
+      if (mkdir(operate,0775)!=0 && errno!=EEXIST) restart_write_error(operate);
     }
+
+    /* Invalidate the old set before replacing even one atom or slab. */
+    sprintf(operate,"%s%s_rst/%s.crst_check",filepath,filename,filename);
+    if (unlink(operate)!=0 && errno!=ENOENT) restart_write_error(operate);
 
     for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
       sprintf(operate,"%s%s_rst/%s.rst%i",filepath,filename,filename,Gc_AN);
-      remove(operate);
+      if (unlink(operate)!=0 && errno!=ENOENT) restart_write_error(operate);
     }
   }
 
@@ -504,120 +554,36 @@ void Output_HKS(int MD_iter, double *Uele, double *****CH , const OpenMXElectron
 
     sprintf(fileHKS,"%s%s_rst/%s.rst%i",filepath,filename,filename,Gc_AN);
 
-    po = 0;
+    fp=fopen(fileHKS,"wb");
+    if (!fp) restart_write_error(fileHKS);
+    setvbuf(fp,buf,_IOFBF,fp_bsize);
 
-    do {
-
-      if ((fp = fopen(fileHKS,"wb")) != NULL){
-
-         setvbuf(fp,buf,_IOFBF,fp_bsize);  /* setvbuf */
-
-	/****************************************************
-         List_YOUSO[23] 0:  non spin poralized
-                        1:  spin poralized
-                        3:  spin non-collinear
-         List_YOUSO[1]  atomnum
-         List_YOUSO[8]  max # of atoms in a rcut-off cluster
-         List_YOUSO[7]  max # of orbitals including an atom
-	****************************************************/
-
-	i_vec[0] = SpinP_switch;
-	i_vec[1] = List_YOUSO[23];
-	i_vec[2] = List_YOUSO[1];
-	i_vec[3] = List_YOUSO[8];
-	i_vec[4] = List_YOUSO[7];
-	i_vec[5] = atomnum;
-	i_vec[6] = wan1;
-	i_vec[7] = TNO1;
-	i_vec[8] = FNAN[Gc_AN];
-	i_vec[9] = SO_switch;
-
-	fwrite(i_vec,sizeof(int),10,fp);
-
-	/****************************************************
-                  # of orbitals in each FNAN atom
-	****************************************************/
-
-	p_vec = (int*)malloc(sizeof(int)*(FNAN[Gc_AN]+1)*6);
-	for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-	  Gh_AN = natn[Gc_AN][h_AN];
-	  Rn = ncn[Gc_AN][h_AN];
-	  wan2 = WhatSpecies[Gh_AN];
-	  TNO2 = Spe_Total_CNO[wan2];
-	  p_vec[                    h_AN] = Gh_AN;
-	  p_vec[(FNAN[Gc_AN]+1)*1 + h_AN] = atv_ijk[Rn][1];
-	  p_vec[(FNAN[Gc_AN]+1)*2 + h_AN] = atv_ijk[Rn][2];
-	  p_vec[(FNAN[Gc_AN]+1)*3 + h_AN] = atv_ijk[Rn][3];
-	  p_vec[(FNAN[Gc_AN]+1)*4 + h_AN] = wan2;
-	  p_vec[(FNAN[Gc_AN]+1)*5 + h_AN] = TNO2;
-	}
-	fwrite(p_vec,sizeof(int), (FNAN[Gc_AN]+1)*6, fp);
-	free(p_vec);
-
-	/****************************************************
-                               Uele
-	****************************************************/
-
-	fwrite(Uele,sizeof(double),1,fp);
-
-	/****************************************************
-                         Kohn-Sham Hamiltonian
-	****************************************************/
-
-	for (spin=0; spin<=SpinP_switch; spin++){
-	  for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-	    Gh_AN = natn[Gc_AN][h_AN];
-	    wan2 = WhatSpecies[Gh_AN];
-	    TNO2 = Spe_Total_CNO[wan2];
-	    for (i=0; i<TNO1; i++){
-	      fwrite(CH[spin][Mc_AN][h_AN][i],sizeof(double),TNO2,fp);
-	    }
-	  }
-	}
-
-        if (SpinP_switch==3){
-	  for (spin=0; spin<SpinP_switch; spin++){
-	    for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-	      Gh_AN = natn[Gc_AN][h_AN];
-	      wan2 = WhatSpecies[Gh_AN];
-	      TNO2 = Spe_Total_CNO[wan2];
-	      for (i=0; i<TNO1; i++){
-	        fwrite(iHNL[spin][Mc_AN][h_AN][i],sizeof(double),TNO2,fp);
-	      }
-	    }
-  	  }
-        }
-
-	/****************************************************
-                                  DM
-	****************************************************/
-
-	for (spin=0; spin<=SpinP_switch; spin++){
-	  for (h_AN=0; h_AN<=FNAN[Gc_AN]; h_AN++){
-	    Gh_AN = natn[Gc_AN][h_AN];
-	    wan2 = WhatSpecies[Gh_AN];
-	    TNO2 = Spe_Total_CNO[wan2];
-	    for (i=0; i<TNO1; i++){
-	      fwrite(DM[0][spin][Mc_AN][h_AN][i],sizeof(double),TNO2,fp);
-	    }
-	  }
-	}
-
-        /* fclose(fp) */
-
-	fclose(fp);
-
-	po = 1;
-
-      }
-      else{
-
-	printf("Failed in saving the restart file %s\n",fileHKS);      
-	/* openmx gives up to save the restart file. */
-	po = 1;
-      }
-
-    } while (po==0);
+    /* Preserve the on-disk sequence of ten integers, six neighbour
+       columns, energy, H, optional imaginary nonlocal terms, then DM. */
+    const int header[10]={SpinP_switch,List_YOUSO[23],List_YOUSO[1],List_YOUSO[8],List_YOUSO[7],
+                          atomnum,wan1,TNO1,FNAN[Gc_AN],SO_switch};
+    if (fwrite(header,sizeof(header),1,fp)!=1 || FNAN[Gc_AN]<0 || FNAN[Gc_AN]>=INT_MAX/6)
+      restart_write_error(fileHKS);
+    const int n=FNAN[Gc_AN]+1;
+    const size_t length=6*(size_t)n;
+    int *metadata=malloc(length*sizeof(*metadata));
+    if (!metadata) restart_write_error(fileHKS);
+    for (h_AN=0; h_AN<n; ++h_AN) {
+      Gh_AN=natn[Gc_AN][h_AN];
+      Rn=ncn[Gc_AN][h_AN];
+      metadata[h_AN]=Gh_AN;
+      for (int j=1; j<=3; ++j) metadata[j*n+h_AN]=atv_ijk[Rn][j];
+      metadata[4*n+h_AN]=WhatSpecies[Gh_AN];
+      metadata[5*n+h_AN]=Spe_Total_CNO[WhatSpecies[Gh_AN]];
+    }
+    if (fwrite(metadata,sizeof(*metadata),length,fp)!=length ||
+        fwrite(Uele,sizeof(*Uele),1,fp)!=1) restart_write_error(fileHKS);
+    const int *width=metadata+5*n;
+    write_hks_planes(fp,fileHKS,CH,SpinP_switch+1,Mc_AN,TNO1,n,width);
+    if (SpinP_switch==3) write_hks_planes(fp,fileHKS,iHNL,3,Mc_AN,TNO1,n,width);
+    write_hks_planes(fp,fileHKS,DM[0],SpinP_switch+1,Mc_AN,TNO1,n,width);
+    free(metadata);
+    restart_close(fp,fileHKS);
   }
 
   /**************************************************
@@ -632,23 +598,14 @@ void Output_HKS(int MD_iter, double *Uele, double *****CH , const OpenMXElectron
 
     sprintf(fileHKS,"%s%s_rst/%s.cc",filepath,filename,filename);
 
-    if ((fp = fopen(fileHKS,"wb")) != NULL){
-
-      d_vec[0] = system_charge;
-
-      for (Gc_AN=1; Gc_AN<=atomnum; Gc_AN++){
-        Cwan = WhatSpecies[Gc_AN];
-        Zc = Spe_Core_Charge[Cwan];
-	d_vec[Gc_AN] = Zc;
-      }
-
-      fwrite(d_vec,sizeof(double),atomnum+1,fp);
-      fclose(fp);
+    if (!d_vec) restart_write_error(fileHKS);
+    d_vec[0] = system_charge;
+    for (Gc_AN=1; Gc_AN<=atomnum; ++Gc_AN) {
+      Cwan = WhatSpecies[Gc_AN];
+      Zc = Spe_Core_Charge[Cwan];
+      d_vec[Gc_AN] = Zc;
     }
-    else{
-      printf("Failed in saving the cc file %s\n",fileHKS);      
-    }
-
+    write_slab(fileHKS,d_vec,(size_t)atomnum+1);
     free(d_vec);
   }
 
@@ -674,22 +631,8 @@ void Output_Charge_Density(int MD_iter, int depth)
   MPI_Comm_rank(mpi_comm_level1,&myid);
 
   /* allocation of array */
-  TmpRho = (double*)malloc(sizeof(double)*My_NumGridB_AB); 
-
-  /* save numprocs, Ngrid1, Ngrid2, and Ngrid3 */
-
-  if (myid==Host_ID){
-
-    sprintf(file_check,"%s%s_rst/%s.crst_check",filepath,filename,filename);
-
-    if ((fp = fopen(file_check,"w")) != NULL){
-      fprintf(fp,"%d %d %d %d %d",numprocs,Ngrid1,Ngrid2,Ngrid3,SpinP_switch);
-      fclose(fp);
-    }
-    else{
-      printf("Failure of saving %s\n",file_check);
-    }
-  }
+  TmpRho=malloc(sizeof(*TmpRho)*(size_t)My_NumGridB_AB);
+  if (My_NumGridB_AB && !TmpRho) restart_write_error("charge density");
 
   /****************************************************
      output data for  
@@ -720,26 +663,12 @@ void Output_Charge_Density(int MD_iter, int depth)
       sprintf(fileCD1,"%s%s_rst/%s.crst%i_%i_%i",filepath,filename,filename,spin,myid,i);
       sprintf(fileCD2,"%s%s_rst/%s.crst%i_%i_%i",filepath,filename,filename,spin,myid,i+1);
 
-      if ((fp = fopen(fileCD1,"rb")) != NULL){
-	fclose(fp);
-	rename(fileCD1,fileCD2); 
-      }
-    } 
-
-    /* save current data */
+      if (rename(fileCD1,fileCD2)!=0 && errno!=ENOENT) restart_write_error(fileCD2);
+    }
 
     sprintf(fileCD0,"%s%s_rst/%s.crst%i_%i_0",filepath,filename,filename,spin,myid);
-
-    if ((fp = fopen(fileCD0,"wb")) != NULL){
-
-      fwrite(TmpRho,sizeof(double),My_NumGridB_AB,fp);
-      fclose(fp);
-    }
-    else{
-      printf("Could not open a file %s\n",fileCD0);
-    }
-
-  } /* spin */
+    write_slab(fileCD0,TmpRho,My_NumGridB_AB);
+  }
 
   /****************************************************
             output data for ADensity_Grid_B 
@@ -747,17 +676,31 @@ void Output_Charge_Density(int MD_iter, int depth)
  
   sprintf(fileCD0,"%s%s_rst/%s.adrst%i",filepath,filename,filename,myid);
 
-  if ((fp = fopen(fileCD0,"wb")) != NULL){
-
-    fwrite(ADensity_Grid_B,sizeof(double),My_NumGridB_AB,fp);
-    fclose(fp);
-  }
-  else{
-    printf("Could not open a file %s\n",fileCD0);
-  }
-	
-  /* freeing of array */
+  write_slab(fileCD0,ADensity_Grid_B,My_NumGridB_AB);
   free(TmpRho);
+
+  /* A reader may use the checkpoint only after every rank has closed
+     its last file. Publish all five fields in one rename. */
+  MPI_Barrier(mpi_comm_level1);
+  if (myid==Host_ID) {
+    char staged[YOUSO10+8];
+    sprintf(file_check,"%s%s_rst/%s.crst_check",filepath,filename,filename);
+    snprintf(staged,sizeof(staged),"%s.XXXXXX",file_check);
+    int fd=mkstemp(staged);
+    if (fd<0) restart_write_error(file_check);
+    fp=fdopen(fd,"w");
+    if (!fp) {
+      close(fd);
+      unlink(staged);
+      restart_write_error(file_check);
+    }
+    int ok=fprintf(fp,"%d %d %d %d %d\n",numprocs,Ngrid1,Ngrid2,Ngrid3,SpinP_switch)>0;
+    if (fclose(fp)!=0 || !ok || rename(staged,file_check)!=0) {
+      unlink(staged);
+      restart_write_error(file_check);
+    }
+  }
+  MPI_Barrier(mpi_comm_level1);
 }
 
 
@@ -808,6 +751,9 @@ int Input_Charge_Density(OpenMXMemoryLog *memory_log, int MD_iter, const double 
     for (spin=0; spin<=i_vec[4] && valid; spin++){
       for (i=0; i<depth; i++){
 
+        /* An unused older slab need not exist. In particular, do not
+           multiply an old NaN by a zero extrapolation coefficient. */
+        if (i>0 && extpln_coes[i]==0.0) continue;
 	sprintf(fileCD,"%s%s_rst/%s.crst%i_%i_%i",filepath,restart_filename,restart_filename,spin,myid,i);
 
 	if ((fp = fopen(fileCD,"rb")) != NULL){
@@ -839,10 +785,15 @@ int Input_Charge_Density(OpenMXMemoryLog *memory_log, int MD_iter, const double 
 	  }
 
 	}
-        else if (i==0 || errno!=ENOENT || extpln_coes[i]!=0.0) {
+        else {
           valid=0;
           break;
         }
+      }
+      /* Check the extrapolated density as well as the read counts. This
+         catches a non-finite input and overflow of a weighted sum. */
+      for (BN=0; valid && BN<My_NumGridB_AB; ++BN) {
+        if (!isfinite(Density_Grid_B[spin][BN])) valid=0;
       }
     }
     /* Density_Grid_Copy_B2D communicates. No peer may enter it after
@@ -850,7 +801,7 @@ int Input_Charge_Density(OpenMXMemoryLog *memory_log, int MD_iter, const double 
     MPI_Allreduce(MPI_IN_PLACE,&valid,1,MPI_INT,MPI_MIN,mpi_comm_level1);
     if (!valid) {
       free(tmp_array);
-      if (myid==Host_ID) fprintf(stderr,"Incomplete density restart files.\n");
+      if (myid==Host_ID) fprintf(stderr,"Incomplete or non-finite density restart files.\n");
       return 0;
     }
 

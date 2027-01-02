@@ -46,6 +46,14 @@ void gaussian_broadening(char *mode, char basename[YOUSO10], int SpinP_switch, d
  
 char *Delete_path_extension(char *s0, char *r0);
 
+static void read_cohp(void *data, size_t width, size_t count, FILE *file)
+{
+  if (fread(data,width,count,file)!=count) {
+    fprintf(stderr,"Incomplete COHP record.\n");
+    exit(EXIT_FAILURE);
+  }
+}
+
 int main(int argc, char **argv)
 {
   char *file_cohp;
@@ -73,6 +81,10 @@ int main(int argc, char **argv)
                 read data from file_cohp
   ***************************************************/
 
+  if (argc<2) {
+    fprintf(stderr,"Expected a COHP input filename.\n");
+    return EXIT_FAILURE;
+  }
   file_cohp = argv[1];
 
   //printf("file_cohp=%s\n",file_cohp);
@@ -80,36 +92,37 @@ int main(int argc, char **argv)
   fp_cohp = fopen(file_cohp, "r");  
 
   if (fp_cohp==NULL){
-    printf("%s cannot be found.\n",file_cohp);
+    perror(file_cohp);
+    return EXIT_FAILURE;
   }
 
   else{
 
-    fread(&Solver,sizeof(int),1,fp_cohp);
+    read_cohp(&Solver,sizeof(int),1,fp_cohp);
     if (show_flag) printf("Solver=%2d\n",Solver);
 
-    fread(&SpinP_switch,sizeof(int),1,fp_cohp);
+    read_cohp(&SpinP_switch,sizeof(int),1,fp_cohp);
     if (show_flag) printf("SpinP_switch=%2d\n",SpinP_switch);
     if (SpinP_switch==3){
       printf("NC-DFT is not supported.\n"); 
-      exit(0);
+      exit(EXIT_FAILURE);
     } 
 
-    fread(&Numk1,sizeof(int),1,fp_cohp);
-    fread(&Numk2,sizeof(int),1,fp_cohp);
-    fread(&Numk3,sizeof(int),1,fp_cohp);
+    read_cohp(&Numk1,sizeof(int),1,fp_cohp);
+    read_cohp(&Numk2,sizeof(int),1,fp_cohp);
+    read_cohp(&Numk3,sizeof(int),1,fp_cohp);
 
     if (show_flag){
       printf("Numk1=%2d Numk2=%2d Numk3=%2d\n",Numk1,Numk2,Numk3);
     } 
 
-    fread(&NumES,sizeof(int),1,fp_cohp);
+    read_cohp(&NumES,sizeof(int),1,fp_cohp);
     if (show_flag) printf("NumES=%2d\n",NumES);
 
-    fread(&COHP_num_pairs,sizeof(int),1,fp_cohp);
+    read_cohp(&COHP_num_pairs,sizeof(int),1,fp_cohp);
     if (show_flag) printf("COHP_num_pairs=%2d\n",COHP_num_pairs);
 
-    fread(&ChemP,sizeof(double),1,fp_cohp);
+    read_cohp(&ChemP,sizeof(double),1,fp_cohp);
     if (show_flag) printf("ChemP=%15.12f\n",ChemP);
 
     GA_COHP = (int*)malloc(sizeof(int)*COHP_num_pairs);
@@ -162,37 +175,37 @@ int main(int argc, char **argv)
 	      COHP[k1][k2][k3][spin][p] = (double***)malloc(sizeof(double**)*COHP_num_pairs);
 	      COOP[k1][k2][k3][spin][p] = (double***)malloc(sizeof(double**)*COHP_num_pairs);
 
-	      fread(&i,sizeof(int),1,fp_cohp);
+	      read_cohp(&i,sizeof(int),1,fp_cohp);
 	      if (i!=spin){
 		printf("The data seems not to follow the regular format #1.\n"); 
-		exit(0);
+		exit(EXIT_FAILURE);
 	      }
 
-	      fread(i_vec,sizeof(int),3,fp_cohp);
+	      read_cohp(i_vec,sizeof(int),3,fp_cohp);
               if (i_vec[0]!=k1 || i_vec[1]!=k2 || i_vec[2]!=k3){
 		printf("The data seems not to follow the regular format #2.\n"); 
-		exit(0);
+		exit(EXIT_FAILURE);
 	      }
 
-	      fread(&ko[k1][k2][k3][spin][p],sizeof(double),1,fp_cohp);
+	      read_cohp(&ko[k1][k2][k3][spin][p],sizeof(double),1,fp_cohp);
 	      if (show_flag) printf("k1=%2d k2=%2d k3=%2d p=%2d ko=%15.12f\n",k1,k2,k3,p,ko[k1][k2][k3][spin][p]);
 
 	      for (i=0; i<COHP_num_pairs; i++){
 
-		fread(&j,sizeof(int),1,fp_cohp);
+		read_cohp(&j,sizeof(int),1,fp_cohp);
 
 		if (i!=j){
 		  printf("The data seems not to follow the regular format #3.\n"); 
-		  exit(0);
+		  exit(EXIT_FAILURE);
 		}
 
-		fread(&GA_AN,sizeof(int),1,fp_cohp);
-		fread(&GB_AN,sizeof(int),1,fp_cohp);
-		fread(&tnoA,sizeof(int),1,fp_cohp);
-		fread(&tnoB,sizeof(int),1,fp_cohp);
-		fread(&l1,sizeof(int),1,fp_cohp);
-		fread(&l2,sizeof(int),1,fp_cohp);
-		fread(&l3,sizeof(int),1,fp_cohp);
+		read_cohp(&GA_AN,sizeof(int),1,fp_cohp);
+		read_cohp(&GB_AN,sizeof(int),1,fp_cohp);
+		read_cohp(&tnoA,sizeof(int),1,fp_cohp);
+		read_cohp(&tnoB,sizeof(int),1,fp_cohp);
+		read_cohp(&l1,sizeof(int),1,fp_cohp);
+		read_cohp(&l2,sizeof(int),1,fp_cohp);
+		read_cohp(&l3,sizeof(int),1,fp_cohp);
 
 		GA_COHP[i] = GA_AN; 
 		GB_COHP[i] = GB_AN; 
@@ -210,8 +223,8 @@ int main(int argc, char **argv)
 		  COHP[k1][k2][k3][spin][p][i][j] = (double*)malloc(sizeof(double)*tnoB);
 		  COOP[k1][k2][k3][spin][p][i][j] = (double*)malloc(sizeof(double)*tnoB);
 
-		  fread(&COHP[k1][k2][k3][spin][p][i][j][0],sizeof(double),tnoB,fp_cohp);
-		  fread(&COOP[k1][k2][k3][spin][p][i][j][0],sizeof(double),tnoB,fp_cohp);
+		  read_cohp(&COHP[k1][k2][k3][spin][p][i][j][0],sizeof(double),tnoB,fp_cohp);
+		  read_cohp(&COOP[k1][k2][k3][spin][p][i][j][0],sizeof(double),tnoB,fp_cohp);
 
 		  for (k=0; k<tnoB; k++){
 		    if (show_flag){ printf("spin=%2d p=%2d i=%2d j=%2d k=%2d COHP=%15.12f COOP=%15.12f\n",
@@ -248,7 +261,7 @@ int main(int argc, char **argv)
 
     if (method!=1 && method!=2){
       printf("The method is not supported.\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     } 
   }
 
@@ -376,14 +389,14 @@ void tetrahedron(char *mode, char basename[YOUSO10], int SpinP_switch, double Ch
     fgets(buf,1000,stdin); sscanf(buf,"%i",&Dos_N); 
     if (Dos_N<1){
       printf("The number of energy meshes should be a positive integer.\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     } 
 
     printf("Which pair for COHP : (1 to %d)\n",COHP_num_pairs);
     fgets(buf,1000,stdin); sscanf(buf,"%d",&pair_index);
     if (pair_index<1 || COHP_num_pairs<pair_index){
       printf("The index of COHP is not the range (1 to %d).\n",COHP_num_pairs);
-      exit(0);
+      exit(EXIT_FAILURE);
     } 
     pair_index--; 
     if (show_flag) printf("pair_index=%2d\n",pair_index); 
@@ -561,7 +574,8 @@ void tetrahedron(char *mode, char basename[YOUSO10], int SpinP_switch, double Ch
 	  fclose(fp);
 	}
 	else{
-	  printf("Failure of saving %s\n",file1);
+	  perror(file1);
+	  exit(EXIT_FAILURE);
 	}
 
       }
@@ -620,7 +634,8 @@ void tetrahedron(char *mode, char basename[YOUSO10], int SpinP_switch, double Ch
 	fclose(fp);
       }
       else{
-	printf("Failure of saving %s\n",file1);
+	perror(file1);
+	exit(EXIT_FAILURE);
       }
 
     }
@@ -676,7 +691,8 @@ void tetrahedron(char *mode, char basename[YOUSO10], int SpinP_switch, double Ch
       fclose(fp);
     }
     else{
-      printf("Failure of saving %s\n",file1);
+      perror(file1);
+      exit(EXIT_FAILURE);
     }
   }
 
@@ -742,21 +758,21 @@ void gaussian_broadening(char *mode, char basename[YOUSO10], int SpinP_switch, d
     nfac = 1.0/(gaussian*sqrt(PI)*(double)(Numk1*Numk2*Numk3));
     if (gaussian<0.0){
       printf("The width of gaussian should be positive.\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     } 
 
     printf("Please input the number of energy meshes\n"); 
     fgets(buf,1000,stdin); sscanf(buf,"%i",&Dos_N); 
     if (Dos_N<1){
       printf("The number of energy meshes should be a positive integer.\n");
-      exit(0);
+      exit(EXIT_FAILURE);
     } 
 
     printf("Which pair for COHP : (1 to %d)\n",COHP_num_pairs);
     fgets(buf,1000,stdin); sscanf(buf,"%d",&pair_index);
     if (pair_index<1 || COHP_num_pairs<pair_index){
       printf("The index of COHP is not the range (1 to %d).\n",COHP_num_pairs);
-      exit(0);
+      exit(EXIT_FAILURE);
     } 
     pair_index--; 
     if (show_flag) printf("pair_index=%2d\n",pair_index); 
@@ -865,7 +881,8 @@ void gaussian_broadening(char *mode, char basename[YOUSO10], int SpinP_switch, d
 	  fclose(fp);
 	}
 	else{
-	  printf("Failure of saving %s\n",file1);
+	  perror(file1);
+	  exit(EXIT_FAILURE);
 	}
 
       } // j
@@ -905,7 +922,8 @@ void gaussian_broadening(char *mode, char basename[YOUSO10], int SpinP_switch, d
 
       }
       else{
-	printf("Failure of saving %s\n",file1);
+	perror(file1);
+	exit(EXIT_FAILURE);
       }
 
     } // i     
@@ -944,7 +962,8 @@ void gaussian_broadening(char *mode, char basename[YOUSO10], int SpinP_switch, d
       printf(" %s\n",file1);
     }
     else{
-      printf("Failure of saving %s\n",file1);
+      perror(file1);
+      exit(EXIT_FAILURE);
     }
 
   } // spin

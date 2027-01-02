@@ -83,9 +83,10 @@ int main(int argc, char *argv[])
 
   }
 
-  if ( po_c==0 || po_k==0 || po_e==0 || po_l==0 || po_u==0 || argc!=12 ){
+  if ( po_c==0 || po_k==0 || po_e==0 || po_l==0 || po_u==0 || argc!=12 ||
+       c_i+1>=argc || k_i+1>=argc || e_i+1>=argc || l_i+1>=argc || u_i+1>=argc ){
     printf("Invalid argument\n");
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
   /* -c */
@@ -168,7 +169,8 @@ int main(int argc, char *argv[])
     fclose(fp1);
   }
   else{
-    printf("could not find %s\n",argv[1]);
+    perror(argv[1]);
+    return EXIT_FAILURE;
   }
     
   /***********************************

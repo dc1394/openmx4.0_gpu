@@ -16,7 +16,7 @@ extern "C" {
 typedef struct {
   int primitive[5];   /* per l = s p d f g */
   int contracted[5];  /* per l; zero unless given after '>' */
-  int max_l;          /* highest l with primitives, -1 when none */
+  int max_l;          /* highest l with primitives */
   int contraction;    /* 1 when any '>' appeared */
 } OpenMXBasisSpec;
 

@@ -6,292 +6,150 @@
     29/Dec/2012  Released by T. Ozaki 
 ***********************************************************************/
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <math.h>
-#include <string.h>
+#include "openmx_cube.h"
 
-void convert_cube(char *fname);
-void convert_xsf(char *fname1);
-void convert_grid(char *fname1);
-
-
-
-int main(int argc, char *argv[]) 
+static int convert_cube(FILE *in, FILE *out)
 {
-  int i;
-
-  /* check the number of arguments */
-
-  if (argc<2){
-    printf("Invalid argument\n");
-    exit(0);
-  } 
-
-  /* read each file */
-
-  for (i=1; i<argc; i++){
-
-    /* in case of a cube file */
-
-    if (strstr(argv[i],".cube.bin")!=NULL){
-      printf("converting %s\n",argv[i]);
-      convert_cube(argv[i]);
-    }
-
-    /* in case of a ncsden.xsf file */
-
-    else if (strstr(argv[i],".xsf.bin")!=NULL){
-      printf("converting %s\n",argv[i]);
-      convert_xsf(argv[i]);
-    }
-   
-    /* in case of a grid file */
-
-    else if (strstr(argv[i],".grid.bin")!=NULL){
-      printf("converting %s\n",argv[i]);
-      convert_grid(argv[i]);
-    }
-
+  OpenMXCube cube;
+  if (!openmx_cube_header(in,1,&cube,out,"")) return 0;
+  fprintf(out,"%5d%12.6lf%12.6lf%12.6lf\n",cube.atoms,cube.origin[0],cube.origin[1],cube.origin[2]);
+  for (int i=0; i<3; ++i)
+    fprintf(out,"%5d%12.6lf%12.6lf%12.6lf\n",cube.n[i],cube.step[i][0],cube.step[i][1],cube.step[i][2]);
+  for (int i=0; i<cube.atoms; ++i) {
+    double a[5];
+    if (!openmx_cube_atom(in,1,a)) return 0;
+    fprintf(out,"%5d%12.6lf%12.6lf%12.6lf%12.6lf\n",(int)a[0],a[1],a[2],a[3],a[4]);
   }
-
+  const size_t width=(size_t)cube.n[2];
+  double *row=malloc(width*sizeof(double));
+  if (!row) return 0;
+  int ok=1;
+  for (size_t i=0; ok && i<cube.points; i+=width) {
+    ok=fread(row,sizeof(double),width,in)==width;
+    for (size_t k=0; ok && k<width; ++k) {
+      ok=isfinite(row[k]) && fprintf(out,"%13.3E",row[k])>0;
+      if ((k+1)%6==0 || k+1==width) fputc('\n',out);
+    }
+  }
+  free(row);
+  return ok;
 }
 
-
-
-void convert_cube(char *fname1)
+static int convert_xsf(FILE *fp1, FILE *fp2)
 {
-  FILE *fp1,*fp2;
-  int i,j,k,n,ct_AN,atomnum,Ngrid1,Ngrid2,Ngrid3;
-  double Grid_Origin[4],gtv[4][4];
-  char clist[300];
-  char fname2[300];
-  char *p;
-  double *dlist;
-
-  i = 0;
-  for (p=&fname1[0]; p<strstr(fname1,".bin"); p++) fname2[i++] = *p;   
-  fname2[i] = '\0';
-
-  if ((fp1 = fopen(fname1,"rb")) != NULL){
-
-    if ((fp2 = fopen(fname2,"w")) != NULL){
-
-      fread(clist, sizeof(char), 200, fp1);
-      fprintf(fp2,"%s",clist);
-      fread(clist, sizeof(char), 200, fp1);
-      fprintf(fp2,"%s",clist);
-
-      fread(&atomnum, sizeof(int), 1, fp1);
-      fread(&Grid_Origin[1], sizeof(double), 3, fp1);
-      fread(&Ngrid1, sizeof(int), 1, fp1);
-      fread(&gtv[1][1], sizeof(double), 3, fp1);
-      fread(&Ngrid2, sizeof(int), 1, fp1);
-      fread(&gtv[2][1], sizeof(double), 3, fp1);
-      fread(&Ngrid3, sizeof(int), 1, fp1);
-      fread(&gtv[3][1], sizeof(double), 3, fp1);
-
-      fprintf(fp2,"%5d%12.6lf%12.6lf%12.6lf\n",
-	      atomnum,Grid_Origin[1],Grid_Origin[2],Grid_Origin[3]);
-      fprintf(fp2,"%5d%12.6lf%12.6lf%12.6lf\n",
-	      Ngrid1,gtv[1][1],gtv[1][2],gtv[1][3]);
-      fprintf(fp2,"%5d%12.6lf%12.6lf%12.6lf\n",
-	      Ngrid2,gtv[2][1],gtv[2][2],gtv[2][3]);
-      fprintf(fp2,"%5d%12.6lf%12.6lf%12.6lf\n",
-	      Ngrid3,gtv[3][1],gtv[3][2],gtv[3][3]);
-
-      /* fread Gxyz and fprintf them */
-
-      dlist = (double*)malloc(sizeof(double)*atomnum*5);
-      fread(dlist, sizeof(double), atomnum*5, fp1);
-
-      n = 0;
-      for (ct_AN=1; ct_AN<=atomnum; ct_AN++){
-	fprintf(fp2,"%5d%12.6lf%12.6lf%12.6lf%12.6lf\n",
-		(int)dlist[n  ],
-                     dlist[n+1],
-                     dlist[n+2],
-                     dlist[n+3],
-                     dlist[n+4]);
-        n += 5;
-      }
-
-      free(dlist);
-
-      /* fread data on grid and fprintf them */
-
-      dlist = (double*)malloc(sizeof(double)*Ngrid2*Ngrid3);
-
-      for (i=0; i<Ngrid1; i++){
-
-        fread(dlist, sizeof(double), Ngrid2*Ngrid3, fp1);
-
-        n = 0;
-        for (j=0; j<Ngrid2; j++){
-          for (k=0; k<Ngrid3; k++){
-	    fprintf(fp2,"%13.3E",dlist[n]);
-            n++;
-
-	    if ((k+1)%6==0) { fprintf(fp2,"\n"); }
-  	  }
-	  /* avoid double \n\n when Ngrid3%6 == 0 */
-	  if (Ngrid3%6!=0) fprintf(fp2,"\n");
-	}
-      }
-
-      free(dlist);
-
-      fclose(fp2);
-    }
-
-    fclose(fp1);
-
-    sprintf(clist,"rm %s",fname1);
-    system(clist);
-  }  
-  else{
-    printf("Failure of reading %s.\n",fname1);
-    exit(0);
-  }
-}
-
-
-
-void convert_xsf(char *fname1)
-{
-  FILE *fp1,*fp2;
-  int i,j,k,n,ct_AN,atomnum;
-  int GridNum,Ngrid1,Ngrid2,Ngrid3;
-  double Grid_Origin[4],tv[4][4];
+  int i,ct_AN,atomnum;
+  int GridNum;
+  double tv[4][4];
   double xyz[4];
-  char clist[300];
-  char fname2[300];
-  char *p;
+  char clist[201]={0};
   double *dlist;
 
-  i = 0;
-  for (p=&fname1[0]; p<strstr(fname1,".bin"); p++) fname2[i++] = *p;   
-  fname2[i] = '\0';
+  if (fread(clist, sizeof(char), 200, fp1)!=200) return 0;
+  fprintf(fp2,"%s",clist);
+  if (fread(clist, sizeof(char), 200, fp1)!=200) return 0;
+  fprintf(fp2,"%s",clist);
 
-  if ((fp1 = fopen(fname1,"rb")) != NULL){
+  if (fread(&tv[1][1], sizeof(double), 3, fp1)!=3) return 0;
+  if (fread(&tv[2][1], sizeof(double), 3, fp1)!=3) return 0;
+  if (fread(&tv[3][1], sizeof(double), 3, fp1)!=3) return 0;
 
-    if ((fp2 = fopen(fname2,"w")) != NULL){
+  fprintf(fp2," %10.6f %10.6f %10.6f\n",tv[1][1], tv[1][2], tv[1][3]);
+  fprintf(fp2," %10.6f %10.6f %10.6f\n",tv[2][1], tv[2][2], tv[2][3]);
+  fprintf(fp2," %10.6f %10.6f %10.6f\n",tv[3][1], tv[3][2], tv[3][3]);
 
-      fread(clist, sizeof(char), 200, fp1);
-      fprintf(fp2,"%s",clist);
-      fread(clist, sizeof(char), 200, fp1);
-      fprintf(fp2,"%s",clist);
+  if (fread(&atomnum, sizeof(int), 1, fp1)!=1) return 0;
+  if (fread(&GridNum, sizeof(int), 1, fp1)!=1) return 0;
+  if (GridNum<0 || GridNum>INT_MAX/6 || atomnum<0 || atomnum>=INT_MAX-GridNum) return 0;
 
-      fread(&tv[1][1], sizeof(double), 3, fp1);
-      fread(&tv[2][1], sizeof(double), 3, fp1);
-      fread(&tv[3][1], sizeof(double), 3, fp1);
+  fprintf(fp2,"PRIMCOORD\n");
+  fprintf(fp2,"%4d 1\n",atomnum+GridNum);
 
-      fprintf(fp2," %10.6f %10.6f %10.6f\n",tv[1][1], tv[1][2], tv[1][3]);
-      fprintf(fp2," %10.6f %10.6f %10.6f\n",tv[2][1], tv[2][2], tv[2][3]);
-      fprintf(fp2," %10.6f %10.6f %10.6f\n",tv[3][1], tv[3][2], tv[3][3]);
+  /* fread Gxyz and fprintf them */
 
-      fread(&atomnum, sizeof(int), 1, fp1);
-      fread(&GridNum, sizeof(int), 1, fp1);
-      
-      fprintf(fp2,"PRIMCOORD\n");
-      fprintf(fp2,"%4d 1\n",atomnum+GridNum);
+  for (ct_AN=1; ct_AN<=atomnum; ct_AN++){
 
-      /* fread Gxyz and fprintf them */
-
-      for (ct_AN=1; ct_AN<=atomnum; ct_AN++){
-
-	fread(clist, sizeof(char), 4, fp1);
-	fread(&xyz[1], sizeof(double), 3, fp1);
-	fprintf(fp2, "%s   %8.5f  %8.5f  %8.5f   0.0 0.0 0.0\n",
-		clist,xyz[1],xyz[2],xyz[3]);
-      }
-
-      /* fread vector data on grid and fprintf them */
-
-      dlist = (double*)malloc(sizeof(double)*GridNum*6);
-      fread(dlist, sizeof(double), GridNum*6, fp1);
-
-      for (i=0; i<GridNum; i++){
-
-	fprintf(fp2,"X %13.3E %13.3E %13.3E %13.3E %13.3E %13.3E\n",
-		dlist[6*i  ],
-		dlist[6*i+1],
-		dlist[6*i+2],
-		dlist[6*i+3],
-		dlist[6*i+4],
-		dlist[6*i+5]);
-      }
-
-      free(dlist);
-      fclose(fp2);
-    }
-
-    fclose(fp1);
-
-    sprintf(clist,"rm %s",fname1);
-    system(clist);
-  }  
-  else{
-    printf("Failure of reading %s.\n",fname1);
-    exit(0);
+    if (fread(clist, sizeof(char), 4, fp1)!=4) return 0;
+    clist[4]=0;
+    if (fread(&xyz[1], sizeof(double), 3, fp1)!=3) return 0;
+    fprintf(fp2, "%s   %8.5f  %8.5f  %8.5f   0.0 0.0 0.0\n",
+            clist,xyz[1],xyz[2],xyz[3]);
   }
+
+  /* fread vector data on grid and fprintf them */
+
+  dlist = (double*)malloc(sizeof(double)*GridNum*6);
+  if (!dlist) return 0;
+  if (fread(dlist, sizeof(double), GridNum*6, fp1)!=(size_t)(GridNum*6)) { free(dlist); return 0; }
+
+  for (i=0; i<GridNum; i++){
+
+    fprintf(fp2,"X %13.3E %13.3E %13.3E %13.3E %13.3E %13.3E\n",
+            dlist[6*i  ],
+            dlist[6*i+1],
+            dlist[6*i+2],
+            dlist[6*i+3],
+            dlist[6*i+4],
+            dlist[6*i+5]);
+  }
+
+  free(dlist);
+  return 1;
 }
 
-
-
-
-void convert_grid(char *fname1)
+static int convert_grid(FILE *fp1, FILE *fp2)
 {
-  FILE *fp1,*fp2;
-  int i,j,k,n,n1,n2,n3,Ngrid1,Ngrid2,Ngrid3;
-  double Grid_Origin[4],gtv[4][4];
-  char clist[300];
-  char fname2[300];
-  char *p;
-  double x,y,z; 
-  double *dlist;
+  int i,n,n1,n2,n3,Ngrid1,Ngrid2,Ngrid3;
+  double x,y,z,*dlist;
 
-  i = 0;
-  for (p=&fname1[0]; p<strstr(fname1,".bin"); p++) fname2[i++] = *p;   
-  fname2[i] = '\0';
+  if (fread(&Ngrid1, sizeof(int), 1, fp1)!=1) return 0;
+  if (fread(&Ngrid2, sizeof(int), 1, fp1)!=1) return 0;
+  if (fread(&Ngrid3, sizeof(int), 1, fp1)!=1) return 0;
+  if (Ngrid1<=0 || Ngrid2<=0 || Ngrid3<=0 || Ngrid2>INT_MAX/3/Ngrid3 || Ngrid1>INT_MAX/Ngrid2/Ngrid3) return 0;
 
-  if ((fp1 = fopen(fname1,"rb")) != NULL){
+  dlist = (double*)malloc(sizeof(double)*Ngrid2*Ngrid3*3);
+  if (!dlist) return 0;
 
-    if ((fp2 = fopen(fname2,"w")) != NULL){
+  n = 0;
+  for (n1=0; n1<Ngrid1; n1++){
 
-      fread(&Ngrid1, sizeof(int), 1, fp1);
-      fread(&Ngrid2, sizeof(int), 1, fp1);
-      fread(&Ngrid3, sizeof(int), 1, fp1);
+    if (fread(dlist, sizeof(double), Ngrid2*Ngrid3*3, fp1)!=(size_t)(Ngrid2*Ngrid3*3)) { free(dlist); return 0; }
 
-      dlist = (double*)malloc(sizeof(double)*Ngrid2*Ngrid3*3);
-
-      n = 0;
-      for (n1=0; n1<Ngrid1; n1++){
-
-        fread(dlist, sizeof(double), Ngrid2*Ngrid3*3, fp1);
-
-        i = 0;
-        for (n2=0; n2<Ngrid2; n2++){
-          for (n3=0; n3<Ngrid3; n3++){
-            x = dlist[i]; i++; 
-            y = dlist[i]; i++; 
-            z = dlist[i]; i++; n++; 
-	    fprintf(fp2,"%5d  %19.12f %19.12f %19.12f\n", n-1,x,y,z);
-          }
-        }
+    i = 0;
+    for (n2=0; n2<Ngrid2; n2++){
+      for (n3=0; n3<Ngrid3; n3++){
+        x = dlist[i]; i++;
+        y = dlist[i]; i++;
+        z = dlist[i]; i++; n++;
+        fprintf(fp2,"%5d  %19.12f %19.12f %19.12f\n", n-1,x,y,z);
       }
-
-      free(dlist);
-      fclose(fp2);
     }
-
-    fclose(fp1);
-
-    sprintf(clist,"rm %s",fname1);
-    system(clist);
-  }  
-  else{
-    printf("Failure of reading %s.\n",fname1);
-    exit(0);
   }
+
+  free(dlist);
+  return 1;
+}
+
+int main(int argc, char **argv)
+{
+  if (argc<2) {
+    fprintf(stderr,"Usage: %s file.{cube,xsf,grid}.bin ...\n",argv[0]);
+    return EXIT_FAILURE;
+  }
+  for (int i=1; i<argc; ++i) {
+    const char *name=argv[i];
+    int ok;
+    printf("converting %s\n",name);
+    if (openmx_ends_with(name,".cube.bin"))
+      ok=openmx_convert_file(name,".bin","",1,convert_cube);
+    else if (openmx_ends_with(name,".xsf.bin"))
+      ok=openmx_convert_file(name,".bin","",1,convert_xsf);
+    else if (openmx_ends_with(name,".grid.bin"))
+      ok=openmx_convert_file(name,".bin","",1,convert_grid);
+    else {
+      fprintf(stderr,"Unsupported input file %s.\n",name);
+      return EXIT_FAILURE;
+    }
+    if (!ok) return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
 }

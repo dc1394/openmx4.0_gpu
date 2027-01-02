@@ -51,7 +51,11 @@ int main(int argc, char *argv[])
 {    
   static int NL,NR;
 
-  Input_NEGF(argv);  
+  if (argc<2 || strlen(argv[1])+sizeof("_NEGF1")>asize10) {
+    fprintf(stderr,"Expected a valid NEGF input filename.\n");
+    return EXIT_FAILURE;
+  }
+  Input_NEGF(argv);
   NL = Find_Size_LeftLeads();
   NR = Find_Size_RightLeads();
   Make_new_inputfile(argv,NL,NR); 
@@ -269,14 +273,14 @@ void Make_new_inputfile(char *argv[], int NL, int NR)
     }
     else{
       printf("Could not find %s\n",argv[1]);
-      exit(0);
+      exit(EXIT_FAILURE);
     }
 
     fclose(fp2);
   }
   else{
     printf("Could not open %s\n",fname2);
-    exit(0);
+    exit(EXIT_FAILURE);
   }
 
 } 
@@ -515,7 +519,7 @@ void Input_NEGF(char *argv[])
                        open a file
   ****************************************************/
   
-  input_open(argv[1]);
+  if (!input_open(argv[1])) exit(EXIT_FAILURE);
 
   input_string_n("DATA.PATH", data_path, sizeof(data_path), "../DFT_DATA19");
 
@@ -623,7 +627,7 @@ void Input_NEGF(char *argv[])
 
   if (Solver!=4){  
     printf("Plese set NEGF for scf.EigenvalueSolve\n");
-    exit(0);
+    exit(EXIT_FAILURE);
   } /* if (Solver!=4){  */
 
   /*  NEGF */
