@@ -27,6 +27,10 @@
 #include "eigen_refine_gpu.h"
 #if !OPENMX_GPU_HIP
 #include "openmx_band_pass.h"
+#include "openmx_band_basis_budget.h"
+#if OPENMX_GPU_CUDA
+#include "openmx_band_basis_transfer.h"
+#endif
 #endif
 #include "openmx_precision.h"
 #include "openmx_host_simd.h"
@@ -155,6 +159,7 @@ typedef struct
     int       saved_step;
     double    delta_cold;
     int       preserved_a;
+    int       pinned;
 } BandColKRefineSlot;
 
 typedef struct
@@ -325,6 +330,11 @@ struct OpenMXBandColState {
   int pass_level;
   uint64_t pass_generation;
   OpenMXBandPass held;
+  int basis_mode;
+  size_t basis_quota;
+#if OPENMX_GPU_CUDA
+  OpenMXBandBasisTransfer basis_transfer;
+#endif
 #endif
 #if OPENMX_GPU_HIP
   int device_ranks_cached;
@@ -556,6 +566,35 @@ static void BandCol_GpuSolver_Destroy(BandColState *state);
    1 as well when OPENMX_EIGEN_REFINE_WARM_BAND is on.  The budget is
    OPENMX_BAND_REFINE_BASIS_MB per rank (default 1024). */
 
+#if !OPENMX_GPU_HIP
+/* KRefReset precedes the destruction of any backing storage. A pending
+   transfer can also be discarded between enqueue and the refined solve. */
+static void BandCol_BasisDrain(BandColState *state)
+{
+#if OPENMX_GPU_CUDA
+    OpenMXGpuWait(openmx_band_basis_complete(&state->basis_transfer));
+#else
+    (void)state;
+#endif
+}
+
+static void BandCol_BasisReleaseStorage(BandColState *state, BandColKRefineSlot *slot)
+{
+    BandCol_BasisDrain(state);
+    if (slot->pinned) {
+        OpenMXGpuWait(OpenMX_Resource_HostFree(state->resources, slot->basis));
+    } else {
+        openmx_core_native_free(state->resources, slot->basis);
+        openmx_core_native_free(state->resources, slot->lam);
+    }
+    slot->pinned = slot->valid = 0;
+    slot->basis = NULL;
+    slot->lam = NULL;
+    slot->delta_cold = 0.0;
+}
+#endif
+
+
 static void BandCol_KRefReset(BandColState *state);
 
        /* the basis, n x n */
@@ -563,6 +602,7 @@ static void BandCol_KRefReset(BandColState *state);
 static void BandCol_RefineDropBasis(BandColState *state)
 {
 #if !OPENMX_GPU_HIP
+    BandCol_BasisDrain(state);
     state->held.basis_ready = state->held.a_ready = 0;
 #endif
     if (state->refine_x != NULL) wait_cudafunc(OpenMX_Resource_GpuFree(state->resources,state->refine_x));
@@ -574,6 +614,9 @@ static void BandCol_RefineDropBasis(BandColState *state)
 
 static void BandCol_RefineRelease(BandColState *state)
 {
+#if !OPENMX_GPU_HIP
+    BandCol_BasisDrain(state);
+#endif
     openmx_eigen_refine_state_release(&state->refine_state);
     openmx_eigen_refine_state_release(&state->kref_state);
     BandCol_KRefReset(state);
@@ -2193,6 +2236,7 @@ static dcomplex *BandCol_FallbackDMUpload(BandColState *state, const dcomplex *h
 static void BandCol_GpuSolver_ReleaseDeviceMemory(BandColState *state)
 {
 #if !OPENMX_GPU_HIP
+    BandCol_BasisDrain(state);
     memset(&state->held, 0, sizeof(state->held));
 #endif
     BandColGpuSolverCtx * ctx = &state->gpusolver_ctx;
@@ -3292,12 +3336,51 @@ static int BandCol_RefineEnsureDeviceBasis(BandColState *state, int n)
 }
 
 #if !OPENMX_GPU_HIP
+/* Consume only the just-approved host slot from pass 1. The vector
+   allocation, including its device-resident eigenvalue buffer, is complete
+   before the first asynchronous copy. No outstanding copy survives pass 2. */
+static void BandCol_BasisPrefetch(BandColState *state, BandColKRefineSlot *slot, int n)
+{
+#if OPENMX_GPU_CUDA
+    EigenRefineState *ks = &state->kref_state;
+    if (state->basis_mode != 2 || !state->refine.staged || state->pass_level >= OPENMX_PASS_BASIS ||
+        !slot->refined || !slot->valid || !slot->pinned || !slot->basis || !slot->lam ||
+        slot->saved_step != state->refine.scf_iter || slot->generation != state->pass_generation ||
+        !isfinite(slot->delta_cold) || !(slot->delta_cold > 0.0) || !ks->lam || ks->capacity < n ||
+        !BandCol_RefineEnsureDeviceBasis(state, n)) return;
+    cudaError_t rc = openmx_band_basis_begin(&state->basis_transfer, slot->basis, state->refine_x,
+                                             sizeof(dcomplex)*(size_t)n*n, slot->lam, ks->lam, (size_t)n);
+    if (rc != cudaSuccess) {
+        BandCol_BasisDrain(state);
+        if (rc == cudaErrorMemoryAllocation) (void)cudaGetLastError();
+        else OpenMXGpuWait(rc);
+    }
+#else
+    (void)state; (void)slot; (void)n;
+#endif
+}
+
+static int BandCol_BasisTake(BandColState *state, const BandColKRefineSlot *slot)
+{
+#if OPENMX_GPU_CUDA
+    int ready = openmx_band_basis_matches(&state->basis_transfer, slot->basis, state->refine_x,
+                                           slot->lam, state->kref_state.lam);
+    BandCol_BasisDrain(state);
+    return ready;
+#else
+    (void)state; (void)slot;
+    return 0;
+#endif
+}
+#endif
+
+
+#if !OPENMX_GPU_HIP
 static void BandCol_KRefReset(BandColState *state)
 {
     if (state->kref != NULL) {
         for (int slot = 0; slot < state->kref_slots; slot++) {
-            openmx_core_native_free(state->resources,state->kref[slot].basis);
-            openmx_core_native_free(state->resources,state->kref[slot].lam);
+            BandCol_BasisReleaseStorage(state, &state->kref[slot]);
         }
         openmx_core_native_free(state->resources,state->kref);
     }
@@ -3361,9 +3444,28 @@ static int BandCol_KRefSlotAllocate(BandColState *state, BandColKRefineSlot *slo
 #else
     if (slot->basis != NULL) return 1;
     {
-        size_t const limit = BandCol_HostCacheLimit(OPENMX_ENV_BAND_REFINE_BASIS_MB, 1024.0);
+        size_t const limit = state->basis_mode ? state->basis_quota :
+                             BandCol_HostCacheLimit(OPENMX_ENV_BAND_REFINE_BASIS_MB, 1024.0);
 
         if (limit < state->kref_used || bytes > limit - state->kref_used) return 0;
+    }
+#endif
+#if OPENMX_GPU_CUDA
+    /* One page-locked allocation owns both arrays. Use the same layout
+       for synchronous and asynchronous copies. Pageable fallback retains
+       the original two individually owned allocations. */
+    if (state->basis_mode) {
+        void *buffer = NULL;
+        cudaError_t rc = OpenMX_Resource_HostAlloc(state->resources, &buffer, bytes, cudaHostAllocPortable);
+        if (rc == cudaSuccess) {
+            slot->basis = (dcomplex *)buffer;
+            slot->lam = (double *)(slot->basis + (size_t)n*n);
+            slot->pinned = 1;
+            state->kref_used += bytes;
+            return 1;
+        }
+        if (rc == cudaErrorMemoryAllocation || rc == cudaErrorNotSupported) (void)cudaGetLastError();
+        else OpenMXGpuWait(rc);
     }
 #endif
     slot->basis = (dcomplex *)openmx_core_native_malloc(state->resources,1,sizeof(dcomplex) * (size_t)n * (size_t)n,0);
@@ -3384,11 +3486,15 @@ static void BandCol_KRefSlotFree(BandColState *state, BandColKRefineSlot *slot, 
     if (slot->basis != NULL) {
         state->kref_used -= sizeof(dcomplex) * (size_t)n * (size_t)n + sizeof(double) * (size_t)n;
     }
+#if OPENMX_GPU_HIP
     openmx_core_native_free(state->resources,slot->basis);
     openmx_core_native_free(state->resources,slot->lam);
     slot->basis = NULL;
     slot->lam = NULL;
     slot->valid = 0;
+#else
+    BandCol_BasisReleaseStorage(state, slot);
+#endif
 }
 
 #if OPENMX_GPU_HIP
@@ -3445,7 +3551,7 @@ static int BandCol_KDenseRefinedSolve(BandColState *state, int n, int maxn, doub
     pb.preserve_a = keep_device && state->pass_mode == OPENMX_PASS_A;
     if (device_warm) {
         pb.warm = 1;
-    } else if (pb.warm && state->pass_mode >= OPENMX_PASS_BASIS) {
+    } else if (pb.warm && (state->basis_mode || state->pass_mode >= OPENMX_PASS_BASIS)) {
         /* Pass 2 can only consume the current step. Pass 1 can only
            consume the previous step, with its own cold-start floor. */
         const int previous = pass == 1;
@@ -3458,9 +3564,16 @@ static int BandCol_KDenseRefinedSolve(BandColState *state, int n, int maxn, doub
     pb.defaulted = st->defaulted;
     pb.occupation = BandCol_RefineFermi;
     pb.occupation_ctx = &state->refine_occ;
+#if OPENMX_GPU_HIP
+    const int prefetched = 0;
+#else
+    const int prefetched = pass == 2 && state->basis_mode == 2 && BandCol_BasisTake(state, slot);
+#endif
     if (pb.warm && !device_warm) {
-        OpenMXGpuWait(OpenMXGpuMemcpy(state->refine_x, slot->basis, sizeof(dcomplex) * nn, OPENMX_GPU_COPY_HOST_TO_DEVICE));
-        OpenMXGpuWait(OpenMXGpuMemcpy(ks->lam, slot->lam, sizeof(double) * (size_t)n, OPENMX_GPU_COPY_HOST_TO_DEVICE));
+        if (!prefetched) {
+            OpenMXGpuWait(OpenMXGpuMemcpy(state->refine_x, slot->basis, sizeof(dcomplex) * nn, OPENMX_GPU_COPY_HOST_TO_DEVICE));
+            OpenMXGpuWait(OpenMXGpuMemcpy(ks->lam, slot->lam, sizeof(double) * (size_t)n, OPENMX_GPU_COPY_HOST_TO_DEVICE));
+        }
         ks->basis_valid = 1;
         ks->basis_n = n;
     }
@@ -3489,7 +3602,7 @@ static int BandCol_KDenseRefinedSolve(BandColState *state, int n, int maxn, doub
 #if !OPENMX_GPU_HIP
         slot->delta_cold = 0.0;
         slot->preserved_a = 0;
-        if (state->pass_mode >= OPENMX_PASS_BASIS) ks->delta_cold = 0.0;
+        if (state->basis_mode || state->pass_mode >= OPENMX_PASS_BASIS) ks->delta_cold = 0.0;
 #endif
         return 0;
     }
@@ -3600,12 +3713,16 @@ static dcomplex *BandCol_KDenseRefinedPass2(BandColState *state, int n, int maxn
     double               prof_t0 = 0.0;
     int                  ok = 0;
 
+    if (state->basis_mode == 2) BandCol_BasisPrefetch(state, slot, n);
     if (state->pass_level < OPENMX_PASS_A) BandCol_GpuSolver_ForwardTransformDevice(state, n, H_in);
     BANDCOL_PROF_T0(prof_t0);
 #endif
     if (BandCol_RefineEnsureDeviceBasis(state, n)) {
         ok = BandCol_KDenseRefinedSolve(state, n, maxn, ko, slot, 1, mu, openmx_eigen_refine_warm_band_enabled(), 2);
     }
+#if !OPENMX_GPU_HIP
+    if (state->basis_mode == 2) BandCol_BasisDrain(state);
+#endif
     if (!ok) {
 #if OPENMX_GPU_HIP
         BandCol_GpuSolver_Eigen_Hip(state, ctx->d_H, n, maxn, ko + 1);
@@ -5381,6 +5498,8 @@ diagonalize1:
        spin's pending/slot state; keep both spins on the FP64 path. */
     const int refine_possible = use_gpusolver_dense && !(SpinP_switch == 1 && numprocs0 == 1) &&
                                 openmx_eigen_refine_size_ok(n);
+    state->basis_mode = 0;
+    state->basis_quota = 0;
     if (use_gpusolver_dense) {
         /* whether this call may refine (see BandCol_RefineBeginStep): the
            FP64 stage ends with its SCF cycle, and the k-dense path starts at
@@ -5396,6 +5515,8 @@ diagonalize1:
                                                : BandCol_KOverlapMissing(state, S_knum, num_kloop0));
 
         if (!refine_may_run) BandCol_RefineDropBasis(state);
+        const long basis = openmx_env_long_at(OPENMX_ENV_BAND_BASIS_ASYNC, 0);
+        if (basis == 1 || basis == 2) state->basis_mode = (int)basis;
         gpu_turn_limit = BandCol_AutoGpuTurnLimit(state,
             BandCol_GpuRequestedMaxTurns(), n, MaxN, size_H1,
             owns_dense_k_rank, myid0, Num_Comm_World1 * T_knum, refine_may_run, fp64_solves);
@@ -5412,6 +5533,9 @@ diagonalize1:
                             refine_possible &&
                             all_knum == 1 && ParDM_flag == 0 &&
                             gpu_turn_limit < Num_Comm_World1 * T_knum);
+    if (!state->refine.staged || SpinP_switch != 0 || all_knum != 1 ||
+        Num_Comm_World1 * T_knum != 2 || gpu_turn_limit != 1) state->basis_mode = 0;
+    if (state->basis_mode && state->kref_used > state->basis_quota) BandCol_KRefReset(state);
     if (state->refine.kdense || state->refine.staged) BandCol_KRefEnsure(state, Num_Comm_World1 * T_knum, n);
     if (state->refine.staged) {
         const long mode = openmx_env_long_at(OPENMX_ENV_BAND_PASS_REUSE, 0);

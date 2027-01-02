@@ -398,6 +398,32 @@ static size_t BandCol_TransformAllowance(size_t full, size_t covered,
     return (full - covered <= (room - peak - reserve) / (size_t)owners) ? full - covered : SIZE_MAX;
 }
 
+/* Use the planner's node communicator. No collective is issued from a
+   per-owner allocation or from inside a serialized turn. This policy has
+   one host slot per owner on the single-k-point, two-pass path. */
+static void BandCol_BasisPlan(BandColState *state, MPI_Comm node, int owner, int n)
+{
+    if (!state->basis_mode) return;
+    const double mb = openmx_env_double_at(OPENMX_ENV_BAND_REFINE_BASIS_MB, 1024.0);
+    const size_t cap = 0.0 < mb && mb < (double)SIZE_MAX/1048576.0 ? (size_t)(mb*1048576.0) : 0;
+    const size_t bytes = BandCol_SaturatingAdd(BandCol_SaturatingMul(sizeof(dcomplex),
+                       BandCol_SaturatingMul((size_t)n, (size_t)n)), BandCol_SaturatingMul(sizeof(double),(size_t)n));
+    unsigned long long available = 0, lowest = 0;
+    int needed = owner && bytes <= cap, owners = 0;
+    FILE *file = fopen("/proc/meminfo", "r");
+    if (file) {
+        char line[256];
+        while (fgets(line, sizeof(line), file)) {
+            if (sscanf(line, "MemAvailable: %llu kB", &available) == 1) break;
+        }
+        fclose(file);
+    }
+    MPI_Allreduce(&available, &lowest, 1, MPI_UNSIGNED_LONG_LONG, MPI_MIN, node);
+    MPI_Allreduce(&needed, &owners, 1, MPI_INT, MPI_SUM, node);
+    state->basis_quota = openmx_band_basis_share(lowest, (unsigned)owners, cap, bytes, (unsigned)needed);
+}
+
+
 static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, int maxn,
                                     int size_H1, int owns_dense_rank, int myid0,
                                     int total_turns, int refined, int fp64)
@@ -493,6 +519,7 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
     openmx_core_native_free(state->resources,node_uuids);
 
     MPI_Comm_split(node_comm, color, node_rank, &device_comm);
+    BandCol_BasisPlan(state, node_comm, owns_dense_rank, n);
     MPI_Comm_free(&node_comm);
 
     if (cuda_ok && device_comm != MPI_COMM_NULL) {

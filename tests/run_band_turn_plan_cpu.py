@@ -132,6 +132,9 @@ typedef struct {
     int AutoGpuTurnLimit_last_limit,AutoGpuTurnLimit_last_device_ranks;
 } BandColState;
 static void BandNonCol_AbortWithMessage(const char *m) { fprintf(stderr,"%s\n",m);exit(3); }
+static void BandCol_BasisPlan(BandColState *s,MPI_Comm node,int owner,int n) {
+    (void)s; CHECK(node==node_group && owner && n>0);
+}
 static void BandCol_AbortWithMessage(const char *m) { fprintf(stderr,"%s\n",m);exit(3); }
 static size_t BandNonCol_QueryGpuSolverWorkBytes(BandNonColState *s,int n,int m) { (void)s;(void)n;(void)m;return model.fp64; }
 static size_t BandCol_QueryGpuSolverWorkBytes(BandColState *s,int n,int m) { (void)s;(void)n;(void)m;return model.fp64; }
@@ -577,7 +580,8 @@ def main():
     environment = {k: v for k, v in os.environ.items() if not k.startswith(('OPENMX_', 'GEMMUL8_'))}
     with tempfile.TemporaryDirectory(prefix='openmx-band-turn-plan-') as directory:
         for name, text in (('plan', planners()), ('hip', hip_planners()), ('workspace', workspaces()),
-                           ('retention', (ROOT / 'tests/test_band_pass.c').read_text())):
+                           ('retention', (ROOT / 'tests/test_band_pass.c').read_text()),
+                           ('quota', (ROOT / 'tests/test_band_basis_budget.c').read_text())):
             source, program = Path(directory) / (name + '.c'), Path(directory) / name
             source.write_text(text)
             subprocess.run(compiler + ['-std=gnu11', '-O1', '-Wall', '-Wextra', '-Wno-unused-parameter',

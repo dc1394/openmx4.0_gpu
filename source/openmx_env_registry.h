@@ -67,6 +67,7 @@
     X(ABORT_AFTER_EIGEN, "OPENMX_ABORT_AFTER_EIGEN", "flag", "global", "0", "Band_DFT_Col.c,Band_DFT_NonCol.c", "Diagnostic: terminate after the first band eigensolve.") \
     X(ABORT_AFTER_EIGEN_SCF, "OPENMX_ABORT_AFTER_EIGEN_SCF", "int", "global", "0", "Band_DFT_Col.c", "Diagnostic: SCF iteration at which to stop after the band eigensolve; 0 disables.") \
     X(AFFINITY_DIR, "OPENMX_AFFINITY_DIR", "tool", "local", "", "build/tools", "mi300a_rank_launcher.py: directory of the per-rank CPU affinity files") \
+    X(BAND_BASIS_ASYNC, "OPENMX_BAND_BASIS_ASYNC", "int", "global", "0", "Band_DFT_Col.c", "") \
     X(BAND_CACHE_TRACE, "OPENMX_BAND_CACHE_TRACE", "flag", "global", "0", "Band_DFT_Col.c,DFT.c,backends/hip/include/openmx_seth_matrix_hip.h", "") \
     X(BAND_COL_INTERLEAVE_K, "OPENMX_BAND_COL_INTERLEAVE_K", "flag", "global", "", "Band_DFT_Col.c", "Override collinear k-point interleaving; retains the existing automatic layout by default.") \
     X(BAND_COL_KCACHE_MB, "OPENMX_BAND_COL_KCACHE_MB", "double", "global", "1024", "Band_DFT_Col.c", "") \
@@ -98,7 +99,7 @@
     X(BAND_PASS_REUSE, "OPENMX_BAND_PASS_REUSE", "int", "global", "0", "Band_DFT_Col.c", "") \
     X(BAND_PROFILE, "OPENMX_BAND_PROFILE", "flag", "global", "0", "Band_DFT_Col.c,Cluster_DFT_Col.c,Force.c,Set_Density_Grid.c,Set_Hamiltonian.c,Set_Nonlocal.c,Set_OLP_Kin.c,Set_Vpot.c,Total_Energy.c,truncation.c", "default 0: Performance counters; also gates the per-rank stage lines SETHPROF (Set_Hamiltonian), SETHOTFPROF / SETHOTFDENPROF (the on-the-fly batches: pack, e...") \
     X(BAND_RECT_BACK, "OPENMX_BAND_RECT_BACK", "flag", "global", "0", "Band_DFT_Col.c,openmx_band_col_plan_cuda.h", "") \
-    X(BAND_REFINE_BASIS_MB, "OPENMX_BAND_REFINE_BASIS_MB", "double", "global", "1024", "Band_DFT_Col.c,Band_DFT_NonCol.c", "") \
+    X(BAND_REFINE_BASIS_MB, "OPENMX_BAND_REFINE_BASIS_MB", "double", "global", "1024", "Band_DFT_Col.c,Band_DFT_NonCol.c,openmx_band_col_plan_cuda.h", "") \
     X(BAND_SYEVDX_NOVECTOR, "OPENMX_BAND_SYEVDX_NOVECTOR", "flag", "global", "1", "Band_DFT_NonCol.c,openmx_band_col_plan_cuda.h", "default 1: Solve the eigenvalues-only first pass with NOVECTOR (0 restores the old behavior)") \
     X(BUILD_JOBS, "OPENMX_BUILD_JOBS", "tool", "tool", "", "build/tools", "CMake: parallel jobs for bundled dependencies") \
     X(CLUSTER_GEMMUL8_TURN_RELEASE, "OPENMX_CLUSTER_GEMMUL8_TURN_RELEASE", "flag", "global", "1", "backends/hip/include/openmx_cluster_col_dense_hip.h,backends/hip/include/openmx_cluster_nc_dense_hip.h,openmx_cluster_col_dense_cuda.h,openmx_cluster_nc_cache_cuda.h", "default 1: Per-solve GEMMul8 workspace release (inherits the BAND setting when unset)") \

@@ -1301,6 +1301,14 @@
   {
    "group": "band",
    "names": [
+    "OPENMX_BAND_BASIS_ASYNC"
+   ],
+   "en": "CUDA collinear Band, staged nonmagnetic turns with two owners. 0 original per-rank limit, 1 share the same node budget among owners, 2 also prefetch the basis and eigenvalues during the second forward transform. 1 and 2 try pinned memory. A zero basis budget disables host copies. Default 0.",
+   "ja": "CUDA の非磁性コリニア Band で 2 担当が交代する場合、0 は元のランク別上限、1 はノード内の同じ予算を担当間で配分、2 はさらに第 2 パスで基底と固有値を先行転送する。1 と 2 はページ固定を試みる。保存上限 0 ではホストとの転送なし。既定は 0。"
+  },
+  {
+   "group": "band",
+   "names": [
     "OPENMX_BAND_REFINE_BASIS_MB"
    ],
    "en": "Host budget (MiB per rank) of the refined eigensolver's warm-start basis kept per k-point slot (collinear and noncollinear band); 0 disables the warm-start cache.",
