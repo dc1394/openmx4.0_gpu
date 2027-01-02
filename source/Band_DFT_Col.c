@@ -30,6 +30,7 @@
 #include "openmx_band_basis_budget.h"
 #if OPENMX_GPU_CUDA
 #include "openmx_band_basis_transfer.h"
+#include "openmx_band_fast_cuda.h"
 #endif
 #endif
 #include "openmx_precision.h"
@@ -395,6 +396,10 @@ struct OpenMXBandColState {
   int RefineWorkBytes_n;
   size_t RefineWorkBytes_bytes;
   /* the turn plan (BandCol_AutoGpuTurnLimit), alike on every rank */
+#if OPENMX_GPU_CUDA
+  int forward_L;              /* 0 means the existing Band policy */
+  int forward_positive_n;     /* checked before overlap eigenvalue replacement */
+#endif
   int plan_forward_full;       /* the selected wave can accommodate the entire forward product */
   int plan_back_rows;          /* 0 for capped, otherwise the exact output range budgeted */
   int plan_blocked_products;   /* the refinement's products keep to the capped GEMMul8 workspace */
@@ -2858,6 +2863,19 @@ static void BandCol_GpuSolver_PrepareTransformedS(BandColState *state, int build
         BandCol_GpuSolver_Eigen_Hip(state, ctx->d_S, n, n, ko + 1);
 #else
         BandCol_GpuSolver_Eigen_Cuda(state, ctx->d_S, n, n, ko + 1, 1);
+#if OPENMX_GPU_CUDA
+        state->forward_positive_n = n;
+        for (int j = 1; j <= n; ++j) {
+            if (!(ko[j] > 0.0) || !isfinite(ko[j])) {
+                state->forward_positive_n = 0;
+                if (state->forward_L) {
+                    state->forward_L = 0;
+                    state->plan_forward_full = 0;
+                }
+                break;
+            }
+        }
+#endif
 #endif
 
         if (n > ctx->scale_dim) {
@@ -3075,6 +3093,22 @@ static void BandCol_ForwardProducts(BandColState *state, int n)
     cuDoubleComplex *h = (cuDoubleComplex *)ctx->d_H;
     cuDoubleComplex *x = (cuDoubleComplex *)ctx->d_S;
     cuDoubleComplex *tmp = (cuDoubleComplex *)ctx->d_tmp;
+
+#if OPENMX_GPU_CUDA
+    /* Only a direct H X, X†(H X) pair. No low-precision history. */
+    if (state->forward_L) {
+        if (state->plan_forward_full) BandCol_BeginTransform(state);
+        OpenMXBlasWait(openmx_band_fast_forward(ctx->cublas, 0, n, x, h, tmp,
+                                                state->forward_L, state->plan_forward_full));
+        OpenMXBlasWait(openmx_band_fast_forward(ctx->cublas, 1, n, x, tmp, h,
+                                                state->forward_L, state->plan_forward_full));
+        if (state->plan_forward_full) BandCol_DropTransformScratch(ctx);
+        /* The SCF controller combines this flag with MPI_BOR and reruns
+           the stopping candidate in the reference phase. */
+        openmx_fp32_note_use(OPENMX_FP32_USED);
+        return;
+    }
+#endif
 
     if (state->plan_forward_full) {
         BandCol_BeginTransform(state);
@@ -5512,6 +5546,10 @@ diagonalize1:
                                 openmx_eigen_refine_size_ok(n);
     state->basis_mode = 0;
     state->basis_quota = 0;
+#if OPENMX_GPU_CUDA
+    state->forward_L = 0;
+    if (SCF_iter == 1) state->forward_positive_n = 0;
+#endif
     if (use_gpusolver_dense) {
         /* whether this call may refine (see BandCol_RefineBeginStep): the
            FP64 stage ends with its SCF cycle, and the k-dense path starts at
@@ -5529,6 +5567,25 @@ diagonalize1:
         if (!refine_may_run) BandCol_RefineDropBasis(state);
         const long basis = openmx_env_long_at(OPENMX_ENV_BAND_BASIS_ASYNC, 0);
         if (basis == 1 || basis == 2) state->basis_mode = (int)basis;
+#if OPENMX_GPU_CUDA
+        /* A request is scoped to this step and is confirmed by every
+           owner in the existing wave reduction. Start only with a checked
+           positive overlap from this geometry. The global FP64 confirmation
+           phase always disables this policy. */
+        const long requested_L = openmx_env_long_at(OPENMX_ENV_BAND_FORWARD_MODULI, 0);
+        if (requested_L >= 12 && requested_L <= 15 && SCF_iter > 1 &&
+            SCF_iter < state->scf_control->max_iterations && refine_may_run && openmx_fp32_enabled() &&
+            !state->mgpu_host_dense && SpinP_switch == 0 && all_knum == 1 && T_knum == 2 &&
+            !xanes_calc && !empty_occupation_flag && !empty_states_flag && !Cnt_switch &&
+            !openmx_env_long_at(OPENMX_ENV_BAND_PASS_REUSE, 0) && !state->basis_mode &&
+            !openmx_env_flag_at(OPENMX_ENV_BAND_RECT_BACK, 0)) {
+            int devices = 0;
+            if (!owns_dense_k_rank || (state->forward_positive_n == n &&
+                cudaGetDeviceCount(&devices) == cudaSuccess && devices == 1 &&
+                openmx_band_fast_workspace(n, (int)requested_L, 1) != 0))
+                state->forward_L = (int)requested_L;
+        }
+#endif
         gpu_turn_limit = BandCol_AutoGpuTurnLimit(state,
             BandCol_GpuRequestedMaxTurns(), n, MaxN, size_H1,
             owns_dense_k_rank, myid0, Num_Comm_World1 * T_knum, refine_may_run, fp64_solves);

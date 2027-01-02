@@ -88,6 +88,7 @@ template<class T> double run(cublasHandle_t handle,cublasOperation_t ta,cublasOp
 
 extern "C" void openmx_gemmul8SetEnabled(int);
 #include "../source/openmx_band_back_cuda.h"
+#include "../source/openmx_band_fast_cuda.h"
 
 /* Exercise the actual CUDA Band product with the leading dimensions used
    by the solver. A wrong conjugation, stride or full-matrix write must fail. */
@@ -184,6 +185,44 @@ static double band_back_cases(cublasHandle_t handle)
             worst=std::max(worst,error);
         }
     }
+    /* The cluster setting above is intentionally incompatible. Neither
+       the old Band path nor this one may inherit it. */
+    if (openmx_band_fast_workspace(n,11,1) || openmx_band_fast_workspace(n,16,1) ||
+        openmx_band_fast_workspace(0,12,1) ||
+        openmx_band_fast_forward(handle,0,n,dx,dq,dc,11,1)!=CUBLAS_STATUS_INVALID_VALUE)
+        std::exit(8);
+    openmx_gemmul8SetEnabled(0);
+    if (openmx_band_fast_workspace(n,12,1)) std::exit(8);
+    openmx_gemmul8SetEnabled(1);
+    double fast_worst=0;
+    for (int left:{0,1}) {
+        std::vector<std::complex<long double>> ref(n*n);
+        for (int j=0;j<n;++j) for (int i=0;i<n;++i)
+            for (int k=0;k<n;++k)
+                ref[i+n*j]+=left?std::conj(wide(x[k+i*n]))*wide(q[k+n*j]):wide(q[i+k*n])*wide(x[k+n*j]);
+        check(openmx_gemmul8ZgemmFixedBand(handle,left,n,dx,dq,dc));
+        std::vector<Z> baseline(n*n);
+        check(cudaMemcpy(baseline.data(),dc,bytes,cudaMemcpyDeviceToHost));
+        for (int L:{12,13,14,15}) for (int full:{0,1}) {
+            const size_t high=openmx_band_fast_workspace(n,L,1);
+            const size_t low=openmx_band_fast_workspace(n,L,0);
+            if (!low || low>high) std::exit(8);
+            check(openmx_band_fast_forward(handle,left,n,dx,dq,dc,L,full));
+            check(cudaMemcpy(c.data(),dc,bytes,cudaMemcpyDeviceToHost));
+            long double diff=0,total=0;
+            for (int i=0;i<n*n;++i) {
+                diff+=std::norm(wide(c[i])-ref[i]);
+                total+=std::norm(ref[i]);
+            }
+            const double err=std::sqrt(diff/total);
+            if (!(err<=1.e-9)) { std::fprintf(stderr,"L=%d fast relative error %.4g\n",L,err);std::exit(8); }
+            fast_worst=std::max(fast_worst,err);
+        }
+        check(openmx_gemmul8ZgemmFixedBand(handle,left,n,dx,dq,dc));
+        check(cudaMemcpy(c.data(),dc,bytes,cudaMemcpyDeviceToHost));
+        if (std::memcmp(baseline.data(),c.data(),bytes)) std::exit(8);
+    }
+    std::printf("PASS: 16 fast complex forward products, max relative %.4g, default restored bitwise\n",fast_worst);
     long long counts[5]{};
     double timing[2]{};
     if (openmx_gemmul8ForwardCounters(counts,timing) ||

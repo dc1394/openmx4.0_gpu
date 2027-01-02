@@ -984,7 +984,8 @@ cublasStatus_t native_gemm(cublasHandle_t handle, cublasOperation_t transa, cubl
 template <typename T, bool Band = false>
 cublasStatus_t forward_gemm(cublasHandle_t handle, bool x_is_left, cublasOperation_t op_x, int m, int n, int k,
                             const T *X, int ldx, const T *V, int ldv, T *C, int ldc, int x_id,
-                            unsigned long long x_version, const void *owner = nullptr)
+                            unsigned long long x_version, const void *owner = nullptr,
+                            ForwardStage band_stage = ForwardStage{})
 {
     constexpr bool          is_complex = !std::is_same_v<T, double>;
     const T                 one = forward_scalar<T>(1.0), zero = forward_scalar<T>(0.0);
@@ -993,7 +994,7 @@ cublasStatus_t forward_gemm(cublasHandle_t handle, bool x_is_left, cublasOperati
     const T *const          A = x_is_left ? X : V;
     const T *const          B = x_is_left ? V : X;
     const int               lda = x_is_left ? ldx : ldv, ldb = x_is_left ? ldv : ldx;
-    ForwardStage            stage = Band ? ForwardStage{} : forward_stage();
+    ForwardStage            stage = Band ? band_stage : forward_stage();
     /* Tile buffers are reused for different slices. Their pointer and the
        parent's X version do not identify their contents; never retain a
        prepared X across tile uploads. Single-device reuse is unchanged. */
@@ -1026,7 +1027,7 @@ cublasStatus_t forward_gemm(cublasHandle_t handle, bool x_is_left, cublasOperati
     /* the default stage follows the settings of openmx_gemmul8{D,Z}gemm */
     const bool default_stage = stage.mode == kForwardDefault;
     const bool reuse_stage   = !default_stage && stage.reuse;
-    if (!inside_forward_tile) {
+    if (!inside_forward_tile && !(Band && !default_stage)) {
         struct ForwardWorkerStage {
             bool active,left;
             ForwardWorkerStage(bool use,bool xleft):active(forward_worker_stage),left(forward_worker_x_left) {
@@ -1256,6 +1257,32 @@ extern "C" void openmx_gemmul8ReleasePreparedOwner(const void *owner)
         else ++it;
     }
 }
+
+/* Opt-in Band accuracy trials. Keep the policy local to both forward
+   calls. Normal GEMMs, refinement, back transformation, and Cluster retain
+   their existing settings. Never override a nonstandard global Z policy. */
+extern "C" size_t openmx_band_fast_workspace(int n, int moduli, int full)
+try {
+    if (n <= 0 || moduli < 12 || moduli > 15 || !openmx_gemmul8ZgemmEnabled() ||
+        gemmul8_num_moduli(OPENMX_ENV_GEMMUL8_NUM_MOD_Z, OPENMX_ENV_EXT_GEMMUL8_NUM_MOD_Z) != kDefaultNumModuli ||
+        openmx_env_flag_at(OPENMX_ENV_GEMMUL8_FASTMODE_Z, openmx_env_flag_at(OPENMX_ENV_EXT_GEMMUL8_FASTMODE_Z, false)))
+        return 0;
+    const size_t dim = static_cast<size_t>(n);
+    const size_t size = gemmul8::workSize<true, gemmul8::Backend::INT8>(
+        dim, dim, dim, static_cast<unsigned>(moduli), false, false, nullptr, nullptr, true);
+    return full ? size : capped_workspace_size(size, memory_saving_cap().bytes);
+} catch (...) { return 0; }
+
+extern "C" cublasStatus_t openmx_band_fast_forward(cublasHandle_t handle, int left, int n,
+                                                    const cuDoubleComplex *x, const cuDoubleComplex *input,
+                                                    cuDoubleComplex *output, int moduli, int full)
+try {
+    if (!handle || !x || !input || !output || !openmx_band_fast_workspace(n, moduli, full))
+        return CUBLAS_STATUS_INVALID_VALUE;
+    const ForwardStage band = {kForwardGemmul8, static_cast<unsigned>(moduli), true, false, full != 0};
+    return forward_gemm<cuDoubleComplex, true>(handle, left != 0, left ? CUBLAS_OP_C : CUBLAS_OP_N,
+                                             n, n, n, x, n, input, n, output, n, 0, 0, nullptr, band);
+} catch (...) { return CUBLAS_STATUS_INTERNAL_ERROR; }
 
 /* Reserve the exact policy of the next complex Band product. No
    GEMM, stream change, prepared-X entry or ownership transfer. A miss is

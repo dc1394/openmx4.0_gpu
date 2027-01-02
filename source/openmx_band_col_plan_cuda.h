@@ -450,7 +450,7 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
     const int transform_requested = openmx_env_flag_at(OPENMX_ENV_BAND_GEMM_UNBLOCKED, 0);
     int local_forward = owns_dense_rank ? 0 : 1;
     int local_back_rows = owns_dense_rank ? 0 : n;
-    int plan[4], common[4];
+    int plan[6], common[6];
     unsigned long long local_min[3] = {0U, 0U, 0U}, group_min[3] = {0U, 0U, 0U};
 
     memset(&local_uuid, 0, sizeof(local_uuid));
@@ -622,11 +622,19 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
                 const int rows = panel ? maxn : n;
                 const size_t back = panel ? openmx_gemmul8UnblockedWorkspaceSize(1, rows, n, n) : square;
                 const size_t covered = (size_t)group_min[1 + local_blocked];
-                const size_t f = BandCol_TransformAllowance(square, covered, (size_t)room,
+                size_t forward_bytes = square;
+                size_t forward_cap = capped;
+#if OPENMX_GPU_CUDA
+                if (state->forward_L) {
+                    forward_bytes = openmx_band_fast_workspace(n, state->forward_L, 1);
+                    forward_cap = openmx_band_fast_workspace(n, state->forward_L, 0);
+                }
+#endif
+                const size_t f = BandCol_TransformAllowance(forward_bytes, covered, (size_t)room,
                                                             (size_t)selected_peak, reserve, selected_limit);
                 const size_t b = BandCol_TransformAllowance(back, covered, (size_t)room,
                                                             (size_t)selected_peak, reserve, selected_limit);
-                local_forward = square > capped && f != SIZE_MAX;
+                local_forward = forward_bytes > forward_cap && f != SIZE_MAX;
                 local_back_rows = back > capped && b != SIZE_MAX ? rows : 0;
                 selected_peak += (unsigned long long)selected_limit *
                                  BandCol_MaxSize(local_forward ? f : 0U, local_back_rows ? b : 0U);
@@ -698,7 +706,19 @@ static int BandCol_AutoGpuTurnLimit(BandColState *state, int requested, int n, i
     plan[1] = -local_blocked;
     plan[2] = transform_requested ? local_forward : 0;
     plan[3] = transform_requested ? local_back_rows : 0;
+#if OPENMX_GPU_CUDA
+    /* Agree on the exact policy in the existing reduction. If any
+       participant is ineligible, never use work sized for fewer moduli. */
+    plan[4] = state->forward_L;
+    plan[5] = -state->forward_L;
+    MPI_Allreduce(plan, common, 6, MPI_INT, MPI_MIN, mpi_comm_level1);
+    if (common[4] != -common[5]) {
+        state->forward_L = 0;
+        common[2] = 0;
+    }
+#else
     MPI_Allreduce(plan, common, 4, MPI_INT, MPI_MIN, mpi_comm_level1);
+#endif
     if (transform_requested) {
         state->plan_forward_full = common[2];
         state->plan_back_rows = common[3];

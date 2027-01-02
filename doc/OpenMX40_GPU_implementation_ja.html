@@ -2207,6 +2207,7 @@ input_int("scf.Gpu.Num", &amp;SCF_Gpu_Num, 30);</code></pre>
 <tr><td><code>OPENMX_BAND_GEMM_UNBLOCKED</code></td><td>0</td><td>CUDA のコリニア Band で、同時担当数と予約容量を変えずに収まる順変換・逆変換の分割を省く。複素数積の精度を維持し、確保に失敗したら上限付きの積に戻る。既定は無効。</td></tr>
 <tr><td><code>OPENMX_BAND_PASS_REUSE</code></td><td>0</td><td>CUDA コリニア Band の非磁性 2 担当で交代実行する場合に限る。0 は従来どおり、-1 は第 2 パスの逆順のみ、1 はさらに X、2 は Q と全固有値、3 は変換済みハミルトニアンも再利用する。既定は 0。</td></tr>
 <tr><td><code>OPENMX_BAND_BASIS_ASYNC</code></td><td>0</td><td>CUDA の非磁性コリニア Band で 2 担当が交代する場合、0 は元のランク別上限、1 はノード内の同じ予算を担当間で配分、2 はさらに第 2 パスで基底と固有値を先行転送する。1 と 2 はページ固定を試みる。保存上限 0 ではホストとの転送なし。既定は 0。</td></tr>
+<tr><td><code>OPENMX_BAND_FORWARD_MODULI</code></td><td>0</td><td>試験用。CUDAの非磁性2担当Bandで単一GPUの場合、初回の後の通常反復の順変換2積だけに12～15 fastを指定する。0は既存設定。FP32有効かつ通常の複素積が15 accurateの場合だけ。担当間の再利用、基底再配分、矩形逆変換と併用しない。最終確認は元の精度を使う。</td></tr>
 <tr><td><code>OPENMX_BAND_REFINE_BASIS_MB</code></td><td>1024</td><td>精密化固有値ソルバーのウォームスタート基底を k 点スロットごとに保持するホスト予算（ランクあたり MiB。共線・非共線バンド）。0 でウォームスタートのキャッシュ無効。</td></tr>
 <tr><td><code>OPENMX_BAND_CACHE_TRACE</code> / <code>OPENMX_BAND_NONCOL_CACHE_TRACE</code></td><td>0 / 0</td><td>k 点キャッシュのヒット数と大きさをランクと SCF ステップごとに 1 行出力する（非共線では <code>BAND_NONCOL_CACHE</code> 行）。</td></tr>
 <tr><td><code>OPENMX_BAND_NONCOL_INTERLEAVE_K</code></td><td>auto</td><td>非共線バンド: 稠密 k 点を解く順序を所有ランク間で交互に並べる。0 で k の自然順。</td></tr>

@@ -1317,6 +1317,14 @@
   {
    "group": "band",
    "names": [
+    "OPENMX_BAND_FORWARD_MODULI"
+   ],
+   "en": "Experimental CUDA Band direct forward products only. 0 keeps the existing policy. Values 12 through 15 request that many fast GEMMul8 moduli after the first step for eligible nonmagnetic two-owner SCFs with one visible GPU. Requires FP32 enabled and the default 15 accurate Z policy. Incompatible with pass reuse, basis redistribution or rectangular back products. Confirmation steps use the original policy.",
+   "ja": "試験用。CUDAの非磁性2担当Bandで単一GPUの場合、初回の後の通常反復の順変換2積だけに12～15 fastを指定する。0は既存設定。FP32有効かつ通常の複素積が15 accurateの場合だけ。担当間の再利用、基底再配分、矩形逆変換と併用しない。最終確認は元の精度を使う。"
+  },
+  {
+   "group": "band",
+   "names": [
     "OPENMX_BAND_REFINE_BASIS_MB"
    ],
    "en": "Host budget (MiB per rank) of the refined eigensolver's warm-start basis kept per k-point slot (collinear and noncollinear band); 0 disables the warm-start cache.",

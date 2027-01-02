@@ -72,6 +72,7 @@
     X(BAND_COL_INTERLEAVE_K, "OPENMX_BAND_COL_INTERLEAVE_K", "flag", "global", "", "Band_DFT_Col.c", "Override collinear k-point interleaving; retains the existing automatic layout by default.") \
     X(BAND_COL_KCACHE_MB, "OPENMX_BAND_COL_KCACHE_MB", "double", "global", "1024", "Band_DFT_Col.c", "") \
     X(BAND_COL_OVERLAP_CACHE_MB, "OPENMX_BAND_COL_OVERLAP_CACHE_MB", "double", "global", "512", "Band_DFT_Col.c", "") \
+    X(BAND_FORWARD_MODULI, "OPENMX_BAND_FORWARD_MODULI", "int", "global", "0", "Band_DFT_Col.c", "") \
     X(BAND_GEMMUL8_BACKTRANSFORM, "OPENMX_BAND_GEMMUL8_BACKTRANSFORM", "flag", "global", "1", "Band_DFT_Col.c", "Use GEMMul8 for the collinear band eigenvector back-transform.") \
     X(BAND_GEMMUL8_TURN_RELEASE, "OPENMX_BAND_GEMMUL8_TURN_RELEASE", "flag", "global", "", "Band_DFT_Col.c,Band_DFT_NonCol.c,Divide_Conquer_LNO.c,backends/hip/include/openmx_cluster_col_dense_hip.h,backends/hip/include/openmx_cluster_nc_dense_hip.h,openmx_band_col_plan_cuda.h,openmx_cluster_col_dense_cuda.h,openmx_cluster_nc_cache_cuda.h", "default 1: Per-turn GEMMul8 workspace release (0 keeps them)") \
     X(BAND_GEMM_UNBLOCKED, "OPENMX_BAND_GEMM_UNBLOCKED", "flag", "global", "0", "openmx_band_col_plan_cuda.h", "") \
