@@ -1293,6 +1293,14 @@
   {
    "group": "band",
    "names": [
+    "OPENMX_BAND_PASS_REUSE"
+   ],
+   "en": "CUDA collinear Band, two nonmagnetic owners in serialized turns. 0 unchanged, -1 reverse the second pass only, 1 additionally retain X, 2 also keep Q and all eigenvalues, 3 also reuse the transformed Hamiltonian. Default 0.",
+   "ja": "CUDA コリニア Band の非磁性 2 担当で交代実行する場合に限る。0 は従来どおり、-1 は第 2 パスの逆順のみ、1 はさらに X、2 は Q と全固有値、3 は変換済みハミルトニアンも再利用する。既定は 0。"
+  },
+  {
+   "group": "band",
+   "names": [
     "OPENMX_BAND_REFINE_BASIS_MB"
    ],
    "en": "Host budget (MiB per rank) of the refined eigensolver's warm-start basis kept per k-point slot (collinear and noncollinear band); 0 disables the warm-start cache.",

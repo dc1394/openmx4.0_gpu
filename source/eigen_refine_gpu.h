@@ -86,7 +86,7 @@ typedef struct {
     int     n;             /* dimension (2n of the non-collinear solvers) */
     int     maxn;          /* wanted states */
     int     iterations;    /* Newton steps */
-    void   *a;             /* n x n, device: on return its first maxn columns hold the refined vectors */
+    void   *a;             /* n x n, device: first maxn columns receive vectors unless preserve_a */
     double *w;             /* maxn doubles, device: the refined eigenvalues */
     void   *fp32;          /* device scratch of at least (cplx ? 2 : 1) n^2 floats + (n + 1) floats */
     size_t  region;        /* bytes from fp32 on that the product blocks may take once the FP32 solve is done */
@@ -96,6 +96,7 @@ typedef struct {
     int     defaulted;     /* the refinement is only on by default: a native fallback of its products ends it */
     EigenRefineOccupation occupation;
     void   *occupation_ctx;
+    int     preserve_a;    /* eigenvalues only: leave the Hermitian matrix for a second pass */
 } EigenRefineProblem;
 
 typedef struct {

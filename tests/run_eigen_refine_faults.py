@@ -211,6 +211,7 @@ typedef struct {
     int cplx,n,maxn,iterations,transient,warm,defaulted;
     void *a,*x,*fp32; double *w; size_t region;
     double (*occupation)(double,int,void *); void *occupation_ctx;
+    int preserve_a;
 } EigenRefineProblem;
 typedef struct {
     int persistent,columns,rr_clusters,rr_largest; double max_r,max_s,delta,chain;
@@ -286,17 +287,17 @@ static double occupation(double e,int i,void *ctx) { return i==1?1.0:0.0; }
 REFINE_HARNESS = r'''
 /* Check output ownership independently of the eigenspectrum and RR.
    An all-column update still returns only M states to its caller. */
-static void output_panel(int z, int m) {
+static void output_panel(int z, int m, int preserve) {
     const int n=7, width=z?2:1;
     double a[98],x[98],lam[7],out[7];
     for (int i=0;i<98;i++) { a[i]=-99; x[i]=i+0.125; }
     for (int i=0;i<7;i++) { out[i]=-101; lam[i]=i+0.5; }
     EigenRefineState st={0}; EigenRefineProblem pb={0};
     st.lam=lam; st.products_ready=1;
-    pb.cplx=z; pb.n=n; pb.maxn=m; pb.a=a; pb.x=x; pb.w=out;
+    pb.cplx=z; pb.n=n; pb.maxn=m; pb.a=a; pb.x=x; pb.w=out; pb.preserve_a=preserve;
     refine_write_output(&st,&pb);
     CHECK(!st.basis_valid && st.products_ready);
-    for (int i=0;i<98;i++) CHECK(a[i]==(i<width*n*m?i+0.125:-99));
+    for (int i=0;i<98;i++) CHECK(a[i]==(!preserve && i<width*n*m?i+0.125:-99));
     for (int i=0;i<7;i++) CHECK(out[i]==(i<m?i+0.5:-101) && lam[i]==i+0.5);
     refine_publish_basis(&st,n);
     CHECK(st.basis_valid && st.basis_n==n && !st.products_ready);
@@ -324,13 +325,13 @@ static void prepare_disabled(int cplx,int warm) {
     checks++;
 }
 
-static void one(int cplx,int fault) {
+static void one(int cplx,int fault,int preserve) {
     int n=4,width=cplx?2:1;
     double a[32]={0},saved[32],x[32]={0},lam[4]={1,2,3,4},occ[4],f[4]={1,0,0,0},out[4];
     EigenRefineState st={0}; EigenRefineReport rep={0};
     st.anorm=4.0; st.basis_n=n; st.delta_cold=1e-5;
     EigenRefineDevice dev={0,hmalloc,NULL,resources};
-    EigenRefineProblem pb={cplx,n,n,2,0,0,0,a,x,NULL,out,0,occupation,NULL};
+    EigenRefineProblem pb={cplx,n,n,2,0,0,0,a,x,NULL,out,0,occupation,NULL,preserve};
     gemm_calls=0; fault_call=0; rr_fault=0; fault_component=0; fault_value=NAN;
     for(int i=0;i<n;i++) { a[width*(i+i*n)]=lam[i]; x[width*(i+i*n)]=1; out[i]=-999; }
     if(fault==1) { fault_call=2; fault_component=width; }
@@ -359,6 +360,7 @@ static void one(int cplx,int fault) {
         for(int i=0;i<n;i++) CHECK(out[i]==-999);
     } else {
         CHECK(st.basis_valid && st.basis_n==n && !st.products_ready);
+        if(preserve) CHECK(!memcmp(a,saved,sizeof(a)));
         for(int i=0;i<n;i++) CHECK(fabs(out[i]-(i+1))<1e-14);
     }
 #ifdef TEST_NATIVE_RESOURCES
@@ -385,8 +387,10 @@ int main(void) {
     }
 #endif
     for(int c=0;c<=1;c++) for(int w=0;w<=1;w++) prepare_disabled(c,w);
-    for(int z=0;z<2;z++) for(int m=1;m<=7;m++) output_panel(z,m);
-    for(int c=0;c<=1;c++) for(int f=0;f<=8;f++) one(c,f);
+    for(int preserve=0;preserve<=1;preserve++) {
+        for(int z=0;z<2;z++) for(int m=1;m<=7;m++) output_panel(z,m,preserve);
+        for(int c=0;c<=1;c++) for(int f=0;f<=8;f++) one(c,f,preserve);
+    }
 #ifdef TEST_NATIVE_RESOURCES
     CHECK(!openmx_core_native_resource_count(resources));
     openmx_core_destroy(core);

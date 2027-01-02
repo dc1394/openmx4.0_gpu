@@ -55,6 +55,7 @@ and `off`/`no`/`false`; `auto`, an empty value and an unset variable select the 
 | `OPENMX_BAND_NONCOL_PACK_CACHE_MB` | 128 | Noncollinear band: bounded host copy of the packed real-space matrices kept on every dense-k owner across the k groups of an SCF step when all owners fit (MiB per rank). |
 | `OPENMX_BAND_RECT_BACK` | 0 | Opt in to a rectangular inverse transform on the collinear CUDA Band solver. Full output requests still compute all rows. Disabled by default. |
 | `OPENMX_BAND_GEMM_UNBLOCKED` | 0 | Try unsplit collinear Band transforms on CUDA when the owner wave and memory reserve fit. Keeps the Z GEMM precision and falls back to the capped product on allocation failure. Disabled by default. |
+| `OPENMX_BAND_PASS_REUSE` | 0 | CUDA collinear Band, two nonmagnetic owners in serialized turns. 0 unchanged, -1 reverse the second pass only, 1 additionally retain X, 2 also keep Q and all eigenvalues, 3 also reuse the transformed Hamiltonian. Default 0. |
 | `OPENMX_BAND_REFINE_BASIS_MB` | 1024 | Host budget (MiB per rank) of the refined eigensolver's warm-start basis kept per k-point slot (collinear and noncollinear band); 0 disables the warm-start cache. |
 | `OPENMX_BAND_CACHE_TRACE` / `OPENMX_BAND_NONCOL_CACHE_TRACE` | 0 / 0 | One line per rank and SCF step with the hit counts and sizes of the k-point caches (`BAND_NONCOL_CACHE` lines on the noncollinear path). |
 | `OPENMX_BAND_NONCOL_INTERLEAVE_K` | auto | Noncollinear band: interleave the order in which the dense k-points are solved across the owner ranks; 0 keeps the natural k order. |

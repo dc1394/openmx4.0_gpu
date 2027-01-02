@@ -576,7 +576,8 @@ def main():
     compiler = shlex.split(os.environ.get('CC', 'cc'))
     environment = {k: v for k, v in os.environ.items() if not k.startswith(('OPENMX_', 'GEMMUL8_'))}
     with tempfile.TemporaryDirectory(prefix='openmx-band-turn-plan-') as directory:
-        for name, text in (('plan', planners()), ('hip', hip_planners()), ('workspace', workspaces())):
+        for name, text in (('plan', planners()), ('hip', hip_planners()), ('workspace', workspaces()),
+                           ('retention', (ROOT / 'tests/test_band_pass.c').read_text())):
             source, program = Path(directory) / (name + '.c'), Path(directory) / name
             source.write_text(text)
             subprocess.run(compiler + ['-std=gnu11', '-O1', '-Wall', '-Wextra', '-Wno-unused-parameter',

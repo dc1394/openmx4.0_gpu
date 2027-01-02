@@ -14,7 +14,7 @@ import tempfile
 
 
 def function(source, name):
-    match = re.search(r"^static int " + re.escape(name) + r"\([^;]*?\)\s*\{",
+    match = re.search(r"^static (?:int|void) " + re.escape(name) + r"\([^;]*?\)\s*\{",
                       source, re.MULTILINE)
     if match is None:
         raise ValueError(f"Cannot find production function {name}")
@@ -35,6 +35,7 @@ PREFIX = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <cuda_runtime.h>
+#include "eigen_refine_gpu.h"
 #define CHECK(test) do { if (!(test)) { \
     fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#test); exit(2); } } while (0)
 #define CUDA(call) do { cudaError_t status=(call); if(status!=cudaSuccess) { \
@@ -66,6 +67,34 @@ static void result(int width,double *x,double *lam,double *dx,double *dl,int exp
     CUDA(cudaDeviceSynchronize());
     CHECK(finite==expected); checks++;
 }
+/* Check the actual OpenACC panel copy and preserve-a path with
+   non-square output, an unused last column, and complete output. */
+static void output_panel(int cplx,int m,int preserve) {
+    enum { D = 33, C = 2*D*D };
+    const size_t bytes = C*sizeof(double), vector_bytes = D*sizeof(double);
+    const int used = preserve ? 0 : (1+cplx)*D*m;
+    double a[C],x[C],lam[D],w[D],readback[C];
+    EigenRefineProblem pb={0};
+    EigenRefineState st={0};
+    pb.n=D; pb.maxn=m; pb.cplx=cplx; pb.preserve_a=preserve;
+    pb.a=acc_malloc(bytes); pb.x=acc_malloc(bytes);
+    pb.w=acc_malloc(vector_bytes); st.lam=acc_malloc(vector_bytes);
+    CHECK(pb.a && pb.x && pb.w && st.lam);
+    for(int i=0;i<C;i++) { a[i]=-i-0.25; x[i]=i+0.125; }
+    for(int i=0;i<D;i++) { w[i]=-13.0; lam[i]=i+0.375; }
+    acc_memcpy_to_device(pb.a,a,bytes); acc_memcpy_to_device(pb.x,x,bytes);
+    acc_memcpy_to_device(pb.w,w,vector_bytes); acc_memcpy_to_device(st.lam,lam,vector_bytes);
+    refine_write_output(&st,&pb);
+    CUDA(cudaDeviceSynchronize());
+    memcpy(a,x,(size_t)used*sizeof(double)); memcpy(w,lam,(size_t)m*sizeof(double));
+    acc_memcpy_from_device(readback,pb.a,bytes); CHECK(!memcmp(a,readback,bytes));
+    acc_memcpy_from_device(readback,pb.x,bytes); CHECK(!memcmp(x,readback,bytes));
+    acc_memcpy_from_device(readback,pb.w,vector_bytes); CHECK(!memcmp(w,readback,vector_bytes));
+    acc_memcpy_from_device(readback,st.lam,vector_bytes); CHECK(!memcmp(lam,readback,vector_bytes));
+    acc_free(pb.a); acc_free(pb.x); acc_free(pb.w); acc_free(st.lam);
+}
+
+
 int main(void) {
     int device_count=acc_get_num_devices(acc_device_nvidia),device;
     struct cudaDeviceProp properties;
@@ -78,6 +107,9 @@ int main(void) {
     double *ds=acc_malloc(MAX_COUNT*sizeof(double));
     double *dl=acc_malloc(KC*sizeof(double));
     CHECK(dg && ds && dl);
+    for(int z=0;z<2;z++) for(int preserve=0;preserve<2;preserve++)
+        for(int m=1;m<=33;m++) output_panel(z,m,preserve);
+    puts("PASS: 132 OpenACC output and input-preservation checks");
     const double invalid[3]={NAN,INFINITY,-INFINITY};
     for(int complex_matrix=0;complex_matrix<=1;complex_matrix++) {
         int width=complex_matrix?2:1,count=width*N*KC;
@@ -138,7 +170,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     source = (root / "source/eigen_refine_gpu.c").read_text()
     code = PREFIX + "\n".join(function(source, name) for name in
-                             ("refine_maxima", "refine_result_finite")) + HARNESS
+                             ("refine_maxima", "refine_result_finite", "refine_write_output")) + HARNESS
     env = os.environ.copy()
     defaults = dict(line.split("=", 1) for line in
                     (root / "cmake/cuda-defaults.conf").read_text().splitlines()
@@ -159,7 +191,8 @@ def main():
         cfile, exe = Path(tmp) / "check.c", Path(tmp) / "check"
         cfile.write_text(code)
         subprocess.run(nvc + ["-std=c11", "-O3", "-acc", f"-gpu=cc{arch}",
-            "-I" + str(cuda / "include"), str(cfile), "-L" + str(cuda / "lib64"),
+            "-I" + str(root / "source"), "-I" + str(root / "core/include"),
+            "-I" + str(cuda / "include"), "-I" + str(Path(env.get("CUDA_MATH_ROOT", cuda)) / "include"), str(cfile), "-L" + str(cuda / "lib64"),
             "-Wl,-rpath," + str(cuda / "lib64"), "-lcudart", "-lm", "-o", str(exe)],
             env=env, check=True)
         subprocess.run([str(exe)], env=env, check=True)

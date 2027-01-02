@@ -1241,8 +1241,10 @@ static void refine_write_output(const EigenRefineState *st, const EigenRefinePro
     double *a = (double *)pb->a, *x = (double *)pb->x;
     double *w = pb->w, *lam = st->lam;
 
+    if (!pb->preserve_a) {
 #pragma acc parallel loop deviceptr(a, x)
-    for (size_t i = 0; i < count; i++) a[i] = x[i];
+        for (size_t i = 0; i < count; i++) a[i] = x[i];
+    }
 #pragma acc parallel loop deviceptr(w, lam)
     for (int i = 0; i < maxn; i++) w[i] = lam[i];
 }
