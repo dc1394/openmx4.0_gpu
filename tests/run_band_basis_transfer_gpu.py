@@ -42,6 +42,7 @@ int main()
         for(int fault=0;fault<4;fault++) for(int discard=0;discard<2;discard++) {
             OpenMXBandBasisTransfer t{};
             count=0; fail=fault;
+            TEST(!openmx_band_basis_has_stream(&t));
             for(size_t i=0;i<elements;i++) expected[i]=host[i]=i+0.25+fault+discard;
             GPU(cudaMemset(device,0,bytes)); GPU(cudaDeviceSynchronize());
             TEST(!openmx_band_basis_matches(&t,host,device,host+nc,device+nc));
@@ -49,6 +50,7 @@ int main()
             const auto rc=openmx_band_basis_begin(&t,host,device,nc*sizeof(double),host+nc,device+nc,n);
             TEST(rc==(fault ? cudaErrorMemoryAllocation : cudaSuccess));
             TEST(count==(fault==1 ? 1 : 2));
+            TEST(openmx_band_basis_has_stream(&t));
             TEST(openmx_band_basis_matches(&t,host,device,host+nc,device+nc)==!fault);
             TEST(!openmx_band_basis_matches(&t,host+1,device,host+nc,device+nc));
             TEST(!openmx_band_basis_matches(&t,host,device+1,host+nc,device+nc));
@@ -57,6 +59,7 @@ int main()
             TEST(openmx_band_basis_begin(&t,host,device,nc*sizeof(double),host+nc,device+nc,n)==cudaErrorInvalidValue);
             if (!discard && !fault) GPU(cudaEventSynchronize(t.ready));
             GPU(openmx_band_basis_complete(&t)); GPU(openmx_band_basis_complete(&t));
+            TEST(!openmx_band_basis_has_stream(&t));
             TEST(!t.stream && !t.ready && !t.recorded && !t.source);
             std::memset(host,0,bytes);
             GPU(cudaMemcpy(actual.data(),device,bytes,cudaMemcpyDeviceToHost));

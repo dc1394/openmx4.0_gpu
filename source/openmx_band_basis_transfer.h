@@ -16,6 +16,12 @@ typedef struct {
     int recorded;
 } OpenMXBandBasisTransfer;
 
+/* An interrupted enqueue can own a live stream without a ready event. */
+static inline int openmx_band_basis_has_stream(const OpenMXBandBasisTransfer *t)
+{
+    return t->stream != NULL;
+}
+
 static inline int openmx_band_basis_matches(const OpenMXBandBasisTransfer *t,
                                             const void *src, void *dst, const double *lam, double *values)
 {

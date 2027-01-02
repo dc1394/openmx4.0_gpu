@@ -572,7 +572,10 @@ static void BandCol_GpuSolver_Destroy(BandColState *state);
 static void BandCol_BasisDrain(BandColState *state)
 {
 #if OPENMX_GPU_CUDA
-    OpenMXGpuWait(openmx_band_basis_complete(&state->basis_transfer));
+    /* CPU fallback ranks may have no usable CUDA context. OpenMXGpuWait
+       also checks the runtime before invoking its argument. */
+    if (openmx_band_basis_has_stream(&state->basis_transfer))
+        OpenMXGpuWait(openmx_band_basis_complete(&state->basis_transfer));
 #else
     (void)state;
 #endif
