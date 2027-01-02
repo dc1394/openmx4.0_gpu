@@ -1580,7 +1580,7 @@ docker/build.sh amd -t openmx:local-amd
 Use `--build-arg GEMMUL8_GPU_ARCHS="80 90 120"` for a smaller NVIDIA
 architecture list. See the [AMD build notes](docker/amd/README.md) for
 ROCm targets. Both runtime stages retain the inputs, data, tools and
-shared libraries used by OpenMX.
+shared libraries used by OpenMX, with the license and copyright files.
 
 ### Container startup checks
 

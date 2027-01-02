@@ -1,7 +1,8 @@
 # Utilities are independent of the GPU kernels and the eigensolver stack.
 # Keep individual targets available even when the default build omits them.
 if(_backend STREQUAL "CUDA")
-  add_compile_options(-O3)
+  # nvc targets the CPU of the build host unless told otherwise.
+  add_compile_options(-O3 ${_cpu_flags})
 endif()
 add_library(openmx_tool_math INTERFACE)
 add_library(openmx_tool_headers INTERFACE)

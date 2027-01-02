@@ -48,19 +48,6 @@ ENV NVHPC_ROOT=/opt/nvidia/hpc_sdk/Linux_x86_64/26.9
 ENV PATH=/usr/local/cuda-13.5/bin:${PATH} \
     LD_LIBRARY_PATH=/usr/local/cuda-13.5/lib64:${LD_LIBRARY_PATH}
 
-# GPU architectures of the fat binary. CMake expands this list
-# for nvcc (-gencode), nvc (-gpu=cc..), ELPA and MAGMA and leaves GPU_ARCH
-# undefined, so GEMMul8 selects its per-arch tuning from the live device.
-ARG GEMMUL8_GPU_ARCHS="80 86 89 90 100 103 120"
-ENV GEMMUL8_GPU_ARCH="${GEMMUL8_GPU_ARCHS}" \
-    NVHPC_CUDA_VERSION=13.5 \
-    OPENMX_CPU_FLAGS="-march=x86-64-v3 -mtune=generic" \
-    NVCC_CPU_FLAGS="-Xcompiler -march=x86-64-v3,-mtune=generic" \
-    GPUSOLVER2_ELPA_KERNELS=avx2 \
-    GPUSOLVER2_ELPA_FCFLAGS="-march=x86-64-v3 -mtune=generic" \
-    MAGMA_CPU_FLAGS="-march=x86-64-v3 -mtune=generic" \
-    FFTW3_CFLAGS="-O3 -fPIC -march=x86-64-v3 -mtune=generic"
-
 ##############
 # Stage 1: build
 ##############
@@ -72,6 +59,21 @@ RUN apt-get update && \
         autoconf automake libtool m4 patch curl rsync texinfo \
         cmake unzip python3 && \
     rm -rf /var/lib/apt/lists/*
+
+# GPU architectures of the fat binary. CMake expands this list
+# for nvcc (-gencode), nvc (-gpu=cc..), ELPA and MAGMA and leaves GPU_ARCH
+# undefined, so GEMMul8 selects its per-arch tuning from the live device.
+# These settings stay out of the runtime stage, where openmx would warn at every
+# start that it does not know OPENMX_CPU_FLAGS.
+ARG GEMMUL8_GPU_ARCHS="80 86 89 90 100 103 120"
+ENV GEMMUL8_GPU_ARCH="${GEMMUL8_GPU_ARCHS}" \
+    NVHPC_CUDA_VERSION=13.5 \
+    OPENMX_CPU_FLAGS="-march=x86-64-v3 -mtune=generic" \
+    NVCC_CPU_FLAGS="-Xcompiler -march=x86-64-v3,-mtune=generic" \
+    GPUSOLVER2_ELPA_KERNELS=avx2 \
+    GPUSOLVER2_ELPA_FCFLAGS="-march=x86-64-v3 -mtune=generic" \
+    MAGMA_CPU_FLAGS="-march=x86-64-v3 -mtune=generic" \
+    FFTW3_CFLAGS="-O3 -fPIC -march=x86-64-v3 -mtune=generic"
 
 WORKDIR /openmx4.0_gpu
 COPY . .

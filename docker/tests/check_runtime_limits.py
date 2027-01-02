@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the working-tree startup scripts in a local image, without a GPU."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -14,6 +15,10 @@ def main():
     args = parser.parse_args()
     docker = Path(__file__).resolve().parents[1]
     script = docker / ("nvidia/entrypoint.sh" if args.backend == "nvidia" else "amd/entrypoint-amd.sh")
+    # openmx warns at every start about an OPENMX_* name that it does not know.
+    settings = json.loads(subprocess.check_output(
+        ["docker", "image", "inspect", "--format", "{{json .Config.Env}}", args.image], text=True))
+    assert not any(setting.startswith("OPENMX_") for setting in settings), settings
     with tempfile.TemporaryDirectory(prefix="openmx-runtime-") as work:
         def start(shm, stack, mps):
             command = ["docker", "run", "--rm", "--network=none", "--pull=never",

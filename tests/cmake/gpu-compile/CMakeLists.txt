@@ -50,6 +50,15 @@ endif()
 set_source_files_properties(${_device_units} ${_gemmul8} PROPERTIES LANGUAGE CXX)
 include("${ROOT}/cmake/gpu/Host.cmake")
 
+# The post-processing tools are generated from their real sources, not built.
+if(_backend STREQUAL "CUDA")
+  add_library(OpenMX::io INTERFACE IMPORTED)
+  set(_application_sources "${_native}")
+  set(_native "${ROOT}/source")
+  add_subdirectory("${ROOT}/cmake/utilities" utilities)
+  set(_native "${_application_sources}")
+endif()
+
 # Exercise actual transitive header rebuilds on a small host translation unit.
 file(WRITE "${_native}/registry.h" "#define VALUE 17\n")
 file(WRITE "${_native}/wrapper.h" "#include \"registry.h\"\n")

@@ -410,6 +410,29 @@ cuda2
         self.assertEqual(artifact.read_bytes(), b"native build output")
 
 
+    @unittest.skipUnless(sys.platform == "linux", "The images are built on Linux")
+    def test_runtime_image_keeps_notices_and_one_magma_library(self):
+        native = "build/cuda/native/source/"
+        kept = {"README.md", "LICENSE", "LICENSES/Apache-2.0.txt", "modules/io/LICENSE",
+                "work/openmx", "work/lib/libopenmx_core.so", "tools/check.py", "DFT_DATA19/PAO/H7.0.pao",
+                "source/third_party/fftw3/COPYRIGHT",
+                native + "build/gpusolver2/src/elpa/COPYING/COPYING",
+                native + "build/gpusolver2/src/elpa/COPYING/lgpl.txt",
+                native + "build/magma/magma-2.10.0/COPYRIGHT",
+                native + "third_party/magma-install/lib/libmagma.so"}
+        dropped = {"source/openmx.c", "tools/__pycache__/check.pyc", "modules/io/.git/LICENSE",
+                   native + "build/magma/magma-2.10.0/README",
+                   native + "build/magma/build/lib/libmagma.so"}
+        tree = self.workspace / "checkout"
+        for name in kept | dropped:
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text(name)
+        (tree / "work/openmx").chmod(0o755)
+        runtime = self.workspace / "runtime"
+        subprocess.run(["sh", str(ROOT / "docker/stage-runtime.sh"), str(runtime)], cwd=tree, check=True)
+        self.assertEqual({path.relative_to(runtime).as_posix() for path in runtime.rglob("*")
+                          if path.is_file()}, kept)
+
     def test_application_manifest_tracks_both_projections(self):
         manifest = json.loads((ROOT / "source/application_sources.json").read_text())
         self.assertFalse(set(manifest["cuda"]) & set(manifest["hip"]))
@@ -476,7 +499,8 @@ cuda2
             with self.subTest(backend=backend):
                 build = self.workspace / ("policies-" + backend)
                 subprocess.run(["cmake", "-S", str(ROOT / "tests/cmake/gpu-compile"), "-B", str(build),
-                                "-DROOT=" + str(ROOT), "-D_backend=" + backend, "-DCMAKE_BUILD_TYPE=Release"],
+                                "-DROOT=" + str(ROOT), "-D_backend=" + backend, "-DCMAKE_BUILD_TYPE=Release",
+                                "-DOPENMX_CPU_FLAGS=-mtune=generic"],
                                check=True, stdout=subprocess.DEVNULL)
                 commands = {Path(entry["file"]).name: entry["command"]
                             for entry in json.loads((build / "compile_commands.json").read_text())}
@@ -488,6 +512,9 @@ cuda2
                     self.assertNotIn("-O3", commands["DFTD3vdW_init.c"])
                     self.assertNotIn("-O3", commands["Total_Energy.c"])
                     self.assertIn("-gpu=nofma", commands["Set_Hamiltonian.c"])
+                    # Without a CPU target nvc compiles for the build host.
+                    for source in ("Force.c", "cif2omx.c", "Inputtools.c", "read_scfout.c"):
+                        self.assertIn("-mtune=generic", commands[source])
                 else:
                     self.assertIn("--offload-arch=gfx942", force)
                     self.assertIn("__HIP_PLATFORM_AMD__", md)
