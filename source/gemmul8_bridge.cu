@@ -1257,6 +1257,29 @@ extern "C" void openmx_gemmul8ReleasePreparedOwner(const void *owner)
     }
 }
 
+/* Reserve the exact policy of the next complex Band product. No
+   GEMM, stream change, prepared-X entry or ownership transfer. A miss is
+   advisory; the product will check current memory and retain its normal
+   fallback rules. The caller already holds the corresponding turn. */
+extern "C" cublasStatus_t openmx_gemmul8ZreserveBand(cublasHandle_t handle, int n, int full)
+try {
+    if (handle == nullptr || n <= 0) return CUBLAS_STATUS_INVALID_VALUE;
+    if (!openmx_gemmul8ZgemmEnabled()) return CUBLAS_STATUS_SUCCESS;
+    void *unused = nullptr;
+    if (full) {
+        const size_t bytes = openmx_gemmul8UnblockedWorkspaceSize(1, n, n, n);
+        if (!bytes) return CUBLAS_STATUS_ALLOC_FAILED;
+        return ensure_scratch(handle, bytes, &unused);
+    }
+    const unsigned moduli = gemmul8_num_moduli(OPENMX_ENV_GEMMUL8_NUM_MOD_Z, OPENMX_ENV_EXT_GEMMUL8_NUM_MOD_Z);
+    const bool fast = openmx_env_flag_at(OPENMX_ENV_GEMMUL8_FASTMODE_Z,
+                                        openmx_env_flag_at(OPENMX_ENV_EXT_GEMMUL8_FASTMODE_Z, false));
+    WorkspaceReport report;
+    return ensure_workspace<true>(handle, n, n, n, moduli, fast, &unused, &report);
+} catch (...) {
+    return CUBLAS_STATUS_INTERNAL_ERROR;
+}
+
 /* Band has an independent lifetime per k point. Pass the default stage
    by value so no Cluster settings or prepared operands can leak into it.
    Allocation failure uses the same capped call as the legacy solver. */

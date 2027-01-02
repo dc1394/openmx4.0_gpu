@@ -115,6 +115,17 @@ static double band_back_cases(cublasHandle_t handle)
     double worst=0, worst_element=0;
     for (int gemmul:{0,1}) {
         openmx_gemmul8SetEnabled(gemmul);
+        if (openmx_gemmul8ZreserveBand(nullptr,n,1)!=CUBLAS_STATUS_INVALID_VALUE ||
+            openmx_gemmul8ZreserveBand(handle,0,0)!=CUBLAS_STATUS_INVALID_VALUE) std::exit(7);
+        for (int full:{0,1}) {
+            cudaStream_t original,after;
+            check(cublasGetStream(handle,&original));
+            const long long calls=openmx_gemmul8NativeCalls(1);
+            check(openmx_gemmul8ZreserveBand(handle,n,full));
+            check(openmx_gemmul8ZreserveBand(handle,n,full));
+            check(cublasGetStream(handle,&after));
+            if (after!=original || calls!=openmx_gemmul8NativeCalls(1)) std::exit(7);
+        }
         for (int unblocked:{0,1}) for (int maxn:{0,1,37,n-1,n,n+1}) {
             for (int panel:{0,1}) for (int enabled:{0,1}) {
                 const int rows=openmx_band_back_rows(n,maxn,panel,enabled);

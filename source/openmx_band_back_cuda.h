@@ -12,6 +12,7 @@ static inline int openmx_band_back_rows(int n, int maxn, int panel_only, int ena
 #ifdef __cplusplus
 extern "C" {
 #endif
+cublasStatus_t openmx_gemmul8ZreserveBand(cublasHandle_t handle, int n, int full);
 cublasStatus_t openmx_gemmul8ZgemmFixedBand(cublasHandle_t handle, int left, int n, const cuDoubleComplex *x,
                                             const cuDoubleComplex *input, cuDoubleComplex *output);
 #ifdef __cplusplus

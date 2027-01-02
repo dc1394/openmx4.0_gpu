@@ -3348,6 +3348,15 @@ static void BandCol_BasisPrefetch(BandColState *state, BandColKRefineSlot *slot,
         slot->saved_step != state->refine.scf_iter || slot->generation != state->pass_generation ||
         !isfinite(slot->delta_cold) || !(slot->delta_cold > 0.0) || !ks->lam || ks->capacity < n ||
         !BandCol_RefineEnsureDeviceBasis(state, n)) return;
+    /* cudaMalloc or the solver-scratch release between the DMA and the
+       first product can serialize even a nonblocking transfer stream.
+       Only preflight a valid pinned host slot. Do not change the GEMM
+       policy if scratch is scarce; leave the normal retry path in charge. */
+    if (state->plan_forward_full) BandCol_BeginTransform(state);
+    cublasStatus_t status = openmx_gemmul8ZreserveBand(state->gpusolver_ctx.cublas,
+                                                       n, state->plan_forward_full);
+    if (status == CUBLAS_STATUS_ALLOC_FAILED) return;
+    OpenMXBlasWait(status);
     cudaError_t rc = openmx_band_basis_begin(&state->basis_transfer, slot->basis, state->refine_x,
                                              sizeof(dcomplex)*(size_t)n*n, slot->lam, ks->lam, (size_t)n);
     if (rc != cudaSuccess) {
